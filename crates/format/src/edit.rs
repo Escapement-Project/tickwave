@@ -9,6 +9,7 @@
 //! An edit checks no meaning: channels, times and ids are the resolver's to check. The one that
 //! puts a recipe's `[[decode]]` tables in holds them to ANNOTATIONS.md's rules for tables first.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use serde::Deserialize;
@@ -103,7 +104,8 @@ pub struct MeasureField {
 #[error("{0}")]
 pub struct Error(String);
 
-/// Read the managed fields of each annotation in file order.
+/// Read the managed fields of each annotation in file order. Of a `measure`, what a later version
+/// adds to it is left out, and a `channel` it doesn't give is "".
 pub fn fields(text: &str) -> Result<Vec<Fields>, Error> {
     let doc = Document::parse(text).map_err(|why| Error(why.to_string()))?;
     if let Some(item) = doc.as_table().get("annotation") {
@@ -124,6 +126,10 @@ pub fn fields(text: &str) -> Result<Vec<Fields>, Error> {
                 .cloned()
                 .ok_or_else(|| Error("each annotation must be a table".into()))?;
             table.retain(|name, _| MANAGED.contains(&name));
+            if let Some(toml::Value::Table(measure)) = table.get_mut("measure") {
+                measure.retain(|name, _| matches!(name, "channel" | "what"));
+                measure.entry("channel").or_insert_with(|| "".into());
+            }
             toml::Value::Table(table)
                 .try_into()
                 .map_err(|why: toml::de::Error| Error(why.to_string()))
@@ -151,6 +157,45 @@ fn time(t: &Time) -> Value {
 }
 
 impl Fields {
+    /// What takes the annotation of fields `was` to these, as `Op::Change` has it: the fields to
+    /// set, and the names of those to remove. A form shows a text left out and an empty one alike,
+    /// and channels in no order, so neither is a change from the other.
+    pub fn changes_from(&self, was: &Fields) -> (Fields, Vec<String>) {
+        fn take<T: Clone>(
+            name: &str,
+            now: &Option<T>,
+            same: bool,
+            remove: &mut Vec<String>,
+        ) -> Option<T> {
+            if !same && now.is_none() {
+                remove.push(name.to_owned());
+            }
+            now.clone().filter(|_| !same)
+        }
+        let mut remove = Vec::new();
+        let r = &mut remove;
+        let mut text = |name: &str, now: &Option<String>, was: &Option<String>| {
+            let same = now.as_deref().unwrap_or("") == was.as_deref().unwrap_or("");
+            take(name, now, same, r)
+        };
+        let mut set = Fields {
+            id: text("id", &self.id, &was.id),
+            target: text("ref", &self.target, &was.target),
+            label: text("label", &self.label, &was.label),
+            kind: text("kind", &self.kind, &was.kind),
+            text: text("text", &self.text, &was.text),
+            paint: text("paint", &self.paint, &was.paint),
+            ..Fields::default()
+        };
+        let on = |c: &Option<Vec<String>>| c.iter().flatten().cloned().collect::<BTreeSet<_>>();
+        let same = on(&self.channels) == on(&was.channels);
+        set.channels = take("channels", &self.channels, same, r);
+        set.start = take("start", &self.start, self.start == was.start, r);
+        set.end = take("end", &self.end, self.end == was.end, r);
+        set.measure = take("measure", &self.measure, self.measure == was.measure, r);
+        (set, remove)
+    }
+
     /// The fields given, in `MANAGED` order. Each value is named here beside its key, so the order
     /// lives in `MANAGED` alone.
     fn values(&self) -> Vec<(&'static str, Value)> {

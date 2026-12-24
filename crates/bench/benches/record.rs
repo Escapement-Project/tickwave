@@ -25,7 +25,7 @@ use std::hint::black_box;
 use std::sync::Arc;
 
 use escapement_tickwave_bench::{CJTAG_WIRES_HZ, cjtag_wires, digital_declaration, digital_file};
-use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
+use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::record::{self, At, Options, Reading, Written};
 use escapement_tickwave_decode::{Derived, Host, HostOptions, KindDecl, Schema, Span, Tick};
 use escapement_tickwave_decoders::recipe::registry;
@@ -243,18 +243,15 @@ fn record_overview((bytes, e, schema, ladder): (Vec<u8>, rec::Expect, Schema, bo
     black_box(items)
 }
 
-/// A host bound with the recipe, its forward pass not run, window chains taking every turn they
+/// A host bound with the recipe, its forward pass not run, window chains taking every step they
 /// can; the record read on it; a window in the recording's middle, and the checkpoint a reader
 /// takes for it with its frame's bytes.
 fn to_restore(_: ()) -> (Host, Reading, Span, At, Vec<u8>) {
     let (r, recipe, reg) = to_write(());
     let w = written(&r, &recipe, &reg);
     let mut o = HostOptions::default();
-    o.window_turns = usize::MAX;
-    let h = recipe
-        .bind(&reg, &r, recipe::window(&r), &[], o)
-        .unwrap()
-        .host;
+    o.window_steps = usize::MAX;
+    let h = recipe.bind(&reg, &r, &[], o).unwrap().host;
     let reading = Reading::new(
         rec::Opened::open_whole(&w.record, &expect(&r)).unwrap(),
         &h,

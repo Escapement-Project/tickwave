@@ -7,7 +7,6 @@
 #[path = "canon/mod.rs"]
 mod canon;
 
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{Host, InputSpec, Span, Tick, name, wire::WireSource};
 use escapement_tickwave_decoders::{adiv5, swd};
 use escapement_tickwave_view::{Cache, Recording};
@@ -27,28 +26,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut h = Host::default();
     let s = h.add(
         name("swd"),
-        swd::definition(),
+        swd::factory(),
         InputSpec::Wire {
             source: Box::new(source),
             local: None,
         },
-        run::edges::<swd::Swd>().factory,
         &[],
         all.clone(),
     )?;
     let a = h.add(
         name("adi"),
-        adiv5::adi_definition(),
+        adiv5::adi_factory(),
         InputSpec::Upstream(s),
-        run::items::<adiv5::Adi>().factory,
         &[],
         all.clone(),
     )?;
     let m = h.add(
         name("mem"),
-        adiv5::mem_definition(),
+        adiv5::mem_factory(),
         InputSpec::Upstream(a),
-        run::items::<adiv5::Mem>().factory,
         &[],
         all,
     )?;

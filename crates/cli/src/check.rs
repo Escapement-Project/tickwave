@@ -302,7 +302,7 @@ fn bind(
     problems: &mut Vec<String>,
 ) -> (Recipe, Option<recipe::Binding>) {
     let options = HostOptions::default();
-    let r = recipe.bind_rest(registry, rec, recipe::window(rec), &[], options);
+    let r = recipe.bind_rest(registry, rec, &[], options);
     problems.extend(r.left_out.into_iter().map(|(_, why)| why));
     let bound = (!r.recipe.analyses.is_empty()).then_some(r.binding);
     (r.recipe, bound)
@@ -555,8 +555,7 @@ fn pruned(
                 Some(b)
             } else {
                 drop(b);
-                let window = recipe::window(rec);
-                Some(pruned.bind(registry, rec, window, &[], HostOptions::default())?)
+                Some(pruned.bind(registry, rec, &[], HostOptions::default())?)
             }
         }
         None => None,
@@ -1233,11 +1232,10 @@ pub fn resolved(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decode::tests::{Groups, recording};
-    use escapement_tickwave_decode::recipe::Entry;
+    use crate::decode::tests::{Groups, Hundreds, entry, recording, ticking};
     use escapement_tickwave_decode::{
-        Decoder, Definition, Exchange, FieldId, FieldType, KindDecl, Label, LinkDecl, LinkId,
-        LinkTo, Measure as Of, Notation, Out, Pause, Request, Status, Tick, Value, field, name,
+        Definition, FieldId, FieldType, KindDecl, Label, LinkId, Notation, Out, Status, Tick, Val,
+        Value, field, name,
     };
     use serde_json::json;
     use std::fs;
@@ -1258,303 +1256,170 @@ mod tests {
         parts: true,
     };
 
-    /// Reads the wire 100 ticks a turn. A group opens at each thousandth tick below 5,000 and
-    /// closes 950 ticks later with a count of 9. Its nine members open at each hundredth tick
-    /// after it and close 50 ticks later. Two more link to a group they don't fall inside the
-    /// whole of: one at 940 closes after its group has, at 1020, and one at 960 to 970 links to
-    /// the next group, which opens after it. 60 items in all.
-    struct Rows {
-        at: Tick,
-    }
+    /// A group opens at each thousandth tick and closes 950 ticks later with a count of 9. Its nine
+    /// members open at each hundredth tick after it and close 50 ticks later. Two more link to a
+    /// group they don't fall inside the whole of: one at 940 closes after its group has, at 1020,
+    /// and one at 960 to 970 links to the next group, which opens after it. 60 items in all.
+    struct Rows;
 
-    impl Decoder for Rows {
-        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-            if let Some(w) = ex.reply() {
-                let member = |out: &mut Out, m: Tick, end: Tick, group: Tick| {
-                    let m = Id::new(KindId(1), m);
-                    out.open(m, None, m.anchor);
-                    out.link(m, LinkId(0), Ref::Own(Id::new(KindId(0), group)));
-                    out.close(m, end, Status::Complete);
-                };
-                for t in (w.from..w.upto.min(5000)).filter(|t| t % 100 == 0) {
-                    let g = t - t % 1000;
-                    match t % 1000 {
-                        0 => ex.out.open(Id::new(KindId(0), g), None, t),
-                        900 => {
-                            member(&mut ex.out, t, t + 50, g);
-                            let count = Value::Word { value: 9, bits: 64 };
-                            ex.out.set(Id::new(KindId(0), g), FieldId(0), count);
-                            ex.out
-                                .close(Id::new(KindId(0), g), t + 50, Status::Complete);
-                            member(&mut ex.out, g + 940, g + 1020, g);
-                            member(&mut ex.out, g + 960, g + 970, g + 1000);
-                        }
-                        _ => member(&mut ex.out, t, t + 50, g),
-                    }
+    impl Hundreds for Rows {
+        type Keeps = ();
+
+        fn definition() -> Definition {
+            Definition::new("rows", 1, Groups::definition().schema).with_ports(["line"])
+        }
+
+        fn at((): &mut (), t: Tick, out: &mut Out<'_>) {
+            let g = t - t % 1000;
+            match t % 1000 {
+                0 => drop(out.item(KindId(0), g)),
+                900 => {
+                    member(out, t, t + 50, g);
+                    counted(out, g, t + 50, 9);
+                    member(out, g + 940, g + 1020, g);
+                    member(out, g + 960, g + 970, g + 1000);
                 }
-                self.at = w.upto;
-                ex.frontier(w.upto);
-                if let Some(end) = w.end {
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
+                _ => member(out, t, t + 50, g),
             }
-            ex.request(Request::Window {
-                from: self.at,
-                upto: self.at + 100,
-            });
-            Pause::Input
         }
     }
 
-    /// `Groups`, and `Rows` by the same schema: a group with a count and its members, each
+    /// A member from `start` to `end`, of the group at `group`.
+    fn member(out: &mut Out<'_>, start: Tick, end: Tick, group: Tick) {
+        let mut m = out.item(KindId(1), start);
+        m.link(LinkId(0), Ref::Own(Id::new(KindId(0), group)));
+        m.close(end);
+    }
+
+    /// Closes the group at `group` with its count.
+    fn counted(out: &mut Out<'_>, group: Tick, end: Tick, count: u64) {
+        let mut g = out.again(Id::new(KindId(0), group));
+        g.set(FieldId(0), Val::Word(count));
+        g.close(end);
+    }
+
+    /// `Groups`, and those that go by its schema: a group with a count and its members, each
     /// labelled with the group's count and measured for its duration on `line`.
     fn registry() -> Registry {
-        let count = FieldId(0);
-        let schema = Schema::new(vec![
-            KindDecl::new("group")
-                .with_fields(vec![
-                    field("count", FieldType::Word { bits: 64 }).in_notation(Notation::Grouped),
-                ])
-                .with_labels(vec![Label::default().field(count).text(" members")]),
-            KindDecl::new("member")
-                .with_links(vec![LinkDecl::new(
-                    "group",
-                    vec![LinkTo::Own(name("group"))],
-                )])
-                .with_labels(vec![
-                    Label::default()
-                        .text("a member of ")
-                        .linked(LinkId(0), count),
-                    Label::default().text("a member"),
-                ])
-                .with_measure(Of::Duration, "line"),
-        ])
-        .with_open_at_most(2);
-        let def = Definition::new("groups", 1, schema.clone()).with_ports(["line"]);
-        let groups = Entry::new(Arc::new(def), "Groups", |_| {
-            Box::new(|_, _| Box::new(Groups { at: 0 }))
-        });
-        let def = Definition::new("rows", 1, schema.clone()).with_ports(["line"]);
-        let rows = Entry::new(Arc::new(def), "Rows", |_| {
-            Box::new(|_, _| Box::new(Rows { at: 0 }))
-        });
-        let mut kinds = schema.kinds;
-        kinds.push(KindDecl::new("mark"));
-        let schema = Schema::new(kinds).with_open_at_most(3);
-        let def = Definition::new("linked", 1, schema)
-            .with_versions(1, 1)
-            .with_ports(["line"]);
-        let linked = Entry::new(Arc::new(def), "Linked", |_| {
-            Box::new(|_, local| {
-                Box::new(Linked {
-                    at: local.unwrap_or(0),
-                })
-            })
-        })
-        .with_restorer(|_| {
-            Box::new(|_, bytes: &[u8]| match <[u8; 8]>::try_from(bytes) {
-                Ok(b) => Ok(Box::new(Linked {
-                    at: Tick::from_le_bytes(b),
-                }) as Box<dyn Decoder>),
-                Err(_) => Err(escapement_tickwave_decode::StateError::new(
-                    "not a linked state",
-                )),
-            })
-        });
-        let count = || field("count", FieldType::Word { bits: 64 }).in_notation(Notation::Grouped);
-        let schema = Schema::new(vec![
-            KindDecl::new("beat")
-                .with_fields(vec![count()])
-                .with_labels(vec![Label::default().text("beat ").field(FieldId(0))]),
-            KindDecl::new("half")
-                .with_parents(["beat"])
-                .with_fields(vec![count()]),
-            KindDecl::new("mark").as_summary(),
-        ])
-        .with_open_at_most(2);
-        let def = Definition::new("counted", 1, schema)
-            .with_versions(1, 1)
-            .with_ports(["line"]);
-        let counted = Entry::new(Arc::new(def), "Counted", |_| {
-            Box::new(|_, local| {
-                Box::new(Counted {
-                    at: local.unwrap_or(0),
-                    ..Counted::default()
-                })
-            })
-        })
-        .with_restorer(|_| {
-            Box::new(|_, bytes: &[u8]| {
-                let (words, rest) = bytes.as_chunks::<8>();
-                let words: Vec<u64> = words.iter().map(|b| u64::from_le_bytes(*b)).collect();
-                match (rest.len(), &words[..]) {
-                    (0, &[at, beats, halves, early, long, orphan]) => Ok(Box::new(Counted {
-                        at: at as Tick,
-                        beats,
-                        halves,
-                        early: early as Tick,
-                        long: long as Tick,
-                        orphan,
-                    })
-                        as Box<dyn Decoder>),
-                    _ => Err(escapement_tickwave_decode::StateError::new(
-                        "not a counted state",
-                    )),
-                }
-            })
-        });
         Registry {
-            decoders: vec![groups, rows, linked, counted],
+            decoders: vec![
+                entry::<Groups>("Groups"),
+                entry::<Rows>("Rows"),
+                entry::<Linked>("Linked"),
+                entry::<Counted>("Counted"),
+            ],
             presets: vec![],
         }
     }
 
-    /// Reads the wire 100 ticks a turn and writes its state: where it is, two counts, two
-    /// offsets and a flag, the last three nought as it keeps them. A beat is anchored 10 past each
-    /// thousandth tick, opens `early` before that, and closes 850 past the thousand, `long` more,
-    /// with the number of beats before it. Its one part, a half, opens 100 past the thousand,
-    /// with no parent where `orphan` is set, and closes 400 later with the number of halves
-    /// before it. A mark, a summary, is anchored 900 past the thousand and lies from 600 to 700:
-    /// it doesn't hold its anchor.
-    #[derive(Default)]
-    struct Counted {
-        at: Tick,
+    /// A beat is anchored 10 past each thousandth tick, opens `early` before that, and closes 850
+    /// past the thousand, `long` more, with the number of beats before it. Its one part, a half,
+    /// opens 100 past the thousand, with no parent where `orphan` is set, and closes 400 later with
+    /// the number of halves before it. A mark, a summary, is anchored 900 past the thousand and
+    /// lies from 600 to 700: it doesn't hold its anchor.
+    struct Counted;
+
+    /// Two counts, two offsets and a flag, the last three nought as it keeps them. Each takes one
+    /// byte of the state, which they end.
+    #[derive(Default, serde::Serialize, serde::Deserialize)]
+    struct Counts {
         beats: u64,
         halves: u64,
-        early: Tick,
-        long: Tick,
-        orphan: u64,
+        early: u64,
+        long: u64,
+        orphan: bool,
     }
 
-    impl Decoder for Counted {
-        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-            if let Some(w) = ex.reply() {
-                let upto = w.end.map_or(w.upto, |e| e.min(w.upto));
-                let word = |value| Value::Word { value, bits: 64 };
-                for t in (w.from..upto).filter(|t| t % 100 == 0) {
-                    let beat = Id::new(KindId(0), t - t % 1000 + 10);
-                    let half = Id::new(KindId(1), t - t % 1000 + 100);
-                    let mark = Id::new(KindId(2), t - t % 1000 + 900);
-                    match t % 1000 {
-                        0 => ex.out.open(beat, None, beat.anchor - self.early),
-                        100 => ex.out.open(half, (self.orphan == 0).then_some(beat), t),
-                        500 => {
-                            ex.out.set(half, FieldId(0), word(self.halves));
-                            ex.out.close(half, t, Status::Complete);
-                            self.halves += 1;
-                        }
-                        600 => ex.out.open(mark, None, t),
-                        700 => ex.out.close(mark, t, Status::Complete),
-                        800 => {
-                            ex.out.set(beat, FieldId(0), word(self.beats));
-                            ex.out.close(beat, t + 50 + self.long, Status::Complete);
-                            self.beats += 1;
-                        }
-                        _ => {}
-                    }
+    impl Hundreds for Counted {
+        type Keeps = Counts;
+
+        fn definition() -> Definition {
+            let count =
+                || field("count", FieldType::Word { bits: 64 }).in_notation(Notation::Grouped);
+            let schema = Schema::new(vec![
+                KindDecl::new("beat")
+                    .with_fields(vec![count()])
+                    .with_labels(vec![Label::default().text("beat ").field(FieldId(0))]),
+                KindDecl::new("half")
+                    .with_parents(["beat"])
+                    .with_fields(vec![count()]),
+                KindDecl::new("mark").as_summary(),
+            ])
+            .with_open_at_most(2);
+            Definition::new("counted", 1, schema)
+                .with_versions(1, 1)
+                .with_ports(["line"])
+        }
+
+        fn at(keeps: &mut Counts, t: Tick, out: &mut Out<'_>) {
+            let thousand = t - t % 1000;
+            let beat = Id::new(KindId(0), thousand + 10);
+            let half = Id::new(KindId(1), thousand + 100);
+            let mark = Id::new(KindId(2), thousand + 900);
+            match t % 1000 {
+                0 => {
+                    let start = beat.anchor - keeps.early as Tick;
+                    drop(out.anchored(beat.kind, start, beat.anchor));
                 }
-                self.at = w.upto;
-                ex.frontier(w.upto);
-                if let Some(end) = w.end {
-                    ex.finish(end);
-                    return Pause::Finished;
+                100 if keeps.orphan => drop(out.item(half.kind, t)),
+                100 => drop(out.item(half.kind, t).within(beat)),
+                500 => {
+                    let mut half = out.again(half);
+                    half.set(FieldId(0), Val::Word(keeps.halves));
+                    half.close(t);
+                    keeps.halves += 1;
                 }
+                600 => drop(out.anchored(mark.kind, t, mark.anchor)),
+                700 => drop(out.again(mark).close(t)),
+                800 => {
+                    let mut beat = out.again(beat);
+                    beat.set(FieldId(0), Val::Word(keeps.beats));
+                    beat.close(t + 50 + keeps.long as Tick);
+                    keeps.beats += 1;
+                }
+                _ => {}
             }
-            ex.request(Request::Window {
-                from: self.at,
-                upto: self.at + 100,
-            });
-            Pause::Input
-        }
-
-        fn save(&self) -> Option<Box<dyn Decoder>> {
-            Some(Box::new(Counted { ..*self }))
-        }
-
-        fn write_state(&self, out: &mut Vec<u8>) -> bool {
-            out.extend(self.at.to_le_bytes());
-            out.extend(self.beats.to_le_bytes());
-            out.extend(self.halves.to_le_bytes());
-            out.extend(self.early.to_le_bytes());
-            out.extend(self.long.to_le_bytes());
-            out.extend(self.orphan.to_le_bytes());
-            true
         }
     }
 
-    /// Reads the wire 100 ticks a turn and writes its state, so a record holds checkpoints of it.
-    /// A group opens at each thousandth tick and closes 850 later with its count, its thousand
-    /// plus three. A member 100 past it links to it and closes at once, 50 later, while the group
-    /// is still open. A mark is a point at each turn's end 500 past a thousand, closed in that turn.
-    struct Linked {
-        at: Tick,
-    }
+    /// A group opens at each thousandth tick and closes 850 later with its count, its thousand plus
+    /// three. A member 100 past it links to it and closes at once, 50 later, while the group is
+    /// still open. A mark is a point 701 past the thousand, where the 700th tick's frame ends. It
+    /// has a state version, so a record holds checkpoints of it.
+    struct Linked;
 
-    impl Decoder for Linked {
-        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-            if let Some(w) = ex.reply() {
-                // Nothing opens at or past the wire's end, which closes nothing.
-                let upto = w.end.map_or(w.upto, |e| e.min(w.upto));
-                for t in (w.from..upto).filter(|t| t % 100 == 0) {
-                    let g = Id::new(KindId(0), t - t % 1000);
-                    match t % 1000 {
-                        0 => ex.out.open(g, None, t),
-                        100 => {
-                            let m = Id::new(KindId(1), t);
-                            ex.out.open(m, None, t);
-                            ex.out.link(m, LinkId(0), Ref::Own(g));
-                            ex.out.close(m, t + 50, Status::Complete);
-                        }
-                        800 => {
-                            let count = Value::Word {
-                                value: (g.anchor / 1000 + 3) as u64,
-                                bits: 64,
-                            };
-                            ex.out.set(g, FieldId(0), count);
-                            ex.out.close(g, t + 50, Status::Complete);
-                        }
-                        _ => {}
-                    }
-                }
-                if w.upto % 1000 == 500 && w.end.is_none() {
-                    let m = Id::new(KindId(2), w.upto);
-                    ex.out.open(m, None, w.upto);
-                    ex.out.close(m, w.upto, Status::Complete);
-                }
-                self.at = w.upto;
-                ex.frontier(w.upto);
-                if let Some(end) = w.end {
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
+    impl Hundreds for Linked {
+        type Keeps = ();
+
+        fn definition() -> Definition {
+            let mut kinds = Groups::definition().schema.kinds;
+            kinds.push(KindDecl::new("mark"));
+            Definition::new("linked", 1, Schema::new(kinds).with_open_at_most(3))
+                .with_versions(1, 1)
+                .with_ports(["line"])
+        }
+
+        fn at((): &mut (), t: Tick, out: &mut Out<'_>) {
+            let g = t - t % 1000;
+            match t % 1000 {
+                0 => drop(out.item(KindId(0), g)),
+                100 => member(out, t, t + 50, g),
+                700 => drop(out.item(KindId(2), t + 1).close(t + 1)),
+                800 => counted(out, g, t + 50, (g / 1000 + 3) as u64),
+                _ => {}
             }
-            ex.request(Request::Window {
-                from: self.at,
-                upto: self.at + 100,
-            });
-            Pause::Input
-        }
-
-        fn save(&self) -> Option<Box<dyn Decoder>> {
-            Some(Box::new(Linked { at: self.at }))
-        }
-
-        fn write_state(&self, out: &mut Vec<u8>) -> bool {
-            out.extend(self.at.to_le_bytes());
-            true
         }
     }
 
     /// A member named, whose label reads a group still open when the member closes, and a member
     /// later, past a checkpoint after the group closes: the pass waits for the group before it
-    /// restores past it. A mark named at a checkpoint's tick, closed in the turn before it, comes
-    /// from the checkpoint before. What the record path gives is what a whole decode does.
+    /// restores past it. A mark named at a checkpoint's tick, closed by the frame that ends there,
+    /// comes from the checkpoint before. What the record path gives is what a whole decode does.
     #[test]
     fn the_pass_restores_past_no_item_it_still_waits_for() {
         let tables = "[[decode]]\nid = \"linked\"\ndecoder = \"linked\"\nversion = 1\ninputs = { line = \"line\" }\n";
         let alias = "[[annotation]]\nid = \"a\"\nref = \"linked/member/1100\"\n";
-        let case = Case::new("tickwave-annotations/1.1", &format!("{tables}{alias}"));
+        let case = Case::ticking(&format!("{tables}{alias}"));
         let mut options = crate::record::tests::options();
         options.spacing = 4;
         let by = crate::record::Tables::Sidecar(&case.sidecar);
@@ -1574,7 +1439,7 @@ mod tests {
         );
         let mark = *consumed
             .iter()
-            .find(|&&c| c > 2000 && c % 1000 == 500)
+            .find(|&&c| c > 2000 && c % 1000 == 701)
             .unwrap();
         let mark = format!("linked/mark/{mark}");
         let cite = ["linked/member/3100", &mark];
@@ -1599,7 +1464,7 @@ mod tests {
     fn the_pass_waits_for_the_group_a_member_found_links_to() {
         let tables = "[[decode]]\nid = \"linked\"\ndecoder = \"linked\"\nversion = 1\ninputs = { line = \"line\" }\n";
         let alias = "[[annotation]]\nid = \"a\"\nref = \"linked/member/1100\"\n";
-        let case = Case::new("tickwave-annotations/1.1", &format!("{tables}{alias}"));
+        let case = Case::ticking(&format!("{tables}{alias}"));
         let by = crate::record::Tables::Sidecar(&case.sidecar);
         let decoded = case.rec.with_file_name("d.tickwave");
         let options = crate::record::tests::options();
@@ -1640,9 +1505,18 @@ inputs = { line = "other" }
 
     impl Case {
         fn new(format: &str, body: &str) -> Self {
+            Self::over(recording, format, body)
+        }
+
+        /// A case whose pass over `line` takes several steps, so that a record holds checkpoints.
+        fn ticking(body: &str) -> Self {
+            Self::over(ticking, "tickwave-annotations/1.1", body)
+        }
+
+        fn over(write: fn(&Path, i64), format: &str, body: &str) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let rec = dir.path().join("g.tickwave");
-            recording(&rec, 1000);
+            write(&rec, 1000);
             let (_, _, head) = crate::recording::read_footer(&rec).unwrap();
             let sidecar = dir.path().join("g.annotations.toml");
             let id = head.header.content_id;
@@ -2429,8 +2303,8 @@ ref = "groups/group/100"
     const COUNTED: &str = "[[decode]]\nid = \"counted\"\ndecoder = \"counted\"\nversion = 1\ninputs = { line = \"line\" }\n";
 
     /// Writes into `case`'s recording a record of `COUNTED`, a checkpoint every 4 units, whose
-    /// latest checkpoint before each anchor of `edits` is changed: a word of its state raised by
-    /// one, or, for none, its state cut to one byte, which doesn't restore.
+    /// latest checkpoint before each anchor of `edits` is changed: a number of its state (`Counts`)
+    /// raised by one, or, for none, its state cut to one byte, which doesn't restore.
     fn sabotaged(case: &Case, edits: &[(i64, Option<usize>)]) {
         let recipe = Recipe::parse(COUNTED).unwrap();
         let mut options = crate::record::tests::options();
@@ -2449,8 +2323,8 @@ ref = "groups/group/100"
             let state = &mut cut.analyses[0].decoder;
             match word {
                 Some(k) => {
-                    let n = u64::from_le_bytes(state[k * 8..k * 8 + 8].try_into().unwrap());
-                    state[k * 8..k * 8 + 8].copy_from_slice(&(n + 1).to_le_bytes());
+                    let counts = state.len() - 5;
+                    state[counts + k] += 1;
                 }
                 None => state.truncate(1),
             }
@@ -2537,21 +2411,21 @@ ref = "groups/group/100"
     fn full_catches_a_checkpoint_that_restores_to_another_result() {
         let (beat, half) = ("counted/beat/3010", "counted/half/3100");
         for (word, cited, why) in [
-            (1, beat, "field count: 4 from the record, 3 from the pass"),
+            (0, beat, "field count: 4 from the record, 3 from the pass"),
             (
-                2,
+                1,
                 beat,
                 "its part counted/half/3100: field count: 4 from the record, 3 from the pass",
             ),
-            (3, beat, "start: 3009 from the record, 3010 from the pass"),
-            (4, beat, "end: 3851 from the record, 3850 from the pass"),
+            (2, beat, "start: 3009 from the record, 3010 from the pass"),
+            (3, beat, "end: 3851 from the record, 3850 from the pass"),
             (
-                5,
+                4,
                 half,
                 "parent: none from the record, counted/beat/3010 from the pass",
             ),
         ] {
-            let case = Case::new("tickwave-annotations/1.1", COUNTED);
+            let case = Case::ticking(COUNTED);
             sabotaged(&case, &[(anchor(cited), Some(word))]);
             let cite = vec![cited.to_owned()];
             let held = case.decoded(&[cited]);
@@ -2572,10 +2446,10 @@ ref = "groups/group/100"
     /// citations as JSON.
     #[test]
     fn full_exits_4_on_a_difference_with_a_broken_record_and_with_json() {
-        let case = Case::new("tickwave-annotations/1.1", COUNTED);
-        sabotaged(&case, &[(3010, Some(1)), (4010, None)]);
+        let case = Case::ticking(COUNTED);
+        sabotaged(&case, &[(1010, Some(0)), (4010, None)]);
         let cite = vec![
-            "counted/beat/3010".to_owned(),
+            "counted/beat/1010".to_owned(),
             "counted/beat/4010".to_owned(),
         ];
         let a = decoded_as(&registry(), &case.rec, &case.sidecar, &cite, FROM_RECORD);
@@ -2606,7 +2480,7 @@ ref = "groups/group/100"
     #[test]
     fn an_item_that_does_not_hold_its_anchor_resolves_to_nothing() {
         let alias = "[[annotation]]\nid = \"m\"\nref = \"counted/mark/3900\"\n";
-        let case = Case::new("tickwave-annotations/1.1", &format!("{COUNTED}{alias}"));
+        let case = Case::ticking(&format!("{COUNTED}{alias}"));
         let why = |s: i64| {
             format!(
                 "the item there doesn't hold its anchor: it lies over {s}..{} of its timeline",
@@ -2640,7 +2514,11 @@ ref = "groups/group/100"
             citations(&rec, tables, "sessions/group"),
         );
         let registry = swd_registry();
-        let schema = &registry.find("swd-sessions", 1).unwrap().definition.schema;
+        let schema = &registry
+            .find("swd-sessions", 1)
+            .unwrap()
+            .definition()
+            .schema;
         let group = schema.kind_id("group").unwrap();
         let count = (schema.kind(group).unwrap().fields.iter())
             .position(|f| f.name.as_ref() == "count")
@@ -2773,7 +2651,7 @@ ref = "groups/group/100"
     /// and exits 3 as `--decode` does.
     #[test]
     fn full_without_a_record_exits_as_decode_does() {
-        let case = Case::new("tickwave-annotations/1.1", COUNTED);
+        let case = Case::ticking(COUNTED);
         let cite = vec!["counted/beat/3010".to_owned()];
         let a = decoded_as(&registry(), &case.rec, &case.sidecar, &cite, FROM_RECORD);
         assert!(!a.from_record);

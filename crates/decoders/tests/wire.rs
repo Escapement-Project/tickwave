@@ -4,10 +4,9 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    Binding, Bound, Counts, Definition, FieldId, FieldType, Host, InputSpec, Item, KindDecl,
-    KindId, Observed, Schema, Source, SourceError, Span, Tick, TickLength, Value, Window,
-    contract::{Cut, Edge, EdgeDecoder, Out, Val, run},
-    field, name,
+    Binding, Bound, Counts, Cut, Definition, Edge, EdgeDecoder, Factory, FieldId, FieldType, Host,
+    InputSpec, Item, KindDecl, KindId, Observed, Out, Schema, Source, SourceError, Span, Tick,
+    TickLength, Val, Value, Window, field, name,
     wire::{BindWire, WireSource},
 };
 use escapement_tickwave_decoders::{adiv5, swd};
@@ -20,10 +19,7 @@ use escapement_tickwave_format::{
 };
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Cache, Recording};
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, atomic::AtomicBool},
-};
+use std::{collections::BTreeSet, sync::Arc};
 
 const P: Tick = 10;
 
@@ -95,30 +91,27 @@ fn decoded(source: Box<dyn Source>) -> [Counts; 3] {
     let mut h = Host::default();
     let s = (h.add(
         name("swd"),
-        swd::definition(),
+        swd::factory(),
         InputSpec::Wire {
             source,
             local: None,
         },
-        run::edges::<swd::Swd>().factory,
         &[],
         all(),
     ))
     .unwrap();
     let a = (h.add(
         name("adi"),
-        adiv5::adi_definition(),
+        adiv5::adi_factory(),
         InputSpec::Upstream(s),
-        run::items::<adiv5::Adi>().factory,
         &[],
         all(),
     ))
     .unwrap();
     let m = (h.add(
         name("mem"),
-        adiv5::mem_definition(),
+        adiv5::mem_factory(),
         InputSpec::Upstream(a),
-        run::items::<adiv5::Mem>().factory,
         &[],
         all(),
     ))
@@ -134,14 +127,8 @@ struct AtATime {
 }
 
 impl Source for AtATime {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        self.of.window(from, upto, most.min(self.most), cancel)
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+        self.of.window(from, upto, most.min(self.most))
     }
 
     fn binding(&self) -> Binding {
@@ -188,21 +175,15 @@ fn a_read_holds_at_most_its_bound_of_ticks_and_the_next_carries_on_from_it() {
     let (b, _) = bits(&ts);
     let w = wires(&b, P);
     let rec = Arc::new(Recording::open(Arc::new(recording(&w)), Cache::new(8 << 20)).unwrap());
-    let never = AtomicBool::new(false);
     let observed = |w: escapement_tickwave_decode::Window| -> Vec<_> {
         w.events.into_iter().filter(|e| e.at().is_some()).collect()
     };
     let mut whole = WireSource::new(rec.clone(), vec![0, 1]).unwrap();
-    let want = observed(
-        whole
-            .window(0, Tick::MAX, usize::MAX, &never)
-            .unwrap()
-            .unwrap(),
-    );
+    let want = observed(whole.window(0, Tick::MAX, usize::MAX).unwrap());
     let mut source = WireSource::new(rec, vec![0, 1]).unwrap();
     let (mut from, mut got) = (0, vec![]);
     loop {
-        let r = source.window(from, Tick::MAX, 3, &never).unwrap().unwrap();
+        let r = source.window(from, Tick::MAX, 3).unwrap();
         let ticks: BTreeSet<Tick> = r.events.iter().filter_map(|e| e.at()).collect();
         assert!(ticks.len() <= 3, "{} ticks from {from}", ticks.len());
         assert!(ticks.iter().all(|&t| from <= t && t < r.upto));
@@ -291,10 +272,9 @@ fn a_port_left_out_is_not_read_and_the_others_keep_their_numbers() {
     let (b, _) = bits(&[dp_read(0x0, 0x0BC1_1477)]);
     let w = wires(&b, P);
     let rec = Arc::new(Recording::open(Arc::new(recording(&w)), Cache::new(8 << 20)).unwrap());
-    let never = AtomicBool::new(false);
     let read = |ports: Vec<Option<usize>>| {
         let mut s = WireSource::with_ports(rec.clone(), ports).unwrap();
-        let w = s.window(0, Tick::MAX, usize::MAX, &never).unwrap().unwrap();
+        let w = s.window(0, Tick::MAX, usize::MAX).unwrap();
         (s.ports(), s.binding(), w.events)
     };
     let port = |e: &Observed| match *e {
@@ -326,12 +306,11 @@ fn swd_items(source: Box<dyn Source>) -> (String, Vec<Span>) {
     let mut h = Host::default();
     let s = (h.add(
         name("swd"),
-        swd::definition(),
+        swd::factory(),
         InputSpec::Wire {
             source,
             local: None,
         },
-        run::edges::<swd::Swd>().factory,
         &[],
         all(),
     ))
@@ -385,11 +364,7 @@ fn gaps_reach_the_decoder_as_unknown_then_known_input() {
     w.lines[1].gaps.push(gap);
     let rec = open(recording(&w));
     let mut source = WireSource::new(rec.clone(), vec![0, 1]).unwrap();
-    let never = AtomicBool::new(false);
-    let all = source
-        .window(0, Tick::MAX, usize::MAX, &never)
-        .unwrap()
-        .unwrap();
+    let all = source.window(0, Tick::MAX, usize::MAX).unwrap();
     let on = |want: fn(&Observed) -> bool| {
         all.events
             .iter()
@@ -415,9 +390,8 @@ fn gaps_reach_the_decoder_as_unknown_then_known_input() {
 fn a_window_that_does_not_follow_on_from_the_last_seeks_and_reads_the_same() {
     let w = session();
     let rec = open(recording(&w));
-    let never = AtomicBool::new(false);
     let read = |s: &mut WireSource, from, upto| {
-        let w = s.window(from, upto, usize::MAX, &never).unwrap().unwrap();
+        let w = s.window(from, upto, usize::MAX).unwrap();
         (w.events, w.upto, w.end)
     };
     let mut source = WireSource::new(rec.clone(), vec![0, 1]).unwrap();
@@ -456,19 +430,12 @@ fn a_live_recordings_window_ends_where_it_is_settled_and_its_input_has_no_end_ye
     let rec = Recording::live(wr.snapshot(), Arc::new(file), Cache::new(8 << 20)).unwrap();
     let mut source = WireSource::new(Arc::new(rec), vec![0, 1]).unwrap();
     assert_eq!(source.end(), None);
-    let never = AtomicBool::new(false);
-    let got = source
-        .window(0, Tick::MAX, usize::MAX, &never)
-        .unwrap()
-        .unwrap();
+    let got = source.window(0, Tick::MAX, usize::MAX).unwrap();
     assert!(got.end.is_none(), "not finished");
     assert!(got.upto > 0 && got.upto <= half, "settled at {}", got.upto);
     let finished = open(recording(&w));
     let mut whole = WireSource::new(finished, vec![0, 1]).unwrap();
-    let want = whole
-        .window(0, got.upto, usize::MAX, &never)
-        .unwrap()
-        .unwrap();
+    let want = whole.window(0, got.upto, usize::MAX).unwrap();
     assert_eq!(
         got.events, want.events,
         "the finished recording's, up to there"
@@ -515,7 +482,6 @@ impl EdgeDecoder for Edges {
 /// bound the other way round, a tick may lie where a block ends, and a read may end anywhere.
 #[test]
 fn a_ticks_changes_come_port_by_port_and_make_edges_in_that_order() {
-    let never = AtomicBool::new(false);
     let mut shared = 0;
     for seed in 0..40 {
         let mut r = fastrand::Rng::with_seed(seed);
@@ -555,7 +521,7 @@ fn a_ticks_changes_come_port_by_port_and_make_edges_in_that_order() {
             let mut from = 1;
             while from < end {
                 let most = r.usize(1..40);
-                let w = source.window(from, end, most, &never).unwrap().unwrap();
+                let w = source.window(from, end, most).unwrap();
                 read.extend(
                     w.events
                         .into_iter()
@@ -585,11 +551,8 @@ fn a_ticks_changes_come_port_by_port_and_make_edges_in_that_order() {
                 source,
                 local: None,
             };
-            let def = Arc::new(Edges::definition());
-            let makes = run::edges::<Edges>();
-            let a = h
-                .add(name("edges"), def, input, makes.factory, &[], all())
-                .unwrap();
+            let edges = Factory::edges::<Edges>();
+            let a = h.add(name("edges"), edges, input, &[], all()).unwrap();
             h.run_until(|_| false).unwrap();
             let word = |i: &Item, f| match i.field(FieldId(f)).map(|f| &f.value) {
                 Some(Value::Word { value, .. }) => *value,

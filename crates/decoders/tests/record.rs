@@ -8,17 +8,18 @@
 mod common;
 
 use common::*;
-use escapement_tickwave_decode::recipe::{self, Entry, Recipe, Registry};
+use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, At, Fault, Options, Reading};
 use escapement_tickwave_decode::{
-    AnalysisId, Contract, Decoder, Definition, Exchange, Host, HostOptions, Id, InputDecl, Item,
-    Pause, Restorer, Setting, Span, Tick, Time, name,
+    AnalysisId, Bound, Cut, Definition, Edge, EdgeDecoder, Factory, Got, Host, HostOptions, Id,
+    InputDecl, Item, KindDecl, KindId, Mode, Out, Schema, Setting, Span, StackedDecoder, Tick,
+    Time, UpstreamDecl, name,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::decode_record as rec;
 use escapement_tickwave_view::{Cache, Recording};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// An SWD clock period, in the recording's nanoseconds.
 const P: Tick = 20;
@@ -170,14 +171,11 @@ fn expect(rec: &Recording) -> rec::Expect {
     rec::Expect::new(*rec.content_id().unwrap().as_bytes(), rec.length())
 }
 
-/// `recipe` bound over `rec` keeping `keep`, window chains taking every turn they can.
+/// `recipe` bound over `rec` keeping `keep`, window chains taking every step they can.
 fn bound(rec: &Arc<Recording>, recipe: &Recipe, reg: &Registry, keep: &[Span]) -> Host {
     let mut o = HostOptions::default();
-    o.window_turns = usize::MAX;
-    recipe
-        .bind(reg, rec, recipe::window(rec), keep, o)
-        .unwrap()
-        .host
+    o.window_steps = usize::MAX;
+    recipe.bind(reg, rec, keep, o).unwrap().host
 }
 
 /// An item in full, as the tests compare it.
@@ -195,7 +193,7 @@ type Seen = BTreeMap<String, BTreeMap<Id, Item>>;
 /// items of each analysis it runs, each closed one in full, and each one it holds open still
 /// from the same start, as one open across the window's end stays open in a window chain. One
 /// it holds open that the pass closed before the window, `every` holding all the pass's items,
-/// is open only until a later turn closes it there: an SWD session through a pause.
+/// is open only until a later step closes it there: an SWD session through a pause.
 fn alike(got: &Seen, want: &Seen, every: &Seen, w: Span) -> Result<(), String> {
     for (n, items) in got {
         let theirs = &want[n];
@@ -389,139 +387,114 @@ fn a_record_written_twice_is_the_same_bytes_and_read_then_written_again_the_same
 }
 
 /// A decoder of a line's rises, each a pulse from the rise to 300 ticks after it, closed as soon as
-/// read: so a checkpoint holds closed items that end past the input taken. A span from its first
-/// rise to the end stays open, so a loss it declares where the line isn't known stays unsettled,
-/// and every checkpoint after one holds it.
-struct Late {
-    next: Tick,
-    window: Tick,
-    eof: Option<Tick>,
-    first: Option<Tick>,
-    lost_from: Option<Tick>,
+/// read: so a checkpoint holds closed items that end past the input taken. A span lies from the
+/// first rise of a stretch to its end. It holds back the last thousand ticks, so that a checkpoint
+/// holds the ids given in them.
+struct Late;
+
+const PULSE: KindId = KindId(0);
+const SPAN: KindId = KindId(1);
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Lately {
+    /// Where the stretch began, and its last edge.
+    began: Tick,
+    at: Tick,
+    span: Option<Id>,
 }
 
-const PULSE: escapement_tickwave_decode::KindId = escapement_tickwave_decode::KindId(0);
-const SPAN: escapement_tickwave_decode::KindId = escapement_tickwave_decode::KindId(1);
+impl EdgeDecoder for Late {
+    type State = Lately;
 
-impl Decoder for Late {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        use escapement_tickwave_decode::{Observed, Status};
-        if let Some(end) = self.eof {
-            if let Some(f) = self.first {
-                ex.out
-                    .close(Id::new(SPAN, f), end.max(f + 1), Status::Complete);
-            }
-            if let Some(from) = self.lost_from.take()
-                && from < end
-            {
-                ex.lost(from, end);
-            }
-            ex.finish(end);
-            return Pause::Finished;
-        }
-        if let Some(w) = ex.reply() {
-            for e in &w.events {
-                match *e {
-                    Observed::Start { level: None, .. } => {
-                        self.lost_from.get_or_insert(w.from);
-                    }
-                    Observed::Unknown { at, .. } if w.end != Some(at) => {
-                        self.lost_from.get_or_insert(at);
-                    }
-                    Observed::Known { at, .. } => {
-                        if let Some(from) = self.lost_from.take()
-                            && from < at
-                        {
-                            ex.lost(from, at);
-                        }
-                    }
-                    Observed::Edge {
-                        at, level: true, ..
-                    } if self.lost_from.is_none() => {
-                        if self.first.is_none() {
-                            self.first = Some(at);
-                            ex.out.open(Id::new(SPAN, at), None, at);
-                        }
-                        let id = Id::new(PULSE, at);
-                        ex.out.open(id, None, at);
-                        ex.out.close(id, at + 300, Status::Complete);
-                    }
-                    _ => {}
-                }
-            }
-            self.next = w.upto;
-            // Short of what it read, so that a checkpoint holds the ids given since.
-            ex.frontier(w.upto - 1_000);
-            if let Some(end) = w.end {
-                self.eof = Some(end);
-                return Pause::Work;
-            }
-        }
-        ex.request(escapement_tickwave_decode::Request::Window {
-            from: self.next,
-            upto: self.next + self.window,
-        });
-        Pause::Input
+    fn definition() -> Definition {
+        let kinds = vec![KindDecl::new("pulse"), KindDecl::new("span")];
+        Definition::new("late", 1, Schema::new(kinds).with_open_at_most(1))
+            .with_versions(1, 1)
+            .with_ports(["line"])
     }
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        Some(Box::new(Late { ..*self }))
+
+    fn bind(_: &Bound) -> Self {
+        Self
     }
-    fn write_state(&self, out: &mut Vec<u8>) -> bool {
-        out.extend(self.next.to_le_bytes());
-        for t in [self.eof, self.first, self.lost_from] {
-            out.push(u8::from(t.is_some()));
-            out.extend(t.unwrap_or(0).to_le_bytes());
+
+    fn start(&self, _: Option<Tick>) -> Lately {
+        Lately::default()
+    }
+
+    fn begin(&self, s: &mut Lately, at: Tick, _: &mut Out<'_>) {
+        (s.began, s.at) = (at, at);
+    }
+
+    fn edge(&self, s: &mut Lately, e: &Edge, out: &mut Out<'_>) {
+        s.at = e.at;
+        if e.rose(0) {
+            s.span.get_or_insert_with(|| out.item(SPAN, e.at).id());
+            out.item(PULSE, e.at).close(e.at + 300);
         }
-        true
+    }
+
+    fn cut(&self, s: &mut Lately, cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
+        if let Some(span) = s.span.take() {
+            out.again(span).close(cut.at);
+        }
+        None
+    }
+
+    fn holds(&self, s: &Lately) -> Option<Tick> {
+        Some(s.began.max(s.at - 1_000))
     }
 }
 
-/// The registry with `Late` in it, as decoder `late`.
+/// Holds everything back from the first pulse on, and gives one item over them all at the end. So
+/// what it loses stays unsettled, and every checkpoint after a gap holds it.
+struct Behind;
+
+impl StackedDecoder for Behind {
+    type State = Option<Tick>;
+
+    fn definition() -> Definition {
+        let pulses = UpstreamDecl::new("pulses", Mode::Whole).with_kinds(["pulse"]);
+        Definition::new("behind", 1, Schema::new(vec![KindDecl::new("all")]))
+            .with_versions(1, 1)
+            .with_inputs([pulses])
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) -> Option<Tick> {
+        None
+    }
+
+    fn take(&self, first: &mut Option<Tick>, pulse: &Got<'_>, _: &mut Out<'_>) {
+        first.get_or_insert(pulse.start());
+    }
+
+    fn cut(&self, first: &mut Option<Tick>, cut: Cut, _: Tick, out: &mut Out<'_>) {
+        if cut.by == escapement_tickwave_decode::CutBy::RecordingEnd
+            && let Some(from) = first.take()
+        {
+            out.item(KindId(0), from).close(cut.at);
+        }
+    }
+
+    fn holds(&self, first: &Option<Tick>) -> Option<Tick> {
+        *first
+    }
+}
+
+/// The registry with `Late` and `Behind` in it.
 fn with_late() -> Registry {
-    use escapement_tickwave_decode::{KindDecl, PortDecl, Schema};
-    let schema =
-        Schema::new(vec![KindDecl::new("pulse"), KindDecl::new("span")]).with_open_at_most(2);
-    let def = Definition::new("late", 1, schema)
-        .with_versions(1, 1)
-        .with_ports([PortDecl::new("line")]);
-    let entry = Entry::new(Arc::new(def), "Late", |window| {
-        Box::new(move |_, local| {
-            Box::new(Late {
-                next: local.unwrap_or(0),
-                window,
-                eof: None,
-                first: None,
-                lost_from: None,
-            }) as Box<dyn Decoder>
-        })
-    })
-    .with_restorer(|window| {
-        Box::new(move |_, bytes: &[u8]| {
-            let fail = || escapement_tickwave_decode::StateError::new("not a late state");
-            if bytes.len() != 8 + 3 * 9 {
-                return Err(fail());
-            }
-            let tick = |b: &[u8]| Tick::from_le_bytes(b.try_into().unwrap());
-            let maybe = |k: usize| match bytes[8 + 9 * k] {
-                0 => Ok(None),
-                1 => Ok(Some(tick(&bytes[9 + 9 * k..17 + 9 * k]))),
-                _ => Err(fail()),
-            };
-            Ok(Box::new(Late {
-                next: tick(&bytes[..8]),
-                window,
-                eof: maybe(0)?,
-                first: maybe(1)?,
-                lost_from: maybe(2)?,
-            }) as Box<dyn Decoder>)
-        })
-    });
     let mut reg = registry();
-    reg.decoders.push(entry);
+    reg.decoders.extend([
+        Entry::new("Late", Factory::edges::<Late>()),
+        Entry::new("Behind", Factory::items::<Behind>()),
+    ]);
     reg
 }
 
-/// The SWD recording with `Late` alone on its clock.
+/// The SWD recording with `Late` on its clock, and `Behind` on that.
 fn late() -> (Arc<Recording>, Recipe, Registry) {
     (swd().0, Recipe::parse(LATE).unwrap(), with_late())
 }
@@ -532,6 +505,12 @@ id = "late"
 decoder = "late"
 version = 1
 inputs = { line = "SWCLK" }
+
+[[decode]]
+id = "behind"
+decoder = "behind"
+version = 1
+inputs = { pulses = { analysis = "late" } }
 "#;
 
 #[test]
@@ -670,12 +649,11 @@ fn the_records_summaries_are_the_items_the_pass_closed_of_its_summary_kinds() {
 fn changed(reg: &Registry, name: &str, change: impl Fn(&mut Definition)) -> Registry {
     let mut reg = reg.clone();
     for e in &mut reg.decoders {
-        if e.definition.name == name {
-            let mut d = (*e.definition).clone();
+        if e.definition().name == name {
+            let mut d = (**e.definition()).clone();
             change(&mut d);
-            let (base, r) = (e.clone(), e.clone());
-            *e = Entry::new(Arc::new(d), e.label.clone(), move |w| base.factory(w))
-                .with_restorer(move |w| r.restorer(w).expect("every decoder here restores"));
+            let own = e.factory.clone();
+            e.factory = Factory::by_input(d, move |_| own.clone());
         }
     }
     reg
@@ -851,9 +829,8 @@ fn a_record_of_another_version_or_content_or_broken_is_left_never_a_panic() {
     let w = written(&rec, &recipe, &reg);
     let e = expect(&rec);
     let payload = payload_of(&w.record);
-    // Another version, the one before the overview went by rows or a later one, and another
-    // recording's content.
-    for version in [1, 3] {
+    // Another version, one of the two before it or a later one, and another recording's content.
+    for version in [1, 2, 4] {
         let mut v = payload.clone();
         v[0] = version;
         assert!(rec::Opened::open_whole(&rec::record(&v), &e).is_err());
@@ -939,91 +916,13 @@ fn a_record_of_another_version_or_content_or_broken_is_left_never_a_panic() {
     assert!(used > 0, "some changes leave the record readable");
 }
 
-/// A decoder that says whether its first turn after it was made came with a reply.
-struct First {
-    inner: Box<dyn Decoder>,
-    seen: Arc<Mutex<Vec<bool>>>,
-    first: bool,
-}
-
-impl Decoder for First {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        if std::mem::take(&mut self.first) {
-            let reply = ex.reply();
-            self.seen.lock().unwrap().push(reply.is_some());
-            assert!(
-                reply.is_none(),
-                "a restored decoder's first turn has no reply"
-            );
-        }
-        self.inner.turn(ex)
-    }
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        Some(Box::new(First {
-            inner: self.inner.save()?,
-            seen: self.seen.clone(),
-            first: self.first,
-        }))
-    }
-    fn write_state(&self, out: &mut Vec<u8>) -> bool {
-        self.inner.write_state(out)
-    }
-}
-
-#[test]
-fn a_chain_restored_from_a_record_checkpoint_has_no_reply_on_its_first_turn_and_asks_again() {
-    let (rec, recipe, reg) = late();
-    let w = written(&rec, &recipe, &reg);
-    let mut h = bound(&rec, &recipe, &reg, &[]);
-    let r = Reading::new(
-        rec::Opened::open_whole(&w.record, &expect(&rec)).unwrap(),
-        &h,
-        &recipe,
-    );
-    let seen: Arc<Mutex<Vec<bool>>> = Arc::default();
-    let root = h.index("late").unwrap();
-    let inner: Restorer = (reg.find("late", 1).unwrap())
-        .restorer(recipe::window(&rec))
-        .unwrap();
-    let first = seen.clone();
-    let wrapped: Restorer = Box::new(move |b, bytes| {
-        Ok(Box::new(First {
-            inner: inner(b, bytes)?,
-            seen: first.clone(),
-            first: true,
-        }) as Box<dyn Decoder>)
-    });
-    h.set_restorer(root, wrapped);
-    let at = r.checkpoints(root).unwrap()[3];
-    let window = Span {
-        start: at.entry.consumed,
-        end: at.entry.consumed + 50_000,
-    };
-    let d = r
-        .derive(&mut h, root, window, at, frame_of(&r, &w.record, at))
-        .unwrap();
-    h.run_until(|h| h.window_settled(d.window)).unwrap();
-    let run = h.window_run(d.window, root).unwrap();
-    assert!(
-        run.consumed() >= window.end,
-        "it read on from the checkpoint"
-    );
-    assert_eq!(*seen.lock().unwrap(), [false], "one first turn, no reply");
-}
-
 #[test]
 fn the_density_overview_counts_each_row_the_pass_closed_where_its_items_start() {
     let (rec, recipe) = swd();
     let reg = registry();
     let w = written(&rec, &recipe, &reg);
     let binding = recipe
-        .bind(
-            &reg,
-            &rec,
-            recipe::window(&rec),
-            &[],
-            HostOptions::default(),
-        )
+        .bind(&reg, &rec, &[], HostOptions::default())
         .unwrap();
     let mut h = binding.host;
     for b in &binding.analyses {
@@ -1281,7 +1180,6 @@ fn a_checkpoint_may_be_taken_after_any_step_and_restores_from_a_host_keeping_ite
     let root = h.index("swd").unwrap();
     let mut behind = 0;
     while h.step().unwrap() && h.finished(root).is_none() {
-        assert!(h.quiet_below(root));
         // The store keeps closed items behind the input taken; a checkpoint leaves them out.
         let consumed = h.consumed(root);
         let mut items = h.store(root).items().values();
@@ -1435,10 +1333,10 @@ fn a_checkpoint_holding_losses_restores_them_and_a_window_across_them_holds_the_
     let (recipe, reg) = (Recipe::parse(LATE).unwrap(), with_late());
     let w = written(&rec, &recipe, &reg);
     let lossy: Vec<_> = (checkpoints_of(&rec, &w, 0).into_iter())
-        .filter(|(_, c)| !c.analyses[0].run.lost.is_empty())
+        .filter(|(_, c)| !c.analyses[1].run.lost.is_empty())
         .collect();
     assert!(lossy.len() >= 3, "{} checkpoints hold losses", lossy.len());
-    let (gap_from, gap_to) = lossy[0].1.analyses[0].run.lost[0];
+    let (gap_from, gap_to) = lossy[0].1.analyses[1].run.lost[0];
     assert!(gap_to > gap_from && gap_to <= lossy[0].0.consumed);
     let every = unbroken(&rec, &recipe, &reg);
     let mut h = bound(&rec, &recipe, &reg, &[]);
@@ -1447,7 +1345,7 @@ fn a_checkpoint_holding_losses_restores_them_and_a_window_across_them_holds_the_
         &h,
         &recipe,
     );
-    let root = h.index("late").unwrap();
+    let (root, behind) = (h.index("late").unwrap(), h.index("behind").unwrap());
     let all = r.checkpoints(root).unwrap().to_vec();
     for (e, c) in &lossy[..3] {
         let at = *all.iter().find(|a| a.entry == *e).unwrap();
@@ -1459,15 +1357,18 @@ fn a_checkpoint_holding_losses_restores_them_and_a_window_across_them_holds_the_
         let d = r
             .derive(&mut h, root, span, at, frame_of(&r, &w.record, at))
             .unwrap();
-        h.run_until(|h| h.window_settled(d.window)).unwrap();
-        let run = h.window_run(d.window, root).unwrap();
+        let run = h.window_run(d.window, behind).unwrap();
         let lost: Vec<(Tick, Tick)> = run.lost().iter().map(|s| (s.start, s.end)).collect();
         assert_eq!(
-            lost, c.analyses[0].run.lost,
+            lost, c.analyses[1].run.lost,
             "the losses restored, still unsettled"
         );
-        let items = run.store().items().values().cloned().collect::<Vec<_>>();
-        let got = in_window([("late".to_owned(), items)].into_iter(), span);
+        h.run_until(|h| h.window_settled(d.window)).unwrap();
+        let got = [("late", root), ("behind", behind)].map(|(n, a)| {
+            let items = h.window_run(d.window, a).unwrap().store().items();
+            (n.to_owned(), items.values().cloned().collect::<Vec<_>>())
+        });
+        let got = in_window(got.into_iter(), span);
         alike(&got, &of_window(&every, span), &every, span).unwrap();
         h.retire(d.window);
     }
@@ -1487,110 +1388,50 @@ fn a_checkpoint_holding_losses_restores_them_and_a_window_across_them_holds_the_
     );
     // More losses than the host holds: refused, and taken by a host that holds as many.
     let mut held = c.clone();
-    held.analyses[0].recent.clear();
-    let lost = held.analyses[0].run.lost.len();
+    held.analyses.iter_mut().for_each(|a| a.recent.clear());
+    let lost = held.analyses[1].run.lost.len();
     for (at_most, ok) in [(lost - 1, false), (lost, true)] {
         let mut o = HostOptions::default();
         o.recent_at_most = at_most;
-        let h = (recipe.bind(&reg, &rec, recipe::window(&rec), &[], o))
-            .unwrap()
-            .host;
+        let h = (recipe.bind(&reg, &rec, &[], o)).unwrap().host;
         let r = h.checkpoint_from_data(root, e.consumed, e.observed, &held);
         assert_eq!(r.is_ok(), ok, "{lost} losses, {at_most} held");
     }
 }
 
 #[test]
-fn a_restored_run_refuses_to_open_again_an_id_it_holds_as_recent_as_the_live_host_does() {
-    use escapement_tickwave_decode::{Batch, Op, Refusal, Refused};
+fn more_recent_ids_than_the_host_holds_are_refused() {
     let (rec, recipe, reg) = late();
     let w = written(&rec, &recipe, &reg);
     let (e, c) = (checkpoints_of(&rec, &w, 0).into_iter())
         .find(|(_, c)| !c.analyses[0].recent.is_empty())
         .expect("a checkpoint holding recent ids");
-    let mut h = bound(&rec, &recipe, &reg, &[]);
-    let root = h.index("late").unwrap();
-    let cut = h
-        .checkpoint_from_data(root, e.consumed, e.observed, &c)
-        .unwrap();
-    let span = Span {
-        start: e.consumed,
-        end: e.consumed + 1_000,
-    };
-    let d = h.derive_from(root, span, &cut).unwrap();
-    let run = h.window_run(d.window, root).unwrap().id();
-    let recent = c.analyses[0].recent[0];
-    let id = Id {
-        anchor: recent.anchor,
-        kind: escapement_tickwave_decode::KindId(recent.kind),
-        disc: recent.disc,
-    };
-    let open = |id: Id| Op::Open {
-        id,
-        parent: None,
-        start: id.anchor,
-    };
-    let refused = h.submit(Batch::new(run, 0, vec![open(id)]));
-    assert!(
-        matches!(
-            refused,
-            Err(Refusal::Lifecycle {
-                why: Refused::Reopened,
-                ..
-            })
-        ),
-        "{refused:?}"
-    );
-    // The live host's forward run where it took the checkpoint, its next batch's number read from
-    // the refusal of a wrong one: the same open refused alike.
-    let mut live = bound(&rec, &recipe, &reg, &[]);
-    let lr = live.index("late").unwrap();
-    while live.consumed(lr) < e.consumed {
-        assert!(live.step().unwrap());
-    }
-    assert_eq!(live.consumed(lr), e.consumed);
-    let forward = live.run_id(lr);
-    let Err(Refusal::BatchOrder { expected, .. }) =
-        live.submit(Batch::new(forward, u64::MAX, vec![open(id)]))
-    else {
-        panic!("a batch out of order");
-    };
-    let refused = live.submit(Batch::new(forward, expected, vec![open(id)]));
-    assert!(
-        matches!(
-            refused,
-            Err(Refusal::Lifecycle {
-                why: Refused::Reopened,
-                ..
-            })
-        ),
-        "live: {refused:?}"
-    );
-    let fresh = Id {
-        disc: id.disc + 1_000,
-        ..id
-    };
-    let mut d2 = bound(&rec, &recipe, &reg, &[]);
-    let cut2 = d2
-        .checkpoint_from_data(root, e.consumed, e.observed, &c)
-        .unwrap();
-    let w2 = d2.derive_from(root, span, &cut2).unwrap();
-    let run2 = d2.window_run(w2.window, root).unwrap().id();
-    assert!(
-        d2.submit(Batch::new(run2, 0, vec![open(fresh)])).is_ok(),
-        "an id it doesn't hold is opened"
-    );
-    // More recent ids than the host holds: refused, and taken by a host that holds as many.
     let held = c.analyses.iter().map(|a| a.recent.len()).max().unwrap();
     assert!(c.analyses.iter().all(|a| a.run.lost.len() < held));
     for (at_most, ok) in [(held - 1, false), (held, true)] {
         let mut o = HostOptions::default();
         o.recent_at_most = at_most;
-        let h = (recipe.bind(&reg, &rec, recipe::window(&rec), &[], o))
-            .unwrap()
-            .host;
+        let h = (recipe.bind(&reg, &rec, &[], o)).unwrap().host;
+        let root = h.index("late").unwrap();
         let r = h.checkpoint_from_data(root, e.consumed, e.observed, &c);
         assert_eq!(r.is_ok(), ok, "{held} recent ids, {at_most} held");
+    }
+}
+
+#[test]
+fn a_checkpoint_whose_decoder_stopped_elsewhere_is_refused() {
+    let (rec, recipe, reg) = late();
+    let w = written(&rec, &recipe, &reg);
+    let (e, c) = checkpoints_of(&rec, &w, 0).swap_remove(0);
+    let h = (recipe.bind(&reg, &rec, &[], HostOptions::default()))
+        .unwrap()
+        .host;
+    let root = h.index("late").unwrap();
+    let at = |consumed| h.checkpoint_from_data(root, consumed, e.observed, &c);
+    assert!(at(e.consumed).is_ok());
+    for off in [-1, 1] {
+        let why = at(e.consumed + off).err().unwrap().to_string();
+        assert!(why.contains("elsewhere"), "{off}: {why}");
     }
 }
 
@@ -1623,7 +1464,7 @@ fn a_recipe_listing_an_analysis_before_what_it_reads_writes_the_same_record_and_
     assert_eq!(order, ["swd", "adi", "mem", "sessions", "clock"]);
     // Read with tables in another order: each analysis matched by id, and a window derived from
     // each checkpoint of the SWD chain holds what an unbroken pass holds there. The host takes the
-    // analyses in another order, so a window settles after other turns: an item one holds open
+    // analyses in another order, so a window settles after other steps: an item one holds open
     // another may have closed, each as `alike` allows.
     let other = at(&["clock", "mem", "sessions", "adi", "swd"]);
     let every = unbroken(&rec, &recipe, &reg);
@@ -1656,7 +1497,7 @@ fn a_recipe_listing_an_analysis_before_what_it_reads_writes_the_same_record_and_
     }
 }
 
-/// A chain held takes no turns, so no forward pass runs over it, while a window derived beside it
+/// A chain held takes no steps, so no forward pass runs over it, while a window derived beside it
 /// from the record's checkpoint settles and another chain runs. Let go, it runs from where it was
 /// held; a run that replaces it, as a change of its settings starts, isn't held.
 #[test]
@@ -1698,11 +1539,11 @@ fn a_held_chain_runs_no_pass_while_a_window_derives_beside_it() {
     let turnaround = escapement_tickwave_decode::Setting::Int(2);
     h.rebind(swd, &[("turnaround", turnaround)]).unwrap();
     assert!(h.run_id(swd) != before && !h.held(swd) && !h.held(sessions));
-    assert!(h.step().unwrap(), "the new run takes turns");
+    assert!(h.step().unwrap(), "the new run takes steps");
 }
 
 /// Where a window derived from the record holds a session and its group open across its end, the
-/// record's closed items take their places once the window takes no more turns, each a change its
+/// record's closed items take their places once the window has settled, each a change its
 /// store's log names; while the window runs, nothing changes. The summaries' own store holds
 /// every one, closed.
 #[test]
@@ -1889,9 +1730,7 @@ fn at_checkpoints(
         while next.next_if(|(c, _)| *c < at).is_some() {
             missed += 1;
         }
-        if h.quiet_below(id)
-            && let Some((_, want)) = next.next_if(|(c, _)| *c == at)
-        {
+        if let Some((_, want)) = next.next_if(|(c, _)| *c == at) {
             match h.checkpoint_data(id) {
                 Ok((_, _, got)) if got == want => same += 1,
                 _ => differ += 1,
@@ -1934,10 +1773,10 @@ fn an_output_only_setting_leaves_the_state_at_every_checkpoint_and_the_burst_gap
 }
 
 /// A record's checkpoints restore a chain whose settings differ from the record's only in those
-/// cJTAG marks output-only, every analysis that reads cJTAG at contract 1.2 and reading none of
-/// the fields they change, the packets' driver; not where a setting reaches a state, upstream or
-/// in a middle layer, nor without the mark, nor where JTAG takes drivers or reads every field of
-/// a packet. The changed analysis and what reads it take neither summaries nor an overview.
+/// cJTAG marks output-only, JTAG reading none of the fields they change, the packets' driver; not
+/// where a setting reaches a state, upstream or in a middle layer, nor without the mark, nor where
+/// JTAG reads every field of a packet. The changed analysis and what reads it take neither
+/// summaries nor an overview.
 #[test]
 fn a_chains_checkpoints_restore_where_only_output_only_settings_differ() {
     let reg = registry();
@@ -1997,12 +1836,6 @@ fn a_chains_checkpoints_restore_where_only_output_only_settings_differ() {
     let reads_all = changed(&reg, "jtag", every_field);
     assert!(!reading(&tdo, &reads_all).0, "JTAG reads the driver");
     assert!(reading(&pad, &reads_all).0, "JTAG reads no driver");
-    // JTAG of contract 1.1, which takes who drives.
-    let older = changed(&reg, "jtag", |d| {
-        every_field(d);
-        d.contract = Contract { major: 1, minor: 1 };
-    });
-    assert!(!reading(&pad, &older).0, "JTAG takes drivers");
 
     // JTAG-DP's TAP, a middle layer of the JTAG-DAP fixture's chain.
     let (rec, recipe) = jtag_dap();
@@ -2080,18 +1913,9 @@ fn a_window_from_a_checkpoint_under_an_output_only_setting_holds_what_a_pass_und
 }
 
 #[test]
-fn a_summary_cut_has_a_declared_cause_and_a_decoder_that_states_cuts() {
+fn a_summary_cut_has_a_declared_cause() {
     let (rec, recipe) = swd();
     let reg = registry();
-    // Nor does one of that contract name the fields it reads.
-    let old = changed(&reg, "swd-sessions", |d| {
-        d.contract = Contract { major: 1, minor: 1 };
-        for input in &mut d.inputs {
-            if let InputDecl::Upstream(up) = input {
-                up.fields.clear();
-            }
-        }
-    });
     let w = written(&rec, &recipe, &reg);
     let mut items = w
         .head
@@ -2104,7 +1928,7 @@ fn a_summary_cut_has_a_declared_cause_and_a_decoder_that_states_cuts() {
     let h = bound(&rec, &recipe, &reg, &[]);
     let a = h.index("sessions").unwrap();
     for raw in [
-        0x1000, 0x1001, 0x2000, 0x2001, 0x1100, 0x1101, 0x3000, 0xffff,
+        0x1000, 0x1001, 0x2000, 0x2001, 0x3000, 0x3001, 0x1100, 0x3100, 0x1101, 0x4000, 0xffff,
     ] {
         let rec::ItemState::Closed { cause, .. } = &mut items[0].state else {
             panic!()
@@ -2113,17 +1937,8 @@ fn a_summary_cut_has_a_declared_cause_and_a_decoder_that_states_cuts() {
         let decoded = h.summaries_from_data(a, &items);
         assert_eq!(
             decoded.is_ok(),
-            matches!(raw, 0x1000 | 0x1001 | 0x2000 | 0x2001),
+            matches!(raw & 0xfff, 0 | 1) && raw >> 12 <= 3,
             "{raw:x}"
         );
     }
-    let old = bound(&rec, &recipe, &old, &[]);
-    let rec::ItemState::Closed { cause, .. } = &mut items[0].state else {
-        panic!()
-    };
-    *cause = Some(0x1000);
-    assert!(
-        old.summaries_from_data(old.index("sessions").unwrap(), &items)
-            .is_err()
-    );
 }

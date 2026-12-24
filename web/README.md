@@ -141,7 +141,8 @@ page shares one source per URL.
 `tickwave.js` registers a loader for `.tickwave` URLs, in any case, and for local files made into
 URLs with `registerFile(file)`. A loader registered later is asked first. While the page loads, a
 URL no loader takes waits for one; after that, it's refused (`TickwaveNoLoader`). Each recording is
-opened once, in one worker that holds the WASM module.
+opened once, in the page's one worker, which compiles the WASM module once and gives each recording
+an instance of its own.
 
 - The footer comes first, by HTTP Range: the file's last 32 KiB (`bytes=-32768`), then the rest of
   the footer if it's longer. It holds the header, the top of each channel's index, and each
@@ -183,10 +184,17 @@ opened once, in one worker that holds the WASM module.
 - An address on the page's own site can lead to a recording on another site. A read from the end
   then fails, as it takes a preflight, and the file is read from its start, as any on another site.
 - A local file reads through `File.slice`.
-- The recordings on a page keep 192 MiB between them. Seven eighths hold what they decoded, blocks
-  and index pages, in one cache that lets go of the least recently used first, whichever
-  recording's it is. The last eighth holds the bytes they read, an even share each, so what the
-  cache let go of decodes again without another request while its bytes are still there.
+- The recordings on a page keep 192 MiB between them (`src/wasm/instances.ts`). Each may keep up to
+  one level, the highest at which they fit, so a small one keeps all it needs and the large ones
+  share the rest evenly. Seven eighths of a recording's part hold what it decoded, blocks and index
+  pages, and the least recently used goes first. The last eighth holds the bytes it read, so what was
+  let go of decodes again without another request while its bytes are still there.
+- An instance's memory only grows, and comes back when the instance is dropped. A recording that no
+  element has shown for 10 s drops its own. Where a page's instances take more than twice what the
+  recordings may keep, or number more than 64, those used longest ago are dropped too. The worker
+  keeps each recording's footer, so the next read makes a new instance without asking for it again.
+- A fault inside the decoder ends the read it happens in (`TickwaveFault`), and that recording's
+  instance. The next read of the recording has a new one, and the page's others go on as they were.
 - An aborted request stops at once. A read it started goes on, and its bytes are kept, so a request
   that takes its place, as a view's next window takes its last one's, finds them there, or shares
   the read while it's under way. Bytes that don't decode are let go of, and the next request reads
@@ -197,9 +205,10 @@ opened once, in one worker that holds the WASM module.
 The module reads a span through `crates/view`, as the native viewer does, and a bundled sidecar's
 annotations with it. A request asks it for an answer; where it lacks bytes it names every range it
 can tell it needs, and the worker (`src/wasm/opened.ts`) reads those, hands them in and asks again.
-It keeps each annotation part it has read for as long as the recording is open, outside
-`cacheBytes`, and refuses a read that would take them past 256 MiB. Each answer for annotations
-holds all of those read so far.
+An instance keeps each annotation part it has read, outside `cacheBytes`, and refuses a read that
+would take them past 256 MiB; a new instance reads them again when annotations are next asked for.
+Each answer for annotations holds all of those read so far, and the page has one list of them for
+every element that shows the recording.
 
 `scripts/answers.ts` records what one build answers over a set of recordings, with the ranges and
 round trips each answer took, and checks another build against the record:

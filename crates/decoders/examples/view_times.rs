@@ -78,7 +78,7 @@ fn work(
             told = Instant::now();
             let chain = |w: Option<WindowId>| {
                 w.and_then(|w| h.window_run(w, root))
-                    .map(|r| format!("consumed {} quiet {}", r.consumed(), r.quiet_below()))
+                    .map(|r| format!("consumed {}", r.consumed()))
             };
             eprintln!(
                 "{:.1} s: {steps} steps, ran {ran}; forward consumed {} finished {:?}; live {:?} {:?}; shown {:?}",
@@ -93,7 +93,7 @@ fn work(
         if let Some((id, w, asked)) = live {
             let drawn = h
                 .window_run(id, root)
-                .is_some_and(|r| r.consumed() >= w.end && r.quiet_below());
+                .is_some_and(|r| r.consumed() >= w.end);
             if drawn {
                 asks.lock()
                     .map_err(|_| "poisoned")?

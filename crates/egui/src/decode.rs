@@ -61,7 +61,7 @@ pub enum Progress {
     Binding,
     /// Each analysis's, in the order of their tracks.
     Running(Vec<Reached>),
-    /// Why binding or a turn was refused.
+    /// Why binding was refused, or a read failed.
     Refused(String),
     /// Released, until `reopen`.
     Released,
@@ -1964,7 +1964,6 @@ fn panel(
             .collect(),
         ask: &mut ask,
         beyond,
-        legacy_ends: state.panel.selected.is_some_and(|(k, _)| r.legacy_ends(k)),
         selected_provisional: state
             .panel
             .selected
@@ -2066,7 +2065,6 @@ fn dialog(
                     inputs,
                     label: &l.name,
                     definition: r.host.definition(l.id),
-                    legacy_ends: r.legacy_ends(k),
                     bound: r.host.settings(l.id),
                     reads: l.reads,
                     done: r.done(k),

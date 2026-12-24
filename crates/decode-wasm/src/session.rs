@@ -245,7 +245,7 @@ impl Session {
         let analyses: Vec<Json> = (0..r.lanes.len()).map(|k| self.analysis(k)).collect();
         let decoders: Vec<Json> = (self.registry.decoders.iter())
             .map(|e| {
-                let d = &e.definition;
+                let d = e.definition();
                 let ports: Vec<Json> = (d.ports.iter())
                     .map(|p| json!({"name": p.name.as_ref(), "optional": p.optional, "about": p.about.as_deref()}))
                     .collect();
@@ -262,9 +262,9 @@ impl Session {
         // recording's channels as a form starts them, and each decoder that reads an analysis
         // here, at once.
         let wire: Vec<Json> = (self.registry.decoders.iter().enumerate())
-            .filter(|(_, e)| e.definition.wire_input().is_some())
+            .filter(|(_, e)| e.definition().wire_input().is_some())
             .map(|(k, e)| {
-                let d = &e.definition;
+                let d = e.definition();
                 let one = recipe::Analysis {
                     id: d.name.to_string(),
                     decoder: d.name.to_string(),
@@ -299,7 +299,7 @@ impl Session {
             .collect();
         let fits: Vec<Json> = (r.fits(&self.registry, &self.recipe).into_iter())
             .map(|(k, e, port)| {
-                let d = &self.registry.decoders[e].definition;
+                let d = self.registry.decoders[e].definition();
                 let one = recipe::Analysis {
                     id: d.name.to_string(),
                     decoder: d.name.to_string(),
@@ -358,7 +358,7 @@ impl Session {
                 let Some(e) = self.registry.find(&t.decoder, t.version) else {
                     return json!([]);
                 };
-                let def = &e.definition;
+                let def = e.definition();
                 let read = (t.inputs.iter()).find_map(|(_, i)| match i {
                     recipe::Input::Analysis(x) => Some(x.as_str()),
                     recipe::Input::Channel(_) => None,
@@ -454,7 +454,6 @@ impl Session {
             "id": name,
             "label": lane.name,
             "decoder": def.name.as_ref(),
-            "legacyEnds": r.legacy_ends(k),
             "version": def.version,
             "reads": lane.reads,
             "lanes": lanes,
@@ -1097,7 +1096,6 @@ impl Session {
         };
         let tb = r.recording.timebase();
         let mut sel = selected::selected(&analyses, &found, a, item, tb);
-        sel.legacy_ends = r.legacy_ends(a);
         if unknown_end(item, r.source(a, &window).provisional) {
             sel.status = END_UNKNOWN.to_owned();
         }
@@ -1137,7 +1135,6 @@ impl Session {
             "end": end,
             "frameEnd": frame_end,
             "cut": item.cut.map(|c| c.code()),
-            "legacyEnds": sel.legacy_ends,
             "kind": sel.kind,
             "summary": lane.schema.kind(item.id.kind).is_some_and(|k| k.summary),
             "heading": sel.heading,
@@ -1435,7 +1432,7 @@ impl Session {
                 };
                 for (name, v) in t.settings.iter_mut() {
                     let Some(decl) = e
-                        .definition
+                        .definition()
                         .settings
                         .iter()
                         .find(|d| d.name.as_ref() == name)
@@ -1924,8 +1921,7 @@ fn look_name(look: cite::Look) -> &'static str {
 mod tests {
     use super::*;
     use escapement_tickwave_decode::{
-        Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, Observation, SeqDecl,
-        Span, Value,
+        Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, SeqDecl, Span, Value,
     };
 
     /// A write's data part, its sequence's first cell 80 ticks, as after a turnaround held, and
@@ -1947,7 +1943,11 @@ mod tests {
         );
         f.span = Some(Span { start: 0, end: 700 });
         item.fields = vec![f];
-        let cell = |start, end| Element::new(1, Observation::Wire(start), Span { start, end });
+        let cell = |start, end| Element {
+            at: start,
+            cell: Span { start, end },
+            value: 1,
+        };
         let cells =
             std::iter::once(cell(0, 80)).chain((0..31).map(|i| cell(80 + i * 20, 100 + i * 20)));
         item.seqs = vec![(SeqId(0), cells.collect())];

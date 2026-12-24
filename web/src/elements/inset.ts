@@ -389,6 +389,7 @@ export class TickwaveInset extends TickwaveElement {
   #becameHidden(): void {
     if (this.#visible) this.#hiddenAt = performance.now();
     this.#visible = false;
+    this.showsRecording(null);
     cancelAnimationFrame(this.#sweepFrame);
     this.#sweepFrame = 0;
   }
@@ -402,6 +403,7 @@ export class TickwaveInset extends TickwaveElement {
     let fresh = false;
     if (!this.#visible) {
       this.#visible = true;
+      this.showsRecording(this.getAttribute("src"));
       // A tap can close and reopen an inset as the finger lifts; that is not a new appearance.
       this.#sweepWanted = performance.now() - this.#hiddenAt >= REAPPEAR_MS;
       if (this.#sweepWanted) this.#plot.reveal = this.#plot.layout?.plotLeft ?? 0;
@@ -442,6 +444,8 @@ export class TickwaveInset extends TickwaveElement {
 
   protected update(): void {
     const src = this.getAttribute("src");
+    // A closed popover's inset shows nothing.
+    if (this.#visible) this.showsRecording(src);
     if (!src) return;
     const annotations = this.getAttribute("annotations");
     const key = `${src}\n${annotations ?? ""}`;

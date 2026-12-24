@@ -4,7 +4,6 @@
 mod common;
 
 use common::*;
-use escapement_tickwave_decode::contract::run::{edges, items};
 use escapement_tickwave_decode::{
     AnalysisId, BindError, Host, Id, InputSpec, Item, KindId, Ref, Setting, Span, Status, Tick,
     Time, name,
@@ -84,11 +83,9 @@ fn run_reading(w: Wires, settings: &[(&str, Setting)], most: usize) -> (Host, [A
 fn bound(w: Wires, settings: &[(&str, Setting)], most: usize) -> (Host, [AnalysisId; 2]) {
     let mut h = Host::default();
     let input = common::wire(Few { of: w, most }, None);
-    let (def, swd) = (swd::definition(), edges::<swd::Swd>());
-    let s = add(&mut h, "swd", def, input, swd, &[]);
-    let (def, on) = (sessions::definition(), InputSpec::Upstream(s));
-    let makes = items::<sessions::Sessions>();
-    let a = add(&mut h, "sessions", def, on, makes, settings);
+    let s = add(&mut h, "swd", swd::factory(), input, &[]);
+    let (factory, on) = (sessions::factory(), InputSpec::Upstream(s));
+    let a = add(&mut h, "sessions", factory, on, settings);
     (h, [s, a])
 }
 
@@ -471,12 +468,9 @@ fn its_settings_are_times_its_wires_ticks_convert() {
             from: Tick,
             upto: Tick,
             most: usize,
-            cancel: &std::sync::atomic::AtomicBool,
-        ) -> Result<
-            Option<escapement_tickwave_decode::Window>,
-            escapement_tickwave_decode::SourceError,
-        > {
-            self.0.window(from, upto, most, cancel)
+        ) -> Result<escapement_tickwave_decode::Window, escapement_tickwave_decode::SourceError>
+        {
+            self.0.window(from, upto, most)
         }
         fn binding(&self) -> escapement_tickwave_decode::Binding {
             self.0.binding()
@@ -491,24 +485,9 @@ fn its_settings_are_times_its_wires_ticks_convert() {
         source: Box::new(Untimed(w)),
         local: None,
     };
-    let s = h.add(
-        name("swd"),
-        swd::definition(),
-        source,
-        edges::<swd::Swd>().factory,
-        &[],
-        all(),
-    );
+    let s = h.add(name("swd"), swd::factory(), source, &[], all());
     let up = InputSpec::Upstream(s.unwrap());
-    let factory = items::<sessions::Sessions>().factory;
-    let a = h.add(
-        name("sessions"),
-        sessions::definition(),
-        up,
-        factory,
-        &[],
-        all(),
-    );
+    let a = h.add(name("sessions"), sessions::factory(), up, &[], all());
     assert_eq!(a.err(), Some(BindError::NoTick(name("pause"))));
 }
 
@@ -594,13 +573,13 @@ fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
 fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     let (mut h, [s, a]) = bound(two_sessions(), &[pause()], 20);
     let written = run_restored(&mut h, s, 1);
-    let restorer = items::<sessions::Sessions>().restorer;
+    let restorer = sessions::factory();
     refuses_broken_states(&restorer, h.settings(a), &written[1]);
 }
 
 #[test]
 fn only_a_proven_pause_before_loss_or_eof_ends_a_session() {
-    use escapement_tickwave_decode::Cut::*;
+    use escapement_tickwave_decode::CutBy::*;
     let (b, starts) = bits(&[dp_read(0, 1), dp_read(4, 2)]);
     for (count, partial) in [(0, false), (1, true), (4, true), (12, true), (20, true)] {
         let n = starts[1] + count;
@@ -665,7 +644,7 @@ fn a_partial_request_survives_a_gap_across_reads_and_checkpoint_restarts() {
         }
         let got = of(&h, a, sessions::SESSION);
         assert_eq!(got.len(), 2);
-        assert_eq!(got[0].cut, Some(escapement_tickwave_decode::Cut::Gap));
+        assert_eq!(got[0].cut, Some(escapement_tickwave_decode::CutBy::Gap));
         assert_eq!(got[1].cut, None);
     }
 }

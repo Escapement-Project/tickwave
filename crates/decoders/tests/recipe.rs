@@ -3,7 +3,6 @@
 
 #![cfg(feature = "recipe")]
 
-use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::recipe::{self, Input, Recipe, RecipeError};
 use escapement_tickwave_decode::{
     Host, HostOptions, InputSpec, Span, Tick, name, wire::WireSource,
@@ -52,8 +51,6 @@ inputs = { transfers = { analysis = "swd" } }
 #[test]
 fn a_recipe_binds_what_code_binds_by_hand() {
     let rec = fixture();
-    let window = recipe::window(&rec);
-    assert_eq!(window, 100_000, "100 µs at the fixture's 1 GS/s");
     let r = Recipe::parse(SWD).unwrap();
     assert_eq!(r.analyses[0].label.as_deref(), Some("SWD"));
     assert_eq!(
@@ -61,7 +58,7 @@ fn a_recipe_binds_what_code_binds_by_hand() {
         [("transfers".to_owned(), Input::Analysis("swd".to_owned()))]
     );
     let bound = r
-        .bind(&registry(), &rec, window, &all(), HostOptions::default())
+        .bind(&registry(), &rec, &all(), HostOptions::default())
         .unwrap();
     let clock = rec.channel("SWCLK").unwrap();
     let names: Vec<_> = (bound.analyses.iter())
@@ -89,12 +86,11 @@ fn a_recipe_binds_what_code_binds_by_hand() {
     let s = by_hand
         .add(
             name("swd"),
-            swd::definition(),
+            swd::factory(),
             InputSpec::Wire {
                 source: Box::new(WireSource::new(rec.clone(), vec![clock, data]).unwrap()),
                 local: None,
             },
-            run::edges::<swd::Swd>().factory,
             &[swd::turnaround(1)],
             all(),
         )
@@ -102,9 +98,8 @@ fn a_recipe_binds_what_code_binds_by_hand() {
     let a = by_hand
         .add(
             name("adi"),
-            adiv5::adi_definition(),
+            adiv5::adi_factory(),
             InputSpec::Upstream(s),
-            run::items::<adiv5::Adi>().factory,
             &[],
             all(),
         )
@@ -112,9 +107,8 @@ fn a_recipe_binds_what_code_binds_by_hand() {
     let m = by_hand
         .add(
             name("mem"),
-            adiv5::mem_definition(),
+            adiv5::mem_factory(),
             InputSpec::Upstream(a),
-            run::items::<adiv5::Mem>().factory,
             &[],
             all(),
         )
@@ -133,7 +127,7 @@ fn every_rule_of_the_table_is_held_to() {
     let rec = fixture();
     let bind = |text: &str| -> Result<Host, RecipeError> {
         Ok(Recipe::parse(text)?
-            .bind(&registry(), &rec, 100_000, &[], HostOptions::default())?
+            .bind(&registry(), &rec, &[], HostOptions::default())?
             .host)
     };
     let wire = |extra: &str| {
@@ -268,13 +262,7 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
         let channels: Vec<String> = rec.channels().iter().map(|c| c.name.clone()).collect();
         let recipe = reg.presets[preset].recipe.on_channels(&reg, &channels);
         let mut h = recipe
-            .bind(
-                &reg,
-                &rec,
-                recipe::window(&rec),
-                &all(),
-                HostOptions::default(),
-            )
+            .bind(&reg, &rec, &all(), HostOptions::default())
             .unwrap()
             .host;
         h.run_until(|_| false).unwrap();
@@ -294,8 +282,7 @@ fn a_table_that_doesnt_bind_is_left_out_with_what_reads_it_and_the_rest_decode()
     let reg = registry();
     let closes = |text: &str| {
         let recipe = Recipe::parse(text).unwrap();
-        let window = recipe::window(&rec);
-        let mut r = recipe.bind_rest(&reg, &rec, window, &[], HostOptions::default());
+        let mut r = recipe.bind_rest(&reg, &rec, &[], HostOptions::default());
         r.binding.host.run_until(|_| false).unwrap();
         let bound = |id: &str| r.binding.host.index(id);
         let counted: Vec<_> = (r.recipe.analyses.iter())
@@ -368,15 +355,15 @@ fn a_table_that_doesnt_bind_is_left_out_with_what_reads_it_and_the_rest_decode()
     assert_eq!((counted.len(), said.len()), (0, 1), "none left");
 }
 
-/// Each reference decoder writes its state, so the registry holds what makes one from it, and
-/// marks as summary kinds the sessions', the UART's and the clock's own: each session, each SWD
-/// group, each stretch's rate and each clock example.
+/// Each reference decoder has an output and a state version, and the sessions', the UART's and the
+/// clock's own kinds are summary kinds: each session, each SWD group, each stretch's rate and each
+/// clock example.
 #[test]
-fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds() {
+fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
     let r = registry();
     let mut summaries = vec![];
     for e in &r.decoders {
-        let d = &e.definition;
+        let d = e.definition();
         let versions = match d.name.as_ref() {
             "swd" => (4, 3),
             "uart" => (1, 1),
@@ -384,7 +371,6 @@ fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds()
             _ => (3, 2),
         };
         assert_eq!((d.output, d.state), versions, "{}", d.name);
-        assert!(e.restorer(64).is_some(), "{} has no restorer", d.name);
         for k in d.schema.kinds.iter().filter(|k| k.summary) {
             summaries.push(format!("{}/{}", d.name, k.name));
         }
@@ -407,7 +393,7 @@ fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds()
 fn every_decoders_every_setting_has_a_label() {
     let mut unlabelled = vec![];
     for e in &registry().decoders {
-        let d = &e.definition;
+        let d = e.definition();
         for s in &d.settings {
             match s.label.as_deref() {
                 Some(l) if !l.is_empty() && l != s.name.as_ref() => {}
@@ -417,7 +403,7 @@ fn every_decoders_every_setting_has_a_label() {
     }
     assert_eq!(unlabelled, Vec::<String>::new());
     let settings: usize = (registry().decoders.iter())
-        .map(|e| e.definition.settings.len())
+        .map(|e| e.definition().settings.len())
         .sum();
     assert!(settings >= 16, "{settings} settings");
 }

@@ -8,7 +8,7 @@ use crate::{
         *,
     },
     host::Bound,
-    output::{Id, Span, Tick},
+    output::{Element, Id, Span, Tick},
     schema::Definition,
 };
 use std::sync::Mutex;

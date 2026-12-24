@@ -10,14 +10,13 @@
 //! written as its most common lengths where those lie within a tick of its bursts' median, and as
 //! that median otherwise.
 
-use escapement_tickwave_decode::contract::{Cut, Edge, EdgeDecoder, Out, Val, Why};
 use escapement_tickwave_decode::{
-    Bound, Cause, Definition, FieldId, FieldType, Id, KindDecl, KindId, Label, Measure, Notation,
-    PortDecl, Schema, SettingDecl, SettingId, Status, Tick, TickLength, Time, field,
+    Bound, Cause, Cut, CutBy, Definition, Edge, EdgeDecoder, Factory, FieldId, FieldType, Id,
+    KindDecl, KindId, Label, Measure, Notation, Out, PortDecl, Schema, SettingDecl, SettingId,
+    Status, Tick, TickLength, Time, Val, field,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 pub const CLOCK_PORT: u8 = 0;
 
@@ -97,26 +96,8 @@ pub fn schema() -> Schema {
     .with_open_at_most(2)
 }
 
-pub fn definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("clock", 1, schema())
-            .with_versions(3, 2)
-            .with_ports([PortDecl::new("clock").about("The clock, read at its rises.")])
-            .with_settings(vec![
-                SettingDecl::time("pause", Time::ms(20))
-                    .label("Pause between sessions")
-                    .about("A pause between rises longer than this ends a session."),
-                SettingDecl::time("gap", Time::us(5))
-                    .label("Gap between bursts")
-                    .about("The shortest gap between rises that ends a burst."),
-                SettingDecl::decimal("share", 2, 0..=10_000, 200)
-                    .label("Group share, %")
-                    .about(
-                        "The least share of a session's periods, in percent, a group takes to have \
-                         an example.",
-                    ),
-            ]),
-    )
+pub fn factory() -> Factory {
+    Factory::edges::<Clock>()
 }
 
 /// `ticks` as a time where `tick` says how long one is: nanoseconds, to the digit of one tick as the
@@ -220,7 +201,23 @@ impl EdgeDecoder for Clock {
     type State = Option<Session>;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(definition())
+        Definition::new("clock", 1, schema())
+            .with_versions(3, 2)
+            .with_ports([PortDecl::new("clock").about("The clock, read at its rises.")])
+            .with_settings(vec![
+                SettingDecl::time("pause", Time::ms(20))
+                    .label("Pause between sessions")
+                    .about("A pause between rises longer than this ends a session."),
+                SettingDecl::time("gap", Time::us(5))
+                    .label("Gap between bursts")
+                    .about("The shortest gap between rises that ends a burst."),
+                SettingDecl::decimal("share", 2, 0..=10_000, 200)
+                    .label("Group share, %")
+                    .about(
+                        "The least share of a session's periods, in percent, a group takes to have \
+                         an example.",
+                    ),
+            ])
     }
 
     fn bind(b: &Bound) -> Self {
@@ -265,9 +262,9 @@ impl EdgeDecoder for Clock {
         let mut s = session.take()?;
         s.end_burst();
         let after = s.last + 1;
-        let (end, status, why) = match cut.why {
+        let (end, status, why) = match cut.by {
             _ if cut.at - s.last > self.pause => (after, Status::Complete, None),
-            Why::Gap => (cut.at, Status::Incomplete(GAP_CUT), Some(cut.why)),
+            CutBy::Gap => (cut.at, Status::Incomplete(GAP_CUT), Some(cut.by)),
             why => (after, Status::Complete, Some(why)),
         };
         self.close(&s, end, status, why, out);
@@ -417,7 +414,7 @@ impl Session {
 impl Clock {
     /// Closes session `s` at `end`: its groups merged by class of median, their shares, and an
     /// example for each merged group of at least the share setting.
-    fn close(&self, s: &Session, end: Tick, status: Status, cut: Option<Why>, out: &mut Out<'_>) {
+    fn close(&self, s: &Session, end: Tick, status: Status, cut: Option<CutBy>, out: &mut Out<'_>) {
         let groups = merged(&s.groups);
         let total: u64 = groups.iter().map(|(_, g)| g.periods).sum();
         for (m, g) in &groups {

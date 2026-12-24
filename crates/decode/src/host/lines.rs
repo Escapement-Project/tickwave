@@ -1,13 +1,13 @@
-//! A wire decoder's input as `contract` has it, from windows of observations: stretches in which
-//! every line is known, and what lies between them.
+//! A wire decoder's input from windows of observations: stretches in which every line is known, and
+//! what lies between them.
 
 use super::{Observed, Window};
 use crate::{
     contract::{
-        Broke, Cut, Why,
+        Broke, Cut,
         run::{Batch, Feed, Step, WireRun},
     },
-    output::{Span, Tick},
+    output::{CutBy, Span, Tick},
 };
 
 /// About how many edges to read where no stretch is under way.
@@ -26,20 +26,13 @@ pub(super) enum Fed {
         cut: Cut,
         clear: Tick,
     },
-    /// Nothing is known of some line over this. The last thing that the decoder could not finish
-    /// before it began at `clear`.
-    Lost {
-        span: Span,
-        clear: Tick,
-    },
+    /// Nothing is known of some line over this.
+    Lost(Span),
     Begins {
         at: Tick,
     },
-    /// The recording ends.
-    Ends {
-        end: Tick,
-        clear: Tick,
-    },
+    /// The recording ends here.
+    Ends(Tick),
 }
 
 pub(super) struct Lines {
@@ -62,10 +55,8 @@ enum Place {
     Start(Tick),
     /// In a stretch, which the feed has.
     Known,
-    Lost {
-        from: Tick,
-        clear: Tick,
-    },
+    /// Out of one since here.
+    Lost(Tick),
     Ended,
 }
 
@@ -131,8 +122,7 @@ impl Lines {
         if self.place == Place::Ended {
             // The host reads no run past its end but one from a state that no run left. It ends
             // again where the input does.
-            let from = self.reached;
-            self.place = Place::Lost { from, clear: from };
+            self.place = Place::Lost(self.reached);
         }
         self.reached = w.end.unwrap_or(w.upto);
         let started = |e: &Observed| matches!(e, Observed::Start { .. });
@@ -154,8 +144,7 @@ impl Lines {
     pub fn step(&mut self, out: &mut Batch) -> Result<Fed, Broke> {
         out.clear();
         if let Some(span) = self.passed.take() {
-            let clear = span.start;
-            return Ok(Fed::Lost { span, clear });
+            return Ok(Fed::Lost(span));
         }
         loop {
             match self.feed.step(out)? {
@@ -164,14 +153,13 @@ impl Lines {
                 Step::Begins { at } => return Ok(Fed::Begins { at }),
                 Step::Cuts { cut, clear } => {
                     let on = self.feed.at();
-                    if cut.why != Why::TooDense {
+                    if cut.by != CutBy::TooDense {
                         if self.place == Place::Known {
                             for (line, l) in (0..).zip(&mut self.levels) {
                                 *l = Some(self.feed.high(line));
                             }
                         }
-                        let from = cut.at;
-                        self.place = Place::Lost { from, clear };
+                        self.place = Place::Lost(cut.at);
                     } else if on > cut.at {
                         self.passed = Some(Span {
                             start: cut.at,
@@ -233,7 +221,7 @@ impl Lines {
         if lost && self.place == Place::Known {
             // The stretch ends here. This tick is taken again once it has.
             self.feed.known(at);
-            self.feed.end(Why::Gap);
+            self.feed.end(CutBy::Gap);
             return None;
         }
         if self.place != Place::Known {
@@ -251,25 +239,21 @@ impl Lines {
                 // What was lost before here is told first, and this tick taken again.
                 match self.place {
                     Place::Start(from) if from < at => {
-                        self.feed.begin_cut(from, Why::Gap);
+                        self.feed.begin_cut(from, CutBy::Gap);
                         return None;
                     }
-                    Place::Lost { from, clear } if from < at => {
-                        self.place = Place::Lost {
-                            from: at,
-                            clear: at,
-                        };
-                        let span = Span {
+                    Place::Lost(from) if from < at => {
+                        self.place = Place::Lost(at);
+                        return Some(Fed::Lost(Span {
                             start: from,
                             end: at,
-                        };
-                        return Some(Fed::Lost { span, clear });
+                        }));
                     }
                     _ => {}
                 }
                 // A line found here wasn't known just before, which an edge here would say it was.
                 // So the stretch begins at the levels after them.
-                if let Place::Lost { .. } = self.place {
+                if let Place::Lost(_) = self.place {
                     turn(&mut self.levels, events.iter().filter_map(change));
                     self.feed.begin_changed(at, levels(&self.levels));
                     self.place = Place::Known;
@@ -309,7 +293,7 @@ impl Lines {
             }
             self.feed.known(self.reached);
             if end.is_some() {
-                self.feed.end(Why::RecordingEnd);
+                self.feed.end(CutBy::RecordingEnd);
             }
             return None;
         }
@@ -319,23 +303,19 @@ impl Lines {
         match self.place {
             Place::Start(from) => {
                 let why = match from < end {
-                    true => Why::Gap,
-                    false => Why::RecordingEnd,
+                    true => CutBy::Gap,
+                    false => CutBy::RecordingEnd,
                 };
                 self.feed.begin_cut(from, why);
                 None
             }
-            Place::Lost { from, clear } if from < end => {
-                self.place = Place::Lost {
-                    from: end,
-                    clear: end,
-                };
-                let span = Span { start: from, end };
-                Some(Fed::Lost { span, clear })
+            Place::Lost(from) if from < end => {
+                self.place = Place::Lost(end);
+                Some(Fed::Lost(Span { start: from, end }))
             }
-            Place::Lost { clear, .. } => {
+            Place::Lost(_) => {
                 self.place = Place::Ended;
-                Some(Fed::Ends { end, clear })
+                Some(Fed::Ends(end))
             }
             Place::Known | Place::Ended => Some(Fed::Wants),
         }

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
+use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Fault, Reading};
 use escapement_tickwave_decode::{Host, HostOptions};
 use escapement_tickwave_files::{Original, same_file};
@@ -370,13 +370,7 @@ pub fn check(
     }
     let rec = open(path)?;
     let bound = recipe
-        .bind(
-            registry,
-            &rec,
-            recipe::window(&rec),
-            &[],
-            HostOptions::default(),
-        )
+        .bind(registry, &rec, &[], HostOptions::default())
         .with_context(|| format!("binding the [[decode]] tables over {}", path.display()))?;
     let stale = |why: String| -> Result<()> {
         eprintln!("{}: {why}", path.display());
@@ -448,7 +442,7 @@ fn differs(a: &rec::Unpacked, b: &rec::Unpacked) -> Option<String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use escapement_tickwave_decode::recipe::Entry;
+    use escapement_tickwave_decode::Factory;
     use escapement_tickwave_format::decode::from_memory;
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
@@ -732,17 +726,16 @@ inputs = { transfers = { analysis = "swd" } }
     /// been read, and before its record is written.
     fn during(meanwhile: impl FnOnce() + Send + 'static) -> Registry {
         let mut registry = registry();
-        let swd = (registry.decoders.iter_mut()).find(|e| e.definition.name == "swd");
+        let swd = (registry.decoders.iter_mut()).find(|e| e.definition().name == "swd");
         let swd = swd.unwrap();
-        let (own, restores) = (swd.clone(), swd.clone());
+        let own = swd.factory.clone();
         let meanwhile = std::sync::Mutex::new(Some(meanwhile));
-        *swd = Entry::new(own.definition.clone(), own.label.clone(), move |window| {
+        swd.factory = Factory::by_input(own.definition().clone(), move |_| {
             if let Some(run) = meanwhile.lock().unwrap().take() {
                 run();
             }
-            own.factory(window)
-        })
-        .with_restorer(move |window| restores.restorer(window).unwrap());
+            own.clone()
+        });
         registry
     }
 
@@ -1043,19 +1036,19 @@ inputs = { transfers = { analysis = "swd" } }
         assert_eq!(check(false), Some(STALE_EXIT), "taken out again");
     }
 
-    /// A record of the version written before the overview went by rows, 1, is ignored, so stale:
-    /// `--check` says so, and `--record` writes it again.
+    /// A record of an earlier version is ignored, so stale: `--check` says so, and `--record`
+    /// writes it again.
     #[test]
-    fn a_record_of_the_version_before_rows_is_stale_and_written_again() {
+    fn a_record_of_an_earlier_version_is_stale_and_written_again() {
         let case = Case::new();
         let tables = Tables::Sidecar(&case.sidecar);
         let check = |full| exit(check(&registry(), &case.rec, tables, full, options()));
         write(&registry(), &case.rec, None, tables, options()).unwrap();
         assert_eq!(check(false), None);
         let (_, record, opened) = opened(&case.rec);
-        assert_eq!((rec::VERSION, opened.head.host_version), (2, 3));
+        assert_eq!((rec::VERSION, opened.head.host_version), (3, 4));
         let mut before = payload(&record).to_vec();
-        before[..2].copy_from_slice(&1u16.to_le_bytes());
+        before[..2].copy_from_slice(&2u16.to_le_bytes());
         // In the record's place, as long as it: a writer places no record it doesn't read.
         let before = rec::record(&before);
         let mut bytes = fs::read(&case.rec).unwrap();

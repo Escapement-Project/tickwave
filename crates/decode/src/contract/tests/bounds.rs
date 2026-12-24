@@ -1,7 +1,10 @@
 //! What a frame may hold, at the host's own bound and with frames that meet it by an edge.
 
 use super::kit::*;
-use crate::{contract::*, output::Tick};
+use crate::{
+    contract::*,
+    output::{CutBy, Tick},
+};
 
 const HOLDS: usize = 1 << 16;
 
@@ -97,7 +100,7 @@ fn a_frame_of_too_many_edges_is_cut_and_the_input_goes_on() {
     let [dense, end] = ran.cuts()[..] else {
         panic!("{:?}", ran.cuts());
     };
-    assert_eq!((dense.why, end.why), (Why::TooDense, Why::RecordingEnd));
+    assert_eq!((dense.by, end.by), (CutBy::TooDense, CutBy::RecordingEnd));
     // It goes on from the very tick: the edge that was too many is the next one read.
     let k = (ran.told.iter()).position(|t| *t == Told::Cut(dense, second(&lines)));
     assert_eq!(ran.told[k.unwrap() + 1], Told::Begin(dense.at));
@@ -124,7 +127,7 @@ fn a_ticks_edges_are_shown_together() {
         changes.insert(pulse + 4, (at, 1, level));
         let ran = alike(&frames::<Transactions>, &lines, &fills());
         assert_eq!(ran.first_fields(), ["22"]);
-        assert_eq!(ran.cuts()[0].why, Why::TooDense);
+        assert_eq!(ran.cuts()[0].by, CutBy::TooDense);
     }
 }
 
@@ -150,7 +153,7 @@ fn a_tick_of_too_many_edges_is_passed_over() {
     assert_eq!(over.first_fields(), ["2"]);
     let cut = Cut {
         at: 20,
-        why: Why::TooDense,
+        by: CutBy::TooDense,
     };
     assert!(over.told.contains(&Told::Cut(cut, 10)) && over.told.contains(&Told::Begin(21)));
 }
