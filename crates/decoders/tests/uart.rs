@@ -1375,9 +1375,42 @@ fn a_rate_item_says_what_its_bytes_are_read_at_or_why_none_are() {
     );
     known(
         &console(1e9 / 111_744.0, 40),
-        &given(whole),
+        &given(whole.clone()),
         "115,200 baud, given; line runs at 111,744",
     );
+    // A line read at a rate that isn't its own gives bytes with framing errors, and others that look
+    // right, in the falls of which it would seem to run at a third rate.
+    for (own, rate) in [(1_000_000, 921_600), (125_000, 115_200), (250_000, 230_400)] {
+        for seed in 0..20 {
+            let mut r = fastrand::Rng::with_seed(seed);
+            let mut s = Sender::new(N81, 1e9 / f64::from(own), 12.0);
+            for _ in 0..60 {
+                s.byte(r.u8(..).into());
+                s.idle(r.u8(..3).into());
+            }
+            let items = read(s.wires(20.0), &given(Setting::Int(rate)));
+            assert!(!of(&items, uart::FRAMING).is_empty());
+            let said = &rates(&items)[0].0;
+            assert!(said.ends_with(" baud, given"), "{said}");
+        }
+    }
+    // Recorded from inside a byte, at about its rate, its first bytes can have framing errors too,
+    // before one's start is certain.
+    let bit = 1e9 / 118_656.0;
+    let mut late = Sender::new(N81, bit, 0.0);
+    late.text("boot ok ");
+    late.idle(20.0);
+    late.text(&words(&mut fastrand::Rng::with_seed(1), 40));
+    let late = late.wires(20.0);
+    let mut misframed = 0;
+    for k in 0..10 {
+        let from = ((f64::from(k) + 0.5) * bit) as Tick;
+        let items = read(from_tick(&late, from), &given(whole.clone()));
+        misframed += usize::from(!of(&items, uart::FRAMING).is_empty());
+        let said = &rates(&items)[0].0;
+        assert_eq!(said, "115,200 baud, given; line runs at 118,656");
+    }
+    assert!(misframed > 0);
     let teletype = Setting::Decimal(Decimal::parse("45.45").unwrap());
     known(
         &console(1e9 / 45.45, 40),
