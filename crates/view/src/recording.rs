@@ -1754,7 +1754,10 @@ impl Recording {
     }
 
     /// Markers from a sidecar the host passes, in place of the file's bundled ones: `hand` the
-    /// hand-written file's TOML, and the files it includes. Every problem it finds, joined.
+    /// hand-written file's TOML, and the files it includes. What breaks a rule is left out and
+    /// named among `markers_left_out`, as in a bundle, and `check_sidecar` gives those alone. Err
+    /// with every problem, joined, where none of it is this recording's to show
+    /// (`annotations::Resolved::refused`).
     pub fn with_sidecar(mut self, hand: &str, included: &[Included<'_>]) -> Result<Self, Error> {
         let (resolved, declared) = match &self.store {
             Store::Finished(f) => {
@@ -1762,7 +1765,10 @@ impl Recording {
                 let mut declared = crate::markers::Declared::from_sidecar(hand, included, header);
                 declared.external_analyses = Some(annotations::analyses(hand, included, header));
                 self.given_persistences = Some(annotations::persistences(hand, included, header).0);
-                (annotations::resolve(hand, included, header, None), declared)
+                (
+                    annotations::resolve_lenient(hand, included, header, None),
+                    declared,
+                )
             }
             #[cfg(feature = "live")]
             Store::Live(_) => {
@@ -1773,13 +1779,15 @@ impl Recording {
         };
         // An alias of a decoded item waits for a decode (ANNOTATIONS.md, "Decoded items"), and is
         // no marker until one resolves it.
-        let resolved = resolved.map_err(|problems| Error::Annotations(problems.join("; ")))?;
+        if resolved.refused {
+            return Err(Error::Annotations(resolved.problems.join("; ")));
+        }
         let mut list = markers_of(resolved.annotations);
         self.declared = OnceLock::from(declared);
-        // What a later minor version holds that this one leaves out, as the bundled reading
-        // names it (`every_marker`). The lines and problems that reading also names refuse a
-        // host's sidecar above.
-        let mut left_out = annotations::notes(hand, included);
+        // With what a later minor version holds that this one leaves out, as the bundled reading
+        // names both (`every_marker`).
+        let mut left_out = resolved.problems;
+        left_out.extend(annotations::notes(hand, included));
         self.keep_available(&mut list, &mut left_out);
         let mut markers = Markers::of(list);
         markers.left_out = left_out;

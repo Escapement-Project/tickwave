@@ -633,6 +633,21 @@ fn decode_keeps_what_does_not_change_as_written() {
 
 /// A recipe with no tables takes the file's out, with the comments above them; the file keeps
 /// format 1.1.
+/// A number is the same however it is written: a float's zeros and its exponent stay, and so does
+/// a whole number written as a float, which a table of the same settings gives as an integer.
+#[test]
+fn decode_keeps_a_number_that_does_not_change_as_written() {
+    let settings = "settings = { share = 0.250, whole = 2.0, far = 1e3, many = [1, 2.50] }\n";
+    let table =
+        "[[decode]]\nid = \"a\"\ndecoder = \"later\"\nversion = 1\ninputs = { A = \"A\" }\n";
+    let text = format!("format = \"tickwave-annotations/1.1\"\n\n{table}{settings}");
+    let given = |settings: &str| ok(&text, &decode_op(&format!("{table}{settings}")));
+    let same = "settings = { share = 0.25, whole = 2, far = 1000.0, many = [1, 2.5] }\n";
+    assert_eq!(given(same), text);
+    let other = same.replace("0.25", "0.5");
+    assert_eq!(given(&other), text.replace("0.250", "0.5"));
+}
+
 #[test]
 fn decode_with_no_tables_takes_them_out_and_keeps_the_format() {
     let out = ok(&with_tables(), &decode_op(""));

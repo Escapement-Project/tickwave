@@ -19,7 +19,7 @@ use escapement_tickwave_view::{Cache, Recording};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 use std::collections::HashMap;
-use tracing::info_span;
+use tracing::{info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::recording::read_footer;
@@ -72,8 +72,13 @@ pub fn run(args: DecodeArgs) -> Result<()> {
         return record::check(&registry, &recording, tables, full, options);
     }
     let (mut file, _, footer) = read_footer(&recording)?;
-    let recipe = record::recipe_of(&recording, &mut file, &footer, tables)?;
+    let mut given = record::recipe_of(&recording, &mut file, &footer, tables)?;
     drop(file);
+    // A recipe is asked for by name: one of its tables that doesn't bind fails the command.
+    if recipe.is_none() {
+        given = binding(&registry, &recording, &given)?;
+    }
+    let recipe = given;
     let asked = Asked {
         kinds,
         from,
@@ -90,6 +95,27 @@ pub fn run(args: DecodeArgs) -> Result<()> {
         let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
         decode(&registry, &recording, recipe, &asked, &mut out)
     }
+}
+
+/// The sidecar's `recipe` with each analysis that doesn't bind over the recording at `path` left
+/// out, and named.
+fn binding(registry: &Registry, path: &Path, recipe: &Recipe) -> Result<Recipe> {
+    let rec = Arc::new(open(path)?);
+    let options = HostOptions::default();
+    let r = recipe.bind_rest(registry, &rec, recipe::window(&rec), &[], options);
+    for (_, why) in &r.left_out {
+        warn!("{}: {why}", path.display());
+    }
+    if r.recipe.analyses.is_empty() && !recipe.analyses.is_empty() {
+        bail!("{}: none of its [[decode]] tables binds", path.display());
+    }
+    Ok(r.recipe)
+}
+
+fn open(path: &Path) -> Result<Recording> {
+    let reading = || format!("reading {}", path.display());
+    let file = std::fs::File::open(path).with_context(reading)?;
+    Recording::open(Arc::new(file), Cache::new(CACHE)).with_context(reading)
 }
 
 /// An analysis as the pass reads it.
@@ -161,11 +187,7 @@ pub fn decode(
     asked: &Asked,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
-    let rec = Arc::new(
-        Recording::open(Arc::new(file), Cache::new(CACHE))
-            .with_context(|| format!("reading {}", path.display()))?,
-    );
+    let rec = Arc::new(open(path)?);
     let axis = |t: &Option<String>| -> Result<Option<i64>> {
         let Some(t) = t else {
             return Ok(None);

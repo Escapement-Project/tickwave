@@ -51,6 +51,9 @@ fuzz_target!(|data: &[u8]| {
             });
         }
     }
+    // What a reader shows with nothing left out is what the check passes.
+    let strict = annotations::resolve(hand, &included, &HEADER, None);
+    assert_eq!(strict.is_ok(), lenient.problems.is_empty());
     let _ = annotations::analyses(hand, &included, &HEADER);
     let _ = annotations::analyses_json(hand, &included, &HEADER);
     let _ = annotations::recipe(hand);
@@ -64,6 +67,7 @@ fuzz_target!(|data: &[u8]| {
     let _ = annotations::persistences_json(hand, &included, &HEADER);
     let _ = annotations::resolve(hand, &included, &HEADER, Some("identify-swd.tickwave"));
     let _ = annotations::resolve_json(hand, &included, &HEADER, None);
+    let _ = annotations::resolve_lenient_json(hand, &included, &HEADER, None);
     let _ = annotations::hand_written_count(hand);
     for i in &included {
         let _ = annotations::generator_source(i.text);

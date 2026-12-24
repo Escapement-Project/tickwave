@@ -273,18 +273,41 @@ fn a_finished_pass_or_window_is_decoded_to_its_end() {
     }
 }
 
+/// A table that doesn't bind is left out and named, the others decoding, and stays in the recipe.
+#[test]
+fn a_table_that_doesnt_bind_is_left_out_and_named() {
+    let ctx = egui::Context::default();
+    let lacking = "\n[[decode]]\nid = \"x\"\ndecoder = \"none\"\nversion = 1\ninputs = {}\n";
+    let d = decoding(&ctx, &format!("{SWD}{lacking}"));
+    let alone = decoding(&ctx, SWD);
+    let lanes = |d: &Decode| {
+        until("running", || matches!(d.progress(), Progress::Running(_)));
+        match d.progress() {
+            Progress::Running(lanes) => lanes.len(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(lanes(&d), lanes(&alone));
+    assert_eq!((alone.left_out(), d.failure()), (None, None));
+    let why = d.left_out().unwrap();
+    assert!(why.contains("no decoder none"), "{why}");
+    let kept = d.recipe().analyses.len();
+    assert_eq!(kept, alone.recipe().analyses.len() + 1);
+}
+
 #[test]
 fn a_bind_that_fails_shows_in_progress() {
     let ctx = egui::Context::default();
-    let d = decoding(
-        &ctx,
-        "[[decode]]\nid = \"x\"\ndecoder = \"none\"\nversion = 1\ninputs = {}\n",
-    );
+    let recipe = Recipe::parse(SWD).unwrap();
+    let options = DecodeOptions::default();
+    let d = Decode::start(&ctx, options, registry(), recipe, || {
+        Err("the file is gone".to_owned().into())
+    });
     until("refused", || matches!(d.progress(), Progress::Refused(_)));
     let Progress::Refused(why) = d.progress() else {
         unreachable!()
     };
-    assert!(why.contains("no decoder none"), "{why}");
+    assert_eq!(why, "the file is gone");
 }
 
 struct View {

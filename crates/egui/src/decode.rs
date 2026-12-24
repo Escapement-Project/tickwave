@@ -309,6 +309,17 @@ impl Decode {
         }
     }
 
+    /// Why each analysis of the recipe that doesn't bind was left out, the others decoding, on one
+    /// line; None where every one is bound. `recipe` keeps them.
+    pub fn left_out(&self) -> Option<String> {
+        let inner = self.lock();
+        let Phase::Running(r) = &inner.phase else {
+            return None;
+        };
+        let why: Vec<&str> = r.left_out().collect();
+        (!why.is_empty()).then(|| why.join("; "))
+    }
+
     /// Annotation aliases that changed since the host last read them. Returns `None` while
     /// there is no bound decode. The first call after each bind includes every alias.
     pub fn take_alias_changes(&self) -> Option<Vec<Aliased>> {

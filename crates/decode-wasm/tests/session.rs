@@ -839,6 +839,75 @@ fn a_setting_changed_an_analysis_added_and_one_removed() {
     assert!(s.change(&json!({"remove": 9})).is_err());
 }
 
+/// A decoder this version lacks is left out and named, and the rest decode from the record written
+/// for them. The page's tables keep its table, so a change of another decoder, written into the
+/// sidecar as the page's editor writes it, leaves that table's text as the file has it.
+#[test]
+fn a_table_the_page_cant_run_outlives_a_change_of_the_others() {
+    use escapement_tickwave_format::edit::{Op, edit};
+    let lacking = "\n# Kept: SWO beside the wires.\n[[decode]]\nid = \"swo\"\ndecoder = \"itm\"\n\
+                   version = 3   # a later one\ninputs = { transfers = { analysis = \"wire\" } }\n\
+                   settings = { ports = [\"a\", \"b\"], share = 0.250, deep = { x = 1 } }\n";
+    let sidecar = format!("format = \"tickwave-annotations/1.1\"\n{SWD}{lacking}");
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let all = tables(&format!("{SWD}{lacking}"));
+    let mut s = Session::bind(held, &all, vec![]).unwrap();
+    let a = s.analyses();
+    assert_eq!(a["analyses"].as_array().unwrap().len(), 2, "{a}");
+    assert_eq!(
+        a["leftOut"],
+        json!([
+            "decode \"swo\" does not bind: swo: no decoder itm of major version 3; this tickwave has \
+             no decoder of that name"
+        ])
+    );
+    let recorded = |a: &Value| {
+        assert_eq!(a["analyses"][0]["held"], true, "from the record");
+        assert_eq!(a["analyses"][0]["record"], "decode record: in use");
+    };
+    recorded(&a);
+    assert_eq!(a["differs"], false);
+    let written = |s: &Session| {
+        let recipe = Some(s.recipe_text());
+        let tables = None;
+        edit(&sidecar, &Op::Decode { recipe, tables }).map_err(|e| e.to_string())
+    };
+    assert_eq!(written(&s).unwrap(), sidecar, "nothing changed yet");
+    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 2}}}))
+        .unwrap();
+    let a = s.analyses();
+    assert_eq!(
+        (&a["refused"], &a["differs"]),
+        (&json!(null), &json!(true)),
+        "{a}"
+    );
+    let text = written(&s).unwrap();
+    assert!(text.contains("turnaround = 2"), "{text}");
+    assert!(text.contains(lacking), "{text}");
+    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 1}}}))
+        .unwrap();
+    recorded(&s.analyses());
+    // An analysis added, one moved off its wire, and the tables given back as the page wrote them.
+    s.change(&json!({"add": [{"id": "mem", "decoder": "mem-ap", "version": 1, "label": null, "inputs": {"accesses": {"analysis": "adi"}}, "settings": {}}]})).unwrap();
+    assert_eq!(s.analyses()["analyses"].as_array().unwrap().len(), 3);
+    assert!(written(&s).unwrap().contains(lacking));
+    let same = s.recipe_text();
+    s.set_recipe(&same).unwrap();
+    assert!(written(&s).unwrap().contains(lacking));
+    // One that doesn't bind is still refused where a change brings it.
+    let more = same.replace("\"itm\"", "\"etm\"");
+    assert!(s.set_recipe(&more).unwrap_err().contains("no decoder etm"));
+    // The analysis it reads removed, it stays, and the file refuses tables that would leave it
+    // reading nothing, naming it.
+    s.change(&json!({"remove": 0})).unwrap();
+    assert_eq!(s.analyses()["analyses"], json!([]));
+    let why = written(&s).unwrap_err();
+    assert!(
+        why.contains("decode \"swo\"") && why.contains("\"wire\""),
+        "{why}"
+    );
+}
+
 /// A change of an analysis the session doesn't hold is refused whatever it changes: a port alone, a
 /// port with values, values alone, nothing, a setting, an input, a removal or a move. The session
 /// stays as it was and takes a change of one it holds.

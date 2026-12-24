@@ -923,10 +923,18 @@ impl Bundling {
                     )));
                 }
                 let mut parts = Vec::new();
+                let mut sources: BTreeMap<String, String> = BTreeMap::new();
                 for name in included {
                     let text = files.get_mut(&name).expect("an included file");
                     let source = crate::annotations::generator_source(text)
                         .expect("an included generator file");
+                    // A re-cut carries its input's bundle as it was.
+                    if let Some(first) = sources.insert(source.clone(), name.clone())
+                        && generators.is_empty()
+                    {
+                        let why = crate::annotations::two_files(&source, &first);
+                        return Err(WriteError::Bundle(format!("{name}: {why}")));
+                    }
                     let mut lines = text.lines();
                     let first = lines.next().unwrap_or_default().to_owned();
                     parts.extend(

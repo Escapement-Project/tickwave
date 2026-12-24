@@ -57,20 +57,23 @@ impl Sidecar {
     }
 
     /// The sidecar at `path` whose hand-written file is `hand`, with the files that includes, read
-    /// from beside it.
+    /// from beside it. One that isn't there, or isn't named on its own, is left out, for the check
+    /// to name.
     pub fn including(path: PathBuf, hand: String) -> Result<Self, String> {
         let mut remaining = MAX_BUNDLE.saturating_sub(hand.len());
         let mut files = Vec::new();
         let mut seen = BTreeSet::new();
         for name in annotations::include_order(&hand).unwrap_or_default() {
-            check_name(&name).map_err(|problem| format!("{}: {problem}", path.display()))?;
-            if !seen.insert(name.clone()) {
+            if check_name(&name).is_err() || !seen.insert(name.clone()) {
                 continue;
             }
             let file = path.with_file_name(&name);
-            let text = read(&file, remaining).map_err(|error| {
-                format!("{}: reading {}: {error}", path.display(), file.display())
-            })?;
+            let text = match read(&file, remaining) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                read => read.map_err(|error| {
+                    format!("{}: reading {}: {error}", path.display(), file.display())
+                })?,
+            };
             remaining -= text.len();
             files.push((name, text));
         }
@@ -201,6 +204,24 @@ fn read(path: &Path, remaining: usize) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An include that isn't there, or names another folder, is left out, for the check to name;
+    /// one that is there and doesn't read is an error.
+    #[test]
+    fn an_include_that_isnt_there_costs_its_own_lines_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.toml");
+        fs::write(dir.path().join("here.jsonl"), "{}\n").unwrap();
+        fs::write(dir.path().join("odd.jsonl"), [0xff, 0xfe]).unwrap();
+        let load = |include: &str| {
+            fs::write(&path, format!("include = [{include}]\n")).unwrap();
+            Sidecar::load(path.clone(), true)
+        };
+        let some = load("\"gone.jsonl\", \"../here.jsonl\", \"here.jsonl\"").unwrap();
+        let read: Vec<String> = some.unwrap().files.into_iter().map(|(n, _)| n).collect();
+        assert_eq!(read, ["here.jsonl"]);
+        assert!(load("\"odd.jsonl\"").unwrap_err().contains("UTF-8"));
+    }
 
     #[test]
     fn sidecar_save_and_copy_guard_the_toml_and_includes() {

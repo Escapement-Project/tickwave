@@ -298,8 +298,9 @@ test.describe("the viewer", () => {
     // The sidecar names identify-swd.tickwave; this file is identify-swd.4k.tickwave.
     await page.locator("#files").setInputFiles(["fixtures/identify-swd.4k.tickwave", "fixtures/identify-swd.annotations.toml", "dist/site/fixtures/identify-swd.swd.jsonl"]);
     const problem = page.locator("#problem");
-    await expect(problem).toContainText("The sidecar has problems, so the recording shows without its annotations:");
+    await expect(problem).toContainText("The sidecar has problems, so the recording shows without what breaks a rule:");
     await expect(problem.locator("li")).toContainText(['names "identify-swd.tickwave", not "identify-swd.4k.tickwave"']);
+    await expect(page.locator("tickwave-view .steps .count")).toHaveText("\u2013 of 16");
     await expect(page.locator("#stage")).toBeVisible();
   });
 

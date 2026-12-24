@@ -28,11 +28,25 @@ async function fetchText(url: string, signal: AbortSignal): Promise<string> {
   return r.text();
 }
 
+/** The files `include` names, relative to `url`: each that is there, by name and text. The core
+ * names one that isn't among the sidecar's problems. */
+async function includes(include: readonly string[], url: string, signal: AbortSignal): Promise<{ names: string[]; texts: string[] }> {
+  const read = await Promise.all(
+    include.map(async (name) => {
+      const r = await fetch(new URL(name, url).href, { signal });
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
+      return { name, text: await r.text() };
+    }),
+  );
+  const there = read.filter((f) => f !== null);
+  return { names: there.map((f) => f.name), texts: there.map((f) => f.text) };
+}
+
 /** The sidecar's hand-written file as JSON, and the files it includes, relative to its URL. */
 async function sidecar(url: string, signal: AbortSignal): Promise<{ hand: string; names: string[]; texts: string[] }> {
   const { json, include } = handJson(await fetchText(url, signal), decodeURIComponent(new URL(url).pathname));
-  const texts = await Promise.all(include.map((n) => fetchText(new URL(n, url).href, signal)));
-  return { hand: json, names: include, texts };
+  return { hand: json, ...(await includes(include, url, signal)) };
 }
 
 async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
@@ -68,8 +82,8 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
     case "sidecarText": {
       const r = await recording(m.key);
       const { json, include } = handJson(m.hand, "the TOML file");
-      const texts = m.base ? await Promise.all(include.map((n) => fetchText(new URL(n, m.base!).href, signal))) : [];
-      return r.resolveAnnotations(json, m.base ? include : [], texts, m.recordingFile);
+      const { names, texts } = m.base ? await includes(include, m.base, signal) : { names: [], texts: [] };
+      return r.resolveAnnotations(json, names, texts, m.recordingFile);
     }
     case "includes":
       if (m.url) return handJson(await fetchText(m.url, signal), decodeURIComponent(new URL(m.url).pathname)).include;

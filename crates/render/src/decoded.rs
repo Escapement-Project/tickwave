@@ -111,8 +111,9 @@ pub struct Decode {
 }
 
 impl Decode {
-    /// Binds `rec`'s `[[decode]]` tables through `registry`, its forward pass not yet run; None
-    /// where it has none, or its sidecar doesn't read. Given the `window` the render draws, the
+    /// Binds `rec`'s `[[decode]]` tables through `registry`, but for those that don't bind
+    /// (`left_out`), its forward pass not yet run; None where it has none, or its sidecar doesn't
+    /// read. Given the `window` the render draws, the
     /// pass counts its items only there and its own width either side; without it, over the whole
     /// recording. The pass resolves the decoded item `citation` names as it runs, for `item`.
     pub fn bind(
@@ -145,6 +146,12 @@ impl Decode {
         }
         let specs = running.lanes.iter().map(Spec::of).collect();
         Ok(Some(Decode { running, specs }))
+    }
+
+    /// Why each analysis that isn't bound was left out: a render draws the rest, and its caller
+    /// says these.
+    pub fn left_out(&self) -> impl Iterator<Item = &str> {
+        self.running.left_out()
     }
 
     /// The first analysis whose chain the decode record doesn't give whole, so that `run`

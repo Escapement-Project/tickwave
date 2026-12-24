@@ -331,6 +331,7 @@ export class Decoding {
       plot.decodeHeld = false;
       this.#host.layout(true);
       if (bound) {
+        for (const why of bound.analyses.leftOut) this.#host.fail(new Error(why));
         this.aliased();
         this.#host.emit("tickwave-decode", this.decoders);
         void this.#applyRecipe();

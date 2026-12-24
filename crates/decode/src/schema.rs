@@ -503,6 +503,9 @@ pub enum Setting {
     List(Vec<i64>),
     Time(Time),
     Decimal(Decimal),
+    /// A value of a type no setting takes yet, as its JSON: no binding takes it, and a tool that
+    /// writes its table again writes it as it was.
+    Other(String),
 }
 
 /// A setting, by its index in the definition's settings.

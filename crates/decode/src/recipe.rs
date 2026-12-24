@@ -182,6 +182,15 @@ pub struct Binding {
     pub analyses: Vec<Bound>,
 }
 
+/// What `Recipe::bind_rest` binds, and what it leaves out.
+pub struct Rest {
+    pub binding: Binding,
+    /// The analyses bound.
+    pub recipe: Recipe,
+    /// Each analysis left out, and why, as a check names it.
+    pub left_out: Vec<(Analysis, String)>,
+}
+
 /// An analysis as a recipe bound it. The host knows it by its recipe id (`Host::name`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bound {
@@ -256,10 +265,6 @@ fn majors(has: &[u32]) -> String {
             format!("this tickwave has majors {} and {last}", rest.join(", "))
         }
     }
-}
-
-fn table(why: impl Into<String>) -> RecipeError {
-    RecipeError::Table(why.into())
 }
 
 impl RecipeError {
@@ -414,6 +419,51 @@ impl Recipe {
         Ok(Binding { host: h, analyses })
     }
 
+    /// As `bind`, leaving out each analysis that doesn't bind and every one that reads it, near or
+    /// far, so the rest run (ANNOTATIONS.md, "Decoding").
+    pub fn bind_rest(
+        &self,
+        registry: &Registry,
+        recording: &Arc<Recording>,
+        window: Tick,
+        keep: &[Span],
+        options: HostOptions,
+    ) -> Rest {
+        let mut recipe = self.clone();
+        let mut left_out = vec![];
+        loop {
+            let e = match recipe.bind(registry, recording, window, keep, options) {
+                Ok(binding) => {
+                    return Rest {
+                        binding,
+                        recipe,
+                        left_out,
+                    };
+                }
+                Err(e) => e,
+            };
+            // Each refusal leaves out the one it names at least; one that names none, every one.
+            // So does one that names none of these, or this would never end.
+            let rest = (e.analysis().map(|id| recipe.without(id)))
+                .filter(|rest| rest.analyses.len() < recipe.analyses.len())
+                .unwrap_or_default();
+            let named = |a: &Analysis| e.analysis().is_none_or(|id| id == a.id);
+            let (at_fault, readers): (Vec<_>, Vec<_>) = (recipe.analyses.into_iter())
+                .filter(|a| !rest.analyses.contains(a))
+                .partition(named);
+            left_out.extend(at_fault.into_iter().map(|a| {
+                let why = format!("decode {:?} does not bind: {e}", a.id);
+                (a, why)
+            }));
+            left_out.extend(readers.into_iter().map(|a| {
+                let up = e.analysis().unwrap_or_default();
+                let why = format!("decode {:?}: reads {up:?}, which is left out", a.id);
+                (a, why)
+            }));
+            recipe = rest;
+        }
+    }
+
     /// The recipe with each wire port given one of `channels`: the channel it names where that is
     /// one of them, else the one named as the port is, letters' case aside, else none, as an
     /// optional port may be left. A form that binds it starts from this.
@@ -515,7 +565,7 @@ impl Recipe {
 impl Analysis {
     /// A `[[decode]]` table as the format crate reads it: each setting a flag, a whole number, a
     /// decimal (a TOML float, held as its shortest decimal form: 0.5 is 5 tenths), a name (a
-    /// choice, or a time with its unit) or a list of whole numbers.
+    /// choice, or a time with its unit), a list of whole numbers, or `Setting::Other`.
     pub fn from_table(t: &annotations::Analysis) -> Result<Self, RecipeError> {
         let inputs = (t.inputs.iter())
             .map(|(port, i)| {
@@ -542,11 +592,7 @@ impl Analysis {
             {
                 Setting::List(list)
             } else {
-                return Err(table(format!(
-                    "{}: setting {name} is a flag, a whole number, a decimal, a name or a list \
-                     of whole numbers",
-                    t.id
-                )));
+                Setting::Other(v.to_string())
             };
             settings.push((name.clone(), setting));
         }
@@ -586,6 +632,7 @@ impl Analysis {
                     Setting::Name(n) => n.to_string().into(),
                     Setting::List(l) => l.clone().into(),
                     Setting::Time(t) => t.to_string().into(),
+                    Setting::Other(json) => json.parse().unwrap_or_default(),
                     Setting::Decimal(d) if d.places() == 0 => d.units().into(),
                     Setting::Decimal(d) => (d.to_string().parse::<f64>())
                         .map_or_else(|_| Default::default(), Into::into),
@@ -860,15 +907,17 @@ inputs = { TCK = "TCK" }
                 ("d".into(), decimal("-1.75")),
             ])
         );
-        let refused =
-            "a: setting x is a flag, a whole number, a decimal, a name or a list of whole numbers";
-        for wrong in [
-            "x = [1, \"a\"]",
-            "x = { y = 1 }",
-            "x = 1e300",
-            "x = nan",
-            "x = inf",
+        // A value of a type no setting takes is kept as it is, for its table alone not to bind.
+        for (text, json) in [
+            ("x = [1, \"a\"]", r#"[1,"a"]"#),
+            ("x = { y = 1 }", r#"{"y":1}"#),
+            ("x = 1e300", "1e+300"),
         ] {
+            let other = Setting::Other(json.into());
+            assert_eq!(settings(text), Ok(vec![("x".into(), other)]), "{text}");
+        }
+        for wrong in ["x = nan", "x = [1, -inf]"] {
+            let refused = "decode \"a\": setting \"x\" holds a number that isn't finite";
             assert_eq!(settings(wrong), Err(refused.into()), "{wrong}");
         }
     }

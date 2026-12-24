@@ -275,7 +275,7 @@ function openPage(): void {
       const error = (e as CustomEvent<{ error: unknown; message: string }>).detail.error;
       if (error instanceof Error && error.name === "TickwaveSidecarError") {
         sidecar.push(...error.message.split("\n"));
-        say("The sidecar has problems, so the recording shows without its annotations:", sidecar);
+        say("The sidecar has problems, so the recording shows without what breaks a rule:", sidecar);
       } else say(explain(error, src, name));
     });
     here.append(view);

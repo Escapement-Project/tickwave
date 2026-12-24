@@ -1444,6 +1444,28 @@ for (const [width, height] of [
   });
 }
 
+test("a decoder the page lacks is left out and named, and the others decode; on the Open page a change of one keeps the other's table in the sidecar as the file has it", async ({ page }) => {
+  const lacking = '\n# Beside the wires.\n[[decode]]\nid = "swo"\ndecoder = "itm"\nversion = 3   # a later one\ninputs = { transfers = { analysis = "wire" } }\nsettings = { ports = ["a", "b"], share = 0.250 }\n';
+  const wire = 'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
+  const sidecar = OPEN_SIDECAR.replace(wire, wire + lacking);
+  await page.route("**/fixtures/lacking.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/lacking.annotations.toml`);
+  const view = page.locator("tickwave-view");
+  await page.waitForFunction(() => document.querySelector("tickwave-view") !== null && customElements.get("tickwave-view") !== undefined);
+  await settled(view);
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
+  await settled(view);
+  expect((await decoders(view)).map(([id]) => id)).toEqual(["wire"]);
+  await expect(view.locator(".notice")).toHaveText('decode "swo" does not bind: swo: no decoder itm of major version 3; this tickwave has no decoder of that name');
+  await edit(view, "SWD", { "Turnaround cycles": "2" });
+  const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
+  await expect.poll(handed).toBe(sidecar.replace(wire, `${wire}settings = { turnaround = 2 }\n`));
+  // The analysis it reads removed: the file refuses tables that would leave it reading none.
+  await fromTrackMenu(view, "SWD", "Remove");
+  await expect(page.locator("#edit-state")).toContainText('decode "swo": input "transfers": no [[decode]] table is "wire"');
+  expect(await handed()).toContain(lacking);
+});
+
 test("on the Open page a change in the dialog goes into the sidecar's text, which the view takes without binding again, and saved, opens the same", async ({ page }) => {
   expect(OPEN_SIDECAR).toContain("[[decode]]");
   let served = OPEN_SIDECAR;

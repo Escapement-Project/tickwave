@@ -1930,4 +1930,10 @@ fn a_writer_refuses_what_passes_a_readers_limits() {
         refused(generators(257))
             .contains("257 generators' files, more than the 256 a recording has")
     );
+    // And a second file of one generator, which no reader's bundle holds.
+    let mut two = generators(2);
+    let again = two["g0.jsonl"].clone();
+    two.insert("g1.jsonl".into(), again);
+    let why = "g1.jsonl: generator \"g0\" has a file in the sidecar already, g0.jsonl";
+    assert!(refused(two.clone()).contains(why), "{}", refused(two));
 }

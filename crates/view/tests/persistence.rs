@@ -285,14 +285,17 @@ fn a_hosts_sidecar_gives_its_tables_in_place_of_the_bundles() {
         .with_sidecar(&none, &[] as &[Included<'_>])
         .unwrap();
     assert_eq!(rec.persistences().unwrap(), []);
-    // A host's sidecar is checked whole, as its annotations are: a table that breaks a rule
-    // refuses it.
+    // One that breaks a rule is left out and named, as a bundle's is.
     let broken = own.replace("C:fall", "V1:fall");
-    let refused = common::open(&file).with_sidecar(&broken, &[] as &[Included<'_>]);
-    let message = refused.err().expect("refused").to_string();
+    let rec = common::open(&file)
+        .with_sidecar(&broken, &[] as &[Included<'_>])
+        .unwrap();
+    assert_eq!(rec.persistences().unwrap(), []);
+    let named = rec.markers_left_out();
     assert!(
-        message.contains("persistence 1 (\"own\"): anchor \"V1:fall\": \"V1\" is analog"),
-        "{message}"
+        named.len() == 1
+            && named[0].contains("persistence 1 (\"own\"): anchor \"V1:fall\": \"V1\" is analog"),
+        "{named:?}"
     );
 }
 

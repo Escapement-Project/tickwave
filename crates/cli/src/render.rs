@@ -21,7 +21,7 @@ use escapement_tickwave_view::time;
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 use indicatif::ProgressStyle;
 use tracing::span::EnteredSpan;
-use tracing::{info, info_span};
+use tracing::{info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::sidecar::SidecarFiles;
@@ -252,6 +252,13 @@ fn table_of(
     bail!("{}: no [[persistence]] table {id:?}", name.display())
 }
 
+/// Names each analysis `decode`, over the recording at `path`, leaves out.
+fn say_left_out(path: &Path, decode: Option<&Decode>) {
+    for why in decode.into_iter().flat_map(Decode::left_out) {
+        warn!("{}: {why}", path.display());
+    }
+}
+
 /// `tickwave render --persistence`: `table` folded and drawn, decoding the recording where the
 /// table needs decoded items.
 fn fold(
@@ -267,6 +274,7 @@ fn fold(
         true => Decode::bind(rec, registry, None, None)?,
         false => None,
     };
+    say_left_out(path, decode.as_ref());
     if let Some(name) = decode.as_ref().and_then(|d| d.from_start()) {
         let given = (asked.sidecar.as_ref())
             .map_or_else(String::new, |s| format!(" --sidecar {}", s.display()));
@@ -429,6 +437,7 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
         Window::Given(window, _) => Decode::bind(&rec, registry, Some(window), None)?,
         Window::Decoded { id, .. } => Decode::bind(&rec, registry, None, Some(id))?,
     };
+    say_left_out(path, decode.as_ref());
     if let Some(d) = &mut decode {
         if let Some(name) = d.from_start() {
             let given = (asked.sidecar.as_ref())
