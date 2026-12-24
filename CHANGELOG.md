@@ -77,6 +77,15 @@ A click on a chart's point opens the page's view even before the view's script h
 closed the popover and opened nothing. A drag that begins on an inset's plot no longer selects the
 text around it.
 
+A page lets go of a recording 10 s after the last element showing it is gone, so the browser can take
+back the memory it took. A recording that the decoder stops on no longer keeps the page's others from
+reading, and can be read again.
+
+On a page, the views, insets and references of a recording share one list of the annotations it
+bundles, where each kept a copy of its own. Many references to a large recording could use up a
+browser tab's memory. A bundled hand-written sidecar is worked through once at the first read, not
+twice.
+
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
 
