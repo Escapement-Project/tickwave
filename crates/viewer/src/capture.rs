@@ -985,7 +985,9 @@ impl Capture {
     pub fn start_shaping(&mut self, first: First) {
         let spans = self.spans();
         let channels: Vec<&str> = self.channels.iter().map(|c| c.name.as_str()).collect();
-        self.stage = Stage::Shaped(Shaping::new(first, &channels, spans, self.timebase));
+        let begin_s = (self.viewer).recording(|r| r.sources().first().and_then(|s| s.begin_s));
+        let shaping = Shaping::new(first, &channels, spans, self.timebase, begin_s);
+        self.stage = Stage::Shaped(shaping);
     }
 
     /// The bar under the toolbar while the capture is shaped, or once Save has written it: what

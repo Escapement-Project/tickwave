@@ -4,10 +4,16 @@
 //! rows of a list) takes in only what changed.
 
 use crate::output::{
-    Cut, Element, FieldId, Id, LinkId, MAX_BITS, MAX_CHUNK, MAX_FIELDS, MAX_LINKS, MAX_TEXT, Op,
-    Ref, Role, SeqId, Span, Status, Tick, Value,
+    Cut, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_CHUNK, MAX_FIELDS, MAX_LINKS,
+    MAX_TEXT, Op, Ref, Role, SeqId, Span, Status, Tick, Value,
 };
 use foldhash::HashMap;
+
+mod admit;
+
+pub use admit::ItemFault;
+pub(crate) use admit::{Seen, cut_of, element, value};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -77,8 +83,22 @@ struct Open {
     stamp: u64,
 }
 
-#[derive(Clone, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+impl Open {
+    fn new(start: Tick, parent: Option<Id>) -> Self {
+        Self {
+            start,
+            parent,
+            children: 0,
+            fields: 0,
+            latest: start,
+            next: [0; crate::MAX_SEQUENCES],
+            links: 0,
+            stamp: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
 pub struct Field {
     pub field: FieldId,
@@ -216,7 +236,7 @@ pub struct Counts {
     pub incomplete: u64,
     pub peak_open: usize,
     /// Every op so far, in order, hashed, to compare two runs' output: different digests mean
-    /// different output. Stable across builds.
+    /// different output. Stable across builds. 0 of a decoder on `contract`, whose items come whole.
     pub digest: u64,
 }
 
@@ -353,6 +373,7 @@ impl Fnv {
                     None => self.bytes(&[0]),
                     Some(Cut::Gap) => self.bytes(&[1]),
                     Some(Cut::RecordingEnd) => self.bytes(&[2]),
+                    Some(Cut::TooDense) => self.bytes(&[3]),
                 }
                 self.i64(*end);
                 match status {
@@ -517,6 +538,7 @@ pub struct Store {
     /// What the batch under way changed, to put back if it is refused.
     undo: Vec<(Id, Option<Open>)>,
     batch: u64,
+    checked: admit::Checked,
     /// Each item as it closed, where the host tallies the run, until the host hands them over.
     pub(crate) tally: Option<Vec<Closed>>,
     /// Each item whole as it closed, where the host hands the run's items over, until it does.
@@ -647,6 +669,23 @@ impl Store {
         true
     }
 
+    /// Drops the items open that start at `end` or after, logging them: for a window chain that takes
+    /// no more turns, whose window ends there.
+    #[cfg(feature = "record")]
+    pub(crate) fn drop_open_from(&mut self, end: Tick) {
+        let past = self.open.iter().filter(|(_, o)| o.start >= end);
+        let past: Vec<Id> = past.map(|(id, _)| *id).collect();
+        if past.is_empty() {
+            return;
+        }
+        self.log.start_batch();
+        for id in past {
+            self.open.remove(&id);
+            self.items.remove(&id);
+            self.log.touch(id);
+        }
+    }
+
     /// Puts closed `item` in, logging it: for a store of closed items alone, as a view keeps the
     /// summary items a forward pass hands over (`Host::hand_over_summaries`). Such a store applies
     /// no batch.
@@ -660,6 +699,12 @@ impl Store {
     /// Where the earliest open item starts: nothing before it can still change.
     pub fn earliest_open(&self) -> Option<Tick> {
         self.open.values().map(|o| o.start).min()
+    }
+
+    /// Where the earliest open item of the kinds that `of` takes starts.
+    pub(crate) fn earliest_open_of(&self, of: impl Fn(KindId) -> bool) -> Option<Tick> {
+        let open = self.open.iter().filter(|(id, _)| of(id.kind));
+        open.map(|(_, o)| o.start).min()
     }
 
     /// About how many bytes the store holds, for a checkpoint budget: its open items, its kept
@@ -761,19 +806,7 @@ impl Store {
                     }
                     p.children = p.children.saturating_add(1);
                 }
-                staged.insert(
-                    *id,
-                    Open {
-                        start: *start,
-                        parent: *parent,
-                        children: 0,
-                        fields: 0,
-                        latest: *start,
-                        next: [0; crate::MAX_SEQUENCES],
-                        links: 0,
-                        stamp: 0,
-                    },
-                );
+                staged.insert(*id, Open::new(*start, *parent));
             }
             Op::Set {
                 id,
@@ -980,12 +1013,8 @@ impl Store {
                     if let Some(tally) = &mut self.tally {
                         tally.extend(Closed::of(item));
                     }
-                    let kinds = &self.handed_kinds;
-                    let handed = (self.handed.as_mut()).filter(|_| {
-                        kinds
-                            .as_ref()
-                            .is_none_or(|k| k.get(usize::from(id.kind.0)).copied().unwrap_or(false))
-                    });
+                    let handed = (self.handed.as_mut())
+                        .filter(|_| hands_over(self.handed_kinds.as_deref(), id.kind));
                     if self.keep.iter().any(|s| meets(item.start, *end, s)) {
                         if let Some(h) = handed {
                             h.push(item.clone());
@@ -1012,6 +1041,11 @@ impl Store {
     }
 }
 
+/// Whether a store that hands over the items of `kinds`, every kind's where None, does `kind`'s.
+fn hands_over(kinds: Option<&[bool]>, kind: KindId) -> bool {
+    kinds.is_none_or(|k| k.get(usize::from(kind.0)).copied().unwrap_or(false))
+}
+
 /// Whether an item over `start..end` meets span `s`. An item of no length meets a span it lies in.
 fn meets(start: Tick, end: Tick, s: &Span) -> bool {
     start < s.end && s.start < end.max(start.saturating_add(1))
@@ -1020,7 +1054,6 @@ fn meets(start: Tick, end: Tick, s: &Span) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output::KindId;
 
     /// An item holds its anchor from its start to before its end, and of no length, at its
     /// start; not one it ends at or before, nor one before its start. Open, from its start on.

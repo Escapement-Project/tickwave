@@ -31,7 +31,7 @@ use crate::markers::{Marker, MarkerCursor, by_cursor};
 use crate::read::NotHere;
 use crate::runs::{Runs, data_end, lost_after_time, lost_before_time};
 use crate::shape::ChannelShape;
-use crate::spans::ChannelPlace;
+use crate::spans::{ChannelPlace, SourcePlace};
 #[cfg(feature = "live")]
 use escapement_tickwave_format::decode::{Block, BlockChannel, OverviewBlock};
 #[cfg(feature = "live")]
@@ -211,6 +211,9 @@ pub(crate) enum Place {
         /// The channel's start in its source's ticks, and its mapping, for a live channel's gaps.
         source_start: i64,
         map: Mapping,
+        /// `start`, `end` and `gaps` in the source's ticks, where two of those can share an axis
+        /// tick, which `map` can't work back.
+        source: Option<Box<SourcePlace>>,
     },
     Analog {
         /// The first run's whole source tick; its first sample lies the grid's phase past it.
@@ -261,19 +264,40 @@ impl Place {
                 start: 0,
                 end: 0,
                 gaps: &[],
+                map: Mapping::IDENTITY,
+                source: None,
             },
             Self::Digital {
-                start, end, gaps, ..
+                start,
+                end,
+                gaps,
+                map,
+                source,
+                ..
             } => ChannelPlace::Digital {
                 start: *start,
                 end: *end,
                 gaps,
+                map: *map,
+                source: source.as_deref(),
             },
             Self::Analog { end, .. } => ChannelPlace::Analog {
                 runs: self.runs().expect("analog"),
                 end: *end,
             },
         }
+    }
+
+    /// Whether a digital channel's level is known at axis tick `tick`.
+    pub fn knows(&self, tick: i64) -> bool {
+        let Self::Digital {
+            start, end, gaps, ..
+        } = self
+        else {
+            return false;
+        };
+        let k = gaps.partition_point(|g| g.to <= tick);
+        (*start..*end).contains(&tick) && gaps.get(k).is_none_or(|g| tick < g.from)
     }
 
     /// Where an analog channel's samples lost before its first and after its last sit on the
@@ -457,6 +481,7 @@ impl Live {
                         gap_count,
                         source_start,
                         map,
+                        source,
                         ..
                     },
                     BlockChannel::Digital { edges, .. },
@@ -470,8 +495,14 @@ impl Live {
                         if *gap_count == 0 && g.from == *source_start {
                             *start = on_axis.to;
                             *leading = Some(on_axis);
+                            if let Some(s) = source {
+                                s.start = g.to;
+                            }
                         } else {
                             gaps.push(on_axis);
+                            if let Some(s) = source {
+                                s.gaps.push(*g);
+                            }
                         }
                         *gap_count += 1;
                     }
@@ -772,7 +803,14 @@ fn end_places(places: &mut [Place], length: i64) {
         match place {
             // A writer writes no channel this version can't read.
             Place::Unavailable(_) => {}
-            Place::Digital { end, .. } => *end = length,
+            Place::Digital {
+                end, map, source, ..
+            } => {
+                *end = length;
+                if let Some(s) = source {
+                    s.end = map.first_at(length);
+                }
+            }
             Place::Analog {
                 first,
                 grid,
@@ -1158,22 +1196,25 @@ fn gap_on_axis(map: &Mapping, g: &Gap) -> Gap {
 fn digital_place(initial: bool, start: i64, end: i64, gaps: &[Gap], map: Mapping) -> Place {
     // A gap from the channel's start says where its level is first known; the others are gaps in
     // it.
-    let leading = gaps
-        .first()
-        .filter(|g| g.from == start)
-        .map(|g| gap_on_axis(&map, g));
+    let first = gaps.first().filter(|g| g.from == start);
+    let leading = first.map(|g| gap_on_axis(&map, g));
+    let after = &gaps[usize::from(leading.is_some())..];
     Place::Digital {
         initial,
         start: leading.map_or(map.axis_saturating(start), |g| g.to),
         end: map.axis_saturating(end),
         leading,
-        gaps: gaps[usize::from(leading.is_some())..]
-            .iter()
-            .map(|g| gap_on_axis(&map, g))
-            .collect(),
+        gaps: after.iter().map(|g| gap_on_axis(&map, g)).collect(),
         gap_count: gaps.len(),
         source_start: start,
         map,
+        source: map.shares_ticks().then(|| {
+            Box::new(SourcePlace {
+                start: first.map_or(start, |g| g.to),
+                end,
+                gaps: after.to_vec(),
+            })
+        }),
     }
 }
 
@@ -2300,6 +2341,14 @@ impl Recording {
         }
     }
 
+    /// `mapping`, unmoved.
+    pub(crate) fn stored_mapping(&self, channel: usize) -> Result<Mapping, Error> {
+        match self.places.get(channel) {
+            Some(Place::Digital { map, .. } | Place::Analog { map, .. }) => Ok(*map),
+            _ => Err(Error::NoChannel(channel)),
+        }
+    }
+
     /// An analog or derived channel's samples the instrument lost between runs, its breaks'
     /// `lost` summed; 0 for a digital channel, one past the last, or one whose breaks don't read
     /// or that is read trimmed (its queries say why).
@@ -2608,9 +2657,17 @@ impl Recording {
             return Ok(known);
         };
         Ok(match known {
-            ChannelPlace::Digital { start, end, gaps } => ChannelPlace::Digital {
+            ChannelPlace::Digital {
+                start,
+                end,
+                gaps,
+                map,
+                source,
+            } => ChannelPlace::Digital {
                 start: start.saturating_add(d),
                 end: end.saturating_add(d),
+                map: self.moved_mapping(channel, map),
+                source,
                 gaps: moved.gaps[channel].get_or_init(|| {
                     let by = |t: i64| t.saturating_add(d);
                     (gaps.iter())

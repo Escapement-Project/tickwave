@@ -34,9 +34,12 @@ export interface Settings {
   /** `[name, from, to]`: the part of a channel kept, in its own time before its move; null for an
    * open end. */
   keeps: [string, string | null, string | null][];
+  /** The `begin_s` of the conversion the kept parts were chosen on; null where their times count
+   * from this one's start. A Saleae export starts later without the channel that began first. */
+  keepsBeginS: number | null;
 }
 
-export const DEFAULTS: Settings = { channels: [], title: null, meta: [], level: 19, blockKib: 1024, units: [], rate: null, offsets: [], keeps: [] };
+export const DEFAULTS: Settings = { channels: [], title: null, meta: [], level: 19, blockKib: 1024, units: [], rate: null, offsets: [], keeps: [], keepsBeginS: null };
 
 /** A recording a merge takes, and what to take of it. */
 export interface MergeInput {
@@ -108,7 +111,8 @@ export interface Fields {
 export type Edit =
   | { op: "start"; recording: string; recording_id: string }
   | { op: "insert"; index: number; fields: Fields }
-  | { op: "replace"; index: number; fields: Fields }
+  /** Sets `fields` and takes out those `remove` names. The annotation's others stay as written. */
+  | { op: "change"; index: number; fields: Partial<Fields>; remove: string[] }
   | { op: "remove"; index: number }
   | { op: "move"; from: number; to: number }
   /** The file's `[[decode]]` tables become those of `recipe`, a view's `recipe`, or `tables`,

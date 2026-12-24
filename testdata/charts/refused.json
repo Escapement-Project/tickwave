@@ -1,0 +1,55 @@
+{
+  "about": "What a page refuses of a chart that a recipe can bring about, and in what words: `chart` with what each case sets, by JSON pointer, null taking a key out. The page's parser (web/src/chart/data.ts) and the CLI's check of what it is about to write (crates/cli/src/chart/refused.rs) are each held to it.",
+  "chart": {
+    "format": "tickwave-chart/1",
+    "x": { "name": "Clock", "unit": "MHz", "scale": "log", "values": ["1", "2.5", "10"], "min": "0.5", "max": "20" },
+    "y": { "name": "Rate", "unit": "KiB/s", "scale": "log", "max": "100", "step": "0.5" },
+    "reference": "y=x",
+    "series": [
+      { "id": "a.1_b-c", "name": "A", "colour": "verge_2-b", "points": [{ "value": "1" }, null, { "value": "3" }] },
+      {
+        "id": "B", "name": "B", "short": "b", "colour": "nxp", "pattern": "second-build", "marker": "triangle-up", "fails": "mark",
+        "points": [{ "failed": true }, { "partial": { "failed": 1, "of": 2, "value": "7.5" }, "range": ["-1", "8"] }, { "verdict": "wrong" }]
+      }
+    ]
+  },
+  "cases": [
+    { "set": { "/series/0/colour": "Verge" }, "problems": ["series[0].colour: \"Verge\" is not a series token name"] },
+    { "set": { "/series/0/colour": "verge 2" }, "problems": ["series[0].colour: \"verge 2\" is not a series token name"] },
+    { "set": { "/series/0/colour": "2verge" }, "problems": ["series[0].colour: \"2verge\" is not a series token name"] },
+    { "set": { "/series/0/colour": "-verge" }, "problems": ["series[0].colour: \"-verge\" is not a series token name"] },
+    { "set": { "/series/0/colour": "" }, "problems": [] },
+    { "set": { "/series/0/colour": null }, "problems": ["series[0]: no colour"] },
+    { "set": { "/series/0/colour": 3 }, "problems": ["series[0].colour: not a string"] },
+    { "set": { "/series/0/name": null }, "problems": ["series[0]: no name"] },
+    { "set": { "/series/1/short": true }, "problems": ["series[1].short: not a string"] },
+    { "set": { "/series/0/id": "a b" }, "problems": ["series[0].id: \"a b\" is not letters, digits, \".\", \"_\" and \"-\""] },
+    { "set": { "/series/0/id": ".a" }, "problems": ["series[0].id: \".a\" is not letters, digits, \".\", \"_\" and \"-\""] },
+    { "set": { "/series/0/id": "é" }, "problems": ["series[0].id: \"é\" is not letters, digits, \".\", \"_\" and \"-\""] },
+    { "set": { "/series/0/id": "a@1" }, "problems": ["series[0].id: \"a@1\" is not letters, digits, \".\", \"_\" and \"-\""] },
+    { "set": { "/series/1/fails": "hide" }, "problems": ["series[1].fails: \"hide\" is not \"mark\""] },
+    { "set": { "/series/1/pattern": "zigzag" }, "problems": ["series[1].pattern: \"zigzag\" is not one of solid, second-build, reference, capture-second"] },
+    { "set": { "/series/1/marker": "star" }, "problems": ["series[1].marker: \"star\" is not one of circle, square, diamond, triangle-up, triangle-down"] },
+    { "set": { "/x/scale": "cubic" }, "problems": ["x.scale: \"cubic\" is not one of linear, log"] },
+    { "set": { "/y/scale": "Log" }, "problems": ["y.scale: \"Log\" is not one of linear, log"] },
+    { "set": { "/x/values/0": "0" }, "problems": ["x.values[0]: not above 0 on a log scale", "x.min: above the first setting"] },
+    { "set": { "/x/values/1": "1.00000000000000000001" }, "problems": ["x.values[1]: not above the one before"] },
+    { "set": { "/x/min": "1.5" }, "problems": ["x.min: above the first setting"] },
+    { "set": { "/x/min": "0" }, "problems": ["x.min: not above 0 on a log scale"] },
+    { "set": { "/x/min": ".5" }, "problems": ["x.min: \".5\" is not a decimal string"] },
+    { "set": { "/x/max": "9.9" }, "problems": ["x.max: below the last setting"] },
+    { "set": { "/x/max": "20 MHz" }, "problems": ["x.max: \"20 MHz\" is not a decimal string"] },
+    { "set": { "/y/max": "1e3" }, "problems": ["y.max: \"1e3\" is not a decimal string"] },
+    { "set": { "/y/step": "0" }, "problems": ["y.step: not above 0"] },
+    { "set": { "/y/step": "+1" }, "problems": ["y.step: \"+1\" is not a decimal string"] },
+    { "set": { "/series/0/points/0": { "value": "0.0" } }, "problems": ["series[0].points[0].value: not above 0 on a log scale"] },
+    { "set": { "/series/0/points/0": { "value": "0.0" }, "/y/scale": null }, "problems": [] },
+    { "set": { "/series/1/points/2": { "verdict": "right" } }, "problems": ["series[1].points[2].verdict: \"right\" is not \"wrong\""] },
+    { "set": { "/series/1/points/1": { "partial": { "failed": 2, "of": 2, "value": "7" } } }, "problems": ["series[1].points[1].partial: not { failed, of, value } with 1 <= failed < of"] },
+    { "set": { "/series/1/points/1": { "partial": { "failed": 0, "of": 2, "value": "7" } } }, "problems": ["series[1].points[1].partial: not { failed, of, value } with 1 <= failed < of"] },
+    { "set": { "/series/1/points/1": { "partial": { "failed": 1, "of": 2, "value": "7 KiB/s" } } }, "problems": ["series[1].points[1].partial.value: \"7 KiB/s\" is not a decimal string"] },
+    { "set": { "/series/1/points/1": { "range": ["1", "high"] } }, "problems": ["series[1].points[1].range[1]: \"high\" is not a decimal string"] },
+    { "set": { "/reference": "x=y" }, "problems": ["reference: \"x=y\" is not \"y=x\""] },
+    { "set": { "/series/0/colour": "Verge", "/series/1/marker": "star", "/y/step": "-1" }, "problems": ["y.step: not above 0", "series[0].colour: \"Verge\" is not a series token name", "series[1].marker: \"star\" is not one of circle, square, diamond, triangle-up, triangle-down"] }
+  ]
+}

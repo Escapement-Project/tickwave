@@ -78,18 +78,19 @@ where they stand, taking no turns, for a view whose decode record gives what the
   a recipe from a sidecar's or a recipe file's tables, and `Recipe::to_tables` writes one back as
   tables, as a host does to put a reader's decoder changes into a sidecar. `recipe::reading` takes a
   kind's measure over an item's span on the channel its port is bound to.
-- `serde`: `Serialize` and `Deserialize` for the output's types (`Id`, `Span`, `Value`,
-  `Element` and the rest), for a decoder that writes its state with serde.
 - `record`: the decode record (FORMAT.md, "Decode record"), with `recipe`. `record::write` runs
   the forward pass that writes a recipe's record over a recording. `record::Reading` takes what a
   reader uses of a record, as "Using a record" says: each analysis's summaries and density
   overview, and the checkpoints a window is derived from. `summary_store` holds an analysis's
   summaries in a store of their own, and `close_summaries` puts the record's closed summary items
   in place of those a settled window chain holds open across its end. `Host::close_open` does the
-  same with closed items from elsewhere, such as those a forward pass hands over. The format
-  crate's `decode_record` holds the record's encoding and its bounds.
+  same with closed items from elsewhere, such as those a forward pass hands over. Both drop an item
+  open from past the window's end. The format crate's `decode_record` holds the record's encoding
+  and its bounds.
 
-With no default features, the crate is the contract and the host alone, and builds for wasm32.
+With no default features, the crate is the contract and the host alone, and builds for wasm32. The
+output's types (`Id`, `Span`, `Value`, `Element` and the rest) have serde's `Serialize` and
+`Deserialize` in every build, for a decoder that writes its state with it.
 
 ## Recipes
 

@@ -1524,7 +1524,9 @@ dependencies = [
  "escapement-tickwave-present",
  "escapement-tickwave-render",
  "escapement-tickwave-view",
+ "fastrand",
  "gungraun",
+ "serde",
  "serde_json",
  "toml",
  "zip",
@@ -1580,6 +1582,7 @@ name = "escapement-tickwave-decode"
 version = "0.3.0"
 dependencies = [
  "escapement-tickwave-view",
+ "fastrand",
  "foldhash 0.2.0",
  "serde",
  "smallvec",
@@ -1611,12 +1614,9 @@ dependencies = [
  "escapement-tickwave-import",
  "escapement-tickwave-view",
  "fastrand",
- "foldhash 0.2.0",
- "postcard",
  "serde",
  "serde_json",
  "sha2",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1692,6 +1692,7 @@ dependencies = [
  "csv",
  "escapement-tickwave-files",
  "escapement-tickwave-format",
+ "fastrand",
  "indicatif",
  "memmap2",
  "rc-zip",

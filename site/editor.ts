@@ -9,7 +9,9 @@
 import { bundledSidecar, readSidecar, type Annotation, type RecordingInfo, type Role, type TickwaveView } from "tickwave";
 import type { Analysis } from "../web/src/annotations.ts";
 import type { Edit, Fields, FromWorker, HandAnnotation, ToWorker } from "../web/src/convert/protocol.ts";
+import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
+import { readingStep } from "../web/src/source.ts";
 import { Menu, Picker, type Choice } from "../web/src/elements/menu.ts";
 import type { Note } from "./carry.ts";
 import { idFrom, shifted, timeText } from "./editor-fields.ts";
@@ -185,8 +187,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
    * the view is handed the file, so the view never sees the tables it no longer has. */
   let recipe: string | null = null;
 
-  const fileName = sidecar.file?.name ?? (sidecar.save ?? sidecar.annotations)?.split("/").pop()?.split("?")[0] ?? null;
-  const ownName = fileName ? decodeURIComponent(fileName) : `${sidecar.recording.replace(/\.tickwave$/i, "")}.annotations.toml`;
+  const at = sidecar.save ?? sidecar.annotations;
+  const ownName = sidecar.file?.name ?? ((at && fileNameOf(new URL(at, location.href))) || `${sidecar.recording.replace(/\.tickwave$/i, "")}.annotations.toml`);
   const swap = (button: HTMLElement, second: boolean) => {
     const [a, b] = button.querySelectorAll(".swap > span");
     a.classList.toggle("off", second);
@@ -362,7 +364,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       const isCurrent = (current?.kind === "hand" && current.index === index && index >= 0) || (current?.kind === "generated" && current.id === a.id);
       pick.setAttribute("aria-current", String(isCurrent));
       const d = moved(a.channels);
-      const when = a.end === null ? formatInterval(a.start + d, tb) : `${formatInterval(a.start + d, tb)} to ${formatInterval(a.end + d, tb)}`;
+      const at = (tick: number) => formatInterval(tick + d, tb, readingStep(info));
+      const when = a.end === null ? at(a.start) : `${at(a.start)} to ${at(a.end)}`;
       pick.append(
         Object.assign(document.createElement("span"), { className: "what", textContent: [a.id, a.kind, a.label].filter(Boolean).join(" · ") }),
         Object.assign(document.createElement("span"), { className: "when", textContent: when }),
@@ -453,6 +456,23 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   };
   const asText = (v: unknown) => (v === undefined || v === null ? "" : String(v));
 
+  /** What each of the form's controls holds, and the move its times are written with. */
+  const controls = () => ({
+    id: f.id.value,
+    start: f.start.value,
+    end: f.end.value,
+    channels: JSON.stringify(ticked()),
+    label: f.label.value,
+    kind: f.kind.value,
+    text: f.text.value,
+    paint: f.paint.value,
+    measure: f.measure.value,
+    moved: moved(ticked()),
+  });
+  /** The controls as the form opened on its note. A control can't always show what its field holds,
+   * so a field is the reader's change only where its control no longer says this. */
+  let opened = controls();
+
   /** The form on `what`: a new annotation, one of the hand-written file's, a generator's (to read
    * and to name), or none. It keeps its height in every case, so nothing under it moves. Its label
    * takes the focus where `focus`. */
@@ -480,17 +500,28 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     f.text.value = field("text");
     f.paint.value = field("paint");
     const measure = generated?.measure ?? raw?.measure;
-    f.measure.value = measure ? JSON.stringify([measure.what, measure.channel]) : "";
-    const d = moved(shown ? shown.channels : raw?.channels);
+    const measured = measure ? JSON.stringify([measure.what, measure.channel]) : "";
+    // One that isn't offered, as a later version's, is listed while the form is on its note.
+    f.measure.querySelector("[data-own]")?.remove();
+    if (measure && ![...f.measure.options].some((o) => o.value === measured)) {
+      const own = Object.assign(document.createElement("option"), { value: measured, textContent: [measure.what, measure.channel].filter(Boolean).join(" of ") });
+      own.dataset.own = "";
+      f.measure.append(own);
+    }
+    f.measure.value = measured;
+    // An alias of a generated annotation may be on channels of its own.
+    const on = raw?.channels ?? shown?.channels ?? [];
+    const d = moved(on);
     f.start.value = shown ? String(timeText(shown.start + d, tb)) : asText(shifted(raw?.start, d, tb));
     f.end.value = shown ? (shown.end === null ? "" : String(timeText(shown.end + d, tb))) : asText(shifted(raw?.end, d, tb));
-    chosen = new Set(shown ? (shown.channels ?? []) : (raw?.channels ?? []));
+    chosen = new Set(on);
     sayChosen();
     formMoved = moved(ticked());
-    // An alias takes any field it leaves empty from the annotation it names: shown, not written.
+    opened = controls();
+    // An alias takes any field it leaves out from the annotation it names: shown, not written. One
+    // the file gives as empty is empty.
     const inherited = ref ? shown : undefined;
-    for (const k of ["label", "kind"] as const) f[k].placeholder = inherited?.[k] ?? "";
-    f.text.placeholder = inherited?.text ?? "";
+    for (const k of ["label", "kind", "text"] as const) f[k].placeholder = (raw?.[k] !== "" && inherited?.[k]) || "";
 
     const note = what === null ? "none" : generated ? "generated" : ref ? "alias" : "own";
     for (const s of about.querySelectorAll<HTMLElement>("[data-about]")) s.classList.toggle("off", s.dataset.about !== note);
@@ -556,6 +587,17 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     return out;
   }
 
+  /** What the reader changed of the note the form is on, as an edit of it: the fields to set, and
+   * those to take out. */
+  function changes(): { fields: Partial<Fields>; remove: string[] } {
+    const now = controls();
+    const all = fields();
+    const changed = (["id", "start", "end", "channels", "label", "kind", "text", "paint", "measure"] as const).filter(
+      (k) => now[k] !== opened[k] || ((k === "start" || k === "end") && now.moved !== opened.moved),
+    );
+    return { fields: Object.fromEntries(changed.map((k) => [k, all[k]])), remove: changed.filter((k) => all[k] === undefined) };
+  }
+
   on(f.label, "input", () => {
     if (current?.kind === "new" && !idTyped) f.id.value = idFrom(f.label.value || f.label.placeholder || f.kind.value, new Set(resolved.map((a) => a.id)));
   });
@@ -598,7 +640,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (c.kind === "new") {
       const index = hand.length;
       if (await change({ op: "insert", index, fields: fields() })) edit({ kind: "hand", index }, stayed());
-    } else if (await change({ op: "replace", index: c.index, fields: fields() })) edit({ kind: "hand", index: c.index }, stayed());
+    } else if (await change({ op: "change", index: c.index, ...changes() })) edit({ kind: "hand", index: c.index }, stayed());
   });
   on(byId("note-new"), "click", () => edit({ kind: "new", ref: null }));
   on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => void takeRecipe(e.detail.recipe)) as (e: Event) => void);
@@ -711,8 +753,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       if (current?.kind === "generated") return edit(current);
       const d = moved(ticked()) - formMoved;
       if (current === null || d === 0) return;
-      f.start.value = asText(shifted(time(f.start.value), d, tb));
-      f.end.value = asText(shifted(time(f.end.value), d, tb));
+      const later = (v: string) => asText(shifted(time(v), d, tb));
+      [f.start.value, f.end.value] = [later(f.start.value), later(f.end.value)];
+      opened = { ...opened, start: later(opened.start), end: later(opened.end), moved: opened.moved + d };
       formMoved += d;
     },
     tables() {

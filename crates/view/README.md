@@ -133,12 +133,13 @@ as its header states them. `title` and `meta` give the title and metadata the re
 `Recording::moved` gives the recording with each listed channel moved along the axis by its ticks,
 later where positive, read through the same bytes and cache, as the web's convert flow previews a
 move (`web/src/shaped-source.ts`). Every per-channel read answers at the moved ticks: a query's
-columns, edges, gaps, lost spans and samples, `edges`, `edge_count`, `gap_ends`, `known`, `runs`,
-`mapping`, the statistics, and the probe's and the cursors' reads. A read of a span asks the
-channel's data over the span moved back, and nothing is resampled. A channel moved before tick 0
-reaches below it, and `length` and `extent` reach the latest moved end. An annotation on one moved
-channel moves with it, and one on none or several stays. A move replaces the one the recording had,
-so `moved(&[])` reads it unmoved again. `testdata/view/shaped.json` holds its reads to the web's.
+columns, edges, gaps, lost spans and samples, `edges`, `edge_count`, `known`, `runs`, `mapping`, the
+statistics, and the probe's and the cursors' reads. A read of a span asks the channel's data over
+the span moved back, and nothing is resampled. A move leaves a channel's source's ticks as they are.
+A channel moved before tick 0 reaches below it, and `length` and `extent` reach the latest moved
+end. An annotation on one moved channel moves with it, and one on none or several stays. A move
+replaces the one the recording had, so `moved(&[])` reads it unmoved again.
+`testdata/view/shaped.json` holds its reads to the web's.
 
 A move of a whole number of a channel's source's ticks goes on the source's timeline, as the
 recording Save writes keeps it: `mapping` gives it in the channel's offset, and the cursors'
@@ -151,6 +152,12 @@ and a decoder over them is refused as it binds (the decode crate's `BindWire::Ap
 read moved places no decode record, since the record holds the channels where the file has them:
 `decode_place` says so.
 
+A time within one channel is counted in its source's ticks (FORMAT.md, "Sources"). The names that
+hold one start with `source`, and `readouts::format_source_interval` and `format_source_rate` write
+it, given the source's `m`. `mapping` works an edge's tick on the axis back to its source's, but
+where one of the source's ticks lasts less than one of the axis's, two of them can share it: there
+the reads that serve a figure give both, `edges_and_source` for a host's own.
+
 `periods` gives a digital channel's periods over a span, as the web viewer's readout counts them:
 how many, the least, median and most, and the running clock. It reads the span's blocks a group at
 a time and never joins their edges, so a span of any length takes bounded memory, and it keeps a
@@ -158,9 +165,11 @@ count of at most 2,097,152 distinct periods. Past that, a span keeps its count, 
 mean, has no median and sets no pause aside. It says which span it read, the one asked for held to
 the recording as it was then. It blocks while it reads, so a host calls it from a worker.
 `readouts::PeriodCounter` counts the same from any edges handed to it in order, in two passes. No
-period runs across a gap: `gap_ends` gives the ends of a channel's gaps in a span, each where its
-level is known again, which `readouts::period_stats` and `PeriodCounter::gap` take with the edges,
-and `periods` gives the gaps a span meets.
+period runs across a gap: `source_gap_ends` gives the ends of a channel's gaps in a span, each where
+its level is known again, which `PeriodCounter::gap` takes with the edges, and `periods` gives the
+gaps a span meets. `source_edges` gives a span's edges with those ends, as `readouts::period_stats`
+and `readouts::measure_reading` take them, and `source_edges_along` those of a span of the channel's
+source's own timeline, as a decoded item's is.
 
 `Recording::query` answers a `Query`: a window in ticks, its columns, the channels drawn, the
 statistics and the markers. Build it with `Query::new(window, columns)` and set the rest, the
@@ -187,9 +196,10 @@ For a probe, a digital channel the query draws also comes with two things. One i
 `SpanEdges` for each known span `around` meets, where its columns were read from the edges
 themselves and there are no more of them than columns: a pulse is measured from them. The other is
 its busy columns read from an overview alone (`Crowded`), and the bounds a column's buckets give,
-worked out when a probe reads that column: a crowded pixel's edges and its share of time high. A
-strip, a fallback, a cut and a sketch come with neither. The answer and the types in it are
-`non_exhaustive`: a host reads them and builds none, so a later version can add a field.
+worked out when a probe reads that column: a crowded pixel's edges, and its share of time high where
+the channel is known throughout the column and its buckets. A strip, a fallback, a cut and a sketch
+come with neither. The answer and the types in it are `non_exhaustive`: a host reads them and builds
+none, so a later version can add a field.
 
 A window that follows a recording as it is written asks for `Query::aligned` columns: each a whole
 number of ticks, ⌈width / columns⌉, from tick 0, so every window as wide shares them. The window's

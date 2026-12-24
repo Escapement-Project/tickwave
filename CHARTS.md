@@ -133,7 +133,7 @@ The measurements page's SWD write chart, cut to three clocks:
 | `id` | names the series in attributes, events and other charts: letters, digits, `.`, `_` and `-` |
 | `name` | in the legend and in a readout below the plot |
 | `short` | in the end label, a fail mark ("GCC failed"), a tooltip readout, and a readout below where `name` does not fit |
-| `colour` | a series token: `verge` draws in `--series-verge` |
+| `colour` | a series token: `verge` draws in `--series-verge`. Lower-case letters, digits, `_` and `-`, starting with a letter |
 | `pattern` | `solid`, `second-build`, `reference` or `capture-second`: the design system's line patterns |
 | `marker` | `circle`, `square`, `diamond`, `triangle-up` or `triangle-down` |
 | `capture` | a run under energy capture: the line takes `--capture-width` and `--capture-opacity` |
@@ -385,7 +385,8 @@ tickwave chart wire-clock.chart.toml --check
 The first writes each chart file the recipe names, beside the recipe. With `--check` it writes
 nothing. It compares each file with what the recipe writes, byte for byte, lists each one that's
 stale or missing, and exits with status 3 if there's any. A problem with the recipe, a sidecar or a
-figure writes nothing, lists every problem found, and exits with status 1. Where the only problems
+figure writes nothing, lists every problem found, and exits with status 1. So does a chart that the
+element would refuse, such as one with a colour that's no series token. Where the only problems
 are broken decode records (Points from annotations), the status is 4, as `tickwave annotations check
 --decode` gives. The same recipe and recordings always write the same bytes.
 

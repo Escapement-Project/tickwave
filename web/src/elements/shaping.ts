@@ -3,7 +3,7 @@
 // group, and handles at a channel's data's ends trim it. It holds the shape, the alignments and
 // the controls; the view gives it the plot and the recording.
 
-import { parseChannels } from "../attributes.ts";
+import { channelsText, parseChannels } from "../attributes.ts";
 import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
@@ -347,7 +347,7 @@ export class ShapingEditor {
       [lo, hi] = mates.length > 0 ? [mates[0], mates[mates.length - 1] + 1] : [at, at];
     }
     order.splice(Math.max(lo, Math.min(hi, to)), 0, channel);
-    this.#host.setChannels(order.map((i) => l.info.channels[i].name).join(" "));
+    this.#host.setChannels(channelsText(order.map((i) => l.info.channels[i].name)));
   }
 
   /** Says the reader moved, trimmed or reordered channel `i`, or aligned group `group`: the whole

@@ -1,5 +1,5 @@
 {
-  "about": "The notes made on a capture and its decoders, carried into the sidecar of the recording Save writes from it, as site/carry.ts carries them and the native viewer with it. Each case gives the capture's hand-written `notes`, each with its `fields` as the file holds them and its ticks (`start`, `end`, null for a point) and `channels` (null for every channel); its `[[decode]]` `tables`; and what Save keeps: each kept `channels` entry `[its name in the capture, {name, moved, from, to}]`, its new name, its move and the part of its data kept, all in the capture's ticks; the capture's axis `from` and the saved recording's `to`, each a timebase (ticks a second, `num` over `den`) and the tick where the source's tick 0 lies, `to` with its length. `expect` holds the carried notes' `fields`, in order, whole: a time is a decimal with a unit where one reads back as the same tick, else ticks; the decoders kept, reading the channels' new names; the counts of notes `outside` what was kept and of what was left out; and `said`, what Save says of them, null for nothing. A case with `bundled` true is Save with its sidecar, which saves the sidecar in the recording. `rescale` rows hold a tick at one timebase as the nearest tick at another, halves away from zero.",
+  "about": "The notes made on a capture and its decoders, carried into the sidecar of the recording Save writes from it, as site/carry.ts carries them and the native viewer with it. Each case gives the capture's hand-written `notes`, each with its `fields` as the file holds them and its ticks (`start`, `end`, null for a point) and `channels` (null for every channel); its `[[decode]]` `tables`; and what Save keeps: each kept `channels` entry `[its name in the capture, {name, moved, from, to}]`, its new name, its move and the part of its data kept, all in the capture's ticks; the capture's axis `from` and the saved recording's `to`, each a timebase (ticks a second, `num` over `den`), the tick where the source's tick 0 lies (`origin`) and the source's own time there in seconds (`beginS`), `to` with its length. `expect` holds the carried notes' `fields`, in order, whole: a time is a decimal with a unit where one reads back as the same tick, else ticks; the decoders kept, reading the channels' new names; the counts of notes `outside` what was kept and of what was left out; and `said`, what Save says of them, null for nothing. A case with `bundled` true is Save with its sidecar, which saves the sidecar in the recording. `rescale` rows hold a tick at one timebase as the nearest tick at another, halves away from zero.",
   "source": "site/carry.ts",
   "cases": [
     {
@@ -11,7 +11,7 @@
         {"fields": {"id": "all", "text": "every channel"}, "start": 2000, "end": 2500, "channels": null}
       ],
       "tables": [],
-      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 1000, "to": 9000}], ["DATA", {"name": "SDA", "moved": -200, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 200, "length": 10300}},
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 1000, "to": 9000}], ["DATA", {"name": "SDA", "moved": -200, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 200, "beginS": 0, "length": 10300}},
       "expect": {
         "fields": [
           {"id": "clk", "start": "2.500 ms", "end": "3.000 ms", "channels": ["CLK"], "label": "a clock", "measure": {"channel": "CLK", "what": "rate"}},
@@ -42,7 +42,7 @@
         {"fields": {"id": "named", "ref": "wire/transfer/2000"}, "start": 0, "end": null, "channels": null}
       ],
       "tables": [],
-      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 1000, "to": 9000}], ["DATA", {"name": "SDA", "moved": -200, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 200, "length": 10300}},
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 1000, "to": 9000}], ["DATA", {"name": "SDA", "moved": -200, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 200, "beginS": 0, "length": 10300}},
       "expect": {
         "fields": [
           {"id": "before-kept", "start": "1.000 ms", "end": "1.100 ms", "channels": ["CLK"]},
@@ -67,7 +67,7 @@
         {"fields": {"id": "clk"}, "start": 1001, "end": 1003, "channels": ["CLK"]}
       ],
       "tables": [],
-      "saved": {"channels": [["CLK", {"name": "CLK", "moved": -3, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 2500000, "den": 1}, "origin": 0, "length": 25000}},
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": -3, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 2500000, "den": 1}, "origin": 0, "beginS": 0, "length": 25000}},
       "expect": {
         "fields": [
           {"id": "odd", "start": "3.2 µs"},
@@ -90,7 +90,7 @@
         {"fields": {"id": "clk"}, "start": 2000, "end": null, "channels": ["CLK"]}
       ],
       "tables": [],
-      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 500}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 300, "length": 20000}},
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 500, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 300, "beginS": 0, "length": 20000}},
       "expect": {
         "fields": [
           {"id": "all", "start": "1.800 ms"},
@@ -107,6 +107,30 @@
       "note": "Source tick 1500 in both: at 1800 in the saved recording, CLK's note 300 later."
     },
     {
+      "name": "a saved recording whose source's tick 0 is later, since the channel that began first is left out: a note keeps its source time",
+      "notes": [
+        {"fields": {"id": "clk"}, "start": 1500, "end": 2000, "channels": ["CLK"]},
+        {"fields": {"id": "all"}, "start": 1500, "end": null, "channels": null},
+        {"fields": {"id": "early"}, "start": 0, "end": 200, "channels": null}
+      ],
+      "tables": [],
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 500, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": -0.0005}, "to": {"timebase": {"num": 2500000, "den": 1}, "origin": 0, "beginS": 0.0000003, "length": 24500}},
+      "expect": {
+        "fields": [
+          {"id": "clk", "start": "1.2996 ms", "end": "1.7996 ms", "channels": ["CLK"]},
+          {"id": "all", "start": "999.6 µs"}
+        ],
+        "decode": [],
+        "outside": 0,
+        "past": 1,
+        "unkept": 0,
+        "aliases": 0,
+        "decoders": 0,
+        "said": "The new sidecar holds 2 notes from the capture. Left out: 1 note outside the recording."
+      },
+      "note": "The capture's tick 0 is 500.3 µs before the saved recording's, 1250.75 of its ticks: 1251. all: 1500 at 2.5 is 3750, less 1251. early ends at 500 less 1251."
+    },
+    {
       "name": "a decoder stays on the channels kept, reading their new names, and one reading a channel left out goes with every decoder reading it",
       "notes": [],
       "tables": [
@@ -115,7 +139,7 @@
         {"id": "adi", "decoder": "adiv5", "version": 1, "label": null, "inputs": {"transfers": {"analysis": "wire"}}, "settings": {}},
         {"id": "noisy", "decoder": "clock", "version": 1, "label": null, "inputs": {"clock": "NOISE"}, "settings": {}}
       ],
-      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 1000, "to": 9000}], ["DATA", {"name": "SDA", "moved": -200, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 200, "length": 10300}},
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 1000, "to": 9000}], ["DATA", {"name": "SDA", "moved": -200, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 200, "beginS": 0, "length": 10300}},
       "expect": {
         "fields": [],
         "decode": [
@@ -137,7 +161,7 @@
       "tables": [
         {"id": "noisy", "decoder": "clock", "version": 1, "label": null, "inputs": {"clock": "NOISE"}, "settings": {}}
       ],
-      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 0, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "length": 10000}},
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 0, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0, "length": 10000}},
       "bundled": true,
       "expect": {
         "fields": [
@@ -156,7 +180,7 @@
       "name": "Save says nothing where there were neither notes nor decoders",
       "notes": [],
       "tables": [],
-      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 1000, "to": 9000}], ["DATA", {"name": "SDA", "moved": -200, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 200, "length": 10300}},
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 1000, "to": 9000}], ["DATA", {"name": "SDA", "moved": -200, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 200, "beginS": 0, "length": 10300}},
       "expect": {
         "fields": [],
         "decode": [],

@@ -24,13 +24,13 @@ const BUCKETS_AT_MOST: u64 = 1 << 24;
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Listed {
-    /// A digital channel's gaps, on the axis.
+    /// A digital channel's gaps, in its source's ticks, which its mapping places.
     #[non_exhaustive]
     Gaps {
-        gaps: Vec<Gap>,
+        source_gaps: Vec<Gap>,
         /// Where its level is first known, where the span reaches a gap from its start, which is
-        /// not among `gaps`.
-        start: Option<i64>,
+        /// not among `source_gaps`.
+        source_start: Option<i64>,
     },
     /// An analog or derived channel's breaks, in its source's ticks, which its mapping places.
     #[non_exhaustive]
@@ -200,7 +200,6 @@ impl Recording {
         let needed = |upto: usize, before: usize, n: usize| {
             upto.saturating_sub(2)..before.max(upto).saturating_add(1).min(n)
         };
-        let on_axis = |t: i64| map.axis_saturating(t).saturating_add(d);
         Ok(Some(match &slice.list {
             List::Gaps(all) => {
                 let upto = all.partition_point(|g| g.from <= lo);
@@ -210,14 +209,8 @@ impl Recording {
                     .filter(|g| slice.first && f.footer().channel_start(c) == Some(g.from))
                     .filter(|_| range.start == 0);
                 Listed::Gaps {
-                    gaps: (all[range].iter().skip(usize::from(leading.is_some())))
-                        .map(|g| Gap {
-                            from: on_axis(g.from),
-                            to: on_axis(g.to),
-                            level: g.level,
-                        })
-                        .collect(),
-                    start: leading.map(|g| on_axis(g.to)),
+                    source_gaps: all[range][usize::from(leading.is_some())..].to_vec(),
+                    source_start: leading.map(|g| g.to),
                 }
             }
             List::Breaks(all) => {

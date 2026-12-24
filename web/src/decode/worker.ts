@@ -10,7 +10,7 @@
 
 import init, { DecodeFile, DecodeSession, PersistSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { aborted, named } from "../source.ts";
-import { FileBytes, HttpBytes, type Bytes, type Fetch } from "../wasm/bytes.ts";
+import { FileBytes, followed, HttpBytes, openFresh, pastEnd, type Bytes, type Fetch } from "../wasm/bytes.ts";
 import type { FileTail } from "../wasm/client.ts";
 import { FIRST_READ } from "../wasm/protocol.ts";
 import {
@@ -81,26 +81,59 @@ globals.tickwaveDecodePanicked = (message: string) => {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Bytes [from, to) of `url` by a synchronous range request. A server that sends the whole file
- * has it kept, and `whole` hears of it. */
-function syncHttp(url: string, name: string, timeout: number, counts: Counts, whole: (b: Uint8Array) => void) {
+/** Bytes [from, to) of `url` by a synchronous range request, of the file `http` reads ahead: an
+ * answer from another version is settled as `HttpBytes` settles it, and what either finds the other
+ * knows. A server that sends the whole file has it kept, and `whole` hears of it. */
+function syncHttp(url: string, http: HttpBytes, timeout: number, counts: Counts, whole: (b: Uint8Array) => void) {
+  const { name, versions } = http;
   let all: Uint8Array | null = null;
-  return (from: number, to: number): Uint8Array => {
-    if (all) return all.slice(from, to);
+  const send = (from: number, to: number): XMLHttpRequest => {
     const x = new XMLHttpRequest();
     x.open("GET", url, false);
     x.responseType = "arraybuffer";
     x.timeout = timeout;
     x.setRequestHeader("Range", `bytes=${from}-${to - 1}`);
+    // Past the browser's cache, as the reads ahead go: Chromium's can have the whole file sent, and
+    // this read can't stop that. Across origins the header takes a preflight.
+    if (!http.otherOrigin) x.setRequestHeader("Cache-Control", "no-cache");
     try {
       x.send();
     } catch (e) {
       throw named("TickwaveNetworkError", `${name}: no answer for bytes ${from} to ${to} (${message(e)})`);
     }
     counts.sync.requests++;
+    counts.sync.bytes += (x.response as ArrayBuffer | null)?.byteLength ?? 0;
+    return x;
+  };
+  const judge = (x: XMLHttpRequest) => versions.judge(x.status, (h) => x.getResponseHeader(h), true);
+  /** Whether `x`, an answer to a read of the file's end or the whole file, has the end held. */
+  const proves = (x: XMLHttpRequest) => http.proves(http.end!, x.status, (h) => x.getResponseHeader(h), x.response as ArrayBuffer);
+  /** An answer for [from, to) from the file `http` reads, by the same steps as its own (`#get`).
+   * Across origins the file's end can come from the browser's cache: it then settles the version
+   * the cache holds, which is the one the reads come under. */
+  const get = (from: number, to: number): XMLHttpRequest => {
+    let x = send(from, to);
+    if (x.status === 200 && (x.response as ArrayBuffer).byteLength > FIRST_READ) x = send(from, to);
+    for (let round = 0; ; round++) {
+      let is = judge(x);
+      if (is === "unsure") {
+        const loose = versions.loose(round);
+        if (!proves(x.status === 200 ? x : send(...pastEnd(http.end!)))) is = "changed";
+        else if (x.status === 200) is = "same";
+        else if ((is = judge(x)) === "unsure" && loose) is = "same";
+      }
+      if (is === "changed") throw http.changed();
+      if (is === "same") return x;
+      x = send(from, to);
+    }
+  };
+  return (from: number, to: number): Uint8Array => {
+    if (all) return all.slice(from, to);
+    const x = get(from, to);
+    const bytes = new Uint8Array(x.response as ArrayBuffer);
     if (x.status === 200) {
-      all = new Uint8Array(x.response as ArrayBuffer);
-      counts.sync.bytes += all.length;
+      if (!versions.sized(bytes.length)) throw http.changed();
+      all = bytes;
       whole(all);
       return all.slice(from, to);
     }
@@ -109,8 +142,6 @@ function syncHttp(url: string, name: string, timeout: number, counts: Counts, wh
     if (encoding && encoding !== "identity") throw new Error(`${name}: the server compresses it (${encoding}), so its byte ranges are unreliable`);
     const range = /^bytes (\d+)-/.exec(x.getResponseHeader("content-range") ?? "");
     if (range && Number(range[1]) !== from) throw new Error(`${name}: asked for bytes from ${from}, got ${range[1]}`);
-    const bytes = new Uint8Array(x.response as ArrayBuffer);
-    counts.sync.bytes += bytes.length;
     if (bytes.length !== to - from) throw new Error(`${name}: asked for bytes ${from} to ${to}, got ${bytes.length}`);
     return bytes;
   };
@@ -139,14 +170,11 @@ function aheadFetch(timeout: number, counts: Counts): Fetch {
   return async (url, init) => {
     const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
     counts.ahead.requests++;
-    const res = await fetch(url, { ...init, cache: "no-store", signal });
-    const body = res.arrayBuffer.bind(res);
-    res.arrayBuffer = async () => {
-      const b = await body();
-      counts.ahead.bytes += b.byteLength;
-      return b;
-    };
-    return res;
+    return followed(await fetch(url, { cache: "no-store", ...init, signal }), async (chunk) => {
+      const got = await chunk;
+      counts.ahead.bytes += got.value?.byteLength ?? 0;
+      return got;
+    });
   };
 }
 
@@ -301,11 +329,11 @@ async function firstRound(bytes: Bytes, signal: AbortSignal) {
 
 /** Round one of an open whose file's end the page handed over, the viewer's read of it: the magic
  * alone, where that end isn't the whole file. */
-async function magicRound(bytes: Bytes, given: FileTail, signal: AbortSignal) {
+async function magicRound(bytes: HttpBytes, given: FileTail, signal: AbortSignal) {
   const tail = { bytes: given.bytes, size: given.size };
-  if (given.from === 0) return { tail, magic: null, whole: null };
+  if (given.from === 0) return { bytes, tail, magic: null, whole: null };
   const magic = await bytes.read(0, MAGIC, signal);
-  return { tail, magic, whole: bytes instanceof HttpBytes ? bytes.whole : null };
+  return { bytes, tail, magic, whole: bytes.whole };
 }
 
 /** Opens the store of the recording `m` binds: its tail and magic (or the magic beside the
@@ -316,8 +344,13 @@ async function openStore(m: Extract<DecodeRequest, { op: "bind" }>, signal: Abor
   await load();
   const counts: Counts = { ahead: { requests: 0, bytes: 0 }, sync: { requests: 0, bytes: 0 } };
   const timeout = m.timeout ?? READ_TIMEOUT;
-  const bytes: Bytes = m.file ? new FileBytes(m.file, m.file.name) : new HttpBytes(m.url!, aheadFetch(timeout, counts));
-  const { tail, magic, whole } = !m.file && m.tail ? await magicRound(bytes, m.tail, signal) : await firstRound(bytes, signal);
+  const ahead = aheadFetch(timeout, counts);
+  const first = async <B extends Bytes>(bytes: B) => ({ bytes, ...(await firstRound(bytes, signal)) });
+  const { bytes, tail, magic, whole } = m.file
+    ? await first(new FileBytes(m.file, m.file.name))
+    : m.tail
+      ? await magicRound(new HttpBytes(m.url!, ahead, undefined, m.tail), m.tail, signal)
+      : await openFresh((f) => first(new HttpBytes(m.url!, f)), ahead);
   const size = whole?.length ?? tail!.size;
   const number = nextFile++;
   const file = new DecodeFile(number, size, m.keepBytes ?? 0);
@@ -327,9 +360,9 @@ async function openStore(m: Extract<DecodeRequest, { op: "bind" }>, signal: Abor
   try {
     readers.set(
       number,
-      m.file
-        ? syncFile(m.file, counts)
-        : syncHttp(m.url!, bytes.name, timeout, counts, (b) => queueMicrotask(() => readers.has(number) && file.whole(b))),
+      bytes instanceof HttpBytes
+        ? syncHttp(m.url!, bytes, timeout, counts, (b) => queueMicrotask(() => readers.has(number) && file.whole(b)))
+        : syncFile(m.file!, counts),
     );
     if (whole) file.whole(whole);
     else {

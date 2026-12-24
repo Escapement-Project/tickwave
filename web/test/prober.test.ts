@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Probed } from "../src/prober.ts";
 import type { Tile } from "../src/render/track.ts";
-import type { DigitalChannel, Edges, RecordingInfo, Source } from "../src/source.ts";
+import type { AnalogChannel, Channel, DigitalChannel, Edges, RecordingInfo, Source } from "../src/source.ts";
 
 // The prober waits for a rest on the page's timers.
 (globalThis as { window?: unknown }).window = globalThis;
@@ -157,4 +157,77 @@ test("a pulse measured to a gap of lost edges doesn't read past the gap", async 
   assert.deepEqual(lines(shown.at(-1)), ["low", "measuring…"], "not the pulse past the gap");
   await rest(t);
   assert.deepEqual(lines(shown.at(-1)), ["low at least 1.000 µs", "edges lost after"]);
+});
+
+/** What the label reads at each of `ticks`, a pixel `per` ticks wide, over the one row of `channel`
+ * drawn from `tile`; null where it reads nothing. */
+function readings(channel: Channel, tile: Tile, per: number, ticks: number[]): (Probed | null)[] {
+  const track = { channel, index: 0, failed: false, tile, layers: () => [{ tile, start: tile.start, end: tile.end }] };
+  const p = {
+    layout: { plotLeft: 0, plotRight: 10_000 / per, rows: [{ top: 0, height: 20, track }] },
+    view: { start: 0, end: 10_000 },
+    pulseMark: null,
+    hit: () => ({ area: "row", row: 0 }),
+    tickAt: (x: number) => x * per,
+    markFits: () => ({ width: false, period: false }),
+    invalidate: () => {},
+  };
+  let shown: Probed | null = null;
+  const probe = new Prober(p as never, () => ({ source: source({ now: true }), info }), (r) => (shown = r));
+  return ticks.map((t) => {
+    probe.pointer = { x: t / per, y: 10 };
+    probe.probe();
+    return shown;
+  });
+}
+
+const said = (...a: Parameters<typeof readings>) => readings(...a).map((r) => r && lines(r));
+
+test("a crowded pixel gives no time high where a bucket it reads meets a gap or the channel's end, and keeps its edges", () => {
+  // Two edges a bucket of 100 ticks, high half its time, to the channel's end at 9,850.
+  const lane: DigitalChannel = { kind: "digital", name: "D", end: 9850, gaps: [{ from: 4030, to: 4060, level: 0 }] };
+  const data = { kind: "digital" as const, bucket: 100, start: 0, density: new Uint8Array(100).fill(5), duty: new Uint8Array(100).fill(7) };
+  const tile: Tile = { kind: "digital-overview", start: 0, end: 10_000, asked: 200, data };
+  const crowded = (high: string[]) => ["4 edges in 200 ns", ...high, "zoom in to measure"];
+  const [whole, none] = [crowded(["high 46.4 to 53.6 %"]), crowded([])];
+  assert.deepEqual(said(lane, tile, 200, [3900, 4010, 4080, 4199, 4200, 9700, 9820]), [whole, none, none, none, whole, whole, none]);
+  // Of a source whose tick is 3/2 of the axis's, an edge can lie up to a tick later than the duty has
+  // it: a fall and a rise a bucket, a tick of 100 either way.
+  const merged: DigitalChannel = { ...lane, map: { origin: 0, offset: 0, m: { num: 3, den: 2 } } };
+  assert.deepEqual(said(merged, tile, 200, [3900]), [crowded(["high 45.4 to 54.6 %"])]);
+});
+
+test("beside a gap that starts at a pixel's first whole tick, the pointer reads the pulse on its side", () => {
+  // An edge every 3 ticks from 1,002, and a gap from 1,200 to 1,201. Pixel 110, of 10.905 ticks,
+  // runs from 1,199.55 to 1,210.455: its whole ticks start with the gap's, and hold edges past it.
+  const ticks = Float64Array.from({ length: 100 }, (_, i) => 1002 + 3 * i).filter((t) => t !== 1200 && t !== 1201);
+  const lane: DigitalChannel = { kind: "digital", name: "D", end: 10_000, gaps: [{ from: 1200, to: 1201, level: 0 }] };
+  const tile: Tile = { kind: "edges", start: 1000, end: 1400, data: { level: 0, ticks } };
+  assert.deepEqual(said(lane, tile, 10.905, [1199.6, 1215]), [
+    ["low at least 3 ns", "edges lost after"],
+    ["4 edges in 11 ns", "high 45 %", "zoom in to measure"],
+  ]);
+});
+
+test("an analog label says unmeasured over the samples lost before the first and after the last, past what a tile holds", () => {
+  const c: AnalogChannel = { kind: "analog", name: "I", unit: "A", end: 9000, first: 1000, period: { num: 10, den: 1 }, count: 800, resolution: null, lostBefore: 20, lostAfter: 30 };
+  const tile: Tile = { kind: "samples", start: 1000, end: 9000, data: { first: 0, values: new Float64Array(800).fill(0.5) } };
+  assert.deepEqual(said(c, tile, 5, [500, 800, 995, 1000, 8995, 9000, 9295, 9300]), [null, ["unmeasured"], ["unmeasured"], ["500.0 mA"], ["500.0 mA"], ["unmeasured"], ["unmeasured"], null]);
+});
+
+test("an analog label has no value in a pause, however near its samples, and says unmeasured over lost ones", () => {
+  // Samples every 10 ticks to 4,000, 100 of them lost, a pause to 7,005, then samples again.
+  const c: AnalogChannel = { kind: "analog", name: "I", unit: "A", end: 10_005, first: 0, period: { num: 10, den: 1 }, count: 700, resolution: null, breaks: [{ index: 400, tick: 7005, lost: 100 }] };
+  const samples: Tile = { kind: "samples", start: 0, end: 10_000, data: { first: 0, values: new Float64Array(700).fill(0.5) } };
+  assert.deepEqual(said(c, samples, 5, [3995, 4000, 4500, 5000, 6000, 7000, 7005]), [["500.0 mA"], ["unmeasured"], ["unmeasured"], null, null, null, ["500.0 mA"]]);
+  // The pixel from 7,003 holds samples from 7,005 on, all alike: marked at its middle, not on the
+  // last sample before the pause.
+  const [read] = readings(c, samples, 47, [7003]);
+  assert.deepEqual([lines(read), read?.kind === "text" && read.points?.map((p) => p.tick)], [["500.0 mA"], [7026.5]]);
+  // From buckets of 40 ticks, the one from 7,000 holds the pause's last ticks and samples after it:
+  // the pixel from 6,956 to 7,003 meets it, and lies in the pause.
+  const buckets = (empty: number) => Float64Array.from({ length: 250 }, (_, k) => (k >= 100 && k < 175 ? empty : 0.5));
+  const data = { kind: "analog" as const, bucket: 40, start: 0, min: buckets(Infinity), max: buckets(-Infinity) };
+  const overview: Tile = { kind: "analog-overview", start: 0, end: 10_000, asked: 40, data };
+  assert.deepEqual(said(c, overview, 47, [3995, 4500, 6900, 7000, 7005]), [["500.0 mA"], ["unmeasured"], null, null, ["500.0 mA"]]);
 });

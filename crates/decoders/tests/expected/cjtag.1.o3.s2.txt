@@ -1,6 +1,6 @@
 # The expected output of decoder cjtag on the committed fixtures, written by
 # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
-decoder cjtag major 1 output 2 state 1
+decoder cjtag major 1 output 3 state 2
 
 case cjtag analysis cjtag
 fixture testdata/decoders/cjtag.tickwave blake3:3c8252b064c4ab93edfd6843a3b35177c9c22456c4ef2c06ad618d914e9ef779
@@ -295,7 +295,27 @@ a74a5209 d655c4a7 db8cb5cf b2ca47ab 63771d39 93f7a0fc 0834b635 eb9d43ca
 dfc07aea 492dff2e 8f9f1138 1602f1ac 85226030 bf1b8612 91c1f53e 5a81d23c
 eeb7de06 5ab82216 006ab146 ef580911 62e0b446 09564b11 974aca26 2898a9d8
 b7154cc0 9edd413f
-checkpoints 3
-100000 117 aec854ac
-200000 133 c0e00594
-300000 136 e230d8bd
+checkpoints 23
+18075 163 3da66df6
+33900 158 8d624902
+48675 158 8751af5e
+63300 164 d6cfbb83
+78750 176 48faa21c
+93900 164 389a5cc7
+109425 159 cf07bfef
+124050 165 1ec664b1
+139050 177 62c8fd16
+154200 165 ef9d31fa
+169200 177 e75c1679
+186780 154 7a6766de
+202500 171 96bf2dba
+218475 164 c7411335
+232950 166 5712184d
+247800 166 ad4bb5d4
+263325 161 c84d36ef
+278700 154 866f29e4
+293775 177 693eb8a8
+308550 167 fc911b5d
+323475 178 3089dede
+338700 167 eb1488f5
+353730 161 e7b4fb8d

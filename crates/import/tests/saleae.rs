@@ -930,11 +930,19 @@ impl escapement_tickwave_import::convert::Progress for Quiet {
 
 /// The .tickwave the export in `dir` converts to.
 fn converted(dir: &Path, names: &[(String, String)]) -> Vec<u8> {
-    use escapement_tickwave_import::convert::{self, Settings};
+    converted_as(dir, names, &Default::default())
+}
+
+/// `converted`, with `settings`.
+fn converted_as(
+    dir: &Path,
+    names: &[(String, String)],
+    settings: &escapement_tickwave_import::convert::Settings,
+) -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
-    convert::convert(
+    escapement_tickwave_import::convert::convert(
         &|| Ok(saleae::read(dir, names, None)?),
-        &Settings::default(),
+        settings,
         &Quiet,
         &mut out,
     )
@@ -1344,6 +1352,49 @@ fn an_export_whose_analog_files_begin_first_starts_with_them() {
             );
         }
     }
+}
+
+/// A trim chosen on the whole export's conversion cuts the same items of a conversion that leaves
+/// out the channel that began first, and so starts later, at another rate too.
+#[test]
+fn a_keep_counted_from_another_conversions_start_keeps_what_it_held_there() {
+    use escapement_tickwave_import::convert::Settings;
+    let dir = mso_from("mso_early_trimmed", true, true, EARLY_ANALOG_BEGIN);
+    let begin_s = saleae::read(&dir, &mso_names(), None).unwrap().sources[0].begin_s;
+    let alone = |stem: &str, from: &str, to: &str, keeps_begin_s| {
+        let settings = Settings {
+            keeps: vec![("X".into(), Some(from.into()), Some(to.into()))],
+            keeps_begin_s,
+            ..Settings::default()
+        };
+        let file = converted_as(&dir, &named(&[(stem, "X")]), &settings);
+        let (_, _, mut items) = places(&file);
+        let kept = escapement_tickwave_format::decode::Index::of_file(&file)
+            .unwrap()
+            .footer
+            .header
+            .channels[0]
+            .shaping
+            .kept
+            .unwrap();
+        (kept.from, kept.to, items.remove("X").unwrap())
+    };
+    // The digital edges at 517, 4,000 and 4,001 lie 11 later on the whole export's axis.
+    let (from, to, (edges, _)) = alone("digital_3_0", "528 ns", "4012 ns", begin_s);
+    assert_eq!((from, to), (517, 4_001));
+    assert_eq!(edges, [0, 4_000 - 517]);
+    let (from, to, (edges, _)) = alone("digital_3_0", "528 ns", "4012 ns", None);
+    assert_eq!((from, to, edges.len()), (528, 4_012, 2), "4,000 and 4,001");
+    // Alone, an analog channel ticks at its own 25 MHz from its first sample. Sample i lies at 0.999
+    // + 40 i of the whole export's ticks: the first at or past 51 is sample 2, and past 251, 7.
+    let (from, to, (_, samples)) = alone("analog_0", "51 ns", "251 ns", begin_s);
+    assert_eq!((from, to), (2, 7));
+    let values: Vec<Sample> = samples.into_iter().map(|(_, v)| v).collect();
+    let want = &mso_samples(0)[2..7];
+    assert_eq!(
+        values,
+        want.iter().map(|&v| Sample::F32(v)).collect::<Vec<_>>()
+    );
 }
 
 /// Each channel's items as exact places from the digital file's tick 0, in thousandths of a tick:

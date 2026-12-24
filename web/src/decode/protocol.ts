@@ -348,10 +348,10 @@ export interface AnalysisInfo {
 /** What the decoder dialog can add: a wire decoder or a preset, each its tables on the recording's
  * channels as a form starts them, and each decoder that reads an analysis here, by its place; each
  * table with its settings as its form starts them, at their defaults. A decoder is its place among
- * `decoders`. */
+ * `decoders`, and a preset's hint says beside its name what it adds. */
 export interface Adding {
   readonly wire: readonly { readonly decoder: number; readonly label: string; readonly tables: readonly Analysis[]; readonly settings: readonly (readonly SettingInfo[])[] }[];
-  readonly presets: readonly { readonly name: string; readonly tables: readonly Analysis[]; readonly settings: readonly (readonly SettingInfo[])[] }[];
+  readonly presets: readonly { readonly name: string; readonly hint: string; readonly tables: readonly Analysis[]; readonly settings: readonly (readonly SettingInfo[])[] }[];
   readonly fits: readonly { readonly analysis: number; readonly decoder: number; readonly table: Analysis; readonly settings: readonly SettingInfo[] }[];
 }
 

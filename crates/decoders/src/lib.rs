@@ -1,8 +1,9 @@
 //! tickwave's reference protocol decoders, written against `escapement-tickwave-decode`'s public
 //! contract alone, as a decoder loaded at run time would be: SWD, with ADIv5 and MEM-AP stacked on
 //! it and its sessions summarised on it, JTAG, with JTAG-DP stacked on it and ADIv5 on that,
-//! cJTAG, and a clock on any channel. With the `recipe` feature, `recipe::registry` holds them, for
-//! a host binding `[[decode]]` tables, with presets of whole stacks.
+//! cJTAG, one direction of a UART, and a clock on any channel. With the `recipe` feature,
+//! `recipe::registry` holds them, for a host binding `[[decode]]` tables, with presets of whole
+//! stacks and of a UART's two directions.
 
 pub mod adiv5;
 pub mod cjtag;
@@ -12,13 +13,8 @@ pub mod jtagdp;
 #[cfg(feature = "recipe")]
 pub mod recipe;
 pub mod sessions;
-mod state;
 pub mod swd;
-
-/// The bytes a vector or queue has allocated, for a decoder's `heap_bytes`.
-pub(crate) fn held<T>(capacity: usize) -> usize {
-    capacity * std::mem::size_of::<T>()
-}
+pub mod uart;
 
 /// Counts `n` at `key` in `map`. Where `full`, a key the map lacks counts at the nearest it holds
 /// instead, the lower of two as near, so a map that is full grows no more. Whether it added a key.
@@ -47,13 +43,6 @@ pub(crate) fn tally(
     }
     map.insert(key, n);
     true
-}
-
-/// The bytes a held window's events take.
-pub(crate) fn window_bytes(w: &Option<(escapement_tickwave_decode::Window, usize)>) -> usize {
-    w.as_ref().map_or(0, |(w, _)| {
-        held::<escapement_tickwave_decode::Observed>(w.events.capacity())
-    })
 }
 
 #[cfg(test)]
@@ -91,6 +80,7 @@ mod tests {
             adiv5::adi_definition(),
             adiv5::mem_definition(),
             sessions::definition(),
+            uart::definition(),
             clock::definition(),
         ];
         for d in defs {

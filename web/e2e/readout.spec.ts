@@ -4,6 +4,8 @@
 // here one whose line is taller than the text's, so a line that held only the text's font would
 // grow when they came. The worker's counts are held back, so the lines are seen waiting.
 
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
 const FONTS = "--font-text: 'DejaVu Sans', sans-serif; --font-figures: 'C059', serif";
@@ -327,4 +329,58 @@ test("over a span holding a gap, the readout says so beside the channel's edges,
   await page.mouse.click(box.x + box.width * 0.95, row);
   await expect(readout.locator(".line", { hasText: "A from A to B" })).toHaveText(/ 1 gap in span$/);
   await expect(readout.locator(".line", { hasText: "B from A to B" })).not.toContainText("gap in span");
+});
+
+test("over a stretched recording, a selection's periods, its event's and a pulse at a cursor count the source's ticks", async ({ page }, info) => {
+  // middle-gap's A, a 10 µs clock of 10,000 of its source's ticks, each lengthened by 330 ppm:
+  // every period lasts 10,003.3 of the recording's, though its edges lie 10,003 or 10,004 apart.
+  const file = info.outputPath("stretched.tickwave");
+  execFileSync("../target/release/tickwave", ["merge", "fixtures/middle-gap.tickwave", "fixtures/leading-gap.tickwave", "-o", file, "--stretch", "1=+330ppm"], { stdio: "ignore" });
+  await page.route("**/fixtures/stretched.tickwave", (r) => r.fulfill({ body: readFileSync(file) }));
+  const view = await ready(page, "fixtures/stretched.tickwave");
+  const selected = view.evaluate((v) => new Promise((done) => v.addEventListener("tickwave-select", (e) => done((e as CustomEvent<{ periods: unknown }>).detail.periods), { once: true })));
+  await select(page, view, 0.41, 0.58);
+  const readout = view.locator(".readout");
+  await expect(readout.locator(".line", { hasText: "Periods of" })).toContainText(/min 10\.003\sµs median 10\.003\sµs max 10\.003\sµs/);
+  expect(await selected).toMatchObject({ channel: "A", min: 10_003.3, median: 10_003.3, max: 10_003.3 });
+  const box = (await view.locator(".plot").boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.45, box.y + box.height * 0.1);
+  await expect(readout.locator(".line", { hasText: "1/width" }).first()).toHaveText(/^A (high|low) 5\.002\sµs 1\/width 199\.93\skHz period 10\.003\sµs 99\.967\skHz duty 50\.00\s%$/);
+});
+
+/** Places cursors at `ticks`, each by Enter at the middle of a narrow window. */
+async function cursorsAt(page: Page, view: Locator, ...ticks: number[]): Promise<void> {
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Escape");
+  for (const t of ticks) {
+    await view.evaluate((v, t) => {
+      const e = v as unknown as { setWindow(a: number, b: number): void; settled(): Promise<void> };
+      e.setWindow(t - 50, t + 50);
+      return e.settled();
+    }, t);
+    await page.keyboard.press("Enter");
+  }
+}
+
+test("a period that ends on the later cursor counts between them, and a gap that starts on it isn't in the span", async ({ page }) => {
+  // crates/format/examples/gaps.rs: middle-gap's A rises every 10 µs from 400 to 590 µs, and is not
+  // known from 600 to 700 µs.
+  const view = await ready(page, "fixtures/middle-gap.tickwave");
+  const between = view.locator(".readout .line", { hasText: "A from A to B" });
+  await cursorsAt(page, view, 410_000, 510_000);
+  await expect(between).toHaveText(/^A from A to B count 10 .* mean of 10 periods$/);
+  await cursorsAt(page, view, 510_000, 410_000);
+  await expect(between).toHaveText(/^A from A to B count 10 .* mean of 10 periods$/);
+  await cursorsAt(page, view, 500_000, 600_000);
+  await expect(between).toHaveText(/^A from A to B count 9 .* mean of 9 periods$/);
+});
+
+test("cursors give a value's difference to its readings' last digit, and the first pulse of a channel that starts on an edge its edges", async ({ page }) => {
+  // crates/format/examples/energy.rs: I's samples 50 and 100 are 1,250,950 and 1,500,900 nA, read
+  // to four figures. DIO0 has two edges at tick 0, and is low from the second to tick 100,000.
+  const view = await ready(page, "fixtures/energy.tickwave");
+  await cursorsAt(page, view, 48_000, 96_000);
+  const line = (name: string) => view.locator(".readout .line", { hasText: new RegExp(`^${name} (A|low|high) `) });
+  await expect(line("I")).toHaveText(/^I A 1\.251\smA B 1\.501\smA Δ 250\sµA$/);
+  await expect(line("DIO0")).toHaveText(/^DIO0 low 1\.04167\sms 1\/width 960\.000\sHz period 2\.08333\sms 480\.000\sHz duty 50\.0000\s%$/);
 });

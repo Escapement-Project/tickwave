@@ -2,7 +2,8 @@
 // requests; each answer goes back with its arrays transferred, not copied.
 
 import init, { cutOff, footerStart, Recording, setCacheBytes as setModuleBytes } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
-import { FileBytes, HttpBytes, type Bytes } from "./bytes.ts";
+import { FileBytes, HttpBytes, openFresh, patient, type Bytes } from "./bytes.ts";
+import { beside, isFileName, unescaped } from "../names.ts";
 import { handJson } from "./hand.ts";
 import { Opened, setCacheBytes, type WasmApi } from "./opened.ts";
 import { FIRST_READ, type Request, type Reply } from "./protocol.ts";
@@ -22,18 +23,20 @@ async function recording(key: string): Promise<Opened> {
   return r;
 }
 
+/** The text at `url`, as the server has it: a sidecar from the browser's cache can be for the
+ * recording an open one took the place of. */
 async function fetchText(url: string, signal: AbortSignal): Promise<string> {
-  const r = await fetch(url, { signal });
-  if (!r.ok) throw new Error(`${decodeURIComponent(new URL(url).pathname)}: HTTP ${r.status}`);
+  const r = await patient(fetch)(url, { signal, cache: "no-cache" });
+  if (!r.ok) throw new Error(`${unescaped(new URL(url).pathname)}: HTTP ${r.status}`);
   return r.text();
 }
 
-/** The files `include` names, relative to `url`: each that is there, by name and text. The core
- * names one that isn't among the sidecar's problems. */
-async function includes(include: readonly string[], url: string, signal: AbortSignal): Promise<{ names: string[]; texts: string[] }> {
+/** The files `include` names, read from beside the hand-written one at `base`: each that is there. A
+ * name with a folder in it is read from nowhere. The resolver, which isn't given these, says why. */
+async function included(include: readonly string[], base: string, signal: AbortSignal): Promise<{ names: string[]; texts: string[] }> {
   const read = await Promise.all(
-    include.map(async (name) => {
-      const r = await fetch(new URL(name, url).href, { signal });
+    include.filter(isFileName).map(async (name) => {
+      const r = await fetch(beside(name, base).href, { signal });
       if (r.status === 404) return null;
       if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
       return { name, text: await r.text() };
@@ -43,10 +46,10 @@ async function includes(include: readonly string[], url: string, signal: AbortSi
   return { names: there.map((f) => f.name), texts: there.map((f) => f.text) };
 }
 
-/** The sidecar's hand-written file as JSON, and the files it includes, relative to its URL. */
+/** The sidecar's hand-written file as JSON, and the files it includes. */
 async function sidecar(url: string, signal: AbortSignal): Promise<{ hand: string; names: string[]; texts: string[] }> {
-  const { json, include } = handJson(await fetchText(url, signal), decodeURIComponent(new URL(url).pathname));
-  return { hand: json, ...(await includes(include, url, signal)) };
+  const { json, include } = handJson(await fetchText(url, signal), unescaped(new URL(url).pathname));
+  return { hand: json, ...(await included(include, url, signal)) };
 }
 
 async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
@@ -55,8 +58,8 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
       if (m.cacheBytes) setCacheBytes(m.cacheBytes);
       let r = opened.get(m.key);
       if (!r) {
-        const bytes: Bytes = m.file ? new FileBytes(m.file, m.file.name) : new HttpBytes(m.url!);
-        r = loadApi().then((a) => Opened.open(a, bytes, m.firstRead ?? FIRST_READ, m.maxDecoded));
+        const open = async (bytes: Bytes) => Opened.open(await loadApi(), bytes, m.firstRead ?? FIRST_READ, m.maxDecoded);
+        r = m.file ? open(new FileBytes(m.file, m.file.name)) : openFresh((f) => open(new HttpBytes(m.url!, f)));
         opened.set(m.key, r);
         r.catch(() => opened.delete(m.key));
       }
@@ -82,11 +85,11 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
     case "sidecarText": {
       const r = await recording(m.key);
       const { json, include } = handJson(m.hand, "the TOML file");
-      const { names, texts } = m.base ? await includes(include, m.base, signal) : { names: [], texts: [] };
+      const { names, texts } = m.base ? await included(include, m.base, signal) : { names: [], texts: [] };
       return r.resolveAnnotations(json, names, texts, m.recordingFile);
     }
     case "includes":
-      if (m.url) return handJson(await fetchText(m.url, signal), decodeURIComponent(new URL(m.url).pathname)).include;
+      if (m.url) return handJson(await fetchText(m.url, signal), unescaped(new URL(m.url).pathname)).include;
       return handJson(m.hand ?? "", m.where).include;
     case "tail":
       return (await recording(m.key)).tail();

@@ -3,6 +3,7 @@
 mod common;
 
 use common::*;
+use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
     Host, Id, InputSpec, Item, KindId, Measure, Role, Setting, Span, Tick, Value, name,
 };
@@ -63,7 +64,7 @@ fn decode(w: Wires, settings: &[(&str, Setting)]) -> Vec<Item> {
                 source: Box::new(w),
                 local: None,
             },
-            swd::Swd::factory(64),
+            run::edges::<swd::Swd>().factory,
             settings,
             all,
         )

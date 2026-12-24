@@ -6,9 +6,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clockNote, periodStats, type GapEnd, type PeriodStats } from "../src/readouts.ts";
+import { clockNote, ONE, periodStats, type GapEnd } from "../src/readouts.ts";
 import { sortedStats } from "./sorted-periods.ts";
-import { runTable } from "./tables.ts";
+import { runTable, sourceEdgesOf, statsOf, statsRow } from "./tables.ts";
 
 /** The drawn cases' edges and gap ends, and the draw after them, as crates/view/tests/periods.rs
  * counts its own. */
@@ -61,7 +61,7 @@ test("a span's figures from its count of each distinct period are the sorted per
     for (let k = 0; k < n; k++) if (r() < 0.03) ends.push([ticks[2 * k + 1] + 1, r() < 0.5 ? 0 : 1]);
     const level = r() < 0.5 ? 0 : 1;
     const cut = ticks.subarray(Math.floor(r() * 3));
-    assert.deepEqual(periodStats(level, cut, ends), sortedStats(level, cut, ends), `case ${i}`);
+    assert.deepEqual(periodStats({ level, ticks: cut, gapEnds: ends, m: ONE }), sortedStats(level, cut, ends), `case ${i}`);
     edges += cut.length;
     gaps += ends.length;
   }
@@ -70,11 +70,11 @@ test("a span's figures from its count of each distinct period are the sorted per
   // Counts merged batch after batch: a clock of few periods, and one of many distinct ones.
   for (const between of [(k: number) => (k % 100_000 === 7 ? 9_000 : 20 + (k % 3)), (k: number) => 20 + ((k * 7919) % 300_001)]) {
     const ticks = clock(1_000_000, between);
-    assert.deepEqual(periodStats(0, ticks, []), sortedStats(0, ticks, []));
+    assert.deepEqual(periodStats({ level: 0, ticks, gapEnds: [], m: ONE }), sortedStats(0, ticks, []));
   }
 });
 
 runTable("periods", {
-  period_counter: (a) => periodStats(a.level, a.clock ? clockOf(a.clock) : a.ticks, a.gap_ends ?? [], a.distinct_at_most),
-  clock_note: (a, { before }) => clockNote((before ?? a.stats) as PeriodStats),
+  period_counter: (a) => statsRow(periodStats(sourceEdgesOf(a.clock ? { ...a, ticks: clockOf(a.clock) } : a), a.distinct_at_most)),
+  clock_note: (a, { before }) => clockNote(statsOf(a, before)),
 });

@@ -154,25 +154,39 @@ fn limited(c: usize, n: u64, at_most: u64) -> Result<(), Error> {
     Err(DecodeError::Resource(why).into())
 }
 
+/// A digital channel's level at a span's start and its edges there, and each one's source tick
+/// where the read gives them.
+type Edges = (bool, Vec<i64>, Option<Vec<i64>>);
+
 /// Digital channel `c`'s level at `start` and its edges in `[start, end)`, ends that need not be
 /// whole ticks nor inside the recording; refused where the span's blocks hold more than `at_most`.
+/// `sourced`, each edge's source tick too, where those are not the axis's own.
 fn edges(
     v: &view::Recording,
     c: usize,
     start: f64,
     end: f64,
     at_most: u64,
-) -> Result<(bool, Vec<i64>), Error> {
+    sourced: bool,
+) -> Result<Edges, Error> {
     let within = within(v, start, end);
     let blocks = blocks_over(v, c, within.clone())?;
     limited(c, blocks.iter().map(|b| u64::from(b.2)).sum(), at_most)?;
     // From a whole tick inside the recording: every gap ends inside it too (FORMAT.md, "Gaps"), so
     // edges alone set the level between there and `start`.
-    let (level, mut ticks) = v.edges(c, within.start, within.end, &NEVER)?;
-    ticks.truncate(ticks.partition_point(|&t| (t as f64) < end));
-    let before = ticks.partition_point(|&t| (t as f64) < start);
-    ticks.drain(..before);
-    Ok((level ^ (before % 2 == 1), ticks))
+    let (level, mut ticks, mut source) = if sourced {
+        v.edges_and_source(c, within.start, within.end, &NEVER)?
+    } else {
+        let (level, ticks) = v.edges(c, within.start, within.end, &NEVER)?;
+        (level, ticks, None)
+    };
+    let kept = ticks.partition_point(|&t| (t as f64) < end);
+    let before = ticks.partition_point(|&t| (t as f64) < start).min(kept);
+    for list in [Some(&mut ticks), source.as_mut()].into_iter().flatten() {
+        list.truncate(kept);
+        list.drain(..before);
+    }
+    Ok((level ^ (before % 2 == 1), ticks, source))
 }
 
 /// Analog or derived channel `c`'s samples whose ticks fall in `[start, end)`: the first's index and
@@ -227,13 +241,18 @@ fn runs<T: Copy + Into<f64>>(values: &[T]) -> (Vec<f64>, Vec<f64>) {
 }
 
 /// `Listed` in numbers, four an entry, a gap's `from`, `to`, level and 0 or a break's index, tick,
-/// samples lost and phase, and after them the channel's known start or end; undefined for none.
+/// samples lost and phase, all in the channel's source's ticks, and after them where its level is
+/// first known, in those too, or its data's end; undefined for none.
 fn numbers_of(listed: Option<Listed>) -> JsValue {
     let or_none = |t: Option<i64>| t.map_or(f64::NAN, |t| t as f64);
     let mut out: Vec<f64> = Vec::new();
     match listed {
-        Some(Listed::Gaps { gaps, start, .. }) => {
-            for g in &gaps {
+        Some(Listed::Gaps {
+            source_gaps,
+            source_start,
+            ..
+        }) => {
+            for g in &source_gaps {
                 out.extend([
                     g.from as f64,
                     g.to as f64,
@@ -241,7 +260,7 @@ fn numbers_of(listed: Option<Listed>) -> JsValue {
                     0.0,
                 ]);
             }
-            out.push(or_none(start));
+            out.push(or_none(source_start));
         }
         Some(Listed::Breaks { breaks, end, .. }) => {
             for b in &breaks {
@@ -258,9 +277,9 @@ fn numbers_of(listed: Option<Listed>) -> JsValue {
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &str = r#"
 /** The gaps or breaks a span needs of a channel whose list is in pages: four numbers an entry, a
- * gap's from, to, level and 0, on the axis, or a break's index, tick, samples lost and phase, in
- * its source's ticks; then where the channel's level is first known or its data ends, NaN where
- * the span doesn't reach it. */
+ * gap's from, to, level and 0, or a break's index, tick, samples lost and phase, in its source's
+ * ticks; then where the channel's level is first known, in those too, or where its data ends, on
+ * the axis; NaN where the span doesn't reach it. */
 type ListedNumbers = Float64Array | undefined;
 type Floats = Float64Array | Float32Array;
 type DigitalBuckets = { kind: "digital"; bucket: number; start: number; density: Uint8Array; duty: Uint8Array; listed: ListedNumbers };
@@ -311,24 +330,30 @@ impl Recording {
         self.held.holds(from as u64, (to - from) as u64)
     }
 
-    /// Digital channel `channel`'s level at `start`, and its edges in `[start, end)`.
+    /// Digital channel `channel`'s level at `start`, and its edges in `[start, end)`, each one's
+    /// source tick beside them where two of those can share an axis tick.
     #[wasm_bindgen(
-        unchecked_return_type = "{ level: 0 | 1; ticks: Float64Array; listed: ListedNumbers } | undefined"
+        unchecked_return_type = "{ level: 0 | 1; ticks: Float64Array; sourceTicks: Float64Array | undefined; listed: ListedNumbers } | undefined"
     )]
     pub fn edges(&self, channel: usize, start: f64, end: f64) -> Result<JsValue, JsError> {
+        let map = self.footer.mapping(channel);
+        let shares = map.is_some_and(|m| m.shares_ticks());
         let got = self.ask(|v| {
             both(
-                edges(v, channel, start, end, ITEMS_AT_MOST),
+                edges(v, channel, start, end, ITEMS_AT_MOST, shares),
                 v.listed(channel, whole(start, end)),
             )
         })?;
-        Ok(got.map_or(JsValue::UNDEFINED, |((level, ticks), listed)| {
-            object([
-                ("level", u8::from(level).into()),
-                ("ticks", ticks_of(ticks)),
-                ("listed", numbers_of(listed)),
-            ])
-        }))
+        Ok(
+            got.map_or(JsValue::UNDEFINED, |((level, ticks, source), listed)| {
+                object([
+                    ("level", u8::from(level).into()),
+                    ("ticks", ticks_of(ticks)),
+                    ("sourceTicks", source.map_or(JsValue::UNDEFINED, ticks_of)),
+                    ("listed", numbers_of(listed)),
+                ])
+            }),
+        )
     }
 
     /// Analog or derived channel `channel`'s samples whose ticks fall in `[start, end)`: the index
@@ -458,7 +483,7 @@ impl Recording {
             _ => 0,
         };
         let got = self.ask(|v| {
-            let ends = v.gap_ends(channel, start.ceil() as i64..end.ceil() as i64, &NEVER);
+            let ends = v.source_gap_ends(channel, start.ceil() as i64..end.ceil() as i64, &NEVER);
             both(blocks_over(v, channel, within(v, start, end)), ends)
         })?;
         Ok(got.map(|(blocks, ends)| {
@@ -506,9 +531,9 @@ impl Recording {
     ) -> Result<Option<bool>, JsError> {
         let Range { start, end } = (periods.groups.get(group).cloned())
             .ok_or_else(|| JsError::new(&format!("no group {group}")))?;
-        let got = self.ask(|v| edges(v, periods.channel, start, end, ITEMS_AT_MOST))?;
-        Ok(got.map(|read| {
-            periods.ready.push_back(read);
+        let got = self.ask(|v| edges(v, periods.channel, start, end, ITEMS_AT_MOST, true))?;
+        Ok(got.map(|(level, ticks, source)| {
+            periods.ready.push_back((level, source.unwrap_or(ticks)));
             true
         }))
     }
@@ -523,7 +548,8 @@ pub struct Periods {
     groups: Vec<Range<f64>>,
     ends: Vec<(i64, bool)>,
     distinct_at_most: usize,
-    /// The groups read and not counted yet: the level each starts at, and its edges.
+    /// The groups read and not counted yet: the level each starts at, and its edges, in the
+    /// channel's source's ticks, as `ends` are.
     ready: VecDeque<(bool, Vec<i64>)>,
     counter: Option<PeriodCounter>,
     /// How many of `ends` this pass has counted.
@@ -579,20 +605,20 @@ impl Periods {
 
     /// The figures, once `passed` wants no more; null where the span holds no period.
     #[wasm_bindgen(
-        unchecked_return_type = "{ count: number; median: number | null; min: number; max: number; used: number; runs: number; span: number } | null"
+        unchecked_return_type = "{ count: number; sourceMedian: number | null; sourceMin: number; sourceMax: number; used: number; runs: number; sourceSpan: number } | null"
     )]
     pub fn stats(&self) -> JsValue {
         let stats = self.counter.as_ref().and_then(PeriodCounter::stats);
         stats.map_or(JsValue::NULL, |s: PeriodStats| {
-            let median = s.median.map_or(JsValue::NULL, |m| (m as f64).into());
+            let median = s.source_median.map_or(JsValue::NULL, |m| (m as f64).into());
             object([
                 ("count", (s.count as f64).into()),
-                ("median", median),
-                ("min", (s.min as f64).into()),
-                ("max", (s.max as f64).into()),
+                ("sourceMedian", median),
+                ("sourceMin", (s.source_min as f64).into()),
+                ("sourceMax", (s.source_max as f64).into()),
                 ("used", (s.used as f64).into()),
                 ("runs", (s.runs as f64).into()),
-                ("span", (s.span as f64).into()),
+                ("sourceSpan", (s.source_span as f64).into()),
             ])
         })
     }
@@ -601,7 +627,7 @@ impl Periods {
 #[cfg(test)]
 mod tests {
     use escapement_tickwave_format::header::{
-        Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+        Declaration, DeclaredChannel, DeclaredKind, Kept, Shaping, SourceFormat, SourceHeader,
     };
     use escapement_tickwave_format::model::{Gap, Ratio};
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
@@ -643,7 +669,10 @@ mod tests {
     #[test]
     fn a_spans_ends_need_be_neither_whole_nor_inside_the_recording() {
         let v = gapped();
-        let at = |start, end| edges(&v, 0, start, end, 100).unwrap();
+        let at = |start, end| {
+            let (level, ticks, _) = edges(&v, 0, start, end, 100, false).unwrap();
+            (level, ticks)
+        };
         // An edge at or past the start is in the span, one at its end is not.
         assert_eq!(at(10.0, 30.0), (false, vec![10]));
         assert_eq!(at(10.5, 30.5), (true, vec![30]));
@@ -659,6 +688,38 @@ mod tests {
         assert_eq!(at(1e300, f64::INFINITY), (false, vec![]));
     }
 
+    /// D's source ticks last 9/10 of an axis tick: 10 at 9, 11 at 9 too, 20 at 18, 31 at 27.
+    #[test]
+    fn a_spans_source_ticks_are_cut_as_its_edges_are() {
+        let ticks = |hz| Ratio::integer(hz).unwrap();
+        let mut source = SourceHeader::new(SourceFormat::Other("test".into()), ticks(1000));
+        source.stretch = Ratio::new(9, 10);
+        let kept = Shaping::default().with_kept(Some(Kept { from: 0, to: 50 }));
+        let channel = DeclaredChannel::new("D".into(), DeclaredKind::digital(false))
+            .with_source_name("d".into())
+            .with_shaping(kept);
+        let declaration = Declaration::new(ticks(1000), vec![channel], vec![source]);
+        let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+        for t in [10, 11, 20, 31] {
+            w.edge(0, t).unwrap();
+        }
+        let mut file = w.take_output();
+        file.extend(w.finish(45, &[50], Finish::default()).unwrap().tail);
+        let v = open(file);
+        let at = |start, end| edges(&v, 0, start, end, 100, true).unwrap();
+        let read = |level, on_axis: &[i64], source: &[i64]| {
+            (level, on_axis.to_vec(), Some(source.to_vec()))
+        };
+        assert_eq!(
+            at(0.0, 45.0),
+            read(false, &[9, 9, 18, 27], &[10, 11, 20, 31])
+        );
+        assert_eq!(at(9.5, 27.0), read(false, &[18], &[20]));
+        assert_eq!(at(8.5, 9.5), read(false, &[9, 9], &[10, 11]));
+        // Read without them, as a channel is whose ticks `mapping` works back.
+        assert_eq!(edges(&v, 0, 9.5, 27.0, 100, false).unwrap().2, None);
+    }
+
     #[test]
     fn an_answer_past_the_most_it_holds_is_refused_before_it_is_read() {
         let refused = |e: Error, n: u64, most: u64| {
@@ -667,9 +728,12 @@ mod tests {
         };
         let swd = fixture("identify-swd.tickwave");
         let end = swd.length() as f64;
-        assert_eq!(edges(&swd, 0, 0.0, end, 15_286).unwrap().1.len(), 15_286);
+        assert_eq!(
+            edges(&swd, 0, 0.0, end, 15_286, false).unwrap().1.len(),
+            15_286
+        );
         refused(
-            edges(&swd, 0, 0.0, end, 15_285).unwrap_err(),
+            edges(&swd, 0, 0.0, end, 15_285, false).unwrap_err(),
             15_286,
             15_285,
         );

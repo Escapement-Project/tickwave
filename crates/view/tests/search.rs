@@ -9,15 +9,21 @@ use escapement_tickwave_format::header::{
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::probe::{EdgeAt, Known, Pulse, complete_pulse, find_edge};
+use escapement_tickwave_view::spans::Tick;
 
 mod common;
 use common::open;
 
 const LENGTH: i64 = 60_000_000;
 const WHOLE: Known = Known {
-    start: 0,
-    end: LENGTH,
+    start: tick(0),
+    end: tick(LENGTH),
 };
+
+/// Tick `t` of a source whose ticks are the axis's.
+const fn tick(t: i64) -> Tick {
+    Tick { axis: t, source: t }
+}
 
 /// One digital channel over 60 ms at 1 GS/s with `edges`, its finest level 2^12 as a converter
 /// would pick, in blocks of `block_bytes`.
@@ -78,9 +84,9 @@ fn the_edges_of_a_long_quiet_stretch_are_found_through_the_overview() {
             p,
             Pulse {
                 level: false,
-                start: EdgeAt::Tick(1_085),
-                end: EdgeAt::Tick(50_000_000),
-                next: EdgeAt::Tick(50_000_627),
+                start: EdgeAt::Tick(tick(1_085)),
+                end: EdgeAt::Tick(tick(50_000_000)),
+                next: EdgeAt::Tick(tick(50_000_627)),
             }
         );
     }
@@ -100,16 +106,16 @@ fn a_pulse_the_source_stamped_with_one_time_ends_its_period_there() {
         p,
         Pulse {
             level: false,
-            start: EdgeAt::Tick(30),
-            end: EdgeAt::Tick(50_000_000),
-            next: EdgeAt::Tick(50_000_000),
+            start: EdgeAt::Tick(tick(30)),
+            end: EdgeAt::Tick(tick(50_000_000)),
+            next: EdgeAt::Tick(tick(50_000_000)),
         }
     );
     // Past the last edge the pulse runs to the end, and so does its period.
     let p = complete_pulse(&rec, 0, &UNREAD, 55_000_000, WHOLE, &cancel).unwrap();
     assert_eq!(
         (p.start, p.end, p.next),
-        (EdgeAt::Tick(50_000_500), EdgeAt::Open, EdgeAt::Open)
+        (EdgeAt::Tick(tick(50_000_500)), EdgeAt::Open, EdgeAt::Open)
     );
 }
 

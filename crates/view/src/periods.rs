@@ -12,6 +12,7 @@ use crate::cache::Reading;
 use crate::read::level_at;
 use crate::readouts::{DISTINCT_AT_MOST, PIECE_EDGES, PeriodCounter, PeriodStats, feed};
 use crate::recording::{BlockAt, Error, Place, Recording};
+use crate::spans::Tick;
 
 /// A span's periods, as `Recording::periods` reads them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,28 +59,45 @@ impl Default for Limits {
     }
 }
 
-/// The ends in `span` of a digital place's gaps, the one from its start first.
-fn ends_in(leading: Option<&Gap>, gaps: &[Gap], span: &Range<i64>) -> Vec<(i64, bool)> {
-    (leading.into_iter().chain(gaps))
-        .filter(|g| span.contains(&g.to))
-        .map(|g| (g.to, g.level))
+/// The ends in axis ticks `span` of a digital place's gaps, the one from its start first, in its
+/// source's ticks.
+fn source_ends(place: &Place, span: &Range<i64>) -> Vec<(i64, bool)> {
+    let Place::Digital {
+        leading,
+        gaps,
+        map,
+        source,
+        ..
+    } = place
+    else {
+        return Vec::new();
+    };
+    let first = leading
+        .iter()
+        .map(|g| (g, source.as_ref().map(|s| s.start)));
+    let after = gaps.iter().enumerate();
+    let after = after.map(|(k, g)| (g, source.as_ref().map(|s| s.gaps[k].to)));
+    (first.chain(after))
+        .filter(|(g, _)| span.contains(&g.to))
+        .map(|(g, stated)| (Tick::of(map, g.to, stated).source, g.level))
         .collect()
 }
 
-/// A block as a pass reads it: where it starts, its level there, its edges, and which of them
-/// lie in the span.
+/// A block as a pass reads it: where it starts, its level there, its edges on the axis and in its
+/// source's ticks, and which of them lie in the span.
 struct BlockEdges<'a> {
     start: i64,
     initial: bool,
     edges: &'a [i64],
+    source: &'a [i64],
     lo: usize,
     hi: usize,
 }
 
 impl Recording {
-    /// Digital channel `channel`'s periods over `span`, as `readouts::period_stats` gives them
-    /// from its edges and gap ends there (`edges`, `gap_ends`). `covered` is `span` held to the
-    /// recording's length at the call, and both passes read within it.
+    /// Digital channel `channel`'s periods over axis ticks `span`, in its source's ticks, as
+    /// `readouts::period_stats` gives them from its edges there (`source_edges`). `covered` is
+    /// `span` held to the recording's length at the call, and both passes read within it.
     ///
     /// It blocks while it reads and decodes the span's blocks, so call it from a worker or a
     /// query thread, never a frame. The blocks are read a group at a time, a group held until its
@@ -129,7 +147,7 @@ impl Recording {
         let Place::Digital { gaps, leading, .. } = &*place else {
             return Err(Error::NoChannel(channel));
         };
-        let ends = ends_in(leading.as_ref(), gaps, &covered);
+        let ends = source_ends(&place, &covered);
         let meeting = (gaps.iter())
             .filter(|g| g.from < covered.end && covered.start < g.to)
             .copied()
@@ -149,7 +167,7 @@ impl Recording {
                 );
                 PeriodCounter::new(level, limits.distinct_at_most)
             });
-            rest = feed(c, &b.edges[b.lo..b.hi], rest, PeriodCounter::edge).as_slice();
+            rest = feed(c, &b.source[b.lo..b.hi], rest, PeriodCounter::edge).as_slice();
         })?;
         between();
         let Some(mut counter) = counter else {
@@ -167,7 +185,7 @@ impl Recording {
             self.pass(channel, &blocks, &covered, piece, cancel, |b| {
                 rest = feed(
                     &mut counter,
-                    &b.edges[b.lo..b.hi],
+                    &b.source[b.lo..b.hi],
                     rest,
                     PeriodCounter::again,
                 )
@@ -183,12 +201,12 @@ impl Recording {
         })
     }
 
-    /// The ends of digital channel `channel`'s gaps in `span`, in order: each the tick where its
-    /// level is known again, and that level, as `readouts::period_stats` and `PeriodCounter::gap`
-    /// take them. The gap from the channel's start is among them. Where the channel's list is in
-    /// pages, only the pages the span needs are read. No edge lies at a gap's end (FORMAT.md,
-    /// "Gaps"), so a gap end and an edge never share a tick.
-    pub fn gap_ends(
+    /// The ends of digital channel `channel`'s gaps in axis ticks `span`, in order: each the
+    /// source tick where its level is known again, and that level, as `readouts::period_stats` and
+    /// `PeriodCounter::gap` take them. The gap from the channel's start is among them. Where the
+    /// channel's list is in pages, only the pages the span needs are read. No edge lies at a gap's
+    /// end (FORMAT.md, "Gaps"), so a gap end and an edge never share a source tick.
+    pub fn source_gap_ends(
         &self,
         channel: usize,
         span: Range<i64>,
@@ -198,20 +216,13 @@ impl Recording {
         if span.is_empty() {
             return Ok(Vec::new());
         }
-        let (span, d) = self.back(channel, span);
+        let (span, _) = self.back(channel, span);
         let place = self.place_over(&Reading::new(cancel), channel, span.clone())?;
-        let Place::Digital { gaps, leading, .. } = &*place else {
-            return Err(Error::NoChannel(channel));
-        };
-        let mut ends = ends_in(leading.as_ref(), gaps, &span);
-        if d != 0 {
-            ends.iter_mut().for_each(|e| e.0 = e.0.saturating_add(d));
-        }
-        Ok(ends)
+        Ok(source_ends(&place, &span))
     }
 
     /// Whether channel `channel` is digital, or why not.
-    fn digital(&self, channel: usize) -> Result<(), Error> {
+    pub(crate) fn digital(&self, channel: usize) -> Result<(), Error> {
         self.untrimmed(channel)?;
         match self.places.get(channel) {
             Some(Place::Digital { .. }) => Ok(()),
@@ -242,7 +253,12 @@ impl Recording {
                 (reading, holds) = (fresh(), 0);
             }
             let block = self.block(&reading, channel, at)?;
-            let BlockChannel::Digital { initial, edges, .. } = &block.data else {
+            let BlockChannel::Digital {
+                initial,
+                edges,
+                source,
+            } = &block.data
+            else {
                 return Err(Error::NoChannel(channel));
             };
             let lo = edges.partition_point(|&t| t < covered.start);
@@ -251,6 +267,7 @@ impl Recording {
                 start: block.start,
                 initial: *initial,
                 edges,
+                source: source.as_ref().unwrap_or(edges),
                 lo,
                 hi,
             });
@@ -275,7 +292,7 @@ mod tests {
 
     use super::{Limits, Periods};
     use crate::cache::Reading;
-    use crate::readouts::{PIECE_EDGES, PeriodStats, period_stats};
+    use crate::readouts::{PIECE_EDGES, PeriodStats, SourceEdges, period_stats};
     use crate::{Bytes, Cache, ChannelKind, Error, Recording};
 
     static NEVER: AtomicBool = AtomicBool::new(false);
@@ -293,7 +310,8 @@ mod tests {
     /// there of `written`, the gaps the test wrote.
     fn joined(rec: &Recording, c: usize, span: Range<i64>, written: &[Gap]) -> Option<PeriodStats> {
         let (level, ticks) = rec.edges(c, span.start, span.end, &NEVER).unwrap();
-        period_stats(level, &ticks, &ends(written, &span))
+        let ends = ends(written, &span);
+        period_stats(&SourceEdges::new(level, ticks, ends, Ratio::ONE))
     }
 
     /// The ends of `gaps` in `span`, worked out from the gaps a test wrote.
@@ -444,7 +462,8 @@ mod tests {
         let rec = open(fixture("identify-swd.4k.tickwave"));
         let length = rec.length();
         let (level, ticks) = rec.edges(0, 0, length, &NEVER).unwrap();
-        let want = period_stats(level, &ticks, &[]).unwrap();
+        let edges = SourceEdges::new(level, ticks.clone(), Vec::new(), Ratio::ONE);
+        let want = period_stats(&edges).unwrap();
         // SWCLK's periods are rising edge to rising edge: their ends, the first and the last.
         let rising: Vec<i64> = (ticks.iter().enumerate())
             .filter(|&(i, _)| !(level ^ (i % 2 == 1)))
@@ -452,12 +471,12 @@ mod tests {
             .collect();
         let capped = PeriodStats {
             count: want.count,
-            median: None,
-            min: want.min,
-            max: want.max,
+            source_median: None,
+            source_min: want.source_min,
+            source_max: want.source_max,
             used: want.count,
             runs: 1,
-            span: rising[rising.len() - 1] - rising[0],
+            source_span: rising[rising.len() - 1] - rising[0],
         };
         for piece in [PIECE_EDGES, 1] {
             let limits = Limits {
@@ -471,7 +490,10 @@ mod tests {
         let distinct: std::collections::BTreeSet<i64> =
             rising.windows(2).map(|w| w[1] - w[0]).collect();
         assert!(distinct.len() > 8, "{}", distinct.len());
-        assert!(want.median.is_some() && want.used < want.count, "{want:?}");
+        assert!(
+            want.source_median.is_some() && want.used < want.count,
+            "{want:?}"
+        );
     }
 
     fn declaration() -> Declaration {
@@ -582,7 +604,9 @@ mod tests {
         assert!(!rec.paged(0));
         let figures = |span: Range<i64>| {
             let got = periods(&rec, 0, span, Limits::default());
-            let stats = got.stats.map(|s| (s.count, s.min, s.max, s.runs));
+            let stats = got
+                .stats
+                .map(|s| (s.count, s.source_min, s.source_max, s.runs));
             (stats, got.gaps)
         };
         for (g, high) in [(gaps[0], true), (gaps[1], false)] {
@@ -632,7 +656,7 @@ mod tests {
             }
             for &s in &ticks {
                 for &e in ticks.iter().filter(|&&e| e > s) {
-                    let got = rec.gap_ends(0, s..e, &NEVER).unwrap();
+                    let got = rec.source_gap_ends(0, s..e, &NEVER).unwrap();
                     assert_eq!(got, ends(&gaps, &(s..e)), "{n} gaps, [{s}, {e})");
                     // A span's periods take the same ends, and say which gaps it meets.
                     let got = periods(&rec, 0, s..e, Limits::default());
@@ -641,7 +665,7 @@ mod tests {
                     assert_eq!(got.stats, joined(&rec, 0, s..e, &gaps), "[{s}, {e})");
                 }
             }
-            assert_eq!(rec.gap_ends(0, 0..length, &NEVER).unwrap().len(), n);
+            assert_eq!(rec.source_gap_ends(0, 0..length, &NEVER).unwrap().len(), n);
         }
     }
 
@@ -657,13 +681,20 @@ mod tests {
             level: true,
         };
         assert_eq!(
-            rec.gap_ends(0, 0..rec.length(), &NEVER).unwrap(),
+            rec.source_gap_ends(0, 0..rec.length(), &NEVER).unwrap(),
             [(700_000, true)]
         );
         let got = rec.periods(0, 580_000..730_000, &NEVER).unwrap();
-        let stats = got
-            .stats
-            .map(|s| (s.count, s.min, s.max, s.used, s.runs, s.span));
+        let stats = got.stats.map(|s| {
+            (
+                s.count,
+                s.source_min,
+                s.source_max,
+                s.used,
+                s.runs,
+                s.source_span,
+            )
+        });
         assert_eq!(
             (stats, got.gaps),
             (Some((2, 10_000, 10_000, 2, 2, 20_000)), vec![gap])
@@ -674,12 +705,15 @@ mod tests {
         // is where its data starts, not a gap in the span.
         let rec = open(fixture("leading-gap.tickwave"));
         assert_eq!(
-            rec.gap_ends(0, 0..rec.length(), &NEVER).unwrap(),
+            rec.source_gap_ends(0, 0..rec.length(), &NEVER).unwrap(),
             [(300_000, true)]
         );
         assert_eq!(rec.periods(0, 0..412_000, &NEVER).unwrap().stats, None);
         let got = rec.periods(0, 0..422_000, &NEVER).unwrap();
-        assert_eq!(got.stats.map(|s| (s.count, s.min)), Some((1, 10_000)));
+        assert_eq!(
+            got.stats.map(|s| (s.count, s.source_min)),
+            Some((1, 10_000))
+        );
         assert_eq!(got.gaps, vec![]);
     }
 

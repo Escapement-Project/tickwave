@@ -9,7 +9,7 @@
 //!
 //! The bench crate's layout here (`declaration`, `edges`, `codes`, `marker`) is also what view's
 //! `synth` example and egui's demo write. The `seek_budget` example's SWD and cJTAG wires, and the
-//! decode bench's cJTAG, come from here too.
+//! decode and contract benches' cJTAG and UART, come from here too.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -809,6 +809,52 @@ pub fn cjtag_wires(scans: u64) -> ([Vec<i64>; 2], i64) {
     (g.edges, end)
 }
 
+/// A debug port's accesses over JTAG on TCK, TMS, TDI and TDO, from tick 1,000 at 10 MHz: a reset,
+/// APACC in the port's 4-bit IR, then `accesses` scans of 35 bits, reads and writes in turn, each
+/// answered OK. Their edges, and the end, 100 ticks after the last.
+pub fn jtag_wires(accesses: u64) -> ([Vec<i64>; 4], i64) {
+    let mut edges: [Vec<i64>; 4] = Default::default();
+    let (mut t, mut level) = (1_000, [false; 4]);
+    let mut clock = |tms: bool, tdi: bool, tdo: bool| {
+        let mut turn = |line: usize, to: bool, at: i64| {
+            if level[line] != to {
+                edges[line].push(at);
+                level[line] = to;
+            }
+        };
+        turn(1, tms, t);
+        turn(2, tdi, t);
+        turn(3, tdo, t);
+        turn(0, true, t + 50);
+        turn(0, false, t + 100);
+        t += 100;
+    };
+    // Test-Logic-Reset, then Shift-IR and APACC, its capture 0b0001, and back to Run-Test/Idle.
+    for tms in [1, 1, 1, 1, 1, 0, 1, 1, 0, 0] {
+        clock(tms == 1, true, true);
+    }
+    for k in 0..4 {
+        clock(k == 3, 0b1011 >> k & 1 == 1, k == 0);
+    }
+    clock(true, true, true);
+    clock(false, true, true);
+    for k in 0..accesses {
+        for tms in [1, 0, 0] {
+            clock(tms == 1, true, true);
+        }
+        let data = k.wrapping_mul(2_654_435_761) & 0xFFFF_FFFF;
+        let request = data << 3 | (k >> 1 & 3) << 1 | (k & 1);
+        let answer = !data << 3 | 0b010;
+        for i in 0..35 {
+            clock(i == 34, request >> i & 1 == 1, answer >> i & 1 == 1);
+        }
+        for tms in [1, 0] {
+            clock(tms == 1, true, true);
+        }
+    }
+    (edges, t + 100)
+}
+
 impl Capture {
     fn name(self) -> &'static str {
         match self {
@@ -917,6 +963,59 @@ impl Capture {
         }
         path
     }
+}
+
+/// The edges of a UART's line, high before the first, that sends each of `bytes` with eight data
+/// bits and a stop bit at 115,200 baud, in ticks of a nanosecond, and where it ends, 1 ms after the
+/// last. A byte starts at the tick `at` gives it by its place and where the one before it ended.
+pub fn uart_edges(bytes: &[u8], at: impl Fn(usize, i64) -> i64) -> (Vec<i64>, i64) {
+    let mut edges = vec![];
+    let mut end = 0;
+    for (k, &b) in bytes.iter().enumerate() {
+        let start = at(k, end);
+        let place = |bit: i64| start + bit * 1_000_000_000 / 115_200;
+        let bits = u16::from(b) << 1 | 1 << 9;
+        let mut high = true;
+        for bit in 0..10 {
+            if (bits >> bit & 1 == 1) != high {
+                high = !high;
+                edges.push(place(bit));
+            }
+        }
+        end = place(10);
+    }
+    (edges, end + 1_000_000)
+}
+
+/// A log's text, `bytes` long, no two lines alike.
+pub fn log_text(bytes: usize) -> Vec<u8> {
+    let lines = (0u32..).flat_map(|k| {
+        let word = k.wrapping_mul(2_654_435_761);
+        format!(
+            "[{:>5}.{:03}] read {word:#010x}: ok\r\n",
+            k / 8,
+            k % 8 * 125
+        )
+        .into_bytes()
+    });
+    lines.take(bytes).collect()
+}
+
+/// The edges and end of a UART's line that sends `bytes` of a log, the bytes of every other line
+/// back to back and the rest 30 us apart, about three and a half bits.
+pub fn uart_text(bytes: usize) -> (Vec<i64>, i64) {
+    let text = log_text(bytes);
+    let spaced: Vec<bool> = (text.iter())
+        .scan(0, |line, &b| {
+            let now = *line;
+            *line += usize::from(b == b'\n');
+            Some(now % 2 == 1)
+        })
+        .collect();
+    uart_edges(&text, |k, end| match k {
+        0 => 1_000_000,
+        _ => end + if spaced[k] { 30_000 } else { 0 },
+    })
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! A view's query of a recording: what each channel's columns show, and the rest of an answer.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -10,14 +11,15 @@ use escapement_tickwave_format::header::{
     ChannelKind as HeaderKind, Declaration, DeclaredChannel, DeclaredKind, SourceFormat,
     SourceHeader,
 };
-use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::model::{Gap, Ratio};
 use escapement_tickwave_format::overview::AnalogOverview as Buckets;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::columns::{self, AnalogOverview, Grid, Samples, State};
 use escapement_tickwave_view::runs::Runs;
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{
-    Cache, ChannelKind, Drawn, Error, MarkerCursor, MarkerQuery, Query, Recording, Resolution,
+    Cache, ChannelKind, Drawn, Error, MarkerCursor, MarkerQuery, Overview, Query, Recording,
+    Resolution,
 };
 
 mod common;
@@ -1102,40 +1104,52 @@ fn only_a_querys_own_lanes_gather_what_a_probe_reads() {
     assert!(!probes(&sketch.channels[0]), "the sketch's lane");
 }
 
-/// A crowded column's time ends at the recording's length: 1,007 ticks long with a finest level
-/// of 16 ticks, its last bucket, 992..1008, is known to 1,007 only.
-#[test]
-fn a_crowded_column_at_a_recordings_end_reads_its_time_to_the_length() {
+/// Channel D of `edges` and `gaps`, low at first and known over `kept`, and a quiet E over the
+/// whole of a recording `length` ticks long, with a finest level of 16 ticks.
+fn lane(length: i64, edges: Vec<i64>, gaps: Vec<Gap>, kept: Range<i64>) -> Recording {
     use escapement_tickwave_format::encode::{Options, encode};
     use escapement_tickwave_format::model::{
-        Channel, ChannelData, Digital, Recording as Model, Source, SourceFormat as Format,
+        Channel, ChannelData, Digital, Kept, Recording as Model, Shaping, Source,
+        SourceFormat as Format,
     };
-    const LENGTH: i64 = 1_007;
-    let edges: Vec<i64> = (0..LENGTH).step_by(2).collect();
-    let channel = Channel {
-        name: "D".into(),
-        source_name: "d".into(),
+    let channel = |name: &str, edges: Vec<i64>, gaps, kept: Range<i64>| Channel {
+        name: name.into(),
+        source_name: name.into(),
         source: 0,
         data: ChannelData::Digital(Digital {
             initial: false,
-            end: LENGTH,
+            end: kept.end,
             count: edges.len() as u64,
             edges: Box::new(edges.into_iter()),
-            gaps: vec![],
+            gaps,
         }),
-        shaping: Default::default(),
+        shaping: Shaping::default().with_kept(Some(Kept {
+            from: kept.start,
+            to: kept.end,
+        })),
     };
     let timebase = Ratio::integer(1000).unwrap();
     let mut options = Options::default();
     options.overview_shift = Some(4);
     let recording = Model {
         timebase,
-        length: LENGTH,
-        channels: vec![channel],
+        length,
+        channels: vec![
+            channel("D", edges, gaps, kept),
+            channel("E", vec![], vec![], 0..length),
+        ],
         derived: vec![],
         sources: vec![Source::new(Format::Other("crowded".into()), timebase)],
     };
-    let rec = open(&encode(recording, &options).unwrap());
+    open(&encode(recording, &options).unwrap())
+}
+
+/// A crowded column's time ends at the recording's length: 1,007 ticks long with a finest level
+/// of 16 ticks, its last bucket, 992..1008, is known to 1,007 only.
+#[test]
+fn a_crowded_column_at_a_recordings_end_reads_its_time_to_the_length() {
+    const LENGTH: i64 = 1_007;
+    let rec = lane(LENGTH, (0..LENGTH).step_by(2).collect(), vec![], 0..LENGTH);
     // Columns of 16 ticks from tick 0, where the buckets lie.
     let mut q = query(848..1_008, 10, vec![0]);
     q.aligned = true;
@@ -1143,8 +1157,116 @@ fn a_crowded_column_at_a_recordings_end_reads_its_time_to_the_length() {
     let Drawn::Digital { crowded, .. } = &a.channels[0] else {
         panic!("not digital")
     };
-    let ticks: Vec<(usize, i64)> = crowded.iter().map(|(k, d)| (k, d.ticks)).collect();
+    let ticks: Vec<(usize, f64)> = crowded.iter().map(|(k, d)| (k, d.ticks)).collect();
     let (last, whole) = ticks.split_last().expect("crowded columns");
-    assert!(whole.iter().all(|&(_, t)| t == 16), "{ticks:?}");
-    assert_eq!(last.1, 15, "{ticks:?}");
+    assert!(whole.iter().all(|&(_, t)| t == 16.0), "{ticks:?}");
+    assert_eq!(last.1, 15.0, "{ticks:?}");
+}
+
+/// Around gaps, one or many to a bucket, and around the ends of what a channel knows, a crowded
+/// column counts each bucket its known ticks meet once, and gives a share high only where every
+/// tick of its own and of those buckets is known: held to the level at every tick.
+#[test]
+fn a_crowded_column_counts_a_bucket_once_and_gives_no_share_where_it_meets_a_gap() {
+    const LENGTH: i64 = 6_007;
+    let cancel = AtomicBool::new(false);
+    // The columns met: with a share, without one, and with two known spans that start in one bucket.
+    let (mut shares, mut none, mut shared) = (0, 0, 0);
+    for (seed, sparse, kept) in [
+        (1, 3, 0..LENGTH),
+        (2, 60, 0..LENGTH),
+        (3, 60, 1_003..5_201),
+        (4, 400, 1_008..5_200),
+        (5, 400, 0..5_201),
+    ] {
+        // `None` where the level isn't known; an edge at each tick `flips` lists.
+        let mut random = seed;
+        let mut draw = |n: i64| {
+            random = (random * 1_103_515_245 + 12_345) & 0x7fff_ffff;
+            (random >> 8) % n
+        };
+        let (mut levels, mut flips, mut gaps) = (vec![None; LENGTH as usize], vec![], vec![]);
+        let (mut at, mut level) = (kept.start, false);
+        while at < kept.end {
+            if draw(sparse) == 0 && at + 1 < kept.end && at > kept.start {
+                let to = (at + 1 + draw(9)).min(kept.end - 1);
+                level = draw(2) == 1;
+                gaps.push(Gap {
+                    from: at,
+                    to,
+                    level,
+                });
+                at = to;
+            } else if at > kept.start {
+                flips.push(at);
+                level = !level;
+            }
+            let to = (at + 1 + draw(4)).min(kept.end);
+            levels[at as usize..to as usize].fill(Some(level));
+            at = to;
+        }
+        let rec = lane(LENGTH, flips.clone(), gaps, kept);
+        let known = |t: i64| (0..LENGTH).contains(&t) && levels[t as usize].is_some();
+        for (window, columns) in [
+            (0..LENGTH, 90),
+            (0..LENGTH, 41),
+            (900..1_500, 37),
+            (4_700..5_500, 11),
+        ] {
+            let a = rec
+                .query(&query(window, columns, vec![0]), &cancel)
+                .unwrap();
+            let Drawn::Digital { crowded, .. } = &a.channels[0] else {
+                panic!("not digital")
+            };
+            let level = rec.overview(0, 0..LENGTH, a.grid.per, &cancel).unwrap();
+            let Some(Overview::Digital { bucket, .. }) = level else {
+                panic!("no level")
+            };
+            for (k, d) in crowded.iter() {
+                let t0 = a.grid.x0 + k as f64 * a.grid.per;
+                let pixel = t0.floor() as i64..(t0 + a.grid.per).ceil() as i64;
+                let at = format!("seed {seed}, column {k}, {pixel:?}, {bucket} to a bucket: {d:?}");
+                let mut met: Vec<i64> = (pixel.clone().filter(|&t| known(t)))
+                    .map(|t| t.div_euclid(bucket))
+                    .collect();
+                met.dedup();
+                let of = |b: i64| b * bucket..((b + 1) * bucket).min(LENGTH);
+                let count: usize = (met.iter())
+                    .map(|&b| flips.iter().filter(|t| of(b).contains(t)).count())
+                    .sum();
+                let (from, to) = (of(met[0]).start, of(met[met.len() - 1]).end);
+                assert!(
+                    d.edges.0 <= count as u64 && count as u64 <= d.edges.1,
+                    "{count} in {at}"
+                );
+                assert_eq!(d.ticks, (to - from) as f64, "{at}");
+                let whole = (from..to)
+                    .chain(pixel.start.max(0)..pixel.end.min(LENGTH))
+                    .all(known);
+                assert_eq!(d.share.is_some(), whole, "{at}");
+                if let Some((least, most)) = d.share {
+                    let high = (from..to)
+                        .filter(|&t| levels[t as usize] == Some(true))
+                        .count();
+                    let share = high as f64 / (to - from) as f64;
+                    assert!(
+                        least - 1e-9 <= share && share <= most + 1e-9,
+                        "{share} in {at}"
+                    );
+                    shares += 1;
+                } else {
+                    none += 1;
+                }
+                shared += usize::from(met.iter().any(|&b| {
+                    let starts = of(b).filter(|&t| known(t) && !known(t - 1) && t > pixel.start);
+                    starts.count() > 1
+                }));
+            }
+        }
+    }
+    assert!(
+        shares > 100 && none > 100 && shared > 50,
+        "{shares} {none} {shared}"
+    );
 }

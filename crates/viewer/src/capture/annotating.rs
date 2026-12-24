@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 use escapement_tickwave_egui::view::format::annotations::MeasureKind;
-use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::readouts::{Measure, Reading, measure_reading};
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{Palette, Viewer};
@@ -56,17 +55,8 @@ fn read_measure(
         span,
         what,
     } = ask;
-    let (level, ticks) = r.edges(*channel, span.start, span.end, cancel)?;
-    let gaps = r.gap_ends(*channel, span.clone(), cancel)?;
-    let step = r.mapping(*channel).map_or(Ratio::ONE, |m| m.m());
-    Ok(measure_reading(
-        *what,
-        level,
-        &ticks,
-        &gaps,
-        r.timebase(),
-        step,
-    ))
+    let edges = r.source_edges(*channel, span.clone(), cancel)?;
+    Ok(measure_reading(*what, &edges, r.timebase()))
 }
 
 /// A measure's name in the panel's line: "rate of SWCLK".

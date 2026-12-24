@@ -10,7 +10,7 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-escapement-tickwave-decode = { version = "0.3.0", path = "../decode", default-features = false, features = ["recipe", "record", "serde"] }
+escapement-tickwave-decode = { version = "0.3.0", path = "../decode", default-features = false, features = ["recipe", "record"] }
 escapement-tickwave-decoders = { version = "0.3.0", path = "../decoders", features = ["recipe"] }
 escapement-tickwave-present = { version = "0.3.0", path = "../present" }
 escapement-tickwave-view = { version = "0.3.0", path = "../view", default-features = false }

@@ -6,7 +6,7 @@
 
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_view::readouts::{
-    DISTINCT_AT_MOST, Measure, PeriodStats, measure_reading, period_stats,
+    DISTINCT_AT_MOST, Measure, PeriodStats, SourceEdges, measure_reading, period_stats,
 };
 
 /// The drawn cases' edges and gap ends, and the draw after them, as web/test/periods.test.ts
@@ -35,6 +35,11 @@ fn clock(periods: usize, mut between: impl FnMut(usize) -> i64) -> Vec<i64> {
         t += between(k);
     }
     ticks
+}
+
+/// Edges of a source whose ticks are the axis's.
+fn on_axis(level: bool, ticks: &[i64], gap_ends: &[(i64, bool)]) -> SourceEdges {
+    SourceEdges::new(level, ticks.to_vec(), gap_ends.to_vec(), Ratio::ONE)
 }
 
 /// The figures with every period kept and sorted, whatever their count: the oracle the counter
@@ -74,14 +79,14 @@ fn sorted_stats(level: bool, ticks: &[i64], gap_ends: &[(i64, bool)]) -> Option<
     let q3 = sorted[(3 * (count - 1)).div_ceil(4)];
     let iqr = (q3 - q1).max(1);
     let (lo, hi) = (q1 as f64 - 1.5 * iqr as f64, q3 as f64 + 1.5 * iqr as f64);
-    let mut s = period_stats(false, &[0, 1, 2], &[]).expect("one period");
-    (s.used, s.runs, s.span) = (0, 0, 0);
+    let mut s = period_stats(&on_axis(false, &[0, 1, 2], &[])).expect("one period");
+    (s.used, s.runs, s.source_span) = (0, 0, 0);
     let mut in_run = false;
     for &(p, after_gap) in &periods {
         in_run &= !after_gap;
         if p as f64 >= lo && p as f64 <= hi {
             s.used += 1;
-            s.span += p;
+            s.source_span += p;
             if !in_run {
                 s.runs += 1;
             }
@@ -91,8 +96,8 @@ fn sorted_stats(level: bool, ticks: &[i64], gap_ends: &[(i64, bool)]) -> Option<
         }
     }
     s.count = count as u64;
-    s.median = Some(sorted[(count - 1) >> 1]);
-    (s.min, s.max) = (sorted[0], sorted[count - 1]);
+    s.source_median = Some(sorted[(count - 1) >> 1]);
+    (s.source_min, s.source_max) = (sorted[0], sorted[count - 1]);
     Some(s)
 }
 
@@ -136,7 +141,7 @@ fn a_spans_figures_from_its_count_of_each_distinct_period_are_the_sorted_periods
         let level = r() >= 0.5;
         let cut = &ticks[(r() * 3.0).floor() as usize..];
         let (got, want) = (
-            period_stats(level, cut, &ends),
+            period_stats(&on_axis(level, cut, &ends)),
             sorted_stats(level, cut, &ends),
         );
         assert_eq!(got, want, "case {i}");
@@ -155,7 +160,7 @@ fn a_spans_figures_from_its_count_of_each_distinct_period_are_the_sorted_periods
     for between in [few, many] {
         let ticks = clock(1_000_000, between);
         let want = sorted_stats(false, &ticks, &[]);
-        assert_eq!(period_stats(false, &ticks, &[]), want);
+        assert_eq!(period_stats(&on_axis(false, &ticks, &[])), want);
         assert_eq!(want.map(|s| s.count), Some(1_000_000));
     }
 }
@@ -167,19 +172,23 @@ fn past_the_distinct_periods_a_readout_counts_period_stats_has_no_median_and_a_r
     // At the count, all counted: the sorted figures.
     let ticks = distinct(DISTINCT_AT_MOST);
     let want = sorted_stats(false, &ticks, &[]);
-    assert_eq!(period_stats(false, &ticks, &[]), want);
-    assert!(want.is_some_and(|s| s.median.is_some()));
+    assert_eq!(period_stats(&on_axis(false, &ticks, &[])), want);
+    assert!(want.is_some_and(|s| s.source_median.is_some()));
     // One past it: the count, least, most and every period's sum, one run, and no median.
     let n = DISTINCT_AT_MOST as i64 + 1;
     let ticks = distinct(n as usize);
-    let s = period_stats(false, &ticks, &[]).unwrap();
+    let edges = on_axis(false, &ticks, &[]);
+    let s = period_stats(&edges).unwrap();
     let sum = 20 * n + n * (n - 1) / 2;
     assert_eq!(
-        (s.count, s.median, s.min, s.max, s.used, s.runs, s.span),
-        (n as u64, None, 20, 20 + n - 1, n as u64, 1, sum)
+        (
+            (s.count, s.source_median, s.source_min, s.source_max),
+            (s.used, s.runs, s.source_span)
+        ),
+        ((n as u64, None, 20, 20 + n - 1), (n as u64, 1, sum))
     );
     let ns = Ratio::integer(1_000_000_000).unwrap();
-    let reading = measure_reading(Measure::Period, false, &ticks, &[], ns, Ratio::ONE).unwrap();
+    let reading = measure_reading(Measure::Period, &edges, ns).unwrap();
     assert_eq!(
         reading.note,
         "mean of 2,097,153 periods: no median, and pauses not set aside, past 2,097,152 distinct \

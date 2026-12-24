@@ -13,6 +13,7 @@ readouts' rule for a mean of 64 periods, and the periods in µs from the decoder
 | `clock-b.annotations.toml` | The same decoder, and aliases of two examples, for a second series. |
 | `clock.chart.toml` | The recipe: x the value `asked`, y the example's measure in one chart and its `period` in µs in the other. |
 | `keys.json` | tickwave-chart/1's series keys. The web parser's list and the CLI's are each held to it. |
+| `refused.json` | Charts a page refuses, and its words for each. The web parser and the CLI's check before it writes are each held to it. |
 
 To write the recording again:
 

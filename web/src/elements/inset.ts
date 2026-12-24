@@ -17,17 +17,17 @@ import { citationAlias, citesItem, covers, fromCore, insetWindow, type Annotatio
 import type { AliasAnnotation, Columns } from "../decode/protocol.ts";
 import { decodeTarget, specOf, ViewDecode, type Shown } from "../decode/tracks.ts";
 import type { Resolved } from "../annotations.ts";
-import { INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep } from "../attributes.ts";
+import { DEFAULT_PAD, INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep, unreadPad } from "../attributes.ts";
 import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
 import { Prober, ZOOM_IN, type Probed } from "../prober.ts";
-import { formatInterval, measureReading, type GapEnd } from "../readouts.ts";
+import { formatInterval, measureReading, type SourceEdges } from "../readouts.ts";
 import { laidOut, NOTHING_DECODED, windowLayout, type KeptAnswers, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import { channelIndex, channelIndices, EASE_MS, Plot, trackColumns } from "../render/plot.ts";
 import { overlaysIn } from "../render/overlay.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
-import { edgesWithGaps, isAbort, named, readingStep, type RecordingInfo } from "../source.ts";
+import { isAbort, named, readingStep, sourceEdges, type Ratio, type RecordingInfo } from "../source.ts";
 import { secondsValue, toTicks } from "../time.ts";
 import { browserKey } from "../keys.ts";
 import { tableLabel, windowAtScale } from "../persistence.ts";
@@ -45,7 +45,8 @@ figcaption { margin: 0 4px 2px; font-size: 12px; font-weight: 600; line-height: 
 canvas { display: block; }
 /* Over the plot: what the pointer and the keys reach. A link where the inset opens another page. */
 /* Two fingers zoom the trace, not the page. */
-.hit { position: absolute; inset: 0; display: block; border-radius: 4px; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+.hit { position: absolute; inset: 0; display: block; border-radius: 4px; touch-action: pan-y; -webkit-tap-highlight-color: transparent;
+  user-select: none; -webkit-user-select: none; }
 .hit:focus { outline: none; }
 .hit:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 2px; }
 .hit.opens { cursor: pointer; }
@@ -457,14 +458,15 @@ export class TickwaveInset extends TickwaveElement {
       this.forgetPersistences();
       this.#readSpans = [];
       sidecarAhead(src, annotations);
-      loadHead(src)
+      const head = loadHead(src);
+      this.opening(head);
+      head
         .then(async (head) => ({ ...head, annotations: await this.#annotated(head.src, annotations) }))
         .then(
           (l) => {
             if (this.#loadKey !== key) return;
             this.#loaded = l;
-            for (const e of l.annotations.errors) this.fail(named("TickwaveSidecarError", e));
-            for (const n of l.annotations.notes) this.note(n);
+            this.reportSidecar(l.annotations);
             this.#show();
             this.tellPersistences(this.persistences);
           },
@@ -682,6 +684,8 @@ export class TickwaveInset extends TickwaveElement {
     const stored = l.annotations.declared.view?.channels;
     const { indices, missing } = channelIndices(l.info, parseChannels(this.getAttribute("channels")) ?? (stored ? [...stored] : null));
     for (const m of missing) this.fail(new Error(`no channel ${m}`));
+    const pad = this.getAttribute("pad");
+    this.attributeProblem("pad", pad !== null && parsePad(pad) === null ? unreadPad(pad) : null);
     const recordingKey = `${l.src.href}\n${indices.join(" ")}`;
     if (recordingKey !== this.#recordingKey) {
       this.#recordingKey = recordingKey;
@@ -947,6 +951,7 @@ export class TickwaveInset extends TickwaveElement {
       this.#layoutKey = key;
       this.#plot.resize(this.#width, null);
     }
+    this.rowsDrawn(this.#plot.layout!);
     this.#caption.parentElement!.classList.toggle("held", this.#alias !== null && this.#plot.held);
     const w = this.#window(l.info);
     if (w) {
@@ -981,7 +986,7 @@ export class TickwaveInset extends TickwaveElement {
     const layout = this.#plot.layout;
     if (!a || !layout) return null;
     const end = a.end ?? (a.id === this.#alias?.id ? this.#itemSpan?.frameEnd : null) ?? a.start;
-    const pad = parsePad(this.getAttribute("pad"));
+    const pad = parsePad(this.getAttribute("pad")) ?? DEFAULT_PAD;
     const padded = insetWindow(a.start, end, info.length, "fraction" in pad ? { share: pad.fraction } : { ticks: toTicks(pad.time, info.timebase) });
     const scale = parseScale(this.getAttribute("scale"));
     if (scale) {
@@ -1172,9 +1177,9 @@ export class TickwaveInset extends TickwaveElement {
       return;
     }
     try {
-      const edges = await edgesWithGaps(l.source, ch, l.info.channels[ch], a.start, a.end);
+      const edges = await sourceEdges(l.source, ch, l.info.channels[ch], a.start, a.end);
       if (seq !== this.#measureSeq) return;
-      this.#measure.innerHTML = measureText(a.measure.what, a.measure.channel, edges.level, edges.ticks, edges.gapEnds, l.info);
+      this.#measure.innerHTML = measureText(a.measure.what, a.measure.channel, edges, l.info.timebase);
       this.#fitMeasure();
     } catch (e) {
       if (!isAbort(e)) this.fail(e);
@@ -1385,9 +1390,9 @@ export class TickwaveInset extends TickwaveElement {
     const items: Item[] = [[...name, ["", " "], ["level", f.level], ["", " "], ["figures", f.width]]];
     const a = this.#annotation;
     const start = r.pulse.start;
-    if (a && typeof start === "number") {
-      const d = start - a.start;
-      items.push([["", "starts "], ["figures", formatInterval(Math.abs(d), l.info.timebase, readingStep(l.info))], ["", d < 0 ? " before" : " in"]]);
+    if (a && start) {
+      const d = start.axis - a.start;
+      items.push([["", "starts "], ["figures", formatInterval(Math.abs(d), l.info.timebase, readingStep(l.info, [track.index]))], ["", d < 0 ? " before" : " in"]]);
     }
     if (f.period) items.push([["", "period "], ["figures", f.period]]);
     if (f.frequency) items.push([["figures", f.frequency]]);
@@ -1585,11 +1590,9 @@ export class TickwaveInset extends TickwaveElement {
 }
 
 /** The `measure` readout as HTML, in two parts, the figure and its note: empty when the span says
- * nothing. `gapEnds` are the ends of the channel's gaps in the span. */
-export function measureText(what: MeasureKind, channel: string, level: 0 | 1, ticks: Float64Array, gapEnds: readonly GapEnd[], info: RecordingInfo): string {
-  // To the digit of the channel's own source's tick.
-  const step = readingStep(info, [info.channels.findIndex((c) => c.name === channel)].filter((i) => i >= 0));
-  const r = measureReading(what, level, ticks, gapEnds, info.timebase, step);
+ * nothing. */
+export function measureText(what: MeasureKind, channel: string, edges: SourceEdges, timebase: Ratio): string {
+  const r = measureReading(what, edges, timebase);
   if (r === null) return "";
   return `<span><span class="what">${esc(channel)}</span> ${esc(r.value)}</span><span> <span class="what">${esc(r.note)}</span></span>`;
 }
