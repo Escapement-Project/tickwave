@@ -1058,7 +1058,7 @@ fn anchored(
     // The first tick at or after the time: an edge lies on a tick.
     let at = match from {
         Some(t) => {
-            let (n, d) = signed(&exact(t, r.timebase).map_err(&refused)?);
+            let (n, d) = signed(&exact(t, r.timebase).map_err(refused)?);
             (-(-n).div_euclid(d)).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
         }
         None => i64::MIN,

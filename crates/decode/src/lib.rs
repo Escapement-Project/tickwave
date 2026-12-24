@@ -16,6 +16,7 @@
 //! Every rule a decoder can break comes back as a [`Refusal`] or a [`BindError`], never a panic:
 //! a decoder loaded at run time is untrusted input, as a file is to a reader.
 
+pub mod contract;
 mod host;
 mod output;
 #[cfg(feature = "recipe")]
