@@ -459,6 +459,10 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
             (window, Some(s))
         }
     };
+    // The picture shades what a decoder that stopped leaves out.
+    for stop in decode.iter().flat_map(|d| d.stops(window.end)) {
+        warn!("{}: {stop}", path.display());
+    }
     let ask = Ask::new(window.clone(), channels)
         .width(asked.width)
         .scale(asked.scale)

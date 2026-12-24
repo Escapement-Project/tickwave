@@ -846,6 +846,11 @@ impl<'a> RunView<'a> {
     pub fn stopped(&self) -> Option<&'a StoppedAt> {
         self.run.stopped.as_ref()
     }
+
+    /// Whether it gives nothing more (`Host::over`).
+    pub fn over(&self) -> bool {
+        self.run.over()
+    }
 }
 
 /// What a host has done so far, for reports and tests.
@@ -1161,6 +1166,12 @@ impl Host {
     pub fn finished(&self, a: AnalysisId) -> Option<Tick> {
         let a = a.index();
         self.analyses[a].run.finished
+    }
+
+    /// Whether analysis `a`'s run gives nothing more: it has finished, or the host stopped it.
+    /// Whatever waits for a run to end asks this, as one stopped never finishes.
+    pub fn over(&self, a: AnalysisId) -> bool {
+        self.analyses[a.index()].run.over()
     }
 
     /// Analysis `a`'s run in window chain `w`: None once the chain is retired, or where `a` is not
@@ -1585,7 +1596,7 @@ impl Host {
 
     fn derive_cut(&self, a: AnalysisId, start: Tick) -> (bool, Option<(usize, usize)>) {
         let run = &self.analyses[a.index()].run;
-        if run.finished.is_none() && start > run.consumed {
+        if !run.over() && start > run.consumed {
             return (true, None);
         }
         let cut = self
@@ -1617,9 +1628,9 @@ impl Host {
     /// runs, which carry on as they were: a window chain, a run of each analysis of its own,
     /// restored from the latest kept checkpoint at or before the window's start or from the
     /// beginning, reading a fork of the source and keeping the window. A window the forward pass
-    /// has not reached starts locally at its start instead, provisional. It steps before the
+    /// has yet to reach starts locally at its start instead, provisional. It steps before the
     /// forward chain does, the newest chain first, until none of its runs will emit an item
-    /// starting before the window's end, or each has finished; an item still open across the end
+    /// starting before the window's end, or each is over; an item still open across the end
     /// stays open in the chain. Their stores are read until `retire`.
     pub fn derive(&mut self, a: AnalysisId, window: Span) -> Result<Derived, CheckpointError> {
         self.root(a)?;
@@ -1719,7 +1730,7 @@ impl Host {
     }
 
     /// Whether `run` is in a window chain that reads no more: no run in it will emit an item
-    /// starting before the window's end, or it has finished. An item open across the end stays
+    /// starting before the window's end, or it is over. An item open across the end stays
     /// open in the chain, rather than the chain decoding on until it closes, which for a cJTAG scan
     /// stretch is seconds of input.
     fn window_done(&self, run: RunId) -> bool {
@@ -1729,12 +1740,12 @@ impl Host {
         (c.slots.iter()).all(|&x| {
             (self.analyses[x].windows.iter())
                 .filter(|r| r.id.generation == run.generation)
-                .all(|r| r.finished.is_some() || r.stopped.is_some() || r.frontier >= c.window.end)
+                .all(|r| r.over() || r.frontier >= c.window.end)
         })
     }
 
     /// Whether window chain `w` reads no more: none of its runs will emit an item starting
-    /// before its window's end, or each has finished. True of a chain retired.
+    /// before its window's end, or each is over. True of a chain retired.
     pub fn window_settled(&self, w: WindowId) -> bool {
         let id = RunId {
             analysis: w.root,
@@ -1847,7 +1858,7 @@ impl Slot {
     /// Whether `run`, of this analysis, has input to read on for.
     fn reads_on(&self, run: &Run) -> bool {
         let wire = matches!(self.input, Input::Wire(_));
-        wire && run.finished.is_none() && run.stopped.is_none() && !run.held
+        wire && !run.over() && !run.held
     }
 
     /// Its forward run's decoder's state as bytes.
@@ -1862,6 +1873,10 @@ impl Slot {
 }
 
 impl Run {
+    fn over(&self) -> bool {
+        self.finished.is_some() || self.stopped.is_some()
+    }
+
     /// Snapshot `snap` as run `id`, bound to `bound`, keeping `keep`.
     fn restored(
         snap: &Snapshot,

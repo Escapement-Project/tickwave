@@ -26,6 +26,10 @@
 //! (`annotations::recipe` and `annotations::analyses`), which holds each to the rules of
 //! ANNOTATIONS.md's "Decoding"; `Recipe::from_tables` takes the tables it keeps.
 
+mod stops;
+
+pub use stops::{Stop, place, stops};
+
 use crate::wire::{BindWire, WireSource};
 use crate::{
     AnalysisId, BindError, Decimal, Definition, Factory, Find, Host, HostOptions, InputDecl,
@@ -34,6 +38,7 @@ use crate::{
 use escapement_tickwave_view::cursor::timeline_map;
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{self, Reading};
 use escapement_tickwave_view::{Error, Recording};
 use std::collections::BTreeMap;
@@ -145,6 +150,15 @@ pub struct Rest {
     pub recipe: Recipe,
     /// Each analysis left out, and why, as a check names it.
     pub left_out: Vec<(Analysis, String)>,
+}
+
+impl Binding {
+    /// Each decoder of these that broke a rule and so stopped an analysis that `matters`, over a
+    /// recording whose axis has `timebase`.
+    pub fn stops(&self, timebase: Ratio, matters: impl Fn(AnalysisId) -> bool) -> Vec<Stop> {
+        let analyses = self.analyses.iter().map(|b| (b.id, b.map));
+        stops(&self.host, analyses, timebase, matters)
+    }
 }
 
 /// An analysis as a recipe bound it. The host knows it by its recipe id (`Host::name`).

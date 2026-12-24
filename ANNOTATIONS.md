@@ -540,7 +540,8 @@ the prose cites breaks the build instead of the page. It checks that:
   those and later, and for a shared scale one unit; a file holds at most 64, and a file of minor
   version 0 to 2 holds none;
 - with `--decode`: each analysis binds (its decoder is known, its major available, its inputs and
-  settings fit), each decoded item a `ref` names exists and is of its kind, each persistence view's
+  settings fit), no decoder that the items named need breaks a rule and is stopped
+  ([DECODING.md](DECODING.md#what-the-host-checks)), each decoded item a `ref` names exists and is of its kind, each persistence view's
   `<analysis>/<kind>` anchor names a kind its decoder declares, each `paint` role the sidecar
   doesn't declare is one a decoder declares, and the recording's decode record is present and up
   to date. Anything else exits non-zero.

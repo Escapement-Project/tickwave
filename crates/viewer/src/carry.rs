@@ -222,9 +222,9 @@ pub fn carry(notes: &[Note], tables: &[Analysis], saved: &Saved) -> Carried {
     out
 }
 
-/// What Save says of the notes and decoders it carried, or None where there were none: into a new
-/// sidecar, or for Save with its sidecar, `bundled`, into the sidecar it saved in the recording.
-pub fn carried_text(c: &Carried, bundled: bool) -> Option<String> {
+/// What Save says of the notes and decoders it carried into the recording, or None where there were
+/// none.
+pub fn carried_text(c: &Carried) -> Option<String> {
     let count = |k: usize, one: &str| format!("{k} {one}{}", if k == 1 { "" } else { "s" });
     let held: Vec<String> = [
         (!c.fields.is_empty()).then(|| count(c.fields.len(), "note")),
@@ -239,12 +239,8 @@ pub fn carried_text(c: &Carried, bundled: bool) -> Option<String> {
             0 => String::new(),
             k => format!(", {k} outside what was kept"),
         };
-        let sidecar = match bundled {
-            true => "The sidecar saved in the recording",
-            false => "The new sidecar",
-        };
         said.push(format!(
-            "{sidecar} holds {} from the capture{outside}.",
+            "The recording holds {} from the capture{outside}.",
             held.join(" and ")
         ));
     }
@@ -290,7 +286,7 @@ mod tests {
     }
 
     /// Every case of testdata/view/carry.json, which the page's carry.test.ts reads too: the notes
-    /// and decoders carried, whole, the counts, and what Save, or Save with its sidecar, says.
+    /// and decoders carried, whole, the counts, and what Save says.
     #[test]
     fn notes_carry_as_the_page_carries_them() {
         let table = table();
@@ -339,9 +335,8 @@ mod tests {
                 decoders: e["decoders"].as_u64().unwrap() as usize,
             };
             assert_eq!(carried, expected, "{name}");
-            let bundled = case["bundled"].as_bool().unwrap_or(false);
             assert_eq!(
-                carried_text(&carried, bundled).as_deref(),
+                carried_text(&carried).as_deref(),
                 e["said"].as_str(),
                 "{name}"
             );

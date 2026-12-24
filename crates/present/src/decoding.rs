@@ -20,16 +20,19 @@
 pub mod cite;
 pub mod persist;
 pub mod settings;
+#[cfg(test)]
+mod stops;
 mod walk;
 
 pub use walk::Walked;
 
-use crate::{Density, Labels, Reach, condition};
+use crate::{Density, Labels, Reach, condition, time};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
 use escapement_tickwave_decode::record::Reading;
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Decimal, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId,
-    RunId, Schema, Setting, SettingId, SettingType, Span, Store, Tick, Time, WindowId, grouped,
+    RunId, Schema, Setting, SettingId, SettingType, Span, StopReason, StoppedAt, Store, Tick, Time,
+    WindowId, grouped,
 };
 use escapement_tickwave_view::format::annotations::Pending;
 use escapement_tickwave_view::format::annotations::analyses::generator_named;
@@ -131,9 +134,9 @@ pub fn text_empty(read: bool, total: usize) -> Option<&'static str> {
 
 const READING: &str = "Still reading the decode.";
 
-/// A pass as the decoder dialog says it: decoded, or how far, `done` the share settled while it
-/// runs, with the `items` it has counted so far.
-pub fn pass_says(items: u64, done: Option<f64>) -> String {
+/// A pass that nothing stopped as `Running::pass_says` has it, `done` the share settled while it
+/// runs.
+fn pass_says(items: u64, done: Option<f64>) -> String {
     let items = grouped(items);
     match done {
         None => format!("decoded: {items} items"),
@@ -212,6 +215,16 @@ pub struct Reached {
     pub settled: Tick,
     /// Where it finished, once it has.
     pub finished: Option<Tick>,
+    /// Where its decoder broke a rule and was stopped, or one it's stacked on was. It gives nothing
+    /// more, and never finishes.
+    pub stopped: Option<Tick>,
+}
+
+impl Reached {
+    /// Whether it gives nothing more: it has finished, or was stopped.
+    pub fn over(&self) -> bool {
+        self.finished.is_some() || self.stopped.is_some()
+    }
 }
 
 /// Where an analysis's result comes from.
@@ -843,21 +856,110 @@ impl Running {
         }
     }
 
-    /// The share of the recording lane `k`'s pass has settled, until it finishes.
+    /// The share of the recording lane `k`'s pass has settled, until it's over.
     pub fn done(&self, k: usize) -> Option<f64> {
         let reached = self.reached(k);
         let length = self.recording.length().max(1);
-        reached.finished.is_none().then(|| {
+        (!reached.over()).then(|| {
             let at = (self.lanes[k].map.axis_saturating(reached.settled)).clamp(0, length);
             at as f64 / length as f64
         })
     }
 
+    /// Lane `k`'s pass as the decoder dialog says it: decoded, or how far, or where its decoder
+    /// stopped and why, with the items it has counted.
+    pub fn pass_says(&self, k: usize) -> String {
+        let items = self.items(k);
+        let Some(stop) = self.host.stopped(self.lanes[k].id) else {
+            return pass_says(items, self.done(k));
+        };
+        let (when, items) = (self.stopped_when(k, stop), grouped(items));
+        match self.stopped_why(k, stop) {
+            Ok(why) => format!("stopped at {when}, {items} items: {why}"),
+            Err(up) => format!("stopped at {when}, {items} items, with {up}, which it reads"),
+        }
+    }
+
+    /// What a reader is told where lane `k`'s decoder stopped at `stop`: when, and why.
+    pub fn stop_says(&self, k: usize, stop: &StoppedAt) -> String {
+        self.stop_said(k, stop, ": ")
+    }
+
+    /// The same as a tip has it, its reason on a line of its own.
+    pub fn stop_tip(&self, k: usize, stop: &StoppedAt) -> String {
+        self.stop_said(k, stop, "\n")
+    }
+
+    fn stop_said(&self, k: usize, stop: &StoppedAt, between: &str) -> String {
+        let (name, when) = (&self.lanes[k].name, self.stopped_when(k, stop));
+        match self.stopped_why(k, stop) {
+            Ok(why) => format!("{name} stopped at {when}{between}{why}"),
+            Err(up) => format!("{name} stopped at {when} with {up}, which it reads"),
+        }
+    }
+
+    fn stopped_when(&self, k: usize, stop: &StoppedAt) -> String {
+        time(&self.lanes[k].map, self.recording.timebase(), stop.at)
+    }
+
+    /// Why lane `k` stopped, or the name of the analysis it reads, where it stopped because that
+    /// one did.
+    fn stopped_why(&self, k: usize, stop: &StoppedAt) -> Result<String, &str> {
+        let lane = &self.lanes[k];
+        if let Some(up) = lane.reads.filter(|_| stop.why == StopReason::Upstream) {
+            return Err(&self.lanes[up].name);
+        }
+        let why = stop.why.says(&lane.schema);
+        Ok(match stop.why.item() {
+            Some(id) => format!("{why} ({})", self.host.id_text(lane.id, id)),
+            None => why,
+        })
+    }
+
+    /// The span the List lists for itself, where it doesn't list the window.
+    pub fn list_axis(&self) -> Option<&Range<i64>> {
+        Some(&self.listing.as_ref()?.axis)
+    }
+
+    /// What the List or the Text says over `window`, on the axis, where it has nothing of lane `k`
+    /// to show and the lane's decoder stopped before the window's end.
+    pub fn stopped_before(&self, k: usize, window: &Range<i64>) -> Option<String> {
+        let stop = self.source(k, window).stopped?;
+        let at = self.lanes[k].map.axis_saturating(stop.at);
+        (at < window.end).then(|| self.stop_says(k, stop))
+    }
+
     /// A view's line on the decode record, where it doesn't give every analysis's chain whole:
     /// why, as the first such lane takes it, named where the record is read, and how far the
-    /// passes have come, the least of them, until every one has finished.
+    /// passes have come, the least of them, until every one is over. Where a decoder broke a rule,
+    /// it says first where that stopped, and why, and then the same of the passes still under way.
     pub fn record_line(&self) -> Option<String> {
-        let passed: Vec<usize> = (0..self.lanes.len()).filter(|&k| !self.held(k)).collect();
+        self.with_stops(Self::stop_says, |passed, _| self.passes(passed))
+    }
+
+    /// What `stopped` says of each lane whose decoder broke a rule, before what `passes` says of
+    /// the lanes a pass decodes: those still under way, where any has stopped. `passes` is told too
+    /// whether that starts the line.
+    fn with_stops(
+        &self,
+        stopped: impl Fn(&Self, usize, &StoppedAt) -> String,
+        passes: impl Fn(&[usize], bool) -> Option<String>,
+    ) -> Option<String> {
+        let mut passed: Vec<usize> = (0..self.lanes.len()).filter(|&k| !self.held(k)).collect();
+        let mut said: Vec<String> = (passed.iter())
+            .filter_map(|&k| Some((k, self.host.stopped(self.lanes[k].id)?)))
+            .filter(|(_, stop)| stop.why != StopReason::Upstream)
+            .map(|(k, stop)| stopped(self, k, stop))
+            .collect();
+        if !said.is_empty() {
+            passed.retain(|&k| !self.host.over(self.lanes[k].id));
+        }
+        said.extend(passes(&passed, said.is_empty()));
+        (!said.is_empty()).then(|| said.join("; "))
+    }
+
+    /// `record_line` of the lanes `passed`, none of which has stopped.
+    fn passes(&self, passed: &[usize]) -> Option<String> {
         let &first = passed.first()?;
         let why = match &self.record {
             Record::Read { .. } => format!("{}: {}", self.lanes[first].name, self.recorded(first)),
@@ -873,9 +975,17 @@ impl Running {
     }
 
     /// `record_line` in plain words: which analysis the pass decodes, how far it has come, and why
-    /// the decode record doesn't give it.
+    /// the decode record doesn't give it; and where a decoder stopped.
     pub fn record_line_plainly(&self) -> Option<String> {
-        let passed: Vec<usize> = (0..self.lanes.len()).filter(|&k| !self.held(k)).collect();
+        let stopped = |r: &Self, k: usize, stop: &StoppedAt| {
+            format!("{} stopped at {}", r.lanes[k].name, r.stopped_when(k, stop))
+        };
+        self.with_stops(stopped, |passed, starts| {
+            self.passes_plainly(passed, starts)
+        })
+    }
+
+    fn passes_plainly(&self, passed: &[usize], starts: bool) -> Option<String> {
         let &first = passed.first()?;
         let why = use_plainly(&self.record_use(first));
         let done = (passed.iter())
@@ -888,9 +998,11 @@ impl Running {
         Some(match &self.record {
             Record::Read { .. } => format!("{}: {doing}, as {why}", self.lanes[first].name),
             _ => {
-                // Starting the line: its first letter a capital, an ASCII one.
                 let mut doing = doing;
-                doing[..1].make_ascii_uppercase();
+                if starts {
+                    // Its first letter a capital, an ASCII one.
+                    doing[..1].make_ascii_uppercase();
+                }
                 format!("{doing}, as {why}")
             }
         })
@@ -1185,10 +1297,10 @@ impl Running {
         };
         let root = self.lanes[l.lane].root;
         let at = (self.host.window_run(id, self.lanes[root].id)).map_or(l.span.start, |r| match r
-            .finished()
+            .over()
         {
-            Some(_) => l.span.end,
-            None => r.start_frontier(),
+            true => l.span.end,
+            false => r.start_frontier(),
         });
         let done = at.saturating_sub(l.span.start) as f64;
         let all = l.span.end.saturating_sub(l.span.start).max(1) as f64;
@@ -1235,7 +1347,7 @@ impl Running {
     /// while they don't reach `span`'s end.
     fn list_items(&self, root: usize, axis: &Range<i64>, span: Span) -> Option<u64> {
         let id = self.lanes[root].id;
-        let counted = self.host.finished(id).is_some()
+        let counted = self.host.over(id)
             || self.host.consumed(id) >= span.end
             || self.lanes[root].overview.is_some();
         counted.then(|| {
@@ -1259,7 +1371,7 @@ impl Running {
         let root = self.lanes[k].root;
         if self.summary_chain(root) {
             let lane = &self.lanes[k];
-            if lane.summaries.is_none() && self.host.finished(lane.id).is_none() {
+            if lane.summaries.is_none() && !self.host.over(lane.id) {
                 return Ok(());
             }
             let mut meeting = Store::default();
@@ -1309,8 +1421,7 @@ impl Running {
         let root = self.lanes[l.lane].root;
         let end = l.span.end;
         let done = (self.lanes.iter().filter(|x| x.root == root)).all(|x| {
-            (self.host.window_run(id, x.id))
-                .is_some_and(|r| r.finished().is_some() || r.start_frontier() >= end)
+            (self.host.window_run(id, x.id)).is_some_and(|r| r.over() || r.start_frontier() >= end)
         });
         if !done {
             return Ok(());
@@ -1469,7 +1580,7 @@ impl Running {
                 start: map.first_at(wide.start),
                 end: map.first_at(wide.end),
             };
-            let counted = self.host.finished(self.lanes[root].id).is_some()
+            let counted = self.host.over(self.lanes[root].id)
                 || self.host.consumed(self.lanes[root].id) >= span.end
                 || self.lanes[root].overview.is_some();
             want.counted = counted;
@@ -1725,7 +1836,7 @@ impl Running {
 
     /// Tallies what each lane's forward run closed since the last step, afresh where the run is a
     /// new one, and keeps what the pass handed over; drops each lane's estimate once its root's run
-    /// has finished, and shrinks a finished run's tally. By root, whether a lane of its chain had
+    /// is over, and shrinks the tally of a run that is. By root, whether a lane of its chain had
     /// summaries handed over.
     fn tally_lanes(&mut self) -> Vec<bool> {
         let mut fresh = vec![false; self.lanes.len()];
@@ -1744,15 +1855,10 @@ impl Running {
             }
         }
         for k in 0..self.lanes.len() {
-            if self
-                .host
-                .finished(self.lanes[self.lanes[k].root].id)
-                .is_some()
-            {
+            if self.host.over(self.lanes[self.lanes[k].root].id) {
                 self.lanes[k].estimate = None;
             }
-            // A finished run tallies nothing more.
-            if self.host.finished(self.lanes[k].id).is_some() {
+            if self.host.over(self.lanes[k].id) {
                 self.lanes[k].tally.shrink();
             }
         }
@@ -1760,14 +1866,14 @@ impl Running {
     }
 
     /// Derives root `root`'s drawn chain again from a checkpoint where it is a window derived ahead
-    /// of the forward pass, without context, once the pass is past it or has finished short of its
-    /// end, as a window reaching past the recording's end leaves it. It stays drawn until the new
-    /// one is.
+    /// of the forward pass, without context, once the pass is past it or is over short of its end,
+    /// as a window reaching past the recording's end, or past where a decoder stopped, leaves it.
+    /// It stays drawn until the new one is.
     fn redo_provisional(&mut self, root: usize) {
         let id = self.lanes[root].id;
         let redo = (self.chains[root].drawn.as_ref())
             .filter(|c| c.provisional && self.chains[root].pending.is_none())
-            .filter(|c| self.host.finished(id).is_some() || self.host.consumed(id) >= c.span.end)
+            .filter(|c| self.host.over(id) || self.host.consumed(id) >= c.span.end)
             .map(|c| (c.span, c.axis.clone()));
         if let Some((span, axis)) = redo
             && let Ok(d) = self.host.derive(self.lanes[root].id, span)
@@ -1797,7 +1903,7 @@ impl Running {
             for (k, l) in self.lanes.iter().enumerate() {
                 let ready = || {
                     (self.host.window_run(p.id, l.id))
-                        .is_some_and(|r| r.finished().is_some() || r.start_frontier() >= p.span.end)
+                        .is_some_and(|r| r.over() || r.start_frontier() >= p.span.end)
                 };
                 if l.root == root && !p.taken[k] && ready() {
                     p.taken[k] = true;
@@ -1842,10 +1948,10 @@ impl Running {
                 let (Some(d), Some(run)) = (d, self.host.window_run(c.id, self.lanes[k].id)) else {
                     continue;
                 };
-                // Finished, a run has emitted every item, past its last frontier too.
-                let frontier = match run.finished() {
-                    Some(_) => Tick::MAX,
-                    None => run.start_frontier(),
+                // Over, a run has emitted every item, past its last frontier too.
+                let frontier = match run.over() {
+                    true => Tick::MAX,
+                    false => run.start_frontier(),
                 };
                 let items = run.store().items();
                 let map = &self.lanes[k].map;
@@ -2120,6 +2226,10 @@ pub struct Source<'a> {
     pub density: &'a Density,
     pub settled: Tick,
     pub lost: &'a [Span],
+    /// Where the lane's decoder stopped, and why: from there on nothing comes, and `settled` is no
+    /// further. None of a provisional window, which began without what the pass knows: the pass may
+    /// not stop where it does.
+    pub stopped: Option<&'a StoppedAt>,
     pub provisional: bool,
     /// The window is left underived and no chain draws it: the lane draws its rows' counts, as
     /// where it is crowded, but for its rows of summary kinds (`summary_rows`).
@@ -2175,6 +2285,7 @@ impl Running {
         let lane = &self.lanes[k];
         let chains = &self.chains[lane.root];
         let left = chains.to_counts && self.skipped[lane.root].as_ref() == Some(window);
+        let stopped = self.host.stopped(lane.id);
         let chain = (chains.of(k))
             .filter(|c| c.axis.start < window.end && window.start < c.axis.end)
             .filter(|c| {
@@ -2189,32 +2300,40 @@ impl Running {
                 ))
             });
         match chain {
-            Some((c, run, density)) => Source {
-                items: run.store().items(),
-                store: run.store(),
-                density,
-                // The chain has emitted every item starting before its frontier; one still open
-                // there draws as open, not as input not decoded yet. Finished, it has decoded
-                // everything, whatever its last frontier.
-                settled: match run.finished() {
-                    Some(_) => Tick::MAX,
-                    None => run.start_frontier(),
-                },
-                lost: run.lost(),
-                provisional: c.provisional,
-                to_counts: false,
-            },
+            Some((c, run, density)) => {
+                // The chain can come to where its decoder stops before the pass does.
+                let stopped = stopped.or(run.stopped()).filter(|_| !c.provisional);
+                Source {
+                    items: run.store().items(),
+                    store: run.store(),
+                    density,
+                    // The chain has emitted every item starting before its frontier; one still open
+                    // there draws as open, not as input not decoded yet. Finished, it has decoded
+                    // everything, whatever its last frontier, and stopped, everything to there.
+                    settled: match (run.finished(), stopped) {
+                        (Some(_), _) => Tick::MAX,
+                        (None, Some(stop)) if run.over() => stop.at,
+                        _ => run.start_frontier(),
+                    },
+                    lost: run.lost(),
+                    stopped,
+                    provisional: c.provisional,
+                    to_counts: false,
+                }
+            }
             None => Source {
                 items: self.summaries_of(k).map_or(&NOTHING, |s| s.items()),
                 store: self.summaries_of(k).unwrap_or(&self.empty),
                 density: lane.overview.as_ref().unwrap_or(&lane.tally),
                 // Nothing is left to decode where the record's overview draws, or once the
-                // pass has finished, whatever its last frontier.
-                settled: match lane.overview.is_some() || self.host.finished(lane.id).is_some() {
-                    true => Tick::MAX,
-                    false => self.host.settled(lane.id),
+                // pass is over, whatever its last frontier.
+                settled: match (lane.overview.is_some(), stopped) {
+                    (false, Some(stop)) => stop.at,
+                    (false, None) if !self.host.over(lane.id) => self.host.settled(lane.id),
+                    _ => Tick::MAX,
                 },
                 lost: self.host.lost(lane.id),
+                stopped,
                 provisional: false,
                 to_counts: self.skipped[lane.root].as_ref() == Some(window),
             },
@@ -2243,15 +2362,15 @@ impl Running {
             .row_count(r, scale, at.saturating_add(1), i64::MAX)
             .0
             > 0;
-        let whole = lane.overview.is_some() || self.host.finished(lane.id).is_some();
+        let whole = lane.overview.is_some() || self.host.over(lane.id);
         let reached = whole || self.host.settled(lane.id) > start;
         (before || !reached, after || !whole)
     }
 
     /// The nearest stretch of axis ticks past `at`, or before it where not `next`, where lane
     /// `k`'s row of `kind` counts items, by its record's overview or its pass's tally
-    /// (`Density::row_nearest`). And whether those counts cover that way whole, as a record's and
-    /// a finished pass's do, rather than stopping where the pass has come to.
+    /// (`Density::row_nearest`). And whether those counts cover that way whole, as a record's do,
+    /// and those of a pass that is over, rather than stopping where the pass has come to.
     pub fn row_stretch(
         &self,
         k: usize,
@@ -2263,7 +2382,7 @@ impl Running {
             return (None, true);
         };
         let density = lane.overview.as_ref().unwrap_or(&lane.tally);
-        let whole = lane.overview.is_some() || self.host.finished(lane.id).is_some();
+        let whole = lane.overview.is_some() || self.host.over(lane.id);
         let settled = lane.map.axis_saturating(self.host.settled(lane.id));
         let row = (lane.schema.kind(kind).map(|d| d.row))
             .and_then(|n| density.rows().iter().position(|&x| x == n));
@@ -2279,10 +2398,12 @@ impl Running {
             true => Reached {
                 settled: Tick::MAX,
                 finished: Some(self.lanes[k].map.first_at(self.recording.length())),
+                stopped: None,
             },
             false => Reached {
                 settled: self.host.settled(id),
                 finished: self.host.finished(id),
+                stopped: self.host.stopped(id).map(|s| s.at),
             },
         }
     }
