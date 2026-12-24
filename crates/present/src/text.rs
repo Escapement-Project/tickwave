@@ -129,10 +129,6 @@ pub fn when(map: &Mapping, timebase: Ratio, start: Tick, end: Option<Tick>) -> S
     }
 }
 
-/// The note on an item, or an analysis, whose chain has a decoder older than contract 1.2: it may
-/// give a recording boundary as an item's end. Held to testdata/view/ends.json.
-pub const LEGACY_ENDS: &str = "This decoder may use a recording boundary as an item's end.";
-
 /// What a reader is told of an item's end that boundary `cut` kept out of the recording. Held to
 /// testdata/view/ends.json.
 pub fn cut_label(cut: escapement_tickwave_decode::Cut) -> &'static str {
@@ -338,14 +334,13 @@ mod tests {
                             .find(|c| c.code() == code);
                         cut_label(cut.unwrap_or_else(|| panic!("[{i}]: no cut {code}")))
                     }
-                    "legacy_ends" => LEGACY_ENDS,
                     other => panic!("[{i}]: ends.json has no {other}"),
                 };
                 assert_eq!(words, row["expect"], "[{i}]");
                 checked += 1;
             }
         }
-        assert_eq!(checked, 3);
+        assert_eq!(checked, 2);
     }
 
     /// A box draws the fullest of its labels that fits its room, laying each out only until one

@@ -798,18 +798,6 @@ impl Running {
         }
     }
 
-    /// An older decoder anywhere upstream can supply an extent as an observed end.
-    pub fn legacy_ends(&self, k: usize) -> bool {
-        let mut lane = self.lanes.get(k);
-        while let Some(l) = lane {
-            if !self.host.definition(l.id).contract.states_cuts() {
-                return true;
-            }
-            lane = l.reads.and_then(|i| self.lanes.get(i));
-        }
-        false
-    }
-
     /// Where lane `k`'s result comes from: the record, where it gives the lane's chain whole, else
     /// the forward pass, with what it takes from the record as why.
     pub fn origin(&self, k: usize) -> Origin {
@@ -2727,7 +2715,7 @@ impl Running {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use escapement_tickwave_decode::{Definition, InputDecl, SettingDecl, TickLength, Time};
+    use escapement_tickwave_decode::{Definition, SettingDecl, TickLength, Time};
 
     #[test]
     fn a_window_charges_each_frame_once_and_admits_the_limit() {
@@ -2814,39 +2802,6 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
             Arc::new(std::fs::read(path).unwrap());
         let cache = escapement_tickwave_view::Cache::new(1 << 20);
         Ok(Arc::new(Recording::open(bytes, cache)?))
-    }
-
-    #[test]
-    fn a_legacy_end_warning_follows_the_chain() {
-        let sessions = r#"[[decode]]
-id = "sessions"
-decoder = "swd-sessions"
-version = 1
-inputs = { transfers = { analysis = "wire" } }
-"#;
-        let recipe = Recipe::parse(&format!("{WIRE}{sessions}")).unwrap();
-        for (older, expected) in [
-            ("", [false, false]),
-            ("swd", [true, true]),
-            ("swd-sessions", [false, true]),
-        ] {
-            let mut registry = escapement_tickwave_decoders::recipe::registry();
-            for entry in &mut registry.decoders {
-                if entry.definition.name == older {
-                    let older = Arc::make_mut(&mut entry.definition);
-                    older.contract.minor = 1;
-                    // One of that contract doesn't name the fields it reads.
-                    for input in &mut older.inputs {
-                        if let InputDecl::Upstream(up) = input {
-                            up.fields.clear();
-                        }
-                    }
-                }
-            }
-            let r =
-                Running::bind(&swd_open, &registry, &recipe, &DecodeOptions::default()).unwrap();
-            assert_eq!([r.legacy_ends(0), r.legacy_ends(1)], expected, "{older}");
-        }
     }
 
     /// A tally kept to a span counts the items that start in it alone, as many as one of the

@@ -40,7 +40,6 @@ pub struct Selected {
     pub when: String,
     pub status: String,
     pub cut: Option<escapement_tickwave_decode::Cut>,
-    pub legacy_ends: bool,
     /// Why its track marks it, outlined in the attention ink and marked along its row zoomed out,
     /// where it is a condition (`condition`).
     pub marked: Option<String>,
@@ -166,7 +165,6 @@ pub fn selected(
         when: when(&an.map, timebase, item.start, item.recorded_end()),
         status: status(schema, item),
         cut: item.cut,
-        legacy_ends: false,
         marked: marked(item),
         citation: citation(an.id, schema, &item.id),
         fields: flat_fields(schema, item),
@@ -267,9 +265,6 @@ impl Selected {
         let mut lines = vec![self.heading.clone(), self.when.clone(), self.status.clone()];
         if let Some(cut) = self.cut {
             lines.push(crate::cut_label(cut).into());
-        }
-        if self.legacy_ends {
-            lines.push(crate::LEGACY_ENDS.into());
         }
         lines.push(self.citation.clone());
         lines.extend(self.marked.iter().cloned());

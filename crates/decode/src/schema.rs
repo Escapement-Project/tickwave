@@ -10,54 +10,9 @@ use std::{borrow::Cow, collections::HashSet, fmt};
 
 pub type Name = Cow<'static, str>;
 
-/// A version of the decoder contract. A host whose contract is `M.h` runs a decoder that targets
-/// `M.m` for every `m <= h`: a minor version only adds to what a decoder may use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Contract {
-    pub major: u16,
-    pub minor: u16,
-}
-
-/// The contract this host implements. 1.1 adds measures on kinds, a stacked analysis's measures on
-/// its chain's wire ports, time-valued settings with the timeline's tick, decimal settings, grouped
-/// counts, and labels that name a linked item's field. 1.2 adds the fields an input reads, settings
-/// that change only a decoder's output, inputs without drivers and the reason a recording
-/// cuts an item short.
-pub const CONTRACT: Contract = Contract { major: 1, minor: 2 };
-
-/// The first contract with measures on kinds.
-const MEASURES: Contract = Contract { major: 1, minor: 1 };
-
-/// The first contract with what summaries need: time-valued and decimal settings, grouped counts,
-/// and labels that name a linked item's field.
-const SUMMARIES: Contract = Contract { major: 1, minor: 1 };
-
-/// The first contract with the fields an input reads and output-only settings, whose decoders'
-/// inputs carry no drivers.
-const READS: Contract = Contract { major: 1, minor: 2 };
-
-/// The first contract whose decoders state every cut: a close at a gap or the recording's end
-/// says so, and the host admits a cut and its tagged close code only from such a decoder.
-const CUTS: Contract = Contract { major: 1, minor: 2 };
-
-impl Contract {
-    /// Whether a decoder targeting this contract states its cuts (`CUTS`). One that doesn't may
-    /// close an item at a recording boundary as if that were its end.
-    pub fn states_cuts(self) -> bool {
-        self.runs(CUTS)
-    }
-
-    /// Whether a host of this contract runs a decoder that targets `wanted`.
-    pub fn runs(self, wanted: Contract) -> bool {
-        wanted.major == self.major && wanted.minor <= self.minor
-    }
-}
-
-impl fmt::Display for Contract {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}", self.major, self.minor)
-    }
-}
+/// The version of the contract between a decoder and this host. A decoder built for another is
+/// refused.
+pub const CONTRACT: u32 = 2;
 
 /// A decoder as the host adds it.
 #[derive(Clone, Debug)]
@@ -69,14 +24,14 @@ pub struct Definition {
     /// it.
     pub version: u32,
     /// Its output version, within the major: raised each time the items it emits for some input
-    /// change, or its schema's kinds, fields, sequences, links, roles, reasons, needs or causes do
-    /// (contract 1.1). A decode record is keyed to it.
+    /// change, or its schema's kinds, fields, sequences, links, roles, reasons, needs or causes do.
+    /// A decode record is keyed to it.
     pub output: u32,
     /// Its state version: raised each time the bytes of its state change for some input, or what it
-    /// makes of them (contract 1.1). A decode record keeps no checkpoint of one at 0.
+    /// makes of them. A decode record keeps no checkpoint of one at 0.
     pub state: u32,
-    /// The decoder contract it targets.
-    pub contract: Contract,
+    /// The contract it was built for, `CONTRACT` as it stood then.
+    pub contract: u32,
     /// The inputs it takes, each a binding may pick: the wire, or another analysis's output. The
     /// decoder's factory is told which one its binding picked (`Bound::input`).
     pub inputs: Vec<InputDecl>,
@@ -101,8 +56,7 @@ pub enum InputDecl {
 
 /// Another analysis's output as an input: the analyses that may give it, by their definition's
 /// name, and the kinds it reads of them, whole or a part at a time. One that reads parts names the
-/// sequences it reads. It may name the fields it reads of a kind (contract 1.2), and reads no other
-/// of that kind.
+/// sequences it reads. It may name the fields it reads of a kind, and reads no other of that kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct UpstreamDecl {
@@ -152,7 +106,7 @@ impl UpstreamDecl {
         self
     }
 
-    /// Reads only these fields of `kind`, one of its kinds (contract 1.2), each by its place here.
+    /// Reads only these fields of `kind`, one of its kinds, each by its place here.
     pub fn with_fields<N: Into<Name>>(
         mut self,
         kind: impl Into<Name>,
@@ -244,7 +198,7 @@ pub struct SettingDecl {
     pub notation: Option<Notation>,
     /// What each entry of a list is, a form numbering them from 0: "AP" for "AP 0", "AP 1".
     pub entries: Option<Name>,
-    /// Where it changes only the decoder's output (contract 1.2): the fields it may change, by
+    /// Where it changes only the decoder's output: the fields it may change, by
     /// name, in whichever of the schema's kinds have them, besides who drives. It never reaches
     /// what the decoder saves as its state. None for a setting that may.
     pub output_only: Option<Vec<Name>>,
@@ -569,7 +523,7 @@ pub enum Notation {
 
 /// A piece of a label: text, one of the item's fields, by its index in its kind's fields, or a
 /// field of the item of this analysis that one of its links points to, which the label shows once
-/// that item has closed (contract 1.1).
+/// that item has closed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LabelPiece {
@@ -693,7 +647,7 @@ pub struct KindDecl {
     pub fields: Vec<FieldDecl>,
     pub sequences: Vec<SeqDecl>,
     pub links: Vec<LinkDecl>,
-    /// The measure its items take (contract 1.1). The decoder computes no figure: whatever reads
+    /// The measure its items take. The decoder computes no figure: whatever reads
     /// the recording takes it, as an inset takes an annotation's.
     pub measure: Option<MeasureDecl>,
     /// How many of its items may overlap, each drawn in a lane of its own, 1 to `MAX_LANES`.
@@ -740,7 +694,7 @@ fn names<N: Into<Name>>(list: impl IntoIterator<Item = N>) -> Vec<Name> {
 }
 
 impl Definition {
-    /// A decoder of the host's own contract that reads the wire, with no ports yet.
+    /// A decoder that reads the wire, with no ports yet.
     pub fn new(name: impl Into<Name>, version: u32, schema: Schema) -> Self {
         Self {
             name: name.into(),
@@ -755,12 +709,7 @@ impl Definition {
         }
     }
 
-    pub fn with_contract(mut self, contract: Contract) -> Self {
-        self.contract = contract;
-        self
-    }
-
-    /// Its output and state versions (contract 1.1).
+    /// Its output and state versions.
     pub fn with_versions(mut self, output: u32, state: u32) -> Self {
         (self.output, self.state) = (output, state);
         self
@@ -807,12 +756,6 @@ impl Definition {
         };
         (ups().find(|(_, u)| u.from.iter().any(|f| f == upstream)))
             .or_else(|| ups().find(|(_, u)| u.from.is_empty()))
-    }
-
-    /// Whether its inputs carry who drives: a decoder of contract 1.2 and later receives no
-    /// drivers, so a setting upstream that changes only them changes nothing it reads.
-    pub fn takes_drivers(&self) -> bool {
-        !self.contract.runs(READS)
     }
 
     /// Its wire input, if it takes the wire.
@@ -956,71 +899,10 @@ impl Definition {
                 return Err(SchemaError::SettingDefault(s.name.clone()));
             }
         }
-        if !self.contract.runs(SUMMARIES) {
-            let addition = |what: String| {
-                Err(SchemaError::Addition {
-                    what: what.into(),
-                    targets: self.contract,
-                })
-            };
-            for s in &self.settings {
-                match s.ty {
-                    SettingType::Time { .. } => {
-                        return addition(format!("setting {} is a time", s.name));
-                    }
-                    SettingType::Decimal { .. } => {
-                        return addition(format!("setting {} is a decimal", s.name));
-                    }
-                    _ => {}
-                }
-            }
-            if self.output != 0 || self.state != 0 {
-                return addition("it gives an output or a state version".to_owned());
-            }
-            for k in &self.schema.kinds {
-                if k.summary {
-                    return addition(format!("kind {} is a summary kind", k.name));
-                }
-                if let Some(f) = (k.fields.iter()).find(|f| f.notation == Some(Notation::Grouped)) {
-                    return addition(format!("kind {}'s field {} is grouped", k.name, f.name));
-                }
-                let links = |l: &Label| l.0.iter().any(|p| matches!(p, LabelPiece::Linked { .. }));
-                if k.labels.iter().any(links) {
-                    return addition(format!(
-                        "kind {}'s label names a linked item's field",
-                        k.name
-                    ));
-                }
-            }
-        }
-        if !self.contract.runs(READS) {
-            let later = |what: String| {
-                Err(SchemaError::Later {
-                    what: what.into(),
-                    targets: self.contract,
-                })
-            };
-            for i in &self.inputs {
-                if let InputDecl::Upstream(u) = i
-                    && !u.fields.is_empty()
-                {
-                    return later(format!("input {} names the fields it reads", u.port));
-                }
-            }
-            if let Some(s) = self.settings.iter().find(|s| s.output_only.is_some()) {
-                return later(format!("setting {} changes only its output", s.name));
-            }
-        }
         for k in &self.schema.kinds {
             let Some(m) = &k.measure else {
                 continue;
             };
-            if !self.contract.runs(MEASURES) {
-                return Err(SchemaError::MeasureContract {
-                    kind: k.name.clone(),
-                    targets: self.contract,
-                });
-            }
             // A decoder that reads only another analysis's output measures a port of its chain's
             // wire analysis, which binding it checks.
             let read = self.wire_input().is_none() || self.ports.iter().any(|p| p.name == m.port);
@@ -1063,7 +945,7 @@ impl SettingDecl {
         self
     }
 
-    /// Changes only the decoder's output (contract 1.2): who drives, and `fields`, named as its
+    /// Changes only the decoder's output: who drives, and `fields`, named as its
     /// schema's kinds name them. A promise the host relies on: whatever its value, the decoder
     /// saves the same state, and opens and closes the same items at the same ticks. So a chain's
     /// checkpoints taken with another value restore with this one.
@@ -1216,7 +1098,7 @@ impl KindDecl {
         }
     }
 
-    /// A summary kind (contract 1.1).
+    /// A summary kind.
     pub fn as_summary(mut self) -> Self {
         self.summary = true;
         self
@@ -1402,16 +1284,8 @@ pub enum SchemaError {
     LabelField(Name),
     #[error("kind {0}: its text is not a field of 8-bit words or of bits it declares")]
     TextField(Name),
-    #[error(
-        "kind {kind} declares a measure, which contract {MEASURES} adds; the decoder targets {targets}"
-    )]
-    MeasureContract { kind: Name, targets: Contract },
     #[error("kind {kind} measures {port}, which is not a wire port the decoder reads")]
     MeasurePort { kind: Name, port: Name },
-    #[error("{what}, which contract {SUMMARIES} adds; the decoder targets {targets}")]
-    Addition { what: Name, targets: Contract },
-    #[error("{what}, which contract {READS} adds; the decoder targets {targets}")]
-    Later { what: Name, targets: Contract },
     /// The host doesn't hold an open item's elements.
     #[error("input {input} reads whole items, which come without the elements of {sequence}")]
     SequenceOfWhole { input: Name, sequence: Name },
@@ -1425,8 +1299,6 @@ pub enum SchemaError {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Mismatch {
-    #[error("a cut requires contract 1.2")]
-    Cut,
     #[error("no kind {0:?}")]
     Kind(KindId),
     #[error("{kind:?} cannot have a {parent:?} for parent")]

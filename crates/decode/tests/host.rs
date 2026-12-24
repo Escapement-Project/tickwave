@@ -6,12 +6,11 @@ mod common;
 use common::*;
 use escapement_tickwave_decode::contract::{EdgeDecoder, run};
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Bound, CONTRACT, CheckpointError, Contract, Definition, ElementType,
-    FieldDecl, FieldId, FieldType, Host, HostOptions, Id, InputDecl, InputId, InputSpec, Item,
-    Keeping, KindDecl, LinkDecl, LinkId, LinkTo, MAX_PHRASE, Measure, Mode, Name, Notation,
-    PortDecl, Ref, RunView, Schema, SchemaError, Seek, Setting, SettingDecl, SettingId, Source,
-    SourceError, Span, Status, Store, Tick, TickLength, Time, UpstreamDecl, Value, Window,
-    WindowId, field, name, seq,
+    AnalysisId, BindError, Bound, CONTRACT, CheckpointError, Definition, ElementType, FieldDecl,
+    FieldId, FieldType, Host, HostOptions, Id, InputDecl, InputId, InputSpec, Item, Keeping,
+    KindDecl, LinkDecl, LinkId, LinkTo, MAX_PHRASE, Measure, Mode, Name, Notation, PortDecl, Ref,
+    RunView, Schema, SchemaError, Seek, Setting, SettingDecl, SettingId, Source, SourceError, Span,
+    Status, Store, Tick, TickLength, Time, UpstreamDecl, Value, Window, WindowId, field, name, seq,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -41,29 +40,17 @@ fn meeting(items: &BTreeMap<Id, Item>, w: Span) -> Vec<(Id, Option<Tick>, usize)
 }
 
 #[test]
-fn a_decoder_for_a_contract_the_host_does_not_run_is_refused_when_added() {
-    let with = |contract| alone((*toy()).clone().with_contract(contract));
-    let newer = Contract {
-        minor: CONTRACT.minor + 1,
-        ..CONTRACT
+fn a_decoder_built_for_another_contract_is_refused_when_added() {
+    let with = |contract| {
+        let mut def = (*toy()).clone();
+        def.contract = contract;
+        alone(def)
     };
-    assert_eq!(
-        with(newer),
-        Err(BindError::Contract {
-            decoder: name("toy"),
-            wants: newer,
-            runs: CONTRACT,
-        })
-    );
-    let other = Contract {
-        major: CONTRACT.major + 1,
-        minor: 0,
-    };
-    assert!(matches!(with(other), Err(BindError::Contract { .. })));
-    assert!(
-        with(CONTRACT).is_ok(),
-        "a decoder of the host's own contract is added"
-    );
+    for built in [0, CONTRACT - 1, CONTRACT + 1] {
+        let decoder = name("toy");
+        assert_eq!(with(built), Err(BindError::Contract { decoder, built }));
+    }
+    assert!(with(CONTRACT).is_ok());
 }
 
 #[test]
@@ -2153,7 +2140,7 @@ fn measured(port: &'static str) -> Definition {
 }
 
 #[test]
-fn a_measure_reads_a_wire_port_of_its_decoder_under_the_contract_that_adds_it() {
+fn a_measure_reads_a_wire_port_of_its_decoder() {
     let refused = |e| Err(BindError::Schema(e));
     assert!(bound(Arc::new(measured("clock")), vec![true, true], &[]).is_ok());
     assert!(bound(Arc::new(measured("data")), vec![true, true], &[]).is_ok());
@@ -2163,23 +2150,6 @@ fn a_measure_reads_a_wire_port_of_its_decoder_under_the_contract_that_adds_it() 
             kind: name("pulse"),
             port: name("strobe")
         })
-    );
-    let first = Contract { major: 1, minor: 0 };
-    assert_eq!(
-        bound(
-            Arc::new(measured("clock").with_contract(first)),
-            vec![true, true],
-            &[]
-        ),
-        refused(SchemaError::MeasureContract {
-            kind: name("pulse"),
-            targets: first
-        })
-    );
-    let unmeasured = Definition::new("set", 1, pulses_schema()).with_ports(["clock"]);
-    assert!(
-        bound(Arc::new(unmeasured.with_contract(first)), vec![true], &[]).is_ok(),
-        "a decoder of 1.0 without measures still runs"
     );
     // A decoder that takes no wire input measures a port of its chain's wire analysis, which
     // binding it checks (below): its definition alone is not refused.
@@ -2194,78 +2164,6 @@ fn a_measure_reads_a_wire_port_of_its_decoder_under_the_contract_that_adds_it() 
 fn measured_chain(ports: Vec<bool>, port: &'static str) -> Result<(), BindError> {
     let def = Definition::new("top", 1, measuring(port));
     three_deep(ports, None, def, &[]).map(drop)
-}
-
-#[test]
-fn a_decoder_of_1_0_declares_none_of_what_1_1_adds_for_summaries() {
-    let first = Contract { major: 1, minor: 0 };
-    let at = |def: Definition| bound(Arc::new(def.with_contract(first)), vec![true], &[]);
-    let refused = |what: &str| {
-        Err(BindError::Schema(SchemaError::Addition {
-            what: what.to_string().into(),
-            targets: first,
-        }))
-    };
-    let of = |schema| Definition::new("set", 1, schema).with_ports(["clock"]);
-    assert!(at(of(pulses_schema())).is_ok());
-    let time = of(pulses_schema()).with_settings(vec![SettingDecl::time("pause", Time::ZERO)]);
-    assert_eq!(at(time), refused("setting pause is a time"));
-    let decimal =
-        of(pulses_schema()).with_settings(vec![SettingDecl::decimal("share", 2, 0..=1, 0)]);
-    assert_eq!(at(decimal), refused("setting share is a decimal"));
-    let mut grouped = pulses_schema();
-    let width = grouped.kinds[0].fields[0].clone();
-    grouped.kinds[0].fields[0] = width.in_notation(Notation::Grouped);
-    assert_eq!(
-        at(of(grouped)),
-        refused("kind pulse's field width is grouped")
-    );
-    let mut linked = pulses_schema();
-    let prev = LinkDecl::new("prev", vec![LinkTo::Own(name("pulse"))]);
-    let label = escapement_tickwave_decode::Label::default().linked(LinkId(0), FieldId(0));
-    linked.kinds[0] = (linked.kinds[0].clone())
-        .with_links(vec![prev])
-        .with_labels(vec![label]);
-    assert_eq!(
-        at(of(linked.clone())),
-        refused("kind pulse's label names a linked item's field")
-    );
-    let current = |schema| bound(Arc::new(of(schema)), vec![true], &[]);
-    assert!(current(linked).is_ok(), "1.1 takes each");
-}
-
-#[test]
-fn a_decoder_of_1_0_gives_no_output_or_state_version_and_marks_no_summary_kind() {
-    let first = Contract { major: 1, minor: 0 };
-    let at = |def: Definition| bound(Arc::new(def.with_contract(first)), vec![true], &[]);
-    let refused = |what: &str| {
-        Err(BindError::Schema(SchemaError::Addition {
-            what: what.to_string().into(),
-            targets: first,
-        }))
-    };
-    let of = |schema| Definition::new("set", 1, schema).with_ports(["clock"]);
-    assert!(at(of(pulses_schema())).is_ok());
-    let refuses_versions = "it gives an output or a state version";
-    assert_eq!(
-        at(of(pulses_schema()).with_versions(1, 0)),
-        refused(refuses_versions)
-    );
-    assert_eq!(
-        at(of(pulses_schema()).with_versions(0, 1)),
-        refused(refuses_versions)
-    );
-    let mut summary = pulses_schema();
-    summary.kinds[0] = summary.kinds[0].clone().as_summary();
-    assert_eq!(
-        at(of(summary.clone())),
-        refused("kind pulse is a summary kind")
-    );
-    let current = |def| bound(Arc::new(def), vec![true], &[]);
-    assert!(
-        current(of(summary).with_versions(3, 2)).is_ok(),
-        "1.1 takes each"
-    );
 }
 
 #[test]
@@ -2436,23 +2334,19 @@ fn a_forward_run_hands_each_item_over_whole_as_it_closes() {
     assert!(off.handed(o).is_empty(), "nothing where it is not asked");
 }
 
-const BEFORE_READS: Contract = Contract { major: 1, minor: 1 };
-
 /// The fields an input reads and an output-only setting are checked when the decoder is added:
-/// each names what there is, contract 1.2 adds both, and binding finds the fields upstream.
+/// each names what there is, and binding finds the fields upstream.
 #[test]
 fn the_fields_an_input_reads_and_output_only_settings_are_checked_when_added() {
     let mut h = Host::default();
     let a = swallow(&mut h, "toy", toy(), on_wire(Nothing::default()), &[]).unwrap();
-    let mut stack = |n: &'static str, input: UpstreamDecl, contract: Contract| {
-        let def = Definition::new(n, 1, toy_schema())
-            .with_inputs([input])
-            .with_contract(contract);
+    let mut stack = |n: &'static str, input: UpstreamDecl| {
+        let def = Definition::new(n, 1, toy_schema()).with_inputs([input]);
         swallow(&mut h, n, Arc::new(def), InputSpec::Upstream(a), &[])
     };
     let pieces = || UpstreamDecl::new("in", Mode::Parts).with_kinds(["frame"]);
     assert_eq!(
-        stack("a", pieces().with_fields("child", ["v"]), CONTRACT).unwrap_err(),
+        stack("a", pieces().with_fields("child", ["v"])).unwrap_err(),
         BindError::Schema(SchemaError::FieldsKind {
             input: name("in"),
             kind: name("child"),
@@ -2464,47 +2358,28 @@ fn the_fields_an_input_reads_and_output_only_settings_are_checked_when_added() {
             "b",
             pieces()
                 .with_fields("frame", ["v"])
-                .with_fields("frame", ["n"]),
-            CONTRACT
+                .with_fields("frame", ["n"])
         ),
         Err(BindError::Schema(SchemaError::FieldsKind { .. }))
     ));
-    assert!(matches!(
-        stack("c", pieces().with_fields("frame", ["v"]), BEFORE_READS),
-        Err(BindError::Schema(SchemaError::Later { .. }))
-    ));
     assert_eq!(
-        stack("d", pieces().with_fields("frame", ["nope"]), CONTRACT).unwrap_err(),
+        stack("d", pieces().with_fields("frame", ["nope"])).unwrap_err(),
         BindError::UnknownField {
             upstream: name("toy"),
             kind: name("frame"),
             field: name("nope"),
         }
     );
-    assert!(stack("e", pieces().with_fields("frame", ["v", "p"]), CONTRACT).is_ok());
-    let wired = |settings: Vec<SettingDecl>, contract: Contract| {
-        alone(
-            (*toy())
-                .clone()
-                .with_settings(settings)
-                .with_contract(contract),
-        )
-    };
+    assert!(stack("e", pieces().with_fields("frame", ["v", "p"])).is_ok());
+    let wired = |settings| alone((*toy()).clone().with_settings(settings));
     let marked = |fields: Vec<&'static str>| SettingDecl::flag("f", false).output_only(fields);
-    assert!(wired(vec![marked(vec!["v", "b"])], CONTRACT).is_ok());
-    assert!(
-        wired(vec![marked(vec![])], CONTRACT).is_ok(),
-        "drivers alone"
-    );
+    assert!(wired(vec![marked(vec!["v", "b"])]).is_ok());
+    assert!(wired(vec![marked(vec![])]).is_ok(), "drivers alone");
     assert_eq!(
-        wired(vec![marked(vec!["nope"])], CONTRACT).unwrap_err(),
+        wired(vec![marked(vec!["nope"])]).unwrap_err(),
         BindError::Schema(SchemaError::OutputField {
             setting: name("f"),
             field: name("nope"),
         })
     );
-    assert!(matches!(
-        wired(vec![marked(vec!["v"])], BEFORE_READS),
-        Err(BindError::Schema(SchemaError::Later { .. }))
-    ));
 }

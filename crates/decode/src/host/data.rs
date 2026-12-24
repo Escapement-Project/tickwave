@@ -27,7 +27,7 @@ fn encode(status: Status, cut: Option<Cut>) -> Option<u16> {
     Some(tag | index.map_or(0, |i| i + 1))
 }
 
-fn decode(value: Option<u16>, contract: Contract) -> Result<(Status, Option<Cut>), String> {
+fn decode(value: Option<u16>) -> Result<(Status, Option<Cut>), String> {
     let Some(raw) = value else {
         return Ok((Status::Complete, None));
     };
@@ -40,7 +40,7 @@ fn decode(value: Option<u16>, contract: Contract) -> Result<(Status, Option<Cut>
         _ => return Err("unknown close tag".into()),
     };
     let payload = raw & 0xfff;
-    if !contract.states_cuts() || payload > crate::MAX_LIST as u16 {
+    if payload > crate::MAX_LIST as u16 {
         return Err("unsupported cut or cause".into());
     }
     let status = payload
@@ -198,7 +198,7 @@ impl Host {
             .collect();
         let (end, status, cut, open) = match &it.state {
             rec::ItemState::Closed { end, cause } => {
-                let (status, cut) = decode(*cause, an.def.contract)?;
+                let (status, cut) = decode(*cause)?;
                 (Some(*end), Some(status), cut, None)
             }
             rec::ItemState::Open { latest, elements } => {
@@ -406,19 +406,17 @@ impl Host {
 
 #[test]
 fn only_declared_close_encodings_round_trip() {
-    let old = Contract { major: 1, minor: 1 };
     for cut in [None, Some(Cut::Gap), Some(Cut::RecordingEnd)] {
         for status in
             std::iter::once(Status::Complete).chain((0..256).map(|i| Status::Incomplete(Cause(i))))
         {
             let code = encode(status, cut);
-            assert_eq!(decode(code, CONTRACT), Ok((status, cut)));
-            assert_eq!(decode(code, old).is_ok(), cut.is_none());
+            assert_eq!(decode(code), Ok((status, cut)));
         }
     }
     for raw in 0..=u16::MAX {
         assert_eq!(
-            decode(Some(raw), CONTRACT).is_ok(),
+            decode(Some(raw)).is_ok(),
             matches!(raw,0..=255|0x1000..=0x1100|0x2000..=0x2100),
             "{raw:x}"
         );

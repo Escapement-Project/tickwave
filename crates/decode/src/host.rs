@@ -6,8 +6,8 @@ use crate::{
     contract,
     output::{FieldId, Id, SeqId, Span, Tick},
     schema::{
-        CONTRACT, Contract, Decimal, Definition, InputId, Name, Resolved, SchemaError, Setting,
-        SettingId, SettingType, TickLength, Time, UpstreamDecl,
+        CONTRACT, Decimal, Definition, InputId, Name, Resolved, SchemaError, Setting, SettingId,
+        SettingType, TickLength, Time, UpstreamDecl,
     },
     store::{Closed, Item, Seen, Store},
 };
@@ -573,12 +573,8 @@ pub struct Kept {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum BindError {
-    #[error("decoder {decoder} targets contract {wants}; this host runs {runs}")]
-    Contract {
-        decoder: Name,
-        wants: Contract,
-        runs: Contract,
-    },
+    #[error("decoder {decoder} is built for contract {built}, not {CONTRACT}")]
+    Contract { decoder: Name, built: u32 },
     #[error("{0}")]
     Schema(SchemaError),
     #[error("an analysis named {0} is already added")]
@@ -970,12 +966,9 @@ impl Host {
         settings: &[(&str, Setting)],
         keep: Vec<Span>,
     ) -> Result<AnalysisId, BindError> {
-        if !CONTRACT.runs(def.contract) {
-            return Err(BindError::Contract {
-                decoder: def.name.clone(),
-                wants: def.contract,
-                runs: CONTRACT,
-            });
+        if def.contract != CONTRACT {
+            let (decoder, built) = (def.name.clone(), def.contract);
+            return Err(BindError::Contract { decoder, built });
         }
         def.check().map_err(BindError::Schema)?;
         if self.analyses.iter().any(|a| a.name == name) {

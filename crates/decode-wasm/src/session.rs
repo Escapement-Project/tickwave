@@ -453,7 +453,6 @@ impl Session {
             "id": name,
             "label": lane.name,
             "decoder": def.name.as_ref(),
-            "legacyEnds": r.legacy_ends(k),
             "version": def.version,
             "reads": lane.reads,
             "lanes": lanes,
@@ -1096,7 +1095,6 @@ impl Session {
         };
         let tb = r.recording.timebase();
         let mut sel = selected::selected(&analyses, &found, a, item, tb);
-        sel.legacy_ends = r.legacy_ends(a);
         if unknown_end(item, r.source(a, &window).provisional) {
             sel.status = END_UNKNOWN.to_owned();
         }
@@ -1136,7 +1134,6 @@ impl Session {
             "end": end,
             "frameEnd": frame_end,
             "cut": item.cut.map(|c| c.code()),
-            "legacyEnds": sel.legacy_ends,
             "kind": sel.kind,
             "summary": lane.schema.kind(item.id.kind).is_some_and(|k| k.summary),
             "heading": sel.heading,

@@ -1953,7 +1953,6 @@ fn panel(
             .collect(),
         ask: &mut ask,
         beyond,
-        legacy_ends: state.panel.selected.is_some_and(|(k, _)| r.legacy_ends(k)),
         selected_provisional: state
             .panel
             .selected
@@ -2055,7 +2054,6 @@ fn dialog(
                     inputs,
                     label: &l.name,
                     definition: r.host.definition(l.id),
-                    legacy_ends: r.legacy_ends(k),
                     bound: r.host.settings(l.id),
                     reads: l.reads,
                     done: r.done(k),

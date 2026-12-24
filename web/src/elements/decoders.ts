@@ -12,7 +12,6 @@
 import type { Analysis } from "../annotations.ts";
 import type { Aliases, Analyses, AnalysisInfo, Change, Progress, Ranked, SettingInfo } from "../decode/protocol.ts";
 import { el } from "./dom.ts";
-import { LEGACY_ENDS } from "./ends.ts";
 import { whyNone } from "./why-none.ts";
 
 /** What the dialog asks of the view it opens over. */
@@ -484,7 +483,6 @@ export class DecoderDialog {
       decoded.dataset.pass = String(form.analysis);
       if (why !== null) decoded.dataset.whyNone = why;
       out.push(what, record, decoded);
-      if (info.legacyEnds) out.push(el("div", "quiet line", LEGACY_ENDS));
     }
     let ready = true;
     let first = true;

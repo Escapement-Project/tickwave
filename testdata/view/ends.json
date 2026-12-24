@@ -1,13 +1,12 @@
 {
-  "about": "What a viewer says of an item's end the recording doesn't hold: a cut's words, by the boundary that made it (its code, as the decode gives it), and the note on an item or analysis whose chain has a decoder older than contract 1.2, which may give a recording boundary as an item's end. The words are written out here; each side is held to its rows.",
+  "about": "What a viewer says of an item's end the recording doesn't hold: a cut's words, by the boundary that made it (its code, as the decode gives it). The words are written out here; each side is held to its rows.",
   "source": "web/src/elements/ends.ts",
   "tests": [
     {
       "name": "ends: an end the recording doesn't hold, in words",
       "rows": [
         {"fn":"cut_label","args":{"cut":"gap"},"expect":"end not recorded (gap)","note":"A loss of input stopped observing the item before its end."},
-        {"fn":"cut_label","args":{"cut":"recording-end"},"expect":"end not recorded (recording ended)","note":"The recording ended before the item did."},
-        {"fn":"legacy_ends","args":{},"expect":"This decoder may use a recording boundary as an item's end.","note":"A decoder targeting a contract before 1.2 states no cuts, so any end it gives may be a boundary."}
+        {"fn":"cut_label","args":{"cut":"recording-end"},"expect":"end not recorded (recording ended)","note":"The recording ended before the item did."}
       ]
     }
   ]

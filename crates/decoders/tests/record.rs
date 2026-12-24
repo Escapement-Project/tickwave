@@ -12,8 +12,8 @@ use escapement_tickwave_decode::contract::{Cut, Edge, EdgeDecoder, Got, Out, Sta
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, At, Fault, Options, Reading};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Contract, Definition, Host, HostOptions, Id, InputDecl, Item, KindDecl,
-    KindId, Mode, Schema, Setting, Span, Tick, Time, UpstreamDecl, name,
+    AnalysisId, Bound, Definition, Host, HostOptions, Id, InputDecl, Item, KindDecl, KindId, Mode,
+    Schema, Setting, Span, Tick, Time, UpstreamDecl, name,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::decode_record as rec;
@@ -1760,10 +1760,10 @@ fn an_output_only_setting_leaves_the_state_at_every_checkpoint_and_the_burst_gap
 }
 
 /// A record's checkpoints restore a chain whose settings differ from the record's only in those
-/// cJTAG marks output-only, every analysis that reads cJTAG at contract 1.2 and reading none of
-/// the fields they change, the packets' driver; not where a setting reaches a state, upstream or
-/// in a middle layer, nor without the mark, nor where JTAG takes drivers or reads every field of
-/// a packet. The changed analysis and what reads it take neither summaries nor an overview.
+/// cJTAG marks output-only, JTAG reading none of the fields they change, the packets' driver; not
+/// where a setting reaches a state, upstream or in a middle layer, nor without the mark, nor where
+/// JTAG reads every field of a packet. The changed analysis and what reads it take neither
+/// summaries nor an overview.
 #[test]
 fn a_chains_checkpoints_restore_where_only_output_only_settings_differ() {
     let reg = registry();
@@ -1823,12 +1823,6 @@ fn a_chains_checkpoints_restore_where_only_output_only_settings_differ() {
     let reads_all = changed(&reg, "jtag", every_field);
     assert!(!reading(&tdo, &reads_all).0, "JTAG reads the driver");
     assert!(reading(&pad, &reads_all).0, "JTAG reads no driver");
-    // JTAG of contract 1.1, which takes who drives.
-    let older = changed(&reg, "jtag", |d| {
-        every_field(d);
-        d.contract = Contract { major: 1, minor: 1 };
-    });
-    assert!(!reading(&pad, &older).0, "JTAG takes drivers");
 
     // JTAG-DP's TAP, a middle layer of the JTAG-DAP fixture's chain.
     let (rec, recipe) = jtag_dap();
@@ -1906,18 +1900,9 @@ fn a_window_from_a_checkpoint_under_an_output_only_setting_holds_what_a_pass_und
 }
 
 #[test]
-fn a_summary_cut_has_a_declared_cause_and_a_decoder_that_states_cuts() {
+fn a_summary_cut_has_a_declared_cause() {
     let (rec, recipe) = swd();
     let reg = registry();
-    // Nor does one of that contract name the fields it reads.
-    let old = changed(&reg, "swd-sessions", |d| {
-        d.contract = Contract { major: 1, minor: 1 };
-        for input in &mut d.inputs {
-            if let InputDecl::Upstream(up) = input {
-                up.fields.clear();
-            }
-        }
-    });
     let w = written(&rec, &recipe, &reg);
     let mut items = w
         .head
@@ -1943,13 +1928,4 @@ fn a_summary_cut_has_a_declared_cause_and_a_decoder_that_states_cuts() {
             "{raw:x}"
         );
     }
-    let old = bound(&rec, &recipe, &old, &[]);
-    let rec::ItemState::Closed { cause, .. } = &mut items[0].state else {
-        panic!()
-    };
-    *cause = Some(0x1000);
-    assert!(
-        old.summaries_from_data(old.index("sessions").unwrap(), &items)
-            .is_err()
-    );
 }

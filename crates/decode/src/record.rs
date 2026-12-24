@@ -1006,10 +1006,9 @@ type Differing = (usize, Option<Vec<String>>);
 /// For each analysis of `recipe`, the record's analysis whose state a checkpoint of its chain
 /// restores onto it, or why none: `own[k]`, its entry as `host` binds it, held by the record with
 /// the same decoder, major and output versions and inputs, and the same settings but those its
-/// definition marks output-only (`SettingDecl::output_only`). Where those differ, each analysis
-/// that reads it, near or far, receives no drivers (contract 1.2), and none that reads it directly
-/// reads a field they change: so what each saved is what it would have saved under these
-/// settings. State versions are the chain's to check.
+/// definition marks output-only (`SettingDecl::output_only`). Where those differ, no analysis that
+/// reads it reads a field they change. None is told who drives, so what each saved is what it
+/// would have saved under these settings. State versions are the chain's to check.
 fn restorable(
     head: &rec::Head,
     host: &Host,
@@ -1017,7 +1016,6 @@ fn restorable(
     own: &[Option<rec::Analysis>],
     record_index: impl Fn(&str) -> Option<u32>,
 ) -> Vec<Result<usize, String>> {
-    let n = recipe.analyses.len();
     let mut changes: Vec<Result<Differing, String>> = vec![];
     for (k, t) in recipe.analyses.iter().enumerate() {
         changes.push((|| {
@@ -1055,7 +1053,6 @@ fn restorable(
         })());
     }
     let id_of = |k: usize| host.index(&recipe.analyses[k].id);
-    let position = |id: &str| recipe.analyses.iter().position(|a| a.id == id);
     let mut out: Vec<Result<usize, String>> = (changes.iter())
         .map(|c| c.as_ref().map(|(at, _)| *at).map_err(Clone::clone))
         .collect();
@@ -1068,53 +1065,28 @@ fn restorable(
         };
         let changed = &recipe.analyses[k].id;
         let up_def = host.definition(up);
-        for d in 0..n {
-            // Whether `d` reads `k`, near or far, and whether directly.
-            let (mut up_of, mut direct, mut reads) = (d, true, false);
-            for _ in 0..n {
-                let Some(u) = recipe.analyses[up_of].upstream().and_then(position) else {
-                    break;
-                };
-                if u == k {
-                    reads = true;
-                    break;
-                }
-                (up_of, direct) = (u, false);
-            }
-            if !reads {
+        for d in &recipe.analyses {
+            if d.upstream() != Some(changed.as_str()) {
                 continue;
             }
-            let Some(down) = id_of(d) else {
+            let Some(down) = host.index(&d.id) else {
                 continue;
             };
-            let def = host.definition(down);
-            let why = if def.takes_drivers() {
-                Some(format!(
-                    "{}, which reads {changed}, targets contract {}, which takes who drives",
-                    recipe.analyses[d].id, def.contract
-                ))
-            } else if direct {
-                let read = match def.upstream_input(&up_def.name) {
-                    None => Some("its output".to_owned()),
-                    Some((_, input)) => (input.kinds.iter()).find_map(|kind| {
-                        let decl = up_def.schema.kind(up_def.schema.kind_id(kind)?)?;
-                        (fields.iter())
-                            .filter(|f| decl.fields.iter().any(|d| d.name == f.as_str()))
-                            .find(|f| input.reads(kind, f))
-                            .map(|f| format!("{kind}'s {f}"))
-                    }),
-                };
-                read.map(|read| {
-                    format!(
-                        "{} reads {read}, which a setting of {changed} changes",
-                        recipe.analyses[d].id
-                    )
-                })
-            } else {
-                None
+            let read = match host.definition(down).upstream_input(&up_def.name) {
+                None => Some("its output".to_owned()),
+                Some((_, input)) => (input.kinds.iter()).find_map(|kind| {
+                    let decl = up_def.schema.kind(up_def.schema.kind_id(kind)?)?;
+                    (fields.iter())
+                        .filter(|f| decl.fields.iter().any(|d| d.name == f.as_str()))
+                        .find(|f| input.reads(kind, f))
+                        .map(|f| format!("{kind}'s {f}"))
+                }),
             };
-            if let Some(why) = why {
-                out[k] = Err(why);
+            if let Some(read) = read {
+                let reader = &d.id;
+                out[k] = Err(format!(
+                    "{reader} reads {read}, which a setting of {changed} changes"
+                ));
             }
         }
     }
