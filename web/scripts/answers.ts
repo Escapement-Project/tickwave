@@ -24,7 +24,8 @@ import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { Bytes, Tail } from "../src/wasm/bytes.ts";
-import type { Opened, WasmApi } from "../src/wasm/opened.ts";
+import type { Module, WasmApi } from "../src/wasm/instances.ts";
+import type { Opened } from "../src/wasm/opened.ts";
 import { blockRows, layout, partRows } from "../test/layout.ts";
 
 type Method = "edges" | "edgeCount" | "periods" | "samples" | "overview" | "annotations" | "textAnnotations" | "bundle" | "bundleHand";
@@ -63,13 +64,13 @@ const web = options.web ? resolve(options.web) : new URL("..", import.meta.url).
 const from = (path: string) => pathToFileURL(resolve(web, path)).href;
 const { wasm } = (await import(from("scripts/node-wasm.ts"))) as typeof import("./node-wasm.ts");
 const { Opened: Reader } = (await import(from("src/wasm/opened.ts"))) as typeof import("../src/wasm/opened.ts");
-const built: WasmApi = wasm();
-let last: InstanceType<WasmApi["Recording"]> | null = null;
-/** The module, letting go of each recording as the next opens: the open ones share what the page keeps
- * of what it read, so one the collector hasn't come to yet would change what the next reads again. */
-const api: WasmApi = {
-  ...built,
-  Recording: class extends built.Recording {
+const built = wasm() as Module | WasmApi;
+let last: { free(): void } | null = null;
+/** A build from before each recording had an instance of its own has one module for them all, which
+ * lets go of each recording here as the next opens. */
+const shared = (api: WasmApi): WasmApi => ({
+  ...api,
+  Recording: class extends api.Recording {
     constructor(tail: Uint8Array, fileLen: number, maxDecoded?: number) {
       last?.free();
       last = null;
@@ -77,7 +78,17 @@ const api: WasmApi = {
       last = this;
     }
   },
-};
+});
+const module = typeof built === "function" ? built : (shared(built) as unknown as Module);
+let before: Opened | null = null;
+
+/** Opens a recording once the one before is let go of: the open ones share what the page keeps of what
+ * it read, so one still open would change what the next reads again. */
+async function open(bytes: Bytes, maxDecoded?: number): Promise<Opened> {
+  if (typeof built === "function") before?.close();
+  before = null;
+  return (before = await Reader.open(module, bytes, undefined, maxDecoded));
+}
 
 /** A task's turn, after those already waiting. */
 const task = () =>
@@ -191,7 +202,7 @@ const spread = <T>(from: readonly T[], n: number): T[] => (from.length <= n ? [.
 /** The requests to ask of a recording: each channel's each method over spans whose ends lie at,
  * beside and between its blocks' starts, its gaps' and breaks' ends and the recording's. */
 async function asksOf(file: Uint8Array, name: string, few: boolean): Promise<Ask[]> {
-  const r = await Reader.open(api, new RoundBytes(file, name));
+  const r = await open(new RoundBytes(file, name));
   const length = r.info.length;
   const next = random(file.length);
   const asks: Ask[] = [];
@@ -280,7 +291,7 @@ function annotationSpans(file: Uint8Array): Ask[] {
 
 /** The bundled sidecar's hand-written file as a reader may edit it. */
 async function editedTexts(file: Uint8Array, name: string): Promise<Ask[]> {
-  const r = await Reader.open(api, new RoundBytes(file, name));
+  const r = await open(new RoundBytes(file, name));
   const hand = await r.bundleHand().catch(() => null);
   const whole = await r.annotations(null).catch(() => null);
   const generated = whole?.list.filter((a) => a.source !== null) ?? [];
@@ -342,7 +353,7 @@ async function run(l: Pick<Line, "file" | "flip" | "max" | "how" | "asks">): Pro
   const bytes = new RoundBytes(file, l.file);
   let r: Opened;
   try {
-    r = await Reader.open(api, bytes, undefined, l.max);
+    r = await open(bytes, l.max);
   } catch (e) {
     bytes.take();
     return { answers: [`${(e as Error).name}: ${(e as Error).message}`], rounds: [] };
@@ -467,7 +478,7 @@ if (mode === "record") {
     for (let n = 0; n < Number(options.runs); n++) {
       const whole = { name: l.file, read: async (a: number, b: number) => file.slice(a, b), tail: async (k: number) => ({ bytes: file.slice(Math.max(0, file.length - k)), size: file.length }) };
       for (const method of ["edges", "edgeCount", "periods", "samples", "overview"] as const) {
-        const r = await Reader.open(api, whole);
+        const r = await open(whole);
         const asks = l.asks.filter((a) => a[0] === method && r.info.channels[a[1] as number]?.kind === (method === "samples" ? "analog" : method === "overview" ? r.info.channels[a[1] as number].kind : "digital"));
         if (asks.length === 0) continue;
         for (const pass of ["cold", "warm"]) {
