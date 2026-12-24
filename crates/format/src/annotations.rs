@@ -556,12 +556,14 @@ impl Lines {
         }
     }
 
-    /// Lines on the channels `declaration` declares.
+    /// Lines on the channels `declaration` declares, its derived ones included.
     pub fn declared(declaration: &Declaration) -> Self {
-        Self::new(declaration.channels.iter().map(|c| {
+        let stored = declaration.channels.iter().map(|c| {
             let digital = matches!(c.data, DeclaredKind::Digital { .. });
             (c.name.clone(), digital)
-        }))
+        });
+        let derived = declaration.derived.iter().map(|d| (d.name.clone(), false));
+        Self::new(stored.chain(derived))
     }
 
     /// Lines a tool carries from a recording it writes again (FORMAT.md, "Annotations"), which
@@ -671,20 +673,21 @@ impl Lines {
     }
 }
 
-/// Each of `header`'s channels by name, as `place_problems` takes them.
+/// Each of `header`'s channels by name, its derived ones included, as `place_problems` takes them.
 fn edges_of(header: &Header) -> BTreeMap<&str, Option<bool>> {
-    header
-        .channels
+    let stored = header.channels.iter().map(|c| {
+        let digital = match c.data {
+            ChannelKind::Digital { .. } => Some(true),
+            ChannelKind::Analog { .. } => Some(false),
+            ChannelKind::Other { .. } => None,
+        };
+        (c.name.as_str(), digital)
+    });
+    let derived = header
+        .derived
         .iter()
-        .map(|c| {
-            let digital = match c.data {
-                ChannelKind::Digital { .. } => Some(true),
-                ChannelKind::Analog { .. } => Some(false),
-                ChannelKind::Other { .. } => None,
-            };
-            (c.name.as_str(), digital)
-        })
-        .collect()
+        .map(|d| (d.name.as_str(), Some(false)));
+    stored.chain(derived).collect()
 }
 
 fn check_id(id: &str, generated: bool) -> Option<String> {
@@ -818,6 +821,35 @@ pub fn hand_written_count(hand: &str) -> Option<usize> {
         Some(Item::Value(Value::Array(a))) => Some(a.len()),
         Some(_) => None,
     }
+}
+
+/// What a hand-written file holds of its own, for a tool that leaves the file out to name: each
+/// annotation's id, then its tables, as `[view]` or `[[decode]]`. None of either where the file only
+/// names its recording and what it includes, or where its TOML doesn't read.
+#[cfg(feature = "toml")]
+pub fn hand_written_holds(hand: &str) -> Vec<String> {
+    use toml_edit::Item;
+    let Ok(doc) = toml_edit::Document::parse(hand) else {
+        return Vec::new();
+    };
+    let (mut ids, mut tables) = (Vec::new(), Vec::new());
+    for (key, item) in doc.as_table() {
+        match (key, item) {
+            ("format" | "recording" | "recording_id" | "include", _) => {}
+            ("annotation", Item::ArrayOfTables(list)) => {
+                ids.extend(
+                    list.iter()
+                        .map(|a| match a.get("id").and_then(Item::as_str) {
+                            Some(id) => id.to_owned(),
+                            None => "one with no id".to_owned(),
+                        }),
+                );
+            }
+            (key, Item::ArrayOfTables(_)) => tables.push(format!("[[{key}]]")),
+            (key, _) => tables.push(format!("[{key}]")),
+        }
+    }
+    ids.into_iter().chain(tables).collect()
 }
 
 /// The roles a sidecar declares (ANNOTATIONS.md, "Roles"), `hand` its hand-written file's TOML and

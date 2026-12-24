@@ -1185,6 +1185,8 @@ fn anchored(
 /// The merge's plan from its settings.
 struct Plan {
     layout: Layout,
+    /// Each derived channel of the layout's: its input, its name there, and its name in the merge.
+    derived: Vec<(usize, String, String)>,
     notes: Vec<Note>,
     /// The tables `Settings::overlay` writes.
     overlays: Vec<Shared>,
@@ -1232,8 +1234,13 @@ fn plan(inputs: &[Input], settings: &Settings) -> Result<Plan, Error> {
     } else {
         Vec::new()
     };
+    let derived = (chosen.derived.iter())
+        .filter(|(_, d, _)| layout.derived.iter().any(|e| e.name == d.name))
+        .map(|(j, d, own)| (*j, own.name.clone(), d.name.clone()))
+        .collect();
     Ok(Plan {
         layout,
+        derived,
         notes,
         overlays,
     })
@@ -2371,6 +2378,7 @@ fn held<'l>(
 fn carried(
     inputs: &[Input],
     layout: &Layout,
+    derived: &[(usize, String, String)],
     notes: &mut Vec<Note>,
 ) -> Result<(Annotations, Roles, Heads), Error> {
     let mut out = Vec::new();
@@ -2438,17 +2446,18 @@ fn carried(
             .map(|(name, text)| Included { name, text })
             .collect();
         let map = layout.inputs[j];
-        let names: BTreeMap<&str, &str> = layout
+        // The input's channels, derived ones included, by their names in it and in the merge.
+        let stored = layout
             .channels
             .iter()
             .filter(|c| c.input == j)
-            .map(|c| {
-                (
-                    input.recording.channels[c.channel].name.as_str(),
-                    c.name.as_str(),
-                )
-            })
-            .collect();
+            .map(|c| (&*input.recording.channels[c.channel].name, &*c.name));
+        let computed = (derived.iter())
+            .filter(|(i, ..)| *i == j)
+            .map(|(_, own, name)| (&**own, &**name));
+        let own_names: Vec<(&str, &str)> = stored.chain(computed).collect();
+        let all: Vec<Value> = own_names.iter().map(|&(_, n)| n.into()).collect();
+        let names: BTreeMap<&str, &str> = own_names.into_iter().collect();
         let r = &input.recording;
         let landings = (r.sources.iter())
             .map(|s| Landing::new(s, r.timebase, map, layout.timebase))
@@ -2457,7 +2466,7 @@ fn carried(
                 input: number,
                 stretch: stretched(map.stretch),
             })?;
-        let taken: BTreeMap<&str, (usize, i64)> = (layout.channels.iter())
+        let mut taken: BTreeMap<&str, (usize, i64)> = (layout.channels.iter())
             .filter(|c| c.input == j)
             .map(|c| {
                 let own = &r.channels[c.channel];
@@ -2466,12 +2475,19 @@ fn carried(
                 (own.name.as_str(), (own.source as usize, moved))
             })
             .collect();
-        let all: Vec<Value> = layout
-            .channels
-            .iter()
-            .filter(|c| c.input == j)
-            .map(|c| c.name.clone().into())
-            .collect();
+        // A derived channel's samples lie where its operands' do, which the merge moves alike.
+        for (_, own, _) in derived.iter().filter(|(i, ..)| *i == j) {
+            let operands = r
+                .derived
+                .iter()
+                .find(|d| d.name == *own)
+                .map(|d| &d.operands);
+            let of = operands
+                .into_iter()
+                .flatten()
+                .find_map(|o| taken.get(o.as_str()).copied());
+            taken.extend(of.map(|of| (own.as_str(), of)));
+        }
         let (mut no_channel, mut before, mut after) = (0, 0, 0);
         let mut broken = input.left_out.len();
         let mut named: Vec<String> = input.left_out.iter().take(LINES_NAMED).cloned().collect();
@@ -2653,10 +2669,11 @@ pub fn merge<F: Write + Seek>(
     let inputs = open()?;
     let Plan {
         mut layout,
+        derived,
         mut notes,
         overlays,
     } = plan(&inputs, settings)?;
-    let (annotations, roles, heads) = carried(&inputs, &layout, &mut notes)?;
+    let (annotations, roles, heads) = carried(&inputs, &layout, &derived, &mut notes)?;
     // One name declared differently by two inputs' generators would leave the merged sidecar
     // refused by every reader.
     let problems =

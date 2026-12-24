@@ -145,11 +145,8 @@ pub fn place_decode_record<E: From<DecodeError>>(
         let moved = keep + (tail.len() as u64 - u64::from(len));
         index[..8].copy_from_slice(&moved.to_le_bytes());
     }
-    let new = record::footer_bytes(&header, &index, parts.strips).map_err(|n| {
-        corrupt(format!(
-            "the footer would be {n} bytes, past a record's length"
-        ))
-    })?;
+    let new =
+        record::footer_bytes(&header, &index, parts.strips).map_err(|e| corrupt(e.to_string()))?;
     write_footer(&mut tail, keep, &new, footer.trailer);
     Ok(Placed { keep, tail })
 }
@@ -196,11 +193,8 @@ pub fn auxiliary_free<E: From<DecodeError>>(
     if let Some((at, _)) = footer.bundle {
         index[..8].copy_from_slice(&(at - cut).to_le_bytes());
     }
-    let new = record::footer_bytes(&header, &index, parts.strips).map_err(|n| {
-        corrupt(format!(
-            "the footer would be {n} bytes, past a record's length"
-        ))
-    })?;
+    let new =
+        record::footer_bytes(&header, &index, parts.strips).map_err(|e| corrupt(e.to_string()))?;
     let footer_at = footer.trailer.footer_offset - cut;
     let mut tail = Vec::new();
     write_footer(&mut tail, footer_at, &new, footer.trailer);

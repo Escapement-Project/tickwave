@@ -273,6 +273,53 @@ fn reports_every_problem() {
     assert_problem(&found, "fall outside the capture");
 }
 
+/// ANNOTATIONS.md, "Fields": `channels` may name a derived channel, in the hand-written file and in
+/// a generator's, however a reader resolves them. It is analog, so no measure is taken from it.
+#[test]
+fn an_annotation_may_name_a_derived_channel() {
+    let mut header = header();
+    header.derived = vec![escapement_tickwave_format::header::DerivedHeader {
+        name: "P".into(),
+        unit: "W".into(),
+        op: escapement_tickwave_format::header::Op::Multiply,
+        operands: vec!["V".into(), "V".into()],
+        params: Default::default(),
+        significant: None,
+        requires: Vec::new(),
+        overview_blocks: Vec::new(),
+    }];
+    let hand = HAND.replace("[\"SWCLK\", \"SWDIO\"]", "[\"P\", \"SWDIO\"]");
+    let line = r#"{"id":"peak","start":10,"end":20,"channels":["P"]}"#;
+    let generated = format!("{GENERATED}{line}\n");
+    let included = [Included {
+        name: "rec.wire_swd.jsonl",
+        text: &generated,
+    }];
+    let checked = resolve(&hand, &included, &header, None).unwrap();
+    let named = |id: &str| {
+        let a = checked.annotations.iter().find(|a| a.id == id).unwrap();
+        a.channels.clone()
+    };
+    assert_eq!(named("read-ack-check"), ["P", "SWDIO"]);
+    assert_eq!(named("wire_swd/peak"), ["P"]);
+    let (one, _) = resolve_line("wire_swd", line, &header, false).unwrap();
+    assert_eq!(one.channels, ["P"]);
+    let head = generated.lines().next().unwrap().to_owned() + "\n";
+    let heads = [Included {
+        name: "rec.wire_swd.jsonl",
+        text: &head,
+    }];
+    let target = |id: &str| checked.annotations.iter().find(|a| a.id == id).cloned();
+    let apart = resolve_apart(&hand, &heads, &header, &target);
+    assert_eq!(apart.problems, [""; 0]);
+    let measured = hand.replace("channel = \"SWCLK\"", "channel = \"P\"");
+    let found = resolve(&measured, &included, &header, None).unwrap_err();
+    assert_problem(
+        &found,
+        "measure: \"P\" is analog; measures are taken from edges",
+    );
+}
+
 #[test]
 fn a_dropped_generated_annotation_breaks_its_ref() {
     let generated = GENERATED.replace("misread/412000", "misread/412001");

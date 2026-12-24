@@ -340,6 +340,28 @@ The commands that read a sidecar name what they leave out of one written for a l
 format: `annotations check`, `bundle`, `render`, `chart`, `decode`, `merge` and `open`. The lines go
 to standard error. Exit statuses and what `--json` prints stay as they were.
 
+A sidecar's annotation may name a derived channel, such as a power computed from a voltage and a
+current. It shows where that channel does. An earlier version refuses a sidecar file that has one.
+Of a recording that bundles one, its views leave the annotation out, and its `render` and `decode`
+stop with an error. `tickwave merge` keeps such an annotation, under the channel's name in the
+merged recording.
+
+`tickwave info` says how many gaps each digital channel has and for how long its level is unknown,
+and how many samples each analog channel lost and where. `--json` gives them under `losses`.
+
+`tickwave bundle` names the annotations the recording held that the new sidecar doesn't. `tickwave
+repair` and `tickwave recut` name what they leave out of the hand-written file that a cut-off
+recording had bundled.
+
+`tickwave bundle` refuses a sidecar larger than a recording can carry, where it used to write a file
+that nothing opens. For Rust hosts, `Writer` refuses a declaration, header, footer, sidecar or
+number of generators past FORMAT.md's limits, and `WriteError::FooterTooLarge` holds a
+`record::FooterTooLarge` rather than a size. `Repaired::hand_written` and `Recutter::hand_written`
+give what a cut-off recording's hand-written file held.
+
+`tickwave verify`, `repair` and `recut` read a recording whose overview blocks don't state their
+decoded size, and one written on a machine that stores a NaN sum with other bits.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

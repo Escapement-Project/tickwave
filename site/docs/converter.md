@@ -231,7 +231,7 @@ identify-swd
   SWDIO        overview strip at 2^24
 ```
 
-Times are in seconds to one tick, here a nanosecond, and never have more digits than the recording carries. Each channel has an overview of its own, which a view draws from when it's zoomed out: levels of buckets of 2^n ticks, from finer ones in the file to the strip in the footer. `--json` prints the header and the block statistics as JSON, for a script. `info` reads the recording's footer, at its end, and its index a page at a time, so it holds little however large the recording.
+Times are in seconds to one tick, here a nanosecond, and never have more digits than the recording carries. Each channel has an overview of its own, which a view draws from when it's zoomed out: levels of buckets of 2^n ticks, from finer ones in the file to the strip in the footer. Where a channel has gaps, its line says how many and for how long its level is unknown, such as `known to 0.010000 s but for 2 gaps, 0.009800 s in all`. An analog channel's line counts its breaks and the samples lost before the first sample, at the breaks and after the last. `--json` prints the header, each channel's gaps or losses and the block statistics as JSON, for a script. `info` reads the recording's footer, at its end, and its index a page at a time, so it holds little however large the recording.
 
 For a merged recording, `info` lists each instrument's source, with how many of the merged recording's ticks one of its ticks lasts, and any stretch. Where two instruments may have recorded the same periodic signal, such as a marker line, it says that `--drift` measures the drift between their clocks. `tickwave info --drift` decodes the whole recording for it. In this example, an analyser at 1 GHz and a probe at 100 MHz both recorded a 10 ms marker, in two VCD files made for this example. The probe's clock ran 1,000 ppm fast, so it measured each period as 10.01 ms:
 
@@ -467,7 +467,7 @@ tickwave bundle identify-swd.tickwave identify-swd.annotations.toml -o identify-
 identify-swd.bundle.tickwave: identify-swd.tickwave with 1 annotation
 ```
 
-`bundle` writes a copy of the recording with the sidecar's files inside, so one file carries both. It checks the sidecar first. The copy's content id is the recording's, because a bundle holds the same capture. A view of a bundled recording shows its annotations when the page names no sidecar.
+`bundle` writes a copy of the recording with the sidecar's files inside, so one file carries both. It checks the sidecar first, and names any annotation the recording already held that this sidecar doesn't. The copy's content id is the recording's, because a bundle holds the same capture. A view of a bundled recording shows its annotations when the page names no sidecar.
 
 Bundling drops a recording's decode record, so bundle a recording first and decode it after.
 
@@ -632,7 +632,7 @@ energy.recut.tickwave: 0.01 MB from 0.02 MB, 5 blocks, blake3:d9a38a24d16a4cdb98
 
 `tickwave info` counts 24 blocks of 13 to 360 bytes in the original and 5 of 21 to 530 bytes in the copy, 18 KB against 14 KB.
 
-The copy holds the same content, with the same content id, and is checked before it's written. `--block-kib` and `--level` work as they do for a conversion. A recording cut off before its end is finished as `repair` would finish it, and each annotation generator's file goes beside the copy.
+The copy holds the same content, with the same content id, and is checked before it's written. `--block-kib` and `--level` work as they do for a conversion. A recording cut off before its end is finished as `repair` would finish it. Its annotations are in the copy alone: `recut` writes no generator's file beside it.
 
 ## When a command fails
 

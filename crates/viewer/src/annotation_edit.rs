@@ -2870,6 +2870,38 @@ end = 376700000
         assert_eq!(document.notice, None, "the notice cleared");
     }
 
+    /// The form offers a derived channel among the recording's, and a note on one is taken and
+    /// saved.
+    #[test]
+    fn a_note_on_a_derived_channel_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("energy.tickwave");
+        fs::write(
+            &capture,
+            include_bytes!("../../../web/fixtures/energy.tickwave"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let mut document =
+            Document::open(capture, viewer, None, Vec::new(), None, placed(true)).unwrap();
+        let fields = Fields {
+            id: Some("peak".into()),
+            start: Some(Time::Ticks(1000)),
+            channels: Some(vec!["P".into()]),
+            ..Fields::default()
+        };
+        document.apply(&ctx, Op::Insert { index: 0, fields });
+        settle(&mut document);
+        assert_eq!(document.problem(), None);
+        let path = dir.path().join("energy.annotations.toml");
+        document.write(&ctx, path.clone(), Output::Save, false);
+        settle(&mut document);
+        assert_eq!(document.problem(), None);
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("channels = [\"P\"]"), "{saved}");
+    }
+
     /// Discarding puts the baseline back in the document and in the viewer.
     #[test]
     fn discarding_puts_the_baseline_back_in_the_viewer() {
