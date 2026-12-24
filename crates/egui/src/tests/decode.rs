@@ -5925,6 +5925,89 @@ fn decoded_over<T>(
     f(r.source(k, window).items)
 }
 
+/// Sets the window and draws frames until the decode holds it, and two more for the panel.
+fn pan(h: &mut Harness<'static, Stepped>, window: Range<i64>) {
+    h.state_mut().state.window = Window::At(window);
+    frames_until(h, "the decode holds the window", ready);
+    h.run_steps(2);
+}
+
+/// Panned far from the selected item, Selected goes on showing it, and next and previous go on
+/// from it, not from the window: the transfers just after and before it.
+#[test]
+fn an_item_off_screen_stays_in_selected_and_a_step_goes_on_from_it() {
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let around = |i: usize| transfers[i].1.start - 5_000..transfers[i].1.end + 5_000;
+    let (near, far) = (2, transfers.len() / 2);
+    for (label, to) in [
+        ("next transfer \u{25b8}", near + 1),
+        ("\u{25c2} previous transfer", near - 1),
+    ] {
+        let mut h = stepping(&rec, around(near));
+        select(&mut h, transfers[near].0);
+        let selected = h.state().decode.selected(&h.state().decoded);
+        pan(&mut h, around(far));
+        assert!(
+            decoded_over(&h, 0, &around(far), |i| !i.contains_key(&transfers[near].0)),
+            "the window's decode holds it no more"
+        );
+        assert_eq!(h.state().decode.selected(&h.state().decoded), selected);
+        h.get_by_label(&selected.unwrap().citation);
+        assert!(enabled(&h, label));
+        h.get_by_label(label).click();
+        frames_until(&mut h, label, |v| {
+            v.decoded.panel.selected != Some((0, transfers[near].0))
+        });
+        assert_eq!(
+            h.state().decoded.panel.selected,
+            Some((0, transfers[to].0)),
+            "{label}"
+        );
+    }
+    // Another item, which no window has shown: Selected doesn't show the last one as though it were.
+    let mut h = stepping(&rec, around(near));
+    select(&mut h, transfers[near].0);
+    h.state_mut().decoded.panel.selected = Some((0, transfers[far].0));
+    h.run_steps(2);
+    h.get_by_label("The item selected is not decoded here.");
+}
+
+/// The link of an item off screen names one the window's decode doesn't hold either: it is
+/// selected, and brought into view.
+#[test]
+fn a_link_to_an_item_out_of_the_window_brings_it_into_view() {
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let around = |i: usize| transfers[i].1.start - 5_000..transfers[i].1.end + 5_000;
+    let mut h = stepping(&rec, around(2));
+    let of = escapement_tickwave_decode::Ref::Upstream(transfers[2].0);
+    let reader = decoded_over(&h, 1, &around(2), |items| {
+        let mut reads = items
+            .values()
+            .filter(|i| i.links.iter().any(|(_, r)| *r == of));
+        reads.next().unwrap().id
+    });
+    h.state_mut().decoded.panel.selected = Some((1, reader));
+    frames_until(&mut h, "the access", |v| {
+        v.decode.selected(&v.decoded).is_some()
+    });
+    h.run_steps(2);
+    pan(&mut h, around(transfers.len() / 2));
+    h.get_by_label_contains("the SWD transfer").click();
+    frames_until(&mut h, "the transfer", |v| {
+        let selected = v.decode.selected(&v.decoded);
+        selected.is_some_and(|s| s.kind == "transfer")
+    });
+    let Window::At(w) = h.state().state.window.clone() else {
+        unreachable!("a window set by the panel");
+    };
+    assert!(
+        w.start < transfers[2].1.end && transfers[2].1.start < w.end,
+        "{w:?}"
+    );
+}
+
 /// The List over the window lists the items that meet it, the one the window cuts too, and not
 /// those its decode holds past its ends.
 #[test]

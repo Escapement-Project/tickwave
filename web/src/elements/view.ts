@@ -374,6 +374,7 @@ export class TickwaveView extends TickwaveElement {
       list: (a, hidden, conditions, rows, item, span) => this.#decoding.decode?.list(a, hidden, conditions, rows, item, span) ?? Promise.resolve(null),
       text: (a, lines, columns) => this.#decoding.decode?.text(a, lines, columns) ?? Promise.resolve(null),
       go: (at) => void this.#decoding.select(at, true),
+      follow: (citation) => (this.#decoding.selectedItem = citation),
       widestTime: () => {
         const l = this.#loaded;
         return l ? formatInterval(l.info.length, l.info.timebase, readingStep(l.info)) : null;

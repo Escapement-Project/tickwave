@@ -4199,6 +4199,33 @@ fn a_session_selected_is_a_summary_and_a_transfer_isnt() {
     assert_eq!(session["summary"], true, "{}", session["kind"]);
 }
 
+/// A group of transfers out of the window is still answered, from the summaries, but not with the
+/// window's nearest group as its next: others lie between.
+#[test]
+fn a_summary_item_out_of_the_window_names_no_neighbours() {
+    let raw = synthetic(2000, false);
+    let opened = Recording::open(Arc::new(raw.clone()), Cache::new(64 << 20));
+    let length = opened.unwrap().length();
+    let (_, held) = served(raw);
+    let mut s = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
+    s.window(&window(0, 200_000, 1400.0)).unwrap();
+    let a = settled_answer(&mut s);
+    passed(&mut s);
+    let group = (a[1]["items"].as_array().unwrap().iter())
+        .map(|i| -> Key { serde_json::from_value(i["key"].clone()).unwrap() })
+        .find(|&k| s.select(1, k)["kind"] == "group")
+        .expect("a group in the window");
+    s.window(&window(length - 200_000, length, 1400.0)).unwrap();
+    settled_answer(&mut s);
+    settle(&mut s, |s| {
+        s.list(1, &[], false, 0..1, None, false)["reading"] == false
+    });
+    let far = s.select(1, group);
+    assert_eq!(far["kind"], "group", "{far}");
+    assert_eq!([&far["previous"], &far["next"]], [&Value::Null; 2]);
+    assert_eq!(far["beyond"]["next"], true, "looked for past it instead");
+}
+
 /// `synthetic(2000, false)` with 600 idle clocks between a DRW read in its middle and the transfer
 /// that returns its data; and the tick the read ends at. SWD and ADIv5 are past the read while the
 /// clock idles, and MEM-AP's access waits for the data.

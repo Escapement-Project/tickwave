@@ -178,6 +178,9 @@ pub(crate) struct Spanned {
 pub(crate) struct Spans<'a> {
     /// The window the graph draws, on the axis: the List lists the items that meet it.
     pub window: Range<i64>,
+    /// The selected item as the window's decode holds it, its summaries looked in too
+    /// (`Running::item_in`).
+    pub held: Option<&'a Item>,
     /// The graph's selection, on the axis.
     pub selection: Option<Range<i64>>,
     /// From the host's cursor A to its B, on the axis, where it has both apart.
@@ -272,6 +275,8 @@ pub struct PanelState {
     /// The item selected, by the index of its analysis. The panel's previous, next, link,
     /// "read as" and list controls set it too.
     pub selected: Option<(usize, Id)>,
+    /// That item as the window's decode last held it, which Selected shows once it no longer does.
+    kept: Option<Kept>,
     pub tab: Tab,
     /// The analysis the List tab shows, by index; None for the selected item's, else the first.
     pub listed: Option<usize>,
@@ -311,7 +316,20 @@ pub struct PanelState {
     export: Option<Export>,
 }
 
+/// An item, and what Selected shows of it.
+#[derive(Clone, Debug)]
+struct Kept {
+    at: (usize, Id),
+    item: Item,
+    sel: Selected,
+}
+
 impl PanelState {
+    /// Item `at`, where it is the one selected and a window's decode has held it since.
+    pub(crate) fn kept(&self, at: (usize, Id)) -> Option<&Item> {
+        (self.kept.as_ref()).filter(|k| k.at == at).map(|k| &k.item)
+    }
+
     /// Show file export commands when the host can save an export.
     pub fn enable_export(&mut self, enabled: bool) {
         self.export_enabled = enabled;
@@ -577,10 +595,26 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// The neighbours of `selected` and the items that read it.
-    fn found(&self, selected: (usize, Id)) -> Found {
-        let reads = self.analyses.iter().map(|a| a.reads);
-        Found::of(&self.state.indexes, reads, selected)
+    /// Keeps the selected item as the window's decode holds it.
+    fn keep(&mut self) {
+        let Some(at @ (a, id)) = self.state.selected else {
+            self.state.kept = None;
+            return;
+        };
+        let stored = (self.analyses.get(a)).and_then(|an| an.store.items().get(&id));
+        let held = self.spans.as_ref().map_or(stored, |s| s.held);
+        if let Some(item) = held {
+            let reads = self.analyses.iter().map(|a| a.reads);
+            let found = Found::of(&self.state.indexes, reads, at);
+            let mut sel = selected::selected(&self.panelled(), &found, a, item, self.timebase);
+            let unknown = |s: &Spans| present::unknown_end(item, s.selected_provisional);
+            if self.spans.as_ref().is_some_and(unknown) {
+                sel.status = present::END_UNKNOWN.to_owned();
+            }
+            let item = item.clone();
+            self.state.kept = Some(Kept { at, item, sel });
+        }
+        self.state.kept.take_if(|k| k.at != at);
     }
 
     fn list_tab(&mut self, ui: &mut Ui, lit: &mut Option<Span>, go: &mut Option<(usize, Id)>) {
@@ -1232,12 +1266,7 @@ impl<'a> Panel<'a> {
     }
 
     fn selected_tab(&mut self, ui: &mut Ui, lit: &mut Option<Span>, go: &mut Option<(usize, Id)>) {
-        let analyses = self.analyses;
-        let found = self.state.selected.and_then(|(a, id)| {
-            let item = analyses.get(a)?.store.items().get(&id)?;
-            Some((a, item))
-        });
-        let Some((a, item)) = found else {
+        let Some(kept) = self.state.kept.take() else {
             let note = match self.state.selected {
                 None if self.analyses.is_empty() => {
                     "Nothing decoded yet: add a decoder with Add decoder…."
@@ -1249,15 +1278,7 @@ impl<'a> Panel<'a> {
             ui.label(self.quiet(note));
             return;
         };
-        let f = self.found((a, item.id));
-        let mut sel = selected::selected(&self.panelled(), &f, a, item, self.timebase);
-        if self
-            .spans
-            .as_ref()
-            .is_some_and(|s| present::unknown_end(item, s.selected_provisional))
-        {
-            sel.status = present::END_UNKNOWN.to_owned();
-        }
+        let (Kept { item, sel, .. }, (a, _)) = (&kept, kept.at);
         let kind = &sel.kind;
         // Fixed above the item, so stepping through a run keeps the pointer on the control. In the
         // decode view, a step may look past the window, and goes through the view.
@@ -1290,8 +1311,9 @@ impl<'a> Panel<'a> {
         let framed = ScrollArea::vertical()
             .auto_shrink(false)
             .id_salt("panel selected")
-            .show(ui, |ui| self.show(ui, a, item, &sel, lit, go));
+            .show(ui, |ui| self.show(ui, a, item, sel, lit, go));
         self.state.frame |= framed.inner;
+        self.state.kept = Some(kept);
     }
 
     /// The analyses as the Selected tab's composition reads them.
@@ -1383,28 +1405,28 @@ impl<'a> Panel<'a> {
                 .show(ui, |ui| {
                     for l in &sel.links {
                         ui.label(self.quiet(l.role.clone()));
-                        // A link to an item the panel holds selects it.
-                        let held = l.target.and_then(|(b, id)| {
-                            Some((b, self.analyses.get(b)?.store.items().get(&id)?))
-                        });
+                        // A link selects the item it names. One the panel doesn't hold is for a
+                        // decode view, which brings it into view.
+                        let held = l
+                            .target
+                            .and_then(|(b, id)| self.analyses.get(b)?.store.items().get(&id));
+                        let target = l.target.filter(|_| held.is_some() || self.spans.is_some());
                         // The item by name where the decode holds it, its citation on hover.
                         let named = match &l.name {
                             Some(name) => self.text(name.clone()),
                             None => self.figures(l.citation.clone()),
                         };
-                        let sense = match held {
+                        let sense = match target {
                             Some(_) => Sense::click(),
                             None => Sense::hover(),
                         };
                         let link = ui.add(egui::Label::new(named).sense(sense));
                         let link = link.on_hover_text(l.citation.clone());
-                        if let Some((b, linked)) = held {
-                            if link.hovered() {
-                                *lit = Some(span_of(linked));
-                            }
-                            if link.clicked() {
-                                *go = Some((b, linked.id));
-                            }
+                        if link.hovered() {
+                            *lit = held.map(span_of).or(*lit);
+                        }
+                        if link.clicked() {
+                            *go = target;
                         }
                         ui.end_row();
                     }
@@ -1492,6 +1514,7 @@ impl<'a> Panel<'a> {
 impl Widget for Panel<'_> {
     fn ui(mut self, ui: &mut Ui) -> Response {
         self.read(ui.ctx());
+        self.keep();
         if self.state.selected.is_some() {
             self.state.gone = false;
         }

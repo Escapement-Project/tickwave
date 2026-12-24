@@ -127,6 +127,8 @@ export interface PanelHost {
   text(analysis: number, lines: readonly [number, number], columns: number): Promise<TextPage | null>;
   /** Selects the item, bringing it into view where the window doesn't show it whole. */
   go(at: ItemAt): void;
+  /** Selects the item a citation names, wherever it lies, bringing it into view. */
+  follow(citation: string): void;
   /** The recording's length as a time reads, at its finest step: as wide as an item's time gets. */
   widestTime(): string | null;
   /** Zooms the plot to the selected item, so its label shows. */
@@ -683,7 +685,8 @@ export class DecodePanel {
               b.append(named);
               b.dataset.key = `link ${l.role} ${l.citation}`;
               b.type = "button";
-              b.addEventListener("click", () => this.#host.go(target));
+              // One the window's decode doesn't hold says no start: looked for by its citation.
+              b.addEventListener("click", () => (target.start === null ? this.#host.follow(l.citation) : this.#host.go(target)));
               g.append(b);
             } else g.append(named);
           }

@@ -1127,8 +1127,14 @@ impl Session {
         };
         let tb = r.recording.timebase();
         let mut sel = selected::selected(&analyses, &found, a, item, tb);
-        if unknown_end(item, r.source(a, &window).provisional) {
+        let src = r.source(a, &window);
+        if unknown_end(item, src.provisional) {
             sel.status = END_UNKNOWN.to_owned();
+        }
+        // An item from the summaries alone isn't among the window's: others may lie between it and
+        // the nearest of those.
+        if !src.items.contains_key(&id) {
+            (sel.previous, sel.next) = (None, None);
         }
         let spanned = item.fields.iter().filter(|f| f.span.is_some());
         let parts: Vec<Json> = (spanned.zip(&sel.parts))

@@ -536,6 +536,33 @@ test("a reader and a link select the item they name: a transfer's ADIv5 access, 
   await expect(link).toHaveText(/^the SWD transfer (Read|Write) (AP|DP) 0x[0-9A-F]{2}: OK/);
   await link.click();
   await expect.poll(async () => (await item(view))?.citation).toBe(transfer.citation);
+  // A link to an item 48 ms back, which the window's decode doesn't hold: selected, and in view.
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(48_000_000, 48_060_000));
+  await settled(view);
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "adi/ap-read/48015758"));
+  await expect.poll(async () => (await item(view))?.citation).toBe("adi/ap-read/48015758");
+  await view.locator(".panel .links button.link").filter({ has: page.locator('[title="adi/dp-write/2152"]') }).click();
+  await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000 }).toBe("adi/dp-write/2152");
+  const w = await win(view);
+  expect(w.start).toBeLessThanOrEqual(2152);
+  expect(w.end).toBeGreaterThan(2152);
+});
+
+test("an item panned off screen stays in Selected, and previous and next go on from it, not from the window", async ({ page }) => {
+  // The WAITs before and after one, whose window's decode holds neither.
+  for (const [button, to] of [["prev", "wire/wait/380384379"], ["next", "wire/wait/380861972"]]) {
+    await page.goto("about:blank");
+    const view = await open(page, `src=${RECORD}&window=380561000%20380576000`);
+    await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "wire/wait/380563955"));
+    await expect.poll(async () => (await item(view))?.citation).toBe("wire/wait/380563955");
+    const heading = await view.locator(".panel .heading").textContent();
+    await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(388_000_000, 388_015_000));
+    await settled(view);
+    await expect(view.locator(".panel .heading")).toHaveText(heading!);
+    await view.locator(`.steps .${button}`).click();
+    await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000 }).not.toBe("wire/wait/380563955");
+    expect((await item(view))?.citation).toBe(to);
+  }
 });
 
 test("selectedItem set to a citation selects it, moving the plot there; one naming nothing, or nothing at its anchor, leaves it null, tells the page, and the panel says why", async ({ page }) => {
