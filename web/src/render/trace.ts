@@ -146,3 +146,57 @@ export function digitalTrace(cols: DigitalColumns, looks: Looks, count: number, 
   flush();
   return fills;
 }
+
+/** Paints a trace's line as fills, and gathers the fills of the spans of a row of `count` columns,
+ * each over its own (`over`): with a great many spans, a clip and a stroke each cost a browser far
+ * more than the columns do. A line's pixels are those a stroke of its width would cover. */
+export class FillPen implements Pen {
+  readonly fills: Fills;
+  readonly #left: number;
+  readonly #band: Pick<TraceBand, "yH" | "yL" | "lw">;
+  /** The columns painted now, `[c0, c1)`, and the pen's place. */
+  #c0 = 0;
+  #c1 = 0;
+  #x = 0;
+  #y = 0;
+
+  constructor(count: number, left: number, band: Pick<TraceBand, "yH" | "yL" | "lw">) {
+    this.fills = { band: new Uint8ClampedArray(count), high: new Uint8ClampedArray(count), low: new Uint8ClampedArray(count) };
+    [this.#left, this.#band] = [left, band];
+  }
+
+  /** Keeps what is drawn next to device-pixel columns `px0` to `px1`. */
+  over(px0: number, px1: number): void {
+    [this.#c0, this.#c1] = [Math.max(0, px0 - this.#left), Math.min(this.fills.band.length, px1 - this.#left)];
+  }
+
+  moveTo(x: number, y: number): void {
+    [this.#x, this.#y] = [x, y];
+  }
+
+  lineTo(x: number, y: number): void {
+    const { high, low, band } = this.fills;
+    const { yH, lw } = this.#band;
+    if (y === this.#y) this.#cover(this.#x, x, y === yH ? [high] : [low]);
+    else this.#cover(x - lw / 2, x + lw / 2, [band, high, low]);
+    [this.#x, this.#y] = [x, y];
+  }
+
+  /** Paints `x0` to `x1` of `layers` at full ink, each column by the share of it covered. */
+  #cover(x0: number, x1: number, layers: readonly Uint8ClampedArray[]): void {
+    const [a, b] = [x0 - this.#left, x1 - this.#left];
+    for (let c = Math.max(this.#c0, Math.floor(a)); c < Math.min(this.#c1, Math.ceil(b)); c++) {
+      const share = Math.min(c + 1, b) - Math.max(c, a);
+      for (const layer of layers) layer[c] = 255 - (255 - layer[c]) * (1 - share);
+    }
+  }
+
+  /** Paints `fills`, whose first column is the row's `skip`th, over device-pixel columns `px0` to
+   * `px1`. */
+  take(fills: Fills, skip: number, px0: number, px1: number): void {
+    const end = Math.min(px1 - this.#left, skip + fills.band.length);
+    for (let c = Math.max(skip, px0 - this.#left); c < end; c++) {
+      for (const k of ["band", "high", "low"] as const) this.fills[k][c] = 255 - ((255 - this.fills[k][c]) * (255 - fills[k][c - skip])) / 255;
+    }
+  }
+}

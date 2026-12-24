@@ -59,6 +59,16 @@ Decoding a slow or mostly silent line takes a fraction of the time it did, in th
 `tickwave decode`. With `--json`, the items of several analyses may interleave in another order; each
 analysis's own keep theirs. For Rust hosts, `HostOptions::filling` turns this on.
 
+Around lost data, several readings change. In the native viewer, a pixel that holds many edges and
+several gaps no longer counts the same edges once for each gap. In both viewers, a pixel read from
+the overview leaves out its time high where it meets a gap, or where the channel's data starts or
+ends, since the time lost was counted in it. On a page, a cursor where samples were lost or the
+instrument paused shows a dash, as in the native viewer, where it gave the last sample before. The
+label at the pointer gives no value in a pause either.
+
+For Rust hosts, `probe::dense_from_overview` takes the channel's known span around the pixel, and
+`runs::sample_holding` gives the sample whose time holds a tick.
+
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.
 
@@ -78,6 +88,21 @@ where it could download the whole recording.
 
 A recording longer than 32 KiB opens from a server that takes a read of the file's end for one of
 its start, as sirv does.
+
+A sidecar with thousands of problems could freeze a page for most of a minute, and with more of them
+the view showed none of its annotations. The problems now cost a moment, and the annotations without
+one show. The Open page lists the first 100 problems and says how many more there are.
+
+On a page, a recording with thousands of gaps or breaks took seconds to draw each frame. It draws in
+a small part of that. Losses less than a pixel apart shade as one, as in the native viewer.
+
+A recording whose overview is too coarse for its samples could use up a browser tab's memory. An
+analog row on a page now reads at most 2,097,152 samples, and a view's rows hold at most 33,554,432
+edges and samples between them. Past that a row draws its overview until you zoom in.
+
+A view of more rows than a browser's canvas holds was blank. It now draws at a lower resolution. If
+they still don't fit, it draws the first that do, some 800 analog rows or 2,300 digital ones, and
+says how many it shows.
 
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
