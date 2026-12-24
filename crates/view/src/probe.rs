@@ -515,7 +515,7 @@ impl Bounds {
             exact: None,
             // From none to all of it says nothing.
             share: (whole && (self.least > 0.0 || self.most < self.known))
-                .then(|| (self.least / self.known, self.most / self.known)),
+                .then_some((self.least / self.known, self.most / self.known)),
         }
     }
 }
