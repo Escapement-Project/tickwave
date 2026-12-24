@@ -175,9 +175,9 @@ fn uart_pass(mut p: Pass) -> Pass {
         }
         let (_, most) = p.feed.wants();
         let to = p.edges.len().min(given + most);
-        for (k, &at) in p.edges[given..to].iter().enumerate() {
-            p.feed.change(at, uart::LINE, (given + k) % 2 == 1);
-        }
+        let edges = p.edges[given..to].iter().zip(given..);
+        p.feed
+            .changes(edges.map(|(&at, k)| (at, uart::LINE, k % 2 == 1)));
         given = to;
         match p.edges.get(given) {
             Some(&next) => p.feed.known(next),

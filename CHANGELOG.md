@@ -56,6 +56,12 @@ An edit you save in a text editor while the native viewer, or the page that `tic
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.
 
+For decoder authors, a decoder can be written against `contract`: it reads its input a frame, an
+edge or an upstream item at a time, and takes no turns. `contract::run::{frames, edges, items}` make
+what `Host::add` takes of one. `Host::stopped` says where and why the host stopped a decoder that
+broke a rule, and `Host::left_open` which items it closed for one. Decoders that take turns run as
+before, and can stack on these.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

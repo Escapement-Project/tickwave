@@ -8,10 +8,11 @@ use crate::{
         CONTRACT, Contract, Decimal, Definition, InputId, Mismatch, Name, Resolved, SchemaError,
         Setting, SettingId, SettingType, TickLength, Time,
     },
-    store::{Closed, Field, Item, Refused, Store},
+    store::{Closed, Field, Item, Refused, Seen, Store},
 };
 use foldhash::{HashMap, HashSet};
 use std::{
+    any::Any,
     collections::{BTreeSet, VecDeque},
     sync::{
         Arc,
@@ -79,6 +80,11 @@ impl Observed {
 /// The observations in `from..upto`. `end` is set where the recording ends inside the window, or
 /// before it: the host makes an end before `from` the window's start, since that is where the
 /// input of a run that starts there ends.
+///
+/// `events` has each port's start first, and then what lies at each tick in turn. The edges at one
+/// tick come port by port, the lowest first, each port's in the order it made them. For a decoder on
+/// [`contract`](crate::contract) the host makes edges of them in that order, each taking changes
+/// until a line would change twice.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct Window {
@@ -225,6 +231,31 @@ impl Resolution {
             c.fields.iter_mut().for_each(|f| f.driver = None);
         }
         c
+    }
+
+    /// What a decoder on `contract` that declares `decl` reads of `up`'s items: each field and
+    /// sequence by its place in `decl`.
+    fn reads_of(&self, decl: &crate::UpstreamDecl, up: &crate::Schema) -> Vec<Reads> {
+        let reads = |&id: &KindId| {
+            let kind = up.kind(id)?;
+            let place = |n: &Name| kind.fields.iter().position(|f| f.name == *n);
+            let named = decl.fields.iter().find(|(k, _)| *k == kind.name);
+            let fields: Vec<usize> = match named {
+                Some((_, names)) => names.iter().filter_map(place).collect(),
+                None => (0..kind.fields.len()).collect(),
+            };
+            let seq = |n: &Name| {
+                let k = kind.sequences.iter().position(|q| q.name == *n)?;
+                Some(SeqId(k as u16))
+            };
+            Some(Reads {
+                kind: id,
+                fields: fields.iter().map(|&f| crate::FieldId(f as u16)).collect(),
+                seqs: decl.sequences.iter().map(seq).collect(),
+                follows: self.mode == Mode::Pieces,
+            })
+        };
+        self.kinds.iter().filter_map(reads).collect()
     }
 
     /// The subscription to analysis `up`, as a checkpoint's key holds it. A kind's index never
@@ -483,7 +514,9 @@ impl Exchange<'_> {
     }
 }
 
-pub trait Decoder: Send {
+/// A decoder that takes turns. One on [`contract`](crate::contract) doesn't: `contract::run` makes
+/// what a host runs of it.
+pub trait Decoder: Send + Any {
     fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause;
 
     /// A copy of the decoder's state for a checkpoint, between turns. Optional: a decoder that
@@ -897,6 +930,9 @@ pub enum Refusal {
     /// A turn begun while the run's last is still out.
     #[error("run {0:?} has a turn under way")]
     TurnUnderWay(RunId),
+    /// A turn begun of a decoder on `contract`: the host runs it as it steps.
+    #[error("run {0:?} takes no turns")]
+    TakesNoTurns(RunId),
     /// A start frontier moving back.
     #[error("the start frontier moves back from {was} to {got}")]
     FrontierBack { was: Tick, got: Tick },
@@ -954,6 +990,9 @@ pub enum CheckpointError {
     /// version or stacking.
     #[error("the checkpoint was taken of other decoders than this host now holds")]
     Incompatible,
+    /// A decoder's state wouldn't be read back: it says why, and which field that is.
+    #[error("{analysis}: {why}")]
+    State { analysis: Name, why: String },
     /// A window chain needs a second source over the wire analysis's input.
     #[error("{0}'s source cannot be forked for a window")]
     CannotFork(Name),
@@ -1015,6 +1054,10 @@ struct Snapshot {
     lost_end: Tick,
     lost_total: u64,
     lost_input: Tick,
+    seen: Seen,
+    stopped: Option<StoppedAt>,
+    left_open: Vec<LeftOpen>,
+    left_open_total: u64,
 }
 
 /// A checkpoint of a wire analysis and every analysis stacked on it, taken between turns, so that
@@ -1165,6 +1208,15 @@ pub enum BindError {
     TooManyAnalyses,
     #[error("more wire ports than a window numbers")]
     TooManyPorts,
+    /// More wire ports than a decoder on `contract` reads (`contract::LINES_AT_MOST`).
+    #[error("{0} wire ports, more than a decoder reads")]
+    TooManyLines(usize),
+    /// A decoder of the wire was given another analysis to read, or a stacked one the wire.
+    #[error("the decoder doesn't read what its definition says it does")]
+    WrongInput,
+    /// A decoder on `contract` stacks only on another that is.
+    #[error("{0} takes turns, which the decoder can't be stacked on")]
+    OnTurns(Name),
     #[error("no analysis {0:?} to stack on")]
     NoAnalysis(AnalysisId),
     #[error("it takes no wire input")]
@@ -1348,8 +1400,16 @@ impl HostOptions {
     }
 }
 
+mod carried;
 #[cfg(feature = "record")]
 mod data;
+mod lines;
+mod turns;
+
+pub use carried::{LeftOpen, Makes, StopReason, StoppedAt, edges, frames, items};
+
+use crate::contract::{self, run::Reads};
+use carried::{Carried, Hand};
 #[cfg(feature = "record")]
 pub(crate) use data::item_data;
 
@@ -1377,6 +1437,13 @@ struct Run {
     finished: Option<Tick>,
     /// The host refused one of its turns, so it runs no more.
     refused: bool,
+    /// Its decoder is on `contract`: the host calls it, and it takes no turns.
+    on_contract: bool,
+    /// Where it stopped, of a decoder on `contract` or stacked on one.
+    stopped: Option<StoppedAt>,
+    /// What its decoder left open where its input ended: the first of them, and how many.
+    left_open: Vec<LeftOpen>,
+    left_open_total: u64,
     /// Held where it stands (`Host::hold`): it takes no turns.
     held: bool,
     consumed: Tick,
@@ -1390,6 +1457,8 @@ struct Run {
     /// Closed ids whose anchors are not yet behind the start frontier: a repeated open of one is
     /// refused here, and every older one would start too late to repeat.
     recent: BTreeSet<(Tick, Id)>,
+    /// As `recent`, of a decoder on `contract`, the ids of items still open among them.
+    seen: Seen,
     peak_recent: usize,
     /// How many ops its last batch held: room its next turn's output starts with.
     ops_hint: usize,
@@ -1409,6 +1478,8 @@ struct Slot {
     def: Arc<Definition>,
     resolved: Resolved,
     input: Input,
+    /// What a decoder on `contract` reads of its upstream's items.
+    reads: Arc<[Reads]>,
     factory: Arc<Factory>,
     /// What makes its decoder from a state's bytes, for a checkpoint kept as data.
     restorer: Option<Arc<Restorer>>,
@@ -1483,6 +1554,11 @@ impl<'a> RunView<'a> {
         self.run.interrupt.clone()
     }
 
+    /// Where the host stopped it, and why (`Host::stopped`).
+    pub fn stopped(&self) -> Option<&'a StoppedAt> {
+        self.run.stopped.as_ref()
+    }
+
     /// Whether it has something to do and room downstream to put it, and, in a window chain,
     /// the window has not settled yet.
     pub fn runnable(&self) -> bool {
@@ -1534,6 +1610,8 @@ pub struct Host {
     /// The ids a batch under admission closes: empty between batches, as each admitted batch
     /// drains it, and kept for its room.
     closing: HashSet<Id>,
+    /// Batches of decoders on `contract`, between uses, for their room.
+    batches: Vec<contract::Batch>,
 }
 
 impl Default for Host {
@@ -1556,6 +1634,7 @@ impl Host {
             window_streak: 0,
             generation: 0,
             closing: HashSet::default(),
+            batches: vec![],
         }
     }
 
@@ -1816,6 +1895,27 @@ impl Host {
             }
         };
         let with = Bound::new(&def, settings, ports, picked, tick)?;
+        let decoder = factory(&with, local);
+        let mut reads = vec![];
+        if let Some(carried) = Carried::of(&*decoder) {
+            reads = match (&carried.hand, &input) {
+                (Hand::Wire(_), Input::Wire(_)) if def.ports.len() <= contract::LINES_AT_MOST => {
+                    vec![]
+                }
+                (Hand::Wire(_), Input::Wire(_)) => {
+                    return Err(BindError::TooManyLines(def.ports.len()));
+                }
+                (Hand::Items(_), Input::Upstream { index, sub }) => {
+                    let up = &self.analyses[*index];
+                    if !up.run.on_contract {
+                        return Err(BindError::OnTurns(up.name.clone()));
+                    }
+                    let decl = def.upstream_input(&up.def.name);
+                    decl.map_or_else(Vec::new, |(_, decl)| sub.reads_of(decl, &up.def.schema))
+                }
+                _ => return Err(BindError::WrongInput),
+            };
+        }
         // Only once nothing can refuse it, so that a refused binding leaves its upstream as it was.
         if let Input::Upstream { index: up, .. } = input {
             self.analyses[up].downstream.push(index);
@@ -1824,13 +1924,13 @@ impl Host {
             analysis: AnalysisId(analysis),
             generation: self.fresh(),
         };
-        let decoder = factory(&with, local);
         let run = Run::new(id, local, decoder, Store::with_keep(keep.clone()), bound);
         self.analyses.push(Slot {
             name,
             def,
             resolved,
             input,
+            reads: reads.into(),
             factory: Arc::new(factory),
             restorer: None,
             keep,
@@ -2167,22 +2267,9 @@ impl Host {
         }
         run.peak_recent = run.peak_recent.max(run.recent.len());
         for &(_, span) in &b.lost {
-            run.lost_total += 1;
-            run.lost_end = span.end;
-            match run.lost.last_mut() {
-                Some(last) if last.end == span.start => last.end = span.end,
-                _ => run.lost.push(span),
-            }
+            run.lose(span);
         }
-        // Only open items can change, and new ones start at or after the start frontier.
-        let settled = run
-            .store
-            .earliest_open()
-            .map_or(run.frontier, |o| o.min(run.frontier));
-        run.settled = run.settled.max(settled);
-        let (settled, keep) = (run.settled, &run.store.keep);
-        run.lost
-            .retain(|l| l.end > settled || keep.iter().any(|k| l.start < k.end && k.start < l.end));
+        run.settle();
         let after = (run.frontier, run.settled);
         let provisional = run.provisional;
         self.stats.admitted += 1;
@@ -2198,9 +2285,24 @@ impl Host {
             });
         }
         let closed = self.fan_out(a, b.run, b.seq, b.ops, &b.lost, unfinished)?;
+        self.tell_frontier(b.run, before, after, provisional, closed)
+    }
+
+    /// Tells the runs that take turns stacked on run `from` how far its frontiers moved, if they
+    /// did. A `provisional` run's completed items move them too, where it gave one.
+    fn tell_frontier(
+        &mut self,
+        from: RunId,
+        before: (Tick, Tick),
+        after: (Tick, Tick),
+        provisional: bool,
+        closed: bool,
+    ) -> Result<(), Refusal> {
         if after != before || provisional && closed {
-            let from = b.run;
-            for d in self.analyses[a].downstream.clone() {
+            for d in self.analyses[from.analysis.index()].downstream.clone() {
+                if self.bound_to(d, from).is_some_and(|r| r.on_contract) {
+                    continue;
+                }
                 // The pass replaces provisional items. Exact windows need the ends of
                 // unrelated open items too, and forward settlement enters checkpoints.
                 let settled = match &self.analyses[d].input {
@@ -2240,6 +2342,7 @@ impl Host {
         let subs: Vec<(usize, Resolution)> = self.analyses[a]
             .downstream
             .iter()
+            .filter(|&&d| !self.bound_to(d, from).is_some_and(|r| r.on_contract))
             .filter_map(|&d| match &self.analyses[d].input {
                 Input::Upstream { sub, .. } => Some((d, sub.clone())),
                 Input::Wire(_) => None,
@@ -2569,6 +2672,9 @@ impl Host {
     }
 
     fn turn_run(&mut self, id: RunId) -> Result<Pause, Refusal> {
+        if self.run_of(id).is_some_and(|r| r.on_contract) {
+            return self.read_on(id);
+        }
         let mut t = self.begin_turn_run(id)?;
         t.run();
         self.end_turn(t)
@@ -2590,6 +2696,9 @@ impl Host {
         if r.out {
             let why = Refusal::TurnUnderWay(r.id);
             return Err(self.refuse(why));
+        }
+        if r.on_contract {
+            return Err(self.refuse(Refusal::TakesNoTurns(id)));
         }
         let (started, fresh) = (r.started, r.fresh);
         r.started = true;
@@ -2834,12 +2943,15 @@ impl Host {
             self.bound_to(d, r.id)
                 .is_some_and(|b| b.inbox.len() > self.options.inbox_at_most)
         });
-        r.finished.is_none()
-            && !r.refused
-            && !r.held
-            && !r.out
-            && (!r.started || r.fresh || r.more)
-            && !blocked
+        let due = match (r.on_contract, &self.analyses[a].input) {
+            (true, Input::Wire(_)) => r.stopped.is_none(),
+            // The run it's stacked on hands it what there is.
+            (true, Input::Upstream { .. }) => false,
+            // Stacked on one that stopped, it takes what that gave before.
+            (false, _) if r.stopped.is_some() => !r.inbox.is_empty() || r.more,
+            (false, _) => !r.started || r.fresh || r.more,
+        };
+        r.finished.is_none() && !r.refused && !r.held && !r.out && due && !blocked
     }
 
     /// Steps until `stop` holds or nothing can run.
@@ -2977,10 +3089,18 @@ impl Host {
         for x in self.below(a) {
             let an = &self.analyses[x];
             let r = &an.run;
-            let decoder = (!r.out)
-                .then(|| r.decoder.save())
-                .flatten()
-                .ok_or_else(|| CheckpointError::Unsupported(an.name.clone()))?;
+            if let Some(carried) = Carried::of(&*r.decoder).filter(|_| r.stopped.is_none()) {
+                carried.bytes().map_err(|why| CheckpointError::State {
+                    analysis: an.name.clone(),
+                    why,
+                })?;
+            }
+            let decoder = match r.on_contract && r.stopped.is_some() {
+                // It runs no more, so any state does.
+                true => Some((an.factory)(&an.bound, r.local)),
+                false => (!r.out).then(|| r.decoder.save()).flatten(),
+            };
+            let decoder = decoder.ok_or_else(|| CheckpointError::Unsupported(an.name.clone()))?;
             snaps.push(Snapshot {
                 analysis: x,
                 taken: r.id,
@@ -3005,6 +3125,10 @@ impl Host {
                 lost_end: r.lost_end,
                 lost_total: r.lost_total,
                 lost_input: r.lost_input,
+                seen: r.seen.clone(),
+                stopped: r.stopped.clone(),
+                left_open: r.left_open.clone(),
+                left_open_total: r.left_open_total,
             });
         }
         Ok(Checkpoint {
@@ -3368,7 +3492,7 @@ impl Host {
         (c.slots.iter()).all(|&x| {
             (self.analyses[x].windows.iter())
                 .filter(|r| r.id.generation == run.generation)
-                .all(|r| r.finished.is_some() || r.frontier >= c.window.end)
+                .all(|r| r.finished.is_some() || r.stopped.is_some() || r.frontier >= c.window.end)
         })
     }
 
@@ -3532,6 +3656,10 @@ impl Run {
         run.lost_end = snap.lost_end;
         run.lost_total = snap.lost_total;
         run.lost_input = snap.lost_input;
+        run.seen = snap.seen.clone();
+        run.stopped = snap.stopped.clone();
+        run.left_open = snap.left_open.clone();
+        run.left_open_total = snap.left_open_total;
         run.fresh = !run.inbox.is_empty();
         run
     }
@@ -3546,6 +3674,7 @@ impl Run {
         // Held for checkpoints from the start; each turn passes it as its chain's input moves on.
         store.pass(Tick::MIN);
         Self {
+            on_contract: Carried::of(&*decoder).is_some(),
             provisional: false,
             id,
             local,
@@ -3564,6 +3693,9 @@ impl Run {
             fresh: false,
             finished: None,
             refused: false,
+            stopped: None,
+            left_open: vec![],
+            left_open_total: 0,
             held: false,
             consumed: local.unwrap_or(Tick::MIN),
             observed: 0,
@@ -3571,6 +3703,7 @@ impl Run {
             settled: Tick::MIN,
             input: Tick::MIN,
             recent: BTreeSet::new(),
+            seen: Seen::default(),
             peak_recent: 0,
             ops_hint: 0,
             lost: vec![],

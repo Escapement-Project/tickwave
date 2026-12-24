@@ -2,7 +2,7 @@
 
 use crate::{
     contract::{
-        Breach, Cut, Element, StackedDecoder, Val, Why,
+        Breach, Broke, Cut, Element, StackedDecoder, Val, Why,
         run::{Batch, Feed, ItemRun, OnEdges, OnFrames, OnItems, Reads, Step},
         *,
     },
@@ -117,7 +117,7 @@ pub struct Made {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ran {
     pub told: Vec<Told>,
-    pub broke: Option<Breach>,
+    pub broke: Option<Broke>,
 }
 
 impl Ran {
@@ -126,6 +126,11 @@ impl Ran {
             Told::Item(i) => Some(&**i),
             _ => None,
         })
+    }
+
+    /// The rule it broke.
+    pub fn why(&self) -> Option<Breach> {
+        self.broke.map(|b| b.why)
     }
 
     pub fn cuts(&self) -> Vec<Cut> {
@@ -242,7 +247,7 @@ impl Stacked {
         }
     }
 
-    fn call(&mut self, f: impl FnOnce(&mut dyn ItemRun, &mut Batch) -> Result<(), Breach>) {
+    fn call(&mut self, f: impl FnOnce(&mut dyn ItemRun, &mut Batch) -> Result<(), Broke>) {
         if self.ran.broke.is_none() {
             let mut out = room(self.room);
             self.ran.broke = f(&mut *self.run, &mut out).err();
@@ -294,7 +299,7 @@ fn go(make: Make<'_>, lines: &Lines, how: Ways, mut up: Option<&mut Stacked>) ->
     let (mut floor, mut begun) = (Tick::MIN, None);
     for s in &lines.stretches {
         fed.begin(s.start, s.levels);
-        let (mut next, mut ended, mut saved) = (0, false, s.start);
+        let (mut next, mut ended, mut saved) = (0, false, (s.start, 0));
         for steps in 0.. {
             assert!(steps < 3_000_000, "it never ends");
             let step = fed.step(&mut batch);
@@ -308,7 +313,7 @@ fn go(make: Make<'_>, lines: &Lines, how: Ways, mut up: Option<&mut Stacked>) ->
                     return ran;
                 }
                 // A run just restored has less of its input at hand, and may promise less.
-                Ok(Step::Reads { floor: to }) => floor = floor.max(to),
+                Ok(Step::Reads { floor: to, .. }) => floor = floor.max(to),
                 Ok(Step::Begins { at }) => {
                     assert!(at >= floor && begun < Some(at), "it goes on from {at}");
                     (floor, begun) = (at, Some(at));
@@ -331,9 +336,9 @@ fn go(make: Make<'_>, lines: &Lines, how: Ways, mut up: Option<&mut Stacked>) ->
                         let mut other = feed(make(), lines, how);
                         let at = other.load(&bytes).unwrap().unwrap();
                         // Input that a frame is still to be made of was given before.
-                        let goes_on = at > saved;
+                        let goes_on = (at, ran.told.len()) > saved;
                         if goes_on {
-                            (fed, saved) = (other, at);
+                            (fed, saved) = (other, (at, ran.told.len()));
                             next = s.changes.partition_point(|c| c.0 < at);
                         }
                         if let Some(up) = &mut up {
@@ -365,7 +370,7 @@ fn give(fed: &mut Feed, lines: &Lines, s: &Stretch, next: &mut usize, creep: Opt
         && at < upto
         && (given < most || last == Some(at))
     {
-        fed.change(at, line, level);
+        fed.changes([(at, line, level)]);
         (given, last) = (given + 1, Some(at));
         *next += 1;
     }

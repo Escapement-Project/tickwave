@@ -220,6 +220,9 @@ pub enum Status {
 pub enum Cut {
     Gap,
     RecordingEnd,
+    /// Its decoder needed more edges at once than the host holds of a frame. The input goes on from
+    /// there.
+    TooDense,
 }
 
 impl Cut {
@@ -227,6 +230,7 @@ impl Cut {
         match self {
             Self::Gap => "gap",
             Self::RecordingEnd => "recording-end",
+            Self::TooDense => "too-dense",
         }
     }
 }

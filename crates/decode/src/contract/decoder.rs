@@ -2,7 +2,7 @@
 
 use super::{
     Cut, Edge, Element, Out, Stop, Val, Why, Wire,
-    out::{Batch, FieldRec, ItemRec},
+    out::{Batch, FieldRec, ItemRec, Range},
     run::Reads,
 };
 use crate::{
@@ -154,8 +154,9 @@ pub trait StackedDecoder: Send + Sync + Sized + 'static {
 pub trait State: Send + Sync + Serialize + DeserializeOwned + 'static {}
 impl<T: Send + Sync + Serialize + DeserializeOwned + 'static> State for T {}
 
-/// An upstream item as a stacked decoder gets it. It has the fields and sequences the decoder's input
-/// declares for the kind, each read by its place in that declaration.
+/// An upstream item as a stacked decoder gets it: whole once it closes, or for an input that follows
+/// its kind, what one frame gave it. It has the fields and sequences the input declares for the kind,
+/// each read by its place in that declaration.
 pub struct Got<'a> {
     pub(super) batch: &'a Batch,
     pub(super) item: &'a ItemRec,
@@ -191,10 +192,18 @@ impl<'a> Got<'a> {
         self.item.closes.and_then(|(.., cut)| cut)
     }
 
+    /// The fields and links earlier frames gave it. One that follows the item got them as they came.
+    fn earlier(&self) -> (Range, Range) {
+        match self.reads.follows {
+            true => Default::default(),
+            false => self.item.earlier,
+        }
+    }
+
     fn record(&self, field: usize) -> Option<&'a FieldRec> {
         let id = self.reads.fields.get(field)?;
-        let fields = self.item.fields.of(&self.batch.fields);
-        fields.iter().find(|f| f.field == *id)
+        let of = |r: Range| r.of(&self.batch.fields).iter();
+        (of(self.item.fields).chain(of(self.earlier().0))).find(|f| f.field == *id)
     }
 
     pub fn field(&self, field: usize) -> Option<Val<'a>> {
@@ -220,13 +229,15 @@ impl<'a> Got<'a> {
     }
 
     pub fn links(&self) -> impl Iterator<Item = (LinkId, Ref)> + use<'a> {
-        self.item.links.of(&self.batch.links).iter().copied()
+        let batch = self.batch;
+        let of = |r: Range| r.of(&batch.links).iter().copied();
+        of(self.earlier().1).chain(of(self.item.links))
     }
 
     /// The elements this part brings to a sequence. Only an input that follows a kind gets any: the
     /// host doesn't hold an open item's elements, which have no bound.
     pub fn elements(&self, seq: usize) -> impl Iterator<Item = &'a Element> + use<'a> {
-        let id = self.reads.seqs.get(seq).copied();
+        let id = self.reads.seqs.get(seq).copied().flatten();
         let batch = self.batch;
         (self.item.seqs.of(&batch.seqs).iter())
             .filter(move |s| Some(s.seq) == id)

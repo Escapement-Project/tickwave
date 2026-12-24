@@ -30,9 +30,10 @@ pub mod wire;
 
 pub use host::{
     AnalysisId, Batch, BindError, Binding, Bound, Checkpoint, CheckpointError, Completed, Decoder,
-    Delivery, Derived, Exchange, Factory, Host, HostOptions, InputSpec, Keeping, Kept, LogEntry,
-    Mode, Observed, PIECE_CHUNK, Pause, Piece, Refusal, Reply, Request, RequestId, Restorer, RunId,
-    RunView, Seek, Source, SourceError, StateError, Stats, Turn, Window, WindowId, citation,
+    Delivery, Derived, Exchange, Factory, Host, HostOptions, InputSpec, Keeping, Kept, LeftOpen,
+    LogEntry, Mode, Observed, PIECE_CHUNK, Pause, Piece, Refusal, Reply, Request, RequestId,
+    Restorer, RunId, RunView, Seek, Source, SourceError, StateError, Stats, StopReason, StoppedAt,
+    Turn, Window, WindowId, citation,
 };
 pub use output::{
     BitBytes, Cause, Cut, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_CHUNK, MAX_FIELDS,
@@ -47,4 +48,6 @@ pub use schema::{
     Schema, SchemaError, SeqDecl, Setting, SettingDecl, SettingId, SettingType, TickLength, Time,
     UpstreamDecl, field, grouped, name, seq,
 };
-pub use store::{CHANGES_AT_MOST, Closed, Counts, Field, Item, Refused, Revision, Store};
+pub use store::{
+    CHANGES_AT_MOST, Closed, Counts, Field, Item, ItemFault, Refused, Revision, Store,
+};

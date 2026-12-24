@@ -16,7 +16,7 @@ struct Lies(u8);
 const LIES: u8 = 13;
 
 impl Run for Lies {
-    fn begin(&mut self, _: Tick, _: &mut Batch) -> Result<(), Breach> {
+    fn begin(&mut self, _: Tick, _: &mut Batch) -> Result<(), Broke> {
         Ok(())
     }
 
@@ -40,7 +40,10 @@ impl WireRun for Lies {
             lets_go: None,
             floor: known,
             stop: match input.cut {
-                Some(_) => Stopped::Cut { clear: known },
+                Some(_) => Stopped::Cut {
+                    from: known,
+                    clear: known,
+                },
                 None => Stopped::More,
             },
         };
@@ -53,21 +56,39 @@ impl WireRun for Lies {
             5 => a.lets_go = Some(usize::MAX),
             // Takes nothing, and goes on for ever.
             6 => (a.taken, a.at, a.stop) = (0, input.at, Stopped::Full),
-            7 if input.cut.is_none() => a.stop = Stopped::Cut { clear: known },
+            7 if input.cut.is_none() => {
+                a.stop = Stopped::Cut {
+                    from: known,
+                    clear: known,
+                }
+            }
+            // Its frame began after the first edge it couldn't take.
+            11 if input.cut.is_some() => {
+                a.stop = Stopped::Cut {
+                    from: known,
+                    clear: known - 1,
+                }
+            }
             12 => a.stop = Stopped::More,
-            8 if input.cut.is_some() => a.stop = Stopped::Cut { clear: Tick::MAX },
-            9 if input.cut.is_some() => a.stop = Stopped::Cut { clear: Tick::MIN },
+            8 if input.cut.is_some() => {
+                a.stop = Stopped::Cut {
+                    from: known,
+                    clear: Tick::MAX,
+                }
+            }
+            9 if input.cut.is_some() => {
+                a.stop = Stopped::Cut {
+                    from: Tick::MIN,
+                    clear: known,
+                }
+            }
             _ => {}
         }
         a
     }
 
-    fn cut(&mut self, _: Cut, clear: Tick, _: &mut Batch) -> Result<Tick, Breach> {
-        Ok(match self.0 {
-            10 => Tick::MIN,
-            11 => Tick::MAX,
-            _ => clear,
-        })
+    fn cut(&mut self, _: Cut, _: Tick, _: &mut Batch) -> Result<Option<Tick>, Broke> {
+        Ok((self.0 == 10).then_some(Tick::MIN))
     }
 }
 
@@ -78,9 +99,9 @@ fn a_run_that_lies_is_stopped() {
     for how in ways().into_iter().filter(|w| !w.restored) {
         for lie in 0..LIES {
             let ran = run(&|| Box::new(Lies(lie)), &lines, how);
-            assert_eq!(ran.broke, Some(Breach::Lied), "lie {lie}, {how:?}");
+            assert_eq!(ran.why(), Some(Breach::Lied), "lie {lie}, {how:?}");
         }
-        assert_eq!(run(&|| Box::new(Lies(LIES)), &lines, how).broke, None);
+        assert_eq!(run(&|| Box::new(Lies(LIES)), &lines, how).why(), None);
     }
 }
 
@@ -148,7 +169,7 @@ fn reads_on(bytes: &[u8], lines: &Lines) -> bool {
         .iter()
         .filter(|c| at.is_none_or(|at| c.0 >= at))
     {
-        feed.change(t, line, level);
+        feed.changes([(t, line, level)]);
     }
     feed.known(stretch.end);
     feed.end(Why::Gap);
@@ -169,7 +190,7 @@ fn a_changed_checkpoint_is_an_error_or_a_state_and_never_a_panic() {
     let mut feed = Feed::new(frames::<Keeps>(), 2);
     feed.begin(0, 0);
     for &(t, line, level) in &lines.stretches[0].changes[..200] {
-        feed.change(t, line, level);
+        feed.changes([(t, line, level)]);
     }
     feed.known(809);
     while feed.step(&mut Batch::default()) != Ok(Step::Wants) {}

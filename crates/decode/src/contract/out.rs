@@ -1,6 +1,6 @@
 //! What a decoder emits: items, each built whole in one go or left open for a later frame.
 
-use super::{Breach, Why};
+use super::{Breach, Broke, Why};
 use crate::output::{
     Cause, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_TEXT, Need, Reason, Ref, Role, SeqId, Span,
     Status, Tick,
@@ -53,7 +53,7 @@ pub struct Element {
 
 /// A value in a batch: `Val`, what it borrowed copied to the batch's bytes.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Held {
+pub(crate) enum Held {
     Phase,
     Bool(bool),
     Word(u64),
@@ -64,26 +64,24 @@ pub(super) enum Held {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct FieldRec {
+pub(crate) struct FieldRec {
     pub field: FieldId,
     pub value: Held,
     pub span: Option<Span>,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the host, which runs none yet")
-    )]
     pub driver: Option<Role>,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct SeqRec {
+pub(crate) struct SeqRec {
     pub seq: SeqId,
     pub elements: Range,
+    /// How many the sequence had before these. The host counts them.
+    pub offset: u32,
 }
 
 /// A run of one of a batch's lists.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Range {
+pub(crate) struct Range {
     at: u32,
     n: u32,
 }
@@ -91,6 +89,12 @@ pub(super) struct Range {
 impl Range {
     pub fn of<T>(self, all: &[T]) -> &[T] {
         &all[self.at as usize..][..self.n as usize]
+    }
+
+    /// Its places in the list.
+    pub fn places(self) -> std::ops::Range<usize> {
+        let at = self.at as usize;
+        at..at + self.n as usize
     }
 
     /// Adds `x`, moving the range to the end of `all` first where something else follows it.
@@ -109,34 +113,33 @@ impl Range {
 
 /// An item, or what one frame adds to one left open.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ItemRec {
+pub(crate) struct ItemRec {
     pub id: Id,
+    /// The host puts back the parent and start of an item an earlier frame opened.
     pub parent: Option<Id>,
-    /// Of an item this opens. The host puts back any other's.
     pub start: Tick,
     pub opens: bool,
     /// Built inside its parent (`Item::child`), which comes after it.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the host, which runs none yet")
-    )]
     pub inside: bool,
     /// Its end, where this closes it.
     pub closes: Option<(Tick, Status, Option<Why>)>,
     pub fields: Range,
     pub seqs: Range,
     pub links: Range,
+    /// The fields and links that earlier frames gave an item this closes, where the host puts them
+    /// back for a decoder that reads it whole.
+    pub earlier: (Range, Range),
 }
 
 /// What a call of a run emitted, flat, so that it's filled again without allocating. Its items are
 /// in the order they closed or were left.
 #[derive(Clone, Debug)]
 pub struct Batch {
-    pub(super) items: Vec<ItemRec>,
-    pub(super) fields: Vec<FieldRec>,
-    pub(super) seqs: Vec<SeqRec>,
-    pub(super) elements: Vec<Element>,
-    pub(super) links: Vec<(LinkId, Ref)>,
+    pub(crate) items: Vec<ItemRec>,
+    pub(crate) fields: Vec<FieldRec>,
+    pub(crate) seqs: Vec<SeqRec>,
+    pub(crate) elements: Vec<Element>,
+    pub(crate) links: Vec<(LinkId, Ref)>,
     bytes: Vec<u8>,
     /// The records after which a call ends.
     pub(super) room: usize,
@@ -203,7 +206,32 @@ impl Batch {
         }
     }
 
-    pub(super) fn value(&self, held: Held) -> Val<'_> {
+    /// Puts back what earlier frames gave item `k`: `fields` and `links`.
+    pub(crate) fn put_back<'v>(
+        &mut self,
+        k: usize,
+        fields: impl Iterator<Item = (FieldId, Val<'v>, Option<Span>)>,
+        links: &[(LinkId, Ref)],
+    ) {
+        let mut earlier = (Range::default(), Range::default());
+        for (field, value, span) in fields {
+            let value = self.hold(value);
+            let driver = None;
+            let rec = FieldRec {
+                field,
+                value,
+                span,
+                driver,
+            };
+            earlier.0.push(&mut self.fields, rec);
+        }
+        for &link in links {
+            earlier.1.push(&mut self.links, link);
+        }
+        self.items[k].earlier = earlier;
+    }
+
+    pub(crate) fn value(&self, held: Held) -> Val<'_> {
         let bytes = |at: u32, n: u32| &self.bytes[at as usize..][..n as usize];
         match held {
             Held::Phase => Val::Phase,
@@ -222,7 +250,7 @@ impl Batch {
 /// Each kind's last anchor, and how many of its items took it before: what tells apart the items
 /// that share one, as a line that changes several times at a tick gives them.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(super) struct Ids(Vec<Option<(Tick, u32)>>);
+pub(crate) struct Ids(Vec<Option<(Tick, u32)>>);
 
 impl Ids {
     #[inline]
@@ -299,6 +327,7 @@ impl ItemRec {
             fields: Range::default(),
             seqs: Range::default(),
             links: Range::default(),
+            earlier: Default::default(),
         }
     }
 }
@@ -393,6 +422,7 @@ impl Item<'_> {
                 at: at as u32,
                 n: n as u32,
             },
+            offset: 0,
         };
         self.rec.seqs.push(&mut self.batch.seqs, rec);
         self
@@ -457,7 +487,7 @@ impl Drop for Item<'_> {
 
 /// What the frames of one call emit, each held to its rules as it comes, so that where a call ends
 /// makes no difference to what is refused.
-pub(super) struct Giving<'a> {
+pub(crate) struct Giving<'a> {
     out: Out<'a>,
     /// The batch before the frame.
     items: usize,
@@ -478,15 +508,16 @@ impl<'a> Giving<'a> {
         }
     }
 
-    /// Has `f` emit what one frame, edge or item means, none of it from before `floor`. `f` gives
-    /// what its decoder then holds back, which starts no earlier either. Whether the call has given
-    /// enough; where a rule was broken, nothing `f` emitted stays.
+    /// Has `f` emit what the frame, edge or item at `at` means, none of it from before `floor`. `f`
+    /// gives what its decoder then holds back, which starts no earlier either. Whether the call has
+    /// given enough; where a rule was broken, nothing `f` emitted stays.
     #[inline]
     pub fn frame(
         &mut self,
+        at: Tick,
         floor: Tick,
         f: impl FnOnce(&mut Out<'_>) -> Option<Tick>,
-    ) -> Result<bool, Breach> {
+    ) -> Result<bool, Broke> {
         self.out.floor = floor;
         let held = f(&mut self.out);
         if held.is_some_and(|t| t < floor) {
@@ -501,7 +532,7 @@ impl<'a> Giving<'a> {
         }
         if let Some(why) = self.out.broke {
             self.out.batch.items.truncate(self.items);
-            return Err(why);
+            return Err(Broke { at, why });
         }
         (self.items, self.records) = (self.out.batch.items.len(), records);
         Ok(records >= self.out.batch.room)
