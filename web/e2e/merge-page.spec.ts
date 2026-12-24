@@ -306,6 +306,17 @@ test("a recording's grip snaps it onto the other's edges when let go within 24 p
   await drag(40);
   const perPx = moving / 15;
   expect(Math.abs((await aligned()) - 40 * perPx)).toBeLessThan(2 * perPx);
+  // The grip lies past the plot's left edge: dragged left of there and held, it moves the recording
+  // by the pixels dragged and no further, and the window stays.
+  const start = () => view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start);
+  await view.evaluate((v) => void ((v as unknown as Grouped).aligns = { "copy.tickwave": 0 }));
+  const held = await start();
+  await drag(-46, true, false);
+  await page.waitForTimeout(500);
+  expect(await start()).toBe(held);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  expect(Math.abs((await aligned()) + 46 * perPx)).toBeLessThan(2 * perPx);
   // Held at the plot's right edge, the window scrolls that way, and the recording with it.
   const plot = (await view.locator(".plot").boundingBox())!;
   const before = await view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start);

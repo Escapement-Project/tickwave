@@ -616,16 +616,18 @@ export class ShapingEditor {
   /** Group `name`'s grip, on its head band: a drag sideways moves every channel in the group in
    * time, snapping an edge of it onto another group's within a few pixels, and on release within
    * `RELEASE_SNAP_PX`. Alt places it freely. Beside the pointer it says the alignment, and held at
-   * the plot's edge or past it, it scrolls the window that way at a plot's width a second. */
+   * the plot's edge or past it, it scrolls the window that way at a plot's width a second; at the
+   * left one only once the pointer has been in the plot, as the grip itself lies past it. */
   #headGrip(name: string): HTMLElement {
     const g = Object.assign(document.createElement("div"), { className: "grip head", tabIndex: 0 });
     g.setAttribute("part", "grip head-grip");
     g.setAttribute("role", "group");
     g.setAttribute("aria-roledescription", "move grip");
     const plot = this.#host.plot;
-    /** Where the drag took hold, in the plot's box and as the tick under the pointer, and the
-     * alignment then; where the pointer is now; and the edge it is held at, -1 left, 1 right. */
-    let drag: { id: number; from: number; tick: number; align: number; x: number; y: number; alt: boolean; edge: number; frame: number; last: number } | null = null;
+    /** The tick under the pointer where the drag took hold, and the alignment then; where the
+     * pointer is now, and whether it has been in the plot; and the edge it is held at, -1 left,
+     * 1 right. */
+    let drag: { id: number; tick: number; align: number; x: number; y: number; been: boolean; alt: boolean; edge: number; frame: number; last: number } | null = null;
     const says = Object.assign(document.createElement("div"), { className: "align-says" });
     says.setAttribute("aria-hidden", "true");
     /** The alignment under the pointer, snapped unless Alt is held, on the group, and said. */
@@ -654,7 +656,7 @@ export class ShapingEditor {
       e.stopPropagation();
       if (e.button !== 0 || !this.#shaped) return;
       const { x, y } = this.#host.local(e);
-      drag = { id: e.pointerId, from: x, tick: plot.tickAt(x), align: this.#aligns.get(name) ?? 0, x, y, alt: e.altKey, edge: 0, frame: 0, last: 0 };
+      drag = { id: e.pointerId, tick: plot.tickAt(x), align: this.#aligns.get(name) ?? 0, x, y, been: false, alt: e.altKey, edge: 0, frame: 0, last: 0 };
       g.setPointerCapture(e.pointerId);
       g.classList.add("dragging");
       this.#host.hideProbe();
@@ -665,9 +667,9 @@ export class ShapingEditor {
       if (drag?.id !== e.pointerId) return;
       ({ x: drag.x, y: drag.y } = this.#host.local(e));
       drag.alt = e.altKey;
-      // Toward an edge it is at or past: the grip itself sits past the left one, where a drag starts.
       const l = plot.layout;
-      const edge = !l ? 0 : drag.x <= l.plotLeft + EDGE_PX && drag.x < drag.from ? -1 : drag.x >= l.plotRight - EDGE_PX && drag.x > drag.from ? 1 : 0;
+      drag.been ||= !!l && drag.x > l.plotLeft + EDGE_PX;
+      const edge = !l || !drag.been ? 0 : drag.x <= l.plotLeft + EDGE_PX ? -1 : drag.x >= l.plotRight - EDGE_PX ? 1 : 0;
       if (edge !== drag.edge) {
         cancelAnimationFrame(drag.frame);
         drag.edge = edge;

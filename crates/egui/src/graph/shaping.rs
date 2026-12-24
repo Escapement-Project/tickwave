@@ -71,13 +71,14 @@ pub(super) enum ShapeDrag {
         end: End,
         was: Option<(i64, i64)>,
     },
-    /// A group's grip's: its group, the pointer's x where it took hold and the tick under it then,
-    /// and the group's alignment then.
+    /// A group's grip's: its group, the tick under the pointer where it took hold, the group's
+    /// alignment then, and whether the pointer has been in the plot since: the grip lies past its
+    /// left edge, so a drag left from it isn't held at that edge.
     Head {
         group: usize,
-        from: f32,
         tick: f64,
         align: i64,
+        been: bool,
     },
 }
 
@@ -854,9 +855,9 @@ impl Graph<'_> {
         {
             memory.shape_drag = Some(ShapeDrag::Head {
                 group: g,
-                from: o.x,
                 tick: f.view.tick(o.x),
                 align: now,
+                been: false,
             });
             memory.holding = true;
         }
@@ -864,15 +865,23 @@ impl Graph<'_> {
         if r.dragged_by(PointerButton::Primary)
             && let Some(ShapeDrag::Head {
                 group,
-                from,
                 tick,
                 align,
-            }) = memory.shape_drag
-            && group == g
+                been,
+            }) = &mut memory.shape_drag
+            && *group == g
             && let Some(p) = f.pointer
         {
             made.dragging = true;
-            let free = (align as f64 + f.view.tick(p.x) - tick).round() as i64;
+            let plot = f.layout.plot;
+            *been |= p.x > plot.left() + EDGE;
+            let edge = match p.x {
+                _ if !*been => 0.0,
+                x if x <= plot.left() + EDGE => -1.0,
+                x if x >= plot.right() - EDGE => 1.0,
+                _ => 0.0,
+            };
+            let free = (*align as f64 + f.view.tick(p.x) - *tick).round() as i64;
             let landed = match (f.alt, f.held) {
                 (false, Some(h)) => {
                     free.saturating_add(self.snap_group(h, f.channels, g, free, SNAP, f.view))
@@ -882,12 +891,6 @@ impl Graph<'_> {
             to = Some(landed);
             let words = aligned_by(landed, f.facts.timebase, step, landed != free);
             made.says = Some((p, words));
-            let plot = f.layout.plot;
-            let edge = match p.x {
-                x if x <= plot.left() + EDGE && x < from => -1.0,
-                x if x >= plot.right() - EDGE && x > from => 1.0,
-                _ => 0.0,
-            };
             if edge != 0.0 {
                 let dt = ui.input(|i| i.unstable_dt).min(EDGE_FRAME);
                 self.pan(f.view, -edge * plot.width() * dt, f.extent, memory);

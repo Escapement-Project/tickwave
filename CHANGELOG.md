@@ -190,6 +190,9 @@ A drag that starts at the very end of a row no longer trims the channel, and a c
 cursor. The bars that trim lie just outside the data, and Escape or Clear takes back the trim you
 just made.
 
+Dragging a recording's grip left, in a merge, moves it by the distance you drag. Both viewers
+scrolled the window for as long as you held the grip there, and the recording went with it.
+
 Save in the native viewer and on the Open page cuts a capture, and places its notes, where the view
 shows them. Where you left out the channel that began first, as an analog channel of a Saleae export
 can, both landed later than shown by the time between the starts, and a trim could lose the edges it
