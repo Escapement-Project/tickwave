@@ -165,9 +165,12 @@ A decoder's settings are each a flag, a whole number in a range, a choice of nam
 numbers, a time, or a decimal.
 
 A recipe gives a time with its unit, as "20 ms", "5 us" or "50 ns". Binding converts it to the
-nearest whole number of the analysis's ticks, and that's what the decoder reads. The wire source
-says how long a tick is, and a stacked analysis takes its chain's. Where the source doesn't say, a
-time of zero binds and any other is refused.
+analysis's ticks, which the decoder reads (`Bound::time`): the nearest whole number of them. A
+setting declared `SettingDecl::at_least` binds to the fewest that last as long, for a decoder that
+asks whether something lasted the setting: anything of fewer ticks is shorter. At 24 MHz, 50 ns is
+1.2 ticks, so the one gives 1 and the other 2. The wire source says how long a tick is, and a
+stacked analysis takes its chain's. Where the source doesn't say, a time of zero binds and any other
+is refused.
 
 A decimal (`SettingDecl::decimal`) declares its places, at most 18, and gives its range and default
 in units of its last place. The clock's `share`, for example, has 2 places, a range of 0 to 10,000
