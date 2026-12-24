@@ -17,6 +17,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
+pub(crate) use super::feed::FILL;
 pub use super::{
     feed::{Feed, Step},
     out::Batch,

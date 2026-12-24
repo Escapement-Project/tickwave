@@ -5,13 +5,10 @@ use super::window::{Known, Seam, Window};
 use crate::{
     contract::{
         Broke, Cut, LINES_AT_MOST, Levels,
-        run::{Batch, Feed, Step, WireRun},
+        run::{Batch, FILL, Feed, Step, WireRun},
     },
     output::{CutBy, Span, Tick},
 };
-
-/// About how many edges to read where no stretch is under way.
-const FILL: usize = 256;
 
 /// What a wire run's input came to, in the order it did. Each comes with what the decoder emitted.
 #[derive(Clone, Copy, Debug)]

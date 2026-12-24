@@ -2328,6 +2328,10 @@ fn a_forward_run_hands_each_item_over_whole_as_it_closes() {
     assert_eq!(h.seek(p, Tick::MIN).unwrap(), Seek::FromStart);
     run_all(&mut h);
     assert_eq!(h.handed(q).len(), want_q.len(), "from the start, all again");
+    h.hand_over_summaries(q);
+    h.seek(p, Tick::MIN).unwrap();
+    run_all(&mut h);
+    assert!(h.handed(q).is_empty(), "no kind of its is a summary kind");
     let (mut off, [o, _]) = host();
     run_all(&mut off);
     assert!(off.handed(o).is_empty(), "nothing where it is not asked");

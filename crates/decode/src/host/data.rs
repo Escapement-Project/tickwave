@@ -294,8 +294,8 @@ impl Host {
     }
 
     /// The checkpoint of wire analysis `a`'s chain that `data` holds, as `checkpoint_data` took it
-    /// once the wire analysis had taken its input to `consumed`, `edges` edges: each item held
-    /// to its schema and to the checkpoint's rules, and each decoder's state read as its own. A
+    /// once the wire analysis had taken its input to `consumed`, `edges` edges in all: each item
+    /// held to its schema and to the checkpoint's rules, and each decoder's state read as its own. A
     /// checkpoint that breaks a rule, or whose state a decoder refuses, is refused whole.
     pub fn checkpoint_from_data(
         &self,
@@ -358,7 +358,7 @@ impl Host {
                     generation: 0,
                 },
                 state: Some(s.decoder.clone()),
-                store: Store::restored(items, vec![]),
+                store: Store::restored(items),
                 seen,
                 stopped: None,
                 left_open: vec![],

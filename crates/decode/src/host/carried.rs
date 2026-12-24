@@ -2,7 +2,7 @@
 //! to those stacked on it as it comes, so a chain has nothing waiting between two steps.
 
 use super::{
-    AnalysisId, Bound, Host, Input, ReadError, Run, RunId, Window,
+    AnalysisId, Bound, Host, Input, ReadError, Run, RunId, Slot, Window,
     lines::{Fed, Lines},
 };
 use crate::{
@@ -216,7 +216,7 @@ impl Host {
     /// Where the host stopped analysis `a`'s forward run, and why, where its decoder broke a rule
     /// or is stacked on one that did.
     pub fn stopped(&self, a: AnalysisId) -> Option<&StoppedAt> {
-        self.analyses[a.index()].run.stopped.as_ref()
+        self.slot(a).run.stopped.as_ref()
     }
 
     /// The analysis whose decoder broke the rule that stopped analysis `a`'s forward run: `a`, or
@@ -232,14 +232,14 @@ impl Host {
     /// there: the first of them, and how many there were. It's a mistake of the decoder's, which
     /// should have closed them.
     pub fn left_open(&self, a: AnalysisId) -> (&[LeftOpen], u64) {
-        let run = &self.analyses[a.index()].run;
+        let run = &self.slot(a).run;
         (&run.left_open, run.left_open_total)
     }
 
     /// How far past its end a window derived of analysis `a`'s chain is read at first, in `a`'s
     /// ticks: 100 µs. Where an item needs more, it's read twice as far past each time.
     pub fn reads_past(&self, a: AnalysisId) -> Tick {
-        let tick = self.analyses[a.index()].bound.tick();
+        let tick = self.slot(a).bound.tick();
         tick.and_then(|t| PAST_TIME.ticks(t))
             .map_or(PAST, |t| t.max(1))
     }
@@ -359,10 +359,9 @@ impl Host {
 
     /// The runs stacked on run `id`.
     fn runs_on(&self, id: RunId) -> Vec<RunId> {
-        let stacked = self.analyses[id.analysis.index()].downstream.iter();
-        stacked
-            .filter_map(|&d| self.bound_to(d, id).map(|r| r.id))
-            .collect()
+        let stacked = self.slot(id.analysis).downstream.iter();
+        let on = |&d: &usize| self.analyses[d].runs().find(|r| r.bound == Some(id));
+        stacked.filter_map(on).map(|r| r.id).collect()
     }
 
     /// Tells stacked run `id` what its upstream's input came to.
@@ -403,21 +402,23 @@ impl Host {
         };
         let below = self.runs_on(id);
         let at_most = self.options.recent_at_most;
-        let slot = &mut self.analyses[a];
-        let Some(r) = std::iter::once(&mut slot.run)
-            .chain(&mut slot.windows)
-            .find(|r| r.id == id)
-        else {
+        let Slot {
+            def,
+            resolved,
+            run,
+            windows,
+            ..
+        } = &mut self.analyses[a];
+        let Some(r) = std::iter::once(run).chain(windows).find(|r| r.id == id) else {
             return;
         };
         let mut refused = None;
         r.store.pass(to);
         if !batch.items.is_empty() {
-            let (schema, whole) = (&slot.def.schema, !below.is_empty());
-            let (n, fault) = (r.store).admit(schema, &slot.resolved, batch, &mut r.seen, whole);
+            let (schema, whole) = (&def.schema, !below.is_empty());
+            let (n, fault) = (r.store).admit(schema, resolved, batch, &mut r.seen, whole);
             refused = fault.map(|(k, why)| (batch.items[k], why));
             batch.items.truncate(n);
-            self.stats.peak_batch = self.stats.peak_batch.max(n);
         }
         if let Some(floor) = floor.filter(|_| refused.is_none()) {
             r.frontier = r.frontier.max(floor);

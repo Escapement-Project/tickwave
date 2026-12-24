@@ -386,12 +386,6 @@ pub fn write_reporting(
             .collect(),
     };
     let index_of = |id: &str| (recipe.analyses.iter()).position(|a| a.id == id);
-    let root_of = |mut k: usize| {
-        while let Some(up) = recipe.analyses[k].upstream().and_then(index_of) {
-            k = up;
-        }
-        k
-    };
     let mut counters: Vec<Counter> = vec![];
     let mut summaries: Vec<Vec<rec::Item>> = vec![];
     for (k, &a) in ids.iter().enumerate() {
@@ -406,10 +400,12 @@ pub fn write_reporting(
     }
     let mut chains: Vec<Followed> = vec![];
     for k in 0..ids.len() {
-        if root_of(k) != k {
+        if chain_root(recipe, k) != k {
             continue;
         }
-        let members: Vec<usize> = (0..ids.len()).filter(|&m| root_of(m) == k).collect();
+        let members: Vec<usize> = (0..ids.len())
+            .filter(|&m| chain_root(recipe, m) == k)
+            .collect();
         let def = |&m: &usize| h.definition(ids[m]);
         let eligible = members.iter().all(|m| def(m).state != 0)
             && (members.iter()).any(|m| def(m).schema.kinds.iter().any(|kind| !kind.summary));
@@ -812,10 +808,8 @@ impl Reading {
     /// analysis where it has derived no window.
     pub fn summary_store(&self, a: AnalysisId) -> Result<Store, &str> {
         let items = self.summaries(a)?;
-        Ok(Store::restored(
-            items.iter().map(|i| (i.clone(), None)).collect(),
-            vec![],
-        ))
+        let items = items.iter().map(|i| (i.clone(), None));
+        Ok(Store::restored(items.collect()))
     }
 
     /// Puts each summary item the reading takes in place of the same item open in window chain
