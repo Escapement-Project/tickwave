@@ -554,6 +554,21 @@ test("not zoomed in, a press that moves is a click: the inset moves nowhere and 
   await expect(page.locator("#v")).toHaveAttribute("open", "");
 });
 
+test("a drag that begins on the plot selects none of the inset's text, nor the page's", async ({ page }) => {
+  const inset = await drawn(page, "&for");
+  await expect(inset.locator(".measure")).toContainText("kHz");
+  const box = (await inset.locator("canvas").boundingBox())!;
+  const [x, y] = [box.x + box.width * 0.6, box.y + 40];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  // Over the label above the plot, then the foot under it.
+  await page.mouse.move(x - 100, box.y - 30, { steps: 8 });
+  await page.mouse.move(x + 150, box.y + box.height + 12, { steps: 8 });
+  expect(await page.evaluate(() => getSelection()!.toString())).toBe("");
+  await page.mouse.up();
+  expect(await page.evaluate(() => getSelection()!.toString())).toBe("");
+});
+
 test("on a touch screen, one finger moves a zoomed-in inset along its span, and lifting it opens nothing", async ({ browser, browserName }) => {
   test.skip(browserName !== "chromium", "a touch that moves needs Chromium's DevTools protocol");
   const context = await browser.newContext({ hasTouch: true });

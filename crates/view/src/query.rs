@@ -508,6 +508,9 @@ pub struct Crowded {
     /// The pieces, each with the columns here it serves. An extend keeps the held answer's for
     /// the columns it keeps, and its own serve the columns from there on.
     pieces: Vec<(Range<usize>, Arc<Read>)>,
+    /// The channel's known spans over the columns and the pieces' buckets, as the newest query
+    /// places them: a gap can be reported after the buckets it lies in were read.
+    known: Vec<Range<i64>>,
     /// The recording's length, which the buckets are held to. The newest serves a held piece as
     /// well: a live recording's pieces hold only settled buckets, which end within the length
     /// they were read at, and a finished recording's length doesn't change.
@@ -539,19 +542,21 @@ impl Crowded {
     /// covers.
     fn dense(&self, k: usize) -> Dense {
         let mut bounds = Bounds::default();
+        let (mut t0, mut t1) = (0.0, 0.0);
         for (_, r) in self.pieces.iter().filter(|(serves, _)| serves.contains(&k)) {
             let (p, g) = (&r.piece, &r.grid);
-            let edge = |k: usize| g.x0 + k as f64 * g.per;
+            (t0, t1) = (g.x0 + k as f64 * g.per, g.x0 + (k + 1) as f64 * g.per);
             let ov = DigitalOverview {
                 bucket: 1 << p.shift,
                 start: p.first << p.shift,
                 density: &p.density,
                 duty: &p.duty,
             };
-            let (s, e) = (edge(k).max(p.ticks.0), edge(k + 1).min(p.ticks.1));
-            bounds.add(&ov, s, e, self.length);
+            bounds.add(&ov, t0.max(p.ticks.0), t1.min(p.ticks.1), self.length);
         }
-        bounds.dense()
+        let i = self.known.partition_point(|s| s.end as f64 <= t0);
+        let known = self.known.get(i).cloned().unwrap_or_default();
+        bounds.dense(t0, t1, known, self.length)
     }
 
     /// Its columns before `from`, with the pieces that serve them, as an extend keeps them.
@@ -568,18 +573,21 @@ impl Crowded {
         Self {
             columns,
             pieces,
+            known: Vec::new(),
             length: self.length,
         }
     }
 
     /// Adds `columns`, all at or past `from`, read from `pieces` on `grid`, each piece serving the
-    /// columns it reached from `from` on, and holds every bucket to `length`.
+    /// columns it reached from `from` on, and holds every bucket to `length` and to the known
+    /// spans of `place`, the channel's.
     fn extend(
         &mut self,
         from: usize,
         columns: impl Iterator<Item = usize>,
         pieces: Vec<OverviewPiece>,
         grid: Grid,
+        place: &ChannelPlace,
         length: i64,
     ) {
         self.columns.extend(columns);
@@ -588,6 +596,14 @@ impl Crowded {
             let serves = piece.reached.start.max(from)..piece.reached.end;
             let read = Read { piece, grid };
             self.pieces.push((serves, Arc::new(read)));
+        }
+        if let (Some((_, a)), Some((_, b))) = (self.pieces.first(), self.pieces.last())
+            && !self.columns.is_empty()
+        {
+            let start = a.piece.first << a.piece.shift;
+            let end = (b.piece.first + b.piece.density.len() as i64) << b.piece.shift;
+            let (x0, x1) = (grid.x0, grid.x0 + grid.count as f64 * grid.per);
+            self.known = known_spans(place, start.min(x0 as i64), end.max(x1.ceil() as i64));
         }
     }
 }
@@ -1115,7 +1131,7 @@ impl Recording {
                         // A busy column no piece read the edges of was read from overviews alone.
                         let busy = (from..g.count)
                             .filter(|&k| cols.state[k] == State::Busy && !cr.read[k]);
-                        crowded.extend(from, busy, cr.pieces, *g, self.length);
+                        crowded.extend(from, busy, cr.pieces, *g, &place.known(), self.length);
                         (cr.edges, crowded)
                     }
                     None => (None, Crowded::default()),

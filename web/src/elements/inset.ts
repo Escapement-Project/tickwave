@@ -45,7 +45,8 @@ figcaption { margin: 0 4px 2px; font-size: 12px; font-weight: 600; line-height: 
 canvas { display: block; }
 /* Over the plot: what the pointer and the keys reach. A link where the inset opens another page. */
 /* Two fingers zoom the trace, not the page. */
-.hit { position: absolute; inset: 0; display: block; border-radius: 4px; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+.hit { position: absolute; inset: 0; display: block; border-radius: 4px; touch-action: pan-y; -webkit-tap-highlight-color: transparent;
+  user-select: none; -webkit-user-select: none; }
 .hit:focus { outline: none; }
 .hit:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 2px; }
 .hit.opens { cursor: pointer; }
@@ -457,14 +458,15 @@ export class TickwaveInset extends TickwaveElement {
       this.forgetPersistences();
       this.#readSpans = [];
       sidecarAhead(src, annotations);
-      loadHead(src)
+      const head = loadHead(src);
+      this.opening(head);
+      head
         .then(async (head) => ({ ...head, annotations: await this.#annotated(head.src, annotations) }))
         .then(
           (l) => {
             if (this.#loadKey !== key) return;
             this.#loaded = l;
-            for (const e of l.annotations.errors) this.fail(named("TickwaveSidecarError", e));
-            for (const n of l.annotations.notes) this.note(n);
+            this.reportSidecar(l.annotations);
             this.#show();
             this.tellPersistences(this.persistences);
           },
@@ -947,6 +949,7 @@ export class TickwaveInset extends TickwaveElement {
       this.#layoutKey = key;
       this.#plot.resize(this.#width, null);
     }
+    this.rowsDrawn(this.#plot.layout!);
     this.#caption.parentElement!.classList.toggle("held", this.#alias !== null && this.#plot.held);
     const w = this.#window(l.info);
     if (w) {

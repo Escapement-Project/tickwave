@@ -420,6 +420,124 @@ fn a_file_cut_in_its_footer_or_trailer_is_repaired_to_the_file_it_was() {
     }
 }
 
+/// FORMAT.md, "In order": what follows a crash can be any bytes, of any kind and length, and a
+/// record that runs past the end of the file ends the reading before any limit on what a reader
+/// holds. Repair and a re-cut give what they give for the bare cut.
+#[test]
+fn stray_bytes_after_a_crash_end_the_reading_whatever_they_claim() {
+    use escapement_tickwave_format::recut::Recutter;
+    let ops = session();
+    let (file, at, _) = written(&ops, usize::MAX);
+    let flush = (ops.iter().rposition(|op| matches!(op, Op::Flush(_)))).unwrap();
+    let cut = &file[..at[flush] as usize];
+    let repaired = |bytes: &[u8]| {
+        let r = repair(bytes, 3).unwrap();
+        (r.keep, r.tail)
+    };
+    let recut = |bytes: &[u8]| {
+        let mut r = Recutter::new(options());
+        r.feed(bytes).unwrap();
+        r.finish().unwrap().tail
+    };
+    let bare = (repaired(cut), recut(cut));
+    for kind in 0..=u8::MAX {
+        for claims in [100, 64 << 20, (64 << 20) + 1, u32::MAX] {
+            let mut stray = cut.to_vec();
+            stray.push(kind);
+            stray.extend(claims.to_le_bytes());
+            stray.extend([b'x'; 60]);
+            let mut r = Reader::default();
+            r.feed(&stray);
+            while r.next_event().unwrap().is_some() {}
+            let ending = Ending::CutOff {
+                at: cut.len() as u64,
+            };
+            assert_eq!(r.end().unwrap(), ending, "kind {kind}, {claims} bytes");
+            assert!(
+                (repaired(&stray), recut(&stray)) == bare,
+                "kind {kind}, {claims} bytes"
+            );
+        }
+    }
+}
+
+/// A record longer than the reader holds, of a kind this version doesn't know and of one it does:
+/// refused once it is whole, and where its check doesn't match, the end of what the file holds.
+#[test]
+fn a_record_past_what_the_reader_holds_is_judged_once_whole() {
+    let opening = Writer::new(declaration(), options()).unwrap().take_output();
+    let max = opening.len();
+    for (kind, why) in [
+        (9, "a record of unknown kind 9".to_owned()),
+        (
+            Kind::Part as u8,
+            format!(
+                "the record at byte {max} holds 5000 bytes, more than this reader holds ({max})"
+            ),
+        ),
+    ] {
+        let mut file = opening.clone();
+        record::write_of(&mut file, kind, &[&[7; 5000]]);
+        for end in [max + 5, max + 3000, file.len() - 1, file.len()] {
+            let mut r = Reader::new(max);
+            r.feed(&file[..end]);
+            assert!(matches!(
+                r.next_event().unwrap(),
+                Some(Event::Declaration(_))
+            ));
+            match r.next_event() {
+                Err(e) if end == file.len() => assert_eq!(e.to_string(), why),
+                Ok(None) if end < file.len() => assert_eq!(
+                    r.end().unwrap(),
+                    Ending::CutOff { at: max as u64 },
+                    "kind {kind} to {end}"
+                ),
+                got => panic!("kind {kind} to {end}: {got:?}"),
+            }
+        }
+        *file.last_mut().unwrap() ^= 1;
+        let mut r = Reader::new(max);
+        r.feed(&file);
+        while r.next_event().unwrap().is_some() {}
+        assert_eq!(r.end().unwrap(), Ending::CutOff { at: max as u64 });
+    }
+}
+
+/// FORMAT.md, "Writing": a recorder that reports a loss still running at each flush leaves a file
+/// that says so wherever it is cut, and one that waits for the loss to end leaves the level known.
+#[test]
+fn a_loss_reported_at_each_flush_survives_a_crash_inside_it() {
+    for (as_it_goes, end, listed) in [
+        (true, 241, vec![(90, 160), (161, 240)]),
+        (false, 320, vec![]),
+    ] {
+        let mut w = Writer::new(declaration(), options()).unwrap();
+        w.edge(0, 85).unwrap();
+        let mut from = 90;
+        for flush in [160, 240, 320] {
+            if as_it_goes {
+                w.gap(
+                    0,
+                    Gap {
+                        from,
+                        to: flush,
+                        level: true,
+                    },
+                )
+                .unwrap();
+                from = flush + 1;
+            }
+            w.flush(flush).unwrap();
+        }
+        let r = repair(&w.take_output(), 3).unwrap();
+        let ChannelKind::Digital { end: e, gaps, .. } = &r.header.channels[0].data else {
+            panic!()
+        };
+        let gaps: Vec<(i64, i64)> = gaps.iter().map(|g| (g.from, g.to)).collect();
+        assert_eq!((*e, gaps), (end, listed), "as it goes: {as_it_goes}");
+    }
+}
+
 #[test]
 fn a_record_past_what_the_reader_holds_is_refused_rather_than_read_as_cut_off() {
     let (file, _, _) = written(&session(), usize::MAX);

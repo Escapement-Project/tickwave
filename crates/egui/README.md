@@ -216,6 +216,8 @@ graph draws the answer it holds, moved to the window on screen, and the trace sc
 followed window's columns sit at fixed ticks, so its answer's window ends a whole column on, and now
 scrolls the picture between columns. A query that failed is asked again three seconds after a frame
 first draws the failure, while nothing else asks, and the graph asks egui for a frame when it's due.
+One whose bytes fail with `io::ErrorKind::StaleNetworkFileHandle`, as a host says that another file
+has taken the place of the one it opened, waits for the window or the channels to change.
 
 
 `Viewer::answer` gives the latest answer, with the window's and the selection's statistics for your
@@ -410,7 +412,9 @@ frame waits on a query.
 - **A crowded pixel.** A pixel holding several edges reads their count over its time, its share
   of time high, and "zoom in to measure". Where the answer holds the edges these are exact.
   Where the pixel was read from an overview, they are the bounds its buckets give,
-  "3 to 5 edges in 1.250 µs" and "high 37.5 to 62.5 %".
+  "3 to 5 edges in 1.250 µs" and "high 37.5 to 62.5 %". Where the pixel or one of its buckets meets
+  a gap, or an end of what the channel knows, it reads the count alone: a bucket's time high takes
+  no account of either.
 - **Measuring.** A pulse with an edge outside the answer reads its level and "measuring…". Once
   the pointer has rested within it for 150 ms, the viewer's query thread finds the missing edges.
   It runs this ahead of a snapshot waiting to be applied, among the other queries. Moving within

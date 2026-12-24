@@ -42,6 +42,13 @@ pub enum Op {
         index: usize,
         fields: Fields,
     },
+    /// Sets the managed fields given and removes those `remove` names. Every other key stays as
+    /// the file has it, a managed one too, whatever it holds.
+    Change {
+        index: usize,
+        fields: Fields,
+        remove: Vec<String>,
+    },
     Remove {
         index: usize,
     },
@@ -244,8 +251,16 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
             let new = new_table(fields, !text[..before].trim().is_empty());
             Ok(splice.apply(None, Some((at, newlines(new, eol)))))
         }
-        Op::Replace { index, fields } => {
+        Op::Replace { index, fields } | Op::Change { index, fields, .. } => {
             in_range(*index)?;
+            let remove = match op {
+                Op::Change { remove, .. } => Some(remove.as_slice()),
+                _ => None,
+            };
+            if let Some(k) = (remove.into_iter().flatten()).find(|k| !MANAGED.contains(&k.as_str()))
+            {
+                return Err(Error(format!("the editor doesn't manage `{k}`")));
+            }
             let group = &layout.groups[*index];
             let mut doc = parsed.into_mut();
             let key = doc
@@ -257,7 +272,7 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
                 .as_array_of_tables_mut()
                 .and_then(|a| a.get_mut(*index))
                 .expect("the layout found the annotation");
-            set(table, fields);
+            set(table, fields, remove);
             // The header's line is kept as written; what follows it is rendered again.
             let mut table = table.clone();
             table.decor_mut().clear();
@@ -770,15 +785,18 @@ fn newlines(text: String, eol: &str) -> String {
     }
 }
 
-/// Sets the managed fields `fields` gives in `table`, and removes the others. A value that
-/// doesn't change keeps how it is written; one that changes keeps the spacing and comment around
-/// it. A new key goes after the managed keys that come before it in `MANAGED`.
-fn set(table: &mut Table, fields: &Fields) {
+/// Sets the managed fields `fields` gives in `table`, and removes those of the others that `remove`
+/// names, or all of them without it. A value that doesn't change keeps how it is written; one that
+/// changes keeps the spacing and comment around it. A new key goes after the managed keys that come
+/// before it in `MANAGED`.
+fn set(table: &mut Table, fields: &Fields, remove: Option<&[String]>) {
     let given = fields.values();
     let rank = |k: &str| MANAGED.iter().position(|m| *m == k);
     for (mine, key) in MANAGED.into_iter().enumerate() {
         let Some((_, value)) = given.iter().find(|(k, _)| *k == key) else {
-            table.remove(key);
+            if remove.is_none_or(|r| r.iter().any(|k| k == key)) {
+                table.remove(key);
+            }
             continue;
         };
         if let Some(item) = table.get_mut(key) {

@@ -77,7 +77,7 @@ pub fn until(h: &mut Harness<'_, Host>, done: impl Fn(&Folded) -> bool) -> Folde
         let f = drawn(h)
             .persistence
             .filter(|f| Some(f.id.as_str()) == table);
-        if f.as_ref().is_some_and(&done) && viewer(h).idle() && !viewer(h).fold_due() {
+        if f.as_ref().is_some_and(&done) && viewer(h).idle() {
             h.step();
             return drawn(h).persistence.expect("a persistence view");
         }

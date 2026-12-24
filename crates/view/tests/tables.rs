@@ -996,6 +996,7 @@ fn probe() {
                 &ov,
                 f(&a["t0"]),
                 f(&a["t1"]),
+                known(&a["known"]),
                 int(&a["length"]),
             ))
         }

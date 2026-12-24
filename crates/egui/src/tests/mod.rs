@@ -384,6 +384,7 @@ pub struct Gate {
     reads: Mutex<Option<u64>>,
     turn: Condvar,
     fail: AtomicBool,
+    replaced: AtomicBool,
     /// Microseconds each read takes at least.
     slow: std::sync::atomic::AtomicU64,
     /// Reads waiting for it to open.
@@ -408,6 +409,11 @@ impl Gate {
 
     pub fn fail(&self, fail: bool) {
         self.fail.store(fail, Ordering::Relaxed);
+    }
+
+    /// Whether a read that fails says that the file was replaced.
+    pub fn replaced(&self, replaced: bool) {
+        self.replaced.store(replaced, Ordering::Relaxed);
     }
 
     /// Each read takes at least `us` microseconds from now on.
@@ -466,7 +472,10 @@ impl Bytes for Gated {
             std::thread::sleep(Duration::from_micros(slow));
         }
         if self.gate.fail.load(Ordering::Relaxed) {
-            return Err(io::Error::other("unreadable"));
+            return Err(match self.gate.replaced.load(Ordering::Relaxed) {
+                true => io::Error::new(io::ErrorKind::StaleNetworkFileHandle, "replaced"),
+                false => io::Error::other("unreadable"),
+            });
         }
         self.bytes.read_at(offset, buf)
     }

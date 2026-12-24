@@ -19,6 +19,8 @@ use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::repair::{RepairError, repair};
 use escapement_tickwave_format::writer::{Compression, Finish, WriteError, WriteOptions, Writer};
 
+mod common;
+
 /// V and I, 32-bit codes, a sample every 1,500 ticks at 150 MHz; P, their product; and DIO0:
 /// verge's channels but for its range flags.
 fn verge() -> Declaration {
@@ -485,6 +487,133 @@ fn a_live_capture_with_a_long_pause_cut_anywhere_recovers_to_a_prefix() {
         all_samples[0].len(),
         "a cut in the footer keeps everything"
     );
+}
+
+/// A capture of V, I, T and DIO0, 1,000 samples of each analog one, whose recorder closes each
+/// channel's blocks at ticks of their own and writes no known-through record: all at sample 60, and
+/// then V's every 100 samples, I's every 130, T's every 90 and DIO0's every 250. P is I times V and
+/// Q is T times V. DIO0 loses samples 50 to 80, reported at 95, then 290 to 310 and 600 to 990,
+/// reported as they end.
+fn closed_apart() -> Vec<u8> {
+    let mut d = verge();
+    let mut t = d.channels[1].clone();
+    t.name = "T".into();
+    d.channels.push(t);
+    let derived = vec![
+        Derived::multiply("P", "W", "I", "V"),
+        Derived::multiply("Q", "K", "T", "V"),
+    ];
+    // The writer closes a derived channel's operands together, so it is told of none.
+    d.derived.clear();
+    let mut w = Writer::new(d.clone(), options(3).with_block_bytes(1)).unwrap();
+    for c in [0, 1, 3] {
+        w.run(c, 0, 0).unwrap();
+    }
+    for i in 0..1000i64 {
+        let (v, a) = pair(i as u64);
+        for (c, code) in [(0, v), (1, a), (3, v + a)] {
+            w.sample(c, code).unwrap();
+        }
+        let losses = [(95, 50, 80), (310, 290, 310), (990, 600, 990)];
+        let lost = |k: i64| losses.iter().any(|l| (l.1..=l.2).contains(&k));
+        if i % 40 == 0 && !lost(i) {
+            w.edge(2, i * 1500).unwrap();
+        }
+        for (at, from, to) in losses {
+            if i == at {
+                let (from, to) = (from * 1500, to * 1500);
+                let level = false;
+                w.gap(2, Gap { from, to, level }).unwrap();
+            }
+        }
+        let n = i + 1;
+        for (c, closes) in [
+            (0, n % 100 == 0),
+            (1, n % 130 == 33 && n > 60),
+            (3, n % 90 == 0),
+            (2, n % 250 == 0),
+        ] {
+            if closes || n == 60 {
+                w.promise_channel(c, n * 1500).unwrap();
+            }
+        }
+    }
+    common::redeclared(&w.take_output(), &d.with_derived(derived))
+}
+
+/// FORMAT.md, "Repairing a cut-off file", step 2: with no known-through record, a file cut off keeps
+/// every whole block, but for the samples one operand of a derived channel holds past another, and a
+/// loss reported since. Repair keeps the bytes where a cut gives that, and leaves the rest to a
+/// re-cut, which gives the same content and says what it left out.
+#[test]
+fn operands_that_close_apart_lose_only_what_one_holds_past_another() {
+    let file = closed_apart();
+    let rs = records(&file);
+    let (mut kept, mut recuts) = (0, 0);
+    for k in 2..=rs.len() {
+        let end = rs.get(k).map_or(file.len(), |r| r.1);
+        let bytes = &file[..end];
+        // Where each channel's last whole block ends, the samples or edges to there, and the losses
+        // reported.
+        let (mut ends, mut counts, mut gaps) = ([0i64; 4], [0u64; 4], Vec::new());
+        for r in &rs[..k] {
+            if r.0 == Kind::Block as u8 {
+                let head = BlockHead::parse(&r.2).unwrap().0;
+                ends[head.channel as usize] = head.end;
+                counts[head.channel as usize] += u64::from(head.word & 0x7fff_ffff);
+            } else if r.0 == Kind::Gap as u8 {
+                gaps.push(record::parse_gap(&r.2).unwrap().1);
+            }
+        }
+        let pairs = [counts[0], counts[1], counts[3]].into_iter().min().unwrap();
+        let length = ends[2].max(pairs as i64 * 1500);
+        let mut rc = Recutter::new(options(3));
+        rc.feed(bytes).unwrap();
+        let trimmed = rc.trimmed();
+        let recut = match rc.finish() {
+            Ok(f) => f.header,
+            Err(_) if length == 0 => continue,
+            Err(e) => panic!("cut at {end}: {e}"),
+        };
+        for (c, name) in [(0, "V"), (1, "I"), (3, "T")] {
+            let ChannelKind::Analog { count, .. } = recut.channels[c].data else {
+                panic!()
+            };
+            assert_eq!(count, pairs, "cut at {end}");
+            let more = counts[c] - pairs;
+            let said = (trimmed.iter())
+                .find(|t| t.starts_with(&format!("channel {name}: ")))
+                .map(|t| t.split(' ').nth(2).unwrap().parse().unwrap());
+            assert_eq!(
+                said,
+                (more > 0).then_some(more),
+                "cut at {end}: {trimmed:?}"
+            );
+        }
+        let ChannelKind::Digital { edges, end: to, .. } = recut.channels[2].data else {
+            panic!()
+        };
+        let reached = gaps.iter().find(|g| g.to >= ends[2]);
+        let want = reached.map_or(ends[2], |g| g.from.min(ends[2]));
+        assert_eq!(
+            (recut.length, edges, to),
+            (length, counts[2], want),
+            "cut at {end}"
+        );
+        match repair(bytes, 3) {
+            Ok(r) => {
+                assert_eq!(r.header.content_id, recut.content_id, "cut at {end}");
+                assert_eq!(r.trimmed, trimmed, "cut at {end}");
+                kept += 1;
+            }
+            Err(e @ (RepairError::OperandsApart { .. } | RepairError::GapRecordKept { .. })) => {
+                assert!(e.recuts());
+                recuts += 1;
+            }
+            Err(e) => panic!("cut at {end}: {e}"),
+        }
+    }
+    assert!(kept > 3 && recuts > 20, "{kept} kept, {recuts} re-cut");
 }
 
 /// Without a known-through record each channel keeps its blocks, but a derived channel's operands
@@ -1229,8 +1358,8 @@ fn an_operand_sample_its_partner_never_pairs_is_refused() {
 }
 
 /// Verify takes a file's overview blocks in any order across channels and levels: a live
-/// writer's, flushed each 1,000 samples, the encoder's of the same content, and the encoder's with
-/// its overview records moved coarsest first.
+/// writer's, flushed each 1,000 samples, the encoder's of the same content, the encoder's with its
+/// overview records moved coarsest first, and with each channel's records before the next one's.
 #[test]
 fn verify_takes_the_overview_blocks_of_a_span_in_any_order() {
     use escapement_tickwave_format::encode::{Options, encode};
@@ -1348,60 +1477,46 @@ fn verify_takes_the_overview_blocks_of_a_span_in_any_order() {
     let at = footer.trailer.footer_offset as usize;
     let fixed = escapement_tickwave_format::repair::repair(&reordered[..at], 3).unwrap();
     assert_eq!(fixed.header.content_id, footer.header.content_id);
+    // And one channel's whole overview before another's first block, which each settles for itself:
+    // repair keeps every byte before the pages, and writes the rest as they were.
+    let apart = channel_by_channel(&encoded);
+    assert!(order(&apart) != b);
+    verify(&apart[..], model()).unwrap();
+    let pages = records(&apart)
+        .into_iter()
+        .find(|r| r.0 == Kind::IndexPage as u8);
+    let pages = pages.unwrap().1;
+    let fixed = escapement_tickwave_format::repair::repair(&apart[..pages], 3).unwrap();
+    assert_eq!(fixed.keep, pages as u64);
+    assert!([&apart[..pages], &fixed.tail].concat() == apart);
 }
 
-/// `file` with each run of adjacent overview block records stably sorted coarsest level first,
-/// and each index page of overview rows rewritten to where its rows' frames now lie.
+/// `file` with each run of adjacent overview block records stably sorted coarsest level first.
 fn reordered(file: &[u8]) -> Vec<u8> {
-    use escapement_tickwave_format::header::OverviewRow;
-    use std::collections::HashMap;
     let rs = records(file);
-    let mut out = file.to_vec();
-    // Old frame offset to new.
-    let mut moved: HashMap<u64, u64> = HashMap::new();
-    let head_len = record::PAYLOAD_AT + record::OverviewHead::LEN;
-    let mut i = 0;
-    while i < rs.len() {
-        if rs[i].0 != Kind::OverviewBlock as u8 {
-            i += 1;
-            continue;
+    let mut order: Vec<usize> = (0..rs.len()).collect();
+    for run in order.chunk_by_mut(|&a, &b| rs[a].0 == rs[b].0) {
+        if rs[run[0]].0 == Kind::OverviewBlock as u8 {
+            run.sort_by_key(|&r| {
+                std::cmp::Reverse(record::OverviewHead::parse(&rs[r].2).unwrap().0.shift)
+            });
         }
-        let mut j = i;
-        while j < rs.len() && rs[j].0 == Kind::OverviewBlock as u8 {
-            j += 1;
-        }
-        let run = &rs[i..j];
-        let mut sorted: Vec<&(u8, usize, Vec<u8>)> = run.iter().collect();
-        sorted
-            .sort_by_key(|r| std::cmp::Reverse(record::OverviewHead::parse(&r.2).unwrap().0.shift));
-        let mut at = run[0].1;
-        for r in sorted {
-            let len = record::FRAMING + r.2.len();
-            out[at..at + len].copy_from_slice(&file[r.1..r.1 + len]);
-            moved.insert((r.1 + head_len) as u64, (at + head_len) as u64);
-            at += len;
-        }
-        i = j;
     }
-    for r in &rs {
-        // An index page of an overview level's rows.
-        if r.0 != Kind::IndexPage as u8 || r.2[4] != 1 || r.2[6] != 0 {
-            continue;
-        }
-        let mut payload = r.2.clone();
-        for row in payload[PAGE_HEAD..]
-            .as_chunks_mut::<{ OverviewRow::SIZE }>()
-            .0
-        {
-            let mut parsed = OverviewRow::parse(row);
-            parsed.offset = moved[&parsed.offset];
-            let mut bytes = Vec::new();
-            parsed.write(&mut bytes);
-            row.copy_from_slice(&bytes);
-        }
-        let mut page = Vec::new();
-        record::write(&mut page, Kind::IndexPage, &[&payload]);
-        out[r.1..r.1 + page.len()].copy_from_slice(&page);
-    }
-    out
+    common::permuted(file, &order)
+}
+
+/// `file`, never flushed, with each channel's blocks and then its overview blocks, the last ones
+/// included, before the next channel's first block, the channels from the last to the first, and a
+/// derived channel's overview blocks after its operands'.
+fn channel_by_channel(file: &[u8]) -> Vec<u8> {
+    let rs = records(file);
+    let mut order: Vec<usize> = (0..rs.len()).collect();
+    let pages = (rs.iter().position(|r| r.0 == Kind::IndexPage as u8)).unwrap();
+    // A block, run or overview block record's payload starts with its channel.
+    order[1..pages].sort_by_key(|&i| {
+        let c = u32::from_le_bytes(rs[i].2[..4].try_into().unwrap());
+        let overview = rs[i].0 == Kind::OverviewBlock as u8;
+        (if c < 3 { 2 - c } else { c }, overview)
+    });
+    common::permuted(file, &order)
 }

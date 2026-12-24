@@ -405,12 +405,6 @@ impl Viewer {
         self.shared.slot().fold.counts.clone()
     }
 
-    /// Whether the query thread has fold work it hasn't taken up.
-    #[cfg(test)]
-    pub(crate) fn fold_due(&self) -> bool {
-        self.shared.slot().fold.due()
-    }
-
     /// Has every slice of the fold panic from now on.
     #[cfg(test)]
     pub(crate) fn panic_fold_slices(&self) {
@@ -908,7 +902,7 @@ mod tests {
     /// Waits until the query thread has nothing to run, the fold's work among it.
     fn settle(viewer: &Viewer) {
         for _ in 0..100_000 {
-            if viewer.idle() && !viewer.fold_due() {
+            if viewer.idle() {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_micros(200));
@@ -1220,7 +1214,7 @@ mod tests {
         assert!(f.image.is_none() && !f.state.complete);
         let slices = viewer.fold_counts().slices;
         std::thread::sleep(std::time::Duration::from_millis(50));
-        assert!(viewer.idle() && !viewer.fold_due());
+        assert!(viewer.idle());
         assert_eq!(viewer.fold_counts().slices, slices, "no slice since");
     }
 

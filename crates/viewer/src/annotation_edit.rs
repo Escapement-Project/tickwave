@@ -1157,7 +1157,9 @@ impl Document {
     /// text, so the plot shows it without a save, and the list is built again.
     fn apply(&mut self, ctx: &egui::Context, op: Op) {
         let after = match op {
-            Op::Insert { index, .. } | Op::Replace { index, .. } => After::Show(index),
+            Op::Insert { index, .. } | Op::Replace { index, .. } | Op::Change { index, .. } => {
+                After::Show(index)
+            }
             Op::Move { from, to } => After::Moved { from, to },
             Op::Remove { .. } => After::Removed,
             Op::Decode { .. } => After::Decoders,
