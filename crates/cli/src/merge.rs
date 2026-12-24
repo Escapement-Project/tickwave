@@ -142,13 +142,13 @@ fn anchor_inputs(
             Given::Annotation(id) => {
                 let registry =
                     registry.get_or_insert_with(escapement_tickwave_decoders::recipe::registry);
-                merge::Anchor::Tick(annotation_start(registry, path, &id).map_err(|e| {
+                annotation_anchor(registry, path, &id).map_err(|e| {
                     anyhow::anyhow!(
                         "input {} ({}): its anchor {text}: {e:#}",
                         j + 1,
                         stem_of(path)
                     )
-                })?)
+                })?
             }
         };
         settings.inputs[j].anchor = Some(anchor);
@@ -156,14 +156,14 @@ fn anchor_inputs(
     Ok(())
 }
 
-/// The start of the annotation `id` in the sidecar a merge takes with the recording at `path`,
+/// The annotation `id` as an anchor, in the sidecar a merge takes with the recording at `path`,
 /// the one it bundles or else the one beside it, resolved as `annotations check --decode`
 /// resolves it.
-fn annotation_start(
+fn annotation_anchor(
     registry: &escapement_tickwave_decode::recipe::Registry,
     path: &Path,
     id: &str,
-) -> Result<i64> {
+) -> Result<merge::Anchor> {
     let (mut file, _, footer) = read_footer(path)?;
     let (sidecar, files, checked) = match record::bundled(path, &mut file, &footer)? {
         Some((name, files)) => {
@@ -192,7 +192,14 @@ fn annotation_start(
     }
     (annotations.iter())
         .find(|a| a["id"] == id)
-        .and_then(|a| a["start"].as_i64())
+        .and_then(|a| {
+            let channels = a["channels"].as_array().into_iter().flatten();
+            Some(merge::Anchor::Annotation {
+                start: a["start"].as_i64()?,
+                channels: (channels.filter_map(|c| c.as_str()).map(str::to_owned)).collect(),
+                measure: a["measure"]["channel"].as_str().map(str::to_owned),
+            })
+        })
         .with_context(|| format!("{} has no annotation {id:?}", sidecar.display()))
 }
 

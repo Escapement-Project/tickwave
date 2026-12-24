@@ -176,6 +176,16 @@ export function formatInterval(ticks: number, timebase: Ratio, step: Ratio = ONE
   return figure(() => formatScaled(roundAt(held(big(ticks) * big(timebase.den)), big(timebase.num), p), p, TIME_UNITS), PAST);
 }
 
+/** `formatInterval` of a number of ticks that need not be whole, as a crowded pixel's time is where
+ * an end of the channel's data cuts it. */
+export function formatPartInterval(ticks: number, timebase: Ratio, step: Ratio): string {
+  const p = tickPlace(timebase, step);
+  return figure(() => {
+    const [n, d] = rational(ticks);
+    return formatScaled(roundAt(held(n * big(timebase.den)), held(d * big(timebase.num)), p), p, TIME_UNITS);
+  }, PAST);
+}
+
 /**
  * An interval of `ticks` of a source's own ticks, each `m` of the recording's, to the digit of
  * the source's tick: a channel's move or kept span, which its header states in its source's ticks.
@@ -225,16 +235,30 @@ export function formatRate(periods: number, span: number, timebase: Ratio, runs 
 }
 
 /**
- * The mean of `periods` periods that together span `span` ticks: span / periods ticks. By the rule
- * above the span is wrong by less than `runs` ticks, so the mean is uncertain by runs / periods
- * ticks, and may carry digits finer than one tick.
+ * `formatRate` over `span` of a source's own ticks, each `m` of the recording's: a rate read within
+ * one channel. The span is wrong by less than `runs` of the source's ticks.
  */
-export function formatMeanPeriod(periods: number, span: number, timebase: Ratio, runs = 1, step: Ratio = ONE): string | null {
+export function formatSourceRate(periods: number, span: number, timebase: Ratio, runs: number, m: Ratio): string | null {
   if (periods <= 0 || span <= 0 || runs <= 0) return null;
   return figure(() => {
-    const n = held(big(span) * big(timebase.den));
-    const d = held(big(periods) * big(timebase.num));
-    const p = placeOf(held(big(runs) * big(step.num) * big(timebase.den)), held(d * big(step.den)));
+    const n = held(big(periods) * big(timebase.num) * big(m.den));
+    const d = held(big(span) * big(timebase.den) * big(m.num));
+    const p = placeOf(held(n * big(runs)), held(d * big(span)));
+    return formatScaled(roundAt(n, d, p), p, RATE_UNITS);
+  }, PAST);
+}
+
+/**
+ * The mean of `periods` periods that together span `span` of a source's own ticks, each `m` of the
+ * recording's. By `formatRate`'s rule the span is wrong by less than `runs` ticks, so the mean is
+ * uncertain by runs / periods ticks, and may carry digits finer than one tick.
+ */
+export function formatSourceMeanPeriod(periods: number, span: number, timebase: Ratio, runs: number, m: Ratio): string | null {
+  if (periods <= 0 || span <= 0 || runs <= 0) return null;
+  return figure(() => {
+    const n = held(big(span) * big(timebase.den) * big(m.num));
+    const d = held(big(periods) * big(timebase.num) * big(m.den));
+    const p = placeOf(held(big(runs) * big(m.num) * big(timebase.den)), d);
     return formatScaled(roundAt(n, d, p), p, TIME_UNITS);
   }, PAST);
 }
@@ -278,27 +302,30 @@ export const DISTINCT_AT_MOST = 2 ** 21;
  * bounded however long the span. */
 export const PIECE_EDGES = 2 ** 20;
 
+/** The periods of a digital channel's running clock (ANNOTATIONS.md, "Measures"), its times in the
+ * channel's source's ticks, each `m` of the recording's (FORMAT.md, "Sources"):
+ * `formatSourceInterval` writes one. */
 export interface PeriodStats {
   /** Periods between consecutive rising edges. */
   readonly count: number;
-  /** In ticks. The median of an even count is the lower middle, so it is a period that occurred.
-   * Null past `DISTINCT_AT_MOST` distinct periods. */
-  readonly median: number | null;
-  readonly min: number;
-  readonly max: number;
+  /** The median of an even count is the lower middle, so it is a period that occurred. Null past
+   * `DISTINCT_AT_MOST` distinct periods. */
+  readonly sourceMedian: number | null;
+  readonly sourceMin: number;
+  readonly sourceMax: number;
   /**
    * The running clock: the periods inside Tukey's fences (ANNOTATIONS.md, "Measures"). The fences
    * keep a clock's jitter and quantisation, and drop pauses and stretched cycles that occur in
    * fewer than a quarter of the periods. `used` periods, in `runs` runs of consecutive periods,
-   * summing to `span` ticks; a gap ends a run. Past `DISTINCT_AT_MOST` distinct periods no fence is
-   * set: every period, in a run between each two gaps.
+   * summing to `sourceSpan` ticks; a gap ends a run. Past `DISTINCT_AT_MOST` distinct periods no
+   * fence is set: every period, in a run between each two gaps.
    */
   readonly used: number;
   readonly runs: number;
-  readonly span: number;
+  readonly sourceSpan: number;
 }
 
-/** A gap's end: the tick where the level is known again, and the level from there. */
+/** A gap's end: the source tick where the level is known again, and the level from there. */
 export type GapEnd = readonly [tick: number, level: 0 | 1];
 
 /** A sorted list of distinct periods and how many times each occurs. */
@@ -355,7 +382,8 @@ function merged(a: Counts, b: Counts): Counts {
  * (`fences`), finds the periods inside them in order: how many, in how many runs, and their sum.
  * Past `distinctAtMost` distinct periods the counts are dropped, no second pass is wanted, and only
  * the count, least, most, sum and runs are kept. Each gap's end in the span goes to `gap`, in order
- * with the edges, in both passes: no period spans a gap.
+ * with the edges, in both passes: no period spans a gap. Edges are given in the channel's source's
+ * ticks.
  */
 export class PeriodCounter {
   readonly #level: 0 | 1;
@@ -471,7 +499,8 @@ export class PeriodCounter {
     this.#merge();
     const n = this.#count;
     if (n === 0 || !this.#counts) return null;
-    // Tukey's fences: Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], IQR at least one tick.
+    // Tukey's fences: Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], IQR at least one tick, the
+    // source's.
     const q1 = this.#at(Math.floor((n - 1) / 4));
     const q3 = this.#at(Math.ceil((3 * (n - 1)) / 4));
     const iqr = Math.max(q3 - q1, 1);
@@ -502,20 +531,31 @@ export class PeriodCounter {
   stats(): PeriodStats | null {
     const count = this.#count;
     if (count === 0) return null;
-    const [min, max] = [this.#min, this.#max];
-    if (!this.#counts || !this.#fence) return { count, median: null, min, max, used: count, runs: this.#runs, span: this.#sum };
+    const [sourceMin, sourceMax] = [this.#min, this.#max];
+    if (!this.#counts || !this.#fence) return { count, sourceMedian: null, sourceMin, sourceMax, used: count, runs: this.#runs, sourceSpan: this.#sum };
     const { used, runs, span } = this.#fence;
-    return { count, median: this.#at((count - 1) >> 1), min, max, used, runs, span };
+    return { count, sourceMedian: this.#at((count - 1) >> 1), sourceMin, sourceMax, used, runs, sourceSpan: span };
   }
 }
 
+/** A digital channel's edges over a span in its source's ticks, as `sourceEdges` in source.ts
+ * reads them. */
+export interface SourceEdges {
+  /** The level before the first edge. */
+  readonly level: 0 | 1;
+  readonly ticks: ArrayLike<number>;
+  /** The ends of the span's gaps, in order. */
+  readonly gapEnds: readonly GapEnd[];
+  /** How many of the recording's ticks one of the source's lasts. */
+  readonly m: Ratio;
+}
+
 /**
- * Periods measured rising edge to rising edge. `level` is the level before `ticks[0]`, and
- * `gapEnds` the ends of the span's gaps, in order (`gapEnds` in source.ts): no period spans a gap.
- * Null when there are fewer than two rising edges with no gap between them. Past `distinctAtMost`
- * distinct periods (`PeriodCounter`) the median is null and no fence is set.
+ * Periods measured rising edge to rising edge: no period spans a gap. Null when there are fewer
+ * than two rising edges with no gap between them. Past `distinctAtMost` distinct periods
+ * (`PeriodCounter`) the median is null and no fence is set.
  */
-export function periodStats(level: 0 | 1, ticks: ArrayLike<number>, gapEnds: readonly GapEnd[], distinctAtMost = DISTINCT_AT_MOST): PeriodStats | null {
+export function periodStats({ level, ticks, gapEnds }: SourceEdges, distinctAtMost = DISTINCT_AT_MOST): PeriodStats | null {
   const counter = new PeriodCounter(level, distinctAtMost);
   feed(counter, ticks, gapEnds, (t) => counter.edge(t));
   if (counter.fences()) feed(counter, ticks, gapEnds, (t) => counter.again(t));
@@ -524,7 +564,7 @@ export function periodStats(level: 0 | 1, ticks: ArrayLike<number>, gapEnds: rea
 
 /** `ticks` to `counter` through `pass`, each of `gapEnds` to its `gap` before the first edge past
  * it, and those after the last edge after it. */
-export function feed(counter: PeriodCounter, ticks: ArrayLike<number>, gapEnds: readonly GapEnd[], pass: (tick: number) => void): void {
+function feed(counter: PeriodCounter, ticks: ArrayLike<number>, gapEnds: readonly GapEnd[], pass: (tick: number) => void): void {
   let next = 0;
   for (let i = 0; i < ticks.length; i++) {
     for (; next < gapEnds.length && gapEnds[next][0] <= ticks[i]; next++) counter.gap(gapEnds[next][1]);
@@ -533,14 +573,14 @@ export function feed(counter: PeriodCounter, ticks: ArrayLike<number>, gapEnds: 
   for (; next < gapEnds.length; next++) counter.gap(gapEnds[next][1]);
 }
 
-/** The running clock's rate, with its digits. */
-export function formatClockRate(s: PeriodStats, timebase: Ratio, step: Ratio = ONE): string {
-  return formatRate(s.used, s.span, timebase, s.runs, step)!;
+/** The running clock's rate, with its digits, `m` the channel's source's. */
+export function formatClockRate(s: PeriodStats, timebase: Ratio, m: Ratio): string {
+  return formatSourceRate(s.used, s.sourceSpan, timebase, s.runs, m)!;
 }
 
-/** The running clock's period, with its digits. */
-export function formatClockPeriod(s: PeriodStats, timebase: Ratio, step: Ratio = ONE): string {
-  return formatMeanPeriod(s.used, s.span, timebase, s.runs, step)!;
+/** The running clock's period, as `formatClockRate`. */
+export function formatClockPeriod(s: PeriodStats, timebase: Ratio, m: Ratio): string {
+  return formatSourceMeanPeriod(s.used, s.sourceSpan, timebase, s.runs, m)!;
 }
 
 /**
@@ -549,7 +589,7 @@ export function formatClockPeriod(s: PeriodStats, timebase: Ratio, step: Ratio =
  * pauses not set aside, past 2,097,152 distinct periods".
  */
 export function clockNote(s: PeriodStats): string {
-  if (s.median === null) return `mean of ${formatCount(s.count)} periods: no median, and pauses not set aside, past ${formatCount(DISTINCT_AT_MOST)} distinct periods`;
+  if (s.sourceMedian === null) return `mean of ${formatCount(s.count)} periods: no median, and pauses not set aside, past ${formatCount(DISTINCT_AT_MOST)} distinct periods`;
   if (s.used === 1) return s.count === 1 ? "one period" : `one of ${formatCount(s.count)} periods`;
   return s.used === s.count ? `mean of ${formatCount(s.count)} periods` : `mean of ${formatCount(s.used)} of ${formatCount(s.count)} periods`;
 }
@@ -620,21 +660,19 @@ export interface Reading {
 }
 
 /**
- * A `measure` reading (ANNOTATIONS.md, "Measures") over a span's edges: `ticks` are the edges at
- * ticks in [start, end), as `Source.edges` returns them, `level` the level before the first, and
- * `gapEnds` the ends of the span's gaps, as `periodStats` takes them. `rate` and `period` read the
- * running clock; `duration` the time from the first edge to the last, of either polarity, to the
- * tick of the channel's source: `step` is that tick in axis ticks, its `m` (`readingStep`). Null
- * when the span has too few edges to say anything.
+ * A `measure` reading (ANNOTATIONS.md, "Measures") over a span's edges. `rate` and `period` read the
+ * running clock; `duration` the time from the first edge to the last, of either polarity. Null when
+ * the span has too few edges to say anything.
  */
-export function measureReading(what: MeasureKind, level: 0 | 1, ticks: ArrayLike<number>, gapEnds: readonly GapEnd[], timebase: Ratio, step: Ratio): Reading | null {
+export function measureReading(what: MeasureKind, edges: SourceEdges, timebase: Ratio): Reading | null {
+  const { ticks, m } = edges;
   if (what === "duration") {
     if (ticks.length < 2) return null;
-    return { value: formatInterval(ticks[ticks.length - 1] - ticks[0], timebase, step), note: "first edge to last" };
+    return { value: formatSourceInterval(ticks[ticks.length - 1] - ticks[0], timebase, m), note: "first edge to last" };
   }
-  const stats = periodStats(level, ticks, gapEnds);
+  const stats = periodStats(edges);
   if (!stats) return { value: "\u2013", note: "no full period" };
-  return { value: what === "rate" ? formatClockRate(stats, timebase, step) : formatClockPeriod(stats, timebase, step), note: clockNote(stats) };
+  return { value: what === "rate" ? formatClockRate(stats, timebase, m) : formatClockPeriod(stats, timebase, m), note: clockNote(stats) };
 }
 
 /** A download size: 4828 bytes is 4.7 KiB. */
