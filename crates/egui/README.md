@@ -221,7 +221,9 @@ has taken the place of the one it opened, waits for the window or the channels t
 
 
 `Viewer::answer` gives the latest answer, with the window's and the selection's statistics for your
-panel. `Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query
+panel. A float channel's take every sample of the span, so where no panel shows the window's, turn
+them off with `Graph::window_statistics(false)`: else a capture is read whole as it opens.
+`Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query
 runs, a follow-up included, so the answer drawn may be older than the view. Once it's false, the
 answer is of the last snapshot given, unless `Viewer::failure` says why not. `Viewer::failure` says
 why the last query or snapshot failed. A query's failure stays until a query's answer lands, a retry

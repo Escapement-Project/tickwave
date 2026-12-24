@@ -1400,6 +1400,7 @@ impl Capture {
                         .cursors(&mut self.cursors)
                         .press(press)
                         .motion(escapement_tickwave_desktop::motion(ui.ctx()))
+                        .window_statistics(false)
                         .value_gestures(!self.fitted)
                         .persistence(self.folding.persistence.as_deref());
                 if let Some(shaping) = self.stage.shaping_mut() {

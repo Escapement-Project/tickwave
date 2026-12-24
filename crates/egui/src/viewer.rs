@@ -75,6 +75,8 @@ pub(crate) struct Request {
     pub strip: Option<(usize, u32)>,
     /// The lanes' columns over the extent, which a lane draws past `around`.
     pub fallbacks: Vec<(usize, u32)>,
+    /// The answer holds the window's statistics, before the selection's.
+    pub measures_window: bool,
     pub selection: Option<Range<i64>>,
     pub markers: MarkerQuery,
 }
@@ -90,7 +92,7 @@ impl Request {
     pub(crate) fn query(&self, extent: Option<&Range<i64>>, live: bool) -> Query {
         let window = self.window.resolve(extent, self.now);
         let mut q = Query::new(window.clone(), self.columns);
-        q.statistics = std::iter::once(window)
+        q.statistics = (self.measures_window.then_some(window).into_iter())
             .chain(self.selection.clone())
             .collect();
         q.channels = self.channels.clone();
@@ -811,8 +813,9 @@ impl Viewer {
         bytes.release();
     }
 
-    /// The latest answer: the window's and the selection's statistics for a host's panel, and the
-    /// marker pages its `Extras` asked for.
+    /// The latest answer: the window's statistics, where the graph asks for them
+    /// (`Graph::window_statistics`), and the selection's for a host's panel, and the marker pages its
+    /// `Extras` asked for.
     pub fn answer(&self) -> Option<Arc<Answer>> {
         self.shared
             .slot()
@@ -1632,6 +1635,7 @@ mod tests {
             flags: Vec::new(),
             strip: None,
             fallbacks: Vec::new(),
+            measures_window: true,
             selection: None,
             markers: MarkerQuery::default(),
         };

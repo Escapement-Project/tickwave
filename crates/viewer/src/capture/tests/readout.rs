@@ -169,6 +169,10 @@ fn the_readouts_lines_on_energy() {
     capture.cursors.place_at(96_000);
     capture.state.selection = Some(0..96_000);
     let lines = capture.settled();
+    // The window's statistics would read a float channel whole as it opens.
+    let measured = capture.viewer.answer().unwrap().statistics.clone();
+    assert_eq!(measured.len(), 1, "the selection's alone");
+    assert_eq!(measured[0].interval, 0..96_000);
     let channel = |name: &str| {
         let c = capture.viewer.recording(|r| r.channel(name)).unwrap();
         capture.channels[c].clone()

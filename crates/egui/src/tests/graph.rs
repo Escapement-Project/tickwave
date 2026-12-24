@@ -511,6 +511,56 @@ fn selection_statistics_stay_fixed_when_the_window_changes() {
     panic!("the selection's statistics stayed");
 }
 
+/// Without the window's statistics a float channel is drawn from its overview, its samples read only
+/// where the window ends; with them, all are read. A selection's are read as it is made.
+#[test]
+fn a_float_channel_is_read_whole_only_for_the_windows_statistics() {
+    const N: i64 = 2_000_000;
+    let timebase = Ratio::integer(1_000_000).unwrap();
+    let kind = DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), AnalogCoding::F32);
+    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+    let channels = vec![DeclaredChannel::new("V".into(), kind)];
+    let declaration = Declaration::new(timebase, channels, vec![source]);
+    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
+    let mut file = w.take_output();
+    w.run(0, 0, 0).unwrap();
+    for i in 0..N {
+        w.sample(0, (i as f32 * 0.37).sin()).unwrap();
+        if i % 1000 == 0 {
+            w.promise(i).unwrap();
+            file.extend(w.take_output());
+        }
+    }
+    file.extend(w.take_output());
+    file.extend(w.finish(N, &[], Finish::default()).unwrap().tail);
+    let opened = |window_statistics| {
+        let mut h = harness(ViewState::default());
+        let (viewer, reads) = super::annotate::logged(&h.ctx, file.clone());
+        // What opening it takes is the same either way.
+        reads.clear();
+        let host = h.state_mut();
+        (host.trace, host.flag, host.lanes) = (Some(0), None, vec![]);
+        (host.viewer, host.window_statistics) = (Some(viewer), window_statistics);
+        wait(&mut h);
+        (h, reads)
+    };
+    let (_h, reads) = opened(true);
+    let whole = reads.log().len();
+    let (mut h, reads) = opened(false);
+    let drawn = reads.log().len();
+    assert!(drawn * 3 < whole, "{drawn} reads of {whole}");
+    assert_eq!(viewer(&h).answer().unwrap().statistics, []);
+    let selected = 500_000..600_000;
+    h.state_mut().state.selection = Some(selected.clone());
+    stepped(&mut h, "the selection's statistics", |h| {
+        viewer(h).answer().unwrap().statistics.len() == 1
+    });
+    let a = viewer(&h).answer().unwrap();
+    assert_eq!(a.statistics[0].interval, selected);
+    let read = reads.log().len();
+    assert!(drawn < read && read < whole, "{read} reads of {whole}");
+}
+
 #[test]
 fn marker_pages_and_the_successor_come_with_the_answer() {
     let mut cap = Capture::new(1000, 40_000, |_| 350_000);

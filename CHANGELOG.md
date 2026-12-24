@@ -22,6 +22,11 @@ energy or integral, as the native viewer does. A span that needs more than 4,000
 says so and fetches none of them. `tickwave-select` carries the figures as `statistics`, and fires
 once they're in.
 
+The native viewer read every analog sample of a recording converted from Logic 2, and of some others,
+as it opened, which over http fetched the whole file. It reads what it draws. For Rust hosts,
+`Graph::window_statistics(false)` does the same for a host whose panel doesn't show the window's
+statistics.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 
