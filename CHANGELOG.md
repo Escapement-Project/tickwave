@@ -158,6 +158,24 @@ A view of more rows than a browser's canvas holds was blank. It now draws at a l
 they still don't fit, it draws the first that do, some 800 analog rows or 2,300 digital ones, and
 says how many it shows.
 
+A page waited for ever on a request its server never answered: an open showed an empty view, and
+that stretch couldn't be read again until a reload. It now asks a second time after 5 s and gives up
+after 30, and an open says that it is still loading.
+
+A recording whose address on a page's own site leads to another site opens, where the page said that
+no answer came.
+
+The native viewer stops asking for a recording that was replaced on its server. It asked every 3 s
+for as long as it was open.
+
+On a page, 150,000 annotations painting over one another left the plot blank, and a title of
+megabytes took hundreds of megabytes to show. Both show now, a long title by its first 1,000
+characters.
+
+A click on a chart's point opens the page's view even before the view's script has loaded, where it
+closed the popover and opened nothing. A drag that begins on an inset's plot no longer selects the
+text around it.
+
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
 
@@ -234,9 +252,30 @@ Some arguments that read as another time than meant are refused:
 name holds one. A new name can't hold one any more. `tickwave open --native` passes on a `--window`
 that starts before 0.
 
+A merge keeps two things it could drop without a word: a sample the instrument lost at the very end
+of a recording, also where you trim only its start, and a gap that ends on the last tick of a
+recording stretched by less than 1, whose level then read as known. `tickwave verify --against`
+refuses a merge that lacks one, so merge those recordings again.
+
+A merge, and Save on one, takes more of what it's given:
+
+- an alignment given as a time, where the merge ticks at its fastest recording's rate, or over 100
+  times as fast
+- a recording with an analog channel trimmed to no sample
+- a recording stretched by less than 1 whose last edge or sample met the merge's end
+- a channel cut before a stretch of samples on a finer grid than the part it keeps, in a conversion
+  too
+- a channel whose file holds an empty block outside the merge's span
+
+A merge of a merge leaves its title and metadata off the recordings in it that had none.
+
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.
+
+The commands that read a sidecar name what they leave out of one written for a later version of the
+format: `annotations check`, `bundle`, `render`, `chart`, `decode`, `merge` and `open`. The lines go
+to standard error. Exit statuses and what `--json` prints stay as they were.
 
 ## v0.3.0
 

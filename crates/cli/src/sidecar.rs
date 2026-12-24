@@ -1,12 +1,17 @@
 //! A recording's sidecar as the commands read one: its hand-written file with the files it
 //! includes, checked against the recording's header.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_format::annotations::{self, Included};
 use escapement_tickwave_format::header::Header;
+use tracing::warn;
+
+use crate::{TARGET, record};
 
 /// A sidecar's files: the hand-written TOML file's name and text, then each file it includes.
 pub type SidecarFiles = Vec<(String, String)>;
@@ -25,14 +30,43 @@ pub fn included(files: &[(String, String)]) -> Vec<Included<'_>> {
         .collect()
 }
 
-/// Reads a sidecar and checks it against the recording whose header is `header`. Prints every
-/// problem and fails if there is any.
+/// Says what this version leaves out of a sidecar's `files`, where they are of a later minor
+/// version (ANNOTATIONS.md, "Versions"): a line for each file that holds any, after `sidecar`,
+/// which names them. A command that reads the files again doesn't say it again.
+pub fn say_later(sidecar: &Path, files: &[(String, String)]) {
+    static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    for note in annotations::notes(&files[0].1, &included(files)) {
+        let line = format!("{}: {note}", sidecar.display());
+        let new = (SAID.lock().unwrap_or_else(|e| e.into_inner())).insert(line.clone());
+        if new {
+            warn!(target: TARGET, "{line}");
+        }
+    }
+}
+
+/// As `say_later`, for a merge of the recording at `recording` with the sidecar `files`, which it
+/// bundles, or else those beside it: of the hand-written file alone. The merge carries what it
+/// doesn't know of a generator's file, and says so itself.
+pub fn say_later_merged(recording: &Path, bundled: bool, files: &BTreeMap<String, String>) {
+    let Ok(hand) = annotations::hand_written(files.keys().map(String::as_str)) else {
+        return;
+    };
+    let name = match bundled {
+        true => record::bundled_name(recording, hand),
+        false => recording.with_file_name(hand),
+    };
+    say_later(&name, &[(hand.to_owned(), files[hand].clone())]);
+}
+
+/// Reads a sidecar and checks it against the recording whose header is `header`. Says what a later
+/// version's holds that this one leaves out, prints every problem, and fails if there is any.
 pub fn load_sidecar(
     header: &Header,
     recording: &Path,
     sidecar: &Path,
 ) -> Result<(annotations::Checked, SidecarFiles)> {
     let files = read_sidecar(sidecar)?;
+    say_later(sidecar, &files);
     let resolved = resolve_sidecar(header, recording, sidecar, &files)?;
     Ok((resolved, files))
 }

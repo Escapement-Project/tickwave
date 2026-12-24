@@ -84,7 +84,8 @@ box under the toolbar says why.
 The recording shown stays while another opens, and stays if that one fails. Meanwhile the toolbar
 says what is opening, and "Still loading after 5 s." once that long has passed. Where the plot's
 data doesn't load, the toolbar says "Data did not load:" and why, and the viewer asks for it again
-three seconds later, until it comes.
+three seconds later, until it comes. It stops asking where another recording has taken its place on
+the server: open the address again to read that one.
 
 ### Recording details
 

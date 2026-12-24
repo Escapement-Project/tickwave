@@ -683,6 +683,37 @@ fn a_failed_query_is_asked_again_after_three_seconds_keeping_its_failure_until_o
     assert_eq!(viewer(&h).failure(), None);
 }
 
+/// A query whose bytes say that the file was replaced isn't asked again by itself, however long the
+/// graph stands. A change of the window asks, and draws once the file is back.
+#[test]
+fn a_query_of_a_file_replaced_is_asked_again_only_as_the_window_changes() {
+    let (mut h, gate) = showing(fixture().write(), at(2 * SECOND..4 * SECOND), false);
+    let _opens = Opens(Arc::clone(&gate));
+    wait(&mut h);
+    gate.replaced(true);
+    gate.fail(true);
+    h.state_mut().state.window = Window::At(3 * SECOND..5 * SECOND);
+    let mut tries = 0;
+    while viewer(&h).failure().is_none() || viewer(&h).busy() {
+        h.step();
+        tries += 1;
+        assert!(tries < 2000, "no failure");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let runs = viewer(&h).runs();
+    // Ten seconds of input time.
+    for _ in 0..600 {
+        h.step();
+        assert!(!viewer(&h).busy());
+    }
+    assert_eq!(viewer(&h).runs(), runs);
+    assert_eq!(viewer(&h).failure().as_deref(), Some("replaced"));
+    gate.fail(false);
+    h.state_mut().state.window = Window::At(4 * SECOND..6 * SECOND);
+    answered(&mut h, 4 * SECOND..6 * SECOND);
+    assert_eq!(viewer(&h).failure(), None);
+}
+
 #[test]
 fn trace_rows_keep_separate_value_scales_and_share_time() {
     let (mut h, _) = showing(fixture().write(), at(5 * SECOND..10 * SECOND), true);
