@@ -1,13 +1,16 @@
 //! A chain's checkpoint as a decode record holds it (FORMAT.md, "Checkpoints"): each analysis's
 //! run, its store's open items and closed ones that end past the input taken, its recent ids and
 //! its decoder's state as bytes; and back, every item held to its analysis's schema as the host
-//! holds an operation to it.
+//! holds one a decoder gives it.
 
 use super::*;
-use crate::output::{BitBytes, Cause, FieldId, LinkId, Need, Reason, Role, Value};
+use crate::output::{
+    BitBytes, Cause, Cut, KindId, LinkId, Need, Op, Reason, Ref, Role, Status, Value,
+};
 use crate::schema::MAX_SEQUENCES;
-use crate::store::OpenState;
+use crate::store::{Field, OpenState};
 use escapement_tickwave_view::format::decode_record as rec;
+use foldhash::HashSet;
 
 const GAP: u16 = 0x1000;
 const RECORDING_END: u16 = 0x2000;
@@ -305,9 +308,8 @@ impl Host {
 
     /// Wire analysis `a`'s chain as a decode record keeps a checkpoint of it: each analysis's
     /// run, the items open and those closed that end past the input taken, the recent ids, and
-    /// its decoder's state as bytes. Taken between turns where the chain is quiet, as a
-    /// checkpoint kept in memory is; a decoder that writes no state there has none. Returns the
-    /// input the wire analysis had taken, the observations that was, and the checkpoint.
+    /// its decoder's state as bytes. Refused where one of its decoders was stopped. Returns the
+    /// input the wire analysis had taken, the edges that was, and the checkpoint.
     pub fn checkpoint_data(
         &self,
         a: AnalysisId,
@@ -318,23 +320,8 @@ impl Host {
         for x in self.in_order(root) {
             let an = &self.analyses[x];
             let r = &an.run;
-            if r.out {
-                return Err(CheckpointError::Unsupported(an.name.clone()));
-            }
-            if x != root && (!r.inbox.is_empty() || r.more) {
-                return Err(CheckpointError::NotQuiet(an.name.clone()));
-            }
-            let mut decoder = vec![];
-            if let Some(carried) = Carried::of(&*r.decoder) {
-                if r.stopped.is_some() {
-                    return Err(CheckpointError::Unsupported(an.name.clone()));
-                }
-                decoder = carried.bytes().map_err(|why| CheckpointError::State {
-                    analysis: an.name.clone(),
-                    why,
-                })?;
-            } else if !r.decoder.write_state(&mut decoder) {
-                return Err(CheckpointError::Unsupported(an.name.clone()));
+            if r.stopped.is_some() {
+                return Err(CheckpointError::Stopped(an.name.clone()));
             }
             let schema = &an.def.schema;
             let items = (r.store.items().values())
@@ -344,41 +331,41 @@ impl Host {
                     item_data(i, r.store.open_state(&i.id), seqs)
                 })
                 .collect::<Result<_, _>>()?;
-            let floor = (r.frontier, Id::new(KindId(0), Tick::MIN));
-            let recent = match r.on_contract {
-                // One still open is among the items.
-                true => (r.seen.ids().iter())
-                    .filter(|id| r.store.open_state(id).is_none())
-                    .map(id_data)
-                    .collect(),
-                false => r.recent.range(floor..).map(|(_, id)| id_data(id)).collect(),
+            // One still open is among the items.
+            let closed = (r.seen.ids().into_iter()).filter(|id| r.store.open_state(id).is_none());
+            // What a stacked run was told as its upstream gave it: how far that had come, and where
+            // the last loss they share ends.
+            let told = match &an.input {
+                Input::Wire(_) => (None, None),
+                Input::Upstream { index, .. } => {
+                    let frontier = self.analyses[*index].run.frontier;
+                    (none_below(frontier), none_below(r.lost_end))
+                }
             };
             states.push(rec::State {
                 run: rec::Run {
                     frontier: none_below(r.frontier),
                     settled: none_below(r.settled),
-                    input: none_below(r.input),
+                    input: told.0,
                     finished: r.finished,
                     lost: r.lost.iter().map(|s| (s.start, s.end)).collect(),
                     lost_end: none_below(r.lost_end),
                     lost_total: r.lost_total,
-                    lost_input: none_below(r.lost_input),
+                    lost_input: told.1,
                 },
                 items,
-                recent,
-                decoder,
+                recent: closed.map(|id| id_data(&id)).collect(),
+                decoder: an.state()?,
             });
         }
         let r = &self.analyses[root].run;
         Ok((r.consumed, r.observed, rec::Checkpoint { analyses: states }))
     }
 
-    /// The checkpoint of wire analysis `a`'s chain that `data` holds, as `checkpoint_data` took
-    /// it once the wire analysis had taken its input to `consumed`, `observed` observations: each
-    /// item held to its schema and to the checkpoint's rules, the stores and what the host
-    /// assembles rebuilt from the open items, and each decoder made by its restorer
-    /// (`set_restorer`) from its state. A checkpoint that breaks a rule, or whose state a decoder
-    /// refuses, is refused whole.
+    /// The checkpoint of wire analysis `a`'s chain that `data` holds, as `checkpoint_data` took it
+    /// once the wire analysis had taken its input to `consumed`, `observed` edges: each item held
+    /// to its schema and to the checkpoint's rules, and each decoder's state read as its own. A
+    /// checkpoint that breaks a rule, or whose state a decoder refuses, is refused whole.
     pub fn checkpoint_from_data(
         &self,
         a: AnalysisId,
@@ -418,72 +405,29 @@ impl Host {
             {
                 return broken("more recent ids or losses than the host holds");
             }
-            let restorer = (an.restorer.as_ref())
-                .ok_or_else(|| CheckpointError::Unsupported(an.name.clone()))?;
-            let decoder = restorer(&an.bound, &s.decoder)
-                .map_err(|e| CheckpointError::Broken(format!("{}: {e}", an.name)))?;
-            // What a completed input reads of this analysis's open items, assembled.
-            let assemble: HashSet<KindId> = (an.downstream.iter())
-                .filter_map(|&d| match &self.analyses[d].input {
-                    Input::Upstream { sub, .. } if sub.mode == Mode::Completed => {
-                        Some(sub.kinds.iter().copied())
-                    }
-                    _ => None,
-                })
-                .flatten()
-                .collect();
-            let mut assembling = HashMap::default();
-            for (i, o) in &items {
-                let Some((_, next)) = o else {
-                    continue;
-                };
-                if !assemble.contains(&i.id.kind) {
-                    continue;
-                }
-                let lengths = (next.iter().enumerate())
-                    .filter(|&(_, &n)| n > 0)
-                    .map(|(k, &n)| (SeqId(k as u16), n))
-                    .collect();
-                let c = Completed {
-                    id: i.id,
-                    parent: i.parent,
-                    start: i.start,
-                    end: i.start,
-                    status: Status::Complete,
-                    cut: None,
-                    fields: i.fields.clone(),
-                    links: i.links.clone(),
-                    lengths,
-                };
-                assembling.insert(i.id, c);
-            }
-            let wire = x == root;
+            let hand = an.factory.restore(&an.bound, &s.decoder);
+            let hand =
+                hand.map_err(|why| CheckpointError::Broken(format!("{}: {why}", an.name)))?;
             // The bytes say too where the wire's input is read on from. Before any was, `consumed`
             // is `Tick::MIN`.
-            let taken = Carried::of(&*decoder).and_then(Carried::taken);
+            let taken = hand.taken();
             if taken.is_some_and(|t| t != consumed && consumed != Tick::MIN) {
                 return broken("a decoder that took its input to elsewhere");
             }
-            let recent = || s.recent.iter().map(id_of);
             let mut seen = Seen::default();
-            if Carried::of(&*decoder).is_some() {
-                for id in recent().chain(open.iter().copied()) {
-                    if !seen.see(id) {
-                        return broken("an id twice");
-                    }
-                }
+            let recent = s.recent.iter().map(id_of);
+            if !recent.chain(open).all(|id| seen.see(id)) {
+                return broken("an id twice");
             }
+            let wire = x == root;
             snaps.push(Snapshot {
                 analysis: x,
                 taken: RunId {
                     analysis: AnalysisId(x as u16),
                     generation: 0,
                 },
-                decoder,
+                state: Some(s.decoder.clone()),
                 store: Store::restored(items, vec![]),
-                inbox: VecDeque::new(),
-                assembling,
-                recent: recent().map(|id| (id.anchor, id)).collect(),
                 seen,
                 stopped: None,
                 left_open: vec![],
@@ -491,7 +435,6 @@ impl Host {
                 local: None,
                 frontier: s.run.frontier.unwrap_or(Tick::MIN),
                 settled: s.run.settled.unwrap_or(Tick::MIN),
-                input: s.run.input.unwrap_or(Tick::MIN),
                 consumed: if wire { consumed } else { Tick::MIN },
                 observed: if wire { observed } else { 0 },
                 finished: s.run.finished,
@@ -500,7 +443,6 @@ impl Host {
                     .collect(),
                 lost_end: s.run.lost_end.unwrap_or(Tick::MIN),
                 lost_total: s.run.lost_total,
-                lost_input: s.run.lost_input.unwrap_or(Tick::MIN),
             });
         }
         // A checkpoint in memory holds its runs as `below` orders them.

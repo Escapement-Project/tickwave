@@ -1,20 +1,19 @@
 //! tickwave's protocol decoder contract and its host.
 //!
 //! A decoder is a [`Definition`] (its name, its major version, the contract version it targets and
-//! its [`Schema`]) and a [`Decoder`] that the [`Host`] runs a turn at a time. A turn takes the
-//! input that is ready, a window of wire observations or deliveries from the analysis it is
-//! stacked on, and emits [`Op`]s: items of declared kinds opened, given fields and sequences,
-//! linked and closed. The host checks every operation against the schema and the item lifecycle,
-//! admits a turn's output whole or refuses it whole, keeps whole items only where a view asked for
-//! them, and fans output out to the analyses stacked on it.
+//! its [`Schema`]) and one of the traits of [`contract`]. The [`Host`] reads its input for it, a
+//! frame or an edge of the wire at a time, or the items of the analysis it is stacked on. What it
+//! emits is items of declared kinds, with their fields, sequences and links. The host checks each
+//! against the schema and what the item holds so far, keeps whole items only where a view asked for
+//! them, and hands them to the analyses stacked on it.
 //!
-//! The decoder-facing contract (the definition, the schema, requests and replies, the operations
-//! and the errors a decoder sees) is versioned on its own, apart from how the host schedules,
-//! stores and checkpoints. A host refuses a decoder that targets a contract it does not support
-//! when the decoder is added, never mid-run.
+//! The decoder-facing contract (the definition, the schema, the traits and what they are given) is
+//! versioned on its own, apart from how the host schedules, stores and checkpoints. A host refuses
+//! a decoder that targets a contract it does not support when the decoder is added, never mid-run.
 //!
-//! Every rule a decoder can break comes back as a [`Refusal`] or a [`BindError`], never a panic:
-//! a decoder loaded at run time is untrusted input, as a file is to a reader.
+//! Every rule a decoder can break comes back as a [`BindError`] or stops that decoder
+//! ([`StoppedAt`]), never a panic: a decoder loaded at run time is untrusted input, as a file is to
+//! a reader.
 
 pub mod contract;
 mod host;
@@ -29,15 +28,13 @@ mod store;
 pub mod wire;
 
 pub use host::{
-    AnalysisId, Batch, BindError, Binding, Bound, Checkpoint, CheckpointError, Completed, Decoder,
-    Delivery, Derived, Exchange, Factory, Host, HostOptions, InputSpec, Keeping, Kept, LeftOpen,
-    LogEntry, Mode, Observed, PIECE_CHUNK, Pause, Piece, Refusal, Reply, Request, RequestId,
-    Restorer, RunId, RunView, Seek, Source, SourceError, StateError, Stats, StopReason, StoppedAt,
-    Turn, Window, WindowId, citation,
+    AnalysisId, BindError, Binding, Bound, Checkpoint, CheckpointError, Derived, Factory, Host,
+    HostOptions, InputSpec, Keeping, Kept, LeftOpen, Mode, Observed, ReadError, RunId, RunView,
+    Seek, Source, SourceError, Stats, StopReason, StoppedAt, Window, WindowId, citation,
 };
 pub use output::{
     BitBytes, Cause, Cut, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_CHUNK, MAX_FIELDS,
-    MAX_LINKS, MAX_TEXT, Need, Observation, Op, Out, Reason, Ref, Role, SeqId, Span, Status, Tick,
+    MAX_LINKS, MAX_TEXT, Need, Observation, Op, Reason, Ref, Role, SeqId, Span, Status, Tick,
     Value,
 };
 pub use schema::{

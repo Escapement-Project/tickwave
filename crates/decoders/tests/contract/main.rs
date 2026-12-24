@@ -11,11 +11,11 @@ mod sent;
 use common::uart_wire::{N81, Sender};
 use common::*;
 use escapement_tickwave_decode::contract::{Breach, Cut, Out, Stop, Wire, WireDecoder, run};
-use escapement_tickwave_decode::recipe::{self, Entry, Recipe};
+use escapement_tickwave_decode::recipe::{Entry, Recipe};
 use escapement_tickwave_decode::record;
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Host, HostOptions, InputSpec, Item, Keeping, Setting, Span,
-    Tick, Time,
+    AnalysisId, Bound, Definition, Factory, Host, HostOptions, InputSpec, Item, Keeping, Setting,
+    Span, Tick, Time,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
@@ -27,7 +27,7 @@ use std::sync::Arc;
 /// one it reads, none for the wire's.
 struct Layer {
     definition: Arc<Definition>,
-    makes: run::Makes,
+    makes: Factory,
     settings: Vec<(&'static str, Setting)>,
     on: Option<usize>,
 }
@@ -48,10 +48,9 @@ fn host(w: &Few<Wires>, stack: Stack, keep: Vec<Span>) -> (Host, Vec<AnalysisId>
             None => wire(w.clone(), None),
             Some(up) => InputSpec::Upstream(ids[up]),
         };
-        let (n, factory) = (l.definition.name.clone(), l.makes.factory);
+        let (n, factory) = (l.definition.name.clone(), l.makes);
         let a = h.add(n, l.definition, input, factory, &l.settings, keep.clone());
         let a = a.unwrap();
-        h.set_restorer(a, l.makes.restorer);
         ids.push(a);
     }
     (h, ids)
@@ -171,7 +170,7 @@ fn holds(
             .unwrap();
         let mut data = vec![];
         while h.step().unwrap() {
-            if h.quiet_below(ids[0]) && h.finished(ids[0]).is_none() && due(&mut r) {
+            if h.finished(ids[0]).is_none() && due(&mut r) {
                 data.push(h.checkpoint_data(ids[0]).unwrap());
             }
         }
@@ -317,7 +316,7 @@ fn spoilt(r: &mut fastrand::Rng, mut of: Wires) -> Wires {
 
 fn layer(
     definition: Arc<Definition>,
-    makes: run::Makes,
+    makes: Factory,
     settings: Vec<(&'static str, Setting)>,
     on: Option<usize>,
 ) -> Layer {
@@ -487,11 +486,10 @@ fn a_records_checkpoints_give_what_its_pass_does() {
     assert_eq!(written.record, write().record, "the same each time");
     let checkpoints = &written.chains[0].checkpoints;
     assert!(checkpoints.len() > 10, "{}", checkpoints.len());
-    assert_eq!((written.stats.declined, written.stats.left_out), (0, 0));
+    assert_eq!(written.stats.left_out, 0);
 
     let bound = |keep| {
-        let window = recipe::window(&rec);
-        let bound = recipe.bind(&registry(), &rec, window, keep, HostOptions::default());
+        let bound = recipe.bind(&registry(), &rec, keep, HostOptions::default());
         bound.unwrap().host
     };
     let mut pass = bound(&[WHOLE]);
@@ -560,7 +558,7 @@ fn no_record_is_written_of_a_decoder_that_stops() {
     let file = tickwave_file(&w, &["SWCLK", "SWDIO"]);
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap());
     let mut registry = registry();
-    registry.decoders[0] = Entry::new(swd::definition(), "SWD", |_| run::frames::<Stops>().factory);
+    registry.decoders[0] = Entry::new(swd::definition(), "SWD", run::frames::<Stops>());
     let e = record::write(&rec, &Recipe::parse(RECIPE).unwrap(), &registry);
     let Err(record::WriteError::Stopped { analysis, stopped }) = e else {
         panic!("{:?}", e.map(|w| w.stats));

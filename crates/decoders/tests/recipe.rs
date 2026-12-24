@@ -52,8 +52,6 @@ inputs = { transfers = { analysis = "swd" } }
 #[test]
 fn a_recipe_binds_what_code_binds_by_hand() {
     let rec = fixture();
-    let window = recipe::window(&rec);
-    assert_eq!(window, 100_000, "100 µs at the fixture's 1 GS/s");
     let r = Recipe::parse(SWD).unwrap();
     assert_eq!(r.analyses[0].label.as_deref(), Some("SWD"));
     assert_eq!(
@@ -61,7 +59,7 @@ fn a_recipe_binds_what_code_binds_by_hand() {
         [("transfers".to_owned(), Input::Analysis("swd".to_owned()))]
     );
     let bound = r
-        .bind(&registry(), &rec, window, &all(), HostOptions::default())
+        .bind(&registry(), &rec, &all(), HostOptions::default())
         .unwrap();
     let clock = rec.channel("SWCLK").unwrap();
     let names: Vec<_> = (bound.analyses.iter())
@@ -94,7 +92,7 @@ fn a_recipe_binds_what_code_binds_by_hand() {
                 source: Box::new(WireSource::new(rec.clone(), vec![clock, data]).unwrap()),
                 local: None,
             },
-            run::edges::<swd::Swd>().factory,
+            run::edges::<swd::Swd>(),
             &[swd::turnaround(1)],
             all(),
         )
@@ -104,7 +102,7 @@ fn a_recipe_binds_what_code_binds_by_hand() {
             name("adi"),
             adiv5::adi_definition(),
             InputSpec::Upstream(s),
-            run::items::<adiv5::Adi>().factory,
+            run::items::<adiv5::Adi>(),
             &[],
             all(),
         )
@@ -114,7 +112,7 @@ fn a_recipe_binds_what_code_binds_by_hand() {
             name("mem"),
             adiv5::mem_definition(),
             InputSpec::Upstream(a),
-            run::items::<adiv5::Mem>().factory,
+            run::items::<adiv5::Mem>(),
             &[],
             all(),
         )
@@ -133,7 +131,7 @@ fn every_rule_of_the_table_is_held_to() {
     let rec = fixture();
     let bind = |text: &str| -> Result<Host, RecipeError> {
         Ok(Recipe::parse(text)?
-            .bind(&registry(), &rec, 100_000, &[], HostOptions::default())?
+            .bind(&registry(), &rec, &[], HostOptions::default())?
             .host)
     };
     let wire = |extra: &str| {
@@ -268,13 +266,7 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
         let channels: Vec<String> = rec.channels().iter().map(|c| c.name.clone()).collect();
         let recipe = reg.presets[preset].recipe.on_channels(&reg, &channels);
         let mut h = recipe
-            .bind(
-                &reg,
-                &rec,
-                recipe::window(&rec),
-                &all(),
-                HostOptions::default(),
-            )
+            .bind(&reg, &rec, &all(), HostOptions::default())
             .unwrap()
             .host;
         h.run_until(|_| false).unwrap();
@@ -299,7 +291,6 @@ fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds()
             _ => (3, 2),
         };
         assert_eq!((d.output, d.state), versions, "{}", d.name);
-        assert!(e.restorer(64).is_some(), "{} has no restorer", d.name);
         for k in d.schema.kinds.iter().filter(|k| k.summary) {
             summaries.push(format!("{}/{}", d.name, k.name));
         }

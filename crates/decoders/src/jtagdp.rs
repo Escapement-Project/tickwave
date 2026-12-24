@@ -76,7 +76,7 @@ pub fn definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("jtag-dp", 1, schema())
             .with_versions(2, 2)
-            .with_inputs([UpstreamDecl::new("scans", Mode::Completed)
+            .with_inputs([UpstreamDecl::new("scans", Mode::Whole)
                 .from(["jtag"])
                 .with_kinds(["instruction", "data"])
                 .with_fields("instruction", READS)

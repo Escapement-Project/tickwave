@@ -956,7 +956,7 @@ fn adiv5_is_refused_on_jtag_without_jtag_dp() {
         name("adi"),
         adiv5::adi_definition(),
         InputSpec::Upstream(j),
-        run::items::<adiv5::Adi>().factory,
+        run::items::<adiv5::Adi>(),
         &[],
         vec![],
     );
@@ -1106,10 +1106,10 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     let (mut h, ids) = dap_stack(Few { of, most: 3 });
     let written = run_restored(&mut h, ids[0], 1);
     let restorers = [
-        jtag::makes().restorer,
-        run::items::<jtagdp::JtagDp>().restorer,
-        run::items::<adiv5::Adi>().restorer,
-        run::items::<adiv5::Mem>().restorer,
+        jtag::makes(),
+        run::items::<jtagdp::JtagDp>(),
+        run::items::<adiv5::Adi>(),
+        run::items::<adiv5::Mem>(),
     ];
     for ((r, &a), w) in restorers.iter().zip(&ids).zip(&written) {
         refuses_broken_states(r, h.settings(a), w);

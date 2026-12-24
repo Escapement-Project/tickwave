@@ -136,7 +136,7 @@ fn bound() -> Bound {
         source,
         local: None,
     };
-    let factory = run::frames::<uart::Uart>().factory;
+    let factory = run::frames::<uart::Uart>();
     let a = host.add(
         name("uart"),
         uart::definition(),
@@ -276,13 +276,13 @@ fn keep(whole: bool) -> Vec<Span> {
 
 fn uart_over(whole: bool) -> Host {
     let (edges, end) = uart_text(4_000);
-    let mut host = Host::new(HostOptions::filling());
+    let mut host = Host::new(HostOptions::default());
     let input = InputSpec::Wire {
         source: Box::new(Lines::new(&[edges], true, end)),
         local: None,
     };
     let (def, makes) = (uart::definition(), run::frames::<uart::Uart>());
-    let a = host.add(name("uart"), def, input, makes.factory, &[], keep(whole));
+    let a = host.add(name("uart"), def, input, makes, &[], keep(whole));
     host.tally(a.unwrap());
     host
 }
@@ -305,7 +305,7 @@ fn swd_over(stacked: bool, whole: bool) -> Host {
         local: None,
     };
     let (def, makes) = (swd::definition(), run::edges::<swd::Swd>());
-    let a = host.add(name("swd"), def, input, makes.factory, &[], keep(whole));
+    let a = host.add(name("swd"), def, input, makes, &[], keep(whole));
     let a = a.unwrap();
     host.tally(a);
     if !stacked {
@@ -313,7 +313,7 @@ fn swd_over(stacked: bool, whole: bool) -> Host {
     }
     let (def, makes) = (adiv5::adi_definition(), run::items::<adiv5::Adi>());
     let up = InputSpec::Upstream(a);
-    let adi = host.add(name("adi"), def, up, makes.factory, &[], keep(whole));
+    let adi = host.add(name("adi"), def, up, makes, &[], keep(whole));
     host.tally(adi.unwrap());
     host
 }

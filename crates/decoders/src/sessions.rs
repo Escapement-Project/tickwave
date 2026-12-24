@@ -246,7 +246,7 @@ const DATA_BITS: usize = 1;
 const PARITY_BITS: usize = 2;
 
 pub fn definition() -> Arc<Definition> {
-    let mut transfers = UpstreamDecl::new("transfers", Mode::Pieces)
+    let mut transfers = UpstreamDecl::new("transfers", Mode::Parts)
         .from(["swd"])
         .with_kinds(["transfer", "wait", "fault", "no-ack", "bad-ack", "parity"])
         .with_fields("transfer", READS)

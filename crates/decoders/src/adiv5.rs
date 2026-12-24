@@ -231,7 +231,7 @@ pub fn adi_definition() -> Arc<Definition> {
                 ("jtag-dp", "JTAG-DP's transfers, each read carrying its own data."),
             ]
             .map(|(from, about)| {
-                UpstreamDecl::new("transfers", Mode::Completed)
+                UpstreamDecl::new("transfers", Mode::Whole)
                     .from([from])
                     .with_kinds(["transfer"])
                     .with_fields("transfer", TRANSFER_READS)
@@ -742,7 +742,7 @@ pub fn mem_definition() -> Arc<Definition> {
     Arc::new(
         Definition::new("mem-ap", 1, mem_schema())
             .with_versions(2, 2)
-            .with_inputs([UpstreamDecl::new("accesses", Mode::Completed)
+            .with_inputs([UpstreamDecl::new("accesses", Mode::Whole)
                 .from(["adiv5"])
                 .with_kinds(["ap-read", "ap-write"])
                 .with_fields("ap-read", ACCESS_READS)

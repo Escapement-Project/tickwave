@@ -10,9 +10,9 @@ pub mod cjtag_wire;
 pub mod jtag_wire;
 pub mod uart_wire;
 
-use escapement_tickwave_decode::contract::run::{self, Makes};
+use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Host, InputSpec, Observed, Restorer, Setting, Source,
+    AnalysisId, Bound, Definition, Factory, Host, InputSpec, Observed, Setting, Source,
     SourceError, Span, Tick, Window, name,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
@@ -369,17 +369,15 @@ pub fn add(
     id: &'static str,
     definition: Arc<Definition>,
     input: InputSpec,
-    makes: Makes,
+    makes: Factory,
     settings: &[(&str, Setting)],
 ) -> AnalysisId {
     let keep = vec![Span {
         start: Tick::MIN,
         end: Tick::MAX,
     }];
-    let added = h.add(name(id), definition, input, makes.factory, settings, keep);
-    let a = added.unwrap();
-    h.set_restorer(a, makes.restorer);
-    a
+    let added = h.add(name(id), definition, input, makes, settings, keep);
+    added.unwrap()
 }
 
 /// `source` as a wire analysis's input, from `local` where one is given.
@@ -419,10 +417,10 @@ pub fn run_restored(h: &mut Host, root: AnalysisId, every: usize) -> Vec<Vec<Vec
 }
 
 /// Each of a few of `written` cut short, and with a byte past its end, is refused; with one byte
-/// changed it restores or is refused, and a decoder it restores writes a state. None of it
-/// panics. A long state is cut at its first 256 lengths and its last, and every few between, and
-/// changed at about 512 places.
-pub fn refuses_broken_states(restorer: &Restorer, bound: &Bound, written: &[Vec<u8>]) {
+/// changed it restores, and the decoder writes a state, or it's refused. None of it panics. A long
+/// state is cut at its first 256 lengths and its last, and every few between, and changed at about
+/// 512 places.
+pub fn refuses_broken_states(makes: &Factory, bound: &Bound, written: &[Vec<u8>]) {
     assert!(!written.is_empty(), "no state was written");
     let picks = [0, written.len() / 3, written.len() / 2, written.len() - 1];
     for &k in &picks {
@@ -431,23 +429,21 @@ pub fn refuses_broken_states(restorer: &Restorer, bound: &Bound, written: &[Vec<
         let cuts = (0..bytes.len()).filter(|&n| n < 256 || n % stride == 0 || n + 1 == bytes.len());
         for n in cuts {
             assert!(
-                restorer(bound, &bytes[..n]).is_err(),
+                makes.restores(bound, &bytes[..n]).is_err(),
                 "state {k} cut to {n} bytes"
             );
         }
         let mut long = bytes.clone();
         long.push(0);
         assert!(
-            restorer(bound, &long).is_err(),
+            makes.restores(bound, &long).is_err(),
             "state {k} with a byte past its end"
         );
         for at in (0..bytes.len()).step_by(stride) {
             for flip in [0x01, 0x40, 0x80, 0xFF] {
                 let mut changed = bytes.clone();
                 changed[at] ^= flip;
-                if let Ok(d) = restorer(bound, &changed) {
-                    d.write_state(&mut vec![]);
-                }
+                let _ = makes.restores(bound, &changed);
             }
         }
     }

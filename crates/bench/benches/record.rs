@@ -25,7 +25,7 @@ use std::hint::black_box;
 use std::sync::Arc;
 
 use escapement_tickwave_bench::{CJTAG_WIRES_HZ, cjtag_wires, digital_declaration, digital_file};
-use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
+use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::record::{self, At, Options, Reading, Written};
 use escapement_tickwave_decode::{Derived, Host, HostOptions, KindDecl, Schema, Span, Tick};
 use escapement_tickwave_decoders::recipe::registry;
@@ -250,11 +250,8 @@ fn to_restore(_: ()) -> (Host, Reading, Span, At, Vec<u8>) {
     let (r, recipe, reg) = to_write(());
     let w = written(&r, &recipe, &reg);
     let mut o = HostOptions::default();
-    o.window_turns = usize::MAX;
-    let h = recipe
-        .bind(&reg, &r, recipe::window(&r), &[], o)
-        .unwrap()
-        .host;
+    o.window_steps = usize::MAX;
+    let h = recipe.bind(&reg, &r, &[], o).unwrap().host;
     let reading = Reading::new(
         rec::Opened::open_whole(&w.record, &expect(&r)).unwrap(),
         &h,

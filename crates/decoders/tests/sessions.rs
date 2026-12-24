@@ -495,12 +495,12 @@ fn its_settings_are_times_its_wires_ticks_convert() {
         name("swd"),
         swd::definition(),
         source,
-        edges::<swd::Swd>().factory,
+        edges::<swd::Swd>(),
         &[],
         all(),
     );
     let up = InputSpec::Upstream(s.unwrap());
-    let factory = items::<sessions::Sessions>().factory;
+    let factory = items::<sessions::Sessions>();
     let a = h.add(
         name("sessions"),
         sessions::definition(),
@@ -594,7 +594,7 @@ fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
 fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     let (mut h, [s, a]) = bound(two_sessions(), &[pause()], 20);
     let written = run_restored(&mut h, s, 1);
-    let restorer = items::<sessions::Sessions>().restorer;
+    let restorer = items::<sessions::Sessions>();
     refuses_broken_states(&restorer, h.settings(a), &written[1]);
 }
 

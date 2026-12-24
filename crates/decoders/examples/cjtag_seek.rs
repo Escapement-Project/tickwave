@@ -73,7 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             source: Box::new(WireSource::new(rec.clone(), lines.clone())?),
             local: None,
         },
-        run::edges::<cjtag::Cjtag>().factory,
+        run::edges::<cjtag::Cjtag>(),
         &[cjtag::assume_qualified(true)],
         vec![],
     )?;
@@ -81,7 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         name("jtag"),
         jtag::definition(),
         InputSpec::Upstream(c),
-        jtag::makes().factory,
+        jtag::makes(),
         &[],
         vec![],
     )?;
@@ -141,7 +141,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let restore = asked.elapsed().as_secs_f64() * 1e3;
                 h.run_until(|h| h.consumed(c) >= w.start)?;
                 let replay = asked.elapsed().as_secs_f64() * 1e3;
-                h.run_until(|h| h.consumed(c) >= w.end && h.quiet_below(c))?;
+                h.run_until(|h| h.consumed(c) >= w.end)?;
                 let drawn = asked.elapsed().as_secs_f64() * 1e3;
                 h.run_until(|h| h.settled(j) >= w.end)?;
                 let settled = asked.elapsed().as_secs_f64() * 1e3;

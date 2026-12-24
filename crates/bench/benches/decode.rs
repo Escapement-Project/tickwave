@@ -272,7 +272,7 @@ fn cjtag_keeping(keep: Vec<Span>) -> Host {
                 source: Box::new(oscan1()),
                 local: None,
             },
-            run::edges::<cjtag::Cjtag>().factory,
+            run::edges::<cjtag::Cjtag>(),
             &[cjtag::assume_qualified(true)],
             keep.clone(),
         )
@@ -281,7 +281,7 @@ fn cjtag_keeping(keep: Vec<Span>) -> Host {
         name("jtag"),
         jtag::definition(),
         InputSpec::Upstream(c),
-        jtag::makes().factory,
+        jtag::makes(),
         &[],
         keep,
     )
@@ -299,13 +299,13 @@ fn jtag_host(_: ()) -> Host {
         local: None,
     };
     let (def, chain) = (jtag::definition(), [jtag::chain(&[4])]);
-    let j = h.add(name("jtag"), def, on, jtag::makes().factory, &chain, vec![]);
+    let j = h.add(name("jtag"), def, on, jtag::makes(), &chain, vec![]);
     let on = InputSpec::Upstream(j.unwrap());
     let dp = h.add(
         name("dp"),
         jtagdp::definition(),
         on,
-        run::items::<jtagdp::JtagDp>().factory,
+        run::items::<jtagdp::JtagDp>(),
         &[],
         vec![],
     );
@@ -314,7 +314,7 @@ fn jtag_host(_: ()) -> Host {
         name("adi"),
         adiv5::adi_definition(),
         on,
-        run::items::<adiv5::Adi>().factory,
+        run::items::<adiv5::Adi>(),
         &[],
         vec![],
     )
@@ -356,7 +356,7 @@ fn host(keep: Vec<Span>) -> Host {
                 source: Box::new(Wires::new()),
                 local: None,
             },
-            run::edges::<swd::Swd>().factory,
+            run::edges::<swd::Swd>(),
             &[],
             keep.clone(),
         )
@@ -366,7 +366,7 @@ fn host(keep: Vec<Span>) -> Host {
             name("adi"),
             adiv5::adi_definition(),
             InputSpec::Upstream(s),
-            run::items::<adiv5::Adi>().factory,
+            run::items::<adiv5::Adi>(),
             &[],
             keep.clone(),
         )
@@ -375,7 +375,7 @@ fn host(keep: Vec<Span>) -> Host {
         name("mem"),
         adiv5::mem_definition(),
         InputSpec::Upstream(a),
-        run::items::<adiv5::Mem>().factory,
+        run::items::<adiv5::Mem>(),
         &[],
         keep,
     )
@@ -408,7 +408,7 @@ fn sessions_host(_: ()) -> Host {
                 source: Box::new(Wires::new()),
                 local: None,
             },
-            run::edges::<swd::Swd>().factory,
+            run::edges::<swd::Swd>(),
             &[],
             vec![],
         )
@@ -417,7 +417,7 @@ fn sessions_host(_: ()) -> Host {
         name("sessions"),
         sessions::definition(),
         InputSpec::Upstream(s),
-        run::items::<sessions::Sessions>().factory,
+        run::items::<sessions::Sessions>(),
         &[],
         vec![],
     )
@@ -470,7 +470,7 @@ fn clock_over(options: HostOptions, edges: Vec<Tick>, end: Tick) -> Host {
             }),
             local: None,
         },
-        run::edges::<clock::Clock>().factory,
+        run::edges::<clock::Clock>(),
         &[],
         vec![],
     )
@@ -507,7 +507,7 @@ fn clock_jitter(mut h: Host) -> Host {
 /// 2,000 periods of 1 ms.
 fn slow_host(_: ()) -> Host {
     let edges = (0..2_000).flat_map(|k| [k * 1_000_000 + 100, k * 1_000_000 + 500_100]);
-    clock_over(HostOptions::filling(), edges.collect(), 2_000_000_000)
+    clock_over(HostOptions::default(), edges.collect(), 2_000_000_000)
 }
 
 #[library_benchmark]
@@ -538,7 +538,7 @@ fn uart_over(options: HostOptions, line: Line, measured: bool) -> Host {
             source: Box::new(line),
             local: None,
         },
-        run::frames::<uart::Uart>().factory,
+        run::frames::<uart::Uart>(),
         &[("measure", Setting::Flag(measured))],
         vec![],
     )
@@ -576,7 +576,7 @@ fn uart_measured(mut h: Host) -> Host {
 /// 2,000 bytes, one each millisecond.
 fn uart_sparse_host(_: ()) -> Host {
     let line = uart_line(&log_text(2_000), |k, _| (k as Tick + 1) * 1_000_000);
-    uart_over(HostOptions::filling(), line, false)
+    uart_over(HostOptions::default(), line, false)
 }
 
 #[library_benchmark]

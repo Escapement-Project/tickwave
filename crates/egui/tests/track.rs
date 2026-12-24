@@ -123,7 +123,7 @@ fn jtag_case(path: &Path) -> Case {
                 source: Box::new(source),
                 local: None,
             },
-            jtag::makes().factory,
+            jtag::makes(),
             &[],
             all(),
         )
@@ -157,7 +157,7 @@ fn cjtag_case(path: &Path, ahead: Tick) -> Case {
                 source: Box::new(source),
                 local: None,
             },
-            run::edges::<cjtag::Cjtag>().factory,
+            run::edges::<cjtag::Cjtag>(),
             &[cjtag::assume_qualified(true)],
             all(),
         )
@@ -167,7 +167,7 @@ fn cjtag_case(path: &Path, ahead: Tick) -> Case {
             name("JTAG"),
             jtag::definition(),
             InputSpec::Upstream(c),
-            jtag::makes().factory,
+            jtag::makes(),
             &[],
             all(),
         )
@@ -230,7 +230,7 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
                 source: Box::new(source),
                 local: None,
             },
-            run::edges::<swd::Swd>().factory,
+            run::edges::<swd::Swd>(),
             &[],
             all(),
         )
@@ -240,7 +240,7 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
             name("ADIv5"),
             adiv5::adi_definition(),
             InputSpec::Upstream(s),
-            run::items::<adiv5::Adi>().factory,
+            run::items::<adiv5::Adi>(),
             &[],
             all(),
         )
@@ -250,7 +250,7 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
             name("MEM-AP"),
             adiv5::mem_definition(),
             InputSpec::Upstream(a),
-            run::items::<adiv5::Mem>().factory,
+            run::items::<adiv5::Mem>(),
             &[],
             all(),
         )

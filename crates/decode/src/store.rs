@@ -12,7 +12,7 @@ use foldhash::HashMap;
 mod admit;
 
 pub use admit::ItemFault;
-pub(crate) use admit::{Seen, cut_of, element, value};
+pub(crate) use admit::{Seen, value};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -236,7 +236,7 @@ pub struct Counts {
     pub incomplete: u64,
     pub peak_open: usize,
     /// Every op so far, in order, hashed, to compare two runs' output: different digests mean
-    /// different output. Stable across builds. 0 of a decoder on `contract`, whose items come whole.
+    /// different output. Stable across builds. 0 of a host's, whose items come whole.
     pub digest: u64,
 }
 

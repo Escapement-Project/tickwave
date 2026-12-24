@@ -1,4 +1,4 @@
-//! How a store takes what a decoder on `contract` emits: an item at a time, with the parts built
+//! How a store takes what a decoder emits: an item at a time, with the parts built
 //! inside it, all held to the schema and to what the item holds so far before any of it is recorded.
 
 use super::{Closed, Field, Item, Open, Refused, Store, hands_over, meets};
@@ -10,7 +10,7 @@ use crate::{
 use foldhash::HashMap;
 use std::collections::VecDeque;
 
-/// Why the host refused an item of a decoder on `contract`.
+/// Why the host refused an item.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ItemFault {
@@ -605,7 +605,7 @@ impl Store {
 }
 
 /// A cut as an item holds it.
-pub(crate) fn cut_of(why: Why) -> Cut {
+fn cut_of(why: Why) -> Cut {
     match why {
         Why::Gap => Cut::Gap,
         Why::RecordingEnd => Cut::RecordingEnd,
@@ -613,7 +613,7 @@ pub(crate) fn cut_of(why: Why) -> Cut {
     }
 }
 
-pub(crate) fn element(e: &contract::Element) -> Element {
+fn element(e: &contract::Element) -> Element {
     Element::new(e.value, Observation::Wire(e.at), e.cell)
 }
 

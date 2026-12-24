@@ -34,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             source: Box::new(source),
             local: None,
         },
-        jtag::makes().factory,
+        jtag::makes(),
         &[],
         all,
     )?;

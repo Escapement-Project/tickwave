@@ -557,7 +557,7 @@ fn the_chain_setting_cuts_jtags_scans_on_cjtag() {
         name("edge"),
         jtag::definition(),
         InputSpec::Upstream(c),
-        jtag::makes().factory,
+        jtag::makes(),
         &[jtag::tdo_edge(jtag::TdoEdge::Fall)],
         vec![],
     );
@@ -1893,7 +1893,7 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     };
     let (mut h, a) = cjtag_stack(few, &[cjtag::assume_qualified(true)]);
     let written = run_restored(&mut h, a[0], 1);
-    let restorers = [makes::edges::<Cjtag>().restorer, jtag::makes().restorer];
+    let restorers = [makes::edges::<Cjtag>(), jtag::makes()];
     for ((r, &x), w) in restorers.iter().zip(&a).zip(&written) {
         refuses_broken_states(r, h.settings(x), w);
     }
@@ -2104,7 +2104,7 @@ impl StackedDecoder for Notes {
     type State = ();
 
     fn definition() -> Definition {
-        let input = UpstreamDecl::new("in", Mode::Completed).with_kinds(["packet"]);
+        let input = UpstreamDecl::new("in", Mode::Whole).with_kinds(["packet"]);
         Definition::new("notes", 1, Schema::new(vec![KindDecl::new("cut")])).with_inputs([input])
     }
 

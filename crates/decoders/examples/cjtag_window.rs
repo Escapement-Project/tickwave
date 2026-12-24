@@ -6,7 +6,7 @@
 //!
 //! With RUNNING set, the forward pass is not stopped: after every second of input it takes, a
 //! window three seconds behind it is asked for and derived while the forward pass carries on,
-//! sharing turns as `HostOptions::window_turns` says.
+//! sharing turns as `HostOptions::window_steps` says.
 //!
 //! `cargo run --release -p escapement-tickwave-decoders --example cjtag_window -- REC [PAUSE_S]
 //! [EVENTS] [RUNNING] [WINDOW_TURNS]`
@@ -39,9 +39,9 @@ struct Args {
     /// of it.
     #[arg(default_value_t = 0)]
     running: u8,
-    /// `HostOptions::window_turns`.
+    /// `HostOptions::window_steps`.
     #[arg(default_value_t = 4)]
-    window_turns: usize,
+    window_steps: usize,
 }
 
 /// Analysis `a`'s run in window chain `w`, which is live.
@@ -54,7 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (pause_s, events) = (args.pause_s, args.events);
     let (running, ahead) = (args.running == 1, args.running == 2);
     let mut options = HostOptions::default();
-    options.window_turns = args.window_turns;
+    options.window_steps = args.window_steps;
     let file = std::fs::File::open(&args.rec)?;
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20))?);
     let tb = rec.timebase();
@@ -72,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             source: Box::new(WireSource::new(rec.clone(), lines)?),
             local: None,
         },
-        run::edges::<cjtag::Cjtag>().factory,
+        run::edges::<cjtag::Cjtag>(),
         &[cjtag::assume_qualified(true)],
         vec![],
     )?;
@@ -80,7 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         name("jtag"),
         jtag::definition(),
         InputSpec::Upstream(c),
-        jtag::makes().factory,
+        jtag::makes(),
         &[],
         vec![],
     )?;
@@ -97,7 +97,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let asked = Instant::now();
         let d = h.derive(c, w)?;
         let id = d.window;
-        h.run_until(|h| win(h, id, c).consumed() >= w.end && win(h, id, c).quiet_below())?;
+        h.run_until(|h| win(h, id, c).consumed() >= w.end)?;
         let drawn = asked.elapsed().as_secs_f64() * 1e3;
         h.run_until(|h| win(h, id, j).settled() >= w.end)?;
         let settled = asked.elapsed().as_secs_f64() * 1e3;
@@ -141,7 +141,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let asked = Instant::now();
             let d = h.derive(c, w)?;
             let id = d.window;
-            h.run_until(|h| win(h, id, c).consumed() >= w.end && win(h, id, c).quiet_below())?;
+            h.run_until(|h| win(h, id, c).consumed() >= w.end)?;
             let drawn = asked.elapsed().as_secs_f64() * 1e3;
             h.run_until(|h| win(h, id, j).settled() >= w.end)?;
             let settled = asked.elapsed().as_secs_f64() * 1e3;
@@ -173,9 +173,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             q(&mut settled).2,
         );
         println!(
-            "forward pass with the windows: {total:.2} s for {capture:.2} s of capture ({:.2}x real time), window_turns {}",
+            "forward pass with the windows: {total:.2} s for {capture:.2} s of capture ({:.2}x real time), window_steps {}",
             capture / total,
-            options.window_turns
+            options.window_steps
         );
     }
     h.run_until(|h| h.consumed(c) >= pause || h.finished(c).is_some())?;
@@ -193,7 +193,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let asked = Instant::now();
         let d = h.derive(c, w)?;
         let id = d.window;
-        h.run_until(|h| win(h, id, c).consumed() >= w.end && win(h, id, c).quiet_below())?;
+        h.run_until(|h| win(h, id, c).consumed() >= w.end)?;
         let drawn = asked.elapsed().as_secs_f64() * 1e3;
         h.run_until(|h| win(h, id, j).settled() >= w.end)?;
         let settled = asked.elapsed().as_secs_f64() * 1e3;

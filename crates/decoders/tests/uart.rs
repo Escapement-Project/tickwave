@@ -1032,7 +1032,7 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
         let (h, a, written) = restored(w, &session_settings(f, measured), 1, 1);
         // Picks among them that hold a break and a rate being found as well as those at the ends.
         for some in written.chunks(written.len() / 12) {
-            let restorer = contract::run::frames::<Uart>().restorer;
+            let restorer = contract::run::frames::<Uart>();
             refuses_broken_states(&restorer, h.settings(a), some);
         }
     }

@@ -2357,9 +2357,8 @@ fn every_transfer(bytes: &[u8], recipe: &str) -> Vec<String> {
         start: Tick::MIN,
         end: Tick::MAX,
     }];
-    let window = escapement_tickwave_decode::recipe::window(&rec);
     let mut host = (Recipe::parse(recipe).unwrap())
-        .bind(&registry(), &rec, window, &all, HostOptions::default())
+        .bind(&registry(), &rec, &all, HostOptions::default())
         .unwrap()
         .host;
     host.run_until(|_| false).unwrap();

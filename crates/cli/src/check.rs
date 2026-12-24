@@ -306,13 +306,7 @@ fn bind(
         if recipe.analyses.is_empty() {
             return (recipe, None);
         }
-        match recipe.bind(
-            registry,
-            rec,
-            recipe::window(rec),
-            &[],
-            HostOptions::default(),
-        ) {
+        match recipe.bind(registry, rec, &[], HostOptions::default()) {
             Ok(b) => return (recipe, Some(b)),
             Err(e) => {
                 let Some(id) = e.analysis().map(str::to_owned) else {
@@ -587,8 +581,7 @@ fn pruned(
                 Some(b)
             } else {
                 drop(b);
-                let window = recipe::window(rec);
-                Some(pruned.bind(registry, rec, window, &[], HostOptions::default())?)
+                Some(pruned.bind(registry, rec, &[], HostOptions::default())?)
             }
         }
         None => None,

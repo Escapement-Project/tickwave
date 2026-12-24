@@ -90,8 +90,7 @@ impl<const FAR: bool> WireDecoder for Spans<FAR> {
 /// `Spans` as the only decoder.
 fn registry<const FAR: bool>() -> Registry {
     let def = Arc::new(Spans::<FAR>::definition());
-    let entry = Entry::new(def, "Spans", |_| run::frames::<Spans<FAR>>().factory)
-        .with_restorer(|_| run::frames::<Spans<FAR>>().restorer);
+    let entry = Entry::new(def, "Spans", run::frames::<Spans<FAR>>());
     Registry {
         decoders: vec![entry],
         presets: vec![],

@@ -2,10 +2,8 @@
 //! with recipes in `recipes/` as its presets.
 
 use crate::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
-use escapement_tickwave_decode::Definition;
-use escapement_tickwave_decode::contract::run::{self, Makes};
+use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::recipe::{Entry, Preset, Recipe, Registry};
-use std::sync::Arc;
 
 /// The presets: each `recipes/` file a whole stack, or a UART's two directions side by side, by the
 /// name it is offered under.
@@ -25,32 +23,31 @@ const PRESETS: [(&str, &str); 4] = [
     ),
 ];
 
-/// A decoder, which needs no window: the host reads its input for it.
-fn entry(definition: Arc<Definition>, label: &str, makes: fn() -> Makes) -> Entry {
-    Entry::new(definition, label, move |_| makes().factory).with_restorer(move |_| makes().restorer)
-}
-
 /// This crate's decoders, and its presets.
 pub fn registry() -> Registry {
     Registry {
         decoders: vec![
-            entry(swd::definition(), "SWD", run::edges::<swd::Swd>),
-            entry(jtag::definition(), "JTAG", jtag::makes),
-            entry(cjtag::definition(), "cJTAG", run::edges::<cjtag::Cjtag>),
-            entry(
+            Entry::new(swd::definition(), "SWD", run::edges::<swd::Swd>()),
+            Entry::new(jtag::definition(), "JTAG", jtag::makes()),
+            Entry::new(cjtag::definition(), "cJTAG", run::edges::<cjtag::Cjtag>()),
+            Entry::new(
                 jtagdp::definition(),
                 "JTAG-DP",
-                run::items::<jtagdp::JtagDp>,
+                run::items::<jtagdp::JtagDp>(),
             ),
-            entry(adiv5::adi_definition(), "ADIv5", run::items::<adiv5::Adi>),
-            entry(adiv5::mem_definition(), "MEM-AP", run::items::<adiv5::Mem>),
-            entry(
+            Entry::new(adiv5::adi_definition(), "ADIv5", run::items::<adiv5::Adi>()),
+            Entry::new(
+                adiv5::mem_definition(),
+                "MEM-AP",
+                run::items::<adiv5::Mem>(),
+            ),
+            Entry::new(
                 sessions::definition(),
                 "SWD sessions",
-                run::items::<sessions::Sessions>,
+                run::items::<sessions::Sessions>(),
             ),
-            entry(uart::definition(), "UART", run::frames::<uart::Uart>),
-            entry(clock::definition(), "Clock", run::edges::<clock::Clock>),
+            Entry::new(uart::definition(), "UART", run::frames::<uart::Uart>()),
+            Entry::new(clock::definition(), "Clock", run::edges::<clock::Clock>()),
         ],
         presets: (PRESETS.iter())
             .map(|&(name, text)| Preset {

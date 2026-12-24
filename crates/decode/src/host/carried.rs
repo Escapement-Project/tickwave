@@ -1,12 +1,9 @@
-//! How the host runs a decoder on `contract`, beside those that take turns. It reads a wire
-//! decoder's input for it, and hands what that emits to those stacked on it as it comes, so a chain
-//! of them has nothing waiting between two steps.
+//! How the host runs a decoder. It reads a wire decoder's input for it, and hands what that emits
+//! to those stacked on it as it comes, so a chain has nothing waiting between two steps.
 
 use super::{
-    AnalysisId, Bound, Decoder, Delivery, Exchange, Factory, Host, Input, Pause, Refusal, Restorer,
-    Run, RunId, StateError, Taken, Window,
+    AnalysisId, Bound, Host, Input, ReadError, Run, RunId, Window,
     lines::{Fed, Lines},
-    turns,
 };
 use crate::{
     contract::{
@@ -14,106 +11,24 @@ use crate::{
         run::{Batch, ItemRun, OnEdges, OnFrames, OnItems, Reads, WireRun},
     },
     output::{Id, KindId, Span, Tick},
-    schema::Time,
+    schema::{InputId, Time},
     store::ItemFault,
 };
-use std::{
-    any::Any,
-    sync::{Arc, atomic::Ordering::Relaxed},
-};
+use std::sync::{Arc, atomic::Ordering::Relaxed};
 
-/// A decoder on `contract`, in the place of one that takes turns.
-pub(super) struct Carried {
-    pub hand: Hand,
-    make: Make,
-}
-
+/// A decoder's run as the host holds it.
 pub(super) enum Hand {
     Wire(Box<Lines>),
     Items(Box<dyn ItemRun>),
 }
 
-type Make = Arc<dyn Fn(Option<Tick>) -> Hand + Send + Sync>;
-
-/// What puts a decoder on `contract` in a host: `Host::add` takes the factory, and
-/// `Host::set_restorer` the restorer.
-#[non_exhaustive]
-pub struct Makes {
-    pub factory: Factory,
-    pub restorer: Restorer,
-}
-
-/// What makes runs of a [`WireDecoder`].
-pub fn frames<D: WireDecoder>() -> Makes {
-    makes(|bound| {
-        on_wire(bound, |bound, from| {
-            Box::new(OnFrames::<D>::new(bound, from))
-        })
-    })
-}
-
-/// What makes runs of an [`EdgeDecoder`].
-pub fn edges<D: EdgeDecoder>() -> Makes {
-    makes(|bound| {
-        on_wire(bound, |bound, from| {
-            Box::new(OnEdges::<D>::new(bound, from))
-        })
-    })
-}
-
-/// What makes runs of a [`StackedDecoder`].
-pub fn items<D: StackedDecoder>() -> Makes {
-    makes(|bound| {
-        let bound = bound.clone();
-        Arc::new(move |from| Hand::Items(Box::new(OnItems::<D>::new(&bound, from))))
-    })
-}
-
-fn on_wire(bound: &Bound, run: fn(&Bound, Option<Tick>) -> Box<dyn WireRun>) -> Make {
-    let bound = bound.clone();
-    Arc::new(move |from| {
-        let lines = bound.ports.iter().copied();
-        Hand::Wire(Box::new(Lines::new(
-            run(&bound, from),
-            lines,
-            from.unwrap_or(0),
-        )))
-    })
-}
-
-fn makes(make: fn(&Bound) -> Make) -> Makes {
-    Makes {
-        factory: Box::new(move |bound, from| Box::new(Carried::new(make(bound), from))),
-        restorer: Box::new(move |bound, bytes| {
-            let made = Carried::restored(make(bound), bytes).map_err(StateError::new)?;
-            Ok(Box::new(made))
-        }),
-    }
-}
-
-impl Carried {
-    fn new(make: Make, from: Option<Tick>) -> Self {
-        Self {
-            hand: make(from),
-            make,
-        }
-    }
-
-    fn restored(make: Make, bytes: &[u8]) -> Result<Self, String> {
-        let mut made = Self::new(make, None);
-        match &mut made.hand {
-            Hand::Wire(lines) => lines.load(bytes)?,
-            Hand::Items(run) => run.load(bytes)?,
-        }
-        Ok(made)
-    }
-
+impl Hand {
     /// Its state's bytes, which hold where its input stands too, or why they wouldn't be read back.
-    pub fn bytes(&self) -> Result<Vec<u8>, String> {
+    pub fn state(&self) -> Result<Vec<u8>, String> {
         let mut out = vec![];
-        match &self.hand {
-            Hand::Wire(lines) => lines.save(&mut out)?,
-            Hand::Items(run) => run.save(&mut out)?,
+        match self {
+            Self::Wire(lines) => lines.save(&mut out)?,
+            Self::Items(run) => run.save(&mut out)?,
         }
         Ok(out)
     }
@@ -121,45 +36,85 @@ impl Carried {
     /// How far a wire decoder took its input.
     #[cfg(feature = "record")]
     pub fn taken(&self) -> Option<Tick> {
-        match &self.hand {
-            Hand::Wire(lines) => Some(lines.taken()),
-            Hand::Items(_) => None,
+        match self {
+            Self::Wire(lines) => Some(lines.taken()),
+            Self::Items(_) => None,
         }
     }
+}
 
-    pub fn of(decoder: &dyn Decoder) -> Option<&Self> {
-        (decoder as &dyn Any).downcast_ref()
+/// What makes a decoder's runs in a host: [`Host::add`] takes one.
+#[derive(Clone)]
+pub struct Factory(Arc<Make>);
+
+/// Makes a run from the recording's start, or from the middle of it.
+type Make = dyn Fn(&Bound, Option<Tick>) -> Hand + Send + Sync;
+
+/// What makes runs of a [`WireDecoder`].
+pub fn frames<D: WireDecoder>() -> Factory {
+    on_wire(|bound, from| Box::new(OnFrames::<D>::new(bound, from)))
+}
+
+/// What makes runs of an [`EdgeDecoder`].
+pub fn edges<D: EdgeDecoder>() -> Factory {
+    on_wire(|bound, from| Box::new(OnEdges::<D>::new(bound, from)))
+}
+
+/// What makes runs of a [`StackedDecoder`].
+pub fn items<D: StackedDecoder>() -> Factory {
+    Factory(Arc::new(|bound, from| {
+        Hand::Items(Box::new(OnItems::<D>::new(bound, from)))
+    }))
+}
+
+fn on_wire(run: fn(&Bound, Option<Tick>) -> Box<dyn WireRun>) -> Factory {
+    Factory(Arc::new(move |bound, from| {
+        let lines = bound.ports.iter().copied();
+        let from_tick = from.unwrap_or(0);
+        Hand::Wire(Box::new(Lines::new(run(bound, from), lines, from_tick)))
+    }))
+}
+
+impl Factory {
+    /// The factory that `pick` gives for the input an analysis is bound to, where a definition's
+    /// inputs are read by different decoders.
+    pub fn by_input(pick: impl Fn(InputId) -> Factory + Send + Sync + 'static) -> Self {
+        Self(Arc::new(move |bound, from| {
+            pick(bound.input()).run(bound, from)
+        }))
     }
 
-    fn of_mut(decoder: &mut dyn Decoder) -> Option<&mut Self> {
-        (decoder as &mut dyn Any).downcast_mut()
+    /// Whether `state` spells a state of the decoder bound with `bound`, as a checkpoint's data
+    /// holds it, or why it's none. The bytes are untrusted.
+    pub fn restores(&self, bound: &Bound, state: &[u8]) -> Result<(), String> {
+        self.restore(bound, state)?.state().map(drop)
+    }
+
+    /// One whose runs all begin in the state that `state` spells, or as they would where it's none
+    /// ([`Self::restores`]).
+    pub fn from_state(self, state: Vec<u8>) -> Self {
+        Self(Arc::new(move |bound, from| {
+            let restored = self.restore(bound, &state);
+            restored.unwrap_or_else(|_| self.run(bound, from))
+        }))
+    }
+
+    pub(super) fn run(&self, bound: &Bound, from: Option<Tick>) -> Hand {
+        (self.0)(bound, from)
+    }
+
+    /// The run whose state `state` spells, or why it's none.
+    pub(super) fn restore(&self, bound: &Bound, state: &[u8]) -> Result<Hand, String> {
+        let mut hand = self.run(bound, None);
+        match &mut hand {
+            Hand::Wire(lines) => lines.load(state)?,
+            Hand::Items(run) => run.load(state)?,
+        }
+        Ok(hand)
     }
 }
 
-impl Decoder for Carried {
-    /// The host never asks for one.
-    fn turn(&mut self, _: &mut Exchange<'_>) -> Pause {
-        Pause::Input
-    }
-
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        let copy = Self::restored(self.make.clone(), &self.bytes().ok()?).ok()?;
-        Some(Box::new(copy))
-    }
-
-    fn heap_bytes(&self) -> usize {
-        self.bytes().map_or(0, |b| b.len())
-    }
-
-    fn write_state(&self, out: &mut Vec<u8>) -> bool {
-        self.bytes().is_ok_and(|b| {
-            out.extend_from_slice(&b);
-            true
-        })
-    }
-}
-
-/// Where the host stopped a decoder on `contract`, and why. What it gave before then stands. What
+/// Where the host stopped a decoder, and why. What it gave before then stands. What
 /// is stacked on it stops too, and the rest of its chain goes on.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("at tick {at}, {why}")]
@@ -208,14 +163,14 @@ pub struct LeftOpen {
 /// How many of the items a run left open the host names.
 const NAMED_AT_MOST: usize = 1024;
 
-/// How far past its window's end a window chain reads at first, where the source doesn't say how
-/// long its ticks are, and how long that is where it does.
+/// How far past its window's end a window chain reads at first, in ticks where the source doesn't
+/// say how long they are.
 const PAST: Tick = 1 << 16;
 const PAST_TIME: Time = Time::us(100);
 
 impl Host {
-    /// Where the host stopped analysis `a`'s forward run, and why, where it's one of a decoder on
-    /// `contract` that broke a rule, or is stacked on one.
+    /// Where the host stopped analysis `a`'s forward run, and why, where its decoder broke a rule
+    /// or is stacked on one that did.
     pub fn stopped(&self, a: AnalysisId) -> Option<&StoppedAt> {
         self.analyses[a.index()].run.stopped.as_ref()
     }
@@ -228,50 +183,47 @@ impl Host {
         (&run.left_open, run.left_open_total)
     }
 
-    /// How far a window chain over `window` reads on past its end, before it shows that it needs
-    /// more.
-    pub(super) fn reads_past(&self, root: usize) -> Tick {
-        let tick = self.analyses[root].bound.tick();
+    /// How far past its end a window derived of analysis `a`'s chain is read at first, in `a`'s
+    /// ticks: 100 µs. Where an item needs more, it's read twice as far past each time.
+    pub fn reads_past(&self, a: AnalysisId) -> Tick {
+        let tick = self.analyses[a.index()].bound.tick();
         tick.and_then(|t| PAST_TIME.ticks(t))
             .map_or(PAST, |t| t.max(1))
     }
 
     /// Reads on for wire run `id`, and has it and every run stacked on it take what that gives.
-    pub(super) fn read_on(&mut self, id: RunId) -> Result<Pause, Refusal> {
+    pub(super) fn read_on(&mut self, id: RunId) -> Result<(), ReadError> {
         let Some(r) = self.run_of_mut(id) else {
-            let current = self.analyses[id.analysis.index()].run.id;
-            return Err(self.refuse(Refusal::StaleRun { got: id, current }));
+            return Ok(());
         };
         r.started = true;
-        let mut decoder = std::mem::replace(&mut r.decoder, Box::new(Taken));
-        let read = match Carried::of_mut(&mut *decoder).map(|c| &mut c.hand) {
-            Some(Hand::Wire(lines)) => self.read_window(id, lines).map(|window| {
+        let Some(mut hand) = r.decoder.take() else {
+            return Ok(());
+        };
+        let read = match &mut hand {
+            Hand::Wire(lines) => self.read_window(id, lines).map(|window| {
                 if let Some(w) = window {
                     lines.read(w);
                     self.feed(id, lines);
                 }
             }),
-            _ => Ok(()),
+            Hand::Items(_) => Ok(()),
         };
         if let Some(r) = self.run_of_mut(id) {
-            r.decoder = decoder;
+            r.decoder = Some(hand);
         }
-        read.map_err(|why| self.refuse(why))?;
-        Ok(match self.run_of(id).and_then(|r| r.finished) {
-            Some(_) => Pause::Finished,
-            None => Pause::Input,
-        })
+        read
     }
 
     /// Reads the next window of run `id`'s input. None where an interrupt stopped it.
-    fn read_window(&mut self, id: RunId, lines: &Lines) -> Result<Option<Window>, Refusal> {
+    fn read_window(&mut self, id: RunId, lines: &Lines) -> Result<Option<Window>, ReadError> {
         let a = id.analysis.index();
         let (from, most) = lines.wants();
         let chain = (self.chains.iter()).position(|c| c.id.generation == id.generation);
         let far = chain.map_or(Tick::MAX, |k| {
             // Twice as far past the window's end each time, for an item that ends far beyond it.
             let end = self.chains[k].window.end;
-            let past = from.saturating_sub(end).max(self.reads_past(a));
+            let past = from.saturating_sub(end).max(self.reads_past(id.analysis));
             from.max(end).saturating_add(past)
         });
         let Some(interrupt) = self.run_of(id).map(|r| r.interrupt.clone()) else {
@@ -292,10 +244,7 @@ impl Host {
                 self.stats.cancelled_reads += 1;
                 Ok(None)
             }
-            Err(e) => {
-                let why = format!("{e}: {}", e.inner());
-                Err(Refusal::Read { run: id, why })
-            }
+            Err(why) => Err(ReadError { run: id, why }),
         }
     }
 
@@ -326,7 +275,7 @@ impl Host {
 
     /// Takes what run `id` emitted, and what its input came to, down its chain.
     fn took(&mut self, id: RunId, batch: &mut Batch, fed: Fed) {
-        let ends = matches!(fed, Fed::Ends { .. });
+        let ends = matches!(fed, Fed::Ends(_));
         let floor = match fed {
             Fed::Reads { floor, .. } => Some(floor),
             _ => None,
@@ -344,7 +293,7 @@ impl Host {
                 r.leave_open(batch, cut);
                 self.admit_items(id, batch, None, false);
             }
-            Fed::Lost { span, .. } => {
+            Fed::Lost(span) => {
                 r.lose(span);
                 r.settle();
                 let held = (r.lost.iter().rev())
@@ -355,41 +304,24 @@ impl Host {
                     return self.stop(id, StoppedAt { at, why });
                 }
             }
-            Fed::Ends { end, .. } => {
+            Fed::Ends(end) => {
                 r.finished = Some(end);
                 r.frontier = r.frontier.max(end);
                 r.settle();
             }
             _ => {}
         }
-        for d in self.analyses[id.analysis.index()].downstream.clone() {
-            let Some((below, on_contract)) = self.bound_to(d, id).map(|r| (r.id, r.on_contract))
-            else {
-                continue;
-            };
-            if on_contract {
-                self.pass_down(below, fed);
-                continue;
-            }
-            // One that takes turns hears of a stretch's end where input is lost after it.
-            let unfinished = |clear: Tick, at: Tick| (clear < at).then_some(clear);
-            let told = match fed {
-                Fed::Lost { span, clear } => Delivery::Lost {
-                    from: id,
-                    batch: 0,
-                    span,
-                    unfinished: unfinished(clear, span.start),
-                },
-                Fed::Ends { end, clear } => Delivery::End {
-                    from: id,
-                    end,
-                    unfinished: unfinished(clear, end),
-                },
-                _ => continue,
-            };
-            // Its run was bound to this one a moment ago.
-            let _ = self.deliver(d, told);
+        for d in self.runs_on(id) {
+            self.pass_down(d, fed);
         }
+    }
+
+    /// The runs stacked on run `id`.
+    fn runs_on(&self, id: RunId) -> Vec<RunId> {
+        let stacked = self.analyses[id.analysis.index()].downstream.iter();
+        stacked
+            .filter_map(|&d| self.bound_to(d, id).map(|r| r.id))
+            .collect()
     }
 
     /// Tells stacked run `id` what its upstream's input came to.
@@ -397,11 +329,11 @@ impl Host {
         let Some(r) = self.run_of_mut(id).filter(|r| r.stopped.is_none()) else {
             return;
         };
-        let mut decoder = std::mem::replace(&mut r.decoder, Box::new(Taken));
+        let mut hand = r.decoder.take();
         let mut batch = self.batches.pop().unwrap_or_default();
         batch.clear();
         let mut told = Ok(());
-        if let Some(Hand::Items(run)) = Carried::of_mut(&mut *decoder).map(|c| &mut c.hand) {
+        if let Some(Hand::Items(run)) = &mut hand {
             told = match fed {
                 Fed::Begins { at } => run.begin(at, &mut batch),
                 Fed::Cuts { cut, clear } => run.cut(cut, clear, &mut batch),
@@ -409,7 +341,7 @@ impl Host {
             };
         }
         if let Some(r) = self.run_of_mut(id) {
-            r.decoder = decoder;
+            r.decoder = hand;
         }
         match told {
             Ok(()) => self.took(id, &mut batch, fed),
@@ -428,9 +360,7 @@ impl Host {
             true => Tick::MAX,
             false => self.chain_consumed(id),
         };
-        let below: Vec<(usize, RunId, bool)> = (self.analyses[a].downstream.iter())
-            .filter_map(|&d| self.bound_to(d, id).map(|r| (d, r.id, r.on_contract)))
-            .collect();
+        let below = self.runs_on(id);
         let at_most = self.options.recent_at_most;
         let slot = &mut self.analyses[a];
         let Some(r) = std::iter::once(&mut slot.run)
@@ -439,46 +369,30 @@ impl Host {
         else {
             return;
         };
-        let before = (r.frontier, r.settled);
-        let (mut n, mut refused) = (0, None);
+        let mut refused = None;
         r.store.pass(to);
-        let seq = r.next_batch;
         if !batch.items.is_empty() {
-            let whole = below.iter().any(|b| b.2);
-            let schema = &slot.def.schema;
+            let (schema, whole) = (&slot.def.schema, !below.is_empty());
+            let n;
             (n, refused) = (r.store).admit(schema, &slot.resolved, batch, &mut r.seen, whole);
             batch.items.truncate(n);
-            r.next_batch += 1;
-            self.stats.admitted += 1;
             self.stats.peak_batch = self.stats.peak_batch.max(n);
         }
         if let Some(floor) = floor.filter(|_| refused.is_none()) {
             r.frontier = r.frontier.max(floor);
             r.seen.forget(r.frontier);
         }
-        r.peak_recent = r.peak_recent.max(r.seen.len());
         r.settle();
-        let held = r.seen.len();
-        let (after, provisional) = ((r.frontier, r.settled), r.provisional);
-        for &(_, d, on_contract) in &below {
-            if on_contract {
-                self.hand_items(id, d, batch);
-            }
-        }
-        if below.iter().any(|b| !b.2) {
-            let mut closed = false;
-            if n > 0 {
-                let ops = turns::ops(batch, &self.analyses[a].def.schema);
-                closed = self.fan_out(a, id, seq, ops, &[], &[]).unwrap_or(false);
-            }
-            let _ = self.tell_frontier(id, before, after, provisional, closed);
+        let (held, frontier) = (r.seen.len(), r.frontier);
+        for d in below {
+            self.hand_items(id, d, batch);
         }
         if let Some((item, why)) = refused {
             let at = item.anchor;
             let why = StopReason::Item { id: item, why };
             self.stop(id, StoppedAt { at, why });
         } else if held > at_most {
-            let at = after.0;
+            let at = frontier;
             let why = StopReason::TooManyIds { held, at_most };
             self.stop(id, StoppedAt { at, why });
         }
@@ -486,13 +400,16 @@ impl Host {
 
     /// Hands run `up`'s batch to run `id`, stacked on it, in as many calls as that takes.
     fn hand_items(&mut self, up: RunId, id: RunId, items: &Batch) {
-        let reads = self.analyses[id.analysis.index()].reads.clone();
+        let Input::Upstream { reads, .. } = &self.analyses[id.analysis.index()].input else {
+            return;
+        };
+        let reads = reads.clone();
         let Some(r) = self.run_of_mut(id).filter(|r| r.stopped.is_none()) else {
             return;
         };
-        let mut decoder = std::mem::replace(&mut r.decoder, Box::new(Taken));
+        let mut hand = r.decoder.take();
         let mut batch = self.batches.pop().unwrap_or_default();
-        if let Some(Hand::Items(run)) = Carried::of_mut(&mut *decoder).map(|c| &mut c.hand) {
+        if let Some(Hand::Items(run)) = &mut hand {
             let mut from = 0;
             loop {
                 batch.clear();
@@ -515,10 +432,8 @@ impl Host {
             }
         }
         self.batches.push(batch);
-        let input = self.run_of(up).map_or(Tick::MIN, |u| u.frontier);
         if let Some(r) = self.run_of_mut(id) {
-            r.decoder = decoder;
-            r.input = r.input.max(input);
+            r.decoder = hand;
         }
     }
 
@@ -540,11 +455,9 @@ impl Host {
         };
         let at = stopped.at;
         r.stopped = Some(stopped);
-        for d in self.analyses[id.analysis.index()].downstream.clone() {
-            if let Some(d) = self.bound_to(d, id).map(|r| r.id) {
-                let why = StopReason::Upstream;
-                self.stop(d, StoppedAt { at, why });
-            }
+        for d in self.runs_on(id) {
+            let why = StopReason::Upstream;
+            self.stop(d, StoppedAt { at, why });
         }
     }
 }

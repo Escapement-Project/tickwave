@@ -39,7 +39,7 @@ pub fn stack(rec: &Arc<Recording>, kind: &str, keep: bool) -> Result<(Host, Anal
                 name("swd"),
                 swd::definition(),
                 wire(ports)?,
-                run::edges::<swd::Swd>().factory,
+                run::edges::<swd::Swd>(),
                 &[],
                 keep(),
             )?;
@@ -47,7 +47,7 @@ pub fn stack(rec: &Arc<Recording>, kind: &str, keep: bool) -> Result<(Host, Anal
                 name("adiv5"),
                 adiv5::adi_definition(),
                 InputSpec::Upstream(s),
-                run::items::<adiv5::Adi>().factory,
+                run::items::<adiv5::Adi>(),
                 &[],
                 keep(),
             )?;
@@ -55,7 +55,7 @@ pub fn stack(rec: &Arc<Recording>, kind: &str, keep: bool) -> Result<(Host, Anal
                 name("mem-ap"),
                 adiv5::mem_definition(),
                 InputSpec::Upstream(a),
-                run::items::<adiv5::Mem>().factory,
+                run::items::<adiv5::Mem>(),
                 &[],
                 keep(),
             )?;
@@ -71,7 +71,7 @@ pub fn stack(rec: &Arc<Recording>, kind: &str, keep: bool) -> Result<(Host, Anal
                 name("jtag"),
                 jtag::definition(),
                 wire(ports)?,
-                jtag::makes().factory,
+                jtag::makes(),
                 &[],
                 keep(),
             )?
@@ -82,7 +82,7 @@ pub fn stack(rec: &Arc<Recording>, kind: &str, keep: bool) -> Result<(Host, Anal
                 name("cjtag"),
                 cjtag::definition(),
                 wire(ports)?,
-                run::edges::<cjtag::Cjtag>().factory,
+                run::edges::<cjtag::Cjtag>(),
                 &[cjtag::assume_qualified(true)],
                 keep(),
             )?;
@@ -90,7 +90,7 @@ pub fn stack(rec: &Arc<Recording>, kind: &str, keep: bool) -> Result<(Host, Anal
                 name("jtag"),
                 jtag::definition(),
                 InputSpec::Upstream(c),
-                jtag::makes().factory,
+                jtag::makes(),
                 &[],
                 keep(),
             )?;

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
+use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Fault, Reading};
 use escapement_tickwave_decode::{Host, HostOptions};
 use escapement_tickwave_files::{Original, same_file};
@@ -346,13 +346,7 @@ pub fn check(
     }
     let rec = open(path)?;
     let bound = recipe
-        .bind(
-            registry,
-            &rec,
-            recipe::window(&rec),
-            &[],
-            HostOptions::default(),
-        )
+        .bind(registry, &rec, &[], HostOptions::default())
         .with_context(|| format!("binding the [[decode]] tables over {}", path.display()))?;
     let stale = |why: String| -> Result<()> {
         eprintln!("{}: {why}", path.display());
@@ -424,7 +418,7 @@ fn differs(a: &rec::Unpacked, b: &rec::Unpacked) -> Option<String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use escapement_tickwave_decode::recipe::Entry;
+    use escapement_tickwave_decode::Factory;
     use escapement_tickwave_format::decode::from_memory;
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
@@ -710,15 +704,14 @@ inputs = { transfers = { analysis = "swd" } }
         let mut registry = registry();
         let swd = (registry.decoders.iter_mut()).find(|e| e.definition.name == "swd");
         let swd = swd.unwrap();
-        let (own, restores) = (swd.clone(), swd.clone());
+        let own = swd.factory.clone();
         let meanwhile = std::sync::Mutex::new(Some(meanwhile));
-        *swd = Entry::new(own.definition.clone(), own.label.clone(), move |window| {
+        swd.factory = Factory::by_input(move |_| {
             if let Some(run) = meanwhile.lock().unwrap().take() {
                 run();
             }
-            own.factory(window)
-        })
-        .with_restorer(move |window| restores.restorer(window).unwrap());
+            own.clone()
+        });
         registry
     }
 

@@ -9,7 +9,7 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::contract::{Cut, Edge, EdgeDecoder, Got, Out, StackedDecoder, run};
-use escapement_tickwave_decode::recipe::{self, Entry, Recipe, Registry};
+use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, At, Fault, Options, Reading};
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Contract, Definition, Host, HostOptions, Id, InputDecl, Item, KindDecl,
@@ -174,11 +174,8 @@ fn expect(rec: &Recording) -> rec::Expect {
 /// `recipe` bound over `rec` keeping `keep`, window chains taking every turn they can.
 fn bound(rec: &Arc<Recording>, recipe: &Recipe, reg: &Registry, keep: &[Span]) -> Host {
     let mut o = HostOptions::default();
-    o.window_turns = usize::MAX;
-    recipe
-        .bind(reg, rec, recipe::window(rec), keep, o)
-        .unwrap()
-        .host
+    o.window_steps = usize::MAX;
+    recipe.bind(reg, rec, keep, o).unwrap().host
 }
 
 /// An item in full, as the tests compare it.
@@ -456,7 +453,7 @@ impl StackedDecoder for Behind {
     type State = Option<Tick>;
 
     fn definition() -> Definition {
-        let pulses = UpstreamDecl::new("pulses", Mode::Completed).with_kinds(["pulse"]);
+        let pulses = UpstreamDecl::new("pulses", Mode::Whole).with_kinds(["pulse"]);
         Definition::new("behind", 1, Schema::new(vec![KindDecl::new("all")]))
             .with_versions(1, 1)
             .with_inputs([pulses])
@@ -491,14 +488,12 @@ impl StackedDecoder for Behind {
 fn with_late() -> Registry {
     let mut reg = registry();
     reg.decoders.extend([
-        Entry::new(Arc::new(Late::definition()), "Late", |_| {
-            run::edges::<Late>().factory
-        })
-        .with_restorer(|_| run::edges::<Late>().restorer),
-        Entry::new(Arc::new(Behind::definition()), "Behind", |_| {
-            run::items::<Behind>().factory
-        })
-        .with_restorer(|_| run::items::<Behind>().restorer),
+        Entry::new(Arc::new(Late::definition()), "Late", run::edges::<Late>()),
+        Entry::new(
+            Arc::new(Behind::definition()),
+            "Behind",
+            run::items::<Behind>(),
+        ),
     ]);
     reg
 }
@@ -661,9 +656,7 @@ fn changed(reg: &Registry, name: &str, change: impl Fn(&mut Definition)) -> Regi
         if e.definition.name == name {
             let mut d = (*e.definition).clone();
             change(&mut d);
-            let (base, r) = (e.clone(), e.clone());
-            *e = Entry::new(Arc::new(d), e.label.clone(), move |w| base.factory(w))
-                .with_restorer(move |w| r.restorer(w).expect("every decoder here restores"));
+            e.definition = Arc::new(d);
         }
     }
     reg
@@ -933,13 +926,7 @@ fn the_density_overview_counts_each_row_the_pass_closed_where_its_items_start() 
     let reg = registry();
     let w = written(&rec, &recipe, &reg);
     let binding = recipe
-        .bind(
-            &reg,
-            &rec,
-            recipe::window(&rec),
-            &[],
-            HostOptions::default(),
-        )
+        .bind(&reg, &rec, &[], HostOptions::default())
         .unwrap();
     let mut h = binding.host;
     for b in &binding.analyses {
@@ -1197,7 +1184,6 @@ fn a_checkpoint_may_be_taken_after_any_step_and_restores_from_a_host_keeping_ite
     let root = h.index("swd").unwrap();
     let mut behind = 0;
     while h.step().unwrap() && h.finished(root).is_none() {
-        assert!(h.quiet_below(root));
         // The store keeps closed items behind the input taken; a checkpoint leaves them out.
         let consumed = h.consumed(root);
         let mut items = h.store(root).items().values();
@@ -1411,9 +1397,7 @@ fn a_checkpoint_holding_losses_restores_them_and_a_window_across_them_holds_the_
     for (at_most, ok) in [(lost - 1, false), (lost, true)] {
         let mut o = HostOptions::default();
         o.recent_at_most = at_most;
-        let h = (recipe.bind(&reg, &rec, recipe::window(&rec), &[], o))
-            .unwrap()
-            .host;
+        let h = (recipe.bind(&reg, &rec, &[], o)).unwrap().host;
         let r = h.checkpoint_from_data(root, e.consumed, e.observed, &held);
         assert_eq!(r.is_ok(), ok, "{lost} losses, {at_most} held");
     }
@@ -1431,9 +1415,7 @@ fn more_recent_ids_than_the_host_holds_are_refused() {
     for (at_most, ok) in [(held - 1, false), (held, true)] {
         let mut o = HostOptions::default();
         o.recent_at_most = at_most;
-        let h = (recipe.bind(&reg, &rec, recipe::window(&rec), &[], o))
-            .unwrap()
-            .host;
+        let h = (recipe.bind(&reg, &rec, &[], o)).unwrap().host;
         let root = h.index("late").unwrap();
         let r = h.checkpoint_from_data(root, e.consumed, e.observed, &c);
         assert_eq!(r.is_ok(), ok, "{held} recent ids, {at_most} held");
@@ -1735,9 +1717,7 @@ fn at_checkpoints(
         while next.next_if(|(c, _)| *c < at).is_some() {
             missed += 1;
         }
-        if h.quiet_below(id)
-            && let Some((_, want)) = next.next_if(|(c, _)| *c == at)
-        {
+        if let Some((_, want)) = next.next_if(|(c, _)| *c == at) {
             match h.checkpoint_data(id) {
                 Ok((_, _, got)) if got == want => same += 1,
                 _ => differ += 1,

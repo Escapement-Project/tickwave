@@ -126,7 +126,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             source: Box::new(source),
             local: None,
         },
-        run::edges::<cjtag::Cjtag>().factory,
+        run::edges::<cjtag::Cjtag>(),
         &[cjtag::assume_qualified(false)],
         vec![],
     )?;
@@ -139,7 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         name("jtag"),
         jtag::definition(),
         InputSpec::Upstream(c),
-        jtag::makes().factory,
+        jtag::makes(),
         &[jtag_chain],
         vec![],
     )?;

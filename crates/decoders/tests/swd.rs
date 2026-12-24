@@ -1140,7 +1140,7 @@ fn the_turnaround_is_a_setting_of_one_to_four_cycles() {
                     source: Box::new(wires(&b, P)),
                     local: None,
                 },
-                run::edges::<swd::Swd>().factory,
+                run::edges::<swd::Swd>(),
                 &[swd::turnaround(trn)],
                 all(),
             )
@@ -1188,7 +1188,7 @@ fn the_turnaround_is_a_setting_of_one_to_four_cycles() {
                 source: Box::new(wires(&[], P)),
                 local: None,
             },
-            run::edges::<swd::Swd>().factory,
+            run::edges::<swd::Swd>(),
             &[swd::turnaround(bad)],
             all(),
         );
@@ -1239,7 +1239,7 @@ fn swd_of(b: &[bool], settings: &[(&str, escapement_tickwave_decode::Setting)]) 
                 source: Box::new(wires(b, P)),
                 local: None,
             },
-            run::edges::<swd::Swd>().factory,
+            run::edges::<swd::Swd>(),
             settings,
             all(),
         )
@@ -1430,9 +1430,9 @@ fn restored_anywhere(ts: &[T]) -> Vec<Vec<Vec<u8>>> {
 fn broken_states_are_refused(ts: &[T], states: &[Vec<Vec<u8>>]) {
     let (h, a) = host(wires(&bits(ts).0, P), 1, None);
     let restorers = [
-        run::edges::<swd::Swd>().restorer,
-        run::items::<adiv5::Adi>().restorer,
-        run::items::<adiv5::Mem>().restorer,
+        run::edges::<swd::Swd>(),
+        run::items::<adiv5::Adi>(),
+        run::items::<adiv5::Mem>(),
     ];
     for ((restorer, a), written) in restorers.iter().zip(a).zip(states) {
         refuses_broken_states(restorer, h.settings(a), written);

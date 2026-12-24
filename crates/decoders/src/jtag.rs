@@ -24,14 +24,14 @@
 //! start, after lost input or after Test-Logic-Reset, which loads IDCODE or BYPASS.
 
 use crate::cjtag;
-use escapement_tickwave_decode::contract::run::{self, Makes};
+use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::contract::{
     Cut, Edge, EdgeDecoder, Element, Got, Item, Out, StackedDecoder, Val, Why,
 };
 use escapement_tickwave_decode::{
-    Bound, Cause, Definition, ElementType, FieldId, FieldType, Id, InputDecl, InputId, KindDecl,
-    KindId, Label, MAX_BITS, Mode, Need, Notation, PortDecl, Reason, Schema, SeqId, Setting,
-    SettingDecl, SettingId, Span, Status, Tick, UpstreamDecl, field, name, seq,
+    Bound, Cause, Definition, ElementType, Factory, FieldId, FieldType, Id, InputDecl, InputId,
+    KindDecl, KindId, Label, MAX_BITS, Mode, Need, Notation, PortDecl, Reason, Schema, SeqId,
+    Setting, SettingDecl, SettingId, Span, Status, Tick, UpstreamDecl, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -309,7 +309,7 @@ pub fn definition() -> Arc<Definition> {
                 // The Standard Protocol's TMS bits, an escape's among them, and the Scan Packets. An
                 // escape or a Check Packet that resets the controller resets the TAP, and so does
                 // coming up Offline after one.
-                UpstreamDecl::new("clocks", Mode::Pieces)
+                UpstreamDecl::new("clocks", Mode::Parts)
                     .from(["cjtag"])
                     .with_kinds(["jscan", "escape", "packet", "check", "offline"])
                     .with_sequences(["tms", "ntdi", "tdo"])
@@ -1155,18 +1155,11 @@ impl OnCjtag {
 }
 
 /// What makes JTAG, on the wire or on cJTAG as its input is bound.
-pub fn makes() -> Makes {
-    let (wire, mut makes) = (run::edges::<Jtag>(), run::items::<OnCjtag>());
-    let (factory, restorer) = (makes.factory, makes.restorer);
-    makes.factory = Box::new(move |b, from| match b.input() {
-        FROM_CJTAG => factory(b, from),
-        _ => (wire.factory)(b, from),
-    });
-    makes.restorer = Box::new(move |b, bytes| match b.input() {
-        FROM_CJTAG => restorer(b, bytes),
-        _ => (wire.restorer)(b, bytes),
-    });
-    makes
+pub fn makes() -> Factory {
+    Factory::by_input(|input| match input {
+        FROM_CJTAG => run::items::<OnCjtag>(),
+        _ => run::edges::<Jtag>(),
+    })
 }
 
 #[cfg(test)]

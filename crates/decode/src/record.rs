@@ -4,7 +4,7 @@
 
 use crate::recipe::{self, Binding, Recipe, RecipeError, Registry};
 use crate::{
-    AnalysisId, Checkpoint, CheckpointError, Closed, Derived, Host, HostOptions, Item, Refusal,
+    AnalysisId, Checkpoint, CheckpointError, Closed, Derived, Host, HostOptions, Item, ReadError,
     SettingId, SettingType, Span, Status, Store, Tick, WindowId,
 };
 use escapement_tickwave_view::Recording;
@@ -18,8 +18,8 @@ use std::sync::Arc;
 /// window size, the spacing, the frames' size, and how it picks the density overview's finest
 /// shifts.
 pub const HOST_VERSION: u32 = 3;
-/// The work, in units, between a chain's checkpoints: an observation its wire analysis took, or
-/// an operation the host admitted from one of its analyses.
+/// The work, in units, between a chain's checkpoints: an edge its wire analysis took, or an
+/// operation the host admitted from one of its analyses.
 pub const SPACING: u64 = 1 << 18;
 /// A density overview's finest level spans the axis in at most 2^24 buckets, and a row's counts
 /// take at most 2^21 buckets that aren't 0; 1,024 buckets in a row at the chain's shift take no
@@ -33,9 +33,9 @@ const IN_A_ROW: usize = 1024;
 pub enum WriteError {
     #[error("{0}")]
     Recipe(#[from] RecipeError),
-    #[error("a decoder's turn was refused: {0}")]
-    Refused(#[from] Refusal),
-    /// A decoder on `contract` broke a rule, so a record would hold only what it gave before.
+    #[error("{0}")]
+    Read(#[from] ReadError),
+    /// A decoder broke a rule, so a record would hold only what it gave before.
     #[error("analysis {analysis} stopped {stopped}")]
     Stopped {
         analysis: String,
@@ -55,8 +55,6 @@ pub enum WriteError {
 pub struct PassStats {
     pub steps: u64,
     pub checkpoints: usize,
-    /// Quiet points due a checkpoint where a decoder wrote no state.
-    pub declined: u64,
     /// Checkpoints left out: past 4 MiB, or holding a tick outside the record's range.
     pub left_out: usize,
 }
@@ -343,8 +341,7 @@ impl Default for Options {
 }
 
 /// Writes the decode record of `recipe` over `recording`, through `registry`'s decoders: one
-/// forward pass from the start, keeping no items, with the host's default bounds and each wire
-/// decoder that takes turns reading windows of about 100 µs (`recipe::window`), as FORMAT.md's
+/// forward pass from the start, keeping no items, with the host's default bounds, as FORMAT.md's
 /// "Writing the record" says.
 pub fn write(
     recording: &Arc<Recording>,
@@ -377,11 +374,10 @@ pub fn write_reporting(
     report: &mut dyn FnMut(Tick),
 ) -> Result<Written, WriteError> {
     let content_id = *recording.content_id().ok_or(WriteError::Live)?.as_bytes();
-    let window = recipe::window(recording);
     let Binding {
         host: mut h,
         analyses: bound,
-    } = recipe.bind(registry, recording, window, &[], HostOptions::default())?;
+    } = recipe.bind(registry, recording, &[], HostOptions::default())?;
     let length = recording.length();
     let base = base_shift(length);
     // The record's order: the recipe's, each analysis after everything it reads, as `bind` adds
@@ -417,13 +413,9 @@ pub fn write_reporting(
             continue;
         }
         let members: Vec<usize> = (0..ids.len()).filter(|&m| root_of(m) == k).collect();
-        let eligible = members.iter().all(|&m| {
-            let a = &recipe.analyses[m];
-            let entry = registry.find(&a.decoder, a.version);
-            h.definition(ids[m]).state != 0 && entry.is_some_and(|e| e.restorer(1).is_some())
-        }) && members
-            .iter()
-            .any(|&m| (h.definition(ids[m]).schema.kinds.iter()).any(|kind| !kind.summary));
+        let def = |&m: &usize| h.definition(ids[m]);
+        let eligible = members.iter().all(|m| def(m).state != 0)
+            && (members.iter()).any(|m| def(m).schema.kinds.iter().any(|kind| !kind.summary));
         chains.push(Followed {
             root: ids[k],
             members: members.iter().map(|&m| ids[m]).collect(),
@@ -474,11 +466,8 @@ pub fn write_reporting(
             // A checkpoint's ticks are written against the input taken, so none comes before the
             // wire analysis has taken any, however many operations its chain admitted first.
             let consumed = h.consumed(c.root);
-            let due = c.eligible
-                && units >= c.next
-                && h.finished(c.root).is_none()
-                && consumed > c.last
-                && h.quiet_below(c.root);
+            let due =
+                c.eligible && units >= c.next && h.finished(c.root).is_none() && consumed > c.last;
             if !due {
                 continue;
             }
@@ -495,9 +484,8 @@ pub fn write_reporting(
                         _ => stats.left_out += 1,
                     }
                 }
-                Err(CheckpointError::Unsupported(_) | CheckpointError::NotQuiet(_)) => {
-                    stats.declined += 1;
-                }
+                // It says where and why, below.
+                Err(CheckpointError::Stopped(_)) => {}
                 Err(e) => return Err(e.into()),
             }
         }

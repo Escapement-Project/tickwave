@@ -277,8 +277,6 @@ pub struct Running {
     /// Each wire analysis's window chains, by the lane of its wire analysis.
     pub chains: Vec<Chains>,
     pub recording: Arc<Recording>,
-    /// A wire decoder's window of input, in ticks.
-    window: Tick,
     /// The recording's digital channels, by name: what a wire port can read.
     pub channels: Vec<String>,
     budget: usize,
@@ -470,18 +468,16 @@ impl Running {
         generators: Vec<String>,
     ) -> Result<Self, String> {
         let recording = open().map_err(|e| e.to_string())?;
-        let window = recipe::window(&recording);
         let head = Record::head(&recording);
         // A window from the record's checkpoints takes every turn until it settles, rather than
         // sharing them with the forward pass of a chain the record doesn't give. Set wherever the
         // head reads, the record current or not: it changes how soon a window draws, nothing
         // that draws.
-        let mut host = HostOptions::filling();
+        let mut host = HostOptions::default();
         if let Ok(Some(_)) = &head {
-            host.window_turns = usize::MAX;
+            host.window_steps = usize::MAX;
         }
-        let b =
-            (recipe.bind(registry, &recording, window, &[], host)).map_err(|e| e.to_string())?;
+        let b = (recipe.bind(registry, &recording, &[], host)).map_err(|e| e.to_string())?;
         let channels = (recording.channels().iter())
             .filter(|c| matches!(c.kind, ChannelKind::Digital))
             .map(|c| c.name.clone())
@@ -491,7 +487,6 @@ impl Running {
             lanes: Vec::with_capacity(b.analyses.len()),
             chains: vec![],
             recording,
-            window,
             channels,
             budget: options.checkpoint_budget,
             ladders: options.ladders,
@@ -730,14 +725,8 @@ impl Running {
     /// of its own that decodes nothing. The decode as it runs is left as it is. Else the ids in
     /// an order each comes after the one it reads.
     pub fn check(&self, to: &Recipe) -> Result<Vec<String>, String> {
-        let b = (to.bind(
-            &self.registry,
-            &self.recording,
-            self.window,
-            &[],
-            HostOptions::default(),
-        ))
-        .map_err(|e| e.to_string())?;
+        let b = (to.bind(&self.registry, &self.recording, &[], HostOptions::default()))
+            .map_err(|e| e.to_string())?;
         Ok((b.analyses.iter())
             .map(|a| b.host.name(a.id).to_owned())
             .collect())
@@ -1081,15 +1070,8 @@ impl Running {
         let whole: Vec<bool> = (self.lanes.iter())
             .map(|l| self.host.finished(l.id).is_some())
             .collect();
-        let a = (planned.add(
-            &mut self.host,
-            registry,
-            &self.recording,
-            &bound,
-            self.window,
-            &[],
-        ))
-        .map_err(|e| e.to_string())?;
+        let a = (planned.add(&mut self.host, registry, &self.recording, &bound, &[]))
+            .map_err(|e| e.to_string())?;
         self.lane(a)?;
         let k = self.lanes.len() - 1;
         let root = self.lanes[k].root;
@@ -1598,12 +1580,11 @@ impl Running {
                 None => from = Tick::MIN,
             }
         }
-        // Two host windows past the span: the run's frontier passes the span's end in the
-        // first, and in the same turn it asks for the next, which the host reads too.
+        // Twice as far past the span as the host reads at first: its frontier passes the span's end
+        // there, or it reads as far again.
         let map = lane.map;
-        let past =
-            map.first_at(map.origin().saturating_add(self.window)) - map.first_at(map.origin());
-        let until = span.end.saturating_add(past.max(1).saturating_mul(2));
+        let past = self.host.reads_past(lane.id);
+        let until = span.end.saturating_add(past.saturating_mul(2));
         let (a, b) = (map.axis_saturating(from), map.axis_saturating(until));
         let name = self.host.name(lane.id);
         let table = self.recipe.analyses.iter().find(|t| t.id == name);
@@ -3133,7 +3114,7 @@ inputs = { transfers = { analysis = "wire" } }
         ] {
             assert_eq!(clock_port(&wire(ports)), clock, "{ports:?}");
         }
-        let upstream = UpstreamDecl::new("TCK", Mode::Completed);
+        let upstream = UpstreamDecl::new("TCK", Mode::Whole);
         let reads = Definition::new("r", 1, Schema::new(vec![]))
             .with_ports([PortDecl::new("TCK")])
             .with_inputs([InputDecl::Upstream(upstream)]);

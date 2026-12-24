@@ -256,22 +256,22 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
         swallow(&mut h, n, def, InputSpec::Upstream(p), &[])
     };
     assert!(matches!(
-        sub(vec!["frame"], Mode::Pieces, vec![], "x"),
+        sub(vec!["frame"], Mode::Parts, vec![], "x"),
         Err(BindError::UnknownKind { .. })
     ));
     assert!(matches!(
-        sub(vec!["pulse"], Mode::Completed, vec!["levels"], "x"),
-        Err(BindError::SequenceInCompleted(_))
+        sub(vec!["pulse"], Mode::Whole, vec!["levels"], "x"),
+        Err(BindError::Schema(SchemaError::SequenceOfWhole { .. }))
     ));
     assert!(matches!(
-        sub(vec!["pulse"], Mode::Pieces, vec!["bits"], "x"),
+        sub(vec!["pulse"], Mode::Parts, vec!["bits"], "x"),
         Err(BindError::UnknownSequence(_))
     ));
     assert!(matches!(
-        sub(vec!["pulse"], Mode::Pieces, vec!["levels"], "pairs"),
+        sub(vec!["pulse"], Mode::Parts, vec!["levels"], "pairs"),
         Err(BindError::DuplicateAnalysis(_))
     ));
-    assert!(sub(vec!["pulse"], Mode::Pieces, vec!["levels"], "x").is_ok());
+    assert!(sub(vec!["pulse"], Mode::Parts, vec!["levels"], "x").is_ok());
     // An id from a host with more analyses than this one.
     let mut other = Host::default();
     let ids = (0..10).map(|k| {
@@ -279,7 +279,7 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
         swallow(&mut other, &format!("t{k}"), toy(), on, &[])
     });
     let foreign = ids.last().unwrap().unwrap();
-    let input = UpstreamDecl::new("in", Mode::Completed);
+    let input = UpstreamDecl::new("in", Mode::Whole);
     let def = stacked("pairs", pairs_schema(), input);
     let missing = swallow(&mut h, "y", def, InputSpec::Upstream(foreign), &[]);
     assert_eq!(missing, Err(BindError::NoAnalysis(foreign)));
@@ -646,7 +646,7 @@ fn a_window_chain_decodes_its_window_whole_and_stops_short_of_the_end() {
         "it stopped short of the end: {} of {end}",
         wp.consumed()
     );
-    assert!(!wp.runnable() && !wq.runnable());
+    assert!(h.window_settled(id));
     let want = meeting(h.store(q).items(), window);
     assert!(!want.is_empty());
     assert_eq!(
@@ -672,7 +672,7 @@ fn a_window_chain_stops_once_nothing_more_starts_in_its_window() {
     let id = h.derive(p, window).unwrap().window;
     run_all(&mut h);
     let (wp, wq) = (win(&h, id, p), win(&h, id, q));
-    assert!(!wp.runnable() && !wq.runnable());
+    assert!(h.window_settled(id));
     assert!(wp.start_frontier() >= window.end && wq.start_frontier() >= window.end);
     assert!(
         (5010..9010).contains(&wp.consumed()),
@@ -722,8 +722,8 @@ fn a_window_chain_beside_the_forward_pass_re_derives_its_span_and_leaves_the_pas
     );
     let id = w.window;
     assert_ne!(win(&h, id, p).id(), h.run_id(p), "a run of its own");
-    assert!(win(&h, id, p).runnable(), "the window chain runs first");
-    h.run_until(|h| win(h, id, p).consumed() >= window.end && win(h, id, p).quiet_below())
+    assert!(!h.window_settled(id));
+    h.run_until(|h| win(h, id, p).consumed() >= window.end)
         .unwrap();
     assert!(
         h.finished(p).is_none(),
@@ -1046,14 +1046,14 @@ fn retired_window_chains_leave_nothing_behind() {
 }
 
 #[test]
-fn the_forward_pass_takes_a_turn_after_a_run_of_window_turns() {
+fn the_forward_pass_takes_a_step_after_a_run_of_window_steps() {
     let alone = {
         let (mut h, [p, q]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), HostOptions::default());
         run_all(&mut h);
         (h.store(p).counts, h.store(q).counts)
     };
-    let run = |window_turns| {
-        let opts = options(|o| o.window_turns = window_turns);
+    let run = |window_steps| {
+        let opts = options(|o| o.window_steps = window_steps);
         let (mut h, [p, q]) = pulses_host(Few(line(80, 3, 20, vec![]), 1), opts);
         h.keep_checkpoints(p, Keeping::new(50, usize::MAX)).unwrap();
         while h.consumed(p) < 1200 {
@@ -1618,7 +1618,7 @@ fn three_deep(
     let mut h = Host::default();
     let source = on_wire(Nothing(ports, tick));
     let root = swallow(&mut h, "root", configured(vec![]), source, &[])?;
-    let any = || UpstreamDecl::new("in", Mode::Completed);
+    let any = || UpstreamDecl::new("in", Mode::Whole);
     let mid = stacked("mid", pulses_schema(), any());
     let mid = swallow(&mut h, "mid", mid, InputSpec::Upstream(root), &[])?;
     let def = Arc::new(def.with_inputs([any()]));
@@ -1740,7 +1740,7 @@ fn a_definition_whose_settings_or_ports_clash_is_refused() {
         let def = Definition::new("set", 1, pulses_schema()).with_ports(["clock", "data"]);
         bound(Arc::new(def.with_inputs(inputs)), vec![true, true], &[])
     };
-    let up = |port| InputDecl::Upstream(UpstreamDecl::new(port, Mode::Completed));
+    let up = |port| InputDecl::Upstream(UpstreamDecl::new(port, Mode::Whole));
     assert_eq!(inputs(vec![]), schema(SchemaError::NoInputs));
     assert_eq!(
         inputs(vec![InputDecl::Wire, InputDecl::Wire]),
@@ -1750,9 +1750,8 @@ fn a_definition_whose_settings_or_ports_clash_is_refused() {
         inputs(vec![InputDecl::Wire, up("in"), up("other")]),
         schema(SchemaError::AnyTwice)
     );
-    let from = |port, f: &'static str| {
-        InputDecl::Upstream(UpstreamDecl::new(port, Mode::Completed).from([f]))
-    };
+    let from =
+        |port, f: &'static str| InputDecl::Upstream(UpstreamDecl::new(port, Mode::Whole).from([f]));
     assert_eq!(
         inputs(vec![from("in", "swd"), from("other", "swd")]),
         schema(SchemaError::TakenTwice(name("swd")))
@@ -1766,7 +1765,7 @@ fn a_definition_whose_settings_or_ports_clash_is_refused() {
     ];
     assert!(inputs(alternatives).is_ok());
     assert_eq!(inputs(vec![up("")]), schema(SchemaError::BadName));
-    let about = UpstreamDecl::new("in", Mode::Completed).about("x".repeat(MAX_PHRASE + 1));
+    let about = UpstreamDecl::new("in", Mode::Whole).about("x".repeat(MAX_PHRASE + 1));
     assert_eq!(
         inputs(vec![InputDecl::Wire, about.into()]),
         schema(SchemaError::BadPhrase)
@@ -1783,13 +1782,12 @@ fn an_upstream_binds_to_the_input_naming_its_definition_and_the_decoder_is_told_
     };
     let named = |port: &'static str, from: &'static str| {
         InputDecl::Upstream(
-            UpstreamDecl::new(port, Mode::Completed)
+            UpstreamDecl::new(port, Mode::Whole)
                 .from([from])
                 .with_kinds(["pulse"]),
         )
     };
-    let any =
-        || InputDecl::Upstream(UpstreamDecl::new("any", Mode::Completed).with_kinds(["pulse"]));
+    let any = || InputDecl::Upstream(UpstreamDecl::new("any", Mode::Whole).with_kinds(["pulse"]));
     // The input naming "pulses" wins over one taking any, wherever each sits.
     let inputs = vec![
         InputDecl::Wire,
@@ -1817,7 +1815,7 @@ fn an_upstream_binds_to_the_input_naming_its_definition_and_the_decoder_is_told_
 #[test]
 fn a_refused_stacked_binding_leaves_its_upstream_as_it_was() {
     let (mut h, [p, q]) = pulses_host(line(1, 2, 10, vec![]), HostOptions::default());
-    let input = UpstreamDecl::new("in", Mode::Completed).with_kinds(["pulse"]);
+    let input = UpstreamDecl::new("in", Mode::Whole).with_kinds(["pulse"]);
     let def = stacked("set", pulses_schema(), input);
     let given = [("none", Setting::Flag(true))];
     assert_eq!(
@@ -1835,7 +1833,7 @@ fn a_setting_for_some_inputs_is_refused_on_the_others() {
         Definition::new("set", 1, pulses_schema())
             .with_inputs([
                 InputDecl::Wire,
-                UpstreamDecl::new("in", Mode::Completed)
+                UpstreamDecl::new("in", Mode::Whole)
                     .with_kinds(["pulse"])
                     .into(),
             ])
@@ -1983,7 +1981,7 @@ fn only_a_wire_analysis_is_sought_or_replaced() {
         local: Some(500),
     };
     let def = Arc::new(Pulses::definition());
-    let pulses = run::edges::<Pulses>().factory;
+    let pulses = run::edges::<Pulses>();
     let p = h.add(name("pulses"), def, input, pulses, &[], all());
     let p = p.unwrap();
     run_all(&mut h);
@@ -2132,6 +2130,15 @@ fn an_analysis_added_on_a_chain_under_way_decodes_it_from_the_start() {
             .is_empty()
     );
 
+    // On one put back to a checkpoint, which has read nothing since.
+    let (mut h, p) = pulses_alone(line(), HostOptions::default());
+    h.run_until(|h| h.consumed(p) > 300).unwrap();
+    let cut = h.checkpoint(p).unwrap();
+    h.restore(&cut).unwrap();
+    let q = pairs_on(&mut h, p);
+    run_all(&mut h);
+    assert_eq!(widths(h.store(q)), want);
+
     let (mut h, p) = pulses_alone(line(), HostOptions::default());
     let rp = h.run_id(p);
     pairs_on(&mut h, p);
@@ -2182,7 +2189,7 @@ fn a_measure_reads_a_wire_port_of_its_decoder_under_the_contract_that_adds_it() 
     );
     // A decoder that takes no wire input measures a port of its chain's wire analysis, which
     // binding it checks (below): its definition alone is not refused.
-    let stacked = measured("strobe").with_inputs([UpstreamDecl::new("in", Mode::Completed)]);
+    let stacked = measured("strobe").with_inputs([UpstreamDecl::new("in", Mode::Whole)]);
     assert_eq!(
         bound(Arc::new(stacked), vec![true, true], &[]),
         Err(BindError::NoWireInput)
@@ -2449,7 +2456,7 @@ fn the_fields_an_input_reads_and_output_only_settings_are_checked_when_added() {
             .with_contract(contract);
         swallow(&mut h, n, Arc::new(def), InputSpec::Upstream(a), &[])
     };
-    let pieces = || UpstreamDecl::new("in", Mode::Pieces).with_kinds(["frame"]);
+    let pieces = || UpstreamDecl::new("in", Mode::Parts).with_kinds(["frame"]);
     assert_eq!(
         stack("a", pieces().with_fields("child", ["v"]), CONTRACT).unwrap_err(),
         BindError::Schema(SchemaError::FieldsKind {

@@ -262,8 +262,7 @@ fn pass(
     mode: Pass,
     out: &mut dyn Write,
 ) -> Result<Vec<Run>> {
-    let window = recipe::window(rec);
-    let mut bound = recipe.bind(registry, rec, window, &[], HostOptions::filling())?;
+    let mut bound = recipe.bind(registry, rec, &[], HostOptions::default())?;
     let host = &mut bound.host;
     let (collect, mut closed) = match mode {
         Pass::Linked => (true, HashMap::new()),
@@ -686,8 +685,7 @@ pub(crate) mod tests {
     /// `H`'s decoder in a registry, `label` its track's name.
     pub(crate) fn entry<H: Hundreds>(label: &str) -> Entry {
         let definition = Arc::new(H::definition());
-        Entry::new(definition, label, |_| run::frames::<Every<H>>().factory)
-            .with_restorer(|_| run::frames::<Every<H>>().restorer)
+        Entry::new(definition, label, run::frames::<Every<H>>())
     }
 
     /// One item from tick 1010 to 3000: it starts before `--to` and stays open long after what has

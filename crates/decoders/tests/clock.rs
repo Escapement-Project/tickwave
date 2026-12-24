@@ -647,7 +647,7 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     };
     let (mut h, a) = clock_on(few, &[pause()]);
     let written = run_restored(&mut h, a, 1);
-    let restorer = makes::edges::<clock::Clock>().restorer;
+    let restorer = makes::edges::<clock::Clock>();
     refuses_broken_states(&restorer, h.settings(a), &written[0]);
 }
 

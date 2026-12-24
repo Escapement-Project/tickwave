@@ -64,7 +64,7 @@ fn decode(w: Wires, settings: &[(&str, Setting)]) -> Vec<Item> {
                 source: Box::new(w),
                 local: None,
             },
-            run::edges::<swd::Swd>().factory,
+            run::edges::<swd::Swd>(),
             settings,
             all,
         )

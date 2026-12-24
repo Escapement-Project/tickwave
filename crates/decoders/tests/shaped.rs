@@ -188,17 +188,12 @@ struct Met {
 
 /// `preview`, whose channels `cuts` cuts and moves, each `step` axis ticks a source tick and
 /// `align` more, decodes as `saved`, which starts at the preview's tick `base`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a case: two recordings, how one is shaped, and how it is read"
-)]
 fn same(
     preview: &Recording,
     saved: &[u8],
     recipe: &str,
     cuts: &[Cut],
     (step, align): (i64, i64),
-    window: i64,
     met: &mut Met,
     what: &str,
 ) {
@@ -234,11 +229,11 @@ fn same(
     });
     let others = (cuts.len()..preview.channels().len()).map(|_| 0);
     let base = starts.chain(others).min().unwrap();
-    let want = decode(saved, recipe, window).map(|mut d| {
+    let want = decode(saved, recipe).map(|mut d| {
         d.items.iter_mut().for_each(|i| i.1 += base);
         d
     });
-    let got = decode(shaped, recipe, window);
+    let got = decode(shaped, recipe);
     if let (Ok(g), Ok(w)) = (&got, &want) {
         let at = (0..g.items.len().max(w.items.len())).find(|&k| g.items.get(k) != w.items.get(k));
         let apart = at.map(|k| (g.items.get(k), w.items.get(k)));
@@ -247,12 +242,7 @@ fn same(
     assert_eq!(got, want, "{what}");
     let moves: Vec<(usize, i64)> = shape.iter().map(|s| (s.channel, s.by)).collect();
     met.items += usize::from(want.as_ref().is_ok_and(|d| !d.items.is_empty()));
-    met.otherwise += usize::from(decode(preview.moved(&moves).unwrap(), recipe, window) != want);
-}
-
-/// A window from one that splits a transfer to one past the wires' end.
-fn window(r: &mut fastrand::Rng) -> i64 {
-    [7, 100, 1_000, 1 << 20][r.usize(0..4)]
+    met.otherwise += usize::from(decode(preview.moved(&moves).unwrap(), recipe) != want);
 }
 
 #[test]
@@ -273,7 +263,6 @@ fn a_trimmed_capture_decodes_as_the_recording_converted_with_its_trims() {
             recipe,
             &cuts,
             (1, 0),
-            window(&mut r),
             &mut met,
             &format!("case {case}, {cuts:?} of {w:?}"),
         );
@@ -348,7 +337,6 @@ fn a_trimmed_merge_decodes_as_the_recording_merged_with_its_trims() {
             SWD,
             &cuts,
             (3, align),
-            3 * window(&mut r),
             &mut met,
             &format!("case {case}, aligned {align}, {cuts:?} of {w:?}"),
         );

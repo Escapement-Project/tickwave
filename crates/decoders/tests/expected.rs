@@ -18,7 +18,7 @@ use common::uart_wire::{Format, N81, Sender, from_tick};
 use common::{
     T, Wires, ap_read, ap_write, bits, cjtag_wire, dp_read, jtag_wire, tickwave_file, wires,
 };
-use escapement_tickwave_decode::recipe::{self, Recipe};
+use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::record::{self, Options};
 use escapement_tickwave_decode::{HostOptions, Span, Tick};
 use escapement_tickwave_decoders::recipe::registry;
@@ -290,8 +290,7 @@ fn decoded() -> BTreeMap<Stamp, Vec<Section>> {
         let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap());
         let content_id = rec.content_id().expect("a finished fixture").to_string();
         let recipe = Recipe::parse(case.recipe).unwrap();
-        let window = recipe::window(&rec);
-        let mut bound = (recipe.bind(&reg, &rec, window, &all, HostOptions::default()))
+        let mut bound = (recipe.bind(&reg, &rec, &all, HostOptions::default()))
             .unwrap_or_else(|e| panic!("{}: {e}", case.name));
         while bound.host.step().unwrap() {}
         let mut options = Options::default();

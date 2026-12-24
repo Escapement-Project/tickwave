@@ -12,9 +12,7 @@
 //! to rules as a decoder runs, by the frame, edge or item, so one that breaks a rule is stopped at
 //! the same place each time ([`Broke`]). What neither can keep is in the traits' own documentation.
 //!
-//! [`run`] is a host's side of it. The crate's [`Host`](crate::Host) runs these beside decoders that
-//! take turns ([`Decoder`](crate::Decoder)). One that takes turns may be stacked on one of these, and
-//! not the other way round.
+//! [`run`] is a host's side of it.
 
 use crate::output::Tick;
 

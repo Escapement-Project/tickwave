@@ -192,7 +192,7 @@ pub fn watch_switch<'a>(
 ) -> Result<(AnalysisId, Reader<'a>), Box<dyn std::error::Error>> {
     seen.borrow_mut().switch_watched = true;
     let def = Arc::new(ZeroBits::definition());
-    let factory = makes::items::<ZeroBits>().factory;
+    let factory = makes::items::<ZeroBits>();
     let on = InputSpec::Upstream(j);
     let a = h.add(name("zero-bit"), def, on, factory, &[], vec![])?;
     let read = |i: &Item| seen.borrow_mut().zero_bit.push(i.start);
@@ -214,7 +214,7 @@ impl StackedDecoder for ZeroBits {
     type State = Passed;
 
     fn definition() -> Definition {
-        let paths = UpstreamDecl::new("paths", Mode::Pieces)
+        let paths = UpstreamDecl::new("paths", Mode::Parts)
             .with_kinds(["path"])
             .with_fields("path", ["to"])
             .with_sequences(["via"]);
@@ -600,7 +600,7 @@ pub fn stack_dp(
         name("jtag-dp"),
         jtagdp::definition(),
         InputSpec::Upstream(j),
-        makes::items::<jtagdp::JtagDp>().factory,
+        makes::items::<jtagdp::JtagDp>(),
         &[("tap", Setting::Int(tap))],
         vec![],
     )?;
@@ -608,7 +608,7 @@ pub fn stack_dp(
         name("adiv5"),
         adiv5::adi_definition(),
         InputSpec::Upstream(dp),
-        makes::items::<adiv5::Adi>().factory,
+        makes::items::<adiv5::Adi>(),
         &[],
         vec![],
     )?;

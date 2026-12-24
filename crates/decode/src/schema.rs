@@ -4,7 +4,9 @@
 //! every operation against it.
 
 use crate::Mode;
-use crate::output::{FieldId, Id, KindId, LinkId, Op, Ref, Status, Value};
+use crate::output::{FieldId, Id, KindId, LinkId, Ref, Value};
+#[cfg(feature = "record")]
+use crate::output::{Op, Status};
 use crate::store::Item;
 use std::{borrow::Cow, collections::HashSet, fmt};
 
@@ -72,8 +74,8 @@ pub struct Definition {
     /// change, or its schema's kinds, fields, sequences, links, roles, reasons, needs or causes do
     /// (contract 1.1). A decode record is keyed to it.
     pub output: u32,
-    /// Its state version: raised each time the bytes `Decoder::write_state` writes for some input
-    /// change, or what its `Restorer` makes of them; 0 where it writes no state (contract 1.1).
+    /// Its state version: raised each time the bytes of its state change for some input, or what it
+    /// makes of them (contract 1.1). A decode record keeps no checkpoint of one at 0.
     pub state: u32,
     /// The decoder contract it targets.
     pub contract: Contract,
@@ -100,9 +102,9 @@ pub enum InputDecl {
 }
 
 /// Another analysis's output as an input: the analyses that may give it, by their definition's
-/// name, and the kinds it reads of them, delivered in one mode. A pieces input names the
-/// sequences it reads; others are not delivered. It may name the fields it reads of a kind
-/// (contract 1.2); the others of that kind are not delivered.
+/// name, and the kinds it reads of them, whole or a part at a time. One that reads parts names the
+/// sequences it reads. It may name the fields it reads of a kind (contract 1.2), and reads no other
+/// of that kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct UpstreamDecl {
@@ -120,7 +122,7 @@ pub struct UpstreamDecl {
 }
 
 impl UpstreamDecl {
-    /// An input named `port` taking any analysis's output in `mode`, no kinds yet.
+    /// An input named `port` taking any analysis's items in `mode`, no kinds yet.
     pub fn new(port: impl Into<Name>, mode: Mode) -> Self {
         Self {
             port: port.into(),
@@ -144,13 +146,15 @@ impl UpstreamDecl {
         self
     }
 
+    /// The sequences whose elements it reads. Only an input that reads parts may name any: the host
+    /// doesn't hold an open item's elements, so a whole item would come with its last frame's
+    /// alone.
     pub fn with_sequences<N: Into<Name>>(mut self, sequences: impl IntoIterator<Item = N>) -> Self {
         self.sequences = names(sequences);
         self
     }
 
-    /// Reads only these fields of `kind`, one of its kinds (contract 1.2): the host delivers no
-    /// other field of it.
+    /// Reads only these fields of `kind`, one of its kinds (contract 1.2), each by its place here.
     pub fn with_fields<N: Into<Name>>(
         mut self,
         kind: impl Into<Name>,
@@ -843,6 +847,12 @@ impl Definition {
             for n in u.from.iter().chain(&u.kinds).chain(&u.sequences) {
                 named(n)?;
             }
+            if let (Mode::Whole, Some(s)) = (u.mode, u.sequences.first()) {
+                return Err(SchemaError::SequenceOfWhole {
+                    input: u.port.clone(),
+                    sequence: s.clone(),
+                });
+            }
             at_most(u.fields.len(), MAX_LIST, "kinds an input names fields of")?;
             let mut named_kinds = HashSet::new();
             for (kind, fields) in &u.fields {
@@ -1404,6 +1414,9 @@ pub enum SchemaError {
     Addition { what: Name, targets: Contract },
     #[error("{what}, which contract {READS} adds; the decoder targets {targets}")]
     Later { what: Name, targets: Contract },
+    /// The host doesn't hold an open item's elements.
+    #[error("input {input} reads whole items, which come without the elements of {sequence}")]
+    SequenceOfWhole { input: Name, sequence: Name },
     #[error("input {input} names the fields of {kind}, which it doesn't read or names twice")]
     FieldsKind { input: Name, kind: Name },
     #[error("setting {setting} changes field {field}, which none of its kinds has")]
@@ -1941,6 +1954,7 @@ impl Schema {
         Ok(())
     }
 
+    #[cfg(feature = "record")]
     fn check_value(kind: &KindDecl, field: u16, value: &Value) -> bool {
         let Some(f) = kind.fields.get(usize::from(field)) else {
             return false;
@@ -1960,6 +1974,7 @@ impl Schema {
 
     /// Checks one operation against the schema. It needs nothing but the operation: the kind
     /// travels in the item's id.
+    #[cfg(feature = "record")]
     pub(crate) fn check(&self, r: &Resolved, op: &Op) -> Result<(), Mismatch> {
         let id: &Id = op.id();
         let k = id.kind;

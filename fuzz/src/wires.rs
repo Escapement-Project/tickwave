@@ -3,9 +3,9 @@
 //! stops one that breaks a rule.
 
 use arbitrary::Arbitrary;
-use escapement_tickwave_decode::contract::run::{Makes, edges, frames, items};
+use escapement_tickwave_decode::contract::run::{edges, frames, items};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Host, InputSpec, Observed, Setting, Source, SourceError, Span,
+    AnalysisId, Definition, Factory, Host, InputSpec, Observed, Setting, Source, SourceError, Span,
     Tick, TickLength, Time, Window,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
@@ -284,28 +284,20 @@ impl<'a> Stack<'a> {
         &mut self,
         definition: Arc<Definition>,
         input: InputSpec,
-        makes: fn() -> Makes,
+        makes: Factory,
         settings: &[(&str, Setting)],
     ) -> AnalysisId {
         let k = self.analyses.len();
         if matches!(input, InputSpec::Wire { .. }) {
             self.roots.push(k);
         }
-        let Makes {
-            factory, restorer, ..
-        } = makes();
-        let factory = match self.mode {
-            Mode::Restore { which, state, made } if *which == k => {
-                let (state, made, from) = (state.clone(), made.clone(), makes().restorer);
-                Box::new(move |b: &Bound, local| match from(b, &state) {
-                    Ok(d) => {
-                        made.store(true, Relaxed);
-                        d
-                    }
-                    Err(_) => factory(b, local),
-                })
-            }
-            _ => factory,
+        let from = match self.mode {
+            Mode::Restore { which, state, made } if *which == k => Some((state, made)),
+            _ => None,
+        };
+        let factory = match from {
+            Some((state, _)) => makes.clone().from_state(state.to_vec()),
+            None => makes.clone(),
         };
         let all = vec![Span {
             start: Tick::MIN,
@@ -314,7 +306,10 @@ impl<'a> Stack<'a> {
         let name = definition.name.clone();
         let a = (self.host).add(name, definition, input, factory, settings, all);
         let a = a.unwrap();
-        self.host.set_restorer(a, restorer);
+        if let Some((state, made)) = from {
+            let restores = makes.restores(self.host.settings(a), state);
+            made.store(restores.is_ok(), Relaxed);
+        }
         self.analyses.push(a);
         a
     }
@@ -370,23 +365,23 @@ pub fn swd_with(c: &Case, mode: &Mode) {
         swd::orundetect(c.setting & 4 != 0),
     ];
     let on = wires(c, 2, None);
-    let s = stack.add(swd::definition(), on, edges::<swd::Swd>, &settings);
+    let s = stack.add(swd::definition(), on, edges::<swd::Swd>(), &settings);
     let on = InputSpec::Upstream(s);
-    let a = stack.add(adiv5::adi_definition(), on, items::<adiv5::Adi>, &[]);
+    let a = stack.add(adiv5::adi_definition(), on, items::<adiv5::Adi>(), &[]);
     let on = InputSpec::Upstream(a);
-    stack.add(adiv5::mem_definition(), on, items::<adiv5::Mem>, &[]);
+    stack.add(adiv5::mem_definition(), on, items::<adiv5::Mem>(), &[]);
     // SWD's sessions, and a clock on SWCLK, at times a case's short steps reach.
     let ns = |n: u8| Setting::Time(Time::ns(u64::from(n)));
     let settings = [("pause", ns(c.setting)), ("stretch", ns(c.setting % 8))];
     let (def, on) = (sessions::definition(), InputSpec::Upstream(s));
-    stack.add(def, on, items::<sessions::Sessions>, &settings);
+    stack.add(def, on, items::<sessions::Sessions>(), &settings);
     let settings = [
         ("pause", ns(c.setting)),
         ("gap", ns(c.setting / 4)),
         ("share", Setting::Int(i64::from(c.setting % 4))),
     ];
     let (def, on) = (clock::definition(), wires(c, 1, None));
-    stack.add(def, on, edges::<clock::Clock>, &settings);
+    stack.add(def, on, edges::<clock::Clock>(), &settings);
     stack.run();
 }
 
@@ -417,12 +412,12 @@ pub fn jtag_with(c: &Case, mode: &Mode) {
     ];
     let mut stack = Stack::new(mode);
     let on = wires(c, 4, (!has_tdo).then_some(jtag::TDO));
-    let j = stack.add(jtag::definition(), on, jtag::makes, &settings);
+    let j = stack.add(jtag::definition(), on, jtag::makes(), &settings);
     if chain.first() == Some(&4) {
         let (def, on) = (jtagdp::definition(), InputSpec::Upstream(j));
-        let dp = stack.add(def, on, items::<jtagdp::JtagDp>, &[]);
+        let dp = stack.add(def, on, items::<jtagdp::JtagDp>(), &[]);
         let on = InputSpec::Upstream(dp);
-        stack.add(adiv5::adi_definition(), on, items::<adiv5::Adi>, &[]);
+        stack.add(adiv5::adi_definition(), on, items::<adiv5::Adi>(), &[]);
     }
     stack.run();
 }
@@ -442,9 +437,9 @@ pub fn cjtag_with(c: &Case, mode: &Mode) {
     ];
     let mut stack = Stack::new(mode);
     let (def, on) = (cjtag::definition(), wires(c, 2, None));
-    let k = stack.add(def, on, edges::<cjtag::Cjtag>, &settings);
+    let k = stack.add(def, on, edges::<cjtag::Cjtag>(), &settings);
     let on = InputSpec::Upstream(k);
-    stack.add(jtag::definition(), on, jtag::makes, &[]);
+    stack.add(jtag::definition(), on, jtag::makes(), &[]);
     stack.run();
 }
 
@@ -480,6 +475,6 @@ pub fn uart_with(c: &Case, mode: &Mode) {
     ];
     let mut stack = Stack::new(mode);
     let (def, on) = (uart::definition(), wires(c, 1, None));
-    stack.add(def, on, frames::<uart::Uart>, &settings);
+    stack.add(def, on, frames::<uart::Uart>(), &settings);
     stack.run();
 }

@@ -623,8 +623,7 @@ inputs = { clock = "SWCLK" }
 fn marks_registry() -> escapement_tickwave_decode::recipe::Registry {
     use escapement_tickwave_decode::recipe::{Entry, Registry};
     let definition = Arc::new(Marks::definition());
-    let entry = Entry::new(definition, "Marks", |_| run::frames::<Marks>().factory)
-        .with_restorer(|_| run::frames::<Marks>().restorer);
+    let entry = Entry::new(definition, "Marks", run::frames::<Marks>());
     Registry {
         decoders: vec![entry],
         presets: vec![],
@@ -639,7 +638,6 @@ fn marks_registry() -> escapement_tickwave_decode::recipe::Registry {
 fn a_cited_item_longer_than_the_derive_window_is_current_from_the_record() {
     use crate::decode::Record;
     let swd = fixture("identify-swd.tickwave");
-    let open_rec = open(swd.clone());
     let registry = marks_registry();
     let cite = format!("marks/span/{}", 450 * MS);
     let hand = sidecar(&swd, MARKS, &[("span", &cite, "a span")]);
@@ -656,7 +654,7 @@ fn a_cited_item_longer_than_the_derive_window_is_current_from_the_record() {
         .latest_at(root, 450 * MS - 1)
         .expect("a checkpoint before it");
     assert!(at.index >= 2, "past several checkpoints: {}", at.index);
-    let window = escapement_tickwave_decode::recipe::window(&open_rec);
+    let window = r.host.reads_past(root);
     assert!(5 * MS > 10 * window, "longer than the window, {window}");
     settle(&mut r, false, 100_000);
     let s = states(&r);

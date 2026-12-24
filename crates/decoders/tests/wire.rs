@@ -100,7 +100,7 @@ fn decoded(source: Box<dyn Source>) -> [Counts; 3] {
             source,
             local: None,
         },
-        run::edges::<swd::Swd>().factory,
+        run::edges::<swd::Swd>(),
         &[],
         all(),
     ))
@@ -109,7 +109,7 @@ fn decoded(source: Box<dyn Source>) -> [Counts; 3] {
         name("adi"),
         adiv5::adi_definition(),
         InputSpec::Upstream(s),
-        run::items::<adiv5::Adi>().factory,
+        run::items::<adiv5::Adi>(),
         &[],
         all(),
     ))
@@ -118,7 +118,7 @@ fn decoded(source: Box<dyn Source>) -> [Counts; 3] {
         name("mem"),
         adiv5::mem_definition(),
         InputSpec::Upstream(a),
-        run::items::<adiv5::Mem>().factory,
+        run::items::<adiv5::Mem>(),
         &[],
         all(),
     ))
@@ -331,7 +331,7 @@ fn swd_items(source: Box<dyn Source>) -> (String, Vec<Span>) {
             source,
             local: None,
         },
-        run::edges::<swd::Swd>().factory,
+        run::edges::<swd::Swd>(),
         &[],
         all(),
     ))
@@ -587,9 +587,7 @@ fn a_ticks_changes_come_port_by_port_and_make_edges_in_that_order() {
             };
             let def = Arc::new(Edges::definition());
             let makes = run::edges::<Edges>();
-            let a = h
-                .add(name("edges"), def, input, makes.factory, &[], all())
-                .unwrap();
+            let a = h.add(name("edges"), def, input, makes, &[], all()).unwrap();
             h.run_until(|_| false).unwrap();
             let word = |i: &Item, f| match i.field(FieldId(f)).map(|f| &f.value) {
                 Some(Value::Word { value, .. }) => *value,

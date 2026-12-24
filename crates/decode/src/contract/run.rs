@@ -21,7 +21,7 @@ pub use super::{
     feed::{Feed, Step},
     out::Batch,
 };
-pub use crate::host::{Makes, edges, frames, items};
+pub use crate::host::{edges, frames, items};
 
 /// The frames in a row that may take no input.
 pub(super) const STILL_AT_MOST: u32 = 16;

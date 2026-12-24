@@ -152,8 +152,8 @@ pub fn swallow(
     settings: &[(&str, Setting)],
 ) -> Result<AnalysisId, BindError> {
     let factory = match input {
-        InputSpec::Upstream(_) => run::items::<Swallow>().factory,
-        _ => run::edges::<Swallow>().factory,
+        InputSpec::Upstream(_) => run::items::<Swallow>(),
+        _ => run::edges::<Swallow>(),
     };
     h.add(n.to_owned().into(), def, input, factory, settings, all())
 }
@@ -402,7 +402,7 @@ impl StackedDecoder for Pairs {
     fn definition() -> Definition {
         Definition::new("pairs", 1, pairs_schema())
             .with_versions(1, 1)
-            .with_inputs([UpstreamDecl::new("in", Mode::Completed).with_kinds(["pulse"])])
+            .with_inputs([UpstreamDecl::new("in", Mode::Whole).with_kinds(["pulse"])])
             .with_settings(vec![SettingDecl::int("add", 0..=100, 0)])
     }
 
@@ -451,10 +451,8 @@ fn pulses_on(h: &mut Host, input: InputSpec, tail: Tick) -> AnalysisId {
     let makes = run::edges::<Pulses>();
     let def = Arc::new(Pulses::definition());
     let tail = [("tail", Setting::Int(tail))];
-    let p = h.add(name("pulses"), def, input, makes.factory, &tail, all());
-    let p = p.unwrap();
-    h.set_restorer(p, makes.restorer);
-    p
+    let p = h.add(name("pulses"), def, input, makes, &tail, all());
+    p.unwrap()
 }
 
 /// `Pairs` stacked on `p`.
@@ -462,10 +460,8 @@ pub fn pairs_on(h: &mut Host, p: AnalysisId) -> AnalysisId {
     let makes = run::items::<Pairs>();
     let def = Arc::new(Pairs::definition());
     let on = InputSpec::Upstream(p);
-    let q = h.add(name("pairs"), def, on, makes.factory, &[], all());
-    let q = q.unwrap();
-    h.set_restorer(q, makes.restorer);
-    q
+    let q = h.add(name("pairs"), def, on, makes, &[], all());
+    q.unwrap()
 }
 
 /// A host with pulses on `source`, and pairs stacked on them.

@@ -145,7 +145,7 @@ fn stack(
             name("cjtag"),
             cjtag::definition(),
             wire,
-            run::edges::<cjtag::Cjtag>().factory,
+            run::edges::<cjtag::Cjtag>(),
             &[cjtag::assume_qualified(true)],
             vec![],
         )?;
@@ -153,7 +153,7 @@ fn stack(
             name("jtag"),
             jtag::definition(),
             InputSpec::Upstream(c),
-            jtag::makes().factory,
+            jtag::makes(),
             &[],
             vec![],
         )?;
@@ -163,7 +163,7 @@ fn stack(
             name("swd"),
             swd::definition(),
             wire,
-            run::edges::<swd::Swd>().factory,
+            run::edges::<swd::Swd>(),
             &[],
             vec![],
         )?;
@@ -173,7 +173,7 @@ fn stack(
                 name("adi"),
                 adiv5::adi_definition(),
                 InputSpec::Upstream(s),
-                run::items::<adiv5::Adi>().factory,
+                run::items::<adiv5::Adi>(),
                 &[],
                 vec![],
             )?;
@@ -181,7 +181,7 @@ fn stack(
                 name("mem"),
                 adiv5::mem_definition(),
                 InputSpec::Upstream(a),
-                run::items::<adiv5::Mem>().factory,
+                run::items::<adiv5::Mem>(),
                 &[],
                 vec![],
             )?;

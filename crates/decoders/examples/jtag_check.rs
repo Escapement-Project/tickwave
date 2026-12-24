@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             source: Box::new(source),
             local: None,
         },
-        jtag::makes().factory,
+        jtag::makes(),
         &[jtag::tdo_edge(edge), jtag::chain(&chain)],
         vec![],
     )?;

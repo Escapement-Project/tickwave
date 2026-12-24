@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             source: Box::new(source),
             local: None,
         },
-        run::edges::<swd::Swd>().factory,
+        run::edges::<swd::Swd>(),
         &[],
         all.clone(),
     )?;
@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         name("adi"),
         adiv5::adi_definition(),
         InputSpec::Upstream(s),
-        run::items::<adiv5::Adi>().factory,
+        run::items::<adiv5::Adi>(),
         &[],
         all.clone(),
     )?;
@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         name("mem"),
         adiv5::mem_definition(),
         InputSpec::Upstream(a),
-        run::items::<adiv5::Mem>().factory,
+        run::items::<adiv5::Mem>(),
         &[],
         all,
     )?;

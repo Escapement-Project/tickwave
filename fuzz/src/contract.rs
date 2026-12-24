@@ -687,14 +687,13 @@ fn host(case: &Case, reads: &[u8], keep: &[Span], options: HostOptions) -> (Host
         false => run::frames::<ByFrames>(),
     };
     let def = Arc::new(ByFrames::definition());
-    let wire = h.add(name("wire"), def, input, makes.factory, &[], keep.to_vec());
+    let wire = h.add(name("wire"), def, input, makes, &[], keep.to_vec());
     let wire = wire.expect("it binds");
-    h.set_restorer(wire, makes.restorer);
     let mut ids = vec![wire];
     if let Some((follows, _)) = &case.stacked {
         let input = match follows {
-            true => UpstreamDecl::new("in", Mode::Pieces).with_sequences(["bits", "names"]),
-            false => UpstreamDecl::new("in", Mode::Completed),
+            true => UpstreamDecl::new("in", Mode::Parts).with_sequences(["bits", "names"]),
+            false => UpstreamDecl::new("in", Mode::Whole),
         };
         let input = input
             .with_kinds(["a", "b"])
@@ -706,12 +705,11 @@ fn host(case: &Case, reads: &[u8], keep: &[Span], options: HostOptions) -> (Host
             name("stacked"),
             Arc::new(def),
             on,
-            makes.factory,
+            makes,
             &[],
             keep.to_vec(),
         );
         let a = a.expect("it binds");
-        h.set_restorer(a, makes.restorer);
         ids.push(a);
     }
     (h, ids)
