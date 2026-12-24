@@ -493,6 +493,26 @@ fn a_limit_matches_an_x_by_number_and_names_a_series() {
     );
 }
 
+/// A page draws nothing of a chart file it finds a problem in, so none is written with one: what's
+/// wrong in every chart said once, and what's wrong in one with its place among them.
+#[test]
+fn a_chart_a_page_would_refuse_is_not_written() {
+    let case = Case::new();
+    let recipe = fixture("clock.chart.toml");
+    let recipe = with(&recipe, "colour = \"verge\"", "colour = \"Verge 2\"");
+    let recipe = with(&recipe, "unit = \"µs\"", "unit = \"µs\", step = \"0\"");
+    let problems = [
+        "series[0].colour: \"Verge 2\" is not a series token name",
+        "chart[1]: y.step: not above 0",
+    ];
+    assert_eq!(case.problems(&recipe), problems);
+    let (status, err) = case.chart(&recipe, &["--check"]);
+    assert_eq!(status, 1, "{err}");
+    let fits = with(&fixture("clock.chart.toml"), "\"verge\"", "\"verge_2-b\"");
+    let (status, err) = case.chart(&fits, &[]);
+    assert_eq!(status, 0, "{err}");
+}
+
 /// The period chart in µs converts the decoder's "100 ns" to "0.100"; in ps it would need digits
 /// the figure doesn't have.
 #[test]

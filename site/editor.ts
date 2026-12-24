@@ -9,6 +9,7 @@
 import { bundledSidecar, readSidecar, type Annotation, type RecordingInfo, type Role, type TickwaveView } from "tickwave";
 import type { Analysis } from "../web/src/annotations.ts";
 import type { Edit, Fields, FromWorker, HandAnnotation, ToWorker } from "../web/src/convert/protocol.ts";
+import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
 import { readingStep } from "../web/src/source.ts";
 import { Menu, Picker, type Choice } from "../web/src/elements/menu.ts";
@@ -186,8 +187,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
    * the view is handed the file, so the view never sees the tables it no longer has. */
   let recipe: string | null = null;
 
-  const fileName = sidecar.file?.name ?? (sidecar.save ?? sidecar.annotations)?.split("/").pop()?.split("?")[0] ?? null;
-  const ownName = fileName ? decodeURIComponent(fileName) : `${sidecar.recording.replace(/\.tickwave$/i, "")}.annotations.toml`;
+  const at = sidecar.save ?? sidecar.annotations;
+  const ownName = sidecar.file?.name ?? ((at && fileNameOf(new URL(at, location.href))) || `${sidecar.recording.replace(/\.tickwave$/i, "")}.annotations.toml`);
   const swap = (button: HTMLElement, second: boolean) => {
     const [a, b] = button.querySelectorAll(".swap > span");
     a.classList.toggle("off", second);

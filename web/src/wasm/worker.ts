@@ -3,6 +3,7 @@
 
 import init, { cutOff, footerStart, Recording, setCacheBytes as setModuleBytes } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
 import { FileBytes, HttpBytes, openFresh, patient, type Bytes } from "./bytes.ts";
+import { beside, isFileName, unescaped } from "../names.ts";
 import { handJson } from "./hand.ts";
 import { Opened, setCacheBytes, type WasmApi } from "./opened.ts";
 import { FIRST_READ, type Request, type Reply } from "./protocol.ts";
@@ -26,15 +27,21 @@ async function recording(key: string): Promise<Opened> {
  * recording an open one took the place of. */
 async function fetchText(url: string, signal: AbortSignal): Promise<string> {
   const r = await patient(fetch)(url, { signal, cache: "no-cache" });
-  if (!r.ok) throw new Error(`${decodeURIComponent(new URL(url).pathname)}: HTTP ${r.status}`);
+  if (!r.ok) throw new Error(`${unescaped(new URL(url).pathname)}: HTTP ${r.status}`);
   return r.text();
 }
 
-/** The sidecar's hand-written file as JSON, and the files it includes, relative to its URL. */
+/** The files `include` names, read from beside the hand-written one at `base`. A name with a folder
+ * in it is read from nowhere: the resolver, which isn't given it, says why it's refused. */
+async function included(include: readonly string[], base: string, signal: AbortSignal): Promise<{ names: string[]; texts: string[] }> {
+  const names = include.filter(isFileName);
+  return { names, texts: await Promise.all(names.map((n) => fetchText(beside(n, base).href, signal))) };
+}
+
+/** The sidecar's hand-written file as JSON, and the files it includes. */
 async function sidecar(url: string, signal: AbortSignal): Promise<{ hand: string; names: string[]; texts: string[] }> {
-  const { json, include } = handJson(await fetchText(url, signal), decodeURIComponent(new URL(url).pathname));
-  const texts = await Promise.all(include.map((n) => fetchText(new URL(n, url).href, signal)));
-  return { hand: json, names: include, texts };
+  const { json, include } = handJson(await fetchText(url, signal), unescaped(new URL(url).pathname));
+  return { hand: json, ...(await included(include, url, signal)) };
 }
 
 async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
@@ -70,11 +77,11 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
     case "sidecarText": {
       const r = await recording(m.key);
       const { json, include } = handJson(m.hand, "the TOML file");
-      const texts = m.base ? await Promise.all(include.map((n) => fetchText(new URL(n, m.base!).href, signal))) : [];
-      return r.resolveAnnotations(json, m.base ? include : [], texts, m.recordingFile);
+      const { names, texts } = m.base ? await included(include, m.base, signal) : { names: [], texts: [] };
+      return r.resolveAnnotations(json, names, texts, m.recordingFile);
     }
     case "includes":
-      if (m.url) return handJson(await fetchText(m.url, signal), decodeURIComponent(new URL(m.url).pathname)).include;
+      if (m.url) return handJson(await fetchText(m.url, signal), unescaped(new URL(m.url).pathname)).include;
       return handJson(m.hand ?? "", m.where).include;
     case "tail":
       return (await recording(m.key)).tail();

@@ -3,6 +3,7 @@
 // the hand-written file first, then each file it includes, in its order, each under its own name.
 // The arrow keys move between the links, and Escape closes it.
 
+import { beside, fileNameOf, isFileName } from "../names.ts";
 import { annotationsStarted } from "../registry.ts";
 import { includesOf } from "../wasm/client.ts";
 
@@ -32,8 +33,6 @@ function blobOf(file: File): string {
   return url;
 }
 
-const fileName = (url: URL) => decodeURIComponent(url.pathname.split("/").pop() ?? "");
-
 function same(a: SidecarFiles | null, b: SidecarFiles | null): boolean {
   if (a === null || b === null) return a === b;
   if (a.kind === "served" && b.kind === "served") return a.toml.href === b.toml.href && a.recording.href === b.recording.href;
@@ -41,7 +40,7 @@ function same(a: SidecarFiles | null, b: SidecarFiles | null): boolean {
 }
 
 function toml(from: SidecarFiles): Link {
-  if (from.kind === "served") return { name: fileName(from.toml), href: from.toml.href };
+  if (from.kind === "served") return { name: fileNameOf(from.toml), href: from.toml.href };
   const hand = from.files.find((f) => f.name.endsWith(".toml"))!;
   return { name: hand.name, href: blobOf(hand) };
 }
@@ -55,10 +54,7 @@ async function readRest(from: SidecarFiles): Promise<Rest> {
       const known = started && (await started.then((s) => s.files ?? null, () => null));
       const names = known ?? (await includesOf({ url: from.toml }));
       return {
-        links: names.map((n) => {
-          const url = new URL(n, from.toml);
-          return { name: fileName(url), href: url.href };
-        }),
+        links: names.filter(isFileName).map((name) => ({ name, href: beside(name, from.toml).href })),
         problem: null,
       };
     }
