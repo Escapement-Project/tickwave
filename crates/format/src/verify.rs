@@ -2,7 +2,6 @@
 //! and sample, every gap and run, each channel's overview blocks and strip, and the content id.
 //! A channel stores its source's ticks, so the two compare directly.
 
-use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 
 use crate::decode::{BlockChannel, DecodeError, Footer, HOLD, MAX_DECODED, inflate_limited};
@@ -13,7 +12,7 @@ use crate::header::{
 use crate::model::{
     Break, ChannelData, Edges, Gap, Grid, Ratio, Recording, Sample, Samples, Source,
 };
-use crate::overview::{self, Column, Ladder, Level, Pair, Settled};
+use crate::overview::{self, Column, Pair, Tracks};
 use crate::reader::{Ending, Event, ReadBlock, Reader};
 use crate::record::OverviewHead;
 
@@ -74,117 +73,14 @@ pub fn verify(file: impl Read, source: Recording) -> Result<Header, VerifyError>
     verify_limited(file, source, MAX_DECODED)
 }
 
-/// The overview the content gives: each overview channel's ladder, the derived channels'
-/// pairing, and, by channel and shift, the overview block records the content settles and the
-/// file has not shown yet.
+/// The overview the content gives: each overview channel's ladder, and the derived channels'
+/// pairing.
 struct Overview {
-    ladders: Vec<Option<Ladder>>,
+    tracks: Tracks,
     columns: Vec<Column>,
     pairs: Vec<Pair>,
     operand_of: Vec<Vec<usize>>,
-    expected: HashMap<(usize, u8), VecDeque<Settled>>,
-    /// The bytes `expected` holds.
-    held: usize,
-    /// What the content asked of the ladders and they have not done: done as the file's overview
-    /// blocks need it, so a long span's blocks are made a few at a time.
-    asked: VecDeque<Ask>,
-    /// Every ladder's end has been asked: no item comes after.
-    ending: bool,
-    /// Each ladder's strip, once it ended.
-    strips: Option<Vec<Level>>,
 }
-
-/// What the content asks of the ladders, in the order it asks.
-enum Ask {
-    /// Channel `0`'s ladder settled to the tick.
-    Settle(usize, i64),
-    /// Every ladder ended at the length.
-    End(i64),
-}
-
-impl Overview {
-    fn settle(&mut self, o: usize, tick: i64) {
-        self.asked.push_back(Ask::Settle(o, tick));
-    }
-
-    fn end(&mut self, length: i64) {
-        self.ending = true;
-        self.asked.push_back(Ask::End(length));
-    }
-
-    fn push(&mut self, o: usize, s: Settled) {
-        self.held += s.raw.len();
-        self.expected.entry((o, s.shift)).or_default().push_back(s);
-    }
-
-    /// Does the first thing asked, or a step of it: whether anything was asked.
-    fn step(&mut self) -> bool {
-        match self.asked.front() {
-            None => false,
-            Some(&Ask::Settle(o, tick)) => {
-                let reached = match self.ladders[o].as_mut() {
-                    Some(l) => {
-                        let reached = l.settle_some(tick, SETTLE_STEP);
-                        for s in l.take_settled() {
-                            self.push(o, s);
-                        }
-                        reached
-                    }
-                    None => true,
-                };
-                if reached {
-                    self.asked.pop_front();
-                }
-                true
-            }
-            Some(&Ask::End(length)) => {
-                let mut strips = Vec::with_capacity(self.ladders.len());
-                for o in 0..self.ladders.len() {
-                    let end = self.ladders[o]
-                        .take()
-                        .expect("a ladder until the length")
-                        .finish(length);
-                    for s in end.settled {
-                        self.push(o, s);
-                    }
-                    strips.push(end.strip);
-                }
-                self.strips = Some(strips);
-                self.asked.pop_front();
-                true
-            }
-        }
-    }
-
-    /// The next overview block the content gives channel `o`'s level 2^`shift`, doing what was
-    /// asked until it comes; refused once the blocks of other levels it makes on the way hold
-    /// more than `HOLD`.
-    fn next(&mut self, o: usize, shift: u8) -> Result<Option<Settled>, VerifyError> {
-        loop {
-            if let Some(s) = self
-                .expected
-                .get_mut(&(o, shift))
-                .and_then(VecDeque::pop_front)
-            {
-                self.held -= s.raw.len();
-                return Ok(Some(s));
-            }
-            if self.held > HOLD {
-                return Err(mismatch(format!(
-                    "the overview blocks come in an order that holds back {} bytes of other \
-                     levels' before channel {o}'s level 2^{shift}, more than {HOLD}",
-                    self.held
-                )));
-            }
-            if !self.step() {
-                return Ok(None);
-            }
-        }
-    }
-}
-
-/// The overview blocks a ladder settles at a step, as a writer does.
-const SETTLE_STEP: usize = 16;
 
 /// `verify`, holding at most `max` decoded bytes a frame.
 pub fn verify_limited(
@@ -240,8 +136,6 @@ struct Expected {
     want: Want,
     /// Its grid, as the file's declaration gives it.
     grid: Option<Grid>,
-    /// Its block that ends at the length has been read.
-    ended: bool,
 }
 
 /// A file checked against a recording as it is read in order: a method an event, then `finish`.
@@ -301,7 +195,6 @@ impl Verify {
                     },
                 },
                 grid: None,
-                ended: false,
             })
             .collect();
         Self {
@@ -425,11 +318,6 @@ impl Verify {
             )));
         }
         let columns = overview::columns(&d.channels, &d.derived);
-        let ladders = columns
-            .iter()
-            .enumerate()
-            .map(|(o, &column)| Some(overview::ladder_of(d, o, column)))
-            .collect();
         for (e, c) in self.channels.iter_mut().zip(&d.channels) {
             e.grid = c.grid();
         }
@@ -441,22 +329,12 @@ impl Verify {
                 operand_of[b].push(k);
             }
         }
-        let mut ov = Overview {
-            ladders,
+        self.ov = Some(Overview {
+            tracks: Tracks::of(d, &columns),
             columns,
             pairs: Pair::of(&d.channels, &d.derived),
             operand_of,
-            expected: HashMap::new(),
-            held: 0,
-            asked: VecDeque::new(),
-            ending: false,
-            strips: None,
-        };
-        // The ladders end once every channel's blocks reach the length: with no channel, at once.
-        if d.channels.is_empty() {
-            ov.end(self.length);
-        }
-        self.ov = Some(ov);
+        });
         Ok(())
     }
 
@@ -478,10 +356,7 @@ impl Verify {
         let to = (self.reader.mapping(c))
             .and_then(|map| map.axis(gap.to))
             .ok_or_else(|| mismatch(format!("channel {}: a gap has no place", e.name)))?;
-        let Some(l) = (self.ov.as_mut())
-            .filter(|o| !o.ending)
-            .and_then(|o| o.ladders[c].as_mut())
-        else {
+        let Some(l) = self.ov.as_mut().and_then(|o| o.tracks.ladder(c)) else {
             return Err(mismatch(format!(
                 "channel {}: a gap after the block that ends the recording",
                 e.name
@@ -520,11 +395,12 @@ impl Verify {
         Ok(())
     }
 
-    /// The file is known through `tick`: every ladder settles to it.
+    /// The file is known through `tick`: every ladder settles to it. The footer refuses one past
+    /// the length.
     fn known_through(&mut self, tick: i64) {
         let ov = self.ov.as_mut().expect("records follow the declaration");
-        for o in 0..ov.ladders.len() {
-            ov.settle(o, tick);
+        for o in 0..ov.columns.len() {
+            ov.tracks.settle(o, tick.min(self.length));
         }
     }
 
@@ -535,7 +411,7 @@ impl Verify {
         let length = self.length;
         let ov = self.ov.as_mut().expect("records follow the declaration");
         let e = &mut self.channels[c];
-        if e.ended || block.head.end > length {
+        if ov.tracks.ends_at(c).is_some() || block.head.end > length {
             return Err(mismatch(format!(
                 "channel {}: a block ends at tick {}, past the source's length, {length}",
                 e.name, block.head.end
@@ -555,7 +431,7 @@ impl Verify {
                 },
             ) => {
                 let hasher = hasher.as_mut().expect("the declaration came first");
-                let l = ov.ladders[c].as_mut().expect("a ladder until the length");
+                let l = ov.tracks.ladder(c).expect("a ladder until the length");
                 for (&k, &tick) in source.iter().zip(edges) {
                     if want.next() != Some(k) {
                         return Err(mismatch(format!(
@@ -596,15 +472,15 @@ impl Verify {
                         .ok_or_else(|| {
                             mismatch(format!("channel {name}: sample {index} has no place"))
                         })?;
-                    ov.ladders[c]
-                        .as_mut()
+                    ov.tracks
+                        .ladder(c)
                         .expect("a ladder until the length")
                         .sample(tick, value);
                     for i in 0..ov.operand_of[c].len() {
                         let d = ov.operand_of[c][i];
                         if let Some(p) = ov.pairs[d].take(c, value) {
-                            ov.ladders[stored + d]
-                                .as_mut()
+                            ov.tracks
+                                .ladder(stored + d)
                                 .expect("a ladder until the length")
                                 .sample(tick, p);
                         }
@@ -613,24 +489,22 @@ impl Verify {
             }
             _ => unreachable!("blocks follow the declaration"),
         }
-        let known = self.reader.known_through().unwrap_or(0);
-        ov.settle(c, block.head.end.max(known));
+        ov.tracks.settle(c, block.head.end);
+        if block.head.end == length {
+            ov.tracks.end(c, length);
+        }
         let stored = wants_len(&ov.columns, &ov.pairs);
         for i in 0..ov.operand_of[c].len() {
             let d = ov.operand_of[c][i];
             let (a, b) = (ov.pairs[d].operands[0].0, ov.pairs[d].operands[1].0);
             let to = (self.reader.next_start(a).unwrap_or(0))
-                .min(self.reader.next_start(b).unwrap_or(0))
-                .max(known);
-            ov.settle(stored + d, to);
-        }
-        if block.head.end == length {
-            e.ended = true;
-            if self.channels.iter().all(|e| e.ended) {
-                if let Some(e) = ov.pairs.iter().find_map(Pair::unpaired) {
+                .min(self.reader.next_start(b).unwrap_or(0));
+            ov.tracks.settle(stored + d, to);
+            if to == length {
+                if let Some(e) = ov.pairs[d].unpaired() {
                     return Err(mismatch(e.to_string()));
                 }
-                ov.end(length);
+                ov.tracks.end(stored + d, length);
             }
         }
         Ok(())
@@ -641,8 +515,13 @@ impl Verify {
         let ov = self.ov.as_mut().expect("records follow the declaration");
         let o = head.channel as usize;
         let (k, shift) = (head.k, head.shift);
-        let want = ov
-            .next(o, shift)?
+        let want = (ov.tracks.next_of(o, shift))
+            .map_err(|held| {
+                mismatch(format!(
+                    "the overview blocks come in an order that holds back {held} bytes of others \
+                     before channel {o}'s level 2^{shift}, more than {HOLD}"
+                ))
+            })?
             .filter(|s| s.k == k && s.n == head.n)
             .ok_or_else(|| {
                 mismatch(format!(
@@ -673,18 +552,15 @@ impl Verify {
             return Err(mismatch("the length differs"));
         }
         let mut ov = self.ov.expect("a footer follows the declaration");
-        // What is still asked: any block it gives is one the file lacks.
-        while ov.held == 0 && ov.step() {}
-        if ov.held > 0 {
+        // Any block a ladder still owes is one the file lacks.
+        if (0..ov.columns.len()).any(|o| ov.tracks.next(o).is_some()) {
             return Err(mismatch(
                 "the file lacks overview blocks the content settles",
             ));
         }
-        let strips = ov
-            .strips
-            .take()
-            .ok_or_else(|| mismatch("the blocks don't reach the length"))?;
-        for (o, strip) in strips.iter().enumerate() {
+        for o in 0..ov.columns.len() {
+            let (strip, _) = (ov.tracks.take_end(o))
+                .ok_or_else(|| mismatch("the blocks don't reach the length"))?;
             let got = footer.strip_bytes(o, |frame, len| inflate_limited(frame, len, self.max))?;
             if got != strip.to_bytes(ov.columns[o]) {
                 return Err(mismatch(format!(

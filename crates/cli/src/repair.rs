@@ -9,7 +9,7 @@ use escapement_tickwave_import::repair;
 use tracing::info;
 
 use crate::TARGET;
-use crate::words::{Lines, annotations, blocks, seconds};
+use crate::words::{Rewritten, annotations, blocks, seconds};
 
 pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
     let len = fs::metadata(file)
@@ -33,9 +33,10 @@ pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
     for g in &repaired.generated {
         info!(target: TARGET, "{}: {}", g.path.display(), annotations(g.lines));
     }
-    Lines {
+    Rewritten {
         left_out: repaired.left_out,
         carried: repaired.carried,
+        trimmed: repaired.trimmed,
     }
     .report();
     let h = &repaired.header;

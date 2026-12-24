@@ -387,8 +387,8 @@ tickwave-viewer --window '377.09 ms..377.25 ms' capture.tickwave
 tickwave-viewer --persistence rises capture.tickwave
 ```
 
-`--at` opens at an annotation's ID or a decoded citation, and `--window` at a span, in ticks or
-times with units. Give both to open the target in that window. `--persistence` opens on the
+`--at` opens at an annotation's ID or a decoded citation, and `--window` at a span, both ends in
+ticks or both with units. Give both to open the target in that window. `--persistence` opens on the
 sidecar's persistence view with that ID, in the plot's place ([Persistence
 views](#persistence-views)). Where the sidecar declares no view of that ID, the plot shows and the
 toolbar says so. Given on its own, a capture converts, and a folder or a zip opens as its files

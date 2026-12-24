@@ -19,7 +19,8 @@ fn encode(status: Status, cut: Option<Cut>) -> Option<u16> {
     };
     let tag = match cut {
         None => return index,
-        Some(Cut::Gap) => GAP,
+        // `item_data` refuses the last.
+        Some(Cut::Gap | Cut::TooDense) => GAP,
         Some(Cut::RecordingEnd) => RECORDING_END,
     };
     Some(tag | index.map_or(0, |i| i + 1))
@@ -108,9 +109,16 @@ fn value_of(v: &rec::Value) -> Value {
 }
 
 /// Item `item` as a record holds it, open with `open`'s bookkeeping, its kind declaring `seqs`
-/// sequences.
-pub(crate) fn item_data(item: &Item, open: Option<OpenState>, seqs: usize) -> rec::Item {
+/// sequences. Refused where it was cut as too dense, which a record has no code for.
+pub(crate) fn item_data(
+    item: &Item,
+    open: Option<OpenState>,
+    seqs: usize,
+) -> Result<rec::Item, CheckpointError> {
     let state = match (item.end, open) {
+        _ if item.cut == Some(Cut::TooDense) => {
+            return broken("an item cut as too dense, which a record can't say");
+        }
         (Some(end), _) => rec::ItemState::Closed {
             end,
             cause: encode(item.status.unwrap_or(Status::Complete), item.cut),
@@ -124,7 +132,7 @@ pub(crate) fn item_data(item: &Item, open: Option<OpenState>, seqs: usize) -> re
             elements: vec![0; seqs.min(MAX_SEQUENCES)],
         },
     };
-    rec::Item {
+    Ok(rec::Item {
         id: id_data(&item.id),
         start: item.start,
         parent: item.parent.as_ref().map(id_data),
@@ -150,7 +158,7 @@ pub(crate) fn item_data(item: &Item, open: Option<OpenState>, seqs: usize) -> re
                 }
             })
             .collect(),
-    }
+    })
 }
 
 impl Host {
@@ -317,7 +325,15 @@ impl Host {
                 return Err(CheckpointError::NotQuiet(an.name.clone()));
             }
             let mut decoder = vec![];
-            if !r.decoder.write_state(&mut decoder) {
+            if let Some(carried) = Carried::of(&*r.decoder) {
+                if r.stopped.is_some() {
+                    return Err(CheckpointError::Unsupported(an.name.clone()));
+                }
+                decoder = carried.bytes().map_err(|why| CheckpointError::State {
+                    analysis: an.name.clone(),
+                    why,
+                })?;
+            } else if !r.decoder.write_state(&mut decoder) {
                 return Err(CheckpointError::Unsupported(an.name.clone()));
             }
             let schema = &an.def.schema;
@@ -327,9 +343,16 @@ impl Host {
                     let seqs = schema.kind(i.id.kind).map_or(0, |k| k.sequences.len());
                     item_data(i, r.store.open_state(&i.id), seqs)
                 })
-                .collect();
+                .collect::<Result<_, _>>()?;
             let floor = (r.frontier, Id::new(KindId(0), Tick::MIN));
-            let recent = r.recent.range(floor..).map(|(_, id)| id_data(id)).collect();
+            let recent = match r.on_contract {
+                // One still open is among the items.
+                true => (r.seen.ids().iter())
+                    .filter(|id| r.store.open_state(id).is_none())
+                    .map(id_data)
+                    .collect(),
+                false => r.recent.range(floor..).map(|(_, id)| id_data(id)).collect(),
+            };
             states.push(rec::State {
                 run: rec::Run {
                     frontier: none_below(r.frontier),
@@ -435,6 +458,21 @@ impl Host {
                 assembling.insert(i.id, c);
             }
             let wire = x == root;
+            // The bytes say too where the wire's input is read on from. Before any was, `consumed`
+            // is `Tick::MIN`.
+            let taken = Carried::of(&*decoder).and_then(Carried::taken);
+            if taken.is_some_and(|t| t != consumed && consumed != Tick::MIN) {
+                return broken("a decoder that took its input to elsewhere");
+            }
+            let recent = || s.recent.iter().map(id_of);
+            let mut seen = Seen::default();
+            if Carried::of(&*decoder).is_some() {
+                for id in recent().chain(open.iter().copied()) {
+                    if !seen.see(id) {
+                        return broken("an id twice");
+                    }
+                }
+            }
             snaps.push(Snapshot {
                 analysis: x,
                 taken: RunId {
@@ -445,7 +483,11 @@ impl Host {
                 store: Store::restored(items, vec![]),
                 inbox: VecDeque::new(),
                 assembling,
-                recent: s.recent.iter().map(|i| (i.anchor, id_of(i))).collect(),
+                recent: recent().map(|id| (id.anchor, id)).collect(),
+                seen,
+                stopped: None,
+                left_open: vec![],
+                left_open_total: 0,
                 local: None,
                 frontier: s.run.frontier.unwrap_or(Tick::MIN),
                 settled: s.run.settled.unwrap_or(Tick::MIN),

@@ -15,7 +15,9 @@ use tracing::{info, warn};
 use crate::output::write_atomically;
 use crate::progress::Bars;
 use crate::recording::{is_recording, read_footer};
-use crate::sidecar::{load_sidecar, read_sidecar, reported, resolve_bundled, sidecar_beside};
+use crate::sidecar::{
+    read_sidecar, reported, resolve_bundled, resolve_sidecar, say_later_merged, sidecar_beside,
+};
 use crate::words::blocks;
 use crate::{Given, MergeArgs, TARGET, check, record};
 
@@ -100,11 +102,15 @@ fn merge_input(path: &Path) -> Result<merge::Input> {
         bail!("it isn't a tickwave recording: convert a capture with `tickwave convert` first");
     }
     let mut input = merge::Input::read(input, stem_of(path))?;
-    if input.bundled.is_none() {
+    let bundled = input.bundled.is_some();
+    if !bundled {
         let beside = sidecar_beside(path);
         if beside.is_file() {
             input.bundled = Some(read_sidecar(&beside)?.into_iter().collect());
         }
+    }
+    if let Some(files) = &input.bundled {
+        say_later_merged(path, bundled, files);
     }
     Ok(input)
 }
@@ -142,13 +148,13 @@ fn anchor_inputs(
             Given::Annotation(id) => {
                 let registry =
                     registry.get_or_insert_with(escapement_tickwave_decoders::recipe::registry);
-                merge::Anchor::Tick(annotation_start(registry, path, &id).map_err(|e| {
+                annotation_anchor(registry, path, &id).map_err(|e| {
                     anyhow::anyhow!(
                         "input {} ({}): its anchor {text}: {e:#}",
                         j + 1,
                         stem_of(path)
                     )
-                })?)
+                })?
             }
         };
         settings.inputs[j].anchor = Some(anchor);
@@ -156,14 +162,14 @@ fn anchor_inputs(
     Ok(())
 }
 
-/// The start of the annotation `id` in the sidecar a merge takes with the recording at `path`,
+/// The annotation `id` as an anchor, in the sidecar a merge takes with the recording at `path`,
 /// the one it bundles or else the one beside it, resolved as `annotations check --decode`
 /// resolves it.
-fn annotation_start(
+fn annotation_anchor(
     registry: &escapement_tickwave_decode::recipe::Registry,
     path: &Path,
     id: &str,
-) -> Result<i64> {
+) -> Result<merge::Anchor> {
     let (mut file, _, footer) = read_footer(path)?;
     let (sidecar, files, checked) = match record::bundled(path, &mut file, &footer)? {
         Some((name, files)) => {
@@ -178,7 +184,8 @@ fn annotation_start(
                     beside.display()
                 );
             }
-            let (checked, files) = load_sidecar(&footer.header, path, &beside)?;
+            let files = read_sidecar(&beside)?;
+            let checked = resolve_sidecar(&footer.header, path, &beside, &files)?;
             (beside, files, checked)
         }
     };
@@ -192,7 +199,14 @@ fn annotation_start(
     }
     (annotations.iter())
         .find(|a| a["id"] == id)
-        .and_then(|a| a["start"].as_i64())
+        .and_then(|a| {
+            let channels = a["channels"].as_array().into_iter().flatten();
+            Some(merge::Anchor::Annotation {
+                start: a["start"].as_i64()?,
+                channels: (channels.filter_map(|c| c.as_str()).map(str::to_owned)).collect(),
+                measure: a["measure"]["channel"].as_str().map(str::to_owned),
+            })
+        })
         .with_context(|| format!("{} has no annotation {id:?}", sidecar.display()))
 }
 

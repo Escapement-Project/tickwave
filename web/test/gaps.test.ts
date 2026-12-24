@@ -15,6 +15,7 @@ import {
   lostSpans,
   placeAfter,
   sampleAtOrBefore,
+  sampleHolding,
   sourceGapEnds,
   spanned,
   type AnalogChannel,
@@ -55,8 +56,10 @@ test("a run's data ends at the place after its last sample on its grid", () => {
 test("the first sample at or after a tick, across a break", () => {
   // Nothing of the first run lies at or after 7, so the second run's first sample.
   assert.deepEqual([6, 7, 29, 30, 31, 32, 36, 37].map((t) => channelIndexAtOrAfter(w, t)), [4, 5, 5, 5, 6, 7, 9, 10]);
-  // The value a cursor reads: the last sample at or before it.
   assert.deepEqual([6, 29, 30, 35].map((t) => sampleAtOrBefore(w, t)), [4, 4, 5, 8]);
+  // The value a cursor reads: none from 7, where sample 4's time ends, to the second run, nor from
+  // 37, where the last one's does.
+  assert.deepEqual([-1, 0, 6, 7, 29, 30, 35, 36, 37, 40].map((t) => sampleHolding(w, t)), [null, 0, 4, null, null, 5, 8, 9, null, null]);
 });
 
 test("the lost samples' time: where the run before the break would have put them", () => {

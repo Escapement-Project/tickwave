@@ -9,7 +9,7 @@
 //!
 //! The bench crate's layout here (`declaration`, `edges`, `codes`, `marker`) is also what view's
 //! `synth` example and egui's demo write. The `seek_budget` example's SWD and cJTAG wires, and the
-//! decode bench's cJTAG, come from here too.
+//! decode and contract benches' cJTAG and UART, come from here too.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -917,6 +917,59 @@ impl Capture {
         }
         path
     }
+}
+
+/// The edges of a UART's line, high before the first, that sends each of `bytes` with eight data
+/// bits and a stop bit at 115,200 baud, in ticks of a nanosecond, and where it ends, 1 ms after the
+/// last. A byte starts at the tick `at` gives it by its place and where the one before it ended.
+pub fn uart_edges(bytes: &[u8], at: impl Fn(usize, i64) -> i64) -> (Vec<i64>, i64) {
+    let mut edges = vec![];
+    let mut end = 0;
+    for (k, &b) in bytes.iter().enumerate() {
+        let start = at(k, end);
+        let place = |bit: i64| start + bit * 1_000_000_000 / 115_200;
+        let bits = u16::from(b) << 1 | 1 << 9;
+        let mut high = true;
+        for bit in 0..10 {
+            if (bits >> bit & 1 == 1) != high {
+                high = !high;
+                edges.push(place(bit));
+            }
+        }
+        end = place(10);
+    }
+    (edges, end + 1_000_000)
+}
+
+/// A log's text, `bytes` long, no two lines alike.
+pub fn log_text(bytes: usize) -> Vec<u8> {
+    let lines = (0u32..).flat_map(|k| {
+        let word = k.wrapping_mul(2_654_435_761);
+        format!(
+            "[{:>5}.{:03}] read {word:#010x}: ok\r\n",
+            k / 8,
+            k % 8 * 125
+        )
+        .into_bytes()
+    });
+    lines.take(bytes).collect()
+}
+
+/// The edges and end of a UART's line that sends `bytes` of a log, the bytes of every other line
+/// back to back and the rest 30 us apart, about three and a half bits.
+pub fn uart_text(bytes: usize) -> (Vec<i64>, i64) {
+    let text = log_text(bytes);
+    let spaced: Vec<bool> = (text.iter())
+        .scan(0, |line, &b| {
+            let now = *line;
+            *line += usize::from(b == b'\n');
+            Some(now % 2 == 1)
+        })
+        .collect();
+    uart_edges(&text, |k, end| match k {
+        0 => 1_000_000,
+        _ => end + if spaced[k] { 30_000 } else { 0 },
+    })
 }
 
 #[cfg(test)]

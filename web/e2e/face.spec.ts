@@ -33,12 +33,12 @@ async function ready(page: Page): Promise<void> {
   );
 }
 
-/** Clicks the switch and records what shows just before it acts, then every frame for 700 ms. */
+/** Clicks the switch and records what shows just before it acts, then every frame until the face has
+ * turned and the cover gone, and for 200 ms more. */
 async function turn(page: Page): Promise<Frame[]> {
   await page.evaluate(() => {
-    const w = window as unknown as { frames: Frame[]; start: number };
+    const w = window as unknown as { frames: Frame[] };
     w.frames = [];
-    w.start = 0;
     const svg = document.querySelector("#c svg")!;
     let rebuilds = 0;
     new MutationObserver(() => rebuilds++).observe(svg, { childList: true });
@@ -64,26 +64,26 @@ async function turn(page: Page): Promise<Frame[]> {
         rebuilds,
       };
     };
-    const read = (now: number) => {
-      if (w.start && now - w.start > 700) return;
-      if (w.start) w.frames.push(snap());
+    const read = () => {
+      if (w.frames.length > 0) w.frames.push(snap());
       requestAnimationFrame(later);
     };
     // After the frame's callbacks, where its drawings are done: its animation time holds until the next.
-    const later = (now: number) => setTimeout(() => read(now), 0);
+    const later = () => setTimeout(read, 0);
     requestAnimationFrame(later);
     // At the switch itself a capturing listener runs first, before the switch's own.
     document.getElementById("faces")!.addEventListener(
       "click",
-      () => {
-        w.frames.push(snap());
-        w.start = performance.now();
-      },
+      () => w.frames.push(snap()),
       { capture: true },
     );
   });
   await page.click("#faces");
-  await page.waitForTimeout(900);
+  await page.waitForFunction(() => {
+    const last = (window as unknown as { frames: Frame[] }).frames.at(-1)!;
+    return last.face === "night" && last.cover === -1;
+  });
+  await page.waitForTimeout(200);
   return page.evaluate(() => (window as unknown as { frames: Frame[] }).frames);
 }
 

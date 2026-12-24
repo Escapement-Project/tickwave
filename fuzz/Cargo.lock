@@ -371,6 +371,7 @@ version = "0.3.0"
 dependencies = [
  "escapement-tickwave-view",
  "foldhash",
+ "postcard",
  "serde",
  "smallvec",
  "thiserror",
@@ -424,6 +425,7 @@ dependencies = [
  "escapement-tickwave-import",
  "escapement-tickwave-view",
  "libfuzzer-sys",
+ "serde",
  "serde_json",
  "zip",
  "zstd",

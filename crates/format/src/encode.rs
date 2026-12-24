@@ -525,13 +525,17 @@ pub fn encode_to(
                     *next_gap = gaps.next();
                 }
                 if let Some(r) = runs {
-                    if *index == 0 {
+                    let n = u64::from(block.decoded_length) / r.sample_len as u64;
+                    // The block that holds a run's first sample starts it, not an empty one before.
+                    let starts = n > 0;
+                    if starts && *index == 0 {
                         writer.run(c, r.first, r.lost_before)?;
-                    } else if let Ok(k) = r.breaks.binary_search_by_key(index, |b| b.index) {
+                    } else if starts
+                        && let Ok(k) = r.breaks.binary_search_by_key(index, |b| b.index)
+                    {
                         let k = r.breaks[k];
                         writer.run_at(c, k.tick, k.phase, k.lost)?;
                     }
-                    let n = u64::from(block.decoded_length) / r.sample_len as u64;
                     let after = r.breaks.partition_point(|b| b.index <= *index);
                     if let Some(k) = r.breaks.get(after).filter(|k| k.index < *index + n) {
                         return Err(WriteError::Copied {

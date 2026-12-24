@@ -342,13 +342,17 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     let sidecar = match &asked.sidecar {
         Some(s) => {
             let files = crate::sidecar::read_sidecar(s)?;
+            crate::sidecar::say_later(s, &files);
             crate::sidecar::reported(
                 s,
                 crate::sidecar::resolve_files(&footer.header, path, &files),
             )?;
             Some((s.as_path(), files))
         }
-        None => None,
+        None => {
+            record::say_later(path, &mut file, &footer);
+            None
+        }
     };
     let rec = Recording::open(Arc::new(file.try_clone()?), Cache::new(CACHE))
         .with_context(|| format!("reading {}", path.display()))?;

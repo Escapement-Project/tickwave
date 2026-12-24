@@ -412,7 +412,9 @@ frame waits on a query.
 - **A crowded pixel.** A pixel holding several edges reads their count over its time, its share
   of time high, and "zoom in to measure". Where the answer holds the edges these are exact.
   Where the pixel was read from an overview, they are the bounds its buckets give,
-  "3 to 5 edges in 1.250 µs" and "high 37.5 to 62.5 %".
+  "3 to 5 edges in 1.250 µs" and "high 37.5 to 62.5 %". Where the pixel or one of its buckets meets
+  a gap, or an end of what the channel knows, it reads the count alone: a bucket's time high takes
+  no account of either.
 - **Measuring.** A pulse with an edge outside the answer reads its level and "measuring…". Once
   the pointer has rested within it for 150 ms, the viewer's query thread finds the missing edges.
   It runs this ahead of a snapshot waiting to be applied, among the other queries. Moving within

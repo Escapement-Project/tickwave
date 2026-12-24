@@ -1194,7 +1194,10 @@ pub(crate) fn place_dues<R: Row>(
 
 /// Which channels close their blocks together: each derived channel's operands, and theirs in
 /// turn. Each channel's partners.
-fn groups(channels: usize, products: &[(usize, usize, samples::Product)]) -> Vec<Vec<usize>> {
+pub(crate) fn groups(
+    channels: usize,
+    products: &[(usize, usize, samples::Product)],
+) -> Vec<Vec<usize>> {
     let mut group: Vec<usize> = (0..channels).collect();
     fn root(g: &[usize], mut c: usize) -> usize {
         while g[c] != c {
@@ -2274,10 +2277,15 @@ impl Writer {
                         samples::coding_name(a.coding)
                     ))
                 })?;
-                let Some(run) = a.next_run.or(a.runs.back().copied()) else {
-                    return Err(WriteError::NoRun {
-                        channel: self.name(c),
-                    });
+                let run = match a.next_run.or(a.runs.back().copied()) {
+                    Some(run) => run,
+                    // With no sample, it places nothing.
+                    None if n == 0 => a.grid.first_run(0, 0),
+                    None => {
+                        return Err(WriteError::NoRun {
+                            channel: self.name(c),
+                        });
+                    }
                 };
                 if n > 0 {
                     let grid = a.grid;

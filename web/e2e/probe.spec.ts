@@ -241,6 +241,30 @@ test("over lost samples a channel reads unmeasured, in a gap edges lost, and a p
   expect(await labels(page, view, await xOf(view, 1_200_000))).toContain("high at least 5.12500 ms\nedges lost before");
 });
 
+test("a cursor where samples were lost or the instrument paused has no value, and nor has the label in the pause", async ({ page }) => {
+  // The same recording's V, I and P: the samples lost, and a pause from 1,776,000 to 2,000,000.
+  // A sample's time is 960 ticks: the last before the loss ends at 960,000.
+  await page.goto(`${VIEW}?open&src=fixtures/energy.tickwave`);
+  const view = page.locator("#v");
+  const analog = async () => (await view.locator(".readout .line").allTextContents()).map((t) => /^[VIP] A (.+?)(?: B (.+?))?(?: Δ .+)?$/.exec(t.replace(/\u00a0/g, " "))).filter((m) => m !== null);
+  const place = async (tick: number) => {
+    await settle(view, tick - 500, tick + 500);
+    await view.locator(".plot").focus();
+    await page.keyboard.press("Enter");
+  };
+  await place(984_000);
+  await expect.poll(async () => (await analog()).map((m) => m[1])).toEqual(["–", "–", "–"]);
+  await place(1_900_000);
+  await expect.poll(async () => (await analog()).map((m) => [m[1], m[2]])).toEqual(Array(3).fill(["–", "–"]));
+  // The digital rows' labels alone.
+  expect((await labels(page, view, await xOf(view, 1_900_000))).filter((s) => !/^(high|low) /.test(s))).toEqual([]);
+  // The last tick of a sample's time, and the first past it.
+  await page.keyboard.press("Escape");
+  await place(959_999);
+  await place(960_000);
+  await expect.poll(async () => (await analog()).map((m) => [/\d/.test(m[1]), m[2]])).toEqual(Array(3).fill([true, "–"]));
+});
+
 test("a range whose ends read alike to the channel's digits reads as one value", async ({ page }) => {
   // The whole energy capture, two or three of I's samples a pixel. I steps by 250 µA every 50 pairs
   // and varies by under a µA between: across a step a pixel reads a range, within one its ends
@@ -342,7 +366,8 @@ test("in a tall view scrolled so its far edge is off screen, the label stays on 
 test("in a tall row whose top has scrolled under the stuck toolbar, the label stays under the toolbar", async ({ page }) => {
   await page.goto(TALL);
   const view = page.locator("#v");
-  await settle(view, 0, 2_880_000);
+  // The capture's pause, from 1,776,000 to 2,000,000 ticks, takes most of the plot's width.
+  await settle(view, 1_700_000, 2_060_000);
   // V, the first row, its top scrolled 100 px past the toolbar's foot, the toolbar stuck at the
   // window's top over it.
   const plot = (await view.locator(".plot").boundingBox())!;
@@ -350,10 +375,9 @@ test("in a tall row whose top has scrolled under the stuck toolbar, the label st
   await scrollPage(page, plot.y - bar.height + 100);
   const stuck = (await view.locator(".toolbar").boundingBox())!;
   expect(stuck.y).toBe(0);
-  // The pointer in V, just under the toolbar, where the trace leaves room for the label at its
-  // height: that would reach up under the toolbar.
-  const p = (await view.locator(".plot").boundingBox())!;
-  await page.mouse.move(p.x + p.width * 0.65, stuck.height + 4);
+  // The pointer in V, just under the toolbar and just past the pause, which leaves room for the
+  // label at its height: that would reach up under the toolbar.
+  await page.mouse.move(await xOf(view, 2_006_000), stuck.height + 4);
   await expect(probe(view)).toBeVisible();
   expect((await probe(view).boundingBox())!.y).toBeGreaterThanOrEqual(stuck.height);
 });
