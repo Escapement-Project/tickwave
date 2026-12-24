@@ -193,8 +193,17 @@ impl Session {
         aliases: Vec<(usize, Pending)>,
         with: BindWith,
     ) -> Result<Self, String> {
+        Self::bind_through(registry(), held, tables, aliases, with)
+    }
+
+    fn bind_through(
+        registry: Registry,
+        held: Arc<Held>,
+        tables: &[Table],
+        aliases: Vec<(usize, Pending)>,
+        with: BindWith,
+    ) -> Result<Self, String> {
         let recipe = Recipe::from_tables(tables).map_err(|e| e.to_string())?;
-        let registry = registry();
         // The aliases' derives start at the first step, once the worker has fetched `plan_cites`.
         let running = bound(&held, &with, &registry, &recipe, &aliases, false)?;
         let mut s = Self {
@@ -473,7 +482,8 @@ impl Session {
     }
 
     /// How far each analysis's pass has gone, on the axis: `settled` where nothing before it will
-    /// change (none for everywhere), and where it `finished`, once it has.
+    /// change (none for everywhere), where it `finished`, once it has, and whether it's `over`,
+    /// finished or stopped short.
     pub fn progress(&self) -> Json {
         let r = &self.running;
         let reached: Vec<Json> = (0..r.lanes.len())
@@ -483,6 +493,7 @@ impl Session {
                 json!({
                     "settled": tick(at.settled).map(|_| map.axis_saturating(at.settled) as f64),
                     "finished": at.finished.map(|f| map.axis_saturating(f) as f64),
+                    "over": at.over(),
                     "done": done,
                     "items": items,
                     "pass": r.pass_says(k),
@@ -913,10 +924,14 @@ impl Session {
                 let lost: Vec<[f64; 2]> = (src.lost.iter())
                     .map(|l| [axis(l.start) as f64, axis(l.end) as f64])
                     .collect();
+                let stopped = src
+                    .stopped
+                    .map(|s| json!({"at": axis(s.at) as f64, "said": r.stop_tip(k, s)}));
                 let mut out = json!({
                     "analysis": k,
                     "settled": tick(src.settled).map(|_| axis(src.settled) as f64),
                     "lost": lost,
+                    "stopped": stopped,
                     "provisional": src.provisional,
                     "deriving": deriving[k],
                     "skipped": r.skipped.get(lane.root).is_some_and(Option::is_some),
@@ -1320,12 +1335,15 @@ impl Session {
             let w = &asked.window;
             !span && r.source(a, w).counted(w, asked.width)
         });
+        let listed = (r.list_axis().filter(|_| span).cloned()).unwrap_or(self.window_asked());
+        let says = list_empty(true, shown.len(), span, counted)
+            .map(|none| r.stopped_before(a, &listed).unwrap_or(none.into()));
         let page = json!({
             "reading": false,
             "total": shown.len(),
             "row": row,
             "header": Row::header(kinds),
-            "says": list_empty(true, shown.len(), span, counted),
+            "says": says,
         });
         joined(page, [("rows", Json::Array(out))])
     }
@@ -1387,7 +1405,8 @@ impl Session {
                 joined(row, moved)
             })
             .collect();
-        let says = text_empty(true, rows.len());
+        let says = text_empty(true, rows.len())
+            .map(|none| r.stopped_before(a, &window).unwrap_or(none.into()));
         let page = json!({"reading": false, "total": rows.len(), "says": says});
         joined(page, [("lines", Json::Array(out))])
     }
@@ -1915,6 +1934,9 @@ fn look_name(look: cite::Look) -> &'static str {
         cite::Look::Missing => "missing",
     }
 }
+
+#[cfg(test)]
+mod stops;
 
 #[cfg(test)]
 mod tests {
