@@ -186,6 +186,11 @@ decoders are in the recording. Save left them in a sidecar you had to save too. 
 Save on a recording you've just saved takes in what you've added since. Save with its sidecar is
 gone from Save's menu, as Save does it.
 
+A recording you save in the native viewer opens the way the plot stood, on the same stretch of time
+and without the channels you'd hidden, in any viewer and in `tickwave render`. So does the capture
+that Save a copy writes. They opened on the whole capture with every channel shown. A sidecar you
+save in its place keeps the `[view]` table it has. For Rust hosts, `edit::Op::View` sets that table.
+
 A drag that starts at the very end of a row no longer trims the channel, and a click there places a
 cursor. The bars that trim lie just outside the data, and Escape or Clear takes back the trim you
 just made.

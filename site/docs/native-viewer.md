@@ -250,7 +250,8 @@ Downloads folder. Discard changes… puts the sidecar back as it was last saved,
 With the editor closed, the toolbar gives the editor's words while there are changes not saved.
 Closing the window, or opening anything else, asks first while there are changes not saved. Save a
 copy can write the sidecar with its included files or make a new `.tickwave` recording with the
-sidecar built in.
+sidecar built in. That recording opens the way the plot stands, as [one you save from a
+capture](#saving-it) does.
 
 ## Decoding
 
@@ -323,6 +324,11 @@ capture as it was, and nothing at the destination. The recording saved then open
 in Save's place, goes back to the capture with the list and the plot as you left them. Once you've
 changed the list or the plot, or put notes or decoders on the capture, closing the window or opening
 another file asks first.
+
+The recording opens the way the plot stood when you saved it: on the same stretch of time, and
+without the channels you'd hidden in Channels. They're still in the file, and Channels shows them
+again. Any tickwave viewer opens it so, on whatever machine. To have it open on the whole capture,
+press Home before you save.
 
 ### Notes and decoders on a capture
 

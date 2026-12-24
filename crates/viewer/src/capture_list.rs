@@ -591,14 +591,13 @@ impl Shaping {
     }
 
     /// Starts a Save of `chosen` to `destination` on a worker, counting its passes with
-    /// `progress`, with what `carry` carries of the capture's notes and decoders: a copy of the
-    /// first conversion's recording, read from `first`, where `chosen` is what that conversion
-    /// took.
+    /// `progress`, with what `carry` carries: a copy of the first conversion's recording, read from
+    /// `first`, where `chosen` is what that conversion took.
     pub fn save(
         &mut self,
         ctx: &egui::Context,
         chosen: Chosen,
-        carry: Option<Carry>,
+        carry: Carry,
         first: Option<std::fs::File>,
         destination: PathBuf,
         progress: Arc<Progress>,

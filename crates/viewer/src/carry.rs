@@ -1,10 +1,14 @@
-//! The notes made on a capture and its decoders, carried into the sidecar of the recording Save
-//! writes from it, as the Open page carries them (site/carry.ts; testdata/view/carry.json).
+//! The notes made on a capture and its decoders, and how its view stands, carried into the sidecar
+//! of the recording Save writes from it, as the Open page carries them (site/carry.ts;
+//! testdata/view/carry.json).
+
+use std::ops::Range;
 
 use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
-use escapement_tickwave_format::annotations::{Analysis, Input};
-use escapement_tickwave_format::edit::{Fields, MeasureField};
+use escapement_tickwave_format::annotations::{self, Analysis, Input};
+use escapement_tickwave_format::edit::{self, Fields, MeasureField, Op};
+use escapement_tickwave_format::header::{Header, SourceHeader};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::times::Time;
 
@@ -31,11 +35,132 @@ pub struct Kept {
 
 /// A recording's ticks a second, its tick where its source's tick 0 lies, and the source's own time
 /// there, in seconds, 0 where it states none.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Axis {
     pub timebase: Ratio,
     pub origin: i64,
     pub begin_s: f64,
+}
+
+impl Axis {
+    /// The axis of a recording of `sources`, by the first of them.
+    pub fn of(timebase: Ratio, sources: &[SourceHeader]) -> Self {
+        let source = sources.first();
+        Self {
+            timebase,
+            origin: source.map_or(0, |s| s.origin),
+            begin_s: source.and_then(|s| s.begin_s).unwrap_or(0.0),
+        }
+    }
+
+    /// The tick of `to` at the same source time as tick `t` of this one, at `to`'s rate.
+    fn tick(self, t: i64, to: Self) -> i64 {
+        // How many ticks after `to`'s source tick 0 this one's lies: Save starts a Saleae export
+        // later without the channel that began first.
+        let (num, den) = (to.timebase.num() as f64, to.timebase.den() as f64);
+        let shift = ((self.begin_s - to.begin_s) * num / den).round() as i64;
+        rescale(t.saturating_sub(self.origin), self.timebase, to.timebase)
+            .saturating_add(shift)
+            .saturating_add(to.origin)
+    }
+}
+
+/// How a view stands, for the file a Save writes to open so.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Opens {
+    /// The channels shown, in the view's order, by their names in that file.
+    pub channels: Vec<String>,
+    /// The window, on the axis the view shows, where it isn't the whole of it.
+    pub window: Option<(Range<i64>, Axis)>,
+}
+
+impl Opens {
+    /// As the sidecar of the recording `header` describes stores it, and what Save says of it; None
+    /// where that opens so with nothing stored.
+    pub fn stored(&self, header: &Header) -> Option<(Op, String)> {
+        let names = names(header);
+        let mut channels = self.channels.clone();
+        channels.retain(|c| names.contains(c));
+        let hidden = match channels.is_empty() {
+            true => 0,
+            false => names.len() - channels.len(),
+        };
+        if hidden == 0 {
+            channels.clear();
+        }
+        let window = self.window_in(header);
+        let said = opens_text(window.is_some(), hidden)?;
+        Some((view(channels, window, header), said))
+    }
+
+    /// `hand`, the sidecar of the recording `header` describes, storing this in place of how it says
+    /// that opens; as it is where it says so already, however it's written.
+    pub fn kept_in(&self, hand: &str, header: &Header) -> Result<String, String> {
+        let part = |channels: Vec<String>| match channels == names(header) {
+            true => Vec::new(),
+            false => channels,
+        };
+        let was = (annotations::view(hand, header).ok().flatten()).unwrap_or_default();
+        let span = was.start.unwrap_or(0)..was.end.unwrap_or(header.length);
+        let stored = (
+            part(was.channels.unwrap_or_default()),
+            Some(span).filter(|s| *s != (0..header.length)),
+        );
+        let now = (part(self.channels.clone()), self.window_in(header));
+        if now == stored {
+            return Ok(hand.to_owned());
+        }
+        edit::edit(hand, &view(now.0, now.1, header)).map_err(|e| e.to_string())
+    }
+
+    fn window_in(&self, header: &Header) -> Option<Range<i64>> {
+        let (window, from) = self.window.as_ref()?;
+        let to = Axis::of(header.timebase, &header.sources);
+        window_in(window, *from, to, header.length)
+    }
+}
+
+/// The channels of the recording `header` describes, in its order.
+fn names(header: &Header) -> Vec<String> {
+    (header.channels.iter().map(|c| c.name.clone()))
+        .chain(header.derived.iter().map(|d| d.name.clone()))
+        .collect()
+}
+
+/// The edit storing that the recording `header` describes opens with `channels`, every one where
+/// there are none, on `window`, or on all of it.
+fn view(channels: Vec<String>, window: Option<Range<i64>>, header: &Header) -> Op {
+    let time = |t| time_value(t, header.timebase);
+    Op::View {
+        channels: Some(channels),
+        start: window.as_ref().map(|w| time(w.start)),
+        end: window.as_ref().map(|w| time(w.end)),
+    }
+}
+
+/// `window` of the axis `from` as it lies on `to`, a recording `length` ticks long: what of it the
+/// recording holds, or None where that is all of it or nothing.
+fn window_in(window: &Range<i64>, from: Axis, to: Axis, length: i64) -> Option<Range<i64>> {
+    let (start, end) = (from.tick(window.start, to), from.tick(window.end, to));
+    let held = start.max(0)..end.min(length);
+    (!held.is_empty() && held != (0..length)).then_some(held)
+}
+
+/// What Save says of how the recording opens: on the window, where `window`, and with `hidden` of
+/// its channels hidden; None where it opens as any other.
+fn opens_text(window: bool, hidden: usize) -> Option<String> {
+    let hidden = (hidden > 0).then(|| {
+        format!(
+            "with {hidden} channel{} hidden",
+            if hidden == 1 { "" } else { "s" }
+        )
+    });
+    let how = match (window, hidden) {
+        (true, Some(hidden)) => format!("on the window shown, {hidden}"),
+        (true, None) => "on the window shown".into(),
+        (false, hidden) => hidden?,
+    };
+    Some(format!("It opens {how}."))
 }
 
 #[derive(Clone, Debug)]
@@ -107,16 +232,7 @@ pub fn time_value(tick: i64, timebase: Ratio) -> Time {
 pub fn carry(notes: &[Note], tables: &[Analysis], saved: &Saved) -> Carried {
     let (from, to) = (saved.from, saved.to);
     let ticks = |d: i64| rescale(d, from.timebase, to.timebase);
-    // How many ticks after the saved recording's source tick 0 the capture's lies: Save starts a
-    // Saleae export later without the channel that began first.
-    let shift = ((from.begin_s - to.begin_s) * to.timebase.num() as f64 / to.timebase.den() as f64)
-        .round() as i64;
-    // The same source time: the capture's tick less its origin, at the saved recording's rate.
-    let tick = |t: i64| {
-        ticks(t.saturating_sub(from.origin))
-            .saturating_add(shift)
-            .saturating_add(to.origin)
-    };
+    let tick = |t: i64| from.tick(t, to);
     let mut out = Carried::default();
     for n in notes {
         if n.fields.target.is_some() {
@@ -340,6 +456,61 @@ mod tests {
                 e["said"].as_str(),
                 "{name}"
             );
+        }
+    }
+
+    /// The table's `opens` rows, as the page stores them: the window and the channels shown, in the
+    /// saved recording's time and among its channels, and what Save says.
+    #[test]
+    fn a_recording_opens_as_the_page_has_it_open() {
+        let bytes = include_bytes!("../../../web/fixtures/identify-swd.tickwave").to_vec();
+        let real = crate::annotation_bundle::footer(&bytes).unwrap().header;
+        let table = table();
+        let rows = table["opens"].as_array().unwrap();
+        assert!(rows.len() >= 8, "{} rows", rows.len());
+        for row in rows {
+            let name = row["name"].as_str().unwrap();
+            let to = axis(&row["to"]);
+            let mut header = real.clone();
+            header.timebase = to.timebase;
+            header.length = row["to"]["length"].as_i64().unwrap();
+            header.sources[0].origin = to.origin;
+            header.sources[0].begin_s = Some(to.begin_s);
+            header.channels = (row["holds"].as_array().unwrap().iter())
+                .map(|name| {
+                    let mut channel = real.channels[0].clone();
+                    channel.name = name.as_str().unwrap().into();
+                    channel
+                })
+                .collect();
+            let opens = Opens {
+                channels: serde_json::from_value(row["shown"].clone()).unwrap(),
+                window: (row["window"].as_array()).map(|w| {
+                    (
+                        w[0].as_i64().unwrap()..w[1].as_i64().unwrap(),
+                        axis(&row["from"]),
+                    )
+                }),
+            };
+            let (op, said) = opens.stored(&header).unzip();
+            assert_eq!(said.as_deref(), row["said"].as_str(), "{name}");
+            let expected = row["expect"].as_object().map(|e| {
+                let time = |key| {
+                    e.get(key)
+                        .map(|t| serde_json::from_value(t.clone()).unwrap())
+                };
+                let channels = serde_json::from_value(e["channels"].clone()).unwrap();
+                (Some(channels), time("start"), time("end"))
+            });
+            let stored = op.map(|op| match op {
+                Op::View {
+                    channels,
+                    start,
+                    end,
+                } => (channels, start, end),
+                op => panic!("{op:?}"),
+            });
+            assert_eq!(stored, expected, "{name}");
         }
     }
 

@@ -288,6 +288,95 @@ fn save_without_the_channel_that_began_first_cuts_where_the_view_shows() {
     assert_eq!(marked, [at("on-d"), at("every")]);
 }
 
+/// What the view in `app` shows: its channels, top to bottom, and its window.
+fn view(app: &mut App) -> (Vec<String>, Option<std::ops::Range<i64>>) {
+    let capture = capture(app);
+    let names: Vec<String> =
+        (capture.viewer()).recording(|r| r.channels().iter().map(|c| c.name.clone()).collect());
+    let shown = capture.rows().into_iter().map(|c| names[c].clone());
+    (shown.collect(), capture.window())
+}
+
+/// Save keeps how the capture's view stands: its recording opens on the window it was on, though it
+/// starts later than the capture did, with the channels hidden there hidden, and says so. With no
+/// notes on it, its sidecar holds that alone. Shape again, the whole capture shown and every
+/// channel: the next Save stores nothing.
+#[test]
+fn a_saved_capture_opens_as_the_view_stood() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("opens.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+    let list = capture(&mut app).stage.shaping_mut().unwrap();
+    let names = [
+        ("analog_0", "VTREF"),
+        ("analog_1", "I"),
+        ("digital_4_0", "CLK"),
+    ];
+    list.take_as(&names.map(|(c, n)| (c.to_owned(), n.to_owned())));
+    let (clk, clk_span) = list.channel_named("CLK").unwrap();
+    // The recording Save writes starts where the first of its channels does.
+    for c in ["VTREF", "I"] {
+        let (c, span) = list.channel_named(c).unwrap();
+        list.shape.set_keep(c, Some(20_000..span.end));
+    }
+    list.shape
+        .set_keep(clk, Some(clk_span.start.max(10_000)..clk_span.end));
+    quiet(&mut app, &ctx);
+    super::shaping::tick(&mut app, &ctx, &["VTREF"]);
+    let window = 30_000..42_000;
+    capture(&mut app).set_window(window.clone());
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    let said = "It opens on the window shown, with 1 channel hidden.";
+    assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
+    let (shown, on) = view(&mut app);
+    assert_eq!(shown, ["I", "CLK"]);
+    let start = (capture(&mut app).viewer())
+        .recording(|r| r.known(r.channel("CLK").unwrap()).unwrap().start());
+    let moved = start - clk_span.start.max(10_000);
+    assert_ne!(moved, 0, "the recording starts later");
+    assert_eq!(on, Some(window.start + moved..window.end + moved));
+    let files = bundled(&mut app);
+    let text = &files["opens.annotations.toml"];
+    assert!(
+        text.contains("[view]\nchannels = [\"I\", \"CLK\"]\n"),
+        "{text}"
+    );
+    assert!(!text.contains("[["), "{text}");
+
+    press(&mut app, &ctx, "Shape again");
+    super::shaping::tick(&mut app, &ctx, &["VTREF"]);
+    // Zoomed out past both ends.
+    capture(&mut app).set_window(-1_000..1 << 40);
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    let none =
+        (capture(&mut app).viewer()).recording(|r| r.bundled_sidecar(1 << 20).unwrap().is_none());
+    assert!(none, "nothing to store");
+    assert_eq!(view(&mut app).0, ["VTREF", "I", "CLK"]);
+}
+
+/// A channel the list leaves out, ticked in the Channels menu, has no part in how the recording
+/// opens, though one Save writes has its name.
+#[test]
+fn a_channel_left_out_is_none_of_those_a_recording_opens_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(
+        &data().join("saleae/swd50-cut"),
+        &dir.path().join("out.tickwave"),
+    );
+    let list = capture(&mut app).stage.shaping_mut().unwrap();
+    let names = [("analog_1", "I"), ("digital_4_0", "analog_0")];
+    list.take_as(&names.map(|(c, n)| (c.to_owned(), n.to_owned())));
+    super::shaping::tick(&mut app, &ctx, &["I"]);
+    assert_eq!(view(&mut app).0, ["analog_0", "digital_4_0"]);
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    assert_eq!(view(&mut app).0, ["analog_0"]);
+    let said = "It opens with 1 channel hidden.";
+    assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
+}
+
 /// Save over a file through a link, once as the conversion wrote the recording and once with a note
 /// in it: the file the link leads to is replaced and keeps its permissions, the link stays, and a
 /// file named as the destination with `.partial` after it is left alone.
