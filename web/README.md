@@ -176,6 +176,12 @@ opened once, in one worker that holds the WASM module.
   recording that was replaced.
 - A recording that doesn't open though the server answered, as one that seems cut off, is opened
   again, once, past the browser's cache, which can hold part of an older file.
+- A request with no answer after 5 s goes out a second time, past the browser's cache, and the first
+  answer of the two is taken. Chromium holds a request for an address until the one before it is
+  answered, so one lost request would hold up those after it. A read that has brought nothing for
+  30 s fails, as the native viewer's does, and the next request for its span reads it afresh.
+- An address on the page's own site can lead to a recording on another site. A read from the end
+  then fails, as it takes a preflight, and the file is read from its start, as any on another site.
 - A local file reads through `File.slice`.
 - The recordings on a page keep 192 MiB between them. Seven eighths hold what they decoded, blocks
   and index pages, in one cache that lets go of the least recently used first, whichever
@@ -423,8 +429,9 @@ compares the two, taking any run of spaces as one, and warns in the console of e
 Where the page names no channels and the recording has a sidecar, named or bundled, the facts count
 the channels its stored view names. So the view reads that first, and only then fills in its own
 facts, compares, and sends its summary. A sidecar that doesn't read leaves the facts on every
-channel. `summary` and the `tickwave-summary` event say that the view has compared, so a page's
-check can tell a match from a view whose footer never came.
+channel. The view shows the first 1,000 characters of a longer title. `summary` gives it whole.
+`summary` and the `tickwave-summary` event say that the view has compared, so a page's check can
+tell a match from a view whose footer never came.
 
 | Attribute | Means |
 |---|---|
@@ -1262,7 +1269,8 @@ While a zoom's finer data loads, a row draws the coarser data it has, and where 
 change it can't place yet, the row draws it in the trace's colour, faded. A read still going after
 5 s puts "Still loading" in the element's notice until it lands. A read that fails puts "Data did
 not load" there, with the cause, and the stretch stays faded. The row asks again when the view next
-redraws, 3 s or more later, and the notice goes once the read lands.
+redraws, 3 s or more later, and the notice goes once the read lands. The notice says "Still loading"
+of a recording that takes as long to open, too.
 
 Each field of a role's look comes from the page's property where it sets one, then from the role's
 declaration. A colour neither gives comes from the role's place in the order of declarations: the

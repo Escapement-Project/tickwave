@@ -264,6 +264,8 @@ struct Slot {
     /// recording's coarsest levels.
     sketch: Option<Held>,
     query_failure: Option<String>,
+    /// The query failed for good: the file it read has been replaced (`replaced_under`).
+    gone: bool,
     /// The input time of the first frame to see the query failed, since it was last sent.
     failure_seen: Option<f64>,
     update_failure: Option<String>,
@@ -328,6 +330,12 @@ struct Slot {
     stopped: bool,
     /// A persistence view's fold, which runs after every other job.
     fold: fold::FoldSlot,
+}
+
+/// Whether a read failed because another file has taken the place of the one it was opened on,
+/// which `Bytes` says by this kind: asking the same again brings nothing.
+fn replaced_under(e: &Error) -> bool {
+    matches!(e, Error::Io(e) if e.kind() == io::ErrorKind::StaleNetworkFileHandle)
 }
 
 type Answered = std::thread::Result<Result<(Answer, Query, Arc<[Mapping]>), Error>>;
@@ -403,7 +411,10 @@ impl Slot {
                 self.sketch = None;
                 self.query_failure = None;
             }
-            Ok(Err(e)) => self.query_failure = Some(e.to_string()),
+            Ok(Err(e)) => {
+                self.gone = replaced_under(&e);
+                self.query_failure = Some(e.to_string());
+            }
             Err(_) => self.query_failure = Some("the query stopped on a fault".into()),
         }
         true
@@ -628,6 +639,7 @@ impl Viewer {
                 held: None,
                 sketch: None,
                 query_failure: None,
+                gone: false,
                 failure_seen: None,
                 update_failure: None,
                 #[cfg(feature = "live")]
@@ -837,6 +849,7 @@ impl Viewer {
         slot.sent = Some(Arc::clone(&request));
         // The failure stays until an answer lands: only its clock starts again.
         slot.failure_seen = None;
+        slot.gone = false;
         slot.pending = Some(Job {
             generation: slot.issued,
             request,
@@ -891,10 +904,14 @@ impl Viewer {
 
     /// How long, in seconds of egui's input time `now`, until the failed query is due to be
     /// asked again: `RETRY` after the first frame that saw it failed, which this notes. None
-    /// while no query has failed, or one is waiting or runs.
+    /// while no query has failed, or one is waiting or runs, and where it failed for good.
     pub(crate) fn retry_in(&self, now: f64) -> Option<f64> {
         let mut slot = self.shared.slot();
-        if slot.query_failure.is_none() || slot.pending.is_some() || slot.running.is_some() {
+        if slot.query_failure.is_none()
+            || slot.gone
+            || slot.pending.is_some()
+            || slot.running.is_some()
+        {
             return None;
         }
         let seen = *slot.failure_seen.get_or_insert(now);
@@ -1549,6 +1566,7 @@ mod tests {
             held,
             sketch: None,
             query_failure: None,
+            gone: false,
             failure_seen: None,
             update_failure: None,
             #[cfg(feature = "live")]

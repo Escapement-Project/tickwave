@@ -110,6 +110,24 @@ A view of more rows than a browser's canvas holds was blank. It now draws at a l
 they still don't fit, it draws the first that do, some 800 analog rows or 2,300 digital ones, and
 says how many it shows.
 
+A page waited for ever on a request its server never answered: an open showed an empty view, and
+that stretch couldn't be read again until a reload. It now asks a second time after 5 s and gives up
+after 30, and an open says that it is still loading.
+
+A recording whose address on a page's own site leads to another site opens, where the page said that
+no answer came.
+
+The native viewer stops asking for a recording that was replaced on its server. It asked every 3 s
+for as long as it was open.
+
+On a page, 150,000 annotations painting over one another left the plot blank, and a title of
+megabytes took hundreds of megabytes to show. Both show now, a long title by its first 1,000
+characters.
+
+A click on a chart's point opens the page's view even before the view's script has loaded, where it
+closed the popover and opened nothing. A drag that begins on an inset's plot no longer selects the
+text around it.
+
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
 
