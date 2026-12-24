@@ -1390,7 +1390,7 @@ export class TickwaveInset extends TickwaveElement {
     const start = r.pulse.start;
     if (a && start) {
       const d = start.axis - a.start;
-      items.push([["", "starts "], ["figures", formatInterval(Math.abs(d), l.info.timebase, readingStep(l.info))], ["", d < 0 ? " before" : " in"]]);
+      items.push([["", "starts "], ["figures", formatInterval(Math.abs(d), l.info.timebase, readingStep(l.info, [track.index]))], ["", d < 0 ? " before" : " in"]]);
     }
     if (f.period) items.push([["", "period "], ["figures", f.period]]);
     if (f.frequency) items.push([["figures", f.frequency]]);

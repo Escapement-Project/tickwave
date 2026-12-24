@@ -511,6 +511,8 @@ pub struct Crowded {
     /// The channel's known spans over the columns and the pieces' buckets, as the newest query
     /// places them: a gap can be reported after the buckets it lies in were read.
     known: Vec<Range<i64>>,
+    /// Whether the channel's edges can lie past the axis ticks they map to.
+    parts: bool,
     /// The recording's length, which the buckets are held to. The newest serves a held piece as
     /// well: a live recording's pieces hold only settled buckets, which end within the length
     /// they were read at, and a finished recording's length doesn't change.
@@ -541,7 +543,7 @@ impl Crowded {
     /// Column `k`'s bounds from the pieces that serve it, each over the part of the column it
     /// covers.
     fn dense(&self, k: usize) -> Dense {
-        let mut bounds = Bounds::default();
+        let mut bounds = Bounds::new(self.parts);
         let (mut t0, mut t1) = (0.0, 0.0);
         for (_, r) in self.pieces.iter().filter(|(serves, _)| serves.contains(&k)) {
             let (p, g) = (&r.piece, &r.grid);
@@ -574,6 +576,7 @@ impl Crowded {
             columns,
             pieces,
             known: Vec::new(),
+            parts: self.parts,
             length: self.length,
         }
     }
@@ -592,6 +595,7 @@ impl Crowded {
     ) {
         self.columns.extend(columns);
         self.length = length;
+        self.parts = matches!(place, ChannelPlace::Digital { map, .. } if map.m().den() != 1);
         for piece in pieces {
             let serves = piece.reached.start.max(from)..piece.reached.end;
             let read = Read { piece, grid };

@@ -6,7 +6,9 @@ use egui::{self, RichText};
 use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::probe::{self, PulseFigures};
-use escapement_tickwave_egui::view::readouts::{format_count, format_interval, format_value};
+use escapement_tickwave_egui::view::readouts::{
+    format_count, format_difference, format_interval, format_value,
+};
 use escapement_tickwave_egui::view::spans::ChannelPlace;
 use escapement_tickwave_egui::view::{
     ChannelInfo, ChannelKind, ChannelStatistics, Error, Periods, Recording, Resolution,
@@ -464,7 +466,11 @@ fn statistics_line(
             value(s.mean(), resolution, &channel.unit),
             value(s.max, resolution, &channel.unit),
             // A code step is no integral's resolution: its significant figures alone.
-            value(Some(s.integral(timebase)), None, &unit),
+            value(
+                (s.measured.units > 0).then(|| s.integral(timebase)),
+                None,
+                &unit,
+            ),
         ],
     };
     let mut parts = vec![words(channel.name.clone())];
@@ -517,10 +523,14 @@ fn read_cursor(recording: &Recording, ask: &CursorAsk, cancel: &AtomicBool) -> C
         .collect();
     let between = match ask.b {
         Some(b) => {
-            let span = ask.a.min(b)..ask.a.max(b);
-            (ask.digital.iter())
-                .map(|&c| recording.periods(c, span.clone(), cancel))
-                .collect()
+            let (from, to) = (ask.a.min(b), ask.a.max(b));
+            // A period that ends on the later cursor counts, and a gap that starts on it doesn't.
+            let periods = |c: usize| {
+                let mut p = recording.periods(c, from..to.saturating_add(1), cancel)?;
+                p.gaps.retain(|g| g.from < to);
+                Ok(p)
+            };
+            ask.digital.iter().map(|&c| periods(c)).collect()
         }
         None => vec![],
     };
@@ -560,18 +570,12 @@ fn read_row(recording: &Recording, ask: &CursorAsk, channel: usize, cancel: &Ato
         .map(|tick| probe::value_at(recording, channel, tick, cancel))
         .transpose()?
         .flatten();
-    let delta = a.zip(b).map(|(a, b)| b - a);
-    let values = [a, b, delta].map(|value| {
-        value.and_then(|value| {
-            format_value(
-                value,
-                info.resolution.map(Resolution::step),
-                &info.unit,
-                info.significant.map(u32::from),
-            )
-        })
-    });
-    Ok(Reading::Analog(values))
+    let step = info.resolution.map(Resolution::step);
+    let significant = info.significant.map(u32::from);
+    let value = |v: Option<f64>| format_value(v?, step, &info.unit, significant);
+    let delta =
+        (a.zip(b)).and_then(|(a, b)| format_difference(a, b, step, &info.unit, significant));
+    Ok(Reading::Analog([value(a), value(b), delta]))
 }
 
 fn cell(ui: &mut egui::Ui, text: RichText, width: f32) {

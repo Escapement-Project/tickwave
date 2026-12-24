@@ -36,23 +36,19 @@ impl SourceTicks<'_> {
     }
 }
 
-/// The ticks where a channel's level is known, `start..end`: every edge lies after `start`.
+/// The ticks where a channel's level is known, `start..end`. An edge can lie at the channel's own
+/// start (FORMAT.md, "Blocks").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Known {
     pub start: Tick,
     pub end: Tick,
 }
 
-impl Known {
-    /// The first axis tick past `start` that can hold an edge: `start`'s own, where two source ticks
-    /// can share it.
-    fn first_edge(&self, map: &Mapping) -> i64 {
-        self.start.axis + i64::from(!map.shares_ticks())
-    }
-}
-
 /// The span of digital channel `c`'s data around `tick`, between the gaps either side; the whole
 /// of it without a tick, or where no span holds it. None for an analog channel.
+///
+/// At a gap it ends at the first source tick of the gap's first axis tick: an edge before the gap
+/// can share that axis tick, and none is shown there.
 pub fn known_span(c: &ChannelPlace, tick: Option<i64>) -> Option<Known> {
     let ChannelPlace::Digital {
         start,
@@ -81,7 +77,7 @@ pub fn known_span(c: &ChannelPlace, tick: Option<i64>) -> Option<Known> {
             None => Tick::of(&map, start, source.map(|s| s.start)),
         },
         end: match after {
-            Some(k) => Tick::of(&map, gaps[k].from, source.map(|s| s.gaps[k].from)),
+            Some(k) => Tick::of(&map, gaps[k].from, None),
             None => Tick::of(&map, end, source.map(|s| s.end)),
         },
     })
@@ -144,7 +140,7 @@ pub fn pulse_from_edges(
     let i = t.partition_point(|&x| x <= tick);
     let level = e.level ^ (i % 2 == 1);
     let start = match i {
-        0 if from <= known.first_edge(&source.map) => EdgeAt::Open,
+        0 if from <= known.start.axis => EdgeAt::Open,
         0 => EdgeAt::Unread,
         _ => EdgeAt::Tick(source.tick(t, i - 1)),
     };
@@ -240,8 +236,12 @@ pub fn pulse_figures(p: &Pulse, timebase: Ratio, known: Known, m: Ratio) -> Puls
 /// them, so the share is uncertain by about 100 / period percent; the last digit shown is at the
 /// largest power of ten not larger than that, as a rate's is.
 pub fn format_duty(high: i64, period: i64) -> String {
-    let place = (100.0 / period as f64).log10().floor();
-    let share = (100.0 * high as f64) / period as f64;
+    let (high, period) = (high as f64, period as f64);
+    format_share(100.0 * high / period, (100.0 / period).log10().floor())
+}
+
+/// `share`, a percentage, with its last digit at 10^`place`.
+fn format_share(share: f64, place: f64) -> String {
     // A no-break space before the unit, as every readout writes it.
     if place < 0.0 {
         return format!("{}\u{a0}%", js::to_fixed(share, (-place) as u32));
@@ -411,14 +411,19 @@ pub fn dense_from_edges(e: &Edges, source: SourceTicks, t0: f64, t1: f64, known:
 /// `length`. A bucket outside the channel's kept span, or past the duties, adds its edges and
 /// none of its time. No share where the ticks or their buckets reach out of `known`: a duty counts
 /// a gap, and the time past the channel's end, at the level from before (FORMAT.md, "Overview").
+///
+/// A duty has each edge at the axis tick it maps to. Where a tick of the channel's source isn't whole
+/// on the axis, `m` of its ticks, the edge itself lies up to a tick later: the share's bounds are as
+/// much wider.
 pub fn dense_from_overview(
     o: &DigitalOverview,
     t0: f64,
     t1: f64,
     known: Known,
     length: i64,
+    m: Ratio,
 ) -> Dense {
-    let mut b = Bounds::default();
+    let mut b = Bounds::new(m.den() != 1);
     b.add(o, t0, t1, length);
     b.dense(t0, t1, known.start.axis..known.end.axis, length)
 }
@@ -434,6 +439,8 @@ static SHARES: LazyLock<[Option<(f64, f64)>; 256]> =
 /// whose ticks two levels read takes both, over the span of the buckets either meets.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Bounds {
+    /// Whether an edge can lie past the axis tick it maps to.
+    parts: bool,
     edges: (u64, u64),
     /// The buckets met, from the first's start to the last's end, held to the length.
     span: Option<(i64, i64)>,
@@ -443,6 +450,13 @@ pub(crate) struct Bounds {
 }
 
 impl Bounds {
+    pub(crate) fn new(parts: bool) -> Self {
+        Self {
+            parts,
+            ..Self::default()
+        }
+    }
+
     /// Adds the buckets of `o` that [t0, t1) meets, at least one, but for those already in: a
     /// column's ticks either side of a gap can share a bucket.
     pub(crate) fn add(&mut self, o: &DigitalOverview, t0: f64, t1: f64, length: i64) {
@@ -459,21 +473,26 @@ impl Bounds {
             if b0 < counted {
                 continue;
             }
-            if let Some((a, b)) = edges[usize::from(o.density[k])] {
-                self.edges = (
-                    self.edges.0.saturating_add(a),
-                    self.edges.1.saturating_add(b),
-                );
-            }
+            let (few, many) = edges[usize::from(o.density[k])].unwrap_or_default();
+            self.edges = (
+                self.edges.0.saturating_add(few),
+                self.edges.1.saturating_add(many),
+            );
             let ticks = ((b0 + o.bucket).min(length) - b0).max(0) as f64;
             // A bucket past the duties reads as outside the kept span, as the columns read it.
             let duty = o.duty.get(k).copied().unwrap_or(15);
             let Some((a, b)) = shares[usize::from(duty)] else {
                 continue;
             };
+            // A tick at most for each fall, which adds time high, and for each rise, which takes it.
+            let late = if self.parts {
+                many.div_ceil(2) as f64
+            } else {
+                0.0
+            };
             self.known += ticks;
-            self.least += ticks * a;
-            self.most += ticks * b;
+            self.least += (ticks * a - late).max(0.0);
+            self.most += (ticks * b + late).min(ticks);
         }
         let first = o.start + k0 as i64 * o.bucket;
         let last = (o.start + k1 as i64 * o.bucket).min(length).max(first);
@@ -494,20 +513,22 @@ impl Bounds {
             edges: self.edges,
             ticks: (end - start) as f64,
             exact: None,
-            share: (whole && self.known > 0.0)
+            // From none to all of it says nothing.
+            share: (whole && (self.least > 0.0 || self.most < self.known))
                 .then_some((self.least / self.known, self.most / self.known)),
         }
     }
 }
 
-/// A share from 0 to 1 as a percentage to a tenth: the bounds a duty gives are 1/28 apart, and an
-/// exact share to more would only crowd the label.
+/// A share from 0 to 1 as a percentage to a tenth: the bounds a duty gives are 1/28 apart.
 pub(crate) fn percent(x: f64) -> String {
     format!("{}\u{a0}%", js::to_fixed(100.0 * x, 1))
 }
 
 /// A crowded pixel's figures as the label's lines: its edges over its time, then its share of
-/// that time high, where it has one. `step` as `pulse_figures` takes it, for the time.
+/// that time high, where it has one. `step` as `pulse_figures` takes it, for the time, and for an
+/// exact share, which reads as a duty over that time does, but to no more than a tenth: finer
+/// would only crowd the label.
 pub fn dense_figures(d: &Dense, timebase: Ratio, step: Ratio) -> Vec<String> {
     let (lo, hi) = d.edges;
     let n = |x: u64| format_count(i64::try_from(x).unwrap_or(i64::MAX));
@@ -522,7 +543,12 @@ pub fn dense_figures(d: &Dense, timebase: Ratio, step: Ratio) -> Vec<String> {
     )];
     match (d.exact, d.share) {
         (Some((high, known)), _) if known > 0.0 => {
-            lines.push(format!("high {}", percent(high / known)));
+            let ticks = known * step.den() as f64 / step.num() as f64;
+            let place = (100.0 / ticks).log10().floor().max(-1.0);
+            lines.push(format!(
+                "high {}",
+                format_share(100.0 * high / known, place)
+            ));
         }
         (_, Some((least, most))) => lines.push(if least == most {
             format!("high {}", percent(least))
@@ -706,7 +732,7 @@ fn complete_pulse_at(
         EdgeAt::Unread => found(find_edge_at(
             rec,
             channel,
-            known.first_edge(&map),
+            known.start.axis,
             tick + 1,
             false,
             cancel,

@@ -26,22 +26,26 @@ import {
   type Tick,
 } from "./source.ts";
 
-/** The ticks where a channel's level is known, `start..end`: every edge lies after `start`. */
+/** The ticks where a channel's level is known, `start..end`. An edge can lie at the channel's own
+ * start (FORMAT.md, "Blocks"). */
 export interface Known {
   readonly start: Tick;
   readonly end: Tick;
 }
 
 /** The span of digital channel `c`'s data around `tick`, between the gaps either side; the whole of
- * it without a tick, or where no span holds it. */
+ * it without a tick, or where no span holds it. At a gap it ends at the first source tick of
+ * the gap's first axis tick: an edge before the gap can share that axis tick, and none is shown
+ * there. */
 export function knownSpan(c: DigitalChannel, tick?: number): Known {
   const map = mapOf(c);
   let start = tickOf(map, channelStart(c), c.sourceTicks?.[0]);
   const end = tickOf(map, c.end, c.sourceTicks?.[1]);
   const whole = { start, end };
+  const shares = map.m.num < map.m.den;
   if (tick === undefined || tick < start.axis || tick >= end.axis) return whole;
   for (const g of c.gaps ?? []) {
-    if (tick < g.from) return { start, end: tickOf(map, g.from, g.sourceTicks?.[0]) };
+    if (tick < g.from) return { start, end: tickOf(map, g.from, shares ? undefined : g.sourceTicks?.[0]) };
     if (tick < g.to) return whole;
     start = tickOf(map, g.to, g.sourceTicks?.[1]);
   }
@@ -50,10 +54,6 @@ export function knownSpan(c: DigitalChannel, tick?: number): Known {
 
 /** Edge `k` of `e`, channel `c`'s. */
 const edgeTick = (c: DigitalChannel, e: Edges, k: number): Tick => tickOf(mapOf(c), e.ticks[k], e.sourceTicks?.[k]);
-
-/** The first axis tick past `known`'s start that can hold an edge of `c`: the start's own, where
- * two source ticks can share it. */
-const firstEdge = (c: DigitalChannel, known: Known): number => known.start.axis + (c.sourceTicks ? 0 : 1);
 
 /**
  * An edge's place: a tick, `null` where there is none (the pulse runs from where the channel's level
@@ -81,7 +81,7 @@ export function pulseFromEdges(e: Edges, c: DigitalChannel, from: number, to: nu
   // The edges at or before the tick.
   const i = lowerBound(t, tick + 1);
   const level = ((e.level ^ (i & 1)) & 1) as 0 | 1;
-  const start: EdgeAt = i > 0 ? edgeTick(c, e, i - 1) : from <= firstEdge(c, known) ? null : undefined;
+  const start: EdgeAt = i > 0 ? edgeTick(c, e, i - 1) : from <= known.start.axis ? null : undefined;
   const after = (k: number): EdgeAt => (k < t.length ? edgeTick(c, e, k) : to >= known.end.axis ? null : undefined);
   const end = after(i);
   return { level, start, end, next: end === null ? null : after(i + 1) };
@@ -131,7 +131,7 @@ export async function findEdge(source: Source, channel: number, c: DigitalChanne
 /** Fills in the edges `p` lacks, searching the source, of which `c` is channel `channel`. */
 export async function completePulse(source: Source, channel: number, c: DigitalChannel, p: Pulse, tick: number, known: Known, signal?: AbortSignal): Promise<Pulse> {
   const find = (lo: number, hi: number, dir: 1 | -1) => findEdge(source, channel, c, lo, hi, dir, signal);
-  const start = p.start !== undefined ? p.start : await find(firstEdge(c, known), tick + 1, -1);
+  const start = p.start !== undefined ? p.start : await find(known.start.axis, tick + 1, -1);
   const end = p.end !== undefined ? p.end : await find(tick + 1, known.end.axis, 1);
   let next = p.next;
   if (next === undefined && end !== null) {
@@ -189,8 +189,11 @@ export function pulseFigures(p: Pulse, timebase: Ratio, known: Known, m: Ratio):
  * largest power of ten not larger than that, as a rate's is.
  */
 export function formatDuty(high: number, period: number): string {
-  const place = Math.floor(Math.log10(100 / period));
-  const share = (100 * high) / period;
+  return formatShare((100 * high) / period, Math.floor(Math.log10(100 / period)));
+}
+
+/** `share`, a percentage, with its last digit at 10^`place`. */
+function formatShare(share: number, place: number): string {
   // A no-break space before the unit, as every readout writes it.
   if (place < 0) return `${share.toFixed(-place)}\u00a0%`;
   return `${Math.round(share / 10 ** place) * 10 ** place}\u00a0%`;
@@ -296,23 +299,29 @@ export function denseFromEdges(e: Edges, c: DigitalChannel, t0: number, t1: numb
 /** Ticks `[t0, t1)` from an overview: the buckets they meet, whole, held to the recording's
  * `length`. A bucket outside the channel's kept span adds its edges and none of its time. No share
  * where the ticks or their buckets reach out of `known`: a duty counts a gap, and the time past the
- * channel's end, at the level from before (FORMAT.md, "Overview"). */
-export function denseFromOverview(o: DigitalOverview, t0: number, t1: number, known: Known, length: number): Dense {
+ * channel's end, at the level from before (FORMAT.md, "Overview").
+ *
+ * A duty has each edge at the axis tick it maps to. Where a tick of the channel's source isn't whole
+ * on the axis, `m` of its ticks, the edge itself lies up to a tick later: the share's bounds are as
+ * much wider. */
+export function denseFromOverview(o: DigitalOverview, t0: number, t1: number, known: Known, length: number, m: Ratio): Dense {
   const k0 = Math.max(0, Math.floor((t0 - o.start) / o.bucket));
   const k1 = Math.min(o.density.length, Math.max(k0 + 1, Math.ceil((t1 - o.start) / o.bucket)));
   let [lo, hi] = [0n, 0n];
   let [ticks, least, most] = [0, 0, 0];
   for (let k = k0; k < k1; k++) {
-    const c = counts(o.density[k]);
-    if (c) [lo, hi] = [lo + c[0], hi + c[1]];
+    const [few, many] = counts(o.density[k]) ?? [0n, 0n];
+    [lo, hi] = [lo + few, hi + many];
     const b0 = o.start + k * o.bucket;
     const held = Math.max(0, Math.min(b0 + o.bucket, length) - b0);
     // A bucket past the duties reads as outside the kept span, as the columns read it.
     const s = dutyShare(o.duty[k] ?? 15);
     if (!s) continue;
+    // A tick at most for each fall, which adds time high, and for each rise, which takes it.
+    const late = m.den === 1 ? 0 : Number((many + 1n) / 2n);
     ticks += held;
-    least += held * s[1];
-    most += held * s[2];
+    least += Math.max(0, held * s[1] - late);
+    most += Math.min(held, held * s[2] + late);
   }
   const start = o.start + k0 * o.bucket;
   const end = Math.max(start, Math.min(o.start + k1 * o.bucket, length));
@@ -322,22 +331,27 @@ export function denseFromOverview(o: DigitalOverview, t0: number, t1: number, kn
   return {
     edges: [Number(lo), Number(hi)],
     ticks: end - start,
-    ...(whole && ticks > 0 && { share: [least / ticks, most / ticks] as const }),
+    // From none to all of it says nothing.
+    ...(whole && (least > 0 || most < ticks) && { share: [least / ticks, most / ticks] as const }),
   };
 }
 
-/** A share from 0 to 1 as a percentage to a tenth: the bounds a duty gives are 1/28 apart, and an
- * exact share to more would only crowd the label. */
+/** A share from 0 to 1 as a percentage to a tenth: the bounds a duty gives are 1/28 apart. */
 export const percent = (x: number) => `${(100 * x).toFixed(1)} %`;
 
 /** A crowded pixel's figures as the label's lines: its edges over its time, then its share of
- * that time high, where it has one. `step` as `pulseFigures` takes it, for the time. */
+ * that time high, where it has one. `step` as `pulseFigures` takes it, for the time, and for an
+ * exact share, which reads as a duty over that time does, but to no more than a tenth: finer would
+ * only crowd the label. */
 export function denseFigures(d: Dense, timebase: Ratio, step: Ratio = ONE): string[] {
   const [lo, hi] = d.edges;
   const count = lo === hi ? formatCount(lo) : `${formatCount(lo)} to ${formatCount(hi)}`;
   const lines = [`${count} edge${hi === 1 ? "" : "s"} in ${formatPartInterval(d.ticks, timebase, step)}`];
-  if (d.exact && d.exact.known > 0) lines.push(`high ${percent(d.exact.high / d.exact.known)}`);
-  else if (d.share) {
+  if (d.exact && d.exact.known > 0) {
+    const { high, known } = d.exact;
+    const place = Math.floor(Math.log10(100 / ((known * step.den) / step.num)));
+    lines.push(`high ${formatShare((100 * high) / known, Math.max(place, -1))}`);
+  } else if (d.share) {
     const [least, most] = d.share;
     if (least === most) lines.push(`high ${percent(least)}`);
     else if (least <= 0) lines.push(`high under ${percent(most)}`);

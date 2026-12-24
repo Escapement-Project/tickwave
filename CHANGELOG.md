@@ -66,8 +66,28 @@ ends, since the time lost was counted in it. On a page, a cursor where samples w
 instrument paused shows a dash, as in the native viewer, where it gave the last sample before. The
 label at the pointer gives no value in a pause either.
 
-For Rust hosts, `probe::dense_from_overview` takes the channel's known span around the pixel, and
-`runs::sample_holding` gives the sample whose time holds a tick.
+Between two cursors, a period that ends on the later one counts. Where a channel starts on an edge,
+a cursor in its first pulse gives the pulse's width and period, not "at least" its width. A decoded
+item's measure keeps its last edge on a source that a merge's stretch shortens.
+
+Several figures give fewer digits, or a digit more, so that each says what its source supports. The
+difference between two cursors' values stops at the coarser reading's last digit. A value just under
+a power of ten reads to four figures, as 1.000 V. The time high of a pixel with few ticks reads as a
+duty does. A recording's details give one tick of 400 MHz as 2.5 ns. The times in `tickwave info`,
+in an editor's list and in a note's tooltip stop at the finest source's tick.
+
+On a page, a label reads "unmeasured" over the samples lost before a channel's first and after its
+last, and a cursor on a tick that two samples share reads the last of them. In the native viewer, a
+charge, an energy or an integral over a span where nothing was measured is a dash, and a pointer in
+a column where a channel's data starts no longer reads a pulse across a later gap.
+
+On a page, a channel moved while a capture is shaped takes its lost spans with it, where a long list
+of them stayed behind, and a pulse of a stretched channel keeps its width.
+
+For Rust hosts, `probe::dense_from_overview` takes the channel's known span around the pixel and its
+`m`, and `runs::sample_holding` gives the sample whose time holds a tick. `readouts` has
+`format_difference`, `format_tick` and `finest_step`, and `Recording::source_edges_along` reads the
+edges of a span of a source's own timeline.
 
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.

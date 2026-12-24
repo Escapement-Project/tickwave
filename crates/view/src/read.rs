@@ -572,6 +572,36 @@ impl Recording {
         Ok(SourceEdges::new(level, source.unwrap_or(on_axis), ends, m))
     }
 
+    /// `source_edges` over `span` of a timeline that `map` places on the axis, as a decoded item's
+    /// is (`cursor::timeline_map`). Where that is the channel's own source's, an edge is in the span
+    /// by its source tick: on a shortened source, the span's end can map to its last edge's axis
+    /// tick.
+    pub fn source_edges_along(
+        &self,
+        channel: usize,
+        map: &Mapping,
+        span: Range<i64>,
+        cancel: &AtomicBool,
+    ) -> Result<SourceEdges, Error> {
+        let own = self.moved_mapping(channel, self.stored_mapping(channel)?);
+        let to = map.axis_saturating(span.end);
+        let on_axis = map.axis_saturating(span.start)..to;
+        if !own.shares_ticks() || (own.m(), own.origin()) != (map.m(), map.origin()) {
+            return self.source_edges(channel, on_axis, cancel);
+        }
+        let mut e = self.source_edges(channel, on_axis.start..to.saturating_add(1), cancel)?;
+        let source = |t: i64| t.saturating_add(map.offset()).saturating_sub(own.offset());
+        let (from, to) = (source(span.start), source(span.end));
+        // Two of the source's ticks at most share an axis tick, so only an edge, or a gap's end, on
+        // the one before the span's first is read with it. The level read has the gap's already.
+        let before = e.ticks.partition_point(|&t| t < from);
+        e.level ^= before % 2 == 1;
+        e.ticks.truncate(e.ticks.partition_point(|&t| t < to));
+        e.ticks.drain(..before.min(e.ticks.len()));
+        e.gap_ends.retain(|g| (from..to).contains(&g.0));
+        Ok(e)
+    }
+
     /// `edges` read unmoved, with each edge's source tick where the channel's mapping `wants` them.
     pub(crate) fn edges_at(
         &self,
