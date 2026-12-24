@@ -52,6 +52,13 @@ If another recording takes a recording's name while `tickwave decode --record` r
 command stops and leaves both alone, where it used to write the old one over the new one. A sidecar
 bundled into the recording meanwhile stays.
 
+The Open page's editor changes only the fields you change. Applying a change to an annotation could
+delete or rewrite its other fields. An annotation that names a generated one lost its own channels
+and an empty text. A measure from a later version was deleted, and so was one of a channel the page
+can't read. Channels were put in the recording's order, a label's lines were joined, and spaces
+around a text were dropped. If you've saved a sidecar from that page, check the annotations you
+changed.
+
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.

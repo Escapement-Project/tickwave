@@ -742,7 +742,8 @@ The form's ⋯ menu deletes it, or takes the selection for its span, and the arr
 up or down the list. Order matters, because the view steps through the kind of the first
 annotation. Channels opens a list of the recording's channels, which you filter by typing: choose
 the ones the note is on, or none for every channel. Measure has one choice for each digital
-channel's rate, period and duration.
+channel's rate, period and duration. A measure it doesn't offer, such as one from a later version of
+tickwave, is listed while its note is chosen, and stays in the file until you choose another.
 
 A program can write annotations of its own into a generator's file beside the sidecar
 ([A generator's file](../../ANNOTATIONS.md#a-generators-file)). It writes the file again each time
