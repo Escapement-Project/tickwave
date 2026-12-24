@@ -524,12 +524,13 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.list(analysis, hidden, conditions, rows, item, span) : Promise.resolve(null);
   }
 
-  /** Has analysis `analysis`'s chain decode axis ticks `span` for the List alone, or with null
-   * lets that go: where it stands once decoded, too large, or let go; null before the bind. */
-  async listSpan(analysis: number, span: readonly [number, number] | null): Promise<SpanListed | null> {
+  /** Has analysis `analysis`'s chain decode axis ticks `span` for the List, or for the Text where
+   * `text`, or with null lets that go: where it stands once decoded, too large, or let go; null
+   * before the bind. */
+  async listSpan(analysis: number, span: readonly [number, number] | null, text = false): Promise<SpanListed | null> {
     if (!this.#decoding) return null;
     const at = span && ([Math.floor(span[0]), Math.ceil(span[1])] as const);
-    const got = await this.#decoding.listSpan(analysis, at);
+    const got = await this.#decoding.listSpan(analysis, at, text);
     this.#listing = span ? got : null;
     return got;
   }

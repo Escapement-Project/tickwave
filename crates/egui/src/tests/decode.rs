@@ -5677,10 +5677,19 @@ fn uart_decoding(
     end: i64,
     recipe: &str,
 ) -> (Harness<'static, Configuring>, tempfile::TempDir) {
+    uart_with(tx, end, recipe, DecodeOptions::default())
+}
+
+/// `uart_decoding` with `options`.
+fn uart_with(
+    tx: &str,
+    end: i64,
+    recipe: &str,
+    options: DecodeOptions,
+) -> (Harness<'static, Configuring>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("uart.tickwave");
     std::fs::write(&path, uart_lines(tx, end)).unwrap();
-    let options = DecodeOptions::default();
     let mut h = configured_on(path, vec![0, 1], recipe, 0..end, options, 1.0 / 4.0);
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
@@ -5753,6 +5762,122 @@ fn the_text_tab_reads_as_the_text_a_uart_sent() {
     h.get_by_label("Save").click();
     stepped(&mut h, "decoded", finished);
     reads_as(&mut h, TX.1);
+}
+
+/// A UART's table, decoding TX.
+const UART_TX: &str = r#"
+[[decode]]
+id = "tx"
+decoder = "uart"
+version = 1
+inputs = { line = "TX" }
+"#;
+
+/// Over a window whose items the track counts, the Text reads the window decoded for it, and goes
+/// on with the last window's lines until a new one's are read. A character's item shows in
+/// Selected, though the window doesn't hold it, and another tab lets the window's decode go.
+#[test]
+fn the_text_reads_a_window_whose_items_the_track_only_counts() {
+    use crate::decode::SpanFor;
+    use crate::panel::Tab;
+    let end = 2_000_000_000;
+    let (mut h, _dir) = uart_decoding(TX.0, end, UART_TX);
+    stepped(&mut h, "decoded", finished);
+    let counted = |h: &Harness<'_, Configuring>| match &h.state().decode.lock().phase {
+        Phase::Running(r) => (r.source(0, &(0..end)).to_counts, r.list_tab()),
+        _ => unreachable!(),
+    };
+    assert_eq!(counted(&h), (true, None));
+    reads_as(&mut h, TX.1);
+    assert_eq!(counted(&h), (true, Some(SpanFor::Text)));
+
+    // Moved, the lines stay in every frame until those of the new window are read.
+    h.state_mut().state.window = Window::At(500_000..end);
+    let mut whole = true;
+    let t = Instant::now();
+    while whole {
+        h.step();
+        h.get_by_label_contains(" from TX");
+        whole = h.query_by_label_contains("hello from TX").is_some();
+        assert!(t.elapsed() < Duration::from_secs(20), "the new window read");
+    }
+
+    // Past the last byte there is none.
+    h.state_mut().state.window = Window::At(end / 2..end);
+    reads_as(&mut h, &["No text here."]);
+
+    h.state_mut().state.window = Window::At(0..end);
+    reads_as(&mut h, TX.1);
+    let row = h.get_by_label_contains("hello from TX").rect();
+    let mut at = row.left_center();
+    while h.state().decoded.panel.lit.is_none() {
+        at.x += 8.0;
+        assert!(row.contains(at), "a character under the pointer");
+        h.hover_at(at);
+        h.run_steps(2);
+    }
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+    assert!(h.state().decoded.panel.selected.is_some());
+    h.state_mut().decoded.panel.tab = Tab::Selected;
+    h.run_steps(3);
+    assert!(
+        h.query_by_label("The item selected is not decoded here.")
+            .is_none()
+    );
+    assert_eq!(counted(&h), (true, None), "let go");
+}
+
+/// The List's span and the Text's window take turns: each is decoded again as its tab comes back.
+#[test]
+fn the_lists_span_comes_back_after_the_text() {
+    use crate::decode::SpanFor;
+    use crate::panel::Tab;
+    let (mut h, _dir) = uart_decoding(TX.0, 2_000_000_000, UART_TX);
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.tab = Tab::List;
+    h.state_mut().state.selection = Some(0..1_000_000);
+    h.run_steps(3);
+    items_over(&mut h, "the selection");
+    let tab = |d: &Decode| match &d.lock().phase {
+        Phase::Running(r) => r.list_tab(),
+        _ => None,
+    };
+    stepped(&mut h, "listed", |d| listed(d, 0).is_some());
+    let rows = listed(&h.state().decode, 0).unwrap();
+    assert!(rows.len() >= 9, "{} rows", rows.len());
+    reads_as(&mut h, TX.1);
+    assert_eq!(tab(&h.state().decode), Some(SpanFor::Text));
+    h.state_mut().decoded.panel.tab = Tab::List;
+    h.run_steps(2);
+    stepped(&mut h, "listed again", |d| {
+        tab(d) == Some(SpanFor::List) && listed(d, 0).is_some()
+    });
+    assert_eq!(listed(&h.state().decode, 0).unwrap(), rows);
+}
+
+/// A window with more items than are decoded for the Text says so, and what to do.
+#[test]
+fn a_window_with_too_much_text_says_to_zoom_in() {
+    let options = DecodeOptions {
+        list_at_most: 10,
+        ..DecodeOptions::default()
+    };
+    let (mut h, _dir) = uart_with(TX.0, 2_000_000_000, UART_TX, options);
+    stepped(&mut h, "decoded", finished);
+    reads_as(
+        &mut h,
+        &["items, and the Text decodes 10 at most: zoom in."],
+    );
+    assert!(listed(&h.state().decode, 0).is_none(), "nothing decoded");
 }
 
 /// The preset of a UART's two directions: its form starts each on the channel of its name, and

@@ -6,6 +6,7 @@
 use crate::bytes::{Fetch, Held, KEEP_AT_LEAST, KEEP_AT_MOST};
 use crate::persist::Persist;
 use crate::session::{BindWith, Key, Session, Shaped, Window};
+use escapement_tickwave_present::decoding::SpanFor;
 use escapement_tickwave_view::Cache;
 use escapement_tickwave_view::format::annotations::Pending;
 use js_sys::{Uint8Array, Uint8ClampedArray};
@@ -358,10 +359,16 @@ impl DecodeSession {
             .to_string())
     }
 
-    /// Has analysis `analysis`'s chain decode `span`, `[start, end]` on the axis, for the List,
-    /// or with none lets it go (`Session::list_span`).
+    /// Has analysis `analysis`'s chain decode `span`, `[start, end]` on the axis, for the Text
+    /// where `text`, else for the List, or with none lets it go (`Session::list_span`).
     #[wasm_bindgen(js_name = listSpan)]
-    pub fn list_span(&mut self, analysis: usize, span: Option<String>) -> Result<(), JsError> {
+    pub fn list_span(
+        &mut self,
+        text: bool,
+        analysis: usize,
+        span: Option<String>,
+    ) -> Result<(), JsError> {
+        let tab = if text { SpanFor::Text } else { SpanFor::List };
         let span = match span {
             Some(s) => {
                 let [a, b]: [f64; 2] = serde_json::from_str(&s).map_err(err)?;
@@ -369,7 +376,7 @@ impl DecodeSession {
             }
             None => None,
         };
-        self.s.list_span(analysis, span).map_err(err)
+        self.s.list_span(tab, analysis, span).map_err(err)
     }
 
     /// Where the List's span stands (`Session::listing`).

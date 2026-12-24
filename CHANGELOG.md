@@ -104,6 +104,11 @@ An item you selected stays in the panel's Selected tab when you move the view aw
 native viewer as in a page, where it said the item wasn't decoded. In both, previous and next go on
 from the item, not from the view, and a link brings the item it names into view, however far away.
 
+The Text tab reads the stretch on screen when you are zoomed out too, in both viewers, where it said
+"No text decoded here yet." until you zoomed in. The decoder decodes that stretch for the tab once
+the view stands still, up to 150,000 items. An item you choose there, or in the List of a span, shows
+in Selected without zooming in.
+
 In a page, a span too long for the panel's List to decode kept a core busy while it was chosen, and
 clicks on items did nothing until you chose another.
 

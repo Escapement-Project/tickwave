@@ -814,7 +814,9 @@ The side panel holds the decode's results, in three tabs:
   bytes in memory order, and so do a UART's bytes, in the order its line sent them. The
   characters of an item whose track marks it, or with a field at the name its declaration calls
   wrong (`FieldDecl::with_wrong`), are underlined in the attention ink, and their row marked with
-  "!". Its ⋯ menu copies the lines, each after its start, with "!" after one that is marked.
+  "!". Where the tracks count the window's items, the window is decoded for the Text alone once it
+  has stood still for a frame, as a span is for the List and within the same bound. The two take
+  turns: the List's span is decoded again when its tab comes back. Its ⋯ menu copies the lines, each after its start, with "!" after one that is marked.
 
 With nothing decoded, Selected says to add a decoder with "Add decoder…".
 

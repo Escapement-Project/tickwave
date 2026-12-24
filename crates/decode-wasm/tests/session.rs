@@ -16,7 +16,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_present::decoding::Record;
+use escapement_tickwave_present::decoding::{Record, SpanFor};
 use escapement_tickwave_view::format::annotations::{self, Analysis, Pending};
 use escapement_tickwave_view::format::auxiliary;
 use escapement_tickwave_view::format::decode::{DecodeError, Footer};
@@ -670,19 +670,18 @@ fn the_lists_text_and_pass_lines_are_the_sessions() {
     let list = |s: &Session, hidden: &[u16], span| {
         s.list(0, hidden, false, 0..10, None, span)["says"].clone()
     };
-    let reading = json!("Still reading the decode.");
-    assert_eq!(
-        (list(&s, &[], false), s.text(0, 0..10, 0)["says"].clone()),
-        (reading.clone(), reading)
-    );
+    let text = |s: &Session| s.text(0, 0..10, 0);
+    assert_eq!(list(&s, &[], false), "Still reading the decode.");
+    assert_eq!(text(&s)["says"], "Still reading the decode.");
     assert_eq!(s.progress()[0]["pass"], "decoding, 0 %: 0 items so far");
-    s.list_span(0, Some(READ.start..READ.end)).unwrap();
+    s.list_span(SpanFor::List, 0, Some(READ.start..READ.end))
+        .unwrap();
     assert_eq!(
         s.listing()["says"],
         "Waiting for the decode to reach the end of the 300.000\u{a0}µs span: until then \
          nothing counts its items."
     );
-    s.list_span(0, None).unwrap();
+    s.list_span(SpanFor::List, 0, None).unwrap();
     passed(&mut s);
     assert_eq!(s.progress()[0]["pass"], "decoded: 191 items");
     s.window(&window(0, 1_600_000_000, 1200.0)).unwrap();
@@ -692,6 +691,23 @@ fn the_lists_text_and_pass_lines_are_the_sessions() {
         "Zoom in to list items.",
         "the window counts them"
     );
+    // The Text has nothing of the window until it is decoded for it, or refused.
+    let said = |s: &Session| {
+        let t = text(s);
+        assert_eq!(t["counted"], true);
+        (t["reading"].clone(), t["says"].clone())
+    };
+    assert_eq!(said(&s), (json!(true), Value::Null));
+    s.list_span(SpanFor::Text, 0, Some(0..1_600_000_000))
+        .unwrap();
+    let refused = "This window holds about 191 items, and the Text decodes 10 at most: zoom in.";
+    assert_eq!(said(&s), (json!(false), json!(refused)));
+    s.list_span(SpanFor::Text, 0, Some(0..100_000)).unwrap();
+    let decoding = "Decoding 100.000\u{a0}µs for the Text: 0 %";
+    assert_eq!(said(&s), (json!(true), json!(decoding)));
+    settle(&mut s, |s| s.listing()["state"] == "listed");
+    assert_eq!(said(&s), (json!(false), json!("No text here.")));
+    s.list_span(SpanFor::Text, 0, None).unwrap();
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
     settled_answer(&mut s);
     assert_eq!(list(&s, &[], false), Value::Null, "it lists them");
@@ -701,13 +717,14 @@ fn the_lists_text_and_pass_lines_are_the_sessions() {
         "No items here.",
         "every kind hidden"
     );
-    assert_eq!(s.text(0, 0..10, 0)["says"], "No text decoded here yet.");
-    s.list_span(0, Some(0..1_600_000_000)).unwrap();
+    assert_eq!(s.text(0, 0..10, 0)["says"], "No text here.");
+    s.list_span(SpanFor::List, 0, Some(0..1_600_000_000))
+        .unwrap();
     assert_eq!(
         s.listing()["says"],
         "This span holds about 191 items, and the List decodes 10 at most: choose a shorter span."
     );
-    s.list_span(0, Some(0..100_000)).unwrap();
+    s.list_span(SpanFor::List, 0, Some(0..100_000)).unwrap();
     assert_eq!(
         s.listing()["says"],
         "Decoding 100.000\u{a0}µs for the List: 0 %"
@@ -748,6 +765,24 @@ fn mem_aps_text_is_its_reads_words() {
         .collect();
     assert!(line.starts_with(&words), "{line:?} starts {words:?}");
     assert_eq!(s.text(1, 0..1, 0)["total"], 0, "ADIv5 declares none");
+    // Zoomed out, the window counts the reads: decoded for the Text, it reads the same, and the
+    // item a character came from can be selected. The List doesn't take that span for its own.
+    s.window(&window(0, 48_000_000, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    assert_eq!(s.text(2, 0..1, 0)["counted"], true);
+    s.list_span(SpanFor::Text, 2, Some(0..48_000_000)).unwrap();
+    settle(&mut s, |s| s.listing()["state"] == "listed");
+    assert_eq!(s.listing()["tab"], "text");
+    let zoomed = s.text(2, 0..1, 0);
+    let first = zoomed["lines"][0]["text"].as_str().unwrap();
+    assert!(first.starts_with(&words), "{first:?}");
+    let from: Key = serde_json::from_value(zoomed["lines"][0]["items"][0]["key"].clone()).unwrap();
+    assert_eq!(s.select(2, from)["analysis"], 2);
+    assert_eq!(s.list(2, &[], false, 0..1, None, true)["reading"], true);
+    s.list_span(SpanFor::Text, 2, None).unwrap();
+    s.window(&window(0, 400_000, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    settle(&mut s, |s| s.text(2, 0..1, 0)["reading"] == false);
     // Rows of 8 characters at most, as a narrow panel asks: the first line's rows put back
     // together are the line, the rows after its first carry no time, and each character keeps
     // its item.
@@ -3980,7 +4015,7 @@ fn the_list_lists_a_span_decoded_for_it_whatever_the_window() {
         s.list(0, &[], false, 0..1, None, false)["reading"] == false
     });
     let shown = rows_of(&s, 0, false);
-    s.list_span(0, Some(span.clone())).unwrap();
+    s.list_span(SpanFor::List, 0, Some(span.clone())).unwrap();
     assert_ne!(
         s.listing()["state"],
         "listed",
@@ -3996,7 +4031,7 @@ fn the_list_lists_a_span_decoded_for_it_whatever_the_window() {
         expected
     );
     assert_eq!(rows_of(&s, 0, false), shown, "the window's List as it was");
-    s.list_span(0, None).unwrap();
+    s.list_span(SpanFor::List, 0, None).unwrap();
     assert_eq!(s.listing(), Value::Null);
     assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
     // An analysis there is none of: nothing listed, either way.
@@ -4018,7 +4053,8 @@ fn a_span_holding_more_items_than_the_list_decodes_says_how_many_and_decodes_non
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
     settled_answer(&mut s);
     let reads = served.count.load(Ordering::Relaxed);
-    s.list_span(0, Some(370_000_000..400_000_000)).unwrap();
+    s.list_span(SpanFor::List, 0, Some(370_000_000..400_000_000))
+        .unwrap();
     let said = s.listing();
     assert_eq!(said["state"], "too many", "{said}");
     assert!(said["items"].as_u64().unwrap() > 100, "{said}");
@@ -4034,7 +4070,8 @@ fn a_span_holding_more_items_than_the_list_decodes_says_how_many_and_decodes_non
     );
     assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
     // A short span within the bound lists.
-    s.list_span(0, Some(377_000_000..377_300_000)).unwrap();
+    s.list_span(SpanFor::List, 0, Some(377_000_000..377_300_000))
+        .unwrap();
     settle(&mut s, |s| s.listing()["state"] == "listed");
     assert!(!rows_of(&s, 0, true).is_empty());
 }
@@ -4046,7 +4083,7 @@ fn a_span_ahead_of_the_pass_waits_for_it_then_lists() {
     let (_, held) = served(synthetic(2000, false));
     let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
     s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
-    s.list_span(0, Some(MIDDLE)).unwrap();
+    s.list_span(SpanFor::List, 0, Some(MIDDLE)).unwrap();
     assert_eq!(s.listing()["state"], "waiting");
     settle(&mut s, |s| s.listing()["state"] == "listed");
     assert_eq!(s.listing()["state"], "listed");

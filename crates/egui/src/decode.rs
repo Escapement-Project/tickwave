@@ -48,7 +48,7 @@ pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
 pub(crate) use escapement_tickwave_present::decoding::{
-    Asked, Change, Running, bring, shown_as, tab_added, why_none_shown,
+    Asked, Change, Running, SpanFor, bring, shown_as, tab_added, why_none_shown,
 };
 #[cfg(test)]
 pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
@@ -1973,8 +1973,9 @@ fn panel(
         selection: marks.selection,
         cursors: marks.cursors,
         item,
+        tab: r.list_tab(),
         listing: r.listed(),
-        store: (state.panel.span.as_ref()).and_then(|s| r.listed_store(s.lane)),
+        store: r.list_lane().and_then(|k| r.listed_store(k)),
         at_most: r.list_at_most(),
         counted: (0..r.lanes.len())
             .map(|k| r.source(k, &window).counted(&window, plot.end - plot.start))
@@ -2037,13 +2038,19 @@ fn panel(
         ui.ctx().request_discard("a panel control moved the window");
         ui.ctx().request_repaint();
     }
-    // The List's span, decoded on the worker; one the decode refuses puts the List back on the
+    // A tab's span, decoded on the worker; one the decode refuses the List puts it back on the
     // window.
     if let Some(asked) = ask {
-        let listing = asked.is_some_and(|(k, axis)| r.list_span(k, axis).is_ok());
-        if !listing {
-            r.drop_list();
-            state.panel.span = None;
+        match asked {
+            Some((tab, k, axis)) => {
+                if r.list_span(tab, k, axis).is_err() {
+                    r.drop_list();
+                    if tab == SpanFor::List {
+                        state.panel.span = None;
+                    }
+                }
+            }
+            None => r.drop_list(),
         }
         decode.wake();
         ui.ctx().request_repaint();

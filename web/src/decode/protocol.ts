@@ -179,11 +179,11 @@ export type DecodeRequest =
       item: ItemKey | null;
       span: boolean;
     }
-  /** Has analysis `analysis`'s chain decode axis ticks [a, b) for the List alone, exactly that
-   * span, or with null lets the one it decoded go. Answers `SpanListed` once the span is decoded,
-   * holds more items than the List decodes, or is let go; the progress pushes say how far it is
-   * meanwhile. */
-  | { id: number; op: "listSpan"; key: string; analysis: number; span: readonly [number, number] | null }
+  /** Has analysis `analysis`'s chain decode axis ticks [a, b) for the List, or for the Text where
+   * `text`, exactly that span, in place of the one decoded before for either, or with null lets
+   * that go. Answers `SpanListed` once the span is decoded, holds more items than are decoded for
+   * a tab, or is let go; the progress pushes say how far it is meanwhile. */
+  | { id: number; op: "listSpan"; key: string; text: boolean; analysis: number; span: readonly [number, number] | null }
   /** `choices` ranked against `typed` as a fuzzy filter does, best first, those it doesn't match
    * left out: `Ranked`. Every choice in order where `typed` is empty. */
   | { id: number; op: "rank"; typed: string; choices: readonly string[] }
@@ -365,16 +365,18 @@ export interface DecoderInfo {
   readonly ports: readonly { readonly name: string; readonly optional: boolean; readonly about: string | null }[];
 }
 
-/** Where the List's span stands in the decode (`listSpan`): decoding it, with the share done;
- * waiting for the pass to reach its end, before which nothing counts its items; listed; holding
- * about `items` items, more than the List decodes at once; or let go. */
+/** Where a span decoded for the List or the Text stands (`listSpan`): decoding it, with the share
+ * done; waiting for the pass to reach its end, before which nothing counts its items; listed;
+ * holding about `items` items, more than are decoded for a tab at once; or let go. */
 export interface SpanListed {
+  /** Whose it is; none where it was let go. */
+  readonly tab?: "list" | "text";
   readonly state: "decoding" | "waiting" | "listed" | "too many" | "dropped";
   readonly done: number | null;
   readonly items: number | null;
-  /** The most items a span the List decodes may hold; null where the span was let go. */
+  /** The most items such a span may hold; null where the span was let go. */
   readonly atMost: number | null;
-  /** What the List says in place of its rows until it lists them; none where the page made it. */
+  /** What the tab says in place of its rows until it shows them; none where the page made it. */
   readonly says?: string | null;
 }
 
@@ -648,6 +650,9 @@ export interface ListPage {
 
 export interface TextPage {
   readonly reading: boolean;
+  /** Whether the window counts its items: the lines are then those of the window last decoded for
+   * the Text (`listSpan`), and `reading` until that is read. */
+  readonly counted: boolean;
   readonly total: number;
   /** Why it shows no lines, where it shows none. */
   readonly says: string | null;

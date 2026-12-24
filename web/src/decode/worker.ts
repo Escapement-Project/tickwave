@@ -813,7 +813,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const mine = ++o.listed;
       const dropped: SpanListed = { state: "dropped", done: null, items: null, atMost: null };
       if (!m.span) {
-        o.session.listSpan(m.analysis, undefined);
+        o.session.listSpan(m.text, m.analysis, undefined);
         return dropped;
       }
       const span = JSON.stringify(m.span);
@@ -825,7 +825,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         if (plan.ready) break;
       }
       if (mine !== o.listed) return dropped;
-      o.session.listSpan(m.analysis, span);
+      o.session.listSpan(m.text, m.analysis, span);
       const state = () => JSON.parse(o.session.listing()) as SpanListed | null;
       const settled = (s: SpanListed | null) => !s || (s.state !== "decoding" && s.state !== "waiting");
       await until(o, () => mine !== o.listed || settled(state()), signal);

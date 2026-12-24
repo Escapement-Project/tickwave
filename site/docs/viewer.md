@@ -482,9 +482,11 @@ dropdown chooses one. A line ends at a newline, shown as `\n`, and one longer th
 in the rows under it. Any other byte that doesn't print shows as an escape, such as `\t` for a tab
 or `\x1b`, and one the decoder couldn't know as ·. Text you shouldn't trust, such as a byte with
 wrong parity, is underlined, and its row ends in !. The tab holds the text around the stretch on
-screen. Zoomed out, where the track counts its items, it says "No text decoded here yet." until you
-zoom in. Text's ⋯ menu copies the text, each line with its start's time, its text, and ! where any
-of it is underlined, tab-separated, or downloads the same as `mem.txt`, named after the analysis.
+screen. Zoomed out, where the track only counts its items, the decoder decodes that stretch for the
+Text once the view stands still, and the tab says how far it has got. It decodes at most 150,000
+items, as for the List, and says to zoom in where there are more. Text's ⋯ menu copies the text,
+each line with its start's time, its text, and ! where any of it is underlined, tab-separated, or
+downloads the same as `mem.txt`, named after the analysis.
 
 ### Stepping through items
 
@@ -646,8 +648,7 @@ The panel's Text tab joins the bytes into lines of text, each with the time it s
 one direction at a time, so choose UART TX or UART RX from its dropdown. Click a character to select
 its byte. Bytes marked on the track are underlined here, and so are those with a framing error or
 wrong parity. A carriage return that is underlined shows as `\r`, where one before a newline is
-otherwise left out. If the tab says "No text decoded here yet.", zoom in until the track draws the
-bytes one by one.
+otherwise left out.
 
 ### How a view decodes
 

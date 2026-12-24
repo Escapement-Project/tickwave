@@ -14,8 +14,8 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, NO_SUCH_ANALYSIS,
-    Origin, Record, Running, cite, held, list_empty, not_bound, on_channels, preset_says, settings,
-    tab_added, text_empty,
+    Origin, Record, Running, SpanFor, cite, held, list_empty, not_bound, on_channels, preset_says,
+    settings, tab_added, text_empty,
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
@@ -870,24 +870,29 @@ impl Session {
         }
     }
 
-    /// Has analysis `a`'s chain decode exactly `span` for the List (`Running::list_span`), or with
-    /// none lets the span it decoded go.
-    pub fn list_span(&mut self, a: usize, span: Option<Range<i64>>) -> Result<(), String> {
+    /// Has analysis `a`'s chain decode exactly `span` for the panel's tab `tab`
+    /// (`Running::list_span`), or with none lets the span decoded go.
+    pub fn list_span(
+        &mut self,
+        tab: SpanFor,
+        a: usize,
+        span: Option<Range<i64>>,
+    ) -> Result<(), String> {
         self.listed = None;
         match span {
             None => self.running.drop_list(),
             Some(span) => {
-                self.running.list_span(a, span)?;
+                self.running.list_span(tab, a, span)?;
                 self.listed = Some((a, Index::default()));
             }
         }
         Ok(())
     }
 
-    /// Where the List's span stands: `{state, done, items, says}`, the share done while it
-    /// decodes, about how many items where it holds too many, and what the List says in place of
-    /// its rows until it lists them; null where the List lists the window. Listed once the List
-    /// has read its items too.
+    /// Where the span decoded for the List or the Text stands: `{tab, state, done, items, says}`,
+    /// the share done while it decodes, about how many items where it holds too many, and what the
+    /// tab says in place of its rows until it shows them; null where there is none. Listed once its
+    /// items are read too.
     pub fn listing(&self) -> Json {
         let Some(state) = self.running.listed() else {
             return Json::Null;
@@ -902,7 +907,11 @@ impl Session {
             Listing::Listed => ("listed", None, None),
         };
         let at_most = self.running.list_at_most();
-        json!({"state": state, "done": done, "items": items, "atMost": at_most, "says": says})
+        let tab = match self.running.list_tab() {
+            Some(SpanFor::Text) => "text",
+            _ => "list",
+        };
+        json!({"tab": tab, "state": state, "done": done, "items": items, "atMost": at_most, "says": says})
     }
 
     /// What each analysis draws over the window last asked for: how many of each row's items
@@ -1288,6 +1297,22 @@ impl Session {
         self.asked.as_ref().map_or(0..1, |(a, _)| a.window.clone())
     }
 
+    /// The reading of the span decoded for `tab` over analysis `a`, where there is one.
+    fn spanned(&self, tab: SpanFor, a: usize) -> Option<&Index> {
+        (self.listed.as_ref())
+            .filter(|(k, _)| *k == a && self.running.list_tab() == Some(tab))
+            .map(|(_, i)| i)
+    }
+
+    /// Whether the window last asked for, zoomed out, counts analysis `a`'s items rather than
+    /// holding them.
+    fn counted(&self, a: usize) -> bool {
+        (self.asked.as_ref()).is_some_and(|(asked, _)| {
+            let w = &asked.window;
+            self.running.source(a, w).counted(w, asked.width)
+        })
+    }
+
     /// Rows `from..to` of analysis `a`'s List, its kinds `hidden` left out, or only the items
     /// holding a condition, the row of `item` where it lists it, and why it shows none where it
     /// shows none (`says`): none while its store is still being read.
@@ -1310,9 +1335,9 @@ impl Session {
             return reading;
         };
         let read = match span {
-            true => (self.listed.as_ref())
-                .filter(|(k, _)| *k == a)
-                .and_then(|(_, i)| Some((i, r.listed_store(a)?.items()))),
+            true => {
+                (self.spanned(SpanFor::List, a)).and_then(|i| Some((i, r.listed_store(a)?.items())))
+            }
             false => (self.indexes.get(a)).map(|i| (i, r.source(a, &self.window_asked()).items)),
         };
         let Some((index, items)) = read else {
@@ -1360,11 +1385,7 @@ impl Session {
             })
             .collect();
         let row = item.and_then(|k| shown.row(k.id()));
-        // Zoomed out, the window counts its items rather than holding them.
-        let counted = (self.asked.as_ref()).is_some_and(|(asked, _)| {
-            let w = &asked.window;
-            !span && r.source(a, w).counted(w, asked.width)
-        });
+        let counted = !span && self.counted(a);
         let listed = (r.list_axis().filter(|_| span).cloned()).unwrap_or(self.window_asked());
         let says = list_empty(true, shown.len(), span, counted)
             .map(|none| r.stopped_before(a, &listed).unwrap_or(none.into()));
@@ -1380,18 +1401,31 @@ impl Session {
 
     /// Lines `from..to` of analysis `a`'s text, each with its start on the axis and as a time,
     /// and the item each character came from, and why it shows none where it shows none
-    /// (`says`): none while its store is still being read.
+    /// (`says`): none while its store is still being read. `counted` where the window counts its
+    /// items: the lines are then those of the window last decoded for the Text (`list_span`), and
+    /// until that is read, `says` how far it has come, none where it wasn't asked for.
     pub fn text(&self, a: usize, lines: Range<usize>, columns: usize) -> Json {
         let r = &self.running;
-        let reading =
-            json!({"reading": true, "total": 0, "lines": [], "says": text_empty(false, 0)});
-        let (Some(index), Some(lane)) = (self.indexes.get(a), r.lanes.get(a)) else {
-            return reading;
+        let counted = self.counted(a);
+        let index = match counted {
+            true => self.spanned(SpanFor::Text, a),
+            false => self.indexes.get(a),
         };
-        if !index.read() {
-            return reading;
-        }
-        let all = index.lines();
+        let (Some(read), Some(lane)) = (index.filter(|i| i.read()), r.lanes.get(a)) else {
+            let (refused, says) = match (counted, index) {
+                (false, _) => (false, text_empty(false, 0).map(str::to_owned)),
+                (true, None) => (false, None),
+                // A window with too many items is never read.
+                (true, Some(_)) => (
+                    matches!(r.listed(), Some(Listing::TooMany(_))),
+                    r.span_line(false),
+                ),
+            };
+            return json!({
+                "reading": !refused, "counted": counted, "total": 0, "lines": [], "says": says,
+            });
+        };
+        let all = read.lines();
         let columns = if columns == 0 { usize::MAX } else { columns };
         let rows = wrapped(all, columns);
         let tb = r.recording.timebase();
@@ -1436,7 +1470,7 @@ impl Session {
             .collect();
         let says = text_empty(true, rows.len())
             .map(|none| r.stopped_before(a, &window).unwrap_or(none.into()));
-        let page = json!({"reading": false, "total": rows.len(), "says": says});
+        let page = json!({"reading": false, "counted": counted, "total": rows.len(), "says": says});
         joined(page, [("lines", Json::Array(out))])
     }
 

@@ -1890,6 +1890,62 @@ test("the Text tab reads as the text a UART sent, a line at each newline", async
   await expect(await textLines(view)).toHaveText(SENT.TX);
 });
 
+test("zoomed out over a track that counts its items, the Text tab reads the window decoded for it, keeps its lines until a new window's are read, and a character selects its item", async ({ page }) => {
+  // swd-long's whole recording: MEM-AP reads 0, then 0x9e3779b1, a word every 12 µs.
+  const view = await open(page, "src=fixtures/swd-long.tickwave");
+  const form = await pickToAdd(view, "mem", "SWD, ADIv5, MEM-AP");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(row(view, "MEM-AP")).toBeVisible();
+  await settled(view);
+  const lines = await textLines(view);
+  await expect(lines.first()).toHaveText(/^\\x00\\x00\\x00\\x00\\xb1y7\\x9e/);
+  // Moved: the lines stay in every frame until the new window's take their place.
+  await view.evaluate((v) => {
+    const w = window as unknown as { emptied: number; watching: boolean };
+    [w.emptied, w.watching] = [0, true];
+    const look = () => {
+      if (!v.shadowRoot!.querySelector(".panel .rows.text .row")) w.emptied++;
+      if (w.watching) requestAnimationFrame(look);
+    };
+    look();
+    (v as unknown as { setWindow(a: number, b: number): void }).setWindow(24_000_000, 48_000_000);
+  });
+  await expect(lines.first()).not.toHaveText(/^\\x00\\x00\\x00\\x00/);
+  await expect(view.locator(".panel .rows.text .time").first()).toHaveText(/^2[34]\./);
+  expect(await page.evaluate(() => {
+    const w = window as unknown as { emptied: number; watching: boolean };
+    w.watching = false;
+    return w.emptied;
+  })).toBe(0);
+  await lines.first().locator(".char").first().click();
+  await view.locator("[role=tab][data-tab=selected]").click();
+  await expect(view.locator(".panel .heading")).toHaveText(/^\S/);
+});
+
+test("the List's span and the Text's window are decoded in turn, each again as its tab comes back", async ({ page }) => {
+  const view = await open(page, "src=fixtures/swd-long.tickwave");
+  const form = await pickToAdd(view, "mem", "SWD, ADIv5, MEM-AP");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(row(view, "MEM-AP")).toBeVisible();
+  await settled(view);
+  const box = (await view.locator(".plot").boundingBox())!;
+  for (const at of [0.5, 0.55]) await page.mouse.click(box.x + box.width * at, box.y + 30);
+  await textLines(view);
+  await view.locator("[role=tab][data-tab=list]").click();
+  const panel = view.locator(".panel");
+  await panel.getByRole("combobox", { name: "Analysis", exact: true }).selectOption({ label: "MEM-AP" });
+  await expect(panel.locator(".note")).toHaveText("Zoom in to list items.");
+  await panel.getByRole("combobox", { name: "Items over", exact: true }).selectOption({ label: "A to B" });
+  const first = panel.locator(".rows .row").first();
+  await expect(first).toBeVisible();
+  const said = await first.textContent();
+  const lines = await textLines(view);
+  await expect(lines.first()).toHaveText(/^\\x00\\x00\\x00\\x00\\xb1y7\\x9e/);
+  await view.locator("[role=tab][data-tab=list]").click();
+  await expect(panel.getByRole("combobox", { name: "Items over", exact: true })).toHaveValue("cursors");
+  await expect(first).toHaveText(said!);
+});
+
 test("a character whose parity is wrong is underlined in the Text tab, its row marked, and the copied text says so", async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as unknown as { copied: string[] };

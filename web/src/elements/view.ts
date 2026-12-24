@@ -397,7 +397,8 @@ export class TickwaveView extends TickwaveElement {
           item: item?.summary && item.end !== null && item.end > item.start ? { kind: item.kind, span: [item.start, item.end] } : null,
         };
       },
-      listSpan: (a, span) => this.#decoding.decode?.listSpan(a, span) ?? Promise.resolve(null),
+      window: () => [Math.floor(this.#plot.target.start), Math.ceil(this.#plot.target.end)],
+      listSpan: (a, span, text) => this.#decoding.decode?.listSpan(a, span, text) ?? Promise.resolve(null),
       listing: () => this.#decoding.decode?.listing ?? null,
       rank: (typed, choices) => rank(typed, choices),
       decodes: () => (this.#decoding.decode?.analyses?.analyses.length ?? 0) > 0,
