@@ -12,7 +12,7 @@ use super::*;
 use crate::annotation_edit::HELD;
 
 /// `capture` dropped on the window and converted, Save writing to `to`.
-fn shaped(capture: &Path, to: &Path) -> (Context, App) {
+pub(super) fn shaped(capture: &Path, to: &Path) -> (Context, App) {
     let ctx = desktop_context();
     let mut app = app(None);
     crate::testing::set_save_to(&ctx, to.to_owned());
@@ -21,13 +21,13 @@ fn shaped(capture: &Path, to: &Path) -> (Context, App) {
     (ctx, app)
 }
 
-fn capture(app: &mut App) -> &mut Capture {
+pub(super) fn capture(app: &mut App) -> &mut Capture {
     app.capture.as_mut().unwrap()
 }
 
 /// `op` applied to the shown capture's annotation document, read first where it isn't, and
 /// landed.
-fn edit(app: &mut App, ctx: &Context, op: Op) {
+pub(super) fn edit(app: &mut App, ctx: &Context, op: Op) {
     let idle = |app: &App| (app.capture.as_ref().unwrap().document()).is_some_and(|d| d.idle());
     if !capture(app).edit(ctx, op.clone()) {
         run_until(app, ctx, SIZE, "the document", idle);
@@ -52,7 +52,7 @@ fn note(at: usize, id: &str, (start, end): (i64, i64), channels: &[&str]) -> Op 
 }
 
 /// Frames until the Save under way has landed.
-fn saved(app: &mut App, ctx: &Context) {
+pub(super) fn saved(app: &mut App, ctx: &Context) {
     run_until(app, ctx, SIZE, "the save", |app| {
         let capture = app.capture.as_ref().unwrap();
         capture.stage.saved().is_some()
@@ -63,12 +63,12 @@ fn saved(app: &mut App, ctx: &Context) {
     settled(app, ctx, "the saved recording");
 }
 
-fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
+pub(super) fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
     quiet(app, ctx).iter().any(|(l, _)| l == said)
 }
 
 /// The files of the sidecar in the recording shown, by name.
-fn bundled(app: &mut App) -> std::collections::BTreeMap<String, String> {
+pub(super) fn bundled(app: &mut App) -> std::collections::BTreeMap<String, String> {
     (capture(app).viewer())
         .recording(|r| r.bundled_sidecar(1 << 20).unwrap().map(|b| b.files))
         .expect("a sidecar in the recording")
@@ -289,7 +289,7 @@ fn save_without_the_channel_that_began_first_cuts_where_the_view_shows() {
 }
 
 /// What the view in `app` shows: its channels, top to bottom, and its window.
-fn view(app: &mut App) -> (Vec<String>, Option<std::ops::Range<i64>>) {
+pub(super) fn view(app: &mut App) -> (Vec<String>, Option<std::ops::Range<i64>>) {
     let capture = capture(app);
     let names: Vec<String> =
         (capture.viewer()).recording(|r| r.channels().iter().map(|c| c.name.clone()).collect());

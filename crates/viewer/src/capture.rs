@@ -28,7 +28,7 @@ use self::folding::Folding;
 use self::navigating::Navigating;
 pub use self::stage::Stage;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
-use crate::capture_list::{self, First, Pressed, Shaping, TableFields};
+use crate::capture_list::{self, First, Pressed, Shaping, TableFields, TakenSetup};
 use crate::carry::{Axis, Opens};
 use crate::convert::Progress;
 use crate::explain::Failure;
@@ -1193,6 +1193,40 @@ impl Capture {
             self.show_derived();
         }
         remove
+    }
+
+    /// Takes the names, order and decoders of the recording at `path`, once they're read.
+    pub fn read_setup(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if let Some(shaping) = self.stage.shaping_mut() {
+            shaping.read_setup(ctx, path);
+        }
+    }
+
+    /// A setup read, once it is: the rows in its order, those it hides hidden, and its decoders in
+    /// place of the capture's, where it has any that read its channels.
+    pub fn poll_setup(&mut self, ctx: &egui::Context) {
+        let taken = self.stage.shaping_mut().and_then(Shaping::poll_setup);
+        let Some(TakenSetup { rows, decoders }) = taken else {
+            return;
+        };
+        let rest: Vec<usize> = (self.order.iter().copied())
+            .filter(|c| !rows.iter().any(|(r, _)| r == c))
+            .collect();
+        self.order = rows.iter().map(|&(c, _)| c).chain(rest).collect();
+        for (channel, shown) in rows {
+            self.set_shown(channel, shown);
+        }
+        if decoders.is_empty() {
+            return;
+        }
+        match Recipe::from_tables(&decoders) {
+            Ok(recipe) => {
+                self.decoding
+                    .start(ctx, &self.source, &self.annotating.viewed, recipe);
+                self.write_recipe(ctx, annotations::recipe_text(&decoders));
+            }
+            Err(why) => self.decoding.problem = Some(why.to_string()),
+        }
     }
 
     /// What a grip, a bar or a key changed of the shape: a row the reader moved takes its place

@@ -301,6 +301,14 @@ pub fn carry(notes: &[Note], tables: &[Analysis], saved: &Saved) -> Carried {
             target: None,
         });
     }
+    out.decode = decoders(tables, |c| saved.kept(c).map(|k| k.name.clone()));
+    out.decoders = tables.len() - out.decode.len();
+    out
+}
+
+/// Of `tables`, those whose every channel has a name by `named`, reading it by that, and whose every
+/// decoder stays.
+pub fn decoders(tables: &[Analysis], named: impl Fn(&str) -> Option<String>) -> Vec<Analysis> {
     // Until nothing more goes: a decoder reading one that went goes too, wherever it is listed.
     let mut staying: Vec<&str> = tables.iter().map(|t| t.id.as_str()).collect();
     loop {
@@ -308,7 +316,7 @@ pub fn carry(notes: &[Note], tables: &[Analysis], saved: &Saved) -> Carried {
             .filter(|t| staying.contains(&t.id.as_str()))
             .filter(|t| {
                 t.inputs.values().all(|i| match i {
-                    Input::Channel(c) => saved.kept(c).is_some(),
+                    Input::Channel(c) => named(c).is_some(),
                     Input::Analysis { analysis } => staying.contains(&analysis.as_str()),
                 })
             })
@@ -320,22 +328,20 @@ pub fn carry(notes: &[Note], tables: &[Analysis], saved: &Saved) -> Carried {
             break;
         }
     }
-    out.decode = (tables.iter())
+    (tables.iter())
         .filter(|t| staying.contains(&t.id.as_str()))
         .map(|t| {
             let mut t = t.clone();
             for input in t.inputs.values_mut() {
                 if let Input::Channel(c) = input
-                    && let Some(k) = saved.kept(c)
+                    && let Some(name) = named(c)
                 {
-                    *c = k.name.clone();
+                    *c = name;
                 }
             }
             t
         })
-        .collect();
-    out.decoders = tables.len() - out.decode.len();
-    out
+        .collect()
 }
 
 /// What Save says of the notes and decoders it carried into the recording, or None where there were

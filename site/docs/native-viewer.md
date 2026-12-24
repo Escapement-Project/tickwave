@@ -313,6 +313,15 @@ selected. A name typed for a channel shows in the plot, in the decoder dialog's 
 in its words as you type it, and a channel you don't take leaves the plot. Take none, over the list,
 unticks every channel, and Take all ticks them again.
 
+### Setting up the next capture
+
+You don't have to name everything again for the next capture of the same board. While it's shaped,
+open the ▾ beside Open…, choose Use the setup of a recording…, and pick a recording you saved. The
+capture takes the names, units and order of its channels, hides the ones it hides, and takes its
+decoders in place of any the capture has. It goes by the instrument's own name for each channel, such
+as `digital_3`. The line over the list says how many channels it knew, and one it didn't know keeps
+its name and comes last. Moves, trims and notes stay behind, since they belong to one capture.
+
 ### Saving it
 
 Save, at the start of the bar, asks where to write the recording. It offers `<stem>.tickwave` beside
