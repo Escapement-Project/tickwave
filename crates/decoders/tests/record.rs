@@ -1419,6 +1419,23 @@ fn more_recent_ids_than_the_host_holds_are_refused() {
 }
 
 #[test]
+fn a_checkpoint_whose_decoder_stopped_elsewhere_is_refused() {
+    let (rec, recipe, reg) = late();
+    let w = written(&rec, &recipe, &reg);
+    let (e, c) = checkpoints_of(&rec, &w, 0).swap_remove(0);
+    let h = (recipe.bind(&reg, &rec, &[], HostOptions::default()))
+        .unwrap()
+        .host;
+    let root = h.index("late").unwrap();
+    let at = |consumed| h.checkpoint_from_data(root, consumed, e.observed, &c);
+    assert!(at(e.consumed).is_ok());
+    for off in [-1, 1] {
+        let why = at(e.consumed + off).err().unwrap().to_string();
+        assert!(why.contains("elsewhere"), "{off}: {why}");
+    }
+}
+
+#[test]
 fn a_recipe_listing_an_analysis_before_what_it_reads_writes_the_same_record_and_any_order_reads_it()
 {
     let (rec, recipe) = swd();

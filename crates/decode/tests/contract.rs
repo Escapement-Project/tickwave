@@ -12,7 +12,7 @@ use escapement_tickwave_decode::{
     Span, StackedDecoder, Status, Stop, StopReason, Tick, UpstreamDecl, Val, Value, Window, Wire,
     WireDecoder, name,
 };
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Some lines, each with its edges and gaps, read so many ticks of observations at a time.
 #[derive(Clone)]
@@ -65,6 +65,29 @@ impl Source for Lines {
 
     fn ports(&self) -> Vec<bool> {
         vec![true; self.lines.len()]
+    }
+
+    fn fork(&self) -> Option<Box<dyn Source>> {
+        Some(Box::new(self.clone()))
+    }
+}
+
+/// Lines, and how many ticks of observations each read asked for.
+#[derive(Clone)]
+struct Asked(Lines, Arc<Mutex<Vec<usize>>>);
+
+impl Source for Asked {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+        self.1.lock().unwrap().push(most);
+        self.0.window(from, upto, most)
+    }
+
+    fn binding(&self) -> Binding {
+        self.0.binding()
+    }
+
+    fn ports(&self) -> Vec<bool> {
+        self.0.ports()
     }
 
     fn fork(&self) -> Option<Box<dyn Source>> {
@@ -432,6 +455,7 @@ fn a_decoder_that_breaks_a_rule_stops_with_what_is_stacked_on_it_and_no_other() 
         let above_it = h.stopped(above).unwrap();
         assert_eq!((above_it.at, &above_it.why), (30, &StopReason::Upstream));
         // What it gave before stands, and reached those stacked on it.
+        assert!(h.start_frontier(bad) <= 30);
         for a in [bad, above] {
             assert_eq!(anchors(&h, a, FRAME), [10, 20]);
         }
@@ -793,6 +817,32 @@ fn a_frame_of_too_many_edges_is_cut_and_a_tick_of_as_many_is_lost() {
     // A gap right after it is one loss with it.
     let joined = dense(one_tick(), &[(21, 25)]);
     assert_eq!(joined, (vec![20], 20, vec![over(20, 25)]));
+
+    // However long a frame goes on, a read asks for no more than one may hold.
+    let asked = Arc::default();
+    let edges = 200_000;
+    let lines = vec![
+        line((0..edges).map(|k| 10 + k), &[], edges + 20),
+        line([5], &[], edges + 20),
+    ];
+    let source = Asked(
+        Lines {
+            lines,
+            most: 1 << 20,
+        },
+        Arc::clone(&asked),
+    );
+    let input = InputSpec::Wire {
+        source: Box::new(source),
+        local: None,
+    };
+    let mut h = Host::default();
+    let marks = Factory::frames::<Marks>();
+    h.add(name("marks"), marks, input, &[], all()).unwrap();
+    run_all(&mut h);
+    let asked = asked.lock().unwrap();
+    assert!(asked[0] < 1_000 && asked.iter().any(|&n| n > 10_000));
+    assert!(asked.iter().all(|&n| n <= most as usize + 1), "{asked:?}");
 }
 
 // ---- What a stacked decoder gets -----------------------------------------------------------------
@@ -978,6 +1028,35 @@ impl WireDecoder for Spans {
     }
 
     fn cut(&self, _: &mut Self::State, _: Cut, _: &mut Out<'_>) {}
+}
+
+#[test]
+fn a_decoder_added_where_only_a_window_was_derived_has_it_derived_again() {
+    let mut h = Host::default();
+    let w = wire(
+        &mut h,
+        Factory::frames::<Wrongs>(),
+        vec![clock(60, &[])],
+        1 << 20,
+        99,
+    )
+    .unwrap();
+    let window = over(200, 260);
+    let d = h.derive(w, window).unwrap();
+    h.run_until(|h| h.window_settled(d.window)).unwrap();
+    // The pass hasn't begun.
+    assert_eq!(h.consumed(w), Tick::MIN);
+    let counts = on(&mut h, w, "counts", Factory::items::<Counts>(), 0).unwrap();
+    // The window it isn't in is gone.
+    assert!(h.window_run(d.window, w).is_none());
+    let d = h.derive(w, window).unwrap();
+    h.run_until(|h| h.window_settled(d.window)).unwrap();
+    let run = h.window_run(d.window, counts).unwrap();
+    let there = run.store().items().values().map(|i| i.start);
+    let there: Vec<_> = there
+        .filter(|&at| window.start <= at && at < window.end)
+        .collect();
+    assert_eq!(there, [200, 210, 220, 230, 240, 250]);
 }
 
 /// Follows its upstream's items as they come, and gives nothing.
