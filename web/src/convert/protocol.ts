@@ -108,7 +108,8 @@ export interface Fields {
 export type Edit =
   | { op: "start"; recording: string; recording_id: string }
   | { op: "insert"; index: number; fields: Fields }
-  | { op: "replace"; index: number; fields: Fields }
+  /** Sets `fields` and takes out those `remove` names. The annotation's others stay as written. */
+  | { op: "change"; index: number; fields: Partial<Fields>; remove: string[] }
   | { op: "remove"; index: number }
   | { op: "move"; from: number; to: number }
   /** The file's `[[decode]]` tables become those of `recipe`, a view's `recipe`, or `tables`,
