@@ -875,6 +875,10 @@ export interface Source {
 
   /** Fetch what `info` and the coarse overview need, ahead of a view. Never rejects. */
   prefetch(): Promise<void>;
+
+  /** Lets go of what it holds of the recording, as no element shows it. A read after that takes up
+   * what it needs again. */
+  close?(): void;
 }
 
 /** The tick of sample i: first + floor(i * period), as FORMAT.md places it. */
@@ -909,7 +913,8 @@ export function sampleAtOrBefore(c: AnalogChannel, tick: number): number | null 
  * answer, which a refused cross-origin request looks like too), `TickwaveHttpError` (an answer that
  * was not the bytes), `TickwaveChanged` (another version of the file than the one first read),
  * `TickwaveNotRecording`, `TickwaveUnfinished` (a recording cut off before its footer, or still
- * being written), `TickwaveSidecarError`, `TickwaveNoLoader` (a URL no loader reads).
+ * being written), `TickwaveFault` (the decoder stopped on it, out of memory for one),
+ * `TickwaveSidecarError`, `TickwaveNoLoader` (a URL no loader reads).
  */
 export function named(name: string, message: string): Error {
   const e = new Error(message);

@@ -62,7 +62,7 @@ test("the footer: what the recording says, from one read at the end", async () =
 });
 
 test("the footer is parsed once: footerStart reads only the trailer, and the Recording the footer", () => {
-  const { footerStart, Recording } = wasm();
+  const { footerStart, Recording } = wasm()();
   const { footer } = layout(ONE);
   // A byte of the footer's header changed: the trailer still says where the footer starts.
   const bad = Uint8Array.from(ONE);
@@ -76,7 +76,7 @@ test("the footer is parsed once: footerStart reads only the trailer, and the Rec
 });
 
 test("a recording cut off before its footer is told from a file that isn't one: its magic first, and no trailer last", async () => {
-  const { cutOff } = wasm();
+  const { cutOff } = wasm()();
   const long = readFileSync(at("fixtures/swd50-cut.tickwave"));
   const cut = long.subarray(0, 60_000);
   const text = new TextEncoder().encode("not a recording\n".repeat(4000));
@@ -1162,7 +1162,9 @@ test("a crafted recording is refused with an error, and the module goes on decod
   }
   // Asked of what the recording doesn't hold, the decoder throws rather than reading out of
   // bounds.
-  const r = new (wasm().Recording)(ONE, ONE.length);
+  const api = wasm()();
+  api.setCacheBytes(1 << 20);
+  const r = new api.Recording(ONE, ONE.length);
   /** What `ask` gives once each range it says it lacks is handed in. */
   const read = <T>(ask: () => T | undefined): T => {
     for (let got = ask(); ; got = ask()) {

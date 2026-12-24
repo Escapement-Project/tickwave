@@ -1,17 +1,16 @@
 // The worker that holds the WASM decoder and every recording the page has opened. The page posts
 // requests; each answer goes back with its arrays transferred, not copied.
 
-import init, { cutOff, footerStart, Recording, setCacheBytes as setModuleBytes } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
 import { FileBytes, HttpBytes, openFresh, patient, type Bytes } from "./bytes.ts";
 import { handJson } from "./hand.ts";
-import { Opened, setCacheBytes, type WasmApi } from "./opened.ts";
+import { load, type Module } from "./instances.ts";
+import { Opened, setCacheBytes } from "./opened.ts";
 import { FIRST_READ, type Request, type Reply } from "./protocol.ts";
 
-let api: Promise<WasmApi> | null = null;
+let module: Promise<Module> | null = null;
 // By import.meta.url, never self.location: a page on another origin runs this module from a blob
 // of its own (client.ts), so self.location is that blob.
-const loadApi = () =>
-  (api ??= init({ module_or_path: new URL("./tickwave.wasm", import.meta.url) }).then(() => ({ footerStart, cutOff, Recording, setCacheBytes: setModuleBytes })));
+const loadModule = () => (module ??= load(new URL("./tickwave.wasm", import.meta.url)));
 
 const opened = new Map<string, Promise<Opened>>();
 const running = new Map<number, AbortController>();
@@ -43,13 +42,15 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
       if (m.cacheBytes) setCacheBytes(m.cacheBytes);
       let r = opened.get(m.key);
       if (!r) {
-        const open = async (bytes: Bytes) => Opened.open(await loadApi(), bytes, m.firstRead ?? FIRST_READ, m.maxDecoded);
+        const open = async (bytes: Bytes) => Opened.open(await loadModule(), bytes, m.firstRead ?? FIRST_READ, m.maxDecoded);
         r = m.file ? open(new FileBytes(m.file, m.file.name)) : openFresh((f) => open(new HttpBytes(m.url!, f)));
         opened.set(m.key, r);
         r.catch(() => opened.delete(m.key));
       }
       return (await r).info;
     }
+    case "close":
+      return (await recording(m.key)).close();
     case "edges":
       return (await recording(m.key)).edges(m.channel, m.start, m.end, signal);
     case "samples":

@@ -80,6 +80,14 @@ test("each input's ticks scale by its ratio, and a later input's clashing name t
   assert.deepEqual([1, 2, 199].map((k) => channelSampleTick(i, k)), [187, 375, 37_312]);
 });
 
+test("a merge that closes closes its inputs, those that can", async () => {
+  const [one, two] = [await input(analyser, "analyser"), await input(probe, "probe")];
+  let closed = 0;
+  const s = new MergedSource([one, { ...two, source: Object.assign(two.source, { close: () => void closed++ }) }]);
+  s.close();
+  assert.equal(closed, 1);
+});
+
 test("the level at a span's start counts the edges of the input tick it starts inside", async () => {
   const s = new MergedSource([await input(analyser, "analyser"), await input(probe, "probe")]);
   const info = s.mergedInfo;

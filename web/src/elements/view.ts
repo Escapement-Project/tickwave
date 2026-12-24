@@ -827,6 +827,7 @@ export class TickwaveView extends TickwaveElement {
     if (open && !this.#wasOpen) this.emit("tickwave-open", { src: this.getAttribute("src") });
     this.#wasOpen = open;
     const src = this.getAttribute("src");
+    this.showsRecording(open ? src : null);
     const annotations = this.getAttribute("annotations");
     const key = src ? `${src}\n${annotations ?? ""}` : "";
     // Another recording or sidecar starts without the last one's notice, collapsed or not. The

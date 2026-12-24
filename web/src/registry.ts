@@ -99,12 +99,53 @@ export async function sourceFor(url: URL, signal?: AbortSignal): Promise<Source>
   return sources.get(key)!;
 }
 
+/** How many elements show each recording, by its URL, and the timers of those about to close. */
+const shown = new Map<string, number>();
+const closing = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** How long a recording that nothing shows any more stays open: a reader who closes a reference's
+ * popover often opens it again. */
+const LINGER_MS = 10_000;
+
+/** Has the recording at `url` stay open while an element shows it, until the function given is called.
+ * With no other showing it, it then lets go of what it holds. */
+export function keepOpen(url: URL): () => void {
+  const key = url.href;
+  shown.set(key, (shown.get(key) ?? 0) + 1);
+  clearTimeout(closing.get(key));
+  closing.delete(key);
+  let kept = true;
+  return () => {
+    if (!kept) return;
+    kept = false;
+    const left = shown.get(key)! - 1;
+    if (left > 0) {
+      shown.set(key, left);
+      return;
+    }
+    shown.delete(key);
+    const close = () => {
+      closing.delete(key);
+      bundles.delete(key);
+      sources.get(key)?.close?.();
+    };
+    closing.set(key, setTimeout(close, LINGER_MS));
+  };
+}
+
+/** `read`, with the recording at `url` kept open until it settles: what a reference or a collapsed
+ * view reads closes again when nothing goes on to show it. */
+function reading<T>(url: URL, read: () => Promise<T>): Promise<T> {
+  const letGo = keepOpen(url);
+  return read().finally(letGo);
+}
+
 /** The recording's info, fetched once a URL. */
 export function infoFor(url: URL): Promise<RecordingInfo> {
   const key = url.href;
   let p = infos.get(key);
   if (!p) {
-    p = sourceFor(url).then((s) => s.info());
+    p = reading(url, () => sourceFor(url).then((s) => s.info()));
     infos.set(key, p);
     p.then(
       (info) => {
@@ -122,10 +163,10 @@ export function peekInfo(url: URL): RecordingInfo | null {
   return heads.get(url.href) ?? null;
 }
 
-function cached(key: string, load: () => Promise<Sidecar | null>): Promise<Sidecar | null> {
+function cached(key: string, recording: URL, load: () => Promise<Sidecar | null>): Promise<Sidecar | null> {
   let p = annotationLists.get(key);
   if (!p) {
-    p = load();
+    p = reading(recording, load);
     annotationLists.set(key, p);
     p.catch(() => annotationLists.delete(key));
   }
@@ -134,7 +175,7 @@ function cached(key: string, load: () => Promise<Sidecar | null>): Promise<Sidec
 
 /** The sidecar at `annotations`, resolved against the recording at `recording`. */
 export function annotationsFor(annotations: URL, recording: URL): Promise<Sidecar> {
-  return cached(`${annotations.href}\n${recording.href}`, async () => {
+  return cached(`${annotations.href}\n${recording.href}`, recording, async () => {
     const loader = await loaderFor(recording);
     if (!loader.annotations) throw new Error(`${recording.pathname}: no reader for its annotations`);
     return sidecarOf(await loader.annotations(annotations, recording, await sourceFor(recording)));
@@ -149,15 +190,17 @@ export function annotationsStarted(annotations: URL, recording: URL): Promise<Si
 
 /** The sidecar whose hand-written file is `text`, resolved against the recording at `recording`.
  * Not cached: an editor hands in a new text with each change. */
-export async function annotationsFromText(text: string, base: URL | null, recording: URL): Promise<Sidecar> {
-  const loader = await loaderFor(recording);
-  if (!loader.annotationsText) throw new Error(`${recording.pathname}: no reader for its annotations as text`);
-  return sidecarOf(await loader.annotationsText(text, base, recording, await sourceFor(recording)));
+export function annotationsFromText(text: string, base: URL | null, recording: URL): Promise<Sidecar> {
+  return reading(recording, async () => {
+    const loader = await loaderFor(recording);
+    if (!loader.annotationsText) throw new Error(`${recording.pathname}: no reader for its annotations as text`);
+    return sidecarOf(await loader.annotationsText(text, base, recording, await sourceFor(recording)));
+  });
 }
 
 /** The annotations bundled into the recording, or null. */
 export function bundledFor(recording: URL): Promise<Sidecar | null> {
-  return cached(`\n${recording.href}`, async () => {
+  return cached(`\n${recording.href}`, recording, async () => {
     const loader = await loaderFor(recording);
     const got = loader.bundled ? await loader.bundled(recording, await sourceFor(recording)) : null;
     return got && sidecarOf(got);
@@ -165,9 +208,11 @@ export function bundledFor(recording: URL): Promise<Sidecar | null> {
 }
 
 /** The hand-written file of the sidecar bundled into the recording, by name, or null. */
-export async function bundledHandFor(recording: URL): Promise<{ name: string; text: string } | null> {
-  const loader = await loaderFor(recording);
-  return loader.bundledHand ? loader.bundledHand(recording, await sourceFor(recording)) : null;
+export function bundledHandFor(recording: URL): Promise<{ name: string; text: string } | null> {
+  return reading(recording, async () => {
+    const loader = await loaderFor(recording);
+    return loader.bundledHand ? loader.bundledHand(recording, await sourceFor(recording)) : null;
+  });
 }
 
 /** What is read of a recording's bundled sidecar, for every element that shows it. */
@@ -194,7 +239,7 @@ export async function bundledIn(recording: URL, span: readonly [number, number] 
   const key = empty ? "" : String(span);
   let p = asked.get(key);
   if (!p) {
-    p = readBundle(recording, span).then((read) => {
+    p = reading(recording, () => readBundle(recording, span)).then((read) => {
       if (span && !empty) bundle.spans = joined([...bundle.spans, span]);
       return (bundle.read = read);
     });

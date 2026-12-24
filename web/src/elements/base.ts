@@ -3,7 +3,7 @@ import { parseSeries } from "../attributes.ts";
 import { onFaceChange, onFontsLoaded, onPixelRatioChange } from "../face.ts";
 import { resolvePalette, type Palette } from "../palette.ts";
 import type { Colour } from "../roles.ts";
-import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, sourceFor, type BundledRead } from "../registry.ts";
+import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, keepOpen, sourceFor, type BundledRead } from "../registry.ts";
 import { formatCount } from "../readouts.ts";
 import { named, type RecordingInfo, type Source } from "../source.ts";
 import { STALL_MS } from "../render/plot.ts";
@@ -199,6 +199,19 @@ export abstract class TickwaveElement extends HTMLElement {
 
   disconnectedCallback(): void {
     for (const u of this.#unsubscribe.splice(0)) u();
+    this.showsRecording(null);
+  }
+
+  /** The recording the element keeps open, and what lets it go. */
+  #kept: { readonly src: string; readonly letGo: () => void } | null = null;
+
+  /** Keeps the recording at `src` open, as the element shows it, in place of the one before; null
+   * for none. */
+  protected showsRecording(src: string | null): void {
+    const url = src === null ? null : absolute(src);
+    if (this.#kept?.src === url?.href) return;
+    this.#kept?.letGo();
+    this.#kept = url && { src: url.href, letGo: keepOpen(url) };
   }
 
   attributeChangedCallback(name: string, old: string | null, value: string | null): void {
