@@ -581,6 +581,46 @@ fn messages_point_at_what_the_author_wrote() {
     assert!(found.iter().all(|p| !p.contains(" at line ")), "{found:#?}");
 }
 
+/// A sidecar's TOML that doesn't read is refused on one line, the reason in it, from the TOML and
+/// from a page's JSON of it alike.
+#[test]
+fn a_refusal_of_the_toml_gives_its_reason_on_one_line() {
+    let no_id = HAND.replace(&format!("recording_id = \"{ID}\"\n"), "");
+    let says = "the TOML file: missing field `recording_id`, its recording's id, which Recording \
+                details and `tickwave info` give";
+    assert_eq!(problems(&no_id, GENERATED), [says]);
+    let from_json = escapement_tickwave_format::annotations::resolve_json(
+        "{\"format\": \"tickwave-annotations/1\"}",
+        &included(GENERATED),
+        &header(),
+        None,
+    );
+    assert_eq!(from_json.unwrap_err(), [says]);
+    // A key it doesn't know, on the third line of the first annotation's table.
+    let table = HAND.find("[[annotation]]").unwrap();
+    let line = HAND[..table].matches('\n').count() + 2;
+    let unknown = format!(
+        "{}[[annotation]]\nzop = 1\n{}",
+        &HAND[..table],
+        &HAND[table + "[[annotation]]\n".len()..]
+    );
+    let found = problems(&unknown, GENERATED);
+    assert!(
+        found[0].starts_with(&format!(
+            "the TOML file: line {line}, column 1: unknown field `zop`"
+        )),
+        "{found:#?}"
+    );
+    assert!(!found[0].contains('\n'), "{found:#?}");
+    // A key given twice is named, which the parser's reason leaves out.
+    let twice = HAND.replacen("recording_id", "format = \"x\"\nrecording_id", 1);
+    let found = problems(&twice, GENERATED);
+    assert!(
+        found[0].ends_with(", column 1, `format`: duplicate key"),
+        "{found:#?}"
+    );
+}
+
 #[test]
 fn a_recording_id_that_is_no_content_id_is_refused() {
     let hand = HAND.replace(

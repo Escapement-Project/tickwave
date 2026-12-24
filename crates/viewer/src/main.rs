@@ -70,7 +70,9 @@ const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, wi
 const PICK_HEIGHT: f32 = 160.0;
 /// The names Open… and Add… offer: a recording, its sidecar's files, a capture's, and a zip of
 /// them.
-const PICKED: [&str; 7] = ["tickwave", "toml", "jsonl", "zip", "sr", "vcd", "bin"];
+const PICKED: [&str; 8] = [
+    "tickwave", "toml", "jsonl", "zip", "sr", "vcd", "bin", "sal",
+];
 /// What Add… does, on hover and for a screen reader: the page's words for its control.
 const ADD: &str = "Add a capture or recording to merge with this one";
 const MORE_TO_ADD: &str = "More ways to add";
@@ -407,8 +409,13 @@ impl App {
                 return;
             }
             let taken = files::taken(&[filename(&capture)], Shown::Nothing);
-            if matches!(taken, Taken::Convert | Taken::Unzip { .. }) {
-                return self.take(ctx, vec![capture], None);
+            match taken {
+                Taken::Convert | Taken::Unzip { .. } => return self.take(ctx, vec![capture], None),
+                Taken::Refuse(files::LOGIC2_OWN) => {
+                    self.error = Some(files::LOGIC2_OWN.into());
+                    return;
+                }
+                _ => {}
             }
         }
         match (is_address(&text(&capture)), &sidecar) {

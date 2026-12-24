@@ -166,12 +166,46 @@ fn keep_known(fields: &mut Map, keys: &[&str], at: &str, left: &mut BTreeSet<Str
 /// in it is an error.
 #[cfg(feature = "toml")]
 fn hand_toml(hand: &str) -> Result<HandFile, String> {
+    let refused = |e: toml::de::Error| toml_refused(hand, &e);
     if newer(toml::from_str(hand).ok()) {
-        let mut file = toml_map(toml::from_str(hand).map_err(|e| e.to_string())?)?;
+        let mut file = toml_map(toml::from_str(hand).map_err(refused)?)?;
         known_file(&mut file, &HAND_KEYS, &mut BTreeSet::new());
-        return serde_json::from_value(Value::Object(file)).map_err(|e| e.to_string());
+        return serde_json::from_value(Value::Object(file)).map_err(|e| lacking(&e.to_string()));
     }
-    toml::from_str(hand).map_err(|e| e.to_string())
+    toml::from_str(hand).map_err(refused)
+}
+
+/// Why the TOML `text` was refused, on one line, the place before the reason. The error's own
+/// words draw the line of the text between the two, and a list that shows a few lines of them ends
+/// before the reason.
+#[cfg(feature = "toml")]
+fn toml_refused(text: &str, e: &toml::de::Error) -> String {
+    let reason = lacking(&e.message().replace('\n', ", "));
+    let span = e.span().unwrap_or_default();
+    // What the whole file lacks has no place in it: its span starts where the file does.
+    let before = match text.get(..span.start) {
+        Some(before) if !before.is_empty() => before,
+        _ => return reason,
+    };
+    let line = before.matches('\n').count() + 1;
+    let column = before.chars().rev().take_while(|&c| c != '\n').count() + 1;
+    // The words there, short ones, where the reason doesn't hold them: which key is given twice.
+    let there = (text.get(span).and_then(|s| s.lines().next()))
+        .filter(|s| !s.is_empty() && s.chars().count() <= 40 && !reason.contains(s));
+    match there {
+        Some(there) => format!("line {line}, column {column}, `{there}`: {reason}"),
+        None => format!("line {line}, column {column}: {reason}"),
+    }
+}
+
+/// `reason`, saying of a missing `recording_id` what it is and where to find it.
+fn lacking(reason: &str) -> String {
+    match reason {
+        "missing field `recording_id`" => "missing field `recording_id`, its recording's id, \
+                                           which Recording details and `tickwave info` give"
+            .into(),
+        _ => reason.to_owned(),
+    }
 }
 
 /// A TOML table as the JSON a page makes of it.
@@ -184,9 +218,14 @@ fn toml_map(table: toml::Table) -> Result<Map, String> {
     }
 }
 
-/// As `hand_toml`, from the JSON a page made of the TOML.
-fn hand_json(hand: &str) -> serde_json::Result<HandFile> {
-    known_json(hand, &HAND_KEYS)
+/// As `hand_toml`, from the JSON a page made of the TOML. A problem gives no position: it would be
+/// one in the JSON, which its author doesn't have.
+fn hand_json(hand: &str) -> Result<HandFile, String> {
+    known_json(hand, &HAND_KEYS).map_err(|e| {
+        let text = e.to_string();
+        let at = format!(" at line {} column {}", e.line(), e.column());
+        lacking(text.strip_suffix(&at).unwrap_or(&text))
+    })
 }
 
 /// A generator file's first line, as `hand_toml` reads the hand-written file.
@@ -1198,15 +1237,7 @@ pub fn resolve_json(
 ) -> Result<Checked, Vec<String>> {
     match hand_json(hand) {
         Ok(file) => resolve_file(file, included, header, recording_file),
-        // The position is in the JSON the page made from the TOML, not in any file its author has.
-        Err(e) => {
-            let text = e.to_string();
-            let at = format!(" at line {} column {}", e.line(), e.column());
-            Err(vec![format!(
-                "the TOML file: {}",
-                text.strip_suffix(&at).unwrap_or(&text)
-            )])
-        }
+        Err(e) => Err(vec![format!("the TOML file: {e}")]),
     }
 }
 
@@ -1483,18 +1514,10 @@ pub fn resolve_apart_json<'a>(
 ) -> Apart<'a> {
     match hand_json(hand) {
         Ok(file) => apart(file, included, header, targets),
-        Err(e) => {
-            // The position is in the JSON the page made from the TOML, as in `resolve_json`.
-            let text = e.to_string();
-            let at = format!(" at line {} column {}", e.line(), e.column());
-            Apart {
-                problems: vec![format!(
-                    "the TOML file: {}",
-                    text.strip_suffix(&at).unwrap_or(&text)
-                )],
-                ..Apart::default()
-            }
-        }
+        Err(e) => Apart {
+            problems: vec![format!("the TOML file: {e}")],
+            ..Apart::default()
+        },
     }
 }
 

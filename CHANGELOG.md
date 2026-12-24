@@ -198,6 +198,10 @@ On the Open page, a row dragged by its grip goes as far as you drag it. It stopp
 In a view of a few rows, the label at the pointer goes over the time axis when its lines don't fit
 beside the row. It went on one line over the next row, where the edge you want next can be.
 
+Three refusals say what to do. A Logic 2 `.sal` file gets the steps to export one tickwave reads. A
+sidecar opened with a capture is listed as left out, where it was ignored. And a sidecar's TOML that
+doesn't read gives the reason on one line: the native viewer's list ended before it.
+
 While the Open page previews a merge, "Add decoder…" and the panel say to save the merge first. The
 menu's entry did nothing.
 

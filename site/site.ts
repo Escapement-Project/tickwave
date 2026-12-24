@@ -11,7 +11,7 @@ import { githubAttachment } from "./attachment.ts";
 import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
-import { NOTHING_HERE, RECORDING, ZIP, added, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
+import { NOTHING_HERE, RECORDING, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, type Kept, type Note } from "./carry.ts";
@@ -507,13 +507,14 @@ function openPage(): void {
     kind = chosen.kind;
     files = chosen.files.map((i) => list[i]);
     stem = chosen.stem;
+    const beside = besideCapture(list.map((f) => f.name)).map(([name, reason]) => ({ name, reason }));
     job({ op: "describe", kind, files }, (m) => {
       if (m.op === "described") {
         end();
         // Every channel at once, as the capture names them: the view shows the result, and the
         // table under it shapes the next conversion.
-        lastDescribed = m.described;
-        if (show(m.described)) run(settings() as Settings);
+        lastDescribed = { ...m.described, skipped: [...m.described.skipped, ...beside] };
+        if (show(lastDescribed)) run(settings() as Settings);
       } else if (m.op === "failed") {
         end();
         say(unread(kind, files[0].name, m.message));

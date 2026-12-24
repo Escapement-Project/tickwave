@@ -183,8 +183,18 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
 
   await page.locator("#files").setInputFiles(notes);
   await expect(problem).toHaveText(/^There's nothing here to open or convert/);
+  const sal = join(dir, "session.sal");
+  writeFileSync(sal, "PK");
+  await page.locator("#files").setInputFiles(sal);
+  await expect(problem).toHaveText(/^tickwave doesn't read Logic 2's own .sal files\..*Export Raw Data/);
   await page.locator("#files").setInputFiles([join(DATA, "import/marker.sr"), join(DATA, "import/marker.vcd")]);
   await expect(problem).toHaveText(/^Choose one capture at a time/);
+  // A sidecar chosen with a capture: the capture converts, and its list says what it left out.
+  const sidecar = join(dir, "marker.annotations.toml");
+  writeFileSync(sidecar, "");
+  await page.locator("#files").setInputFiles([join(DATA, "import/marker.vcd"), sidecar]);
+  await converted(page);
+  await expect(page.locator("#skipped")).toHaveText("Left out: marker.annotations.toml: a sidecar opens only with the recording it names.");
   await page.locator("#files").setInputFiles([join(DATA, "saleae/identify-swd/digital_3_0.bin"), bad]);
   await converted(page);
   await expect(problem).toBeHidden();

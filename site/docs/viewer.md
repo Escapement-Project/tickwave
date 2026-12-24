@@ -862,15 +862,20 @@ Each case gives what you see, why it happens, and what to do.
 - **"… changed on the server while it was read: reload the page."** Another recording took its place
   on the server after the page opened it. Reload the page to read the new one.
 - **"There's nothing here to open or convert."** The files are neither a recording nor a capture
-  the page reads. Logic 2's own `.sal` files are one of these, so export the capture from Logic 2
-  as binary raw data first ([Converting a capture](converter.md#converting-a-capture)).
+  the page reads.
+- **"tickwave doesn't read Logic 2's own .sal files."** Export the capture from Logic 2 as binary
+  raw data, as the message says ([Converting a capture](converter.md#converting-a-capture)).
+- **"Left out: …: a sidecar opens only with the recording it names."** You opened a sidecar with a
+  capture. The capture converts without it, as a sidecar gives the id of the recording it's for. Add
+  its notes and decoders in the viewer, and Save puts them in the recording.
 - **"… couldn't be unzipped"** The zip holds two files with the same name, a file that's encrypted,
   or one compressed some other way than stored or deflated, and the page says which. Zip the files
   again with no password and no two files of one name, as common zip tools write them.
 - **"… holds nothing to open or convert"** The zip holds no recording and no capture.
 - **"The sidecar has problems, so the recording shows without its annotations:"** and a list. Mend
   each problem the list names. [`tickwave annotations check`](converter.md#checking-a-sidecar)
-  lists the same problems.
+  lists the same problems. A sidecar you write by hand needs the recording's id as `recording_id`,
+  which Recording details and `tickwave info` give.
 - **A row that says it's unavailable.** The recording holds a channel this viewer can't read, such
   as one a newer tool wrote in a way this version doesn't know. Its row keeps its place, but
   nothing of it is drawn. Annotations that name it are left out, and a note under the view says
