@@ -2,7 +2,7 @@
 //! to those stacked on it as it comes, so a chain has nothing waiting between two steps.
 
 use super::{
-    AnalysisId, Bound, Host, Input, ReadError, Run, RunId, Slot, Window,
+    AnalysisId, Bound, Host, Input, ReadError, Run, RunId, Slot,
     lines::{Fed, Lines},
 };
 use crate::{
@@ -254,12 +254,7 @@ impl Host {
             return Ok(());
         };
         let read = match &mut hand {
-            Hand::Wire(lines) => self.read_window(id, lines).map(|window| {
-                if let Some(w) = window {
-                    lines.read(w);
-                    self.feed(id, lines);
-                }
-            }),
+            Hand::Wire(lines) => self.read_window(id, lines).map(|()| self.feed(id, lines)),
             Hand::Items(_) => Ok(()),
         };
         if let Some(r) = self.run_of_mut(id) {
@@ -268,8 +263,8 @@ impl Host {
         read
     }
 
-    /// Reads the next window of run `id`'s input: none for a run that reads no lines.
-    fn read_window(&mut self, id: RunId, lines: &Lines) -> Result<Option<Window>, ReadError> {
+    /// Reads the next window of run `id`'s input into `lines`.
+    fn read_window(&mut self, id: RunId, lines: &mut Lines) -> Result<(), ReadError> {
         let a = id.analysis.index();
         let (from, most) = lines.wants();
         let chain = (self.chains.iter()).position(|c| c.id.generation == id.generation);
@@ -282,11 +277,11 @@ impl Host {
         let source = match (chain, &mut self.analyses[a].input) {
             (Some(k), _) => &mut self.chains[k].source,
             (None, Input::Wire(source)) => source,
-            (None, Input::Upstream { .. }) => return Ok(None),
+            (None, Input::Upstream { .. }) => return Ok(()),
         };
-        let mut w = (source.window(from, far, most)).map_err(|why| ReadError { run: id, why })?;
-        w.clip(from);
-        Ok(Some(w))
+        lines
+            .read(|w| source.window(from, far, most, w))
+            .map_err(|why| ReadError { run: id, why })
     }
 
     /// Has run `id` take what `lines` was given.

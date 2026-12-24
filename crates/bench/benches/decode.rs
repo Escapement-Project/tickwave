@@ -131,7 +131,13 @@ impl Wires {
 }
 
 impl Source for Wires {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         let before = self.events.partition_point(|e| e.0 < from);
         let full = self.events.get(before.saturating_add(most));
         let upto = full.map_or(upto, |e| e.0.min(upto));
@@ -139,7 +145,7 @@ impl Source for Wires {
             let last = self.events[..before].iter().rev().find(|e| e.1 == port);
             (from > 0).then(|| last.is_some_and(|e| e.2))
         };
-        let mut w = Window::new(upto, (0..self.ports).map(level));
+        w.begin(upto, (0..self.ports).map(level));
         if from <= 0 {
             for port in 0..self.ports {
                 w.found(0, port, false);
@@ -152,7 +158,7 @@ impl Source for Wires {
         if self.end < upto {
             w.end = Some(self.end);
         }
-        Ok(w)
+        Ok(())
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -182,12 +188,18 @@ struct Line {
 }
 
 impl Source for Line {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         let before = self.edges.partition_point(|&e| e < from);
         let full = self.edges.get(before.saturating_add(most));
         let upto = full.map_or(upto, |&e| e.min(upto));
         let level = self.high ^ (before % 2 == 1);
-        let mut w = Window::new(upto, [(from > 0).then_some(level)]);
+        w.begin(upto, [(from > 0).then_some(level)]);
         if from <= 0 {
             w.found(0, 0, self.high);
         }
@@ -199,7 +211,7 @@ impl Source for Line {
         if self.end < upto {
             w.end = Some(self.end);
         }
-        Ok(w)
+        Ok(())
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {

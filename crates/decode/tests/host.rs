@@ -852,9 +852,15 @@ fn quiet_line() -> Line {
 struct Noted(Line, Arc<Mutex<Vec<(Tick, Tick)>>>, Option<TickLength>);
 
 impl Source for Noted {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         self.1.lock().unwrap().push((from, upto));
-        self.0.window(from, upto, most)
+        self.0.window(from, upto, most, w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {

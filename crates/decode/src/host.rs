@@ -49,10 +49,17 @@ pub struct RunId {
 
 /// Where a wire analysis's input comes from.
 pub trait Source: Send {
-    /// What its ports do in `from..upto`, or up to where a live recording is settled, over at most
-    /// `most` ticks at which a port changes, is found or is lost. Past that, the window ends at the
-    /// next such tick, and holds at least one.
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError>;
+    /// Tells `w`, which the host lends it empty, what its ports do in `from..upto`, or up to where a
+    /// live recording is settled: [`Window::begin`] first, then what comes after. That is over at
+    /// most `most` ticks at which a port changes, is found or is lost. Past that, the window ends at
+    /// the next such tick, and holds at least one.
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError>;
 
     /// What the source reads, its recording and channels, which checkpoints are keyed by: a
     /// checkpoint restores only onto a source whose binding is equal to its own.

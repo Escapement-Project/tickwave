@@ -175,6 +175,14 @@ impl Feed {
         self.edges.extend_from_slice(edges);
     }
 
+    /// As `edges`, of all that `edges` holds. It's left empty.
+    pub fn take(&mut self, edges: &mut Vec<Edge>) {
+        match self.edges.is_empty() {
+            true => std::mem::swap(&mut self.edges, edges),
+            false => self.edges.append(edges),
+        }
+    }
+
     /// Every edge before `to` has been given, and none at or after it.
     pub fn known(&mut self, to: Tick) {
         self.known = self.known.max(to);

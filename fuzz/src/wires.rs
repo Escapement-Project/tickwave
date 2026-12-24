@@ -95,13 +95,19 @@ pub(crate) struct Wires {
 }
 
 impl Source for Wires {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         let read = |port| self.without != Some(port);
         let before = |(port, line): (u8, &Line)| {
             let level = line.level_at(from - 1).filter(|_| from - 1 < self.end);
             level.filter(|_| read(port))
         };
-        let mut w = Window::new(upto, (0..).zip(&self.lines).map(before));
+        w.begin(upto, (0..).zip(&self.lines).map(before));
         let mut points = vec![];
         for (port, line) in (0..).zip(&self.lines).filter(|&(port, _)| read(port)) {
             let inside = |t: Tick| from <= t && t < upto && t < self.end;
@@ -142,7 +148,7 @@ impl Source for Wires {
             }
         }
         w.end = (self.end < w.upto).then_some(self.end);
-        Ok(w)
+        Ok(())
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {

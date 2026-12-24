@@ -60,19 +60,17 @@ impl Known {
 }
 
 impl Window {
-    /// A window up to `upto` in which nothing happens. `ports` gives each port's level just before
-    /// it, None where that isn't known.
-    pub fn new(upto: Tick, ports: impl IntoIterator<Item = Option<bool>>) -> Self {
+    /// Makes it one up to `upto` in which nothing happens. `ports` gives each port's level just
+    /// before it, None where that isn't known.
+    pub fn begin(&mut self, upto: Tick, ports: impl IntoIterator<Item = Option<bool>>) {
         let mut starts = Known::default();
         for (port, level) in (0..LINES_AT_MOST as u8).zip(ports) {
             starts.set(bit(port), level);
         }
-        Self {
-            upto,
-            starts,
-            now: starts,
-            ..Self::default()
-        }
+        (self.upto, self.end) = (upto, None);
+        (self.starts, self.now) = (starts, starts);
+        self.edges.clear();
+        self.seams.clear();
     }
 
     /// `port` changes to `level` at `at`. One that's there already, or isn't known, doesn't change.

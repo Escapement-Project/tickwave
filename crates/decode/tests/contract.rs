@@ -22,7 +22,13 @@ struct Lines {
 }
 
 impl Source for Lines {
-    fn window(&mut self, from: Tick, mut upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        mut upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         let most = most.min(self.most);
         // Each line's window ends where it has `most` ticks. The least of them is all lines'.
         for l in &self.lines {
@@ -36,12 +42,12 @@ impl Source for Lines {
         }
         points.sort_by_key(|&(_, (at, ..))| at);
         let before = |l: &common::Line| l.level_at(from - 1).filter(|_| from > 0);
-        let mut w = Window::new(upto, self.lines.iter().map(before));
+        w.begin(upto, self.lines.iter().map(before));
         for (port, point) in points {
-            common::tell(&mut w, port, point);
+            common::tell(w, port, point);
         }
         w.end = self.lines.last().map(|l| l.end).filter(|&end| end < upto);
-        Ok(w)
+        Ok(())
     }
 
     fn binding(&self) -> Binding {
@@ -62,9 +68,15 @@ impl Source for Lines {
 struct Asked(Lines, Arc<Mutex<Vec<usize>>>);
 
 impl Source for Asked {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         self.1.lock().unwrap().push(most);
-        self.0.window(from, upto, most)
+        self.0.window(from, upto, most, w)
     }
 
     fn binding(&self) -> Binding {
@@ -1614,13 +1626,13 @@ impl Script {
 }
 
 impl Source for Script {
-    fn window(&mut self, _: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
-        let mut w = Window::new(upto, self.starts.iter().copied());
+    fn window(&mut self, _: Tick, upto: Tick, _: usize, w: &mut Window) -> Result<(), SourceError> {
+        w.begin(upto, self.starts.iter().copied());
         for &(port, point) in &self.points {
-            common::tell(&mut w, port, point);
+            common::tell(w, port, point);
         }
         w.end = Some(self.end);
-        Ok(w)
+        Ok(())
     }
 
     fn binding(&self) -> Binding {
@@ -1850,16 +1862,29 @@ fn lines_text(lines: &[common::Line]) -> Vec<(&[Tick], &[Span])> {
     lines.iter().map(|l| (&l.edges[..], &l.gaps[..])).collect()
 }
 
-/// `Lines` whose every third read fails.
+/// `Lines` that tells nothing the first and the third time it's asked for each read, and fails the
+/// second, once it has told of a loss and an end that aren't there.
 #[derive(Clone)]
 struct Fails(Lines, usize);
 
 impl Source for Fails {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         self.1 += 1;
-        match self.1 % 3 {
-            0 => Err(SourceError::new(std::io::Error::other("no bytes"))),
-            _ => self.0.window(from, upto, most),
+        match self.1 % 4 {
+            1 | 3 => Ok(()),
+            2 => {
+                w.begin(from + 2, [Some(true)]);
+                w.lost(from + 1, 0);
+                w.end = Some(from + 2);
+                Err(SourceError::new(std::io::Error::other("no bytes")))
+            }
+            _ => self.0.window(from, upto, most, w),
         }
     }
 
@@ -1873,10 +1898,10 @@ impl Source for Fails {
 }
 
 #[test]
-fn a_read_that_fails_is_made_again() {
+fn a_read_that_fails_or_tells_nothing_is_made_again() {
     let lines = Lines {
         lines: vec![clock(40, &[(105, 125)])],
-        most: 1,
+        most: 3,
     };
     let of = |source: Box<dyn Source>| {
         let mut h = Host::default();
@@ -1891,9 +1916,13 @@ fn a_read_that_fails_is_made_again() {
         while h.finished(a).is_none() {
             steps += 1;
             assert!(steps < 1000, "a read isn't made again");
+            let before = h.checkpoint_data(a);
             match h.step() {
                 Ok(_) => {}
-                Err(e) if e.to_string().contains("no bytes") => failed += 1,
+                Err(e) if e.to_string().contains("no bytes") => {
+                    failed += 1;
+                    assert_eq!(h.checkpoint_data(a), before);
+                }
                 Err(e) => panic!("{e}"),
             }
         }

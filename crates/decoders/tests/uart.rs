@@ -213,8 +213,14 @@ fn a_rate_off_by_less_than_the_frames_tolerance_reads_every_byte() {
 struct Ticked(Wires, Option<TickLength>);
 
 impl Source for Ticked {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
-        self.0.window(from, upto, most)
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        self.0.window(from, upto, most, w)
     }
     fn binding(&self) -> Binding {
         self.0.binding()
@@ -1415,8 +1421,14 @@ fn a_rate_item_says_what_its_bytes_are_read_at_or_why_none_are() {
 struct Slow(Wires);
 
 impl Source for Slow {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
-        self.0.window(from, upto.min(from + 1_000), most)
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        self.0.window(from, upto.min(from + 1_000), most, w)
     }
     fn binding(&self) -> Binding {
         self.0.binding()

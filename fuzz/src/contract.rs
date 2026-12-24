@@ -626,14 +626,20 @@ struct Cuts {
 }
 
 impl Source for Cuts {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         let cut = self.reads.get(self.next % self.reads.len().max(1));
         self.next += 1;
         let most = match cut {
             Some(&n) if n < ODD => most.min(usize::from(n % 16) + 1),
             _ => most,
         };
-        self.inner.window(from, upto, most)
+        self.inner.window(from, upto, most, w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
