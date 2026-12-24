@@ -6,9 +6,11 @@
 // A request URL with `after=N` makes every Range read past the Nth for its tag wait `stall`
 // milliseconds, then fail with status `fail` or be answered; with `until=M`, only the reads up to
 // the Mth. With `then=PATH`, web/PATH takes a recording's place once GET /__replace?tag=X has named
-// its tag, and each of the two has an ETag and a Last-Modified of its own. `fresh` lets the browser's
-// cache keep the answers. /named/<path>/<name> serves web/<path> under another name: a recording
-// without a title of its own takes its file's name as one.
+// its tag, and each of the two has an ETag and a Last-Modified of its own. With `copies=N`, a tag's
+// recordings come from N copies by turns, each with an ETag and a Last-Modified of its own. `fresh`
+// lets the browser's cache keep the answers for ten minutes, and `fresh=N` for N seconds, after
+// which it asks whether they still hold. /named/<path>/<name> serves web/<path> under another name:
+// a recording without a title of its own takes its file's name as one.
 //
 //   node e2e/server.ts
 
@@ -26,6 +28,7 @@ interface Entry {
 const log: Entry[] = [];
 const rangeReads = new Map<string, number>();
 const replaced = new Set<string>();
+const turns = new Map<string, number>();
 
 function serve(port: number, acceptRanges: boolean, cors = false): void {
   createServer((req, res) => {
@@ -44,7 +47,8 @@ function serve(port: number, acceptRanges: boolean, cors = false): void {
     const entry: Entry = { port, url: req.url ?? "/", range: req.headers.range ?? null, status: 0 };
     log.push(entry);
     res.on("finish", () => (entry.status = res.statusCode));
-    res.setHeader("cache-control", url.searchParams.has("fresh") ? "max-age=600" : "no-store");
+    const fresh = url.searchParams.get("fresh");
+    res.setHeader("cache-control", fresh === null ? "no-store" : `max-age=${fresh || 600}`);
     if (cors) res.setHeader("access-control-allow-origin", "*");
     if (cors && req.method === "OPTIONS") {
       res.statusCode = 405;
@@ -59,6 +63,14 @@ function serve(port: number, acceptRanges: boolean, cors = false): void {
     if (then !== null) {
       res.setHeader("etag", second ? '"second"' : '"first"');
       res.setHeader("last-modified", second ? "Thu, 02 Jan 2025 00:00:00 GMT" : "Wed, 01 Jan 2025 00:00:00 GMT");
+    }
+    const copies = Number(url.searchParams.get("copies"));
+    if (copies > 0 && path.endsWith(".tickwave")) {
+      const tag = url.searchParams.get("tag") ?? "";
+      const turn = turns.get(tag) ?? 0;
+      turns.set(tag, turn + 1);
+      res.setHeader("etag", `"copy-${turn % copies}"`);
+      res.setHeader("last-modified", new Date(Date.UTC(2025, 0, 1, 0, 0, turn % copies)).toUTCString());
     }
     const answer = () =>
       send(req, second ? then : path, { root, acceptRanges, etag: false, lastModified: false, cacheControl: false })

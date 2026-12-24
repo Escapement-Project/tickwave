@@ -22,8 +22,10 @@ async function recording(key: string): Promise<Opened> {
   return r;
 }
 
+/** The text at `url`, as the server has it: a sidecar from the browser's cache can be for the
+ * recording an open one took the place of. */
 async function fetchText(url: string, signal: AbortSignal): Promise<string> {
-  const r = await fetch(url, { signal });
+  const r = await fetch(url, { signal, cache: "no-cache" });
   if (!r.ok) throw new Error(`${decodeURIComponent(new URL(url).pathname)}: HTTP ${r.status}`);
   return r.text();
 }

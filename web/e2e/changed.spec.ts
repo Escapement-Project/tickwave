@@ -84,6 +84,32 @@ for (const [where, site] of [
     await drawn(page);
   });
 
+  // Chromium then asks for the end the shorter one had, and shows an answer from another site what
+  // size that was.
+  test(`a recording on ${where}, replaced by a longer one after a visit, opens on the next`, async ({ page, context }, info) => {
+    const tag = tagOf(`longer-${site ? "other" : "own"}`, info);
+    await page.goto(`${url(tag, RECORD)}&fresh=0`);
+    await drawn(page);
+    await replace(tag);
+    const next = await context.newPage();
+    await next.goto(`${url(tag, RECORD)}&fresh=0`);
+    await drawn(next);
+    await show(next, MIDDLE);
+    await drawn(next);
+  });
+
+  test(`a recording on ${where}, from copies on several servers, is read and decoded`, async ({ page }, info) => {
+    for (const copies of [2, 3]) {
+      await page.goto(`${url(tagOf(`copies-${copies}-${site ? "other" : "own"}`, info), LONG)}&fresh&copies=${copies}`);
+      await drawn(page);
+      await show(page, MIDDLE);
+      await drawn(page);
+      await decode(page);
+      await expect.poll(() => decoding(page), SOON).toBe(1);
+      await drawn(page);
+    }
+  });
+
   for (const fresh of ["", "&fresh"]) {
     test(`a recording on ${where}, published again as it was, is read on and decoded${fresh && ", from a browser's cache that holds the first"}`, async ({ page }, info) => {
       const tag = tagOf(`again${fresh && "-fresh"}-${site ? "other" : "own"}`, info);
@@ -113,19 +139,33 @@ for (const [where, site] of [
   }
 }
 
+test("a sidecar the browser's cache still holds is asked for again by the next page", async ({ page, context }, info) => {
+  const tag = tagOf("sidecar", info);
+  const sidecar = `fixtures/identify-swd.annotations.toml?tag=${tag}&fresh`;
+  const asked = async () => ((await (await fetch(`http://127.0.0.1:8124/__log?tag=${tag}`)).json()) as { url: string }[]).filter((e) => e.url.startsWith("/fixtures/")).length;
+  let before = 0;
+  // Another page: a browser asks again by itself where one page loads an address twice.
+  for (const p of [page, await context.newPage()]) {
+    await p.goto(`/e2e/pages/view.html?open&annotations=${encodeURIComponent(sidecar)}`);
+    await drawn(p);
+    expect(await asked()).toBeGreaterThan(before);
+    before = await asked();
+  }
+});
+
 /** Binds a decode of the recording, puts `then` in its place, and binds one with a setting its decode
  * record doesn't hold, whose pass reads the channels from their start. Gives what the page is told
  * of a failure, and the bytes the passes read by themselves. */
-async function pass(page: Page, tag: string, then: string) {
+async function pass(page: Page, tag: string, then: string, { more = "", swap = true } = {}) {
   await page.goto("/e2e/pages/decode.html");
   await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready === true);
   const bind = (name: string, settings: Record<string, number>) =>
     page.evaluate(
       async ([name, src, table]) => void (await (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.bind(name, src, [table], [])),
-      [name, `/${RECORD}?tag=${tag}&then=/${then}`, { id: "wire", decoder: "swd", version: 1, label: null, inputs: { SWCLK: "SWCLK", SWDIO: "SWDIO" }, settings }] as const,
+      [name, `/${RECORD}?tag=${tag}&then=/${then}${more}`, { id: "wire", decoder: "swd", version: 1, label: null, inputs: { SWCLK: "SWCLK", SWDIO: "SWDIO" }, settings }] as const,
     );
   await bind("a", {});
-  await replace(tag);
+  if (swap) await replace(tag);
   await bind("b", { turnaround: 2 });
   return {
     failed: () =>
@@ -145,4 +185,26 @@ test("a recording published again as it was while it is decoded: a forward pass 
   // Both channels to their ends.
   await expect.poll(read, SOON).toBeGreaterThan(300_000);
   expect(await failed()).toEqual([]);
+});
+
+test("a recording decoded from copies on several servers: a forward pass reads on", async ({ page }, info) => {
+  for (const copies of [2, 3]) {
+    const { failed, read } = await pass(page, tagOf(`pass-copies-${copies}`, info), RECORD, { more: `&copies=${copies}`, swap: false });
+    await expect.poll(read, SOON).toBeGreaterThan(300_000);
+    expect(await failed()).toEqual([]);
+  }
+});
+
+// Chromium then holds the first version's ranges, and has the server send all of the second.
+test("a recording published again after a visit that decoded it: the next visit's pass doesn't download it whole", async ({ page, context }, info) => {
+  const tag = tagOf("pass-visit", info);
+  const first = await pass(page, tag, RECORD, { more: "&fresh=0", swap: false });
+  await expect.poll(first.read, SOON).toBeGreaterThan(300_000);
+  const statuses = async () => ((await (await fetch(`http://127.0.0.1:8124/__log?tag=${tag}`)).json()) as { url: string; status: number }[]).filter((e) => e.url.startsWith(`/${RECORD}`)).map((e) => e.status);
+  const before = (await statuses()).length;
+  await replace(tag);
+  const next = await pass(await context.newPage(), tag, RECORD, { more: "&fresh=0" });
+  await expect.poll(next.read, SOON).toBeGreaterThan(300_000);
+  expect((await statuses()).slice(before)).not.toContain(200);
+  expect(await next.failed()).toEqual([]);
 });

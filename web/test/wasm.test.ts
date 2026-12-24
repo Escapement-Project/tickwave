@@ -510,12 +510,13 @@ test("HTTP: a file shorter than the first read is read whole once, and not again
   assert.deepEqual(s.log, [`bytes=-${FIRST_READ}`, `bytes=0-${ONE.length - 1}`]);
 });
 
-test("HTTP: a server that ignores Range sends the whole file once, and it serves every read", async () => {
+test("HTTP: a server that ignores Range is asked again past the browser's cache, and the file it sends then serves every read", async () => {
   const s = server(NINE, { ranges: false });
   const r = await Opened.open(wasm(), s.bytes, 1024);
   const all = await r.edges(0, 0, r.info.length);
   assert.equal(all.ticks.length, 15286);
-  assert.deepEqual(s.log, ["bytes=-1024"]);
+  assert.deepEqual(s.log, ["bytes=-1024", "bytes=-1024"]);
+  assert.equal(s.aborted(), 1);
 });
 
 test("HTTP: the end it hands on is what it read of the end, and of a file sent whole its last MiB at most", async () => {
@@ -555,11 +556,12 @@ test("HTTP, another origin: a file no longer than the first read is read once fr
   assert.equal(s.aborted(), 0);
 });
 
-test("HTTP, another origin: a server that ignores Range sends the whole file once", async () => {
+test("HTTP, another origin: a server that ignores Range is asked again, and the file it sends then serves every read", async () => {
   const s = server(NINE, { ranges: false, other: true });
   const r = await Opened.open(wasm(), s.bytes, 1024);
   assert.equal((await r.edges(0, 0, r.info.length)).ticks.length, 15286);
-  assert.deepEqual(s.log, ["bytes=0-"]);
+  assert.deepEqual(s.log, ["bytes=0-", "bytes=0-"]);
+  assert.equal(s.aborted(), 1);
 });
 
 test("HTTP, another origin: an answer of the wrong length, or one with no size, is refused", async () => {

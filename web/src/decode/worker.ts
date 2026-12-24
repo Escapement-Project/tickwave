@@ -93,6 +93,9 @@ function syncHttp(url: string, http: HttpBytes, timeout: number, counts: Counts,
     x.responseType = "arraybuffer";
     x.timeout = timeout;
     x.setRequestHeader("Range", `bytes=${from}-${to - 1}`);
+    // Past the browser's cache, as the reads ahead go: Chromium's can have the whole file sent, and
+    // this read can't stop that. Across origins the header takes a preflight.
+    if (!http.otherOrigin) x.setRequestHeader("Cache-Control", "no-cache");
     try {
       x.send();
     } catch (e) {
@@ -103,23 +106,30 @@ function syncHttp(url: string, http: HttpBytes, timeout: number, counts: Counts,
     return x;
   };
   const judge = (x: XMLHttpRequest) => versions.judge(x.status, (h) => x.getResponseHeader(h), true);
-  /** Reads the file's end again. It can come from the browser's cache, which this has no way past:
-   * then it proves the version the cache holds, which is the one the reads get. */
-  const same = (): boolean => {
-    const { end } = http;
-    if (!end) return false;
-    const x = send(...pastEnd(end));
-    return http.proves(end, x.status, (h) => x.getResponseHeader(h), x.response as ArrayBuffer);
+  /** Whether `x`, an answer to a read of the file's end or the whole file, has the end held. */
+  const proves = (x: XMLHttpRequest) => http.proves(http.end!, x.status, (h) => x.getResponseHeader(h), x.response as ArrayBuffer);
+  /** An answer for [from, to) from the file `http` reads, by the same steps as its own (`#get`).
+   * Across origins the file's end can come from the browser's cache: it then settles the version
+   * the cache holds, which is the one the reads come under. */
+  const get = (from: number, to: number): XMLHttpRequest => {
+    let x = send(from, to);
+    if (x.status === 200 && (x.response as ArrayBuffer).byteLength > FIRST_READ) x = send(from, to);
+    for (let round = 0; ; round++) {
+      let is = judge(x);
+      if (is === "unsure") {
+        const loose = versions.loose(round);
+        if (!proves(x.status === 200 ? x : send(...pastEnd(http.end!)))) is = "changed";
+        else if (x.status === 200) is = "same";
+        else if ((is = judge(x)) === "unsure" && loose) is = "same";
+      }
+      if (is === "changed") throw http.changed();
+      if (is === "same") return x;
+      x = send(from, to);
+    }
   };
   return (from: number, to: number): Uint8Array => {
     if (all) return all.slice(from, to);
-    let x = send(from, to);
-    let is = judge(x);
-    if (is === "unsure" && same()) {
-      is = judge(x);
-      if (x.status === 200 || is === "unsure") is = judge((x = send(from, to)));
-    }
-    if (is !== "same") throw http.changed();
+    const x = get(from, to);
     const bytes = new Uint8Array(x.response as ArrayBuffer);
     if (x.status === 200) {
       if (!versions.sized(bytes.length)) throw http.changed();

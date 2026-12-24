@@ -2,6 +2,7 @@
 
 import { aborted, named } from "../source.ts";
 import type { FileTail } from "./client.ts";
+import { FIRST_READ } from "./protocol.ts";
 
 export interface Bytes {
   /** Bytes [from, to) of the file; fewer where the file ends first. */
@@ -26,7 +27,7 @@ function join(a: Uint8Array, b: Uint8Array): Uint8Array {
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
-/** What an answer shows of the version of the file it came from, besides the file's size. */
+/** What an answer shows of the version it came under, besides the file's size. */
 export interface Version {
   readonly etag?: string;
   readonly modified?: string;
@@ -36,7 +37,7 @@ type Header = (name: string) => string | null;
 
 const versionOf = (header: Header): Version => ({ etag: header("etag") ?? undefined, modified: header("last-modified") ?? undefined });
 
-/** Whether two answers can be from one version, by what both show. */
+/** Whether two answers can be under one version, by what both show. */
 function agree(a: Version, b: Version): boolean {
   // The same strong ETag is the same bytes, whatever the dates.
   if (a.etag !== undefined && a.etag === b.etag && !a.etag.startsWith("W/")) return true;
@@ -46,22 +47,34 @@ function agree(a: Version, b: Version): boolean {
   return !differ(opaque(a.etag), opaque(b.etag)) && !differ(a.modified, b.modified);
 }
 
+/** How many times a read asks for the file's end to settle one answer's version. */
+const ROUNDS = 12;
+
 /**
- * Holds each answer for a file against those before it, so bytes of two versions never mix: by the
- * file's size, its ETag and its Last-Modified, each where both answers show it. Of a file on
- * another origin a page can read Last-Modified alone, unless the server exposes `ETag` and
- * `Content-Range`. `If-Range` would have the server compare, but across origins it takes a
- * preflight, which GitHub Pages refuses.
+ * What tells the file read from another. Its size and its end do: the end holds the footer, which
+ * names the content. An ETag or a date only says that the file may have changed. GitHub Pages gives
+ * every file new ones each time a site is published, and copies on several machines behind one
+ * address each have their own. So an answer under a version not met before raises a question, which
+ * the file's end, read again, answers for the version it comes under: the same end, the same file.
  *
- * Another ETag or date can still be the same file: GitHub Pages gives every file new ones each time
- * a site is published. So one file can have several versions here.
+ * That end can come from another machine than the answer. So the two are read again until one
+ * settles the other, `ROUNDS` times. A server under which that never happens gives each answer a
+ * version of its own, and from then on an answer is taken where the end read after it is the same,
+ * as long as no end has been another file's.
+ *
+ * Of a file on another origin a page can read Last-Modified alone, unless the server exposes `ETag`
+ * and `Content-Range`. No read sends `If-Range`: it has the server compare what doesn't settle it,
+ * and across origins it takes a preflight, which GitHub Pages refuses.
  */
 export class FileVersions {
   /** The file's size, once an answer shows it. */
   #size: number | undefined;
+  /** The versions known to be the file read: the first is that its end came under. */
   readonly #known: Version[];
-  /** The versions found to be another. */
+  /** The versions found to be another file. */
   readonly #others: Version[] = [];
+  /** Whether no version comes twice. */
+  #loose = false;
 
   constructor(size?: number, known: readonly Version[] = []) {
     this.#size = size;
@@ -72,24 +85,22 @@ export class FileVersions {
     return this.#size;
   }
 
-  /** The versions known to be the file read. */
   get known(): readonly Version[] {
     return this.#known;
   }
 
-  /** Whether an answer is from the file read, by its status and headers: "unsure" where only its
-   * ETag or date says otherwise. One that brings nothing of the file, as a 503, is "same".
-   * `inside` says the range asked for starts within the file's size, where that is known. */
+  /** Whether an answer is from the file read, by its status and headers. One that brings nothing of
+   * the file, as a 503, is "same", and so is any before the end is held. `inside` says the range
+   * asked for starts within the file's size, where that is known. */
   judge(status: number, header: Header, inside: boolean): "same" | "unsure" | "changed" {
     const total = /^bytes (?:\d+-\d+|\*)\/(\d+)$/.exec(header("content-range") ?? "")?.[1];
     if (total !== undefined && !this.sized(Number(total))) return "changed";
     // A 416's ETag and date can be those of an error page.
     if (status === 416) return inside && total === undefined && this.#size ? "changed" : "same";
-    if (status !== 200 && status !== 206) return "same";
+    if ((status !== 200 && status !== 206) || this.#known.length === 0) return "same";
     const said = versionOf(header);
-    if (this.#known.length === 0) this.#known.push(said);
     const i = this.#known.findIndex((v) => agree(v, said));
-    if (i < 0) return this.#others.some((v) => agree(v, said)) ? "changed" : "unsure";
+    if (i < 0) return this.#others.some((v) => this.#loose || agree(v, said)) ? "changed" : "unsure";
     const { etag, modified } = this.#known[i];
     this.#known[i] = { etag: etag ?? said.etag, modified: modified ?? said.modified };
     return "same";
@@ -100,20 +111,28 @@ export class FileVersions {
     return (this.#size ??= size) === size;
   }
 
-  /** Takes in whether an answer is found to be from the file read. */
+  /** Takes in the version an answer came under, once its bytes say whether it is the file read. */
   settle(header: Header, same: boolean): void {
-    (same ? this.#known : this.#others).push(versionOf(header));
+    if (!same) this.#others.push(versionOf(header));
+    else if (!this.#loose) this.#known.push(versionOf(header));
+  }
+
+  /** Whether a read that asks for the file's end the `round`th time, from 0, to settle an answer's
+   * version is to take the answer by that end alone, read after it. */
+  loose(round: number): boolean {
+    return (this.#loose ||= round + 1 >= ROUNDS);
   }
 }
 
-/** Opens a file over HTTP by `open`, given the fetch to read it by, and once more where the file
- * changes as it opens: nothing is drawn yet that its new version could mix with. The browser's cache
- * may hold the old version still, so the second open's first read goes past it. */
+/** Opens a file over HTTP by `open`, given the fetch to read it by, and once more where what came
+ * doesn't open. The browser's cache may hold part of a version the server no longer has, or the file
+ * may be replaced as it opens, and nothing is drawn yet that another version could mix with. The
+ * second open's first read goes past the cache. */
 export async function openFresh<T>(open: (fetchFn: Fetch) => Promise<T>, fetchFn: Fetch = (u, i) => fetch(u, i)): Promise<T> {
   try {
     return await open(fetchFn);
   } catch (e) {
-    if ((e as Error).name !== "TickwaveChanged") throw e;
+    if (["TickwaveNetworkError", "TickwaveHttpError", "AbortError"].includes((e as Error).name)) throw e;
     let first = true;
     return open((u, i) => {
       const init: RequestInit = first ? { ...i, cache: "reload" } : i;
@@ -147,18 +166,16 @@ const END_CAP = 1 << 20;
  * browser hides `Content-Range` unless the server exposes it, while `Content-Length` is always
  * readable.
  *
- * An answer from another version than the one read is refused (`FileVersions`). Where only its ETag
- * or date says so, the file's end is read again and held against the end held here, which settles
- * whether it is the same file. The end holds the trailer and the footer's check just before it, so
- * the same end has the same footer: the content id, the top index and every length. The content id
- * covers neither a decode record nor a bundled sidecar. One of the same length with other bytes
- * passes, unless the end held reaches them.
+ * An answer from another file than the one read is refused (`FileVersions`). The end held has the
+ * trailer and the footer's check just before it, so the same end has the same footer: the content
+ * id, the top index and every length. The content id covers neither a decode record nor a bundled
+ * sidecar. One of the same length with other bytes passes, unless the end held reaches them.
  */
 export class HttpBytes implements Bytes {
   readonly name: string;
   readonly #url: string;
   readonly #fetch: Fetch;
-  readonly #otherOrigin: boolean;
+  readonly otherOrigin: boolean;
   #whole: Uint8Array | null = null;
   #end: Uint8Array = new Uint8Array(0);
   /** Where `#end` starts in the file, once a tail is read. */
@@ -176,7 +193,7 @@ export class HttpBytes implements Bytes {
     this.#url = url;
     this.name = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? url);
     this.#fetch = fetchFn;
-    this.#otherOrigin = origin !== undefined && new URL(url).origin !== origin;
+    this.otherOrigin = origin !== undefined && new URL(url).origin !== origin;
     this.versions = new FileVersions(given?.size, given?.versions);
     if (given) [this.#end, this.#endFrom] = [given.bytes, given.from];
   }
@@ -208,15 +225,15 @@ export class HttpBytes implements Bytes {
   }
 
   /** Reads the file's end again, past the browser's cache, and throws where it is another. Reads
-   * that ask meanwhile share the answer. */
-  #ask(): Promise<void> {
+   * that ask meanwhile share the answer, unless `own`: that one is asked for from now on. */
+  #ask(own: boolean): Promise<void> {
     const read = async () => {
       const end = this.end!;
       const [from, to] = pastEnd(end);
       const res = await this.#send(`bytes=${from}-${to - 1}`, undefined, new AbortController(), "reload");
       if (!this.proves(end, res.status, (h) => res.headers.get(h), await res.arrayBuffer())) throw this.changed();
     };
-    return (this.#asking ??= read().finally(() => (this.#asking = null)));
+    return own ? read() : (this.#asking ??= read().finally(() => (this.#asking = null)));
   }
 
   /** The whole file, once a server has sent it whole. */
@@ -248,29 +265,42 @@ export class HttpBytes implements Bytes {
     }
   }
 
-  async #get(range: string, signal?: AbortSignal, allow416 = false, stop = new AbortController()): Promise<Response> {
+  /** An answer for `range` from the file read, and what stops its body. */
+  async #get(range: string, signal?: AbortSignal, allow416 = false): Promise<{ res: Response; stop: AbortController }> {
+    let stop = new AbortController();
     let res = await this.#send(range, signal, stop);
-    const judge = () => this.versions.judge(res.status, (h) => res.headers.get(h), !allow416);
-    let is = judge();
-    if (is === "unsure" && this.end) {
-      // The whole file isn't waited for: Chromium's cache asks for a range by `If-Range` where it
-      // holds others of the old version, and is sent all of the new one.
-      const part = res.status === 206;
-      if (part) res = new Response(await res.arrayBuffer(), res);
-      else stop.abort();
-      // Another read can have settled it meanwhile.
-      if (judge() === "unsure") await this.#ask();
-      is = judge();
-      // The end can have come from a later version than the answer.
-      if (!part || is === "unsure") {
-        stop = new AbortController();
-        res = await this.#send(range, signal, stop, "reload");
-        is = judge();
-      }
-    }
-    if (is !== "same") {
+    // Chromium's cache asks for a range by `If-Range` where it holds others of an older version, and
+    // is sent all of the new one. The file is kept only where the server sends it whole by itself.
+    if (res.status === 200 && !(Number(res.headers.get("content-length") ?? NaN) <= FIRST_READ)) {
       stop.abort();
-      throw this.changed();
+      stop = new AbortController();
+      res = await this.#send(range, signal, stop, "reload");
+    }
+    const header: Header = (h) => res.headers.get(h);
+    const judge = () => this.versions.judge(res.status, header, !allow416);
+    for (let round = 0; ; round++) {
+      let is = judge();
+      if (is === "unsure") {
+        // Read before another request goes: Chromium holds back a second for a URL until then.
+        // Another read can have settled the version meanwhile.
+        const body = await res.arrayBuffer();
+        res = new Response(body, res);
+        is = judge();
+        if (is === "unsure" && res.status === 200) is = this.proves(this.end!, 200, header, body) ? "same" : "changed";
+        else if (is === "unsure") {
+          const loose = this.versions.loose(round);
+          await this.#ask(loose);
+          is = judge();
+          if (loose && is === "unsure") is = "same";
+        }
+      }
+      if (is === "changed") {
+        stop.abort();
+        throw this.changed();
+      }
+      if (is === "same") break;
+      stop = new AbortController();
+      res = await this.#send(range, signal, stop, "reload");
     }
     if (res.status !== 200 && res.status !== 206 && !(allow416 && res.status === 416)) {
       throw named("TickwaveHttpError", `${this.name}: HTTP ${res.status}`);
@@ -280,50 +310,60 @@ export class HttpBytes implements Bytes {
     if (res.status === 206 && encoding && encoding !== "identity") {
       throw new Error(`${this.name}: the server compresses it (${encoding}), so its byte ranges are unreliable`);
     }
-    return res;
+    return { res, stop };
   }
 
   /** Keeps the whole file, which `res` sends. */
   async #keepWhole(res: Response): Promise<Uint8Array> {
     const whole = new Uint8Array(await res.arrayBuffer());
     if (!this.versions.sized(whole.length)) throw this.changed();
+    this.versions.settle((h) => res.headers.get(h), true);
     return (this.#whole = whole);
+  }
+
+  /** Holds `bytes`, the file's end from `from`, which `res` brought: later answers are held against
+   * it, and against the version it came under. */
+  #hold(bytes: Uint8Array, from: number, res: Response): Tail {
+    [this.#end, this.#endFrom] = [bytes, from];
+    this.versions.settle((h) => res.headers.get(h), true);
+    return { bytes, size: from + bytes.length };
+  }
+
+  /** The last `n` bytes of the file, `size` long, by an explicit range. */
+  async #tailOf(size: number, n: number, signal?: AbortSignal): Promise<Tail> {
+    const from = Math.max(0, size - n);
+    const { bytes, res } = await this.#part(from, size, signal);
+    return this.#whole ? { bytes, size } : this.#hold(bytes, from, res);
   }
 
   async tail(n: number, signal?: AbortSignal): Promise<Tail> {
     if (this.#whole) return { bytes: this.#whole.subarray(Math.max(0, this.#whole.length - n)), size: this.#whole.length };
-    if (this.#otherOrigin) return this.#tailFromStart(n, signal);
-    const res = await this.#get(`bytes=-${n}`, signal, true);
+    if (this.otherOrigin) return this.#tailFromStart(n, signal);
+    const { res, stop } = await this.#get(`bytes=-${n}`, signal, true);
     if (res.status === 200) {
       await this.#keepWhole(res);
       return this.tail(n, signal);
     }
-    // A file shorter than the read: RFC 9110 sends it whole, but GitHub Pages answers 416 with
-    // its size, and the file is read whole from its start.
-    if (res.status === 416) {
-      const said = /^bytes \*\/(\d+)$/.exec(res.headers.get("content-range") ?? "");
-      if (!said) throw named("TickwaveHttpError", `${this.name}: HTTP 416`);
-      const size = Number(said[1]);
-      if (size === 0) return { bytes: new Uint8Array(0), size: 0 };
-      const bytes = await this.read(0, size, signal);
-      if (!this.#whole) [this.#end, this.#endFrom] = [bytes, 0];
-      return { bytes, size };
-    }
-    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(res.headers.get("content-range") ?? "");
+    const range = /^bytes (?:(\d+)-(\d+)|\*)\/(\d+)$/.exec(res.headers.get("content-range") ?? "");
+    if (!range && res.status === 416) throw named("TickwaveHttpError", `${this.name}: HTTP 416`);
     if (!range) throw new Error(`${this.name}: the server's answer to a read from the end says no range`);
+    const size = Number(range[3]);
+    if (size === 0) return { bytes: new Uint8Array(0), size };
+    // GitHub Pages answers 416 for a file shorter than the read, where RFC 9110 has it sent whole.
+    // And Chromium asks for the end an older version had, where its cache holds some of one.
+    if (res.status === 416 || Number(range[2]) + 1 !== size) {
+      stop.abort();
+      return this.#tailOf(size, n, signal);
+    }
     const bytes = new Uint8Array(await res.arrayBuffer());
-    const [from, size] = [Number(range[1]), Number(range[3])];
-    if (from + bytes.length !== size) throw new Error(`${this.name}: asked for the last ${n} bytes, got ${range[0]}`);
-    this.#end = bytes;
-    this.#endFrom = from;
-    return { bytes, size };
+    if (Number(range[1]) + bytes.length !== size) throw new Error(`${this.name}: asked for the last ${n} bytes, got ${range[0]}`);
+    return this.#hold(bytes, Number(range[1]), res);
   }
 
   /** The tail of a file on another origin: its size from a read from its start, whose body is
    * kept when it is the whole tail, then its end by an explicit range. */
   async #tailFromStart(n: number, signal?: AbortSignal): Promise<Tail> {
-    const stop = new AbortController();
-    const res = await this.#get("bytes=0-", signal, true, stop);
+    const { res, stop } = await this.#get("bytes=0-", signal, true);
     if (res.status === 200) {
       await this.#keepWhole(res);
       return this.tail(n, signal);
@@ -347,23 +387,31 @@ export class HttpBytes implements Bytes {
     if (size <= n) {
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (bytes.length !== size) throw new Error(`${this.name}: asked for its ${size} bytes, got ${bytes.length}`);
-      [this.#end, this.#endFrom] = [bytes, 0];
-      return { bytes, size };
+      return this.#hold(bytes, 0, res);
     }
     stop.abort();
-    const bytes = await this.read(size - n, size, signal);
-    [this.#end, this.#endFrom] = [bytes, size - n];
-    return { bytes, size };
+    return this.#tailOf(size, n, signal);
   }
 
   async read(from: number, to: number, signal?: AbortSignal): Promise<Uint8Array> {
     if (signal?.aborted) throw aborted();
     if (this.#whole) return this.#whole.subarray(from, Math.min(to, this.#whole.length));
     if (from >= this.#endFrom) return this.#end.subarray(from - this.#endFrom, to - this.#endFrom);
-    const res = await this.#get(`bytes=${from}-${to - 1}`, signal);
+    const { bytes } = await this.#part(from, to, signal);
+    // The rest of a footer the first read did not hold: it joins what is kept from the end.
+    if (from + bytes.length === this.#endFrom && bytes.length + this.#end.length <= END_CAP) {
+      this.#end = join(bytes, this.#end);
+      this.#endFrom = from;
+    }
+    return bytes;
+  }
+
+  /** Bytes [from, to) by one range, and the answer that brought them. */
+  async #part(from: number, to: number, signal?: AbortSignal): Promise<{ bytes: Uint8Array; res: Response }> {
+    const { res } = await this.#get(`bytes=${from}-${to - 1}`, signal);
     if (res.status === 200) {
       const whole = await this.#keepWhole(res);
-      return whole.subarray(from, Math.min(to, whole.length));
+      return { bytes: whole.subarray(from, Math.min(to, whole.length)), res };
     }
     const range = /^bytes (\d+)-\d+\//.exec(res.headers.get("content-range") ?? "");
     if (range && Number(range[1]) !== from) throw new Error(`${this.name}: asked for bytes from ${from}, got ${range[1]}`);
@@ -373,12 +421,7 @@ export class HttpBytes implements Bytes {
     if (!range && (size === undefined ? bytes.length > to - from : bytes.length !== Math.max(0, Math.min(to, size) - from))) {
       throw new Error(`${this.name}: asked for bytes ${from} to ${to}, got ${bytes.length}`);
     }
-    // The rest of a footer the first read did not hold: it joins what is kept from the end.
-    if (from + bytes.length === this.#endFrom && bytes.length + this.#end.length <= END_CAP) {
-      this.#end = join(bytes, this.#end);
-      this.#endFrom = from;
-    }
-    return bytes;
+    return { bytes, res };
   }
 }
 
