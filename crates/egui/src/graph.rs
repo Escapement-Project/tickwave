@@ -2975,9 +2975,10 @@ impl Widget for Graph<'_> {
         if let Some(rect) = live {
             self.live_toggle(ui, id, rect, &view);
         }
+        // Not where a menu or a window lies over the graph.
         let hover = ui
             .input(|i| i.pointer.hover_pos())
-            .filter(|p| layout.rect.intersect(ui.clip_rect()).contains(*p));
+            .filter(|_| ui.rect_contains_pointer(layout.rect));
         // The note under the pointer, while no drag holds the graph: washed, and its words shown.
         let lit = (notes.as_ref().zip(hover))
             .filter(|_| !drag.dragged())

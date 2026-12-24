@@ -218,6 +218,20 @@ fn until_read(
     }
 }
 
+/// Under a menu over the graph, the pointer reads nothing of the row there; past the menu's edge it
+/// reads again.
+#[test]
+fn a_menu_over_the_graph_keeps_the_pointer_from_reading_it() {
+    let (mut h, _gate) = lanes("identify-swd.tickwave", 376_719_200..376_721_000);
+    let p = Pos2::new(x_of(&h, 376_719_700), lane_y(&h, 0));
+    assert!(point(&mut h, p).is_some());
+    h.state_mut().covered = Some(Rect::from_center_size(p, egui::vec2(60.0, 60.0)));
+    // The menu is known to lie there from the frame after its first.
+    h.step();
+    assert!(point(&mut h, p).is_none());
+    assert!(point(&mut h, p + egui::vec2(80.0, 0.0)).is_some());
+}
+
 /// A graph only as tall as its two lanes and the time axis has no room beside either for a
 /// reading's lines: on one line, it goes over the axis and covers neither lane.
 #[test]
