@@ -813,7 +813,9 @@ impl Session {
             }
         }
         self.read_indexes();
-        let listing = self.listed.as_ref().is_some_and(|(_, i)| !i.current());
+        // The List's span once it is decoded: one refused has nothing to read.
+        let listing = self.running.listed() == Some(Listing::Listed)
+            && self.listed.as_ref().is_some_and(|(_, i)| !i.current());
         let reading = self.indexes.iter().any(|i| !i.current()) || listing;
         Ok(json!({"ran": ran, "changed": changed, "reading": reading}))
     }

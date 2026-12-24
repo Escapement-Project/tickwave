@@ -4025,6 +4025,8 @@ fn a_span_holding_more_items_than_the_list_decodes_says_how_many_and_decodes_non
     assert_eq!(said["atMost"], 100, "the bound, as the List says it");
     settle(&mut s, |_| false);
     assert_eq!(s.listing()["state"], "too many");
+    let stepped = s.step(&mut || true).unwrap();
+    assert_eq!(stepped["reading"], false, "the worker rests");
     assert_eq!(
         served.count.load(Ordering::Relaxed),
         reads,

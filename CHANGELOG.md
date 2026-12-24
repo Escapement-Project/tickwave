@@ -104,6 +104,9 @@ An item you selected stays in the panel's Selected tab when you move the view aw
 native viewer as in a page, where it said the item wasn't decoded. In both, previous and next go on
 from the item, not from the view, and a link brings the item it names into view, however far away.
 
+In a page, a span too long for the panel's List to decode kept a core busy while it was chosen, and
+clicks on items did nothing until you chose another.
+
 The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
 tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
 
