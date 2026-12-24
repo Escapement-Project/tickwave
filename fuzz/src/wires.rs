@@ -7,7 +7,7 @@ use escapement_tickwave_decode::{
     AnalysisId, Decoder, Exchange, Factory, Host, InputSpec, Observed, Pause, Restorer, Setting,
     Source, SourceError, Span, Tick, TickLength, Time, Window, name,
 };
-use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
@@ -520,4 +520,53 @@ pub fn cjtag_with(c: &Case, mode: &Mode) {
     )
     .unwrap();
     run(h, &[k], mode);
+}
+
+/// The analyses `uart_with` adds.
+pub const UART_STACK: usize = 1;
+
+pub fn uart(c: &Case) {
+    uart_with(c, &Mode::Plain)
+}
+
+/// A UART of any format, at 1 to 9 ticks a bit or measured. A case's line starts at either level, so
+/// it is read uninverted.
+pub fn uart_with(c: &Case, mode: &Mode) {
+    let (source, window, local) = wires(c, 1, None);
+    let digit = |place: u8, of: usize| usize::from(c.setting / place) % of;
+    let choice = |of: &[&'static str], k: usize| Setting::Name(of[k].into());
+    let rate = match digit(75, 4) {
+        0 => ("measure", Setting::Flag(true)),
+        k => (
+            "baud",
+            Setting::Int([300_000_000, 115_200_000, 1_000_000_000][k - 1]),
+        ),
+    };
+    let mut h = Host::default();
+    let u = h
+        .add(
+            name("uart"),
+            uart::definition(),
+            InputSpec::Wire { source, local },
+            pick(
+                0,
+                mode,
+                uart::Uart::factory(window),
+                uart::Uart::restorer(window),
+            ),
+            &[
+                rate,
+                ("data", Setting::Int(5 + digit(1, 5) as i64)),
+                (
+                    "parity",
+                    choice(&["none", "even", "odd", "mark", "space"], digit(5, 5)),
+                ),
+                ("stop", choice(&["1", "1.5", "2"], digit(25, 3))),
+                // The order of lines against each other, which one line leaves free.
+                ("msb_first", Setting::Flag(c.reversed)),
+            ],
+            all(),
+        )
+        .unwrap();
+    run(h, &[u], mode);
 }

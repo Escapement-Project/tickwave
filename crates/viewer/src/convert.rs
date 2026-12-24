@@ -187,7 +187,7 @@ pub fn convert(
         found: (converted.codes, size, seconds),
         origin: Arc::new(Origin {
             captured,
-            _files: items.to_vec(),
+            files: items.to_vec(),
         }),
     };
     Ok((Source::Converted(Arc::new(converted_source)), first))

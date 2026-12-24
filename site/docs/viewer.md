@@ -348,37 +348,39 @@ The sidecar declares its roles, each with a label and a look of its own, which a
 
 ## Decoding
 
-A view decodes the protocols on a recording's channels, such as SWD, JTAG and cJTAG, and draws what
-they carried as tracks under the channels. Each decoder the view runs is an analysis. One that
-reads the wire, such as SWD, reads channels, and one stacked on another, such as ADIv5 on SWD,
-reads what that one decodes. If the recording's sidecar has `[[decode]]` tables
+A view decodes the protocols on a recording's channels, such as SWD, JTAG, cJTAG and UART, and draws
+what they carried as tracks under the channels. Each decoder the view runs is an analysis. One that
+reads the wire, such as SWD, reads channels, and one stacked on another, such as ADIv5 on SWD, reads
+what that one decodes. If the recording's sidecar has `[[decode]]` tables
 ([Decoding](../../ANNOTATIONS.md#decoding) in the sidecar's doc), the view decodes as they say from
 the start. Otherwise it decodes nothing until you add a decoder, and nothing of decoding loads
 before then. Selected, in the panel, then tells you to add one with Add decoder… in the ⋯ menu
-beside Panel.
+beside Panel. If you have a serial line to read, [Reading a UART](#reading-a-uart) takes you through
+it.
 
 ### Adding a decoder
 
 1. Press ⋯ beside Panel and choose Add decoder… from its menu. A dialog opens on a list of what you
    can add: a decoder that reads the recording's channels, a decoder that reads an analysis already
-   in the view, and a preset stack, such as SWD, ADIv5, MEM-AP.
+   in the view, and a preset, which adds several decoders at once. The list says beside each preset
+   what it is: "a stack", such as SWD, ADIv5, MEM-AP, or "2 decoders", for a UART's two directions.
 2. Type part of a name. The list narrows as you type, and marks the letters that matched. With
    nothing typed, the ones you picked before on the page come first. Choose one with a click, or
    with the arrow keys and Enter.
 3. The form has a dropdown for each input, listing the recording's channels, each with how many
-   edges it has. Each input starts on the channel of its name. A decoder's clock with no channel
-   of its name starts on the channel with clearly the most edges, at least twice any other's. Each
+   edges it has. Each input starts on the channel of its name. A decoder's clock with no channel of
+   its name starts on the channel with clearly the most edges, at least twice any other's. Each
    setting is named in words, with its default and what it does beside it, and hovering over a
-   setting's name shows the key a recipe gives it. A stack's form has a section for each decoder.
+   setting's name shows the key a recipe gives it. A preset's form has a section for each decoder.
 4. Press Save, or Enter in a field. Save waits until every input that needs a channel has one.
 
 The new track goes right under the one it reads. Its analysis takes an id, such as `swd`, which its
 items' citations begin with. If the view already has an analysis with that id, or the sidecar has a
 [generator](../../ANNOTATIONS.md#a-generators-file) of that name, it takes `swd-2`, or the next
 number that's free. A decoder the view already runs on the same inputs is refused, and the form says
-so. If some of a stack's analyses are in the view already, the rest of the stack reads those. Under
-the list, the dialog names the sidecar's aliases of items that no analysis in the view decodes, and
-where each stands.
+so. If some of a preset's analyses are in the view already, it adds the rest, and in a stack those
+read the ones already there. Under the list, the dialog names the sidecar's aliases of items that no
+analysis in the view decodes, and where each stands.
 
 If a decoder finds nothing, its dialog says why, where the channels tell: two of its inputs are on
 one channel, or an input's channel has no edges in the recording.
@@ -465,9 +467,14 @@ column, then a row a line, tab-separated, with the item's start in milliseconds 
 its kind, its label, and ! where its track marks it.
 
 Text shows the bytes of an analysis that gives text, joined into lines. MEM-AP gives each read's
-bytes in memory order, so a string or a log read from the target reads as it is. A line longer than
-the panel goes on in the rows under it. Text's ⋯ menu copies the text, each line with its start's
-time and then its text, tab-separated, or downloads the same as `mem.txt`.
+bytes in memory order, so a string or a log read from the target reads as it is. A UART gives the
+bytes its line carried, so a console reads as text. If the view has several such analyses, a
+dropdown chooses one. A line ends at a newline, shown as `\n`, and one longer than the panel goes on
+in the rows under it. Any other byte that doesn't print shows as an escape, such as `\t` for a tab
+or `\x1b`, and one the decoder couldn't know as ·. The tab holds the text around the stretch on
+screen. Zoomed out, where the track counts its items, it says "No text decoded here yet." until you
+zoom in. Text's ⋯ menu copies the text, each line with its start's time and then its text,
+tab-separated, or downloads the same as `mem.txt`, named after the analysis.
 
 ### Stepping through items
 
@@ -525,9 +532,10 @@ dialog.
 ### Citing a decoded item
 
 Each decoded item has a citation, `<analysis>/<kind>/<anchor>`, such as `swd/transfer/377095057`.
-The anchor is the tick of the clock edge the decoder read the item's first bit on. Decode the
-recording again and the same item gets the same citation. Selected shows an item's citation, and
-Copy the citation, in its ⋯ menu, copies it.
+The anchor is the tick of the clock edge the decoder read the item's first bit on. A UART has no
+clock, so its byte's anchor is the edge its start bit begins at. Decode the recording again and the
+same item gets the same citation. Selected shows an item's citation, and Copy the citation, in its ⋯
+menu, copies it.
 
 A page cites the item by its citation, as it cites an annotation by its id: in a view's `window`,
 an inset's `annotation` or a reference's ([Elements](../../web/README.md#the-elements)). For that,
@@ -543,6 +551,92 @@ anchor.
 
 `tickwave annotations check --cite` checks a page's citations from the command line
 ([Checking what a sidecar decodes](converter.md#checking-what-a-sidecar-decodes)).
+
+### Reading a UART
+
+A UART's line has no clock beside it, so you tell the decoder how fast the line runs, or have it
+measure that from the bytes. One UART decoder reads one line. For both directions you add two, each
+with its own track and settings.
+
+1. Choose Add decoder… and type `uart`. "UART, both directions" adds the two, and starts them on the
+   channels named TX and RX. If yours have other names, choose them in the form. "UART" adds one for
+   a line on its own, and you choose its channel.
+2. Type the line's Baud rate, which starts at 115,200, or tick Measure the baud rate if you don't
+   know it. The format starts at 8 data bits, no parity and 1 stop bit, so change whatever your line
+   does differently. If the line idles low, as it does at an RS-232 connector, tick Inverted line.
+3. Press Save.
+
+Here TX is partway through a line of text, and RX answers "ok?", then "go on":
+
+![Two UART tracks under TX and RX, each with its rows rate, bytes, errors and bits, and "115,200 baud, given" in both rate rows. TX's bytes spell "and a tab", from 0x61 'a' to 0x62 'b'. RX's are 0x6F 'o', 0x6B 'k' and 0x3F '?', then an idle, then "go on". Under the "?", whose stop bit is low, the errors row says Framing](img/viewer/uart-day.webp)
+
+- **rate** says what the bytes are read at. Its box covers the first 32 bytes, breaks and glitches,
+  so look for it where the line starts talking, and again after each gap. If the line runs a little
+  off the rate you typed, the box gives the line's own rate too: "112,500 baud, given; line runs at
+  115,200". If you're more than a few percent off, the bytes don't read, and you get framing errors,
+  breaks and glitches in place of text.
+- **bytes** gives each byte in hex, with its character if it's ASCII. Where there isn't room for
+  both, it gives the character.
+- **errors** says "Framing error" for a byte whose stop bit is low, and "Parity wrong" for one whose
+  parity bit doesn't fit its data. A break is the line held low through a whole byte, its stop bit
+  too, and its box says how long it lasted. A glitch is a low of under half a bit, too short to
+  start a byte.
+- **bits** takes each byte apart: its start bit, data, parity and stop bits.
+
+A break can start inside a byte. You then get both: the byte, its stop bit wrong, and the break from
+where the line went low. The break stands for the byte's framing error, so that isn't shown as well.
+
+The first bytes of a capture are often marked, their boxes outlined in the attention ink, and some
+of them can be plain wrong. You get that when the capture starts while the line is already talking:
+
+![A UART track at the start of a capture. The first seven bytes, 0xB1 to 0x81, and the eight after them, "sending" and a space, are outlined in the attention ink, with an error under the seventh. The line then idles, and the bytes after the idle, "boot", have a plain outline](img/viewer/uart-marked-day.webp)
+
+The decoder takes the first fall it sees for a start bit. Here the capture started inside a byte, so
+that fall was a data bit, and seven bytes came out wrong before the decoder fell into step.
+"sending" is right. But the wire doesn't show where the one turns into the other, so every byte is
+marked until the line has been high for longer than it can be inside a byte. With 8 data bits and no
+parity, that's the time of 7½ bits. The next fall can only be a start bit, and the marks end there.
+Select a marked byte, and Selected says that its start "may be a data bit".
+
+A gap in the recording, a break and a framing error each bring the marks back until the next such
+idle. A line that sends without a pause can stay marked throughout, though its text may well be
+right. To avoid the marks, start the capture before the line starts talking.
+
+#### Measuring the baud rate
+
+With Measure the baud rate ticked, the decoder works the rate out from the line's first bytes, and
+then reads those by it too. The rate you typed isn't used. The rate row says "115,200 baud,
+measured", rounded to what the recording's timing can tell.
+
+Set the format first, because the rate has to fit it. Then it takes at least eight good bytes in a
+row, and ordinary text will do. The same byte over and over can fit several rates, so type the rate
+for a line like that.
+
+The rate is measured once, from the start of the recording. If the line changes its rate later on,
+the bytes after the change are read at the old one. And if you're looking far into a long recording,
+no bytes show there until the decode has come that far.
+
+If the rate can't be measured, the rate row says "No usable baud rate: bytes not decoded". Select
+its box, and Selected says why:
+
+- **"too little of the line comes before a gap or the recording's end to measure it"** Type the
+  rate.
+- **"no one rate fits the line in this format"** Check the data bits, the parity and the stop bits,
+  or type the rate.
+- **"the line has fewer than 4 ticks a bit"** The recording's ticks are too coarse for a line this
+  fast. Capture it at a higher sample rate, or type the rate: a rate you type reads down to 2 ticks
+  a bit.
+
+To find the rate by hand, point at the shortest pulse on the line. If that's a single bit, its
+1/width is the baud rate ([Reading a channel](#reading-a-channel)).
+
+#### Reading the text
+
+The panel's Text tab joins the bytes into lines of text, each with the time it starts at. It shows
+one direction at a time, so choose UART TX or UART RX from its dropdown. Click a character to select
+its byte. The marks don't show there, so check the track before you trust the first line of a
+capture. If the tab says "No text decoded here yet.", zoom in until the track draws the bytes one by
+one.
 
 ### How a view decodes
 
@@ -782,8 +876,9 @@ Each case gives what you see, why it happens, and what to do.
   low. Give the rate the capture ran at, under Sample rate on the Open page, or with `--rate`
   ([From a Saleae export](converter.md#from-a-saleae-export)).
 - **A decoder's track with nothing in it.** Its dialog says why, where the channels tell: two of its
-  inputs on one channel, or an input's channel with no edges. Choose the right channels in its
-  form.
+  inputs on one channel, or an input's channel with no edges. Choose the right channels in its form.
+  A UART that reads no bytes at all says why in its rate row ([Measuring the baud
+  rate](#measuring-the-baud-rate)).
 - **"The decoders' change can't go into the sidecar: …"** This shows on the Open page, beside Edit
   annotations. The view decodes as you changed it, but the sidecar's file can't take the tables,
   and the rest of the line says why, such as where the file writes its `decode` tables as an inline

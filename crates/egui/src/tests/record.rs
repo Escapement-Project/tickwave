@@ -1879,7 +1879,7 @@ fn shots() {
         matches!(v.decode.progress(), Progress::Running(_))
     });
     shoot(&mut h, "1-opened-nothing-decoded.png");
-    super::add_from_list(&mut h, "SWD, ADIv5, MEM-AP");
+    super::add_from_list(&mut h, "SWD, ADIv5, MEM-AP, a stack");
     stepped(&mut h, "the preset from the record", |v| {
         lanes(&v.decode).len() == 3
     });

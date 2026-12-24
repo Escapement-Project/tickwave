@@ -2730,6 +2730,18 @@ fn configured(
 ) -> Harness<'static, Configuring> {
     let rec = open();
     let lanes = vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()];
+    configured_on(fixture(), lanes, recipe, window, options, step)
+}
+
+/// `configured` over the recording at `path`, its channels `lanes` drawn.
+fn configured_on(
+    path: PathBuf,
+    lanes: Vec<usize>,
+    recipe: &str,
+    window: Range<i64>,
+    options: DecodeOptions,
+    step: f32,
+) -> Harness<'static, Configuring> {
     let ctx = egui::Context::default();
     Harness::builder()
         .with_step_dt(step)
@@ -2754,7 +2766,7 @@ fn configured(
                 }
             },
             Configuring {
-                viewer: Viewer::open(&ctx, &fixture()).unwrap(),
+                viewer: Viewer::open(&ctx, &path).unwrap(),
                 state: ViewState {
                     window: Window::At(window),
                     ..ViewState::default()
@@ -2764,7 +2776,7 @@ fn configured(
                     options,
                     registry(),
                     Recipe::parse(recipe).unwrap(),
-                    opening(fixture()),
+                    opening(path),
                 ),
                 decoded: DecodeState::default(),
                 lanes,
@@ -4048,7 +4060,7 @@ fn the_add_list_shows_a_form_in_the_same_dialog() {
         "Cancel, taller than the list, in reach, and the dialog closed"
     );
     // A stack's form: a section a decoder, by its name.
-    super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP");
+    super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP, a stack");
     h.get_by_label("Add SWD, ADIv5, MEM-AP");
     for section in ["SWD", "ADIv5", "MEM-AP"] {
         assert!(
@@ -4695,7 +4707,7 @@ fn the_dialog_lies_inside_the_screen_and_scrolls_inside_itself() {
         matches!(d.progress(), Progress::Running(_))
     });
     h.run_steps(2);
-    super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP");
+    super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP, a stack");
     let title = h.get_by_label("Add SWD, ADIv5, MEM-AP").rect();
     assert!(title.left() >= 16.0 && title.top() >= 16.0, "{title:?}");
     let field = (h.get_all_by_role(Role::TextInput)).map(|n| n.rect().right());
@@ -4786,7 +4798,7 @@ fn decoders_are_added_stacked_and_removed_from_the_dialog() {
     });
 
     // Each of the preset's decoders is here on its channels.
-    assert!(!offered(&mut h, "SWD, ADIv5, MEM-AP"));
+    assert!(!offered(&mut h, "SWD, ADIv5, MEM-AP, a stack"));
     // ADIv5 removed from its track's ⋯, with MEM-AP, which reads it.
     super::from_track_menu(&mut h, "ADIv5", "Remove");
     stepped(&mut h, "bound again", |d| {
@@ -4794,7 +4806,10 @@ fn decoders_are_added_stacked_and_removed_from_the_dialog() {
     });
     assert_eq!(ids(&h.state().decode), ["swd"]);
     h.run_steps(2);
-    assert!(offered(&mut h, "SWD, ADIv5, MEM-AP"), "offered again");
+    assert!(
+        offered(&mut h, "SWD, ADIv5, MEM-AP, a stack"),
+        "offered again"
+    );
 }
 
 /// A recipe that differs from the running one only in its tables' order takes moves, never
@@ -5566,4 +5581,162 @@ fn the_selected_session_cut_at_eof_keeps_its_start_and_has_no_duration() {
     assert_eq!(s.start, 377_094_557);
     assert_eq!(s.end, None);
     h.get_by_label("end not recorded (recording ended)");
+}
+
+/// What `uart_lines`' TX and RX send, and the lines the Text tab reads each as.
+const TX: (&str, &[&str]) = (
+    "hello from TX\r\n\tand a tab\r\n",
+    &["  hello from TX\\n", "  \\tand a tab\\n"],
+);
+const RX: (&str, &[&str]) = ("ok, go on\r\n", &["  ok, go on\\n"]);
+/// Where the recording of them ends, both sent.
+const UART_END: i64 = 2_700_000;
+
+/// A UART's two lines at 115,200 baud, 8 data bits, no parity and 1 stop bit, on 1 ns ticks: TX's
+/// text from 100 µs on, and RX's from 1.5 ms.
+fn uart_lines() -> Vec<u8> {
+    use escapement_tickwave_format::header::{
+        Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+    };
+    use escapement_tickwave_format::model::Ratio;
+    use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let channels = ["TX", "RX"]
+        .map(|n| DeclaredChannel::new(n.into(), DeclaredKind::digital(true)))
+        .to_vec();
+    let source = SourceHeader::new(SourceFormat::Other("t".into()), timebase);
+    let mut w = Writer::new(
+        Declaration::new(timebase, channels, vec![source]),
+        WriteOptions::default(),
+    )
+    .unwrap();
+    let mut edges = vec![];
+    for (c, from, text) in [(0, 100_000, TX.0), (1, 1_500_000, RX.0)] {
+        // Each byte's start bit, its data from the least significant bit on, and its stop bit.
+        let frames = text.bytes().map(|b| u16::from(b) << 1 | 1 << 9);
+        let bits = frames.flat_map(|f| (0..10).map(move |k| f >> k & 1 == 1));
+        let mut high = true;
+        for (k, b) in bits.enumerate() {
+            if b != high {
+                edges.push((from + k as i64 * 1_000_000_000 / 115_200, c));
+                high = b;
+            }
+        }
+    }
+    edges.sort();
+    for (t, c) in edges {
+        w.edge(c, t).unwrap();
+    }
+    let mut file = w.take_output();
+    file.extend(
+        w.finish(UART_END, &[UART_END; 2], Finish::default())
+            .unwrap()
+            .tail,
+    );
+    file
+}
+
+/// `uart_lines` open with nothing decoded yet, and the folder that holds its file while it is kept.
+fn uart() -> (Harness<'static, Configuring>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("uart.tickwave");
+    std::fs::write(&path, uart_lines()).unwrap();
+    let options = DecodeOptions::default();
+    let mut h = configured_on(path, vec![0, 1], "", 0..UART_END, options, 1.0 / 4.0);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    (h, dir)
+}
+
+/// Channel `to` chosen for the UART's one port in its form.
+fn choose_line(h: &mut Harness<'_, Configuring>, to: &str) {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    h.get(by().label("line").role(Role::ComboBox)).click();
+    h.run_steps(2);
+    (h.get_all(by().role(Role::Button).label_contains(&format!("{to} ("))))
+        .last()
+        .expect("the channel in the chooser")
+        .click();
+    h.run_steps(2);
+}
+
+/// The Text tab shows `lines`, each a line of its own.
+fn reads_as(h: &mut Harness<'_, Configuring>, lines: &[&str]) {
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::Text;
+    let t = Instant::now();
+    while !lines.iter().all(|l| h.query_by_label_contains(l).is_some()) {
+        h.step();
+        assert!(t.elapsed() < Duration::from_secs(20), "{lines:?} read");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// The rate comes first in the UART's form with the offer to measure it under it, and measuring
+/// reads a line whose rate was typed wrong.
+#[test]
+fn the_uarts_form_offers_to_measure_the_rate_it_asks_for() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let (mut h, _dir) = uart();
+    super::take_from_list(&mut h, "UART");
+    let measure = || by().label("Measure the baud rate").role(Role::CheckBox);
+    let rows = [
+        h.get(by().label("Baud rate").role(Role::TextInput)).rect(),
+        h.get(measure()).rect(),
+        h.get(by().label("Data bits").role(Role::TextInput)).rect(),
+    ];
+    assert!(
+        rows.is_sorted_by(|a, b| a.bottom() <= b.top()),
+        "one under the other: {rows:?}"
+    );
+    choose_line(&mut h, "TX");
+    h.get(measure()).click();
+    h.run_steps(2);
+    super::set_in_form(&mut h, "UART", &[("Baud rate", "9600")]);
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(3);
+    let drawn = super::texts_of(&h.output().shapes);
+    assert!(
+        drawn.iter().any(|t| t == "115,200 baud, measured"),
+        "{drawn:?}"
+    );
+    reads_as(&mut h, TX.1);
+}
+
+#[test]
+fn the_text_tab_reads_as_the_text_a_uart_sent() {
+    let (mut h, _dir) = uart();
+    super::take_from_list(&mut h, "UART");
+    choose_line(&mut h, "TX");
+    h.get_by_label("Save").click();
+    stepped(&mut h, "decoded", finished);
+    reads_as(&mut h, TX.1);
+}
+
+/// The preset of a UART's two directions: its form starts each on the channel of its name, and
+/// saved, each has a track of its own that reads that line.
+#[test]
+fn the_uart_preset_adds_a_track_for_each_direction() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    let (mut h, _dir) = uart();
+    super::take_from_list(&mut h, "UART, both directions, 2 decoders");
+    let chosen: Vec<_> = (h.get_all(by().label("line").role(Role::ComboBox)))
+        .filter_map(|n| n.accesskit_node().value())
+        .collect();
+    assert_eq!(chosen, ["TX", "RX"]);
+    h.get_by_label("Save").click();
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(2);
+    for (k, (name, sent)) in [("UART TX", TX.1), ("UART RX", RX.1)]
+        .into_iter()
+        .enumerate()
+    {
+        h.get(by().label(name).role(Role::Button));
+        h.state_mut().decoded.panel.texted = Some(k);
+        reads_as(&mut h, sent);
+    }
 }

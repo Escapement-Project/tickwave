@@ -19,6 +19,8 @@ has cost a round of measurement on full-size captures:
   and from one of them, from a clock and from SWD;
 - a decoder's input merged from a running clock's channels, and from eight lines that often change
   at one tick;
+- a UART over 4,000 bytes of text, some back to back and some spaced, at a given rate and with the
+  rate measured, and over 2,000 single bytes far apart, read as a viewer reads;
 - the rows of summary kinds a crowded track draws among 100,000 summaries;
 - a frame of egui's graph, a decode's tracks and the paint of who drives each wire included, that
   paint also in the host's colour for each driver, zoomed out and in;

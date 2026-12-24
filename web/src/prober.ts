@@ -24,8 +24,9 @@ import type { Tile } from "./render/track.ts";
 import { lowerBound } from "./search.ts";
 import {
   channelSampleTick,
+  cut,
   inChannel,
-  readingStep,
+  mapOf,
   rebased,
   sampleAtOrBefore,
   spanned,
@@ -79,7 +80,7 @@ export type Probed =
 
 /** Whether a measured pulse holds `tick`. */
 function within(p: Pulse, tick: number): boolean {
-  return (p.start == null || p.start <= tick) && (p.end == null || tick < p.end);
+  return (p.start == null || p.start.axis <= tick) && (p.end == null || tick < p.end.axis);
 }
 
 /** Whether ticks `a` and `b` lie in one pulse, as far as `tile` shows: no edge between them. */
@@ -263,7 +264,7 @@ export class Prober {
       text([c.kind === "analog" ? UNMEASURED : EDGES_LOST]);
       return false;
     }
-    if (!inChannel(c, tick)) {
+    if (c.kind === "unavailable" || !inChannel(c, tick)) {
       this.#set(null);
       return false;
     }
@@ -273,19 +274,19 @@ export class Prober {
       return false;
     }
     let pulse: Pulse | null = null;
-    const step = readingStep(loaded.info, [track.index]);
+    const step = mapOf(c).m;
     const span = knownSpan(c, tick);
     if (tile.kind === "edges") {
       const from = rebased(c, tile.start, tile.data, tick);
       const t = tile.data.ticks;
       // Two edges in the pixel: no one pulse is under the pointer.
       if (lowerBound(t, Math.ceil(t1)) - lowerBound(t, Math.ceil(t0)) > 1) {
-        text([...denseFigures(denseFromEdges(from.edges, t0, t1, span), loaded.info.timebase, step), ZOOM_IN]);
+        text([...denseFigures(denseFromEdges(from.edges, c, t0, t1, span), loaded.info.timebase, step), ZOOM_IN]);
         return false;
       }
       // The edges past a gap of lost edges after the tick are another pulse's: the span ends there.
-      const e = { level: from.edges.level, ticks: from.edges.ticks.subarray(0, lowerBound(from.edges.ticks, span.end)) };
-      pulse = pulseFromEdges(e, from.start, Math.min(tile.end, span.end), span, tick);
+      const e = { level: from.edges.level, ...cut(from.edges, 0, lowerBound(from.edges.ticks, span.end.axis)) };
+      pulse = pulseFromEdges(e, c, from.start, Math.min(tile.end, span.end.axis), span, tick);
     } else if (tile.kind === "digital-overview") {
       const o = tile.data;
       const k0 = Math.max(0, Math.floor((t0 - o.start) / o.bucket));
@@ -309,21 +310,21 @@ export class Prober {
       known?.source === loaded.source &&
       known.index === track.index &&
       within(known.pulse, tick) &&
-      known.known.start <= tick &&
-      tick < known.known.end
+      known.known.start.axis <= tick &&
+      tick < known.known.end.axis
     )
       pulse = known.pulse;
     if (complete(pulse)) {
       const figures = pulseFigures(pulse, loaded.info.timebase, span, step);
       const { start, end } = pulse;
       const mark: PulseMark | null =
-        typeof start === "number" && typeof end === "number"
-          ? { row, level: pulse.level, start, end, next: pulse.next ?? null, width: figures.width, period: figures.period }
+        start && end
+          ? { row, level: pulse.level, start: start.axis, end: end.axis, next: pulse.next?.axis ?? null, width: figures.width, period: figures.period }
           : null;
       const gaps = c.kind === "digital" ? (c.gaps ?? []) : [];
       const lost = {
-        before: start === null && gaps.some((g) => g.to === span.start),
-        after: end === null && gaps.some((g) => g.from === span.end),
+        before: start === null && gaps.some((g) => g.to === span.start.axis),
+        after: end === null && gaps.some((g) => g.from === span.end.axis),
       };
       this.#set({ kind: "pulse", row, pulse, figures, mark, on: mark ? this.#plot.markFits(mark) : { width: false, period: false }, lost });
       return false;
@@ -346,7 +347,7 @@ export class Prober {
       this.#abort = abort;
       this.#measuring = { source: loaded.source, index: track.index, tick, level: pulse.level };
       this.#timer = window.setTimeout(() => {
-        completePulse(loaded.source, track.index, asked, tick, span, abort.signal).then(
+        completePulse(loaded.source, track.index, c, asked, tick, span, abort.signal).then(
           (done) => {
             if (abort.signal.aborted) return;
             this.#measuring = null;

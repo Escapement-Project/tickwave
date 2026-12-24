@@ -30,9 +30,10 @@
 //! The Text tab joins the bytes of an analysis whose schema declares a kind's text, chosen from a
 //! dropdown where several do, into lines, each after its start: a line ends at a newline, shown as
 //! `\n` with a carriage return before it dropped, or wraps at `LINE_AT_MOST` characters. Any other
-//! byte that is not printable shows as an escape, `\r` or `\x15`, and a value the decoder could not
-//! know as ·: characters a host's fonts all hold. The character under the pointer lights its item's
-//! span, and a click selects that item. Its ⋯ menu copies the lines, each after its start.
+//! byte that is not printable shows as an escape, `\r`, `\t` or `\x15`, and a value the decoder
+//! could not know as ·: characters a host's fonts all hold. The character under the pointer lights
+//! its item's span, and a click selects that item. Its ⋯ menu copies the lines, each after its
+//! start.
 //!
 //! Its keys are the web view's. The tab row is one Tab stop, the tab shown: ← → choose the tab
 //! before or after it, wrapping, and Home End the first and last. The List is one Tab stop, a list

@@ -7,6 +7,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+escapement-tickwave-files = { version = "0.3.0", path = "../files" }
 escapement-tickwave-format = { version = "0.3.0", path = "../format" }
 memmap2 = "0.9.12"
 rc-zip = { version = "5.4.1", default-features = false, features = ["deflate"] }

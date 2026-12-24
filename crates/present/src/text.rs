@@ -9,7 +9,7 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::readouts::{format_interval, plain_interval};
+use escapement_tickwave_view::readouts::{format_interval, format_source_interval, plain_interval};
 
 use crate::condition;
 
@@ -111,10 +111,10 @@ pub fn time(map: &Mapping, timebase: Ratio, t: Tick) -> String {
     format_interval(map.axis_saturating(t), timebase, map.m())
 }
 
-/// The axis time from `from` to `to`, two ticks of an item's timeline.
-fn interval(map: &Mapping, timebase: Ratio, from: Tick, to: Tick) -> String {
-    let ticks = map.axis_saturating(to) - map.axis_saturating(from);
-    format_interval(ticks, timebase, map.m())
+/// The time from `from` to `to`, two ticks of an item's timeline. Taken from those ticks, not the
+/// axis ticks they map to, whose rounding can differ at either end (FORMAT.md, "Sources").
+pub(crate) fn interval(map: &Mapping, timebase: Ratio, from: Tick, to: Tick) -> String {
+    format_source_interval(to.saturating_sub(from), timebase, map.m())
 }
 
 /// A span's start and length, "1.250 ms for 4.000 µs", or its start alone while it is open.
@@ -548,6 +548,21 @@ mod tests {
             "1.250\u{a0}µs for 4.000\u{a0}µs"
         );
         assert_eq!(when(&map, ns, 1_250, None), "1.250\u{a0}µs");
+    }
+
+    /// By exact fractions, 1,000 ticks of a 1 GS/s source stretched 100 ppm last 1000.1 ns, and
+    /// shrunk 100 ppm 999.9 ns, whose last digit is a tenth. The axis ticks of 9,999 and 10,999 lie
+    /// 1,001 and 999 apart. A move changes nothing.
+    #[test]
+    fn a_length_is_the_sources_ticks_not_the_axis_ticks_apart() {
+        let ns = Ratio::integer(1_000_000_000).unwrap();
+        for (num, length) in [(10_001, "1.000\u{a0}µs"), (9_999, "999.9\u{a0}ns")] {
+            let m = Ratio::new(num, 10_000).unwrap();
+            for map in [Mapping::new(0, 0, m), Mapping::new(-3, 7, m)] {
+                let text = when(&map, ns, 9_999, Some(10_999));
+                assert!(text.ends_with(&format!(" for {length}")), "{map:?}: {text}");
+            }
+        }
     }
 
     /// The flat fields are those with no span whose value is known.

@@ -29,7 +29,7 @@ mod steps;
 #[cfg(test)]
 mod testing;
 
-use std::io::{self, Write};
+use std::io;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1046,7 +1046,7 @@ impl App {
 
     fn export(&mut self, ctx: &Context, path: PathBuf, export: Export) {
         match Pending::spawn(ctx, "tickwave export", move || {
-            write_export(&path, &export.text)
+            escapement_tickwave_files::write(&path, export.text.as_bytes())
                 .map_err(|why| format!("Could not save {}: {why}", filename(&path)))
         }) {
             Ok(saving) => {
@@ -1241,7 +1241,7 @@ impl App {
     /// `from` is only read: a `to` that names it is refused.
     fn repair(&mut self, ctx: &Context, from: PathBuf, to: PathBuf) {
         let name = filename(&from);
-        if same_file(&from, &to) {
+        if escapement_tickwave_files::same_file(&from, &to) {
             self.error = Some(format!(
                 "Choose another file for the copy: {name} stays as it is."
             ));
@@ -1656,18 +1656,6 @@ fn dropped_set(dropped: Vec<PathBuf>) -> io::Result<(Vec<PathBuf>, Option<String
     }
 }
 
-/// Whether `a` and `b` name one file, `b` perhaps not there yet: a link or another spelling of the
-/// path included.
-fn same_file(a: &Path, b: &Path) -> bool {
-    let real = |p: &Path| {
-        std::fs::canonicalize(p).ok().or_else(|| {
-            let folder = std::fs::canonicalize(p.parent()?).ok()?;
-            Some(folder.join(p.file_name()?))
-        })
-    };
-    a == b || real(a).is_some_and(|a| Some(a) == real(b))
-}
-
 /// Whether a capture that finished opening takes the shown one's place. One read `over` the
 /// shown capture with a sidecar Open annotations chose doesn't where the sidecar has problems:
 /// the shown capture keeps its annotations and lists them (`Capture::refuse_sidecar`).
@@ -1725,11 +1713,6 @@ fn line(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
     ui.add(egui::Label::new(text).truncate())
 }
 
-fn write_export(path: &Path, text: &str) -> io::Result<()> {
-    stage(path, text)?.persist(path)?;
-    Ok(())
-}
-
 /// The viewer's settings, in the user's config directory: `~/.config/tickwave` on Linux.
 fn settings_path() -> Option<PathBuf> {
     folders::config().map(|dir| dir.join("tickwave").join("tickwave-viewer.json"))
@@ -1741,25 +1724,6 @@ fn settings_problem(what: &str, path: &Path, error: &io::Error) -> String {
         "Could not {what} the settings in {}: {error}",
         path.display()
     )
-}
-
-/// A temporary file beside `path`, for the caller to persist there, with the mode a new file gets
-/// under the umask, as Save's own does: tempfile's own leaves others nothing.
-fn temporary_at(path: &Path) -> io::Result<tempfile::NamedTempFile> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty());
-    let builder = &mut tempfile::Builder::new();
-    #[cfg(unix)]
-    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
-    builder.tempfile_in(parent.unwrap_or(Path::new(".")))
-}
-
-fn stage(path: &Path, text: &str) -> io::Result<tempfile::NamedTempFile> {
-    let mut out = temporary_at(path)?;
-    out.write_all(text.as_bytes())?;
-    out.as_file().sync_all()?;
-    Ok(out)
 }
 
 impl Drop for App {
@@ -3879,23 +3843,6 @@ mod tests {
         assert_eq!(icon.rgba.len(), 128 * 128 * 4);
     }
 
-    #[test]
-    fn export_replaces_a_file_and_cleans_up_if_the_rename_fails() {
-        let dir = tempfile::tempdir().unwrap();
-        let destination = dir.path().join("decode.tsv");
-        write_export(&destination, "time\tlabel\n").unwrap();
-        write_export(&destination, "1 µs\tread\n").unwrap();
-        assert_eq!(
-            std::fs::read_to_string(destination).unwrap(),
-            "1 µs\tread\n"
-        );
-        let directory = dir.path().join("directory");
-        std::fs::create_dir(&directory).unwrap();
-        assert!(write_export(&directory, "ignored").is_err());
-        assert!(directory.is_dir());
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
-    }
-
     /// The toolbar's groups each keep to one row as it wraps, at 1280 points wide, where the
     /// stepper reached the row's end, and narrower: Open… and its ▾, Add… and its ▾, and the
     /// stepper's kind, ‹, place and ›. The controls on a row line up.
@@ -3973,22 +3920,6 @@ mod tests {
     fn file_mode(path: &Path) -> u32 {
         use std::os::unix::fs::PermissionsExt;
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
-    }
-
-    /// A file written beside where it goes and put in place there, as the editor's Save sidecar
-    /// and an export are, gets the mode a new file gets in its folder, as Save's own does.
-    #[cfg(unix)]
-    #[test]
-    fn a_file_put_in_place_has_a_new_files_mode() {
-        let dir = tempfile::tempdir().unwrap();
-        let new = new_file_mode(dir.path());
-        let written = dir.path().join("notes.annotations.toml");
-        write_export(&written, "format = \"tickwave-annotations/1\"\n").unwrap();
-        let got = file_mode(&written);
-        assert_eq!(got, new, "{got:o} against {new:o}");
-        let over = temporary_at(&written).unwrap();
-        over.persist(&written).unwrap();
-        assert_eq!(file_mode(&written), new, "written over");
     }
 
     mod adding;

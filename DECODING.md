@@ -1,9 +1,9 @@
 # Protocol decoding
 
-tickwave decodes the protocols in a recording, such as SWD, JTAG and cJTAG, and draws what they
-carried under the graph. This document is for you if you're writing a decoder, or a program that
-runs them. The API itself is documented in the crates: `crates/decode` holds the contract and the
-host, and `crates/decoders` the reference decoders.
+tickwave decodes the protocols in a recording, such as SWD, JTAG, cJTAG and UART, and draws what
+they carried under the graph. This document is for you if you're writing a decoder, or a program
+that runs them. The API itself is documented in the crates: `crates/decode` holds the contract and
+the host, and `crates/decoders` the reference decoders.
 
 ## The parts
 
@@ -16,7 +16,7 @@ analysis, checks everything each one emits, and keeps what the views ask for. An
 of two kinds of input:
 
 - A wire analysis reads channels of a recording, bound to the decoder's ports. SWD reads SWCLK and
-  SWDIO.
+  SWDIO, and a UART reads one line.
 - A stacked analysis reads the items another analysis emits. ADIv5 reads SWD's transfers, and MEM-AP
   reads ADIv5's accesses.
 
@@ -308,10 +308,10 @@ that keeps no items holds them.
 
 A kind may be a summary kind. Its items are what the whole forward pass gives, there are few of
 them, and a view wants them before it decodes any window. SWD sessions' `session` and `group` are
-summary kinds, and so are a clock's `session` and `clock`. A recording's decode record holds every
-item of every summary kind, whole: its fields and links, without elements. So a label that reads a
-summary item through a link, as a transfer's label reads its group's count, reads it at once in any
-window, rather than once the group has closed there.
+summary kinds, and so are a clock's `session` and `clock` and a UART's `rate`. A recording's decode
+record holds every item of every summary kind, whole: its fields and links, without elements. So a
+label that reads a summary item through a link, as a transfer's label reads its group's count, reads
+it at once in any window, rather than once the group has closed there.
 
 A decoder keeps its summary kinds' items few: one for each session or group, never one for each
 transfer. A count that a session holds, such as how many WAITs it saw, is one of its fields. That
@@ -608,12 +608,14 @@ setting set back to its default, written out or not, doesn't count.
 The view's decoder dialog shows what the session's `analyses` answer gives. That's each analysis
 with its settings, their values in their notation and the bounds a whole number's value is set as
 wide as. It's also what can be added (`add`): each wire decoder and each preset's tables on the
-recording's channels, as its form starts, and each decoder that reads an analysis here. A preset,
-and a decoder on an analysis, can be added only while not all of it is there already
-(`Running::fits`). The analyses' `order` is the one their tracks show them in: each right under the
-one it reads, and those on one analysis in their tables' order (`Running::stack_order`), which an
-analysis added joins last and a move changes. The dialog's words for a decoder are the session's,
-and its own words are only its controls'.
+recording's channels, as its form starts, and each decoder that reads an analysis here. A preset
+comes with a `hint`, which the list shows beside its name (`decoding::preset_says`): "a stack" where
+one of its analyses reads another, and otherwise how many decoders it adds, such as "2 decoders" for
+a UART's two directions. A preset, and a decoder on an analysis, can be added only while not all of
+it is there already (`Running::fits`). The analyses' `order` is the one their tracks show them in:
+each right under the one it reads, and those on one analysis in their tables' order
+(`Running::stack_order`), which an analysis added joins last and a move changes. The dialog's words
+for a decoder are the session's, and its own words are only its controls'.
 
 A change goes to the session as `change`, and a refusal comes back in `refused`, which the dialog
 shows on a line of its own. A change of settings to those an analysis is bound with is no change:
@@ -686,8 +688,8 @@ the record with a pass's in the same way ([ANNOTATIONS.md, "Checks"](ANNOTATIONS
 ## Writing a decoder
 
 A decoder implements `Decoder`, and comes with a `Definition` and a factory that makes it from the
-settings it was bound with. The reference decoders in `crates/decoders` are worked examples, and
-SWD's is the shortest. A decoder should:
+settings it was bound with. The reference decoders in `crates/decoders` are worked examples.
+JTAG-DP's is the shortest, and the clock's is the shortest that reads the wire. A decoder should:
 
 - declare everything it emits in its schema, with a sentence for each port, setting and input;
 - ask for windows of the size its factory is given, and take the reply it asked for before it waits

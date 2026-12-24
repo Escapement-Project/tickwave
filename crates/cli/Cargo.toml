@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 anyhow = "1.0.104"
 escapement-tickwave-format = { version = "0.3.0", path = "../format" }
+escapement-tickwave-files = { version = "0.3.0", path = "../files" }
 escapement-tickwave-import = { version = "0.3.0", path = "../import" }
 clap = { version = "4.6.7", features = ["derive"] }
 indicatif = "0.18.6"

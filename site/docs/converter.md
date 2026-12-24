@@ -19,6 +19,8 @@
 
 A command's status lines go to standard error with the time and a level in front, such as `2026-12-22T14:06:12.770716Z  INFO tickwave:`, and the examples here leave that out.
 
+A command writes its output whole, or leaves what was there as it was. It refuses to write to a file you have made read-only, to a file it reads, and to anything that isn't a file, such as `/dev/stdout`. Two commands can update the recording they read: `decode --record`, and `bundle` with that recording as its output. If another recording takes that one's place meanwhile, they stop and leave it alone.
+
 ## Getting it
 
 Each [release](https://github.com/Escapement-Project/tickwave/releases) comes with the program, viewer included, for Linux on x86_64, macOS on Apple silicon and Windows on x86_64. [Getting started](getting-started.md#install-tickwave) names each archive.
@@ -548,6 +550,19 @@ settings = { pause = "20 ms" }
 ```
 
 A session's `request`, `read_data` and `write_data` read as a sidecar's values do, such as `"read_data":{"value":"1.0 MHz"}`. A transfer's label here says how many of its group there are: `"Read DP 0x00: OK, 0x6BA02477 (one of 127 whose data periods are mostly 1000 ns)"`. But the group only has that count once it closes, at the session's end, so `decode` reads the recording twice. The first time it keeps the groups and sessions, and the second time it writes every line with its label whole.
+
+A UART takes one table for each line it reads, with the line's rate and format as settings. Here RX runs at 57,600 baud with 7 data bits, odd parity and 2 stop bits, and idles low:
+
+```toml
+[[decode]]
+id = "uart-rx"
+decoder = "uart"
+version = 1
+inputs = { line = "RX" }
+settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true }
+```
+
+`parity` and `stop` are choices, so they go in quotes: `stop = 2` is refused. `measure = true` has the decoder measure the rate instead ([Measuring the baud rate](viewer.md#measuring-the-baud-rate)).
 
 ### Writing the decode into the recording
 

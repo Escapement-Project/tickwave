@@ -438,6 +438,14 @@ fn overlay_puts_the_whole_sidecar_with_the_carried_annotations_beside_the_merge(
         fs::remove_file(beside(name)).unwrap();
     }
     fs::write(beside("m.marks.jsonl"), "kept").unwrap();
+    let names = || {
+        let mut names: Vec<_> = (fs::read_dir(dir.path()).unwrap())
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = names();
     let (ok, _, err) = merge(&[&a, &b]);
     assert!(!ok);
     let said = format!(
@@ -445,14 +453,7 @@ fn overlay_puts_the_whole_sidecar_with_the_carried_annotations_beside_the_merge(
         beside("m.marks.jsonl").display()
     );
     assert!(err.contains(&said), "{err}");
-    for name in [
-        "m.tickwave",
-        "m.tickwave.partial",
-        "m.annotations.toml",
-        "m.b-marks.jsonl",
-    ] {
-        assert!(!beside(name).exists(), "{name}");
-    }
+    assert_eq!(names(), before);
     assert_eq!(text("m.marks.jsonl"), "kept");
     // No name shared but a digital one's: the carried annotations are bundled, as without
     // --overlay.

@@ -1,6 +1,6 @@
 //! Save on a shaped capture: the recording the first conversion wrote where nothing changed, else
-//! the capture converted again with the list's settings and the view's moves and trims, through
-//! `<destination>.partial`; Cancel in Save's place while it runs; Shape again in its place after;
+//! the capture converted again with the list's settings and the view's moves and trims, put in
+//! place whole; Cancel in Save's place while it runs; Shape again in its place after;
 //! what the list can't save said on the toolbar's line; and the ask before a changed capture is
 //! lost. Every row of testdata/import/converted.json goes through the list and Save, and the
 //! recording saved has the facts the CLI's has. The tests write where `testing::set_save_to` says, so no
@@ -75,12 +75,13 @@ fn place(nodes: &[(String, egui::Rect)], label: &str) -> egui::Rect {
         .1
 }
 
-/// The files in `dir` whose names end `.partial`.
-pub(super) fn partials(dir: &Path) -> Vec<PathBuf> {
-    (std::fs::read_dir(dir).unwrap())
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.to_string_lossy().ends_with(".partial"))
-        .collect()
+/// The names in `dir`, in order.
+pub(super) fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = (std::fs::read_dir(dir).unwrap())
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
 }
 
 /// The toolbar's line says `said`.
@@ -137,7 +138,7 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
         first,
         "the first conversion's bytes"
     );
-    assert!(partials(dir.path()).is_empty());
+    assert_eq!(names(dir.path()), ["kept.tickwave"]);
     let shown = app.capture.as_ref().unwrap();
     assert!(shown.stage.shaping().is_none());
     assert_eq!(shown.source.file(), Some(to.as_path()));
@@ -206,10 +207,10 @@ fn save_after_a_change_converts_with_the_list() {
 }
 
 /// While Save converts, Cancel stands in Save's place and the bar says each pass where the facts
-/// were, as a live region. Cancel leaves the shaped capture as it was and no `.partial` beside
-/// the destination, and writes nothing there; the next Save writes it.
+/// were, as a live region. Cancel leaves the shaped capture as it was and nothing in the
+/// destination's folder; the next Save writes it.
 #[test]
-fn a_save_cancelled_leaves_the_capture_and_no_partial() {
+fn a_save_cancelled_leaves_the_capture_and_no_file() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("cancelled.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
@@ -265,14 +266,14 @@ fn a_save_cancelled_leaves_the_capture_and_no_partial() {
         "the capture stays"
     );
     let t = std::time::Instant::now();
-    while !partials(dir.path()).is_empty() {
+    while !names(dir.path()).is_empty() {
         assert!(
             t.elapsed() < std::time::Duration::from_secs(20),
-            "the partial file stays"
+            "left: {:?}",
+            names(dir.path())
         );
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert!(!to.exists());
     assert_eq!(
         place(&quiet(&mut app, &ctx), "Save swd50-cut.tickwave"),
         save
@@ -285,7 +286,7 @@ fn a_save_cancelled_leaves_the_capture_and_no_partial() {
     crate::testing::hold_passes(&ctx, None);
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
-    assert!(to.exists() && partials(dir.path()).is_empty());
+    assert_eq!(names(dir.path()), ["cancelled.tickwave"]);
 }
 
 /// What the list can't save is said on the toolbar's line in the Open page's words, and Save
@@ -335,7 +336,7 @@ fn save_says_what_the_list_cant_save() {
         press(&mut app, &ctx, "Save identify-swd.tickwave");
         run_until(&mut app, &ctx, SIZE, said, |app| problem(app).is_some());
         assert!(says(&mut app, &ctx, said), "{said}: {:?}", problem(&app));
-        assert!(!to.exists() && partials(dir.path()).is_empty(), "{said}");
+        assert_eq!(names(dir.path()), ["identify-swd"], "{said}");
         assert!(
             app.capture
                 .as_ref()
@@ -602,8 +603,8 @@ fn every_conversion_the_cli_makes_saves_alike() {
     }
 }
 
-/// The window closed while Save converts: the Save is cancelled, and its partial file is gone by
-/// the time the app is.
+/// The window closed while Save converts: the Save is cancelled, and what it wrote is gone by the
+/// time the app is.
 #[test]
 fn a_save_under_way_goes_with_the_window() {
     let dir = tempfile::tempdir().unwrap();
@@ -616,9 +617,10 @@ fn a_save_under_way_goes_with_the_window() {
     run_until(&mut app, &ctx, SIZE, "the first pass", |_| {
         gate.reached.load(std::sync::atomic::Ordering::Relaxed) > 0
     });
-    assert_eq!(partials(dir.path()).len(), 1, "written meanwhile");
-    // The pass is held well past the app's own drop, so the partial file has gone only where the
-    // drop waited for the worker.
+    assert_eq!(names(dir.path()).len(), 1, "written meanwhile");
+    assert!(!to.exists(), "under a name of its own");
+    // The pass is held well past the app's own drop, so that file has gone only where the drop
+    // waited for the worker.
     let opener = {
         let gate = Arc::clone(&gate);
         std::thread::spawn(move || {
@@ -627,12 +629,30 @@ fn a_save_under_way_goes_with_the_window() {
         })
     };
     drop(app);
-    assert!(partials(dir.path()).is_empty() && !to.exists());
+    assert!(names(dir.path()).is_empty(), "{:?}", names(dir.path()));
     opener.join().unwrap();
 }
 
+/// Save over the capture it converts is refused in the bar's words, and the capture stays.
+#[test]
+fn a_save_over_its_capture_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = dir.path().join("demo-mixed.sr");
+    std::fs::copy(data().join("import/demo-mixed.sr"), &capture).unwrap();
+    let held = std::fs::read(&capture).unwrap();
+    let (ctx, mut app) = shaped(&capture, &capture);
+    press(&mut app, &ctx, "Save demo-mixed.tickwave");
+    run_until(&mut app, &ctx, SIZE, "the refusal", |app| {
+        problem(app).is_some()
+    });
+    let said = "Choose another file to save to: demo-mixed.sr stays as it is.";
+    assert_eq!(problem(&app).as_deref(), Some(said));
+    assert!(std::fs::read(&capture).unwrap() == held);
+    assert_eq!(names(dir.path()), ["demo-mixed.sr"]);
+}
+
 /// A Save cancelled once its recording is written, as a copy is, puts nothing at the
-/// destination and leaves no partial file.
+/// destination and leaves nothing beside it.
 #[test]
 fn a_save_cancelled_at_its_end_places_nothing() {
     let ctx = desktop_context();
@@ -648,7 +668,7 @@ fn a_save_cancelled_at_its_end_places_nothing() {
     let plan = crate::save::Plan {
         origin: Arc::new(crate::save::Origin {
             captured,
-            _files: Vec::new(),
+            files: Vec::new(),
         }),
         chosen,
         first: Some((
@@ -663,7 +683,7 @@ fn a_save_cancelled_at_its_end_places_nothing() {
     let cancelled = std::sync::atomic::AtomicBool::new(true);
     let saved = crate::save::save(&ctx, plan, &progress, &cancelled);
     assert_eq!(saved.err().as_deref(), Some("the conversion was stopped"));
-    assert!(!to.exists() && partials(dir.path()).is_empty());
+    assert!(names(dir.path()).is_empty(), "{:?}", names(dir.path()));
 }
 
 /// The first Save offers `<stem>.tickwave` beside the capture: a Saleae export's folder's parent,

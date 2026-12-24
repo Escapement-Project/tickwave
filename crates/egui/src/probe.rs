@@ -9,11 +9,13 @@ use std::ops::Range;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use escapement_tickwave_view::columns::{DigitalColumns, Edges, Grid, State};
+use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::probe::{
     self, AnalogAt, Dense, EdgeAt, Known, Pulse, dense_figures, pulse_figures,
 };
 use escapement_tickwave_view::readouts::format_value;
+use escapement_tickwave_view::spans::Tick;
 use escapement_tickwave_view::{
     AnalogColumns, ChannelInfo, Crowded, Drawn, Point, Resolution, SpanEdges,
 };
@@ -157,6 +159,17 @@ pub(crate) fn from_points(points: &[Point], c0: f64, c1: f64, tick: i64) -> (Ana
     }
 }
 
+/// The span of a channel the answer in hand doesn't reach the ends of.
+const UNKNOWN: Known = {
+    const fn far(t: i64) -> Tick {
+        Tick { axis: t, source: t }
+    }
+    Known {
+        start: far(i64::MIN / 2),
+        end: far(i64::MAX / 2),
+    }
+};
+
 /// Whether a measured pulse holds `tick`.
 fn within(p: &Pulse, tick: i64) -> bool {
     let after = |e: EdgeAt| e.tick().is_none_or(|s| s <= tick);
@@ -200,14 +213,14 @@ fn dense_lines(d: Option<&Dense>, timebase: Ratio, step: Ratio) -> Vec<String> {
 }
 
 /// What a row's reading reads from, as `read` finds it under the pointer: the frame's view, the
-/// answer held and the recording's facts; the channel's facts and its step; and the tick, with the
-/// column `k` of the answer's grid that holds it, over the ticks [c0, c1).
+/// answer held and the recording's facts; the channel's facts and its mapping; and the tick, with
+/// the column `k` of the answer's grid that holds it, over the ticks [c0, c1).
 struct Head<'a> {
     view: &'a View,
     held: &'a Held,
     facts: &'a Facts,
     info: &'a ChannelInfo,
-    step: Ratio,
+    map: Mapping,
     tick: i64,
     k: usize,
     c0: f64,
@@ -254,7 +267,7 @@ pub(crate) fn read(
         return None;
     }
     let k = column_of(&grid, tick)?;
-    // What reads trace `channel`, `i` among the graph's traces, or a lane: its facts and its step,
+    // What reads trace `channel`, `i` among the graph's traces, or a lane: its facts and mapping,
     // where the answer holds it.
     let head = |channel: usize| {
         let at = held.request.channels.iter().position(|&c| c == channel)?;
@@ -263,7 +276,7 @@ pub(crate) fn read(
             held,
             facts,
             info: facts.channels.get(channel)?,
-            step: held.steps.get(at).copied().unwrap_or(Ratio::ONE),
+            map: held.maps.get(at).copied().unwrap_or(Mapping::IDENTITY),
             tick,
             k,
             c0: grid.x0 + k as f64 * grid.per,
@@ -459,13 +472,14 @@ fn read_lane(
         view,
         held,
         facts,
-        step,
+        map,
         tick,
         k,
         c0,
         c1,
         ..
     } = *head;
+    let step = map.m();
     let (grid, around) = (held.answer.grid, &held.answer.around);
     let (timebase, channel) = (facts.timebase, probed.reading.channel);
     if gaps.iter().any(|g| g.start <= tick && tick < g.end) {
@@ -482,9 +496,11 @@ fn read_lane(
     let certain = edges.is_some() || matches!(state, State::Low | State::High);
     let (pulse, known) = match edges {
         Some(spans) => {
+            let s = spans.iter().find(|s| s.span.contains(&tick))?;
             let SpanEdges {
                 span, level, ticks, ..
-            } = spans.iter().find(|s| s.span.contains(&tick))?;
+            } = s;
+            let (whole, source) = (s.known(&map), s.source_ticks(map));
             let e = Edges {
                 level: *level,
                 ticks,
@@ -492,32 +508,28 @@ fn read_lane(
             let (a, b) = (c0.ceil() as i64, c1.ceil() as i64);
             let n = ticks.partition_point(|&t| t < b) - ticks.partition_point(|&t| t < a);
             if n > 1 {
-                let whole = Known {
-                    start: span.start,
-                    end: span.end,
-                };
-                let d = probe::dense_from_edges(&e, c0, c1, whole);
+                let d = probe::dense_from_edges(&e, source, c0, c1, whole);
                 probed.reading.lines = dense_lines(Some(&d), timebase, step);
                 return Some(probed);
             }
             // Where `around` cuts the span, its edges past `around` aren't in hand.
             let known = Known {
                 start: if span.start > around.start {
-                    span.start
+                    whole.start
                 } else {
-                    i64::MIN / 2
+                    UNKNOWN.start
                 },
                 end: if span.end < around.end {
-                    span.end
+                    whole.end
                 } else {
-                    i64::MAX / 2
+                    UNKNOWN.end
                 },
             };
             lost = (
-                gaps.iter().any(|g| g.end == known.start),
-                gaps.iter().any(|g| g.start == known.end),
+                gaps.iter().any(|g| g.end == known.start.axis),
+                gaps.iter().any(|g| g.start == known.end.axis),
             );
-            let p = probe::pulse_from_edges(&e, span.start, span.end, known, tick);
+            let p = probe::pulse_from_edges(&e, source, span.start, span.end, known, tick);
             (p, known)
         }
         None => {
@@ -526,7 +538,7 @@ fn read_lane(
                 State::High => true,
                 State::Rise | State::Fall => level_in(columns, &grid, k, tick)?,
                 State::Busy | State::None => {
-                    let d = crowded.get(k).or_else(|| exact_column(columns, k));
+                    let d = crowded.get(k).or_else(|| exact_column(columns, k, step));
                     probed.reading.lines = dense_lines(d.as_ref(), timebase, step);
                     return Some(probed);
                 }
@@ -537,11 +549,7 @@ fn read_lane(
                 end: EdgeAt::Unread,
                 next: EdgeAt::Unread,
             };
-            let whole = Known {
-                start: i64::MIN / 2,
-                end: i64::MAX / 2,
-            };
-            (unread, whole)
+            (unread, UNKNOWN)
         }
     };
     // A measured pulse reads wherever it holds the tick, but not over a level the answer
@@ -553,8 +561,8 @@ fn read_lane(
             if !probe::complete(&pulse)
                 && m.channel == channel
                 && within(&m.pulse, tick)
-                && !(m.lost.0 && tick < m.known.start)
-                && !(m.lost.1 && tick >= m.known.end)
+                && !(m.lost.0 && tick < m.known.start.axis)
+                && !(m.lost.1 && tick >= m.known.end.axis)
                 && (!certain || m.pulse.level == pulse.level) =>
         {
             lost = m.lost;
@@ -578,7 +586,7 @@ fn read_lane(
                     tick,
                     // Searched to the end of what was known then: the pointer may be
                     // past an edge written since.
-                    after: m.known.end - 1,
+                    after: m.known.end.axis - 1,
                 });
             }
             (m.pulse, m.known)
@@ -602,12 +610,12 @@ fn read_lane(
         let next = pulse.next.tick();
         probed.mark = Some(Mark {
             level: pulse.level,
-            start,
-            end,
+            start: start.axis,
+            end: end.axis,
             next,
         });
-        let last = next.unwrap_or(end);
-        probed.under = (view.x(start as f64) + view.x(last as f64)) / 2.0;
+        let last = next.unwrap_or(end.axis);
+        probed.under = (view.x(start.axis as f64) + view.x(last as f64)) / 2.0;
     }
     Some(probed)
 }
@@ -639,16 +647,14 @@ fn column_at(min: f64, max: f64) -> AnalogAt {
 }
 
 /// A busy column read from edges alone, from its own counts: its edges and its known ticks,
-/// those high.
-fn exact_column(
-    columns: &escapement_tickwave_view::columns::DigitalColumns,
-    k: usize,
-) -> Option<Dense> {
+/// those high. Whole ones, but where a tick of the channel's source is not, `m`.
+fn exact_column(columns: &DigitalColumns, k: usize, m: Ratio) -> Option<Dense> {
+    let ticks = |x: f64| if m.den() == 1 { x.round() } else { x };
     let (edges, high, known) = (columns.edges[k], columns.high[k], columns.known[k]);
     (edges.fract() == 0.0 && edges >= 0.0).then(|| Dense {
         edges: (edges as u64, edges as u64),
-        ticks: known.round() as i64,
-        exact: Some((high.round() as i64, known.round() as i64)),
+        ticks: ticks(known),
+        exact: Some((ticks(high), ticks(known))),
         share: None,
     })
 }

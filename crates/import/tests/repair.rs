@@ -78,11 +78,13 @@ fn a_cut_off_recording_repairs_to_the_formats_own_copy() {
         assert_eq!(seen.last().copied(), Some(at as u64), "{name}: {seen:?}");
         assert!(seen.windows(2).all(|w| w[0] < w[1]), "{name}: {seen:?}");
     }
-    assert!(
-        !names(&dir).iter().any(|n| n.ends_with(".partial")),
-        "{:?}",
-        names(&dir)
-    );
+    let written = [
+        "cut-session50-cut.tickwave",
+        "cut-swd50-cut.tickwave",
+        "repaired-session50-cut.tickwave",
+        "repaired-swd50-cut.tickwave",
+    ];
+    assert_eq!(names(&dir), written);
 }
 
 /// The energy fixture cut halfway: DIO0's loss record lies before the cut, and an annotation
@@ -150,11 +152,11 @@ fn a_damaged_file_is_refused_and_said_to_read_at_random() {
     assert_eq!(names(&dir), ["damaged.tickwave"]);
 }
 
-/// A copy whose generator file can't be written, a folder standing at its name, is removed: the
-/// run fails and leaves nothing at the output, whether the copy kept the file's bytes or was
-/// written again.
+/// Where a generator file can't be written, a folder standing at its name, the run fails and leaves
+/// the output as it was, a file there before included, whether the copy kept the file's bytes or
+/// was written again.
 #[test]
-fn a_copy_whose_generator_file_fails_is_removed() {
+fn a_copy_whose_generator_file_fails_leaves_the_output_as_it_was() {
     use escapement_tickwave_format::record::{self, Kind};
     let energy = fixture("energy.tickwave");
     let at = Footer::parse_file(&energy).unwrap().trailer.footer_offset as usize / 2;
@@ -185,7 +187,7 @@ fn a_copy_whose_generator_file_fails_is_removed() {
         );
         let generated = dir.join(format!("rec.{source}.jsonl"));
         assert!(generated.is_file(), "{case}");
-        std::fs::remove_file(&output).unwrap();
+        std::fs::write(&output, "old").unwrap();
         std::fs::remove_file(&generated).unwrap();
         std::fs::create_dir(&generated).unwrap();
         let got = repair_file(&input, &output, 3, &mut |_| ControlFlow::Continue(()));
@@ -198,14 +200,22 @@ fn a_copy_whose_generator_file_fails_is_removed() {
         );
         assert_eq!(
             names(&dir),
-            ["cut.tickwave".to_owned(), format!("rec.{source}.jsonl")],
-            "{case}: no copy, no partial file"
+            [
+                "cut.tickwave".to_owned(),
+                "rec.tickwave".to_owned(),
+                format!("rec.{source}.jsonl")
+            ],
+            "{case}"
+        );
+        assert!(
+            std::fs::read(&output).unwrap() == b"old",
+            "{case}: replaced"
         );
         assert_eq!(std::fs::read(&input).unwrap(), cut, "{case}");
     }
 }
 
-/// A run `progress` stops leaves nothing at the output: no copy, no partial file.
+/// A run `progress` stops leaves nothing.
 #[test]
 fn a_stopped_run_leaves_nothing() {
     let dir = folder("stopped");
@@ -240,9 +250,10 @@ fn a_recut_keeps_a_finished_files_content_and_a_stopped_one_leaves_nothing() {
     assert_eq!(id(&std::fs::read(&copy).unwrap()), recut.header.content_id);
 
     let stopped = dir.join("stopped.tickwave");
+    let before = names(&dir);
     let got = recut_file(&cut, &stopped, WriteOptions::default(), &mut |_| {
         ControlFlow::Break(())
     });
     assert!(matches!(got, Err(Error::Stopped)), "{got:?}");
-    assert!(!stopped.exists() && !dir.join("stopped.tickwave.partial").exists());
+    assert_eq!(names(&dir), before);
 }

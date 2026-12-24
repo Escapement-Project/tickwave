@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
+and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
+or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,
+such as the first ones of a capture that starts inside a byte. The panel's Text tab shows the bytes
+as text, with a tab character as `\t`. The preset "UART, both directions" adds one for TX and one
+for RX. In the list of decoders to add, each preset says what it is: "a stack", or "2 decoders".
+
 A page reads a recording and its bundled annotations through the view crate, as the native viewer
 does, in place of TypeScript of its own. What a view shows is the same, except that a page refuses
 to read a recording's annotations past 256 MiB of them. Where a channel's gaps or breaks are in
@@ -11,6 +18,24 @@ smaller.
 
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
+
+A rate, a period, a pulse's width or duty, a decoded item's length or a duration can change on a
+merged or stretched recording. Each now counts the ticks the channel's source recorded. Before, it
+counted the recording's ticks that those land on, which moved each edge by up to a tick, so a steady
+clock from a stretched source could read as one whose periods vary. A clock from a merged recording
+can also keep periods it set aside as pauses, since the least jitter a measure allows is now one of
+the source's ticks. If a page quotes a figure from such a recording, read it again. A recording of
+one source with no stretch reads as it did.
+
+`tickwave-select`'s `periods` keep their names and stay in the recording's ticks, which need not be
+whole on a merged or stretched recording. A source a page's script writes gives `periods` in the
+channel's source's ticks, as `sourceMin`, `sourceMedian`, `sourceMax` and `sourceSpan`, and a channel
+its `map`.
+
+For Rust hosts, a time within one channel is in its source's ticks, under a new name: the fields of
+`PeriodStats`, `Recording::source_edges`, which `period_stats` and `measure_reading` take, and
+`Recording::source_gap_ends` in place of `gap_ends`. An edge of a probe's `Pulse` is a `Tick`, on
+the axis and in its source.
 
 For Rust hosts that fetch a recording's bytes, the view crate has `Held`, which keeps fetched ranges
 and says which a read lacks, and `Recording::from_footer`, which opens a recording from a footer
@@ -61,6 +86,25 @@ says how many it shows.
 
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
+
+`tickwave` and the native viewer keep a file's permissions when they write over it, follow a link to
+it, and leave the files beside it alone. If you ran `tickwave decode --record` on a recording only
+you could read, check its permissions: others may be able to read it. Runs that write one file at
+the same moment all succeed. A `tickwave repair` that fails leaves a recording already at its output
+as it was.
+
+`tickwave` refuses to write to a file you may not write to, to a file the same command reads, and to
+a stream such as `/dev/stdout`. `tickwave render` writes to standard output without `-o`. The native
+viewer's Save refuses the capture or recording it's saving from. Where a file can't be replaced
+because its folder takes no new file, the error says so.
+
+If another recording takes a recording's name while `tickwave decode --record` runs on it, the
+command stops and leaves both alone, where it used to write the old one over the new one. A sidecar
+bundled into the recording meanwhile stays.
+
+An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
+is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
+a link.
 
 ## v0.3.0
 

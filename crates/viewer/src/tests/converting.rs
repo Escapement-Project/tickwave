@@ -239,7 +239,7 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
             found: (first.codes.clone(), 0, 0.0),
             origin: Arc::new(crate::save::Origin {
                 captured,
-                _files: Vec::new(),
+                files: Vec::new(),
             }),
         });
         let mut shown = app_with(opened);

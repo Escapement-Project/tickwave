@@ -14,7 +14,10 @@
 mod canon;
 mod common;
 
-use common::{T, ap_read, ap_write, bits, cjtag_wire, dp_read, jtag_wire, tickwave_file, wires};
+use common::uart_wire::{Format, N81, Sender, from_tick};
+use common::{
+    T, Wires, ap_read, ap_write, bits, cjtag_wire, dp_read, jtag_wire, tickwave_file, wires,
+};
 use escapement_tickwave_decode::recipe::{self, Recipe};
 use escapement_tickwave_decode::record::{self, Options};
 use escapement_tickwave_decode::{HostOptions, Span, Tick};
@@ -152,6 +155,32 @@ id = "swd"
 decoder = "swd"
 version = 1
 inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+"#,
+        spacing: 1 << 6,
+    },
+    Case {
+        name: "uart",
+        fixture: "testdata/decoders/uart.tickwave",
+        recipe: r#"
+[[decode]]
+id = "tx"
+decoder = "uart"
+version = 1
+inputs = { line = "TX" }
+
+[[decode]]
+id = "tx-measured"
+decoder = "uart"
+version = 1
+inputs = { line = "TX" }
+settings = { measure = true }
+
+[[decode]]
+id = "rx"
+decoder = "uart"
+version = 1
+inputs = { line = "RX" }
+settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true }
 "#,
         spacing: 1 << 6,
     },
@@ -574,8 +603,9 @@ fn each_decoders_output_is_its_expected_output_at_its_versions() {
 
 /// Writes the synthetic fixtures where `TICKWAVE_FIXTURES=write`, from the tests' encoders: a JTAG
 /// wire of a DAP's accesses through JTAG-DP at a 1 µs period, two cJTAG OScan1 sessions at a
-/// third of the encoder's rate, and SWD's runs of WAITs at a 1 µs period. Each spans several of the
-/// 100 µs windows a decode record's pass reads, so the record takes checkpoints between them.
+/// third of the encoder's rate, SWD's runs of WAITs at a 1 µs period, and two UART lines at 115,200
+/// and 57,600 baud. Each spans several of the 100 µs windows a decode record's pass reads, so the
+/// record takes checkpoints between them.
 #[test]
 fn the_synthetic_fixtures_are_written_on_request() {
     if std::env::var("TICKWAVE_FIXTURES").as_deref() != Ok("write") {
@@ -603,6 +633,8 @@ fn the_synthetic_fixtures_are_written_on_request() {
     let (b, _) = bits(&wait_runs());
     let swd = tickwave_file(&wires(&b, 1000), &["SWCLK", "SWDIO"]);
     std::fs::write(dir.join("swd-wait-runs.tickwave"), swd).unwrap();
+    let uart = tickwave_file(&uart_lines(), &["TX", "RX"]);
+    std::fs::write(dir.join("uart.tickwave"), uart).unwrap();
 }
 
 /// SWD's runs of WAITs: one the recording starts in, one of three retried OK, one ended by a FAULT,
@@ -618,4 +650,59 @@ fn wait_runs() -> Vec<T> {
     ts.extend([wait(read); 40]);
     ts.extend([idr, dpidr, wait(read), wait(read)]);
     ts
+}
+
+/// Two UART lines. TX, 8N1: text the recording starts inside a byte of, back to back, so each is
+/// marked until the line idles; more text; a break from inside a byte; a glitch; a gap in a byte;
+/// and a byte the recording ends in. RX, 7O2 and inverted: text, a wrong parity bit, a framing
+/// error, and a break the recording ends in.
+fn uart_lines() -> Wires {
+    let bit = 1e9 / 115_200.0;
+    let mut tx = Sender::new(N81, bit, 0.0);
+    tx.text("already sending ");
+    tx.idle(20.0);
+    tx.text("boot ok\r\n\x1b[0m");
+    tx.unstopped(0x0F, false);
+    tx.hold(false, 30.0);
+    tx.idle(2.0);
+    tx.text("after a break");
+    tx.idle(12.0);
+    tx.hold(false, 0.3);
+    tx.idle(15.0);
+    tx.text("gap");
+    let in_byte = (tx.at - 5.0 * bit) as Tick;
+    tx.idle(3.0);
+    tx.text("then idle");
+    tx.idle(10.0);
+    // A byte above ASCII, one of ones to the end, and one the recording ends in.
+    [0xE9, 0xFF, 0x55].into_iter().for_each(|b| tx.byte(b));
+    // Inside the fourth data bit of the first byte.
+    let mut wires = from_tick(&tx.wires(-4.0), (4.5 * bit) as Tick);
+    let start = in_byte - (4.5 * bit) as Tick;
+    wires.lines[0].gaps.push(Span {
+        start,
+        end: start + 50_000,
+    });
+
+    let f = Format {
+        data: 7,
+        parity: "odd",
+        stop: "2",
+        inverted: true,
+        ..N81
+    };
+    let mut rx = Sender::new(f, 2.0 * bit, 12.0);
+    rx.text("ack");
+    rx.idle(4.0);
+    rx.unstopped(b'?'.into(), true);
+    rx.idle(2.0);
+    rx.unstopped(b'!'.into(), false);
+    rx.hold(false, 1.0);
+    rx.idle(1.0);
+    rx.text("doubtful");
+    rx.idle(12.0);
+    rx.text("proven");
+    rx.hold(false, 1.0);
+    wires.lines.append(&mut rx.wires(0.0).lines);
+    wires
 }
