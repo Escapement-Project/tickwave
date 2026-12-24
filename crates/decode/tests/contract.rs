@@ -464,6 +464,7 @@ fn a_decoder_that_breaks_a_rule_stops_with_what_is_stacked_on_it_and_no_other() 
             assert_eq!((h.stopped(a), h.finished(a)), (None, Some(410)));
             assert_eq!(anchors(&h, a, FRAME).len(), 38);
         }
+        assert!([w, bad, above, good].iter().all(|&a| h.over(a)));
 
         // A window past where it stopped is settled all the same, and says that it did.
         let d = h.derive(w, over(200, 260)).unwrap();
@@ -492,11 +493,33 @@ fn a_wire_decoder_that_breaks_a_rule_stops_its_chain() {
         let w = wire(&mut h, wrongs, lines, most, 7).unwrap();
         let counts = Factory::items::<Counts>();
         let c = on(&mut h, w, "counts", counts, 0).unwrap();
+        h.keep_checkpoints(w, Keeping::new(50, 1 << 20)).unwrap();
+        let ahead = h.derive(w, over(300, 340)).unwrap();
+        assert!(ahead.provisional && !h.over(w));
         run_all(&mut h);
         assert_eq!(h.stopped(w).unwrap().at, 200);
         assert_eq!(h.stopped(c).unwrap().why, StopReason::Upstream);
         assert_eq!(anchors(&h, c, FRAME).len(), 19);
         assert!(!h.step().unwrap(), "nothing of it goes on");
+        assert!(h.over(w) && h.over(c));
+
+        // The pass won't come to a window past it, so one stops where the pass did, and gives what
+        // the pass gave before there.
+        for (window, there) in [(over(150, 340), 5), (over(300, 340), 0)] {
+            let d = h.derive(w, window).unwrap();
+            assert!(!d.provisional, "{window:?}, {most} at a time");
+            h.run_until(|h| h.window_settled(d.window)).unwrap();
+            for a in [w, c] {
+                let run = h.window_run(d.window, a).unwrap();
+                assert!(run.over());
+                assert_eq!(run.stopped(), h.stopped(a));
+                assert_eq!(
+                    run.store().items().len(),
+                    there,
+                    "{window:?}, {most} at a time"
+                );
+            }
+        }
     }
 }
 
