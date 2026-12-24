@@ -579,10 +579,16 @@ fn a_median_of_half_a_tick_is_written_rounded_up() {
     );
 }
 
-/// Two sessions 300 µs apart, past `PAUSE`, each with bursts in several groups and one long
-/// enough to count its periods in a batch.
+/// Two sessions 300 µs apart, past `PAUSE`, each with bursts in several groups, and one long enough
+/// to count its periods in three batches: of a dozen lengths, past a long one that ends the first
+/// run.
 fn two_sessions() -> Wires {
-    let mut rises = bursts(&[(10, 33), (12, 53), (7, 20), (9, 33), (4_200, 40)], GAP);
+    let mut rises = bursts(&[(10, 33), (12, 53), (7, 20), (9, 33)], GAP);
+    rises.push(rises.last().unwrap() + GAP);
+    for k in 0..8_300 {
+        let p = if k == 20 { 200 } else { 40 + k * 7 % 12 };
+        rises.push(rises.last().unwrap() + p);
+    }
     let last = *rises.last().unwrap();
     rises.extend(
         bursts(&[(40, 25), (9, 60), (40, 25)], GAP)
@@ -609,7 +615,7 @@ fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
     ] {
         let (want, a) = run_on(w.clone(), &settings);
         assert_eq!(of(&want, a, clock::SESSION).len(), 2);
-        for (most, every) in [(3, 1), (50, 1), (50, 7), (256, 1)] {
+        for (most, every) in [(5, 1), (50, 1), (50, 7), (256, 1)] {
             let few = Few {
                 of: w.clone(),
                 most,
@@ -618,7 +624,12 @@ fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
             let written = run_restored(&mut got, a, every);
             let case = format!("{most} ticks a read, every {every}, {settings:?}");
             assert_eq!(all_items(&got, &[a]), all_items(&want, &[a]), "{case}");
-            assert!(written[0].len() > 4, "{case}: {}", written[0].len());
+            // A burst's first 4,096 periods take a byte each: a cut before it had them all, and
+            // one after.
+            let cut = |sizes: std::ops::Range<usize>| {
+                (written[0].iter()).any(|state| sizes.contains(&state.len()))
+            };
+            assert!(cut(1_000..4_000) && cut(4_200..8_000), "{case}");
         }
     }
 }

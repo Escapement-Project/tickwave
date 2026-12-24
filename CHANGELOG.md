@@ -131,6 +131,7 @@ For Rust hosts that run decoders:
 - `Host::observed` is `edges_taken`, and counts edges. `Keeping::with_events` and `events` are
   `with_edges` and `edges`, `Checkpoint::observed` is `edges`, and `Kept::widest_observed` is
   `widest_edges`. `Host::stats` and `Stats` are gone.
+- The decoders 0.3.0 had have new state versions: SWD's is 4, the clock's 3 and the others' 2.
 - `HostOptions` holds `recent_at_most`, `open_at_most` and `window_steps`.
 - An analysis you add to a chain that you have just restored to a checkpoint gets the chain's items
   from the start. It got only those past the checkpoint.

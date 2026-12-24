@@ -289,8 +289,8 @@ recording. The clock's `share` and the UART's `baud` are each a whole number or 
 
 ## State as data
 
-SWD has output version 4 and state version 4, JTAG-DP and MEM-AP 2 and 2, the UART 1 and 1, and every
-other decoder here 3 and 2.
+SWD has output version 4 and state version 4, the clock 3 and 3, JTAG-DP and MEM-AP 2 and 2, the UART
+1 and 1, and every other decoder here 3 and 2.
 
 The host writes the type each decoder names as its `State`, in postcard's encoding, with maps in key
 order. It holds each tick to 2^60 from 0 and each count to 2^62. A decoder's `restore` refuses only
