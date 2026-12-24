@@ -132,7 +132,7 @@ the page, as it does on a phone, the toolbar stays in its place in the page.
 
 Point at a row to read it there. Here the pointer is on a pulse of SWCLK:
 
-![12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the row reads "high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz"](img/viewer/pulse-day.webp)
+![12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the rows reads "high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz"](img/viewer/pulse-day.webp)
 
 - **A digital channel** marks the pulse under the pointer with two spans: its width, between its
   edges, and its period, to the next edge the same way. A label gives the pulse's duty, its
@@ -175,9 +175,10 @@ inside, beside the pointer, clear of the trace and the pulse's marks. If the tra
 inside the row on either side of the pointer, the label sits next to the row, as it does for a
 short one.
 
-When there's no room for its lines, the label goes on one line, or over the time axis. It always
-stays on the part of the view you can see. It hides when the page scrolls, or a box the view sits
-in, until you move the pointer again.
+When there's no room for its lines, the label goes on one line over the time axis, clear of the
+other rows. With the axis off screen, it goes next to the row. It always stays on the part of the
+view you can see. It hides when the page scrolls, or a box the view sits in, until you move the
+pointer again.
 
 ## Where edges crowd
 
