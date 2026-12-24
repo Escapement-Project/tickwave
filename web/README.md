@@ -156,17 +156,26 @@ opened once, in one worker that holds the WASM module.
   samples, the row is shaded and the trace breaks: between runs, before the first sample and after
   the last. A pause only breaks it. A view spans the samples lost at either end. A derived channel,
   such as power from current and voltage, reads as an analog channel after the stored ones.
-- A server that answers 200 instead of 206 has sent the whole file. It's kept, and every later
-  read is served from it.
+- An answer of 200 instead of 206 has the whole file. Chromium can bring one about by itself, where
+  its cache holds part of an older version. So the worker stops one longer than 32 KiB and asks
+  again, past the browser's cache. A file sent whole again is kept, and every later read is served
+  from it.
 - A 206 with a `Content-Encoding` is refused, because its ranges count bytes of the compressed
   stream.
-- An answer from another version of the file than the one read is refused (`TickwaveChanged`). The
-  worker compares the file's size, its `ETag` and its `Last-Modified`, each where both answers show
-  it. The same strong `ETag` settles it, whatever the dates. Where only the `ETag` or the date
-  differs, the worker reads the file's end again and holds it against the end it has. The same bytes
-  are the same file under another date, and the worker reads on. After a refusal it renews the
-  browser's cache, so that reloading the page reads the new version alone.
-- A recording that changes while it opens is opened again, once, past the browser's cache.
+- An answer from another file than the one read is refused (`TickwaveChanged`). What tells the two
+  apart is the file's size and its end, whose footer names the content. An `ETag` or a
+  `Last-Modified` only says that the file may have changed: GitHub Pages gives every file new ones
+  with each publish, and copies on several servers behind one address each have their own. So where
+  an answer comes under a version the worker hasn't met, it reads the file's end again. The same
+  bytes make the version they came under a known one. If that isn't the answer's, the worker asks
+  for both again. After twelve such tries it takes it that no version comes twice there, and accepts
+  an answer if the end read after it is the same. The native viewer follows the same rule
+  (`crates/viewer/src/http.rs`).
+- After a refusal the worker renews the browser's cache, so that reloading the page reads the new
+  file alone. A sidecar is asked for anew at each open, since the browser's copy can belong to the
+  recording that was replaced.
+- A recording that doesn't open though the server answered, as one that seems cut off, is opened
+  again, once, past the browser's cache, which can hold part of an older file.
 - A local file reads through `File.slice`.
 - The recordings on a page keep 192 MiB between them. Seven eighths hold what they decoded, blocks
   and index pages, in one cache that lets go of the least recently used first, whichever
@@ -370,12 +379,13 @@ decoder then asks for the whole file, and stops the read once the answer gives t
 a recording larger than the first read, 32 KiB by default, takes one more request to open.
 
 When a recording is replaced on its server while a page shows it, the page stops reading it, and the
-element's notice says to reload the page. The page can tell by the file's size, its `ETag` or its
-`Last-Modified` header. For a recording on another site, a browser shows the page only
-`Last-Modified`, unless that site also sends `Access-Control-Expose-Headers: Content-Range, ETag`.
-A server that sends none of these can replace a recording without the page noticing. A recording
-that's published again as it was stays readable, though GitHub Pages gives every file a new `ETag`
-and date each time a site is published.
+element's notice says to reload the page. The page looks into it where an answer shows another size,
+`ETag` or `Last-Modified` than before. For a recording on another site, a browser shows the page
+only `Last-Modified`, unless that site also sends
+`Access-Control-Expose-Headers: Content-Range, ETag`. If it sends no date and exposes neither, a
+recording of any size can take another's place there without the page noticing, and the view can
+draw the new one's samples beside the old one's. A recording published again as it was stays
+readable, and so does one with copies on several servers, each with an `ETag` and a date of its own.
 
 A page that shows a closed view can write the view's title and facts into it. The view then lays
 out before `tickwave.js` has loaded, and keeps its height once it has:
