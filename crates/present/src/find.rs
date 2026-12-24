@@ -238,6 +238,8 @@ impl Finder {
         });
         let newest = row.begun.len() - 1;
         let mut k = 0;
+        // Of those this item completes, the one that began last: the others hold it whole.
+        let mut shortest = None;
         row.begun.retain_mut(|b| {
             let mut taken = 0u32;
             for n in (0..query.len()).filter(|n| b.taken >> n & 1 == 1) {
@@ -253,14 +255,17 @@ impl Finder {
             }
             k += 1;
             let whole = taken >> query.len() & 1 == 1;
-            if whole && found.len() < FOUND_AT_MOST {
-                if item.parent.is_some() && b.of.shown < SHOWN_AT_MOST {
-                    row.showing.push(found.len());
-                }
-                found.push(b.of.clone());
+            if whole {
+                shortest = Some(b.of.clone());
             }
             taken != 0 && !whole
         });
+        if let Some(m) = shortest.filter(|_| found.len() < FOUND_AT_MOST) {
+            if item.parent.is_some() && m.shown < SHOWN_AT_MOST {
+                row.showing.push(found.len());
+            }
+            found.push(m);
+        }
     }
 }
 
@@ -413,6 +418,27 @@ mod tests {
     fn an_item_leaves_a_word_to_the_next_where_the_rest_need_it() {
         let bus = bus(&[(false, 0x1a, &[0x1a, 0x20])]);
         assert_eq!(starts(&bus, "write 0x1a 0x20"), [1]);
+    }
+
+    /// Of the runs one item completes, the shortest is the match: the write before a write to 0x50
+    /// says "write" too, and isn't one.
+    #[test]
+    fn a_match_holds_no_shorter_one() {
+        let rows: Vec<Item> = [(false, 0x1a), (false, 0x50), (true, 0x50), (false, 0x50)]
+            .iter()
+            .enumerate()
+            .map(|(k, &(reads, address))| {
+                let word = Value::Word {
+                    value: address,
+                    bits: 8,
+                };
+                let of = [Value::Name(u16::from(reads)), word, Value::Name(0)];
+                item(ADDRESS, k as Tick * 100, None, &of)
+            })
+            .collect();
+        assert_eq!(starts(&rows, "write 0x50"), [100, 300]);
+        assert_eq!(starts(&rows, "0x50 write 0x50"), [200]);
+        assert_eq!(starts(&rows, "0x50 0x50"), [100, 200]);
     }
 
     /// A match goes on naming the items after it in its transfer, eight in all.
