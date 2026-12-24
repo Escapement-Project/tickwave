@@ -1,7 +1,8 @@
 //! Where the decode record's pass takes a checkpoint, and what it leaves out (FORMAT.md, "Writing
 //! the record"): none before the wire analysis has taken any input, however many operations its
 //! chain admitted first, and one the record can't hold left out with the rest of the record kept.
-//! And that a cut as too dense reads back.
+//! And that the record is the same however its recording is cut into blocks, and a cut as too dense
+//! reads back.
 
 #![cfg(feature = "record")]
 
@@ -30,6 +31,11 @@ fn recording() -> Arc<Recording> {
 
 /// One digital channel, `line`, with these edges.
 fn line(edges: impl Iterator<Item = Tick>) -> Arc<Recording> {
+    let (file, cache) = (file(edges, WriteOptions::default()), Cache::new(1 << 20));
+    Arc::new(Recording::open(Arc::new(file), cache).unwrap())
+}
+
+fn file(edges: impl Iterator<Item = Tick>, options: WriteOptions) -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
     let d = Declaration::new(
         timebase,
@@ -40,7 +46,7 @@ fn line(edges: impl Iterator<Item = Tick>) -> Arc<Recording> {
         vec![SourceHeader::new(SourceFormat::Other("t".into()), timebase)],
     )
     .with_overview_shift(6);
-    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    let mut w = Writer::new(d, options).unwrap();
     let mut bytes = w.take_output();
     for t in edges {
         w.edge(0, t).unwrap();
@@ -48,7 +54,7 @@ fn line(edges: impl Iterator<Item = Tick>) -> Arc<Recording> {
     bytes.extend(w.take_output());
     let finish = w.finish(LENGTH, &[LENGTH], Finish::default()).unwrap();
     bytes.extend(&finish.tail);
-    Arc::new(Recording::open(Arc::new(bytes), Cache::new(1 << 20)).unwrap())
+    bytes
 }
 
 /// Reads three hundred edges a frame, more than the pass's first read gives it, and gives a `span`
@@ -204,6 +210,62 @@ fn the_writers_spacing_is_the_one_format_md_states() {
     let power: u32 = flat[at..].split(' ').next().unwrap().parse().unwrap();
     assert_eq!(record::SPACING, 1 << power, "FORMAT.md says 2^{power}");
     assert_eq!(Options::default().spacing, record::SPACING);
+}
+
+/// The steps, the units and the checkpoints between them as FORMAT.md's "Writing the record" says,
+/// worked out here from the edges alone, for `Spans` on `recording`.
+#[test]
+fn checkpoints_come_where_format_md_says() {
+    let edges: Vec<Tick> = (100..LENGTH).step_by(100).collect();
+    // The second is what the mark and two frames come to, in edges and operations.
+    for spacing in [1, 2 + 2 * (300 + 2), 2_000] {
+        let written = written(&registry::<false>(), spacing).unwrap();
+        // `begin` gives a mark: an item opened and closed.
+        let (mut read, mut taken, mut units, mut due) = (0, 0, 2, spacing);
+        let (mut want, mut last) = (vec![], 0);
+        // The first tick a step reads is 0, where the line is first known.
+        let mut step = 255;
+        while read + step < edges.len() {
+            read += step;
+            // A span is one more item, and each frame takes three hundred edges.
+            while read - taken >= 300 {
+                (taken, units) = (taken + 300, units + 300 + 2);
+            }
+            if units >= due && taken > last {
+                want.push((edges[taken - 1] + 1, taken as u64));
+                (due, last) = (units + spacing, taken);
+            }
+            step = 256.max(2 * (read - taken));
+        }
+        let checkpoints = &written.chains[0].checkpoints;
+        let got: Vec<_> = checkpoints.iter().map(|c| (c.0, c.1)).collect();
+        assert!(got.len() > 3, "spacing {spacing}: {got:?}");
+        assert_eq!(got, want, "spacing {spacing}");
+    }
+}
+
+/// The record says nothing of how the recording's blocks are cut, or of how many are held at once.
+#[test]
+fn a_record_is_the_same_whatever_blocks_its_recording_is_cut_into() {
+    let edges = || (100..LENGTH).step_by(100);
+    let cut = |block_bytes, cache| {
+        let options = WriteOptions::default()
+            .with_block_bytes(block_bytes)
+            .with_promise_with_items(true);
+        let file = file(edges(), options);
+        let rec = Recording::open(Arc::new(file.clone()), Cache::new(cache)).unwrap();
+        let mut options = Options::default();
+        options.spacing = 1_000;
+        let recipe = Recipe::parse(RECIPE).unwrap();
+        let written =
+            record::write_with(&Arc::new(rec), &recipe, &registry::<false>(), options).unwrap();
+        assert!(written.stats.checkpoints > 3, "{:?}", written.stats);
+        (file, written.record)
+    };
+    let (whole, record) = cut(1 << 20, 1 << 20);
+    let (small, same) = cut(64, 1);
+    assert!(small.len() > whole.len() + 1_000, "many blocks for one");
+    assert!(record == same);
 }
 
 /// A cut as too dense goes into a record and comes back as it was.

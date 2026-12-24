@@ -44,7 +44,6 @@ pub struct Feed {
     /// Where an item still to come may start, at the earliest.
     floor: Tick,
     full: u32,
-    want: usize,
     fill: usize,
     frame_holds: usize,
     broke: Option<Broke>,
@@ -112,7 +111,6 @@ impl Feed {
             again: 0,
             floor: Tick::MIN,
             full: 0,
-            want: FILL,
             fill: FILL,
             frame_holds: FRAME_HOLDS,
             broke: None,
@@ -122,7 +120,7 @@ impl Feed {
     /// Turns of so many edges, and frames of so many at the most.
     #[cfg(test)]
     pub(super) fn limit(&mut self, fill: usize, frame_holds: usize) {
-        (self.fill, self.want, self.frame_holds) = (fill, fill, frame_holds);
+        (self.fill, self.frame_holds) = (fill, frame_holds);
     }
 
     /// A stretch of known input begins at `at`, once the one before has ended. The lines are at
@@ -171,7 +169,7 @@ impl Feed {
             origin: None,
         };
         (self.stage, self.again, self.full) = (Stage::Begins, 0, 0);
-        (self.want, self.changed) = (self.fill, false);
+        self.changed = false;
     }
 
     /// Each change is a tick, a line and its level from there. A tick's come line by line, the
@@ -224,10 +222,13 @@ impl Feed {
     }
 
     /// Where its input goes on from, and about how many edges of it to give next. More costs
-    /// nothing but memory, and fewer time: a frame longer than what's at hand is read again.
+    /// nothing but memory, and fewer time: a frame longer than what's at hand is read again. With
+    /// twice the input each time, reading it again from its start costs at most as much again as
+    /// reading it once.
     pub fn wants(&self) -> (Tick, usize) {
-        let room = (self.frame_holds + 1).saturating_sub(self.edges.len() - self.from);
-        (self.known, self.want.min(room).max(1))
+        let held = self.edges.len() - self.from;
+        let room = (self.frame_holds + 1).saturating_sub(held);
+        (self.known, self.fill.max(2 * held).min(room).max(1))
     }
 
     /// Does the next thing there is to do with the input at hand. Once the decoder has broken a
@@ -313,12 +314,6 @@ impl Feed {
             Stopped::More => {
                 self.edges.drain(..self.from);
                 self.from = 0;
-                // With twice the input each time, reading a frame again from its start costs at most
-                // as much again as reading it once.
-                self.want = match answer.taken {
-                    0 => self.fill.max(2 * self.edges.len()),
-                    _ => self.fill,
-                };
                 self.stage = Stage::Wants;
             }
             Stopped::Cut { from, clear } => self.stage = Stage::Cuts { from, clear },
@@ -398,7 +393,7 @@ impl Feed {
         self.run.load(run)?;
         self.edges.clear();
         (self.from, self.end, self.dense, self.broke) = (0, None, None, None);
-        (self.floor, self.full, self.want) = (Tick::MIN, 0, self.fill);
+        (self.floor, self.full) = (Tick::MIN, 0);
         let Some(s) = stands else {
             self.stage = Stage::Between;
             return Ok(None);

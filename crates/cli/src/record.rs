@@ -1022,7 +1022,7 @@ inputs = { transfers = { analysis = "swd" } }
         write(&registry(), &case.rec, None, tables, options()).unwrap();
         assert_eq!(check(false), None);
         let (_, record, opened) = opened(&case.rec);
-        assert_eq!((rec::VERSION, opened.head.host_version), (3, 3));
+        assert_eq!((rec::VERSION, opened.head.host_version), (3, 4));
         let mut before = payload(&record).to_vec();
         before[..2].copy_from_slice(&2u16.to_le_bytes());
         // In the record's place, as long as it: a writer places no record it doesn't read.
