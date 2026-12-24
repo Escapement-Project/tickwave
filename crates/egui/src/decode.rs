@@ -9,9 +9,10 @@
 
 mod seek;
 
+use crate::cursors;
 use crate::dialog::{Configured, Dialog, DialogState, Stack};
 use crate::graph::{
-    self as graphs, CitedLook, CitedMarker, DecodedPaint, Driven, EASE, Graph, Shown,
+    self as graphs, CitedLook, CitedMarker, DecodedPaint, Driven, EASE, Graph, Shown, View,
 };
 use crate::keyboard;
 use crate::palette::{Palette, mix};
@@ -1296,6 +1297,19 @@ fn tracked(
             ui.ctx().request_repaint();
         }
         state.tracks = tracks;
+        let foot = ui.min_rect().bottom();
+        let plot = Rect::from_x_y_ranges(shown.plot.start..=shown.plot.end, origin..=foot);
+        cursors::paint_rules(
+            ui,
+            shown.marks,
+            &View::new(shown.window.clone(), plot),
+            plot,
+            palette,
+        );
+        // A track sets the pointer's shape for what lies under a cursor's line.
+        if shown.on_cursor {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
         // Until the worker has decoded the window shown, an item may yet come.
         let taken = g.shown.as_ref().is_some_and(|a| a.window == shown.window);
         let settled = taken && (0..r.lanes.len()).all(|k| !r.deriving(k, &shown.window));
