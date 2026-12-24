@@ -1144,8 +1144,9 @@ one that is not current, fails the check.
 ### Writing the record
 
 `tickwave decode --record` runs the recipe's forward pass from the recording's start to its end,
-keeping no items, with the host's default bounds, and with each wire decoder reading windows of 100
-µs of the recording's axis. It keeps every item of a summary kind as the item closes.
+keeping no items, with the host's default bounds. The host reads the wire for UART and SWD about 256
+edges at a time. Each other wire decoder reads windows of 100 µs of the recording's axis. The pass
+keeps every item of a summary kind as the item closes.
 
 It counts every item the pass closes in the density overview, in its kind's row. A row's finest
 shift is the coarser of two. The first is its chain's: the coarsest shift at which no 1,024 buckets

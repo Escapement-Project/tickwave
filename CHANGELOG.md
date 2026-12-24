@@ -56,11 +56,23 @@ An edit you save in a text editor while the native viewer, or the page that `tic
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.
 
+The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
+tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
+
+The decode records that 0.3.0 wrote of SWD, of its sessions and of clocks are stale, and a view decodes
+those chains from the recording's start. `tickwave decode --record` writes them anew.
+
 For decoder authors, a decoder can be written against `contract`: it reads its input a frame, an
 edge or an upstream item at a time, and takes no turns. `contract::run::{frames, edges, items}` make
 what `Host::add` takes of one. `Host::stopped` says where and why the host stopped a decoder that
-broke a rule, and `Host::left_open` which items it closed for one. Decoders that take turns run as
-before, and can stack on these.
+broke a rule, and `Host::left_open` which items it closed for one. `Got::heading` gives the label of
+an item a decoder reads. Decoders that take turns run as before, and can stack on these.
+
+For Rust hosts, `swd::Swd`, `uart::Uart`, `sessions::Sessions`, `adiv5::Adi` and `adiv5::Mem` are
+written against `contract`, so `run::edges::<swd::Swd>()` makes what `Swd::factory` and
+`Swd::restorer` did, and likewise for the others. `adiv5::turns` has the ADIv5 and MEM-AP that take
+turns, for a stack on JTAG-DP. SWD's `Recogniser`, `Track`, `Transfer`, `Rise` and `BadSetting` are
+gone.
 
 ## v0.3.0
 
