@@ -102,9 +102,9 @@ fn a_recipe_binds_what_code_binds_by_hand() {
     let a = by_hand
         .add(
             name("adi"),
-            adiv5::turns::adi_definition(),
+            adiv5::adi_definition(),
             InputSpec::Upstream(s),
-            adiv5::turns::Adi::factory(),
+            run::items::<adiv5::Adi>().factory,
             &[],
             all(),
         )
@@ -112,9 +112,9 @@ fn a_recipe_binds_what_code_binds_by_hand() {
     let m = by_hand
         .add(
             name("mem"),
-            adiv5::turns::mem_definition(),
+            adiv5::mem_definition(),
             InputSpec::Upstream(a),
-            adiv5::turns::Mem::factory(),
+            run::items::<adiv5::Mem>().factory,
             &[],
             all(),
         )
@@ -122,7 +122,8 @@ fn a_recipe_binds_what_code_binds_by_hand() {
     by_hand.run_until(|_| false).unwrap();
     for (id, hand) in [("swd", s), ("adi", a), ("mem", m)] {
         let ours = h.index(id).unwrap();
-        assert_eq!(h.store(ours).counts, by_hand.store(hand).counts, "{id}");
+        let items = |h: &Host, a| format!("{:?}", h.store(a).items());
+        assert!(items(&h, ours) == items(&by_hand, hand), "{id}");
         assert!(h.store(ours).counts.closes > 0, "{id} decoded something");
     }
 }
@@ -293,10 +294,9 @@ fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds()
         let d = &e.definition;
         let versions = match d.name.as_ref() {
             "swd" => (4, 3),
-            "swd-sessions" => (3, 2),
-            "clock" => (3, 1),
             "uart" => (1, 1),
-            _ => (2, 1),
+            "jtag-dp" | "mem-ap" => (2, 2),
+            _ => (3, 2),
         };
         assert_eq!((d.output, d.state), versions, "{}", d.name);
         assert!(e.restorer(64).is_some(), "{} has no restorer", d.name);

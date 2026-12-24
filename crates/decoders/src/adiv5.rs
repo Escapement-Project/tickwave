@@ -34,9 +34,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Those that take turns, which JTAG-DP needs until it moves.
-pub mod turns;
-
 // ---- ADIv5 -------------------------------------------------------------------------------------
 
 pub const CONTEXT: KindId = KindId(0);

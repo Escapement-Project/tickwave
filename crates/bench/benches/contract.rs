@@ -7,8 +7,7 @@
 //!   fields and eight elements.
 //! - `uart_host`: the UART over the same line, as a viewer's forward pass reads it: tallied, and its
 //!   items kept or not.
-//! - `swd_host`: SWD over 2,000 transfers the same way, and with ADIv5 stacked on it: `adi`, and
-//!   `adi_turns`, the one that takes turns.
+//! - `swd_host`: SWD over 2,000 transfers the same way, and with ADIv5 stacked on it: `adi`.
 use std::hint::black_box;
 use std::sync::atomic::AtomicBool;
 
@@ -297,15 +296,8 @@ fn uart_host(mut h: Host) -> Host {
     h
 }
 
-/// What is stacked on SWD.
-#[derive(Clone, Copy, PartialEq)]
-enum On {
-    Nothing,
-    Adi,
-    AdiTurns,
-}
-
-fn swd_over(on: On, whole: bool) -> Host {
+/// SWD, and where `stacked` ADIv5 on it.
+fn swd_over(stacked: bool, whole: bool) -> Host {
     let (lines, end) = swd_wires(2_000);
     let mut host = Host::default();
     let input = InputSpec::Wire {
@@ -316,25 +308,20 @@ fn swd_over(on: On, whole: bool) -> Host {
     let a = host.add(name("swd"), def, input, makes.factory, &[], keep(whole));
     let a = a.unwrap();
     host.tally(a);
-    let (def, factory) = match on {
-        On::Nothing => return host,
-        On::Adi => {
-            let makes = run::items::<adiv5::Adi>();
-            (adiv5::adi_definition(), makes.factory)
-        }
-        On::AdiTurns => (adiv5::turns::adi_definition(), adiv5::turns::Adi::factory()),
-    };
+    if !stacked {
+        return host;
+    }
+    let (def, makes) = (adiv5::adi_definition(), run::items::<adiv5::Adi>());
     let up = InputSpec::Upstream(a);
-    let adi = host.add(name("adi"), def, up, factory, &[], keep(whole));
+    let adi = host.add(name("adi"), def, up, makes.factory, &[], keep(whole));
     host.tally(adi.unwrap());
     host
 }
 
 #[library_benchmark]
-#[bench::counted(args = (On::Nothing, false), setup = swd_over)]
-#[bench::kept(args = (On::Nothing, true), setup = swd_over)]
-#[bench::adi(args = (On::Adi, false), setup = swd_over)]
-#[bench::adi_turns(args = (On::AdiTurns, false), setup = swd_over)]
+#[bench::counted(args = (false, false), setup = swd_over)]
+#[bench::kept(args = (false, true), setup = swd_over)]
+#[bench::adi(args = (true, false), setup = swd_over)]
 fn swd_host(mut h: Host) -> Host {
     h.run_until(|_| false).unwrap();
     black_box(&h);

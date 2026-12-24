@@ -13,14 +13,8 @@ pub mod jtagdp;
 #[cfg(feature = "recipe")]
 pub mod recipe;
 pub mod sessions;
-mod state;
 pub mod swd;
 pub mod uart;
-
-/// The bytes a vector or queue has allocated, for a decoder's `heap_bytes`.
-pub(crate) fn held<T>(capacity: usize) -> usize {
-    capacity * std::mem::size_of::<T>()
-}
 
 /// Counts `n` at `key` in `map`. Where `full`, a key the map lacks counts at the nearest it holds
 /// instead, the lower of two as near, so a map that is full grows no more. Whether it added a key.
@@ -49,13 +43,6 @@ pub(crate) fn tally(
     }
     map.insert(key, n);
     true
-}
-
-/// The bytes a held window's events take.
-pub(crate) fn window_bytes(w: &Option<(escapement_tickwave_decode::Window, usize)>) -> usize {
-    w.as_ref().map_or(0, |(w, _)| {
-        held::<escapement_tickwave_decode::Observed>(w.events.capacity())
-    })
 }
 
 #[cfg(test)]

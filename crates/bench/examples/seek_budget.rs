@@ -145,7 +145,7 @@ fn stack(
             name("cjtag"),
             cjtag::definition(),
             wire,
-            cjtag::Cjtag::factory(1 << 16),
+            run::edges::<cjtag::Cjtag>().factory,
             &[cjtag::assume_qualified(true)],
             vec![],
         )?;
@@ -153,7 +153,7 @@ fn stack(
             name("jtag"),
             jtag::definition(),
             InputSpec::Upstream(c),
-            jtag::Jtag::factory(1 << 16),
+            jtag::makes().factory,
             &[],
             vec![],
         )?;

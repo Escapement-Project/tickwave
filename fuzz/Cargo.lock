@@ -382,8 +382,6 @@ name = "escapement-tickwave-decoders"
 version = "0.3.0"
 dependencies = [
  "escapement-tickwave-decode",
- "foldhash",
- "postcard",
  "serde",
 ]
 

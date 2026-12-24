@@ -25,7 +25,7 @@ const PRESETS: [(&str, &str); 4] = [
     ),
 ];
 
-/// A decoder on the contract, which needs no window: the host reads its input for it.
+/// A decoder, which needs no window: the host reads its input for it.
 fn entry(definition: Arc<Definition>, label: &str, makes: fn() -> Makes) -> Entry {
     Entry::new(definition, label, move |_| makes().factory).with_restorer(move |_| makes().restorer)
 }
@@ -35,30 +35,22 @@ pub fn registry() -> Registry {
     Registry {
         decoders: vec![
             entry(swd::definition(), "SWD", run::edges::<swd::Swd>),
-            Entry::new(jtag::definition(), "JTAG", jtag::Jtag::factory)
-                .with_restorer(jtag::Jtag::restorer),
-            Entry::new(cjtag::definition(), "cJTAG", cjtag::Cjtag::factory)
-                .with_restorer(cjtag::Cjtag::restorer),
-            Entry::new(jtagdp::definition(), "JTAG-DP", |_| {
-                jtagdp::JtagDp::factory()
-            })
-            .with_restorer(|_| jtagdp::JtagDp::restorer()),
-            Entry::new(adiv5::turns::adi_definition(), "ADIv5", |_| {
-                adiv5::turns::Adi::factory()
-            })
-            .with_restorer(|_| adiv5::turns::Adi::restorer()),
-            Entry::new(adiv5::turns::mem_definition(), "MEM-AP", |_| {
-                adiv5::turns::Mem::factory()
-            })
-            .with_restorer(|_| adiv5::turns::Mem::restorer()),
+            entry(jtag::definition(), "JTAG", jtag::makes),
+            entry(cjtag::definition(), "cJTAG", run::edges::<cjtag::Cjtag>),
+            entry(
+                jtagdp::definition(),
+                "JTAG-DP",
+                run::items::<jtagdp::JtagDp>,
+            ),
+            entry(adiv5::adi_definition(), "ADIv5", run::items::<adiv5::Adi>),
+            entry(adiv5::mem_definition(), "MEM-AP", run::items::<adiv5::Mem>),
             entry(
                 sessions::definition(),
                 "SWD sessions",
                 run::items::<sessions::Sessions>,
             ),
             entry(uart::definition(), "UART", run::frames::<uart::Uart>),
-            Entry::new(clock::definition(), "Clock", clock::Clock::factory)
-                .with_restorer(clock::Clock::restorer),
+            entry(clock::definition(), "Clock", run::edges::<clock::Clock>),
         ],
         presets: (PRESETS.iter())
             .map(|&(name, text)| Preset {

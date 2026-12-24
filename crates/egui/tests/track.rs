@@ -123,7 +123,7 @@ fn jtag_case(path: &Path) -> Case {
                 source: Box::new(source),
                 local: None,
             },
-            jtag::Jtag::factory(50_000),
+            jtag::makes().factory,
             &[],
             all(),
         )
@@ -157,7 +157,7 @@ fn cjtag_case(path: &Path, ahead: Tick) -> Case {
                 source: Box::new(source),
                 local: None,
             },
-            cjtag::Cjtag::factory(1_000_000),
+            run::edges::<cjtag::Cjtag>().factory,
             &[cjtag::assume_qualified(true)],
             all(),
         )
@@ -167,7 +167,7 @@ fn cjtag_case(path: &Path, ahead: Tick) -> Case {
             name("JTAG"),
             jtag::definition(),
             InputSpec::Upstream(c),
-            jtag::Jtag::factory(1 << 16),
+            jtag::makes().factory,
             &[],
             all(),
         )

@@ -15,6 +15,7 @@
 mod check;
 
 use clap::Parser;
+use escapement_tickwave_decode::contract::run;
 use escapement_tickwave_decode::{
     AnalysisId, Host, HostOptions, InputSpec, Keeping, RunView, Span, Tick, WindowId, name,
     wire::WireSource,
@@ -71,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             source: Box::new(WireSource::new(rec.clone(), lines)?),
             local: None,
         },
-        cjtag::Cjtag::factory(1_000_000),
+        run::edges::<cjtag::Cjtag>().factory,
         &[cjtag::assume_qualified(true)],
         vec![],
     )?;
@@ -79,7 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         name("jtag"),
         jtag::definition(),
         InputSpec::Upstream(c),
-        jtag::Jtag::factory(1 << 16),
+        jtag::makes().factory,
         &[],
         vec![],
     )?;

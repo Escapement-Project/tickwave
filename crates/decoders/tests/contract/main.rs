@@ -1,43 +1,39 @@
-//! The decoders on `contract` in one host with themselves, on random wires: windows from the
-//! checkpoints a pass keeps, in memory and as data, and a chain that goes on from a checkpoint after
-//! every step, give what an unbroken pass does. ADIv5 and MEM-AP are held to those that take turns
-//! too, which JTAG-DP still needs.
+//! Each decoder in one host with itself, on random wires: windows from the checkpoints a pass keeps,
+//! in memory and as data, and a chain that goes on from a checkpoint after every step, give what an
+//! unbroken pass does.
 //!
 //! `FROM` and `TO` give the seeds to run, for a longer run than the suite's.
 
 #[path = "../common/mod.rs"]
 mod common;
+mod sent;
 
 use common::uart_wire::{N81, Sender};
 use common::*;
-use escapement_tickwave_decode::contract::{
-    Breach, Cut, Edge, EdgeDecoder, Out, Stop, Val, Why, Wire, WireDecoder, run,
-};
+use escapement_tickwave_decode::contract::{Breach, Cut, Out, Stop, Wire, WireDecoder, run};
 use escapement_tickwave_decode::recipe::{self, Entry, Recipe};
 use escapement_tickwave_decode::record;
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Factory, Host, HostOptions, InputSpec, Item, Keeping, Restorer,
-    Setting, Span, Tick, Time, Value, name,
+    AnalysisId, Bound, Definition, Host, HostOptions, InputSpec, Item, Keeping, Setting, Span,
+    Tick, Time,
 };
-use escapement_tickwave_decoders::adiv5::{self, turns};
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_decoders::{jtag, jtagdp, sessions, swd, uart};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
 use escapement_tickwave_format::decode_record;
 use escapement_tickwave_view::{Cache, Recording};
-use std::cell::RefCell;
 use std::sync::Arc;
 
-/// A decoder of a stack: its definition, what makes it, and its settings.
+/// A decoder of a stack: its name, what makes it, its settings, and the place in the stack of the
+/// one it reads, none for the wire's.
 struct Layer {
-    name: &'static str,
     definition: Arc<Definition>,
-    factory: Factory,
-    restorer: Restorer,
+    makes: run::Makes,
     settings: Vec<(&'static str, Setting)>,
+    on: Option<usize>,
 }
 
-/// Those of a stack, upstream first, each with the place of the one it reads.
-type Stack = Vec<(Layer, usize)>;
+/// The decoders of a stack, each after the one it reads.
+type Stack = Vec<Layer>;
 
 const WHOLE: Span = Span {
     start: Tick::MIN,
@@ -46,18 +42,16 @@ const WHOLE: Span = Span {
 
 fn host(w: &Few<Wires>, stack: Stack, keep: Vec<Span>) -> (Host, Vec<AnalysisId>) {
     let mut h = Host::default();
-    let mut ids = vec![];
-    for (l, up) in stack {
-        let input = match ids.get(up) {
-            None => InputSpec::Wire {
-                source: Box::new(w.clone()),
-                local: None,
-            },
-            Some(&up) => InputSpec::Upstream(up),
+    let mut ids: Vec<AnalysisId> = vec![];
+    for l in stack {
+        let input = match l.on {
+            None => wire(w.clone(), None),
+            Some(up) => InputSpec::Upstream(ids[up]),
         };
-        let (n, def) = (name(l.name), l.definition);
-        let a = (h.add(n, def, input, l.factory, &l.settings, keep.clone())).unwrap();
-        h.set_restorer(a, l.restorer);
+        let (n, factory) = (l.definition.name.clone(), l.makes.factory);
+        let a = h.add(n, l.definition, input, factory, &l.settings, keep.clone());
+        let a = a.unwrap();
+        h.set_restorer(a, l.makes.restorer);
         ids.push(a);
     }
     (h, ids)
@@ -74,14 +68,6 @@ fn text(i: &Item, elements: bool) -> String {
 fn items(h: &Host, a: AnalysisId) -> Vec<String> {
     let items = h.store(a).items().values();
     items.map(|i| text(i, true)).collect()
-}
-
-/// As `items`, but for those of no length at a cut: where two gaps meet, or a gap runs to the
-/// recording's end, a decoder on `contract` gives none.
-fn items_with_length(h: &Host, a: AnalysisId) -> Vec<String> {
-    let items = h.store(a).items().values();
-    let there = |i: &&Item| i.end != Some(i.start) || i.cut.is_none();
-    items.filter(there).map(|i| text(i, true)).collect()
 }
 
 fn meets(i: &Item, s: Span) -> bool {
@@ -123,16 +109,17 @@ fn window_agrees(
     n
 }
 
-/// Runs seeds of `wire` through the stack `stack` gives, whole, in windows and restored.
+/// Runs `seeds` wires of `wire` through the stack `stack` gives, whole, in windows and restored. How
+/// many items each of its decoders gave.
 fn holds(
     what: &str,
+    seeds: u64,
     wire: fn(&mut fastrand::Rng) -> Wires,
     stack: fn(&mut fastrand::Rng) -> Stack,
-    also: impl Fn(&Few<Wires>, &mut fastrand::Rng, &Host, &[AnalysisId]),
-) {
+) -> Vec<usize> {
     let of = |name: &str| std::env::var(name).ok().and_then(|v| v.parse().ok());
-    let seeds = of("FROM").unwrap_or(0)..of("TO").unwrap_or(60);
-    let (mut n, mut in_windows, mut restored) = (0, 0, 0);
+    let seeds = of("FROM").unwrap_or(0)..of("TO").unwrap_or(seeds);
+    let (mut n, mut in_windows, mut restored) = (vec![], 0, 0);
     for seed in seeds {
         let mut r = fastrand::Rng::with_seed(seed);
         let w = Few {
@@ -148,13 +135,13 @@ fn holds(
         while pass.step().unwrap() {
             steps += 1;
         }
-        for &a in &ids {
+        n.resize(ids.len(), 0);
+        for (n, &a) in n.iter_mut().zip(&ids) {
             assert_eq!(pass.stopped(a), None, "{what}, seed {seed}");
             assert_eq!(pass.left_open(a), (&[][..], 0), "{what}, seed {seed}");
             assert!(pass.finished(a).is_some());
-            n += pass.store(a).items().len();
+            *n += pass.store(a).items().len();
         }
-        also(&w, &mut settings(), &pass, &ids);
 
         // About a dozen checkpoints a wire, in memory and as data.
         let due = |r: &mut fastrand::Rng| r.usize(..steps) < 12;
@@ -204,7 +191,8 @@ fn holds(
             }
         }
     }
-    println!("{what}: {n} items, {in_windows} in windows, {restored} checkpoints gone on from");
+    println!("{what}: {n:?} items, {in_windows} in windows, {restored} checkpoints gone on from");
+    n
 }
 
 /// The first few of what only one of two has.
@@ -312,254 +300,145 @@ fn uneven(r: &mut fastrand::Rng, mut w: Wires) -> Wires {
 }
 
 fn swd_wire(r: &mut fastrand::Rng) -> Wires {
-    let mut w = wires(&bits(&transfers(r)).0, r.i64(2..=20));
+    let w = wires(&bits(&transfers(r)).0, r.i64(2..=20));
+    spoilt(r, w)
+}
+
+/// `of`, a stack's wires, with time stretched here and there, and spoilt.
+fn spoilt(r: &mut fastrand::Rng, mut of: Wires) -> Wires {
     if r.bool() {
-        w = uneven(r, w);
+        of = uneven(r, of);
     }
     match r.bool() {
-        true => w,
-        false => perturb(r, w),
+        true => of,
+        false => perturb(r, of),
     }
 }
 
-/// A decoder of a stack, from what makes it.
 fn layer(
-    name: &'static str,
     definition: Arc<Definition>,
-    makes: (Factory, Restorer),
+    makes: run::Makes,
     settings: Vec<(&'static str, Setting)>,
+    on: Option<usize>,
 ) -> Layer {
     Layer {
-        name,
         definition,
-        factory: makes.0,
-        restorer: makes.1,
+        makes,
         settings,
+        on,
     }
 }
 
-fn of(makes: run::Makes) -> (Factory, Restorer) {
-    (makes.factory, makes.restorer)
+fn ns(n: u64) -> Setting {
+    Setting::Time(Time::ns(n))
 }
 
 #[test]
 fn a_uarts_windows_and_checkpoints_give_what_its_pass_does() {
-    let stack = |r: &mut fastrand::Rng| {
+    holds("UART", 60, uart_wire, |r| {
         let baud = [115_207_373, 303_030_303, 25_000_000][r.usize(..3)];
         let settings = vec![
             ("baud", Setting::Int(baud)),
             ("measure", Setting::Flag(r.u8(..) < 60)),
         ];
-        let makes = of(run::frames::<uart::Uart>());
-        vec![(layer("uart", uart::definition(), makes, settings), 1)]
-    };
-    holds("UART", uart_wire, stack, |_, _, _, _| {});
+        let makes = run::frames::<uart::Uart>();
+        vec![layer(uart::definition(), makes, settings, None)]
+    });
 }
 
-/// SWD, its sessions, and ADIv5 with MEM-AP on it, the last two ones that take turns where `turns`.
-fn swd_stack(turning: bool, r: &mut fastrand::Rng) -> Stack {
-    let settings = vec![swd::orundetect(r.bool()), swd::turnaround(r.u8(1..=2))];
-    let ns = |n| Setting::Time(Time::ns(n));
-    let sessions_at = vec![
-        ("pause", ns(r.u64(20..2_000))),
-        ("stretch", ns(r.u64(1..30))),
-    ];
-    let idrs = vec![adiv5::idr(
-        &[0x2477_0011, adiv5::IDR_NOT_GIVEN][..r.usize(..3)],
-    )];
-    let swd = of(run::edges::<swd::Swd>());
-    let sessions = of(run::items::<sessions::Sessions>());
-    let (adi, mem) = match turning {
-        true => (
-            (turns::Adi::factory(), turns::Adi::restorer()),
-            (turns::Mem::factory(), turns::Mem::restorer()),
-        ),
-        false => (
-            of(run::items::<adiv5::Adi>()),
-            of(run::items::<adiv5::Mem>()),
-        ),
-    };
-    let (adi_def, mem_def) = match turning {
-        true => (turns::adi_definition(), turns::mem_definition()),
-        false => (adiv5::adi_definition(), adiv5::mem_definition()),
-    };
-    vec![
-        (layer("swd", swd::definition(), swd, settings), 9),
-        (layer("adi", adi_def, adi, idrs), 0),
-        (layer("mem", mem_def, mem, vec![]), 1),
-        (
-            layer("sessions", sessions::definition(), sessions, sessions_at),
-            0,
-        ),
+/// ADIv5 on the decoder at `on`, whose transfers it reads, and MEM-AP on it.
+fn adi_and_mem(r: &mut fastrand::Rng, on: usize) -> [Layer; 2] {
+    let idrs = [0x2477_0011, adiv5::IDR_NOT_GIVEN];
+    let idrs = vec![adiv5::idr(&idrs[..r.usize(..3)])];
+    let (adi, mem) = (run::items::<adiv5::Adi>(), run::items::<adiv5::Mem>());
+    [
+        layer(adiv5::adi_definition(), adi, idrs, Some(on)),
+        layer(adiv5::mem_definition(), mem, vec![], Some(on + 1)),
     ]
 }
 
 #[test]
-fn swds_windows_and_checkpoints_give_what_its_pass_does_and_what_taking_turns_does() {
-    let stack = |r: &mut fastrand::Rng| swd_stack(false, r);
-    let taking_turns = |w: &Few<Wires>, r: &mut fastrand::Rng, pass: &Host, ids: &[AnalysisId]| {
-        let (mut turning, _) = host(w, swd_stack(true, r), vec![WHOLE]);
-        turning.run_until(|_| false).unwrap();
-        for &a in &ids[1..3] {
-            let (was, now) = (items_with_length(&turning, a), items_with_length(pass, a));
-            assert!(was == now, "{}: {}", pass.name(a), differ(&was, &now));
-            assert_eq!(pass.lost(a), turning.lost(a));
-        }
-    };
-    holds("SWD", swd_wire, stack, taking_turns);
+fn swds_windows_and_checkpoints_give_what_its_pass_does() {
+    holds("SWD", 60, swd_wire, |r| {
+        let settings = vec![swd::orundetect(r.bool()), swd::turnaround(r.u8(1..=2))];
+        let pauses = vec![
+            ("pause", ns(r.u64(20..2_000))),
+            ("stretch", ns(r.u64(1..30))),
+        ];
+        let makes = run::edges::<swd::Swd>();
+        let mut stack = vec![layer(swd::definition(), makes, settings, None)];
+        stack.extend(adi_and_mem(r, 0));
+        let makes = run::items::<sessions::Sessions>();
+        stack.push(layer(sessions::definition(), makes, pauses, Some(0)));
+        stack
+    });
 }
 
-thread_local! {
-    /// What `Replayed` gives, in the order it does: a test's thread is its host's too.
-    static TRANSFERS: RefCell<Vec<Item>> = const { RefCell::new(vec![]) };
-}
-
-/// JTAG-DP's transfers as a decoder on the contract gives them, on JTAG's lines: those that the one
-/// that takes turns gave.
-struct Replayed(Vec<Item>);
-
-impl Replayed {
-    /// Gives those that have closed by `t`.
-    fn give(&self, next: &mut u64, t: Tick, out: &mut Out<'_>) {
-        while let Some(i) = self.0.get(*next as usize).filter(|i| i.end <= Some(t)) {
-            let mut item = out.anchored(i.id.kind, i.start, i.id.anchor);
-            for f in &i.fields {
-                let v = match f.value {
-                    Value::Word { value, .. } => Val::Word(value),
-                    Value::Name(n) => Val::Name(n),
-                    Value::Unknown { reason, needs } => Val::Unknown(reason, needs),
-                    _ => panic!("{f:?}"),
-                };
-                match f.span {
-                    Some(span) => item.part(f.field, v, span),
-                    None => item.set(f.field, v),
-                };
-            }
-            let cut = i.cut.map(|c| match c {
-                escapement_tickwave_decode::Cut::Gap => Why::Gap,
-                _ => Why::RecordingEnd,
-            });
-            item.end(i.end.unwrap(), i.status.unwrap(), cut);
-            *next += 1;
-        }
-    }
-}
-
-impl EdgeDecoder for Replayed {
-    type State = u64;
-
-    fn definition() -> Definition {
-        Definition::new("jtag-dp", 1, jtagdp::schema()).with_ports(["TCK", "TMS", "TDI", "TDO"])
-    }
-
-    fn bind(_: &Bound) -> Self {
-        Self(TRANSFERS.take())
-    }
-
-    fn start(&self, _: Option<Tick>) -> u64 {
-        0
-    }
-
-    fn edge(&self, next: &mut u64, e: &Edge, out: &mut Out<'_>) {
-        self.give(next, e.at - 1, out);
-    }
-
-    fn cut(&self, next: &mut u64, cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
-        self.give(next, cut.at, out);
-        None
-    }
-
-    fn holds(&self, next: &u64) -> Option<Tick> {
-        self.0[*next as usize..].iter().map(|i| i.start).min()
-    }
-}
-
-fn dap_wire(r: &mut fastrand::Rng) -> Wires {
-    let mut s = jtag_wire::Session::new(5_000, 100);
-    s.tms(&[1, 1, 1, 1, 1, 0]);
-    jtag_wire::dap_ir(&mut s, 0xA);
-    jtag_wire::access(&mut s, false, 0x8, 0, 0b010, 0);
-    for _ in 0..r.usize(5..40) {
-        if r.u8(0..6) == 0 {
-            jtag_wire::dap_ir(&mut s, [0xA, 0xB, 0xB, 0xB, 0x8, 0xE][r.usize(..6)]);
-        }
-        let ack = [0b010, 0b010, 0b010, 0b010, 0b001, 0b100][r.usize(..6)];
-        let result = [0x2477_0011, 0, r.u32(..)][r.usize(..3)];
-        let (a, data) = match r.u8(0..5) {
-            0 => (0x8, [0, 0xF0, 0x10][r.usize(..3)]),
-            1 => (0x0, 0x12),
-            2 => (0x4, 0x2000_0000 + r.u32(0x3E0..0x410)),
-            _ => (r.u64(0..4) * 4, r.u32(..)),
-        };
-        jtag_wire::access(&mut s, r.bool(), a, data.into(), ack, result.into());
-    }
-    s.end = s.t + 20;
-    let mut after = 0;
-    for _ in 0..r.usize(0..=2) {
-        let start = after + r.i64(5_000..s.end);
-        let end = start + r.i64(1..4_000);
-        s.gaps.push(Span { start, end });
-        after = end + 1;
-    }
-    s.wires()
-}
-
-/// ADIv5 reads JTAG-DP's transfers too, each read with its own data. JTAG-DP takes turns yet, so
-/// its transfers are given again by a decoder that doesn't.
 #[test]
-fn adiv5_and_mem_ap_on_jtag_dp_give_what_those_that_take_turns_do() {
-    let mut n = [0; 2];
-    for seed in 0..40 {
-        let mut r = fastrand::Rng::with_seed(seed);
-        let w = Few {
-            of: dap_wire(&mut r),
-            most: [60, 256][r.usize(..2)],
-        };
-        let idrs = vec![adiv5::idr(&[0x2477_0011][..r.usize(..2)])];
-        let (window, none) = (r.i64(1..5_000), Vec::new);
-        let (j, dp) = (
-            (jtag::Jtag::factory(window), jtag::Jtag::restorer(window)),
-            (jtagdp::JtagDp::factory(), jtagdp::JtagDp::restorer()),
-        );
-        let (a, m) = (
-            (turns::Adi::factory(), turns::Adi::restorer()),
-            (turns::Mem::factory(), turns::Mem::restorer()),
-        );
+fn jtags_windows_and_checkpoints_give_what_its_pass_does() {
+    let wire = |r: &mut fastrand::Rng| {
+        let w = sent::jtag(r);
+        spoilt(r, w)
+    };
+    let n = holds("JTAG", 60, wire, |r| {
+        let edges = [
+            jtag::TdoEdge::Rise,
+            jtag::TdoEdge::Fall,
+            jtag::TdoEdge::IrCapture,
+        ];
+        let chain: &[u8] = [&[4, 6][..], &[4, 6], &[4, 6], &[4], &[]][r.usize(..5)];
+        let settings = vec![jtag::tdo_edge(edges[r.usize(..3)]), jtag::chain(chain)];
+        let dp = run::items::<jtagdp::JtagDp>();
+        let mut stack = vec![
+            layer(jtag::definition(), jtag::makes(), settings, None),
+            layer(jtagdp::definition(), dp, vec![], Some(0)),
+        ];
+        stack.extend(adi_and_mem(r, 1));
+        stack
+    });
+    assert!(n.iter().all(|&n| n > 3), "{n:?}");
+}
+
+#[test]
+fn cjtags_windows_and_checkpoints_give_what_its_pass_does() {
+    let wire = |r: &mut fastrand::Rng| {
+        let w = sent::cjtag(r);
+        spoilt(r, w)
+    };
+    let n = holds("cJTAG", 12, wire, |r| {
+        let settings = vec![
+            cjtag::assume_qualified(r.bool()),
+            cjtag::start_up(r.u8(..) < 60),
+            cjtag::tdo_at_least(Time::ns([0, 0, 30, 60][r.usize(..4)])),
+            cjtag::burst_gap(Time::ns([0, 0, 40][r.usize(..3)])),
+        ];
+        let (c, dp) = (run::edges::<cjtag::Cjtag>(), run::items::<jtagdp::JtagDp>());
         let chain = vec![jtag::chain(&[4, 6])];
-        let stack = vec![
-            (layer("jtag", jtag::definition(), j, chain), 9),
-            (layer("dp", jtagdp::definition(), dp, none()), 0),
-            (layer("adi", turns::adi_definition(), a, idrs.clone()), 1),
-            (layer("mem", turns::mem_definition(), m, none()), 2),
+        let mut stack = vec![
+            layer(cjtag::definition(), c, settings, None),
+            layer(jtag::definition(), jtag::makes(), chain, Some(0)),
+            layer(jtagdp::definition(), dp, vec![], Some(1)),
         ];
-        let (mut turning, was) = host(&w, stack, vec![WHOLE]);
-        turning.run_until(|_| false).unwrap();
-        let mut given: Vec<Item> = turning.store(was[1]).items().values().cloned().collect();
-        given.sort_by_key(|i| (i.end, i.id.anchor));
-        TRANSFERS.set(given);
-        let replayed = Arc::new(Replayed::definition());
-        let (dp, a, m) = (
-            of(run::edges::<Replayed>()),
-            of(run::items::<adiv5::Adi>()),
-            of(run::items::<adiv5::Mem>()),
-        );
-        let stack = vec![
-            (layer("dp", replayed, dp, none()), 9),
-            (layer("adi", adiv5::adi_definition(), a, idrs), 0),
-            (layer("mem", adiv5::mem_definition(), m, none()), 1),
+        stack.extend(adi_and_mem(r, 2));
+        stack
+    });
+    assert!(n[..4].iter().all(|&n| n > 10), "{n:?}");
+}
+
+#[test]
+fn a_clocks_windows_and_checkpoints_give_what_its_pass_does() {
+    let wire = |r: &mut fastrand::Rng| {
+        let w = sent::clock(r);
+        spoilt(r, w)
+    };
+    holds("Clock", 60, wire, |r| {
+        let settings = vec![
+            ("pause", ns(r.u64(200..5_000))),
+            ("gap", ns(r.u64(20..300))),
         ];
-        let (mut h, now) = host(&w, stack, vec![WHOLE]);
-        h.run_until(|_| false).unwrap();
-        for (k, (&was, &now)) in was[1..].iter().zip(&now).enumerate() {
-            assert_eq!(h.stopped(now), None, "seed {seed}");
-            let (was, now) = (items_with_length(&turning, was), items_with_length(&h, now));
-            assert!(was == now, "seed {seed}, {k}: {}", differ(&was, &now));
-            if let Some(n) = k.checked_sub(1).map(|k| &mut n[k]) {
-                *n += now.len();
-            }
-        }
-    }
-    assert!(n.iter().all(|&n| n > 30), "{n:?}");
+        let makes = run::edges::<clock::Clock>();
+        vec![layer(clock::definition(), makes, settings, None)]
+    });
 }
 
 const RECIPE: &str = r#"

@@ -10,13 +10,16 @@ pub mod cjtag_wire;
 pub mod jtag_wire;
 pub mod uart_wire;
 
-use escapement_tickwave_decode::contract::run::Makes;
+use escapement_tickwave_decode::contract::run::{self, Makes};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Decoder, Definition, Exchange, Factory, Host, InputSpec, Observed, Pause,
-    Restorer, Setting, Source, SourceError, Span, Tick, Window, name,
+    AnalysisId, Bound, Definition, Host, InputSpec, Observed, Restorer, Setting, Source,
+    SourceError, Span, Tick, Window, name,
 };
+use escapement_tickwave_decoders::{cjtag, jtag};
+use escapement_tickwave_format::decode_record::Checkpoint;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
 
 /// One line: its level from tick 0, its edges, and its gaps.
 #[derive(Clone, Debug, Default)]
@@ -78,9 +81,9 @@ impl Source for Wires {
             if inside(0) && !line.in_gap(0) {
                 points.push((0, port, 0, Some(line.initial)));
             }
-            for &e in &line.edges {
+            for (k, &e) in line.edges.iter().enumerate() {
                 if inside(e) && !line.in_gap(e) && !line.found_at(e) && e > 0 {
-                    points.push((e, port, 1, line.level_at(e)));
+                    points.push((e, port, 1, Some(line.initial ^ (k % 2 == 0))));
                 }
             }
             for g in &line.gaps {
@@ -359,59 +362,7 @@ pub fn fits_its_rows(h: &Host, a: escapement_tickwave_decode::AnalysisId) {
     }
 }
 
-/// The states a `Swapping` decoder wrote, in the order it wrote them.
-pub type Written = Arc<Mutex<Vec<Vec<u8>>>>;
-
-/// A decoder that, at every `every`th turn, writes its decoder's state, makes a decoder from the
-/// bytes and takes the turn with that one, once the new one writes the same bytes again. So a run
-/// of it equals an unbroken run only where every state it wrote held all the decoder needed.
-pub struct Swapping {
-    inner: Box<dyn Decoder>,
-    restorer: Arc<Restorer>,
-    bound: Bound,
-    every: usize,
-    turns: usize,
-    written: Written,
-}
-
-impl Decoder for Swapping {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        if self.turns.is_multiple_of(self.every) {
-            let mut bytes = vec![];
-            if self.inner.write_state(&mut bytes) {
-                let restored =
-                    (self.restorer)(&self.bound, &bytes).expect("a state it wrote restores");
-                let mut again = vec![];
-                assert!(
-                    restored.write_state(&mut again),
-                    "a restored decoder writes its state"
-                );
-                assert_eq!(again, bytes, "write, restore and write give the same bytes");
-                self.inner = restored;
-                self.written.lock().unwrap().push(bytes);
-            }
-        }
-        self.turns += 1;
-        self.inner.turn(ex)
-    }
-}
-
-/// `factory`'s runs, each swapped for one `restorer` makes from its state every `every`th turn.
-pub fn swapping(factory: Factory, restorer: Restorer, every: usize, written: &Written) -> Factory {
-    let (restorer, written) = (Arc::new(restorer), written.clone());
-    Box::new(move |b, local| {
-        Box::new(Swapping {
-            inner: factory(b, local),
-            restorer: restorer.clone(),
-            bound: b.clone(),
-            every,
-            turns: 0,
-            written: written.clone(),
-        })
-    })
-}
-
-/// Adds a decoder on the contract to `h`, which keeps every item of it and can restore it from its
+/// Adds a decoder to `h`, which keeps every item of it and can restore it from its
 /// state's bytes.
 pub fn add(
     h: &mut Host,
@@ -440,7 +391,7 @@ pub fn wire(source: impl Source + 'static, local: Option<Tick>) -> InputSpec {
 }
 
 /// Runs `h` to its end, and after every `every`th step puts the chain of `root` back from a
-/// checkpoint of it, which makes each decoder on the contract again from its state's bytes. So it
+/// checkpoint of it, which makes each decoder again from its state's bytes. So it
 /// equals an unbroken run only where every state held all its decoder needed. Gives the states
 /// written, by the analyses' order in the chain.
 ///
@@ -502,121 +453,54 @@ pub fn refuses_broken_states(restorer: &Restorer, bound: &Bound, written: &[Vec<
     }
 }
 
-/// cJTAG on `w` with `settings`, and JTAG on it over a 4-bit IR, in windows of `window` ticks, run
-/// to the end: the chain as a decode record keeps a checkpoint of it, at each step after which
-/// JTAG has taken everything cJTAG gave it, by the input cJTAG had taken there; and every item
-/// each emitted, in full.
-pub fn chain_states(
-    w: Wires,
-    window: Tick,
-    settings: &[(&str, escapement_tickwave_decode::Setting)],
-) -> (
-    std::collections::BTreeMap<Tick, escapement_tickwave_format::decode_record::Checkpoint>,
-    Vec<String>,
-) {
-    use escapement_tickwave_decode::{InputSpec, name};
-    use escapement_tickwave_decoders::{cjtag, jtag};
-    let all = vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }];
+/// cJTAG on `w` with `settings`, and JTAG on it over a 4-bit IR, not run yet.
+pub fn cjtag_stack(
+    w: impl Source + 'static,
+    settings: &[(&str, Setting)],
+) -> (Host, [AnalysisId; 2]) {
     let mut h = Host::default();
-    let wire = InputSpec::Wire {
-        source: Box::new(w),
-        local: None,
-    };
-    let c = (h.add(
-        name("cjtag"),
+    let makes = run::edges::<cjtag::Cjtag>();
+    let c = add(
+        &mut h,
+        "cjtag",
         cjtag::definition(),
-        wire,
-        cjtag::Cjtag::factory(window),
+        wire(w, None),
+        makes,
         settings,
-        all.clone(),
-    ))
-    .unwrap();
-    let j = (h.add(
-        name("jtag"),
+    );
+    let j = add(
+        &mut h,
+        "jtag",
         jtag::definition(),
         InputSpec::Upstream(c),
-        jtag::Jtag::factory(1 << 16),
+        jtag::makes(),
         &[jtag::chain(&[4])],
-        all,
-    ))
-    .unwrap();
-    let mut states = std::collections::BTreeMap::new();
-    while h.step().unwrap() {
-        // A decoder holding a window part read writes no state there.
-        if h.quiet_below(c)
-            && let Ok((at, _, state)) = h.checkpoint_data(c)
-        {
-            states.entry(at).or_insert(state);
-        }
-    }
-    let items = [c, j]
-        .iter()
-        .flat_map(|&a| h.store(a).items().values().map(|i| format!("{i:?}")))
-        .collect();
-    (states, items)
+    );
+    (h, [c, j])
 }
 
-/// cJTAG on `w` with `settings`, and JTAG on it, in windows of `window` ticks; each decoder
-/// swapped every `every`th turn for one restored from its state where `every` is given. The
-/// analyses, and the states each wrote.
-pub fn cjtag_stack(
-    w: Wires,
-    window: Tick,
-    settings: &[(&str, escapement_tickwave_decode::Setting)],
-    every: Option<usize>,
-) -> (
-    Host,
-    [escapement_tickwave_decode::AnalysisId; 2],
-    [Written; 2],
-) {
-    use escapement_tickwave_decode::{InputSpec, name};
-    use escapement_tickwave_decoders::{cjtag, jtag};
-    let written: [Written; 2] = Default::default();
-    let f = |k: usize, factory: Factory, restorer: Restorer| match every {
-        Some(n) => swapping(factory, restorer, n, &written[k]),
-        None => factory,
-    };
-    let all = vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }];
-    let mut h = Host::default();
-    let c = h
-        .add(
-            name("cjtag"),
-            cjtag::definition(),
-            InputSpec::Wire {
-                source: Box::new(w),
-                local: None,
-            },
-            f(
-                0,
-                cjtag::Cjtag::factory(window),
-                cjtag::Cjtag::restorer(window),
-            ),
-            settings,
-            all.clone(),
-        )
-        .unwrap();
-    let j = h
-        .add(
-            name("jtag"),
-            jtag::definition(),
-            InputSpec::Upstream(c),
-            f(
-                1,
-                jtag::Jtag::factory(1 << 16),
-                jtag::Jtag::restorer(1 << 16),
-            ),
-            &[jtag::chain(&[4])],
-            all,
-        )
-        .unwrap();
-    h.run_until(|_| false).unwrap();
-    (h, [c, j], written)
+/// Every item of `analyses`, in full.
+pub fn all_items(h: &Host, analyses: &[AnalysisId]) -> Vec<String> {
+    (analyses.iter())
+        .flat_map(|&a| h.store(a).items().values().map(|i| format!("{i:?}")))
+        .collect()
+}
+
+/// `cjtag_stack` run to the end: the chain as a decode record keeps a checkpoint of it after each
+/// step, by the input cJTAG had taken there; and every item each emitted, in full.
+pub fn chain_states(
+    w: impl Source + 'static,
+    settings: &[(&str, Setting)],
+) -> (BTreeMap<Tick, Checkpoint>, Vec<String>) {
+    let (mut h, analyses) = cjtag_stack(w, settings);
+    let mut states = BTreeMap::new();
+    while h.step().unwrap() {
+        if h.finished(analyses[0]).is_none() {
+            let (at, _, state) = h.checkpoint_data(analyses[0]).unwrap();
+            states.insert(at, state);
+        }
+    }
+    (states, all_items(&h, &analyses))
 }
 
 /// `w`'s lines as a recording's digital channels `names`, in order, at 1 GHz: the bytes of a

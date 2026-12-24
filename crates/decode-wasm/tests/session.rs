@@ -3682,18 +3682,27 @@ fn spread_unspaced() -> Vec<u8> {
     (FILE.get_or_init(|| recorded_every(&synthetic(2000, true), SYNTHETIC, 1 << 40))).clone()
 }
 
+/// A window derived from the record's checkpoints stops once nothing more starts in it, and leaves
+/// a TAP state open across its end open, whatever is stacked on it. One that reads as far as the
+/// state's end gives it.
 #[test]
-fn a_recorded_window_keeps_the_end_of_the_tap_state() {
+fn a_recorded_window_gives_the_end_of_a_tap_state_it_reads_as_far_as() {
     let recipe = include_str!("../../decoders/recipes/cjtag-adi.toml");
     let bytes = recorded_every(&channels(&["TCKC", "TMSC"], &[4000, 0]), recipe, 512);
     let (_, held) = served(bytes);
     let mut s = Session::bind(held, &tables(recipe), vec![]).unwrap();
-    s.window(&window(500_000, 501_000, 970.0)).unwrap();
-    let answer = settled_answer(&mut s);
-    assert_eq!(answer[1]["provisional"], false);
-    let state = &answer[1]["items"][0];
-    assert_eq!(state["end"], 1_000_250.0);
-    assert_eq!(state["open"], false);
+    for (start, open) in [(500_000, true), (999_000, false)] {
+        s.window(&window(start, start + 1_000, 970.0)).unwrap();
+        let answer = settled_answer(&mut s);
+        assert_eq!(answer[1]["provisional"], false);
+        let state = &answer[1]["items"][0];
+        assert_eq!(
+            (&state["start"], &state["open"]),
+            (&json!(0.0), &json!(open))
+        );
+        let end = state["end"].as_f64().unwrap();
+        assert_eq!(end == 1_000_250.0, !open, "{end}");
+    }
 }
 
 #[test]
@@ -4171,22 +4180,38 @@ fn a_session_selected_is_a_summary_and_a_transfer_isnt() {
     assert_eq!(session["summary"], true, "{}", session["kind"]);
 }
 
-/// Each analysis answers a new window from its chain once its own run is ready: SWD's lane before
-/// ADIv5's, which answers what it answered over the window before until its run is. `taken` names
-/// the analyses that have, and `answer_of` answers them alone. Settled, the answer of a session
-/// asked for the window alone.
+/// `synthetic(2000, false)` with 600 idle clocks between a DRW read in its middle and the transfer
+/// that returns its data; and the tick the read ends at. SWD and ADIv5 are past the read while the
+/// clock idles, and MEM-AP's access waits for the data.
+fn data_after_an_idle() -> (Vec<u8>, i64) {
+    let (mut bits, starts) = swd_bits(2000);
+    let end = starts[3 + 2 * 1000 + 1];
+    bits.splice(end..end, [false; 600]);
+    let at = 10 + end as i64 * PERIOD;
+    (recorded_bits(&bits, false, PERIOD), at)
+}
+
+/// Each analysis answers a new window from its chain once its own run is ready: SWD's lane and
+/// ADIv5's before MEM-AP's, which answers what it answered over the window before until its run is.
+/// `taken` names the analyses that have, and `answer_of` answers them alone. Settled, the answer of
+/// a session asked for the window alone.
 #[test]
 fn each_analysis_answers_a_new_window_once_its_own_run_is_ready() {
+    let (bytes, read) = data_after_an_idle();
+    let recipe = format!(
+        "{SWD}\n[[decode]]\nid = \"mem\"\ndecoder = \"mem-ap\"\nversion = 1\n\
+         inputs = {{ accesses = {{ analysis = \"adi\" }} }}\n"
+    );
     let bind = || {
-        let (_, held) = served(synthetic(2000, false));
-        let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+        let (_, held) = served(bytes.clone());
+        let mut s = Session::bind(held, &tables(&recipe), vec![]).unwrap();
         settle(&mut s, |_| false);
         s
     };
-    // 100 µs in the middle; then one a window and a half on, past the chain derived for the first
-    // (a width either side) but meeting it.
-    let first = window(MIDDLE.start, MIDDLE.end, 1200.0);
-    let next = window(MIDDLE.start + 150_000, MIDDLE.end + 150_000, 1200.0);
+    // 100 µs, the chain derived for it (a width either side) ending with the read; and one a window
+    // and a half before it, whose chain meets it.
+    let next = window(read - 200_000, read - 100_000, 1200.0);
+    let first = window(read - 350_000, read - 250_000, 1200.0);
     let keys = |lane: &Value| -> Vec<Value> {
         (lane["items"].as_array().into_iter().flatten())
             .map(|i| i["key"].clone())
@@ -4198,28 +4223,28 @@ fn each_analysis_answers_a_new_window_once_its_own_run_is_ready() {
     s.window(&next).unwrap();
     let before = s.answer().as_array().unwrap().clone();
     assert!(
-        !keys(&before[1]).is_empty(),
-        "ADIv5 answers some of the next window from the first's chain"
+        !keys(&before[2]).is_empty(),
+        "MEM-AP answers some of the next window from the first's chain"
     );
     assert!(
         before.iter().all(|l| l["deriving"] == true),
         "a chain derives the next window"
     );
-    let mut swd_first = false;
+    let mut wire_first = false;
     for _ in 0..100_000 {
         let stepped = s.step(&mut || false).unwrap();
         let a = s.answer().as_array().unwrap().clone();
-        if a[0]["deriving"] == false && a[1]["deriving"] == true {
-            swd_first = true;
+        if a[0]["deriving"] == false && a[2]["deriving"] == true {
+            wire_first = true;
             assert!(!keys(&a[0]).is_empty(), "SWD answers its items");
-            assert_eq!(s.taken(), json!([0]), "SWD alone has taken the window");
+            assert_eq!(s.taken(), json!([0, 1]), "all but MEM-AP have taken it");
             assert_eq!(s.answer_of(&[0]), json!([a[0]]), "SWD's lane alone");
         }
-        if a[1]["deriving"] == true {
+        if a[2]["deriving"] == true {
             assert_eq!(
-                keys(&a[1]),
-                keys(&before[1]),
-                "ADIv5 answers what it answered"
+                keys(&a[2]),
+                keys(&before[2]),
+                "MEM-AP answers what it answered"
             );
         }
         if stepped["ran"] == false && !s.deriving() {
@@ -4228,8 +4253,8 @@ fn each_analysis_answers_a_new_window_once_its_own_run_is_ready() {
     }
     assert!(!s.deriving(), "never settled");
     assert!(
-        swd_first,
-        "SWD answered the next window while ADIv5's run wasn't ready"
+        wire_first,
+        "SWD answered the next window while MEM-AP's run wasn't ready"
     );
     let mut alone = bind();
     alone.window(&next).unwrap();

@@ -1,12 +1,12 @@
-//! Wires for the decoder targets: lines built from a structured input, served as windows through
-//! the host to each reference decoder stack. A run must end without a panic and without the host
-//! refusing a batch, since a refusal is a decoder breaking a rule.
+//! Wires for the decoder targets: lines built from a structured input, given through the host to each
+//! reference decoder stack. A run must end without a panic and with no decoder stopped, since the host
+//! stops one that breaks a rule.
 
 use arbitrary::Arbitrary;
 use escapement_tickwave_decode::contract::run::{Makes, edges, frames, items};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Decoder, Definition, Exchange, Factory, Host, InputSpec, Observed, Pause,
-    Restorer, Setting, Source, SourceError, Span, Tick, TickLength, Time, Window, name,
+    AnalysisId, Bound, Definition, Host, InputSpec, Observed, Setting, Source, SourceError, Span,
+    Tick, TickLength, Time, Window,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -25,7 +25,7 @@ pub struct LineIn {
 pub struct Case {
     pub lines: Vec<LineIn>,
     pub end: u16,
-    /// A window of this many ticks; 0 for one larger than the input.
+    /// The ticks of observations a read gives; 0 for all there are.
     pub window: u16,
     pub local: Option<u16>,
     pub reversed: bool,
@@ -216,16 +216,9 @@ pub(crate) fn source(lines: &[LineIn], end: u16) -> Wires {
     }
 }
 
-fn all() -> Vec<Span> {
-    vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]
-}
-
-/// The case's wires for `ports` lines, with the window and local start it asks for. A decoder on the
-/// contract has no window of its own, so the source gives as many ticks of observations a read.
-fn wires(c: &Case, ports: usize, without: Option<u8>) -> (Box<Wires>, Tick, Option<Tick>) {
+/// The case's wires for `ports` lines, giving as many ticks of observations a read as its window
+/// says, from the local start it asks for.
+fn wires(c: &Case, ports: usize, without: Option<u8>) -> InputSpec {
     let mut lines: Vec<Line> = c.lines.iter().take(ports).map(Line::from).collect();
     while lines.len() < ports {
         lines.push(Line {
@@ -234,160 +227,129 @@ fn wires(c: &Case, ports: usize, without: Option<u8>) -> (Box<Wires>, Tick, Opti
             gaps: vec![],
         });
     }
-    let end = Tick::from(c.end) + 1;
-    let window = if c.window == 0 {
-        1 << 40
-    } else {
-        Tick::from(c.window)
-    };
-    let w = Wires {
+    let source = Wires {
         lines,
-        end,
+        end: Tick::from(c.end) + 1,
         reversed: c.reversed,
         without,
-        most: window as usize,
+        most: match c.window {
+            0 => usize::MAX,
+            n => n.into(),
+        },
     };
-    (Box::new(w), window, c.local.map(Tick::from))
+    InputSpec::Wire {
+        source: Box::new(source),
+        local: c.local.map(Tick::from),
+    }
 }
 
 /// How a stack's decoders are made: from the start; one of them from a state's bytes, for the
-/// restore target; or each writing its state at every turn or step, to give that target seeds.
+/// restore target; or from the start, their states after each step kept to give that target seeds.
 pub enum Mode {
     Plain,
     /// Analysis `which`, counted in the order its stack adds them, made from `state` where those
-    /// bytes restore. `made` says whether they did, and the decoder then writes its state at each
-    /// turn too.
+    /// bytes restore. `made` says whether they did.
     Restore {
         which: usize,
         state: Arc<Vec<u8>>,
         made: Arc<AtomicBool>,
     },
-    /// Every analysis's states, as it wrote them at each turn, with its place in the stack.
+    /// Every analysis's states, with its place in the stack.
     Capture(Captured),
 }
 
 /// The states decoders wrote, each with its decoder's place in the stack.
 pub type Captured = Arc<Mutex<Vec<(usize, Vec<u8>)>>>;
 
-/// A restored decoder, writing its state before each turn: a state that restores may still be
-/// one no decoder wrote.
-struct Writing(Box<dyn Decoder>);
-
-impl Decoder for Writing {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        self.0.write_state(&mut vec![]);
-        self.0.turn(ex)
-    }
+/// Decoders in a host, each added after the one it reads.
+struct Stack<'a> {
+    host: Host,
+    mode: &'a Mode,
+    analyses: Vec<AnalysisId>,
+    /// The places of those that read the wire, each of whose chain comes right after it.
+    roots: Vec<usize>,
 }
 
-/// A decoder whose states go to `into` as it writes them, before each turn.
-struct Capturing {
-    inner: Box<dyn Decoder>,
-    k: usize,
-    into: Captured,
-}
-
-impl Decoder for Capturing {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        let mut bytes = vec![];
-        if self.inner.write_state(&mut bytes) {
-            self.into.lock().unwrap().push((self.k, bytes));
+impl<'a> Stack<'a> {
+    fn new(mode: &'a Mode) -> Self {
+        Self {
+            host: Host::default(),
+            mode,
+            analyses: vec![],
+            roots: vec![],
         }
-        self.inner.turn(ex)
     }
-}
 
-/// Analysis `k`'s factory under `mode`.
-fn pick(k: usize, mode: &Mode, factory: Factory, restorer: Restorer) -> Factory {
-    match mode {
-        Mode::Plain => factory,
-        Mode::Restore { which, state, made } if *which == k => {
-            let (state, made) = (state.clone(), made.clone());
-            Box::new(move |b, local| match restorer(b, &state) {
-                Ok(d) => {
-                    made.store(true, Relaxed);
-                    Box::new(Writing(d))
-                }
-                Err(_) => factory(b, local),
-            })
+    fn add(
+        &mut self,
+        definition: Arc<Definition>,
+        input: InputSpec,
+        makes: fn() -> Makes,
+        settings: &[(&str, Setting)],
+    ) -> AnalysisId {
+        let k = self.analyses.len();
+        if matches!(input, InputSpec::Wire { .. }) {
+            self.roots.push(k);
         }
-        Mode::Restore { .. } => factory,
-        Mode::Capture(into) => {
-            let into = into.clone();
-            Box::new(move |b, local| {
-                Box::new(Capturing {
-                    inner: factory(b, local),
-                    k,
-                    into: into.clone(),
+        let Makes {
+            factory, restorer, ..
+        } = makes();
+        let factory = match self.mode {
+            Mode::Restore { which, state, made } if *which == k => {
+                let (state, made, from) = (state.clone(), made.clone(), makes().restorer);
+                Box::new(move |b: &Bound, local| match from(b, &state) {
+                    Ok(d) => {
+                        made.store(true, Relaxed);
+                        d
+                    }
+                    Err(_) => factory(b, local),
                 })
-            })
-        }
+            }
+            _ => factory,
+        };
+        let all = vec![Span {
+            start: Tick::MIN,
+            end: Tick::MAX,
+        }];
+        let name = definition.name.clone();
+        let a = (self.host).add(name, definition, input, factory, settings, all);
+        let a = a.unwrap();
+        self.host.set_restorer(a, restorer);
+        self.analyses.push(a);
+        a
     }
-}
 
-/// Adds analysis `k` of a stack to `h`, a decoder on the contract. The host writes the state of one
-/// of these, so `run` has it do what `Writing` and `Capturing` do.
-#[allow(clippy::too_many_arguments, reason = "each is one of the stack's own")]
-fn add(
-    h: &mut Host,
-    k: usize,
-    mode: &Mode,
-    id: &'static str,
-    definition: Arc<Definition>,
-    input: InputSpec,
-    makes: fn() -> Makes,
-    settings: &[(&str, Setting)],
-) -> AnalysisId {
-    let Makes {
-        factory, restorer, ..
-    } = makes();
-    let factory = match mode {
-        Mode::Restore { which, state, made } if *which == k => {
-            let (state, made, from) = (state.clone(), made.clone(), makes().restorer);
-            Box::new(move |b: &Bound, local| match from(b, &state) {
-                Ok(d) => {
-                    made.store(true, Relaxed);
-                    d
-                }
-                Err(_) => factory(b, local),
-            })
-        }
-        _ => factory,
-    };
-    let a = (h.add(name(id), definition, input, factory, settings, all())).unwrap();
-    h.set_restorer(a, restorer);
-    a
-}
-
-/// Runs the host to the end, which must finish what it read with no decoder stopped or refused a
-/// batch, and none leaving an item open. A stack with a decoder restored from arbitrary bytes runs
-/// only where they restored, and only without a panic: a reader leaves out a chain whose decoder
-/// breaks a rule. `on_contract` is the root of the chain of decoders on the contract, whose places in
-/// the stack are its own from 0.
-fn run(mut h: Host, analyses: &[AnalysisId], on_contract: Option<AnalysisId>, mode: &Mode) {
-    match mode {
-        Mode::Restore { made, .. } => {
-            while made.load(Relaxed) && h.step().unwrap_or(false) {
-                // A state that restores may still be one no decoder wrote.
-                if let Some(root) = on_contract {
-                    let _ = h.checkpoint(root);
+    /// Runs the host to the end, which must finish what it read with no decoder stopped, and none
+    /// leaving an item open. A stack with a decoder restored from arbitrary bytes runs only where they
+    /// restored, and only without a panic: a reader leaves out a chain whose decoder breaks a rule.
+    fn run(self) {
+        let mut h = self.host;
+        match self.mode {
+            Mode::Restore { made, .. } => {
+                while made.load(Relaxed) && h.step().unwrap_or(false) {
+                    // A state that restores may still be one no decoder wrote.
+                    for &k in &self.roots {
+                        let _ = h.checkpoint(self.analyses[k]);
+                    }
                 }
             }
-        }
-        _ => {
-            while h.step().unwrap_or_else(|why| panic!("refused: {why:?}")) {
-                if let Mode::Capture(into) = mode
-                    && let Some(root) = on_contract
-                    && let Ok((.., state)) = h.checkpoint_data(root)
-                {
-                    let states = state.analyses.into_iter().map(|a| a.decoder);
-                    into.lock().unwrap().extend(states.enumerate());
+            _ => {
+                while h.step().unwrap_or_else(|why| panic!("refused: {why:?}")) {
+                    let Mode::Capture(into) = self.mode else {
+                        continue;
+                    };
+                    for &k in &self.roots {
+                        if let Ok((.., state)) = h.checkpoint_data(self.analyses[k]) {
+                            let states = state.analyses.into_iter().map(|a| a.decoder);
+                            into.lock().unwrap().extend((k..).zip(states));
+                        }
+                    }
                 }
-            }
-            for &a in analyses {
-                assert_eq!(h.stopped(a), None);
-                assert_eq!(h.left_open(a).1, 0, "items left open");
-                assert!(h.finished(a).is_some(), "an analysis did not finish");
+                for a in self.analyses {
+                    assert_eq!(h.stopped(a), None);
+                    assert_eq!(h.left_open(a).1, 0, "items left open");
+                    assert!(h.finished(a).is_some(), "an analysis did not finish");
+                }
             }
         }
     }
@@ -402,55 +364,30 @@ pub fn swd(c: &Case) {
 
 /// SWD, ADIv5, MEM-AP and its sessions, and a clock on SWCLK.
 pub fn swd_with(c: &Case, mode: &Mode) {
-    let (source, _, local) = wires(c, 2, None);
-    let mut h = Host::default();
+    let mut stack = Stack::new(mode);
     let settings = [
         swd::turnaround(c.setting % 4 + 1),
         swd::orundetect(c.setting & 4 != 0),
     ];
-    let (def, on) = (swd::definition(), InputSpec::Wire { source, local });
-    let s = add(
-        &mut h,
-        0,
-        mode,
-        "swd",
-        def,
-        on,
-        edges::<swd::Swd>,
-        &settings,
-    );
-    let (def, on) = (adiv5::adi_definition(), InputSpec::Upstream(s));
-    let a = add(&mut h, 1, mode, "adi", def, on, items::<adiv5::Adi>, &[]);
-    let (def, on) = (adiv5::mem_definition(), InputSpec::Upstream(a));
-    let m = add(&mut h, 2, mode, "mem", def, on, items::<adiv5::Mem>, &[]);
+    let on = wires(c, 2, None);
+    let s = stack.add(swd::definition(), on, edges::<swd::Swd>, &settings);
+    let on = InputSpec::Upstream(s);
+    let a = stack.add(adiv5::adi_definition(), on, items::<adiv5::Adi>, &[]);
+    let on = InputSpec::Upstream(a);
+    stack.add(adiv5::mem_definition(), on, items::<adiv5::Mem>, &[]);
     // SWD's sessions, and a clock on SWCLK, at times a case's short steps reach.
     let ns = |n: u8| Setting::Time(Time::ns(u64::from(n)));
-    let summaries = [("pause", ns(c.setting)), ("stretch", ns(c.setting % 8))];
+    let settings = [("pause", ns(c.setting)), ("stretch", ns(c.setting % 8))];
     let (def, on) = (sessions::definition(), InputSpec::Upstream(s));
-    let makes = items::<sessions::Sessions>;
-    let sessions = add(&mut h, 3, mode, "sessions", def, on, makes, &summaries);
-    let (source, window, local) = wires(c, 1, None);
-    let share = Setting::Int(i64::from(c.setting % 4));
-    let k = h
-        .add(
-            name("clock"),
-            clock::definition(),
-            InputSpec::Wire { source, local },
-            pick(
-                4,
-                mode,
-                clock::Clock::factory(window),
-                clock::Clock::restorer(window),
-            ),
-            &[
-                ("pause", ns(c.setting)),
-                ("gap", ns(c.setting / 4)),
-                ("share", share),
-            ],
-            all(),
-        )
-        .unwrap();
-    run(h, &[s, a, m, sessions, k], Some(s), mode);
+    stack.add(def, on, items::<sessions::Sessions>, &settings);
+    let settings = [
+        ("pause", ns(c.setting)),
+        ("gap", ns(c.setting / 4)),
+        ("share", Setting::Int(i64::from(c.setting % 4))),
+    ];
+    let (def, on) = (clock::definition(), wires(c, 1, None));
+    stack.add(def, on, edges::<clock::Clock>, &settings);
+    stack.run();
 }
 
 /// Chains a JTAG case is cut by: none, one TAP, a few short ones, and two with a 4-bit TAP
@@ -467,66 +404,27 @@ pub fn jtag(c: &Case) {
 /// JTAG, and on a chain whose TAP nearest TDO is 4 bits, JTAG-DP and ADIv5.
 pub fn jtag_with(c: &Case, mode: &Mode) {
     let has_tdo = c.setting & 1 != 0;
+    let edges = [
+        jtag::TdoEdge::Rise,
+        jtag::TdoEdge::Fall,
+        jtag::TdoEdge::IrCapture,
+    ];
+    // Short chains, which random IR scans fit now and then.
     let chain = CHAINS[usize::from(c.setting >> 4) % CHAINS.len()];
-    let (source, window, local) = wires(c, 4, (!has_tdo).then_some(jtag::TDO));
-    let mut h = Host::default();
-    let j = h
-        .add(
-            name("jtag"),
-            jtag::definition(),
-            InputSpec::Wire { source, local },
-            pick(
-                0,
-                mode,
-                jtag::Jtag::factory(window),
-                jtag::Jtag::restorer(window),
-            ),
-            &[
-                jtag::tdo_edge(
-                    [
-                        jtag::TdoEdge::Rise,
-                        jtag::TdoEdge::Fall,
-                        jtag::TdoEdge::IrCapture,
-                    ][usize::from(c.setting >> 1) % 3],
-                ),
-                // Short chains, which random IR scans fit now and then.
-                jtag::chain(chain),
-            ],
-            all(),
-        )
-        .unwrap();
+    let settings = [
+        jtag::tdo_edge(edges[usize::from(c.setting >> 1) % 3]),
+        jtag::chain(chain),
+    ];
+    let mut stack = Stack::new(mode);
+    let on = wires(c, 4, (!has_tdo).then_some(jtag::TDO));
+    let j = stack.add(jtag::definition(), on, jtag::makes, &settings);
     if chain.first() == Some(&4) {
-        let dp = h
-            .add(
-                name("jtag-dp"),
-                jtagdp::definition(),
-                InputSpec::Upstream(j),
-                pick(
-                    1,
-                    mode,
-                    jtagdp::JtagDp::factory(),
-                    jtagdp::JtagDp::restorer(),
-                ),
-                &[],
-                all(),
-            )
-            .unwrap();
-        h.add(
-            name("adiv5"),
-            adiv5::turns::adi_definition(),
-            InputSpec::Upstream(dp),
-            pick(
-                2,
-                mode,
-                adiv5::turns::Adi::factory(),
-                adiv5::turns::Adi::restorer(),
-            ),
-            &[],
-            all(),
-        )
-        .unwrap();
+        let (def, on) = (jtagdp::definition(), InputSpec::Upstream(j));
+        let dp = stack.add(def, on, items::<jtagdp::JtagDp>, &[]);
+        let on = InputSpec::Upstream(dp);
+        stack.add(adiv5::adi_definition(), on, items::<adiv5::Adi>, &[]);
     }
-    run(h, &[j], None, mode);
+    stack.run();
 }
 
 /// The analyses `cjtag_with` adds, in order.
@@ -538,41 +436,16 @@ pub fn cjtag(c: &Case) {
 
 /// cJTAG, and JTAG on it.
 pub fn cjtag_with(c: &Case, mode: &Mode) {
-    let (source, window, local) = wires(c, 2, None);
-    let mut h = Host::default();
-    let k = h
-        .add(
-            name("cjtag"),
-            cjtag::definition(),
-            InputSpec::Wire { source, local },
-            pick(
-                0,
-                mode,
-                cjtag::Cjtag::factory(window),
-                cjtag::Cjtag::restorer(window),
-            ),
-            &[
-                cjtag::assume_qualified(c.setting & 1 != 0),
-                cjtag::start_up(c.setting & 2 != 0),
-            ],
-            all(),
-        )
-        .unwrap();
-    h.add(
-        name("jtag"),
-        jtag::definition(),
-        InputSpec::Upstream(k),
-        pick(
-            1,
-            mode,
-            jtag::Jtag::factory(1 << 16),
-            jtag::Jtag::restorer(1 << 16),
-        ),
-        &[],
-        all(),
-    )
-    .unwrap();
-    run(h, &[k], None, mode);
+    let settings = [
+        cjtag::assume_qualified(c.setting & 1 != 0),
+        cjtag::start_up(c.setting & 2 != 0),
+    ];
+    let mut stack = Stack::new(mode);
+    let (def, on) = (cjtag::definition(), wires(c, 2, None));
+    let k = stack.add(def, on, edges::<cjtag::Cjtag>, &settings);
+    let on = InputSpec::Upstream(k);
+    stack.add(jtag::definition(), on, jtag::makes, &[]);
+    stack.run();
 }
 
 /// The analyses `uart_with` adds.
@@ -585,7 +458,6 @@ pub fn uart(c: &Case) {
 /// A UART of any format, at 1 to 9 ticks a bit or measured. A case's line starts at either level, so
 /// it is read uninverted.
 pub fn uart_with(c: &Case, mode: &Mode) {
-    let (source, _, local) = wires(c, 1, None);
     let digit = |place: u8, of: usize| usize::from(c.setting / place) % of;
     let choice = |of: &[&'static str], k: usize| Setting::Name(of[k].into());
     let rate = match digit(75, 4) {
@@ -606,9 +478,8 @@ pub fn uart_with(c: &Case, mode: &Mode) {
         // The order of lines against each other, which one line leaves free.
         ("msb_first", Setting::Flag(c.reversed)),
     ];
-    let mut h = Host::default();
-    let (def, on) = (uart::definition(), InputSpec::Wire { source, local });
-    let makes = frames::<uart::Uart>;
-    let u = add(&mut h, 0, mode, "uart", def, on, makes, &settings);
-    run(h, &[u], Some(u), mode);
+    let mut stack = Stack::new(mode);
+    let (def, on) = (uart::definition(), wires(c, 1, None));
+    stack.add(def, on, frames::<uart::Uart>, &settings);
+    stack.run();
 }

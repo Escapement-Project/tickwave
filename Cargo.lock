@@ -1615,8 +1615,6 @@ dependencies = [
  "escapement-tickwave-import",
  "escapement-tickwave-view",
  "fastrand",
- "foldhash 0.2.0",
- "postcard",
  "serde",
  "serde_json",
  "sha2",

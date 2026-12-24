@@ -10,15 +10,10 @@ use std::time::{Duration, Instant};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-/// The stack `kind` names over `rec`, its wire decoder reading windows of `window` ticks, every
-/// analysis keeping every item where `keep` and none where not; and its wire analysis. `swd` is
-/// SWD, ADIv5 and MEM-AP; `jtag`, JTAG; `cjtag`, cJTAG with JTAG on it.
-pub fn stack(
-    rec: &Arc<Recording>,
-    kind: &str,
-    window: Tick,
-    keep: bool,
-) -> Result<(Host, AnalysisId), Error> {
+/// The stack `kind` names over `rec`, every analysis keeping every item where `keep` and none where
+/// not; and its wire analysis. `swd` is SWD, ADIv5 and MEM-AP; `jtag`, JTAG; `cjtag`, cJTAG with
+/// JTAG on it.
+pub fn stack(rec: &Arc<Recording>, kind: &str, keep: bool) -> Result<(Host, AnalysisId), Error> {
     let keep = || {
         if keep {
             vec![Span {
@@ -76,7 +71,7 @@ pub fn stack(
                 name("jtag"),
                 jtag::definition(),
                 wire(ports)?,
-                jtag::Jtag::factory(window),
+                jtag::makes().factory,
                 &[],
                 keep(),
             )?
@@ -87,7 +82,7 @@ pub fn stack(
                 name("cjtag"),
                 cjtag::definition(),
                 wire(ports)?,
-                cjtag::Cjtag::factory(window),
+                run::edges::<cjtag::Cjtag>().factory,
                 &[cjtag::assume_qualified(true)],
                 keep(),
             )?;
@@ -95,7 +90,7 @@ pub fn stack(
                 name("jtag"),
                 jtag::definition(),
                 InputSpec::Upstream(c),
-                jtag::Jtag::factory(window),
+                jtag::makes().factory,
                 &[],
                 keep(),
             )?;
