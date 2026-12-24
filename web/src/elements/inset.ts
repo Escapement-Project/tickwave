@@ -17,7 +17,7 @@ import { citationAlias, citesItem, covers, fromCore, insetWindow, type Annotatio
 import type { AliasAnnotation, Columns } from "../decode/protocol.ts";
 import { decodeTarget, specOf, ViewDecode, type Shown } from "../decode/tracks.ts";
 import type { Resolved } from "../annotations.ts";
-import { INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep } from "../attributes.ts";
+import { DEFAULT_PAD, INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep, unreadPad } from "../attributes.ts";
 import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
 import { Prober, ZOOM_IN, type Probed } from "../prober.ts";
@@ -682,6 +682,8 @@ export class TickwaveInset extends TickwaveElement {
     const stored = l.annotations.declared.view?.channels;
     const { indices, missing } = channelIndices(l.info, parseChannels(this.getAttribute("channels")) ?? (stored ? [...stored] : null));
     for (const m of missing) this.fail(new Error(`no channel ${m}`));
+    const pad = this.getAttribute("pad");
+    this.attributeProblem("pad", pad !== null && parsePad(pad) === null ? unreadPad(pad) : null);
     const recordingKey = `${l.src.href}\n${indices.join(" ")}`;
     if (recordingKey !== this.#recordingKey) {
       this.#recordingKey = recordingKey;
@@ -981,7 +983,7 @@ export class TickwaveInset extends TickwaveElement {
     const layout = this.#plot.layout;
     if (!a || !layout) return null;
     const end = a.end ?? (a.id === this.#alias?.id ? this.#itemSpan?.frameEnd : null) ?? a.start;
-    const pad = parsePad(this.getAttribute("pad"));
+    const pad = parsePad(this.getAttribute("pad")) ?? DEFAULT_PAD;
     const padded = insetWindow(a.start, end, info.length, "fraction" in pad ? { share: pad.fraction } : { ticks: toTicks(pad.time, info.timebase) });
     const scale = parseScale(this.getAttribute("scale"));
     if (scale) {

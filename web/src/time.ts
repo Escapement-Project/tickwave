@@ -3,7 +3,7 @@
 
 import type { Ratio } from "./source.ts";
 
-const UNIT_EXP: Record<string, number> = { s: 0, ms: -3, us: -6, "µs": -6, "μs": -6, ns: -9, ps: -12 };
+const UNIT_EXP = new Map([["s", 0], ["ms", -3], ["us", -6], ["µs", -6], ["μs", -6], ["ns", -9], ["ps", -12]]);
 
 /** A decimal number of seconds, mantissa × 10^exp. */
 export interface Seconds {
@@ -23,7 +23,7 @@ export function parseTime(text: string): TimeSpec | null {
   const m = /^(-?)(\d+)(?:\.(\d+))?\s*([a-zµμ]+)$/i.exec(t);
   if (!m) return null;
   const [, sign, int, frac = "", unit] = m;
-  const e = UNIT_EXP[unit];
+  const e = UNIT_EXP.get(unit);
   if (e === undefined) return null;
   const mantissa = BigInt(int + frac);
   return { seconds: { mantissa: sign ? -mantissa : mantissa, exp: e - frac.length } };

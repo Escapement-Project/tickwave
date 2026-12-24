@@ -3,8 +3,9 @@
 // its sidecar has `[[decode]]` tables, a track an analysis under the rows.
 
 import { around, citesItem, indexAnnotations, ofKind, stepCount, stepFrom, stepKinds, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
-import { parseChannels, parseWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
+import { parseChannels, parseWindow, unreadWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
+import { fileNameOf } from "../names.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
 import { formatInterval, formatMarksSaid } from "../readouts.ts";
 import { Prober } from "../prober.ts";
@@ -1002,7 +1003,7 @@ export class TickwaveView extends TickwaveElement {
     }
     // Collapsed, the view shows what is here; the head arrives once the view scrolls into sight.
     const info = peekInfo(src);
-    const title = info?.title ?? decodeURIComponent(src.pathname.split("/").pop() ?? "");
+    const title = info?.title ?? fileNameOf(src);
     // The facts count the channels the view opens with, so they wait for a stored view still being
     // read, as they wait for the head: no fact shown, compared or sent before them.
     const pending = info !== null && this.#storedPending(src, info);
@@ -1053,12 +1054,11 @@ export class TickwaveView extends TickwaveElement {
   #renderDownloads(src: URL, title: string): void {
     const file = this.root.querySelector<HTMLAnchorElement>(".summary a.download")!;
     const on = this.hasAttribute("download") && (src.protocol === "blob:" ? isRegistered(src) : true) && !isMergePreview(src);
-    const name = (u: URL) => decodeURIComponent(u.pathname.split("/").pop() ?? "");
     const show = (a: HTMLAnchorElement, url: URL | null, label: string) => {
       a.hidden = url === null;
       if (url === null) return;
       if (a.href !== url.href) a.href = url.href;
-      a.download = url.protocol === "blob:" ? (registeredName(url) ?? "") : name(url);
+      a.download = url.protocol === "blob:" ? (registeredName(url) ?? "") : fileNameOf(url);
       a.setAttribute("aria-label", label);
     };
     const annotations = this.getAttribute("annotations");
@@ -1068,7 +1068,7 @@ export class TickwaveView extends TickwaveElement {
     else if (on && local.filter((f) => f.name.endsWith(".toml")).length === 1) files = { kind: "local", files: local };
     // One control for the job: the recording's link alone, or a menu of it and its sidecar's files.
     show(file, on && !files ? src : null, `Download ${title}`);
-    const recording = on ? { name: src.protocol === "blob:" ? (registeredName(src) ?? title) : name(src), href: src.href } : null;
+    const recording = on ? { name: src.protocol === "blob:" ? (registeredName(src) ?? title) : fileNameOf(src), href: src.href } : null;
     this.#files.set(files, title, recording);
   }
 
@@ -1120,8 +1120,16 @@ export class TickwaveView extends TickwaveElement {
     if (w !== this.#windowAttr) {
       this.#windowAttr = w;
       const spec = parseWindow(w);
+      let problem = spec === null && w?.trim() ? unreadWindow(w) : null;
       if (spec?.kind === "annotation") void this.show(spec.id);
-      else if (spec) this.setWindow(toTicks(spec.start, l.info.timebase), toTicks(spec.end, l.info.timebase));
+      else if (spec) {
+        const [a, b] = [spec.start, spec.end].map((t) => toTicks(t, l.info.timebase));
+        // The view slides such a window back to its end. A channel moved later may reach past the
+        // recording's.
+        if (Math.min(a, b) >= Math.max(l.info.length, this.#extent())) problem = `window="${w}" starts past the recording's end, ${formatInterval(l.info.length, l.info.timebase)}`;
+        this.setWindow(a, b);
+      }
+      this.attributeProblem("window", problem);
     }
     // The stored view's span, where the page gives no window: once a recording, as it opens.
     const stored = l.annotations.declared.view;

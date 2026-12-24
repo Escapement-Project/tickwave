@@ -1,5 +1,6 @@
 // Byte ranges of a recording: over HTTP with Range requests, or from a local File.
 
+import { fileNameOf } from "../names.ts";
 import { aborted, named } from "../source.ts";
 
 export interface Bytes {
@@ -56,7 +57,7 @@ export class HttpBytes implements Bytes {
    * taken as the reader's own. */
   constructor(url: string, fetchFn: Fetch = (u, i) => fetch(u, i), origin: string | undefined = globalThis.origin) {
     this.#url = url;
-    this.name = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? url);
+    this.name = fileNameOf(new URL(url));
     this.#fetch = fetchFn;
     this.#otherOrigin = origin !== undefined && new URL(url).origin !== origin;
   }

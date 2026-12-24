@@ -266,6 +266,7 @@ export abstract class TickwaveElement extends HTMLElement {
   /** Forgets the problems and notes reported so far: a notice is about the recording or sidecar it
    * came from, and a new one starts without it. */
   protected clearProblems(): void {
+    this.#attributeProblems.clear();
     this.#reportedErrors.clear();
     this.#notes.clear();
     this.#showNotice();
@@ -274,6 +275,21 @@ export abstract class TickwaveElement extends HTMLElement {
   /** Forgets one problem, once what it was about has gone. */
   protected forgetProblem(message: string): void {
     if (this.#reportedErrors.delete(message)) this.#showNotice();
+  }
+
+  /** The problem said of each attribute's value, by the attribute's name. */
+  readonly #attributeProblems = new Map<string, string>();
+
+  /** Says `problem` of attribute `name`'s value, in place of what was said of the value before it;
+   * with null, that is forgotten. */
+  protected attributeProblem(name: string, problem: string | null): void {
+    const was = this.#attributeProblems.get(name) ?? null;
+    if (was === problem) return;
+    if (was !== null) this.forgetProblem(was);
+    this.#attributeProblems.delete(name);
+    if (problem === null) return;
+    this.#attributeProblems.set(name, problem);
+    this.fail(new Error(problem));
   }
 
   /** As `forgetProblem`, for a note. */
