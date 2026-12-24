@@ -290,18 +290,18 @@ impl Host {
             });
         }
         let r = &self.analyses[root].run;
-        Ok((r.consumed, r.observed, rec::Checkpoint { analyses: states }))
+        Ok((r.consumed, r.edges, rec::Checkpoint { analyses: states }))
     }
 
     /// The checkpoint of wire analysis `a`'s chain that `data` holds, as `checkpoint_data` took it
-    /// once the wire analysis had taken its input to `consumed`, `observed` edges: each item held
+    /// once the wire analysis had taken its input to `consumed`, `edges` edges: each item held
     /// to its schema and to the checkpoint's rules, and each decoder's state read as its own. A
     /// checkpoint that breaks a rule, or whose state a decoder refuses, is refused whole.
     pub fn checkpoint_from_data(
         &self,
         a: AnalysisId,
         consumed: Tick,
-        observed: u64,
+        edges: u64,
         data: &rec::Checkpoint,
     ) -> Result<Checkpoint, CheckpointError> {
         let root = self.root(a)?;
@@ -367,7 +367,7 @@ impl Host {
                 frontier: s.run.frontier.unwrap_or(Tick::MIN),
                 settled: s.run.settled.unwrap_or(Tick::MIN),
                 consumed: if wire { consumed } else { Tick::MIN },
-                observed: if wire { observed } else { 0 },
+                edges: if wire { edges } else { 0 },
                 finished: s.run.finished,
                 lost: (s.run.lost.iter())
                     .map(|&(start, end)| Span { start, end })
@@ -381,7 +381,7 @@ impl Host {
         Ok(Checkpoint {
             runs: snaps.iter().map(|s| s.taken).collect(),
             consumed,
-            observed,
+            edges,
             chain: self.chain(root),
             snaps,
         })

@@ -1101,7 +1101,7 @@ impl Running {
         // A chain of summaries alone derives no window, so it keeps no checkpoints; one stacked
         // on it that isn't makes it a chain that does.
         if (reads.is_none() || self.summary_chain(root)) && !summaries_only(&schema) {
-            let keeping = Keeping::new(Tick::MAX, self.budget).with_events(100_000);
+            let keeping = Keeping::new(Tick::MAX, self.budget).with_edges(100_000);
             let id = self.lanes.get(root).map_or(a.id, |l| l.id);
             (self.host.keep_checkpoints(id, keeping)).map_err(|e| e.to_string())?;
         }

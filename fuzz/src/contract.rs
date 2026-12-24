@@ -916,10 +916,10 @@ pub fn reach(case: &Case) -> Reached {
             kept = h.checkpoint_data(wire).ok().or(kept);
         }
     }
-    let Some((consumed, observed, data)) = kept else {
+    let Some((consumed, edges, data)) = kept else {
         return reached;
     };
-    let at = h.checkpoint_from_data(wire, consumed, observed, &data);
+    let at = h.checkpoint_from_data(wire, consumed, edges, &data);
     let at = at.expect("its own checkpoint, as data");
     let d = h.derive_from(wire, window, &at).expect("a window from it");
     h.run_until(|h| h.window_settled(d.window))
@@ -934,7 +934,7 @@ pub fn reach(case: &Case) -> Reached {
             bytes[n] ^= flip;
         }
     }
-    if let Ok(at) = h.checkpoint_from_data(wire, consumed, observed, &changed) {
+    if let Ok(at) = h.checkpoint_from_data(wire, consumed, edges, &changed) {
         reached.changed += 1;
         h.restore(&at).expect("what it took");
         h.run_until(|_| false).expect("no refusal");

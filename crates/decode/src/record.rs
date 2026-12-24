@@ -450,7 +450,7 @@ pub fn write_reporting(
         }
         for (c, map) in chains.iter_mut().zip(&root_maps) {
             let ops: u64 = c.members.iter().map(|&m| h.store(m).counts.ops).sum();
-            let units = h.observed(c.root) + ops;
+            let units = h.edges_taken(c.root) + ops;
             if units > c.units && length > 0 {
                 let axis = map.axis_saturating(h.consumed(c.root)).clamp(0, length - 1);
                 let b = (axis as u64) >> base;
@@ -469,12 +469,12 @@ pub fn write_reporting(
                 continue;
             }
             match h.checkpoint_data(c.root) {
-                Ok((consumed, observed, data)) => {
+                Ok((consumed, edges, data)) => {
                     c.next = units.saturating_add(options.spacing);
                     // One the record can't hold is left out, the rest of the record kept.
                     match rec::encode_checkpoint(&data, consumed) {
                         Ok(bytes) if bytes.len() <= rec::MAX_CHECKPOINT => {
-                            c.checkpoints.push((consumed, observed, bytes));
+                            c.checkpoints.push((consumed, edges, bytes));
                             c.last = consumed;
                             stats.checkpoints += 1;
                         }

@@ -297,7 +297,7 @@ impl Host {
             let Some(r) = self.run_of_mut(id) else { break };
             r.consumed = r.consumed.max(lines.taken());
             if let Ok(Fed::Reads { taken, .. }) = fed {
-                r.observed += taken as u64;
+                r.edges += taken as u64;
             }
             match fed {
                 Ok(Fed::Wants) => break,

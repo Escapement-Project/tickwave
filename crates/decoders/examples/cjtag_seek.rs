@@ -37,9 +37,9 @@ struct Args {
     /// 0 skips the run from the start.
     #[arg(default_value_t = 1)]
     without: u8,
-    /// Spaces the checkpoints by this many observations too, where not 0.
+    /// Spaces the checkpoints by this many edges too, where not 0.
     #[arg(default_value_t = 0)]
-    events: u64,
+    edges: u64,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -58,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let every = ticks(every_ms * 1e-3);
     let budget = (budget_mib * 1048576.0) as usize;
-    let (without, events) = (args.without != 0, args.events);
+    let (without, edges) = (args.without != 0, args.edges);
 
     let lines = vec![
         rec.channel("TCKC").ok_or("no TCKC")?,
@@ -85,8 +85,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let keeping = Keeping::new(every, budget);
     h.keep_checkpoints(
         c,
-        if events > 0 {
-            keeping.with_events(events)
+        if edges > 0 {
+            keeping.with_edges(edges)
         } else {
             keeping
         },
@@ -97,18 +97,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let forward = start.elapsed().as_secs_f64();
     let kept = h.kept(c).ok_or("no keeping")?;
     println!(
-        "forward pass: {forward:.2} s for {capture:.2} s of capture ({:.2}x real time), {} observations; peak RSS {} MiB",
+        "forward pass: {forward:.2} s for {capture:.2} s of capture ({:.2}x real time), {} edges; peak RSS {} MiB",
         capture / forward,
-        h.observed(c),
+        h.edges_taken(c),
         check::peak_rss_kb() / 1024
     );
     println!(
-        "kept every {every_ms} ms of input or {events} observations within {budget_mib} MiB: {} checkpoints, {:.2} MiB, {:.0} KiB each, widest gaps {:.2} ms and {} observations, first {:.3} s, latest {:.3} s",
+        "kept every {every_ms} ms of input or {edges} edges within {budget_mib} MiB: {} checkpoints, {:.2} MiB, {:.0} KiB each, widest gaps {:.2} ms and {} edges, first {:.3} s, latest {:.3} s",
         kept.count,
         kept.bytes as f64 / 1048576.0,
         kept.bytes as f64 / kept.count.max(1) as f64 / 1024.0,
         kept.widest as f64 / per_s * 1e3,
-        kept.widest_observed,
+        kept.widest_edges,
         kept.first.unwrap_or(0) as f64 / per_s,
         kept.latest.unwrap_or(0) as f64 / per_s,
     );

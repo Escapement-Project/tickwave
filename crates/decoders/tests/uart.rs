@@ -1838,7 +1838,7 @@ fn a_state_of_more_tries_than_it_makes_gives_up() {
         ..N81
     };
     let (mut h, a) = host(console(odd, 86.8, 300).wires(20.0), &measuring(N81), 30);
-    let (at, observed, mut state) = loop {
+    let (at, edges, mut state) = loop {
         h.step().unwrap();
         if let Ok(state) = h.checkpoint_data(a) {
             break state;
@@ -1849,7 +1849,7 @@ fn a_state_of_more_tries_than_it_makes_gives_up() {
     let n = bytes.len();
     assert_eq!(bytes[n - 4..], [0, 1, 0, 0]);
     bytes[n - 2] = u8::MAX;
-    let cut = h.checkpoint_from_data(a, at, observed, &state).unwrap();
+    let cut = h.checkpoint_from_data(a, at, edges, &state).unwrap();
     h.restore(&cut).unwrap();
     h.run_until(|_| false).unwrap();
     assert_eq!(h.stopped(a), None);

@@ -374,7 +374,7 @@ struct Snapshot {
     frontier: Tick,
     settled: Tick,
     consumed: Tick,
-    observed: u64,
+    edges: u64,
     finished: Option<Tick>,
     lost: Vec<Span>,
     lost_total: u64,
@@ -391,7 +391,7 @@ pub struct Checkpoint {
     pub runs: Vec<RunId>,
     /// How far the wire analysis had taken its input, and how many edges that was.
     pub consumed: Tick,
-    pub observed: u64,
+    pub edges: u64,
     /// Each analysis in it, upstream first: its name, decoder, decoder version, what it reads and
     /// its decoder's settings. A restore requires the host to hold the same there.
     chain: Vec<Link>,
@@ -426,7 +426,7 @@ struct Link {
 }
 
 /// How a host keeps checkpoints of a wire analysis and everything stacked on it as its input
-/// advances: one each time it has taken `every` more ticks, or sooner where `events` is set,
+/// advances: one each time it has taken `every` more ticks, or sooner where `edges` is set,
 /// each time it has taken that many more edges, at most `budget` bytes of them. Replay costs
 /// about the same per edge, so spacing by edges makes every replay about the same work where the
 /// input's density varies.
@@ -434,7 +434,7 @@ struct Link {
 #[non_exhaustive]
 pub struct Keeping {
     pub every: Tick,
-    pub events: Option<u64>,
+    pub edges: Option<u64>,
     pub budget: usize,
 }
 
@@ -442,13 +442,13 @@ impl Keeping {
     pub fn new(every: Tick, budget: usize) -> Self {
         Self {
             every,
-            events: None,
+            edges: None,
             budget,
         }
     }
 
-    pub fn with_events(mut self, events: u64) -> Self {
-        self.events = Some(events);
+    pub fn with_edges(mut self, edges: u64) -> Self {
+        self.edges = Some(edges);
         self
     }
 }
@@ -458,7 +458,7 @@ struct Keeper {
     root: AnalysisId,
     keeping: Keeping,
     next: Tick,
-    next_events: u64,
+    next_edges: u64,
     held: Vec<(Checkpoint, usize)>,
     bytes: usize,
 }
@@ -466,11 +466,11 @@ struct Keeper {
 impl Keeper {
     /// Drops checkpoints until the rest fit the budget. Each time the one dropped is the one
     /// whose loss leaves the shortest stretch between its neighbours to replay, in edges
-    /// where `events` is set and in ticks otherwise; the first and the latest stay while there
+    /// where `edges` is set and in ticks otherwise; the first and the latest stay while there
     /// are others.
     fn fit(&mut self) {
-        let stretch = |a: &Checkpoint, b: &Checkpoint| match self.keeping.events {
-            Some(_) => b.observed.saturating_sub(a.observed),
+        let stretch = |a: &Checkpoint, b: &Checkpoint| match self.keeping.edges {
+            Some(_) => b.edges.saturating_sub(a.edges),
             None => b.consumed.saturating_sub(a.consumed).unsigned_abs(),
         };
         while self.bytes > self.keeping.budget && !self.held.is_empty() {
@@ -509,7 +509,7 @@ pub struct Kept {
     pub first: Option<Tick>,
     pub latest: Option<Tick>,
     pub widest: Tick,
-    pub widest_observed: u64,
+    pub widest_edges: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -702,7 +702,7 @@ struct Run {
     held: bool,
     consumed: Tick,
     /// How many edges its decoder has taken from the wire.
-    observed: u64,
+    edges: u64,
     /// Its start frontier, and the settlement frontier derived from it.
     frontier: Tick,
     settled: Tick,
@@ -1096,8 +1096,8 @@ impl Host {
     }
 
     /// How many edges the run's decoder has taken from the wire.
-    pub fn observed(&self, a: AnalysisId) -> u64 {
-        self.analyses[a.index()].run.observed
+    pub fn edges_taken(&self, a: AnalysisId) -> u64 {
+        self.analyses[a.index()].run.edges
     }
 
     /// How far the run's decoder has taken its wire input.
@@ -1264,7 +1264,7 @@ impl Host {
         for k in &mut self.keepers {
             if k.root.index() == root {
                 (k.held, k.bytes) = (vec![], 0);
-                (k.next, k.next_events) = (Tick::MIN, 0);
+                (k.next, k.next_edges) = (Tick::MIN, 0);
             }
         }
         let windows: Vec<WindowId> = (self.chains.iter())
@@ -1312,7 +1312,7 @@ impl Host {
                 frontier: r.frontier,
                 settled: r.settled,
                 consumed: r.consumed,
-                observed: r.observed,
+                edges: r.edges,
                 finished: r.finished,
                 lost: r.lost.clone(),
                 lost_total: r.lost_total,
@@ -1326,7 +1326,7 @@ impl Host {
         Ok(Checkpoint {
             runs: snaps.iter().map(|s| s.taken).collect(),
             consumed: run.consumed,
-            observed: run.observed,
+            edges: run.edges,
             chain: self.chain(root),
             snaps,
         })
@@ -1368,7 +1368,7 @@ impl Host {
 
     /// Keeps checkpoints of wire analysis `a` and everything stacked on it as its input
     /// advances, as `keeping` says, replacing any keeping set before. Each is taken between two
-    /// steps, once the wire analysis has taken `every` ticks or `events` edges past the last one
+    /// steps, once the wire analysis has taken `every` ticks or `edges` edges past the last one
     /// taken, so a replay after a seek takes none.
     pub fn keep_checkpoints(
         &mut self,
@@ -1381,7 +1381,7 @@ impl Host {
             root: a,
             keeping,
             next: Tick::MIN,
-            next_events: 0,
+            next_edges: 0,
             held: vec![],
             bytes: 0,
         });
@@ -1471,7 +1471,7 @@ impl Host {
             widest: (pairs().map(|(a, b)| b.consumed.saturating_sub(a.consumed)))
                 .max()
                 .unwrap_or(0),
-            widest_observed: (pairs().map(|(a, b)| b.observed.saturating_sub(a.observed)))
+            widest_edges: (pairs().map(|(a, b)| b.edges.saturating_sub(a.edges)))
                 .max()
                 .unwrap_or(0),
         })
@@ -1484,15 +1484,15 @@ impl Host {
             let none_yet = r.consumed == r.local.unwrap_or(Tick::MIN);
             // `next` only moves on, so a replay after a seek takes none.
             let due = r.consumed >= keeper.next
-                || (keeper.keeping.events).is_some_and(|_| r.observed >= keeper.next_events);
+                || (keeper.keeping.edges).is_some_and(|_| r.edges >= keeper.next_edges);
             if none_yet || !due {
                 continue;
             }
-            let (consumed, observed) = (r.consumed, r.observed);
+            let (consumed, edges) = (r.consumed, r.edges);
             let cut = self.checkpoint(keeper.root);
             let keeper = &mut self.keepers[k];
             keeper.next = consumed.saturating_add(keeper.keeping.every);
-            keeper.next_events = observed.saturating_add(keeper.keeping.events.unwrap_or(0));
+            keeper.next_edges = edges.saturating_add(keeper.keeping.edges.unwrap_or(0));
             // Where a state wouldn't be read back, the chain is replayed from the one before.
             if let Ok(mut cut) = cut {
                 // Closed items are output, not state: a seek re-derives what it keeps, except
@@ -1837,7 +1837,7 @@ impl Run {
             left_open: snap.left_open.clone(),
             left_open_total: snap.left_open_total,
             consumed: snap.consumed,
-            observed: snap.observed,
+            edges: snap.edges,
             frontier: snap.frontier,
             settled: snap.settled,
             seen: snap.seen.clone(),
@@ -1869,7 +1869,7 @@ impl Run {
             left_open_total: 0,
             held: false,
             consumed: local.unwrap_or(Tick::MIN),
-            observed: 0,
+            edges: 0,
             frontier: Tick::MIN,
             settled: Tick::MIN,
             seen: Seen::default(),
