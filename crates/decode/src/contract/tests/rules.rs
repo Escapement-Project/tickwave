@@ -651,3 +651,41 @@ fn a_field_reads_as_it_was_set() {
     assert_eq!(read[7..], [Val::Bits(&[1, 0], 12), Val::Bits(&[1], 7)]);
     assert_eq!(got.field(9), None);
 }
+
+/// An upstream item is headed as its own analysis's views head it, by the fields the input reads.
+#[test]
+fn an_item_is_headed_by_the_fields_read_of_it() {
+    use crate::{FieldId, FieldType, KindDecl, KindId, Label, Notation, Schema, field};
+    let word = |n| field(n, FieldType::Word { bits: 8 }).in_notation(Notation::Hex);
+    let label = || Label::default().text("at ").field(FieldId(1));
+    let schema = Schema::new(vec![
+        KindDecl::new("access")
+            .with_fields(vec![word("value"), word("address")])
+            .with_labels(vec![label().text(": ").field(FieldId(0)), label()]),
+    ]);
+    let mut batch = Batch::default();
+    let mut ids = Default::default();
+    let mut giving = super::super::out::Giving::new(&mut batch, &mut ids);
+    let gave = giving.frame(0, 0, |out| {
+        let mut item = out.item(KindId(0), 0);
+        item.set(FieldId(0), Val::Word(5));
+        item.set(FieldId(1), Val::Word(0xC));
+        None
+    });
+    assert_eq!(gave, Ok(false));
+    for (fields, want) in [(vec![1, 0], "at 0x0C: 0x05"), (vec![1], "at 0x0C")] {
+        let reads = Reads {
+            kind: KindId(0),
+            fields: fields.into_iter().map(FieldId).collect(),
+            seqs: vec![],
+            follows: true,
+        };
+        let item = batch.items.last().unwrap();
+        let got = Got {
+            batch: &batch,
+            item,
+            reads: &reads,
+        };
+        assert_eq!(got.heading(&schema), want);
+    }
+}

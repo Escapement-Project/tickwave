@@ -8,7 +8,8 @@ use super::{
 use crate::{
     host::Bound,
     output::{Id, LinkId, Ref, Span, Status, Tick},
-    schema::Definition,
+    schema::{Definition, Schema},
+    store::{Field, Item, value},
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -233,6 +234,21 @@ impl<'a> Got<'a> {
         let batch = self.batch;
         let of = |r: Range| r.of(&batch.links).iter().copied();
         of(self.earlier().1).chain(of(self.item.links))
+    }
+
+    /// What a view heads it with, `schema` being its own analysis's: the first of its kind's labels
+    /// that the fields the input reads fill.
+    pub fn heading(&self, schema: &Schema) -> String {
+        let Some(kind) = schema.kind(self.item.id.kind) else {
+            return String::new();
+        };
+        let mut item = Item::new(self.item.id, self.item.start);
+        let read = (0..self.reads.fields.len()).filter_map(|k| self.record(k));
+        item.fields.extend(read.map(|f| {
+            let value = value(self.batch.value(f.value), kind, f.field);
+            Field::new(f.field, value)
+        }));
+        schema.heading(&item)
     }
 
     /// The elements this part brings to a sequence. Only an input that follows a kind gets any: the
