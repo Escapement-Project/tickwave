@@ -71,7 +71,8 @@ that runs on past the window shows no end until a window reads as far as its end
 read on for that end where JTAG-DP was stacked on JTAG.
 
 The decode records that 0.3.0 wrote are stale, and a view decodes those recordings from the start.
-`tickwave decode --record` writes them anew, and smaller.
+`tickwave decode --record` writes them anew. The new ones are smaller for JTAG and cJTAG, and about
+as long as before for SWD.
 
 For decoder authors, a decoder can be written against `contract`: it reads its input a frame, an
 edge or an upstream item at a time, and takes no turns. `contract::run::{frames, edges, items}` make
