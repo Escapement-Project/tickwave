@@ -111,6 +111,10 @@ share captures in a public one.
 - **The menu.** The ⋯ menu beside the Panel button does these too, with Fit the whole capture, Zoom
   in and Zoom out, each with its key beside it.
 
+A recording can open with some of its channels hidden. The ⋯ menu then has Show 2 hidden channels,
+with however many there are, which puts them under the others, and Hide them again. The next time,
+it opens with them hidden as before.
+
 Tab to the view and it shows its keys for a few seconds. [Keys](#keys) lists every key the view
 takes.
 
