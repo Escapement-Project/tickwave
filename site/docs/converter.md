@@ -415,6 +415,7 @@ Each of these is a problem:
 - a table that won't bind: its decoder is unknown, its version isn't available, or the decoder doesn't take one of its settings. The check leaves it out, with every table that reads it.
 - a `ref` that names no item, or an item of another kind.
 - an alias that gives a value its item has.
+- a decoder that broke a rule and was stopped, whether or not an alias names an item after that. An alias that does says "swd stopped before it".
 
 The check resolves aliases from the recording's decode record, which `tickwave decode --record` writes ([Writing the decode into the recording](#writing-the-decode-into-the-recording)). It takes a summary, such as a session, a group or a clock example, straight from the record, and decodes any other item from the record's nearest checkpoint, so it doesn't decode the whole recording. Where the recording has no record, one that's stale for this tickwave's decoders or the sidecar's tables, or one that's broken, `--decode` decodes the whole recording instead and reports the record as a problem. If that's the only problem, it exits with status 3 for a missing or stale record and 4 for a broken one; any other problem exits with status 1. So a page's build can accept status 3 and still stop on the rest.
 
@@ -574,6 +575,8 @@ settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true
 
 `parity` and `stop` are choices, so they go in quotes: `stop = 2` is refused. `measure = true` has the decoder measure the rate instead ([Measuring the baud rate](viewer.md#measuring-the-baud-rate)).
 
+If a decoder breaks a rule of how decoders work, tickwave stops it there. `decode` writes the items that came before, says which decoder stopped, when and why, and exits with status 1. Decoders that read other channels, or other items, go on to the end. With `--json`, the last lines say it too: each is an object whose one key is `stopped`. The decoders that come with tickwave shouldn't stop, so if one does, [report it](https://github.com/Escapement-Project/tickwave/issues) with the recording. If it's a decoder you're writing, [What the host checks](../../DECODING.md#what-the-host-checks) lists the rules.
+
 ### Writing the decode into the recording
 
 A recording can carry what its decoders give, as its decode record ([Decode record](../../FORMAT.md#decode-record)). That's the sessions, groups and clock examples that take the whole recording to find, how many items start where, which a view draws zoomed out, and checkpoints from which a view decodes any stretch at once. With a record, a view and `annotations check` don't decode the whole recording first, which takes minutes for a long JTAG or cJTAG capture.
@@ -598,7 +601,7 @@ identify-swd.bundle.tickwave: its decode record is current for 2 analyses
 
 `--check` writes nothing. It says whether the recording's record is current: written by this tickwave's decoders, at their versions, for the tables it reads as `--record` does, with every checkpoint in it restoring. It exits with status 0 where the record is current, and 3 where it's missing or stale, naming the analysis that differs. A tickwave release that changes a decoder's output raises its version, so after an upgrade `--check` reports each recording to decode again. Where the versions match but part of the record doesn't read, such as a checkpoint that doesn't restore, the record is broken, and `--check` exits with status 4, as `--full` does below.
 
-`--full`, with `--check`, also decodes the whole recording again and compares the result with the record. Where the versions match but the results differ, it exits with status 4. That's a fault in tickwave, as a broken record is: a decoder whose output or state changed without a new version, or a decode that came out differently twice. Any other problem exits with status 1.
+`--full`, with `--check`, also decodes the whole recording again and compares the result with the record. Where the versions match but the results differ, or a decoder stops before the end, it exits with status 4. That's a fault in tickwave, as a broken record is: a decoder whose output or state changed without a new version, or a decode that came out differently twice. Any other problem exits with status 1.
 
 ## Repairing a recording
 
@@ -650,7 +653,7 @@ A command that fails says why on its last line, after `Error:`, and exits with a
 | Status | Means | What to do |
 |---|---|---|
 | 0 | all is current: the decode record, the bundle | nothing |
-| 1 | a problem the command names, such as a sidecar that fails its check | mend it |
+| 1 | a problem the command names, such as a sidecar that fails its check or a decoder that stopped | mend it |
 | 3 | the decode record is missing or stale, or the bundle differs from the sidecar | `tickwave decode --record`; bundle again |
 | 4 | the decode record is broken, or gives other items than a pass from the start does | a fault in tickwave: [report it](https://github.com/Escapement-Project/tickwave/issues), with the recording and its sidecar |
 

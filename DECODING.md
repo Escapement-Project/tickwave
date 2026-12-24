@@ -114,7 +114,13 @@ or item the decoder is given, and each item it gives:
 
 A decoder that breaks a rule is stopped at the frame, edge or item where it did. What it gave before
 then stands, and so does what those stacked on it made of that. Neither it nor what's stacked on it
-runs any more, and the rest of the chain goes on. `Host::stopped` says where it stopped and why.
+runs any more, and the rest of the chain goes on. `Host::stopped` says why it stopped, and where: the
+tick at which the frame or edge that broke the rule begins. For a stacked decoder, that's the frame
+or edge that gave it the item. A decoder that's stopped never finishes, so a program that waits for a
+pass to end asks `Host::over`, which is true of both.
+
+Both viewers show where a decoder stopped ("Checkpoints and windows"), and `tickwave decode` says so
+and fails ("From the command line").
 
 Two things break no rule:
 
@@ -268,6 +274,20 @@ A window the forward pass hasn't reached yet starts at its own start instead, wi
 items are provisional: they say what they can't know, and the view marks them. Once the pass is past
 the window, or has finished short of its end, as it does for a window reaching past the recording's
 end, deriving it again gives the exact items.
+
+Where a decoder breaks a rule, the pass stops there, and an exact window that reaches past there
+stops at the same place. It holds what the pass gave up to the stop, and nothing after. A window
+derived ahead of the pass gives way to that one if the pass stops short of it. Such a window can also
+come to a stop of its own. Nothing says so, since the pass has context that window lacks and may not
+stop there.
+
+From the stop on, both views shade the decoder's track as they shade lost input, because nothing more
+will come. The tracks of what's stacked on it are shaded from there too, and the rest of the chain
+draws as usual. The pointer over the shading says when it stopped and why: "SWD stopped at
+60.000 ms", then "an end before its start (swd/transfer/60000)". The List says the same where it has
+no items to list. The line above the plot and the decoder dialog say it wherever the window is. An
+item open at the stop is drawn as far as the stop. An alias of an item that the decoder stopped
+before is missing, and says why.
 
 Both views, egui's and the browser's, draw what a provisional window gives, its items and its paint
 on the wire, at an opacity of 0.35 and dashed 3 on, 2 off, in CSS pixels or egui points. An alias
@@ -670,6 +690,27 @@ labels read. Then the second writes each line, with its label read through them.
 The anchor in a citation is on the analysis's timeline: its source's ticks, moved by the channel's
 offset. That's the axis tick where the recording has one source starting at the axis's tick 0.
 
+Where a decoder breaks a rule and is stopped, `tickwave decode` writes what came before. Then it says
+on stderr where the decoder stopped, why, and what stopped with it, and exits with status 1:
+
+```text
+rec.tickwave: swd stopped at tick 60000, 60.000 ms: an end before its start (swd/transfer/60000). adi, which reads it, stopped there too
+Error: 1 decoder stopped
+```
+
+A stop doesn't matter to a decode with `--to` if each analysis asked for had given every item that
+starts before that time. Near the stop it can be said all the same, as the decoder promises that only
+once for each read of its input. Items that a decoder left open where its input ended are a warning,
+and don't change the status.
+
+`--json` writes a line for each of these after the items. Neither has an item's keys, only one of its
+own that holds the rest:
+
+| Key | What |
+| --- | --- |
+| `stopped` | a decoder that broke a rule: its `analysis`, `at` which axis tick, `why`, the `item` refused by its citation or null, and the analyses stopped `with` it |
+| `left_open` | a decoder that left items open: its `analysis`, their `count`, and the first of them as `items`, each its `citation` and the axis tick it was closed `at` |
+
 `--record` decodes the whole recording and writes its decode record into it, as [FORMAT.md's
 "Decode record"](FORMAT.md#decode-record) says, in place or into a copy with `-o`. Where the record
 it already holds gives the same result, the file is left as it is, byte for byte.
@@ -680,9 +721,13 @@ missing, ignored or stale, its stamps differing from what the tables bind, and n
 It exits with 4 where the stamps match but a part of the record doesn't read: a summary or a density
 count its schema refuses, or a checkpoint that doesn't restore. The record's own check passed, so
 only a fault in tickwave writes a record like that. With `--full` it also decodes the recording
-again, and exits with 4 where the results differ. Any other problem exits with 1. These take no
-`--kinds`, `--from`, `--to` or `--json`. `annotations check --full` compares each cited item from
-the record with a pass's in the same way ([ANNOTATIONS.md, "Checks"](ANNOTATIONS.md#checks)).
+again, and exits with 4 where the results differ, as they do where a decoder now stops. Any other
+problem exits with 1. These take no `--kinds`, `--from`, `--to` or `--json`. `annotations check
+--full` compares each cited item from the record with a pass's in the same way ([ANNOTATIONS.md,
+"Checks"](ANNOTATIONS.md#checks)).
+
+`--record` writes no record where a decoder stops, and exits with 1, because the record would hold
+only what came before. So `--check` alone finds no record there, and exits with 3.
 
 ## Writing a decoder
 
