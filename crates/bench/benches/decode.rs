@@ -20,6 +20,9 @@
 //!   difference.
 //! - `uart_sparse`: a UART over 2,000 single bytes 1 ms apart, read as a viewer reads: a console
 //!   line, mostly silence.
+//! - `i2c_session`: I2C over 400 reads of eight registers, 4,400 bytes, at 400 kHz and 1 MHz, with
+//!   pulses under 50 ns passed over and with none: per byte, its edges and its item. And with a
+//!   short pulse at each of SCL's rises, so that every frame is read again for the edges that count.
 //! - `track_frame`: one egui frame, its shapes built and tessellated, of an SWD track over those
 //!   transfers, zoomed in on six of them with labels and parts, on half of one with its bits, and
 //!   zoomed out on all of them as density bins; and of the cJTAG track over its session, zoomed in
@@ -33,12 +36,14 @@ use std::hint::black_box;
 use std::ops::Range;
 
 use egui::{Pos2, RawInput, Rect, vec2};
-use escapement_tickwave_bench::{cjtag_wires, jtag_wires, log_text, uart_edges, uart_text};
+use escapement_tickwave_bench::{
+    cjtag_wires, i2c_wires, jtag_wires, log_text, uart_edges, uart_text,
+};
 use escapement_tickwave_decode::{
     Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Setting, Source,
-    SourceError, Span, Status, Store, Tick, TickLength, Window, name,
+    SourceError, Span, Status, Store, Tick, TickLength, Time, Window, name,
 };
-use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
 use escapement_tickwave_present as present;
@@ -550,6 +555,44 @@ fn uart_sparse(mut h: Host) -> Host {
     h
 }
 
+/// I2C at `hertz`, pulses shorter than `pulse` ns passed over, counting its items only. SCL
+/// `chatters` as it rises, or doesn't.
+fn i2c_host(hertz: Tick, pulse: u64, chatters: bool) -> Host {
+    let (mut edges, end) = i2c_wires(400, 250_000_000 / hertz);
+    if chatters {
+        let rises = edges[0].iter().step_by(2);
+        edges[0] = (edges[0].iter().copied())
+            .chain(rises.flat_map(|at| [at + 10, at + 20]))
+            .collect();
+        edges[0].sort_unstable();
+    }
+    let mut h = Host::default();
+    h.add(
+        name("i2c"),
+        i2c::factory(),
+        InputSpec::Wire {
+            source: Box::new(Wires::of(edges, end)),
+            local: None,
+        },
+        &[("pulse", Setting::Time(Time::ns(pulse)))],
+        vec![],
+    )
+    .unwrap();
+    h
+}
+
+#[library_benchmark]
+#[bench::khz_400(args = (400_000, 50, false), setup = i2c_host)]
+#[bench::khz_400_unfiltered(args = (400_000, 0, false), setup = i2c_host)]
+#[bench::mhz_1(args = (1_000_000, 50, false), setup = i2c_host)]
+#[bench::mhz_1_unfiltered(args = (1_000_000, 0, false), setup = i2c_host)]
+#[bench::chatter(args = (400_000, 50, true), setup = i2c_host)]
+fn i2c_session(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
 /// What a host keeps to draw a track.
 struct Drawn {
     name: &'static str,
@@ -749,6 +792,7 @@ library_benchmark_group!(
         uart_session,
         uart_measured,
         uart_sparse,
+        i2c_session,
         track_frame,
         driver_paint,
         summary_rows
