@@ -8,9 +8,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { MemorySource } from "../src/memory-source.ts";
 import { mergeAxis, MergedSource, mergedTimebase, type MergeInput } from "../src/merged-source.ts";
-import { channelSampleTick, channelStart, gapEnds, readingStep, type Channel, type DigitalChannel, type RecordingInfo, type Source, type SourceHeader } from "../src/source.ts";
+import { channelSampleTick, channelStart, readingStep, sourceEdges, type Channel, type DigitalChannel, type RecordingInfo, type Source, type SourceHeader } from "../src/source.ts";
 import { openTickwave } from "../scripts/node-wasm.ts";
-import { formatInterval, periodStats, PIECE_EDGES } from "../src/readouts.ts";
+import { formatInterval, periodStats } from "../src/readouts.ts";
 
 /** An analyser at 500 MHz: CLK rises at 100 and falls at 200, its ticks. */
 const analyser = {
@@ -153,20 +153,13 @@ test("rates whose multiple is past 2^53 merge at the fastest, a slower input's t
   assert.deepEqual(mergeAxis([{ num: 500e6, den: 1 }, { num: 96e6, den: 1 }]), { num: 12e9, den: 1 });
 });
 
-test("a merge counts a span's edges from its input's count, and works out its periods from the input's edges a piece at a time, as its own edges give them", async () => {
-  /** A clock with jitter, `n` edges 5 ticks apart, each piece of its edges read recorded. */
+test("a merge counts a span's edges from its input's count, and gives its periods, which are in its source's ticks", async () => {
+  /** A clock with jitter, `n` edges 5 ticks apart. */
   const clockInput = async (rate: number, stem: string, n: number) => {
     const ticks = Float64Array.from({ length: n }, (_, i) => 5 * i + (i % 7 === 3 ? 1 : 0) + 3);
     const length = 5 * n + 100;
     const source = new MemorySource({ title: stem, timebase: { num: rate, den: 1 }, length, channels: [{ kind: "digital", name: stem, end: length, initial: 0, ticks }] });
-    const pieces: number[] = [];
-    const edges = source.edges.bind(source);
-    source.edges = async (...a) => {
-      const got = await edges(...a);
-      pieces.push(got.ticks.length);
-      return got;
-    };
-    return { input: { source, info: await source.info(), stem }, pieces };
+    return { source, info: await source.info(), stem };
   };
   // At the multiple, 12 GHz: 24 merged ticks to each of a 500 MHz input's. At 3^33 and 2^52 ticks
   // a second, the slower input's tick is about 1.234 merged ticks.
@@ -174,40 +167,44 @@ test("a merge counts a span's edges from its input's count, and works out its pe
     [500e6, 96e6],
     [3 ** 33, 2 ** 52],
   ]) {
-    const a = await clockInput(rates[0], "A", 4_000);
-    const b = await clockInput(rates[1], "B", 4_000);
-    const s = new MergedSource([a.input, b.input]);
+    const inputs = [await clockInput(rates[0], "A", 4_000), await clockInput(rates[1], "B", 4_000)];
+    const s = new MergedSource(inputs);
     let seed = 3;
     const next = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
-    for (const c of [0, 1]) {
-      const end = s.mergedInfo.channels[c].end;
+    for (const [c, input] of inputs.entries()) {
+      const mc = s.mergedInfo.channels[c];
+      assert.ok(mc.kind === "digital");
+      const all = (await input.source.edges(0, 0, input.info.length)).ticks;
+      const { num, den } = s.ratios[c];
       for (let i = 0; i < 40; i++) {
-        const from = Math.floor(next() * end);
-        const to = from + Math.floor(next() * (end - from));
-        const own = await s.edges(c, from, to);
-        assert.equal(await s.edgeCount(c, from, to), own.ticks.length, `${rates} channel ${c} [${from}, ${to})`);
-        assert.deepEqual(await s.periods(c, from, to), periodStats(own.level, own.ticks, []), `${rates} channel ${c} [${from}, ${to})`);
+        const from: number = Math.floor(next() * mc.end);
+        const to: number = from + Math.floor(next() * (mc.end - from));
         // A span between whole ticks holds the edges of the whole ticks inside it.
-        const inner = await s.edges(c, from + 1, to + 1);
-        assert.equal(await s.edgeCount(c, from + 0.5, to + 0.5), inner.ticks.length, `[${from + 0.5}, ${to + 0.5})`);
-        assert.deepEqual(await s.periods(c, from + 0.5, to + 0.5), periodStats(inner.level, inner.ticks, []), `[${from + 0.5}, ${to + 0.5})`);
+        for (const [a, b] of [
+          [from, to],
+          [from + 0.5, to + 0.5],
+        ]) {
+          const at = `${rates} channel ${c} [${a}, ${b})`;
+          // The input's own edges whose merged ticks the span holds, their level by their count.
+          const on = Array.from(all, (t) => Number((BigInt(t) * BigInt(num)) / BigInt(den)));
+          const first = on.filter((t) => t < a).length;
+          const ticks = all.filter((_, k) => on[k] >= a && on[k] < b);
+          const own = { level: (first & 1) as 0 | 1, ticks, gapEnds: [], m: s.ratios[c] };
+          assert.equal(await s.edgeCount(c, a, b), ticks.length, at);
+          assert.deepEqual(await s.periods(c, a, b), periodStats(own), at);
+          // And the merged channel's edges work back to the same.
+          const read = await sourceEdges(s, c, mc, Math.ceil(a), Math.ceil(b));
+          assert.deepEqual({ ...read, ticks: Array.from(read.ticks) }, { ...own, ticks: Array.from(ticks) }, at);
+        }
       }
     }
   }
-  // More edges than a piece holds: read in pieces, none past the bound, the figures the same.
-  const big = await clockInput(500e6, "A", 2 * PIECE_EDGES + 12_345);
-  const s = new MergedSource([big.input, (await clockInput(96e6, "B", 10)).input]);
-  const end = s.mergedInfo.channels[0].end;
-  const own = await s.edges(0, 0, end);
-  big.pieces.length = 0;
-  assert.deepEqual(await s.periods(0, 0, end), periodStats(own.level, own.ticks, []));
-  assert.ok(big.pieces.length >= 3 && Math.max(...big.pieces) <= PIECE_EDGES, `${big.pieces}`);
 });
 
 test("a merged channel's periods end their run at its input's gaps, the level from a gap's end", async () => {
   // A at 500 MHz, so 24 merged ticks a tick at 12 GHz: rising every 10 ticks from 0 to 190, then
   // not known from 200 to 300 and high after, so 305 falls and 310 to 400 rise. 19 periods before
-  // the gap and 9 after, each 240 merged ticks, in two runs. Joined, 305 would rise.
+  // the gap and 9 after, each 10 of A's ticks, in two runs. Joined, 305 would rise.
   const before = Array.from({ length: 20 }, (_, k) => [10 * k, 10 * k + 5]).flat();
   const after = Array.from({ length: 10 }, (_, j) => [305 + 10 * j, 310 + 10 * j]).flat();
   const ticks = Float64Array.from([...before, ...after]);
@@ -222,16 +219,15 @@ test("a merged channel's periods end their run at its input's gaps, the level fr
     { source: other, info: await other.info(), stem: "B" },
   ]);
   const q = 24;
-  assert.deepEqual(await s.periods(0, 0, length * q), { count: 28, median: 240, min: 240, max: 240, used: 28, runs: 2, span: 28 * 240 });
+  assert.deepEqual(await s.periods(0, 0, length * q), { count: 28, sourceMedian: 10, sourceMin: 10, sourceMax: 10, used: 28, runs: 2, sourceSpan: 280 });
   // The merged channel states the gap, scaled, and its edges with that gap's end give the same.
   const mc = s.mergedInfo.channels[0];
   assert.deepEqual(mc.kind === "digital" && mc.gaps, [{ from: 200 * q, to: 300 * q, level: 1 }]);
-  const own = await s.edges(0, 0, length * q);
-  assert.deepEqual(await s.periods(0, 0, length * q), periodStats(own.level, own.ticks, gapEnds(mc.kind === "digital" ? mc.gaps : undefined, 0, length * q)));
+  assert.deepEqual(await s.periods(0, 0, length * q), periodStats(await sourceEdges(s, 0, mc, 0, length * q)));
 });
 
-test("a merged channel's periods, where its input can't count, end their run at its gaps", async () => {
-  // As above, with an input that counts no edges: the merge reads its own edges whole.
+test("a merged channel's periods, where its input works out none, end their run at its gaps", async () => {
+  // As above, with an input that gives its edges alone.
   const before = Array.from({ length: 20 }, (_, k) => [10 * k, 10 * k + 5]).flat();
   const after = Array.from({ length: 10 }, (_, j) => [305 + 10 * j, 310 + 10 * j]).flat();
   const length = 500;
@@ -252,7 +248,7 @@ test("a merged channel's periods, where its input can't count, end their run at 
     { source: other, info: await other.info(), stem: "B" },
   ]);
   const q = 24;
-  assert.deepEqual(await s.periods(0, 0, length * q), { count: 28, median: 240, min: 240, max: 240, used: 28, runs: 2, span: 28 * 240 });
+  assert.deepEqual(await s.periods(0, 0, length * q), { count: 28, sourceMedian: 10, sourceMin: 10, sourceMax: 10, used: 28, runs: 2, sourceSpan: 280 });
 });
 
 test("a merged channel's periods start where its input channel's level is first known", async () => {

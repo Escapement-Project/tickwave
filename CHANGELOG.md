@@ -19,6 +19,31 @@ smaller.
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
 
+The Open page's editor changes only the fields you change. Applying a change to an annotation could
+delete or rewrite its other fields. An annotation that names a generated one lost its own channels
+and an empty text. A measure from a later version was deleted, and so was one of a channel the page
+can't read. Channels were put in the recording's order, a label's lines were joined, and spaces
+around a text were dropped. If you've saved a sidecar from that page, check the annotations you
+changed.
+
+A rate, a period, a pulse's width or duty, a decoded item's length or a duration can change on a
+merged or stretched recording. Each now counts the ticks the channel's source recorded. Before, it
+counted the recording's ticks that those land on, which moved each edge by up to a tick, so a steady
+clock from a stretched source could read as one whose periods vary. A clock from a merged recording
+can also keep periods it set aside as pauses, since the least jitter a measure allows is now one of
+the source's ticks. If a page quotes a figure from such a recording, read it again. A recording of
+one source with no stretch reads as it did.
+
+`tickwave-select`'s `periods` keep their names and stay in the recording's ticks, which need not be
+whole on a merged or stretched recording. A source a page's script writes gives `periods` in the
+channel's source's ticks, as `sourceMin`, `sourceMedian`, `sourceMax` and `sourceSpan`, and a channel
+its `map`.
+
+For Rust hosts, a time within one channel is in its source's ticks, under a new name: the fields of
+`PeriodStats`, `Recording::source_edges`, which `period_stats` and `measure_reading` take, and
+`Recording::source_gap_ends` in place of `gap_ends`. An edge of a probe's `Pulse` is a `Tick`, on
+the axis and in its source.
+
 For Rust hosts that fetch a recording's bytes, the view crate has `Held`, which keeps fetched ranges
 and says which a read lacks, and `Recording::from_footer`, which opens a recording from a footer
 already read. `Recording::samples`, `Recording::overview` and `Recording::listed` give a span's
@@ -33,6 +58,23 @@ analysis's own keep theirs. For Rust hosts, `HostOptions::filling` turns this on
 
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.
+
+A page that shows a recording while it's replaced on its server says so and asks for a reload, where
+it could draw parts of both versions.
+
+The native viewer says so too on a server that ignores `If-Range` or sends weak ETags, where it drew
+the new recording's samples in the old one's place.
+
+The native viewer reads on when a site publishes a recording again without changing it, or when
+several servers behind one address each date their own copy, where it said that the recording had
+changed on the server.
+
+In Chromium, a recording opens on the next visit after a longer one took its place, where the page
+said it was cut off, or drew nothing. And a view there reads on after a site is published again,
+where it could download the whole recording.
+
+A recording longer than 32 KiB opens from a server that takes a read of the file's end for one of
+its start, as sirv does.
 
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
@@ -52,12 +94,22 @@ If another recording takes a recording's name while `tickwave decode --record` r
 command stops and leaves both alone, where it used to write the old one over the new one. A sidecar
 bundled into the recording meanwhile stays.
 
-The Open page's editor changes only the fields you change. Applying a change to an annotation could
-delete or rewrite its other fields. An annotation that names a generated one lost its own channels
-and an empty text. A measure from a later version was deleted, and so was one of a channel the page
-can't read. Channels were put in the recording's order, a label's lines were joined, and spaces
-around a text were dropped. If you've saved a sidecar from that page, check the annotations you
-changed.
+A merge keeps generated annotations on the edges they mark. Where a merge was stretched, or ticked
+at its fastest recording's rate, an annotation could lie a tick off and lose its first or last edge,
+and its measure then read short. `tickwave annotations check` passes those files, so check the
+measures in a merge you made that way against the recordings it came from, or merge them again. An
+annotation also goes along where `--offset` moves the channel it measures, or all its channels alike
+where one instrument recorded them.
+
+A steady analog channel reads to four significant figures, where a 3.3 V rail read "3 V". A capture
+trimmed as it's converted reads as finely as the whole one, where a few kept samples could read
+coarser or as 0 V. The values stored were right, and content ids don't change. Convert the capture
+again to correct its recording.
+
+Save in the native viewer and on the Open page cuts a capture, and places its notes, where the view
+shows them. Where you left out the channel that began first, as an analog channel of a Saleae export
+can, both landed later than shown by the time between the starts, and a trim could lose the edges it
+held.
 
 A page reads a sidecar's included files whatever their names hold. One with `#`, `?`, `%` or `:` in
 its name was looked for elsewhere, and the page showed no annotations. A name with a folder in it is

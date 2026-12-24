@@ -411,18 +411,19 @@ reaches it.
 ## Measures
 
 `measure` takes the channel's edges at ticks in `[start, end)`, so an edge at `end` is outside. It
-shows no more digits than its ticks carry. A span meant to measure from one edge to another starts
-at the first edge's tick and ends one tick past the last.
+counts the time between them in the ticks of the channel's source (FORMAT.md, "Sources"), and shows
+no more digits than those carry. A span meant to measure from one edge to another starts at the
+first edge's tick and ends one tick past the last.
 
 - `rate` and `period`: the running clock. Its periods run from one rising edge to the next, so a
   span needs at least two rising edges. A period that runs across a gap, where the level wasn't
   known, isn't counted. Sort the span's n periods as p[0..n). Take
-  Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], and IQR = Q3 − Q1, but at least one tick. Keep the
-  periods within [Q1 − 1.5 IQR, Q3 + 1.5 IQR]: Tukey's fences. The measure is the mean of the
-  kept periods, as a rate or a period, and the inset says how many it kept ("mean of 31 of 32
-  periods"). The fences keep a clock's edge jitter and its quantisation, such as 26 and 27 ns for
-  a 26.67 ns clock. They drop pauses, and a long period that occurs in fewer than a quarter of
-  the periods, such as a slow acknowledge check or a stretched cycle.
+  Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], and IQR = Q3 − Q1, but at least one tick of the
+  channel's source. Keep the periods within [Q1 − 1.5 IQR, Q3 + 1.5 IQR]: Tukey's fences. The
+  measure is the mean of the kept periods, as a rate or a period, and the inset says how many it
+  kept ("mean of 31 of 32 periods"). The fences keep a clock's edge jitter and its quantisation,
+  such as 26 and 27 ns for a 26.67 ns clock. They drop pauses, and a long period that occurs in
+  fewer than a quarter of the periods, such as a slow acknowledge check or a stretched cycle.
 - `duration`: the time from the channel's first edge in the span to its last, of either
   polarity. A span needs at least two edges.
 
@@ -608,10 +609,27 @@ tables are in the bundle, so a reader has them before it reads any part.
 `tickwave merge` carries each input's generated annotations into the merged recording. It takes the
 generator files the input holds, joined from its annotation bundle and annotation parts, or, where
 it has none, those its sidecar beside it includes. They're bundled again under the merged
-recording's id. Each time moves with its input as its input's sources do (FORMAT.md, "Sources"): a
-time `x` of the input's lies at the input's move plus `floor(x × s × R / R_input)` on the merged
-recording's axis, with `s` the input's stretch and `R / R_input` the merged rate over the input's,
-and is written in its ticks.
+recording's id, each time in the merged recording's ticks.
+
+An annotation keeps the edges it marks: a time where a source tick lies in the input goes where that
+tick lies in the merged recording (FORMAT.md, "Times"). With a `measure`, the source ticks are those
+of the channel it measures, as the merge moves that channel. Otherwise they're those of its
+channels' source, moved where the merge moves all its channels alike. Where it moves them apart, the
+annotation goes with none of the moves, and where they have several sources, it goes by each of
+those, unmoved: a span runs from the earliest start they give to the latest end, and a point goes to
+the earliest. An annotation on no channel is on every one the merge takes from the input, and a
+channel the merge leaves out doesn't count.
+
+Where two source ticks share a tick of the input, a time there goes with the first. A time `d` ticks
+past a source tick, and before the next, goes `floor(d × s × R / R_input)` ticks past it, but at
+least one, and no further than the next. Here `s` is the input's stretch and `R / R_input` the
+merged rate over the input's. A span's end lies at least one tick past the last source tick the span
+held.
+
+So a span holds every edge it held of the channels it goes by. An edge just outside can come in
+where two source ticks share a merged one, or where the span goes by several sources, each with
+floors of its own. A span's other channels, and a channel the merge moves by itself beside others,
+can gain or lose edges in it.
 
 Inputs go in the order given. A generator whose name an earlier input's generator took is renamed
 `<stem>-<name>`, where `<stem>` is the input's file name without its extension, with any whitespace
