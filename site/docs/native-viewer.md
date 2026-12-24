@@ -164,16 +164,17 @@ Open Measurements below the plot to read the visible channels at the cursors. An
 traces show the recorded values at A and B and the difference, B − A. Digital lanes show the pulse
 at A. A dash means there is no value at that position. With B placed too, each digital lane gets a
 line of its periods from A to B: how many, the shortest, the median and the longest, and the clock
-they make.
+they make. A period that ends on the later cursor counts.
 
 Select a span and Measurements gives its start, end and length, each digital lane's edges in it,
 and the periods of the lane chosen beside Periods of, the first lane until you choose another. Each
 analog or derived trace gets its samples in the span, their least, mean and greatest value, and
-their integral over time: charge from a current, energy from a power. A lane whose level isn't known
+their integral over time: charge from a current, energy from a power. Where the span holds no
+measured time, in a pause or over lost samples, those are dashes. A lane whose level isn't known
 somewhere in the span, in a gap, says how many gaps the span holds, since its counts and periods
-leave them out. A figure still being read shows "…". The panel stays as tall as its lines have
-made it until you close the recording, up to almost half the window, and scrolls past that. Copy,
-beside Clear, copies every line the readout shows.
+leave them out. A figure still being read shows "…". The panel stays as tall as its lines have made
+it until you close the recording, up to almost half the window, and scrolls past that. Copy, beside
+Clear, copies every line the readout shows.
 
 ### Day and night
 
@@ -231,12 +232,13 @@ another annotation, the editor asks whether to apply them, discard them or keep 
 New annotation takes the span you selected on the waveform, or a point at cursor A, so select a span
 or place A first. ⋯ → Take the selection does the same for the annotation in the form. Use Reference
 to name a generated annotation or a decoded citation. An alias takes its span and channels from what
-it names, so those fields are off. Channels lists the recording's channels, filtered as you type,
-and says "Every channel", the channel's name or how many. Kind offers the kinds the sidecar already
-uses that match what you type. Each edit you apply shows at once in the plot, the stepper and the
-Annotations panel, before any save. While the editor is open the lane stays over the first row, and
-where no annotation lies on the channels shown anywhere in the recording it says "No annotations on
-the channels shown".
+it names, so those fields are off. If the file gives an alias channels of its own, the form shows
+those. Channels lists the recording's channels, filtered as you type, and says "Every channel", the
+channel's name or how many. Kind offers the kinds the sidecar already uses that match what you type.
+An edit changes only the fields you change, and the rest stay as the file has them. Each edit you
+apply shows at once in the plot, the stepper and the Annotations panel, before any save. While the
+editor is open the lane stays over the first row, and where no annotation lies on the channels shown
+anywhere in the recording it says "No annotations on the channels shown".
 
 ### Saving the sidecar
 

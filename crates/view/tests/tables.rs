@@ -262,6 +262,14 @@ fn readouts() {
             m(a)
         )),
         "clock_note" => json!(readouts::clock_note(&stats(a, before))),
+        "format_tick" => json!(readouts::format_tick(ratio(&a["timebase"]), ratio(&a["m"]))),
+        "format_difference" => json!(readouts::format_difference(
+            f(&a["a"]),
+            f(&a["b"]),
+            opt(&a["resolution"], f),
+            a["unit"].as_str().unwrap(),
+            opt(&a["significant"], |v| uint(v) as u32)
+        )),
         "format_value" => json!(readouts::format_value(
             f(&a["value"]),
             opt(&a["resolution"], f),
@@ -998,6 +1006,7 @@ fn probe() {
                 f(&a["t1"]),
                 known(&a["known"]),
                 int(&a["length"]),
+                m(a),
             ))
         }
         "dense_figures" => json!(probe::dense_figures(

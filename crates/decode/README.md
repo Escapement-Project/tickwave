@@ -7,14 +7,13 @@ analysis runs, with diagrams.
 
 ## A decoder
 
-A decoder declares a `Definition`. It gives the decoder's name, its major version and the contract
-version it targets. It lists the inputs the decoder takes: wire ports bound to a recording's
-channels, or the output of another analysis it stacks on. It declares its settings, each with a
-default. And it holds the `Schema` of what the decoder emits: kinds of item, their fields,
-sequences, links and labels, and the rows and lanes a track draws them in. A port, a setting and an
-input may each carry a sentence saying what it is, for a form that binds the decoder. A port that
-several drivers take turns on, such as SWD's SWDIO, says so: a view draws its channel in the look of
-whoever drives each part of the items.
+A decoder declares a `Definition`. It gives the decoder's name and its versions. It lists the inputs
+the decoder takes: wire ports bound to a recording's channels, or the output of another analysis it
+stacks on. It declares its settings, each with a default. And it holds the `Schema` of what the
+decoder emits: kinds of item, their fields, sequences, links and labels, and the rows and lanes a
+track draws them in. A port, a setting and an input may each carry a sentence saying what it is, for
+a form that binds the decoder. A port that several drivers take turns on, such as SWD's SWDIO, says
+so: a view draws its channel in the look of whoever drives each part of the items.
 
 A kind may declare a measure: a rate, a period or a duration on one of the wire ports, or for a
 stacked decoder on a port of the wire analysis its chain starts at. The decoder computes no figure.
@@ -26,21 +25,23 @@ once that item has closed: `Schema::heading_with` takes a lookup of the closed i
 ticks, which `Bound::time` reads; `Source::tick` says how long a tick is. A setting's `label` is the
 words a form names it by, while a recipe, a sidecar and a record give it by its name.
 
-The `Decoder` a definition's factory makes runs a turn at a time. A turn takes the input that's
-ready and emits operations: it opens items, gives them fields and sequences, links them to other
-items and closes them. A decoder asks for its input and the host answers between turns, so a decoder
-never blocks and never reads a file itself.
+A decoder implements one of three traits: `WireDecoder`, which reads its lines a frame at a time,
+`EdgeDecoder`, which is given every edge, or `StackedDecoder`, which is given another analysis's
+items. Each call hands it its state and a place to put items (`Out`). It opens items, gives them
+fields and sequences, links them to other items and closes them. The host reads the input, so a
+decoder never blocks and never reads a file itself. `DECODING.md`, "Writing a decoder", says where
+to begin.
 
 ## The host
 
 A `Host` adds analyses in order. A wire analysis reads channels of a recording, and a stacked one
-reads the items another analysis completes. The host checks a definition when it is added, then
-every operation against it and against the item's lifecycle. It admits a turn's output whole or
-refuses it whole, and a run whose turn it refuses runs no more. A decoder that breaks a rule comes
-back as a `Refusal` or a `BindError`, never a panic or a run left waiting, because a decoder loaded
-at run time is untrusted input, as a file is to a reader. The host's bounds (items open at once, a
-batch's size, a schema's names) refuse rather than grow, and a read gives a decoder a bounded span
-of input however wide a window it asks for.
+reads the items another analysis gives. `Host::add` takes a `Factory`, which holds a decoder's
+definition and makes its runs. The host checks the definition when it adds the analysis, then each
+item the decoder gives, against its schema and what the item holds so far. A decoder that breaks a
+rule is stopped where it did, and what it gave before that stands (`Host::stopped`). It never comes
+to a panic or a run left waiting, because a decoder loaded at run time is untrusted input, as a file
+is to a reader. The host's bounds (items open at once, what one frame gives, a schema's names)
+refuse rather than grow, and it reads a bounded number of edges at a time.
 
 The forward pass runs each analysis from the start of the recording. A view sets what each analysis
 keeps: whole items only where they meet a span it asked for, or none, with each item tallied as it
@@ -55,12 +56,12 @@ start, and its items are provisional: they say what they can't know without what
 analysis under it and everything stacked on that.
 
 A chain's checkpoint can also be kept as data, as a decode record keeps it (FORMAT.md,
-"Checkpoints"). `checkpoint_data` writes one where the chain is quiet, each decoder's state through
-`write_state`. `checkpoint_from_data` makes a checkpoint from such data again: it holds each item to
-its schema and makes each decoder through the restorer `set_restorer` gave its analysis.
-`derive_from` derives a window from that checkpoint wherever the forward pass stands, and
-`window_settled` says when the window chain takes no more turns. `hold` keeps a chain's forward runs
-where they stand, taking no turns, for a view whose decode record gives what the pass would.
+"Checkpoints"). `checkpoint_data` writes one between any two steps, with each decoder's state as
+bytes. `checkpoint_from_data` makes a checkpoint from such data again: it holds each item to its
+schema, and each decoder reads its state back or refuses it. `derive_from` derives a window from
+that checkpoint wherever the forward pass stands, and `window_settled` says when the window chain is
+done. `hold` keeps a chain's forward runs where they stand, for a view whose decode record gives
+what the pass would.
 
 ## Features
 
@@ -84,12 +85,13 @@ where they stand, taking no turns, for a view whose decode record gives what the
   overview, and the checkpoints a window is derived from. `summary_store` holds an analysis's
   summaries in a store of their own, and `close_summaries` puts the record's closed summary items
   in place of those a settled window chain holds open across its end. `Host::close_open` does the
-  same with closed items from elsewhere, such as those a forward pass hands over. The format
-  crate's `decode_record` holds the record's encoding and its bounds.
+  same with closed items from elsewhere, such as those a forward pass hands over. Both drop an item
+  open from past the window's end. The format crate's `decode_record` holds the record's encoding
+  and its bounds.
 
 With no default features, the crate is the contract and the host alone, and builds for wasm32. The
-output's types (`Id`, `Span`, `Value`, `Element` and the rest) have serde's `Serialize` and
-`Deserialize` in every build, for a decoder that writes its state with it.
+types a decoder may keep in its state (`Id`, `Span`, `Value`, `Raw` and the rest) have serde's
+`Serialize` and `Deserialize` in every build.
 
 ## Recipes
 
@@ -119,24 +121,12 @@ unit (`pause = "20 ms"`). A setting left out takes its default.
 
 ## Versions
 
-The contract is versioned on its own, apart from how the host schedules, stores and keeps
-checkpoints. `CONTRACT` is the version this host runs. A host whose contract is `M.h` runs a decoder
-that targets `M.m` for any `m` up to `h`, since a minor version only adds. A host refuses a decoder
-that targets any other when the decoder is added, never mid-run. Version 1.1 adds measures on kinds,
-a stacked kind's measure on its chain's wire port, time and decimal settings, counts with their
-thousands marked (`Notation::Grouped`), labels that name a linked item's field, and what a decode
-record needs (below). A decoder that declares any of them targets 1.1. Version 1.2 adds the fields a
-stacked input reads of a kind (`UpstreamDecl::with_fields`), which are all the host delivers of it,
-and settings that change only what a decoder emits (`SettingDecl::output_only`). A decoder that
-declares either targets 1.2. A decoder that targets 1.2 receives its upstream's items without who
-drives each field; one that targets an earlier version receives them. A decoder's own major version
-is its output schema's: its kinds and fields keep their meaning within it. A recipe names the major
-version it binds.
+The contract has a version of its own, apart from how the host schedules, stores and keeps
+checkpoints. `CONTRACT` is the one this host runs, and `Definition::new` gives a decoder the one
+it's built with. The host refuses a decoder built for any other when it's added, never mid-run.
 
-`Definition::with_versions` gives a decoder's output and state versions, as `DECODING.md` defines
-them ("Versions and state as data"). `KindDecl::as_summary` marks a summary kind, whose parents
-are summary kinds too. A decoder with a state version writes its state as bytes between turns
-(`Decoder::write_state`). Its `Restorer`, given beside its factory, makes a decoder from those
-bytes and a binding, or a `StateError` from bytes that make no state. A registry's `Entry` holds
-one (`Entry::with_restorer`). `Decoder::save` copies a state for the host's checkpoints in
-memory.
+A decoder's major version is its output schema's: its kinds and fields keep their meaning within it.
+A recipe names the major version it binds. `Definition::with_versions` gives its output and state
+versions, as `DECODING.md` defines them ("Versions and state as data"). A decoder with a state
+version of 0 has no checkpoints in a decode record. `KindDecl::as_summary` marks a summary kind,
+whose parents are summary kinds too.

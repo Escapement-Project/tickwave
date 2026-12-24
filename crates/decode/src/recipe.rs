@@ -29,7 +29,7 @@
 use crate::wire::{BindWire, WireSource};
 use crate::{
     AnalysisId, BindError, Decimal, Definition, Factory, Find, Host, HostOptions, InputDecl,
-    InputSpec, Item, Measure, Name, Restorer, Schema, Setting, Span, Tick, Value,
+    InputSpec, Item, Measure, Name, Schema, Setting, Span, Value,
 };
 use escapement_tickwave_view::cursor::timeline_map;
 use escapement_tickwave_view::format::annotations;
@@ -72,64 +72,35 @@ impl Registry {
     /// The decoder of this name and major version.
     pub fn find(&self, name: &str, version: u32) -> Option<&Entry> {
         (self.decoders.iter())
-            .find(|e| e.definition.name == name && e.definition.version == version)
+            .find(|e| e.definition().name == name && e.definition().version == version)
     }
 }
 
-/// A decoder a registry holds: its definition, the name its track takes where a recipe gives none,
-/// the factory of its runs, and where its definition gives a state version, what makes one from
-/// its state's bytes.
+/// A decoder a registry holds, and the name its track takes where a recipe gives none.
 #[derive(Clone)]
 pub struct Entry {
-    pub definition: Arc<Definition>,
     pub label: String,
-    factory: Arc<dyn Fn(Tick) -> Factory + Send + Sync>,
-    restorer: Option<Arc<dyn Fn(Tick) -> Restorer + Send + Sync>>,
+    pub factory: Factory,
 }
 
 impl Entry {
-    /// `factory` makes the factory of a run; a wire decoder's reads windows of the ticks it is
-    /// given.
-    pub fn new(
-        definition: Arc<Definition>,
-        label: impl Into<String>,
-        factory: impl Fn(Tick) -> Factory + Send + Sync + 'static,
-    ) -> Self {
+    pub fn new(label: impl Into<String>, factory: Factory) -> Self {
         Self {
-            definition,
             label: label.into(),
-            factory: Arc::new(factory),
-            restorer: None,
+            factory,
         }
     }
 
-    /// `restorer` makes what makes a run from a state's bytes; a wire decoder's reads windows of
-    /// the ticks it is given, as its factory's do.
-    pub fn with_restorer(
-        mut self,
-        restorer: impl Fn(Tick) -> Restorer + Send + Sync + 'static,
-    ) -> Self {
-        self.restorer = Some(Arc::new(restorer));
-        self
-    }
-
-    /// The factory of its runs; a wire decoder's reads windows of `window` ticks of input.
-    pub fn factory(&self, window: Tick) -> Factory {
-        (self.factory)(window)
-    }
-
-    /// What makes a run from its state's bytes, reading windows of `window` ticks; None where it
-    /// writes no state.
-    pub fn restorer(&self, window: Tick) -> Option<Restorer> {
-        self.restorer.as_ref().map(|r| r(window))
+    pub fn definition(&self) -> &Arc<Definition> {
+        self.factory.definition()
     }
 }
 
 impl std::fmt::Debug for Entry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         (f.debug_struct("Entry"))
-            .field("decoder", &self.definition.name)
-            .field("version", &self.definition.version)
+            .field("decoder", &self.definition().name)
+            .field("version", &self.definition().version)
             .field("label", &self.label)
             .finish_non_exhaustive()
     }
@@ -140,21 +111,6 @@ impl std::fmt::Debug for Entry {
 pub struct Preset {
     pub name: String,
     pub recipe: Recipe,
-}
-
-/// About 100 µs of `recording`'s input, in its axis's ticks: a wire decoder's window that keeps
-/// one step of a host well under a millisecond. A decoder reads as many of its own source's ticks
-/// as span the same time.
-pub fn window(recording: &Recording) -> Tick {
-    let tb = recording.timebase();
-    let per_s = tb.num() as f64 / tb.den() as f64;
-    ((per_s * 1e-4) as Tick).max(1)
-}
-
-/// `window` axis ticks as ticks of the timeline `map` places on the axis, at least one.
-fn on_timeline(window: Tick, map: &Mapping) -> Tick {
-    let from = map.first_at(map.origin());
-    (map.first_at(map.origin().saturating_add(window)) - from).max(1)
 }
 
 /// The analyses to run over a recording, each a `[[decode]]` table.
@@ -308,7 +264,7 @@ impl Recipe {
         let Some(entry) = registry.find(&root.decoder, root.version) else {
             return vec![];
         };
-        (entry.definition.ports.iter())
+        (entry.definition().ports.iter())
             .filter_map(|p| root.channel(&p.name).map(str::to_owned))
             .collect()
     }
@@ -370,14 +326,12 @@ impl Recipe {
         self.analyses.iter().map(Analysis::to_table).collect()
     }
 
-    /// Binds its analyses over `recording`, each after those it reads, through `registry`; each
-    /// wire decoder reads windows of `window` ticks, and each analysis keeps whole items in
-    /// `keep`.
+    /// Binds its analyses over `recording`, each after those it reads, through `registry`. Each
+    /// keeps whole items in `keep`.
     pub fn bind(
         &self,
         registry: &Registry,
         recording: &Arc<Recording>,
-        window: Tick,
         keep: &[Span],
         options: HostOptions,
     ) -> Result<Binding, RecipeError> {
@@ -408,7 +362,7 @@ impl Recipe {
                 });
             };
             let a = left.remove(k);
-            let b = a.add(&mut h, registry, recording, &analyses, window, keep)?;
+            let b = a.add(&mut h, registry, recording, &analyses, keep)?;
             analyses.push(b);
         }
         Ok(Binding { host: h, analyses })
@@ -430,7 +384,7 @@ impl Recipe {
                 continue;
             }
             let mut inputs = vec![];
-            for p in &entry.definition.ports {
+            for p in &entry.definition().ports {
                 let named = (a.inputs.iter())
                     .find(|(n, _)| p.name == n.as_str())
                     .and_then(|(_, i)| match i {
@@ -620,8 +574,8 @@ impl Analysis {
         })
     }
 
-    /// Adds it to `h` through `registry`, reading the analyses `bound` holds by their ids; a wire
-    /// decoder reads windows of `window` ticks, and the analysis keeps whole items in `keep`.
+    /// Adds it to `h` through `registry`, reading the analyses `bound` holds by their ids. It keeps
+    /// whole items in `keep`.
     /// Stacked on an analysis whose chain has run, it decodes the chain again (`Host::add`).
     pub fn add(
         &self,
@@ -629,14 +583,13 @@ impl Analysis {
         registry: &Registry,
         recording: &Arc<Recording>,
         bound: &[Bound],
-        window: Tick,
         keep: &[Span],
     ) -> Result<Bound, RecipeError> {
         let analysis = || self.id.clone();
         let entry = (registry.find(&self.decoder, self.version)).ok_or_else(|| {
             let mut has: Vec<u32> = (registry.decoders.iter())
-                .filter(|e| e.definition.name == self.decoder)
-                .map(|e| e.definition.version)
+                .filter(|e| e.definition().name == self.decoder)
+                .map(|e| e.definition().version)
                 .collect();
             has.sort_unstable();
             has.dedup();
@@ -647,7 +600,7 @@ impl Analysis {
                 has,
             }
         })?;
-        let def = entry.definition.clone();
+        let def = entry.definition().clone();
         let unknown_port = |port: &str| RecipeError::UnknownPort {
             analysis: analysis(),
             decoder: self.decoder.clone(),
@@ -728,13 +681,11 @@ impl Analysis {
             .map(|(n, s)| (n.as_str(), s.clone()))
             .collect();
         let label = (self.label.clone()).unwrap_or_else(|| entry.label.clone());
-        let window = on_timeline(window, &map);
         let id = h
             .add(
                 Name::Owned(self.id.clone()),
-                def,
+                entry.factory.clone(),
                 input,
-                entry.factory(window),
                 &settings,
                 keep.to_vec(),
             )
@@ -742,9 +693,6 @@ impl Analysis {
                 analysis: analysis(),
                 source,
             })?;
-        if let Some(r) = entry.restorer(window) {
-            h.set_restorer(id, r);
-        }
         Ok(Bound {
             id,
             label,
@@ -767,11 +715,7 @@ pub fn reading(
     what: Measure,
     cancel: &AtomicBool,
 ) -> Result<Option<Reading>, Error> {
-    let (from, to) = (
-        map.axis_saturating(span.start),
-        map.axis_saturating(span.end),
-    );
-    let edges = recording.source_edges(channel, from..to, cancel)?;
+    let edges = recording.source_edges_along(channel, map, span.start..span.end, cancel)?;
     let what = match what {
         Measure::Rate => readouts::Measure::Rate,
         Measure::Period => readouts::Measure::Period,
@@ -787,7 +731,35 @@ pub fn reading(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{KindDecl, Mode, PortDecl, Schema, UpstreamDecl};
+    use crate::contract::{Cut, Edge, EdgeDecoder, Out};
+    use crate::{KindDecl, Mode, PortDecl, Tick, UpstreamDecl};
+
+    /// One a registry holds and nothing here runs.
+    struct Never;
+
+    impl EdgeDecoder for Never {
+        type State = ();
+
+        fn definition() -> Definition {
+            Definition::new("never", 1, Schema::new(vec![KindDecl::new("k")]))
+        }
+
+        fn bind(_: &crate::Bound) -> Self {
+            Self
+        }
+
+        fn start(&self, _: Option<Tick>) {}
+
+        fn edge(&self, (): &mut (), _: &Edge, _: &mut Out<'_>) {}
+
+        fn cut(&self, (): &mut (), _: Cut, _: &mut Out<'_>) -> Option<Tick> {
+            None
+        }
+
+        fn holds(&self, (): &()) -> Option<Tick> {
+            None
+        }
+    }
 
     const STACK: &str = r#"
 [[decode]]
@@ -890,20 +862,21 @@ inputs = { TCK = "TCK" }
 
     #[test]
     fn ports_take_the_channel_named_else_one_named_as_the_port() {
+        let defined = |def: Definition| Factory::by_input(def, |_| Factory::edges::<Never>());
         let wire = |name: &'static str, ports: Vec<PortDecl>| {
             let def =
                 Definition::new(name, 1, Schema::new(vec![KindDecl::new("k")])).with_ports(ports);
-            Entry::new(Arc::new(def), name, |_| Box::new(|_, _| unreachable!()))
+            Entry::new(name, defined(def))
         };
         let mut tdo = PortDecl::new("TDO");
         tdo.optional = true;
         let adi = Definition::new("adiv5", 1, Schema::new(vec![KindDecl::new("k")]))
-            .with_inputs([UpstreamDecl::new("transfers", Mode::Pieces)]);
+            .with_inputs([UpstreamDecl::new("transfers", Mode::Parts)]);
         let registry = Registry {
             decoders: vec![
                 wire("swd", vec!["SWCLK".into(), "SWDIO".into()]),
                 wire("jtag", vec!["TCK".into(), "TMS".into(), tdo]),
-                Entry::new(Arc::new(adi), "ADIv5", |_| Box::new(|_, _| unreachable!())),
+                Entry::new("ADIv5", defined(adi)),
             ],
             presets: vec![],
         };
@@ -933,17 +906,5 @@ inputs = { TCK = "TCK" }
             pairs(&[("TMS", "TMS")]),
             "TCK and TDO left without a channel the recording has"
         );
-    }
-
-    /// A source that ticks once every five of the axis's reads a fifth as many ticks for the same
-    /// time, wherever it is aligned.
-    #[test]
-    fn a_window_spans_the_same_time_on_a_slower_source() {
-        use escapement_tickwave_view::format::model::Ratio;
-        let m = |n| Ratio::integer(n).unwrap();
-        assert_eq!(on_timeline(1000, &Mapping::new(0, 0, m(1))), 1000);
-        assert_eq!(on_timeline(1000, &Mapping::new(0, 0, m(5))), 200);
-        assert_eq!(on_timeline(1000, &Mapping::new(700, -30, m(3))), 334);
-        assert_eq!(on_timeline(1, &Mapping::new(0, 0, m(5))), 1);
     }
 }

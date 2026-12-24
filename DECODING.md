@@ -38,69 +38,91 @@ own tick and its place among the channel's edges, and merge several channels by 
 decoder sees edges in the order the instrument recorded them, even where two of them land on the
 same tick of the time axis.
 
-## A turn
+## How a decoder runs
 
-The host runs a decoder a turn at a time. A decoder never reads a file and never blocks: it asks for
-input, and the host answers between turns. That's what lets the same decoder run on a worker thread,
-on the UI thread or in a browser, and lets the host schedule, cancel and checkpoint it without its
-help.
+A decoder never reads a file and never blocks. The host reads its input, gives it that a little at a
+time, and takes what it emits. That's what lets the same decoder run on a worker thread, on the UI
+thread or in a browser, and lets the host schedule and checkpoint it without its help.
 
-In a turn, a decoder:
+There are three kinds of decoder, by what each is given:
 
-- takes the input that's ready: the reply to its request for a window of observations, or the
-  deliveries from the analysis it's stacked on;
-- emits operations on its items: open one, set a field, extend a sequence, link it to another item,
-  close it;
-- moves its start frontier, a promise that nothing it emits from then on starts earlier;
-- declares input it lost, where the recording has a gap;
-- asks for its next window, if it reads the wire;
-- returns whether it waits for input, has more to do with what it holds, or has finished.
+| Kind | Given | For |
+| --- | --- | --- |
+| `WireDecoder` | its lines, from which it reads a frame at a time | a protocol whose frames each mean something on their own, such as a UART's bytes |
+| `EdgeDecoder` | every edge of its lines, one at a time | a protocol where what an edge means shows only long after it, such as SWD |
+| `StackedDecoder` | the items of the analysis it's stacked on, one at a time | a protocol carried in another's items, such as ADIv5 in SWD's transfers |
+
+With each frame, edge or item, the host hands the decoder its state and a place to put items. The
+decoder opens items, sets their fields, adds elements to their sequences, links them to others and
+closes them. An item can stay open over many frames. What a decoder emits starts no earlier than the
+frame, edge or item it comes of, or than what the decoder says it's holding back.
 
 ```mermaid
 sequenceDiagram
     participant S as Wire source
     participant H as Host
     participant D as Decoder
-    participant U as Analyses stacked on it
-    D->>H: asks for the window from..upto (in a turn)
-    H->>S: reads it (between turns)
+    participant U as Decoders stacked on it
+    H->>S: reads the lines on from where the last step ended
     S-->>H: the observations (edges, levels known and not)
-    H->>D: turn: the reply is ready
-    D-->>H: operations, frontier, losses, the next request
-    H->>H: checks every operation against the schema and the items' lifecycle
-    alt every rule holds
-        H->>H: admits the turn's output whole, into the store
-        H->>U: delivers it in place, with the frontier and any loss
-    else a rule is broken
-        H->>H: refuses the turn whole, and runs that analysis no more
+    loop each frame, or each edge
+        H->>D: the input, and the decoder's state
+        D-->>H: items
+        H->>H: checks each item against the schema and the items' lifecycle
+        alt every rule holds
+            H->>H: admits the items into the store
+            H->>U: gives them those they read
+        else a rule is broken
+            H->>H: stops the decoder there, and those stacked on it
+        end
     end
 ```
 
-On each step, the host first completes the reads waiting for it, then runs one turn. It prefers
-analyses further down a chain, so their input drains before the analyses feeding them produce more.
-And an analysis whose stacked analyses hold too much undelivered input waits until they catch up.
+The host works in steps. A step reads the lines of one chain on, about 256 edges of them, and runs
+the chain's decoders until they've taken all they can. A frame that goes on past what was read is
+read again from its start once there's more. A stretch in which no line changes takes one step,
+however long it is.
+
+A decoder can't tell where one read ended and the next began, and it doesn't need to. A recording
+has one answer. The forward pass gives it, and so do a window decoded from a checkpoint and a
+recording still being written.
+
+Its input comes in stretches in which every line is known. A stretch begins at the recording's start
+or where a gap ends, and the decoder hears of that (`begin`). It ends at a gap or at the recording's
+end, and the decoder hears of that too (`cut`). There it closes what it has open and forgets what a
+gap makes doubtful. A decoder stacked on it hears of both.
 
 ## What the host checks
 
 A decoder may be loaded at run time, so the host treats every decoder as untrusted input, the way a
-reader treats a file. Every rule a decoder can break comes back as a refusal, never a panic.
+reader treats a file. Breaking a rule is never a panic.
 
-When an analysis is added, the host checks its definition: the schema's names and bounds, its inputs
-and settings, each kind's measure, and the contract version it targets. A binding to the wire that
-leaves a measured port without a channel is refused. Then, each turn, the host checks every
-operation:
+When an analysis is added, the host checks its definition: the version of the contract it was built
+for, the schema's names and bounds, its inputs and settings, and each kind's measure. A binding to
+the wire that leaves a measured port without a channel is refused. Then it checks each frame, edge
+or item the decoder is given, and each item it gives:
 
-- each field, sequence and link is one the schema declares, and each value fits its type;
-- an item opens once, before anything touches it; each field is set once, a sequence's elements come
-  in order, and everything an item holds lies within its time;
-- nothing starts before the start frontier, and the frontier never moves back or past the input
-  taken;
-- a loss the decoder received is declared again, in the same place;
-- the turn makes at most one request, and finishes with nothing still open;
-- nothing passes the host's bounds: items open at once, operations in a batch, closed ids held.
+- Each field, sequence and link is one the schema declares, and each value fits its type.
+- An item opens once, and each of its fields is set once. All it holds lies within its time, and it
+  closes after its parts.
+- Nothing starts before the frame, edge or item it comes of, or before what the decoder holds back.
+  What it says it holds back never moves back in time.
+- A read asks for no level from before its own frame, and waits for nothing once it has ended.
+- No more than 16 frames in a row take no input.
+- Nothing passes the host's bounds: items open at once, what one frame gives, and the closed ids and
+  the losses the host holds until the decoder can emit nothing before them.
 
-A turn's output is admitted whole or refused whole. So a refused turn leaves nothing in the store
-and delivers nothing downstream.
+A decoder that breaks a rule is stopped at the frame, edge or item where it did. What it gave before
+then stands, and so does what those stacked on it made of that. Neither it nor what's stacked on it
+runs any more, and the rest of the chain goes on. `Host::stopped` says where it stopped and why.
+
+Two things break no rule:
+
+- **A frame of more than 65,536 edges.** The host ends the read there, as a gap would, and says that
+  the frame was too dense (`CutBy::TooDense`). The next one begins at that tick, so a decoder loses
+  the frame and no more.
+- **An item left open where the input ends.** The host closes it there, and `Host::left_open` names
+  it. A decoder should close it itself, with what it knows.
 
 ## Items
 
@@ -111,7 +133,7 @@ rerun.
 
 A field can be spanned, covering part of its item's time, as a transfer's acknowledge and data do. A
 spanned field may name the role that drives the line through it. A sequence holds the elements an
-item is made of, such as the bits of a scan, each with the observation it came from. A part that a
+item is made of, such as the bits of a scan, each with the tick it was sampled at. A part that a
 citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent.
 
 A kind names the row of its analysis's track that its items draw in, and how many of them may
@@ -169,54 +191,47 @@ reads the recording takes the measure over each item's span, on the channel boun
 same way an inset takes an annotation's `measure` ([ANNOTATIONS.md,
 "Measures"](ANNOTATIONS.md#measures)). The same fences leave out a stretched period, and the figure
 keeps to the digits the recording supports, so an item and an annotation over the same span read the
-same figure.
+same figure. An item's span is in the ticks of the source its analysis reads, and its edges are
+those in that span. On a source shortened by a stretch, two of those ticks can share one of the
+recording's, and an annotation, whose span is in the recording's ticks, can hold an edge more or
+less.
 
 A kind of a stacked analysis measures a port of the wire analysis at its chain's root, as SWD's
 sessions measure SWCLK. Binding it is refused where that analysis has no such port, or leaves it
 without a channel.
 
-Measures are part of version 1.1 of the contract, and so are time and decimal settings, counts with
-their thousands marked, and labels that name a linked item's field. A decoder that declares any of
-them targets 1.1, and a host of 1.0 refuses it when it's added.
-
 ## Stacking
 
 A stacked analysis declares which definitions it accepts as its upstream, which of their kinds it
-reads, and how:
+reads, and how (`Mode`):
 
-- **Pieces**: every operation on those items, as the upstream's batch commits. ADIv5 reads SWD's
-  transfers this way, field by field.
-- **Completed**: each item once it closes, with its fields and links. MEM-AP reads ADIv5's accesses
-  this way.
+- **Whole**: each item once it closes, with its fields and links. ADIv5 reads SWD's transfers this
+  way.
+- **In parts**: an item that's still open too, a part at a time as each frame of its decoder adds to
+  it. JTAG reads cJTAG's output this way, bit by bit. An input that names the sequences it reads is
+  read in parts, since the host holds no elements of an open item.
 
-The host delivers each in order with the rest of the upstream's output: its start frontier as it
-moves, its losses at their place among its items, and its end. A stacked decoder declares each loss
-it receives again, so a gap shows on every track of the chain.
+A stacked decoder gets items in the order their decoder gives them. It hears where its upstream's
+input begins and where it's cut, at their place among the items. So a gap shows on every track of
+the chain, and the host marks the input lost there on each.
 
-An input may name the fields it reads of each kind (`UpstreamDecl::with_fields`), and the host
-delivers only those. Where it names none for a kind, it gets every field. JTAG on cJTAG reads a
-Scan Packet's TMS, TDI, TDO and advance. Who drives a field is no input to a decoder of contract 1.2:
-the host delivers its upstream's items to it without drivers.
+An input may name the fields it reads of each kind (`UpstreamDecl::with_fields`), and gets only
+those. Where it names none for a kind, it gets every field. JTAG on cJTAG reads a Scan Packet's TMS,
+TDI, TDO and advance. Who drives a field is no input to a decoder: an upstream's items come without
+their drivers.
 
-The fields an input reads, output-only settings and items delivered without drivers are part of
-version 1.2 of the contract. A decoder that declares fields or an output-only setting targets 1.2,
-and a host of 1.1 refuses it. A decoder that targets 1.1 or earlier receives drivers.
+An item closes complete or incomplete where the recording shows its end (`Draft::close`,
+`Draft::incomplete`). Where a gap, the recording's end or a frame's bound cuts its input off
+instead, it's cut (`Draft::cut`), with what cut it (`CutBy`). Its tick then says only how far to
+draw it. `Item::recorded_end` gives `None` for an item cut or still open. A stacked decoder carries
+the cut through where it uses that item's end.
 
-A decoder targeting 1.2 calls `Out::close` for an end the recording shows. If a gap or
-the recording's end cuts the item short, it calls `Out::cut` with `Gap` or `RecordingEnd`.
-The tick still says how far to draw the item. `Item::recorded_end` gives `None` for a cut
-or an open item. A stacked decoder carries the cut through when it uses that item's end.
-Earlier targets can only close items. A view warns that those ends can be recording
-boundaries, including when a decoder in the chain targets an earlier contract.
-
-`Delivery::Lost` and `Delivery::End` can carry the start of input still unfinished at
-the boundary. SWD supplies the earliest request it could still have framed, including
-a partial header. SWD sessions count a pause from the last transfer's end to that start,
-or to the start of the gap or end of contiguous input if sooner. A clock session counts
-from the last rise. Only a pause longer than the setting proves the session ended. A proven
-pause closes the session complete, with no cut, at its last transfer's end (a clock session just
-after its last rise), at a gap as at the recording's end.
-SWD skips writing a checkpoint while it holds a partial request's start across a gap.
+A decoder stacked on another also hears where the input that its upstream couldn't finish began. SWD
+says where the earliest request it could still have framed starts, a header in part included. SWD
+sessions count a pause from the last transfer's end to there. A clock session counts from the last
+rise. Only a pause longer than the setting proves that a session ended. A session so proven closes
+complete, uncut, at its last transfer's end, or just after its last rise for a clock. That's so at a
+gap as at the recording's end.
 
 ## Stores, keeping and tallies
 
@@ -232,9 +247,8 @@ as the side panel's list, takes in only what changed.
 ## Checkpoints and windows
 
 The forward pass decodes each chain from the recording's start to its end. As it goes, the host
-keeps checkpoints of the chain: each decoder's state, each store's open items, and what's waiting to
-be delivered. It takes them between turns, spaced by time or by observations, within a byte budget.
-A decoder that can't copy its state is replayed from the start instead.
+keeps checkpoints of the chain: each decoder's state and each store's open items. It takes them
+between steps, spaced by time or by the edges taken, within a byte budget.
 
 A view that needs the items of a window asks the host to derive it. The host starts a window chain
 beside the forward pass, from the latest checkpoint before the window, and runs it until nothing
@@ -248,10 +262,10 @@ outside an inset, a question mark where it fits. The forward pass can close a su
 window. For other items, such as a TAP state or a WAIT run, the end stays unknown until a new window
 reads far enough to find it.
 
-A slash in place of the question mark means the recording doesn't show the end.
-The tip and Selected say “end not recorded (gap)” or “end not recorded (recording ended)”.
-Neither an open item nor a cut one shows a duration. Both have a null selection end
-in the browser and `None` in egui.
+A slash in place of the question mark means the decoder didn't see the end. The tip and Selected say
+“end not recorded (gap)”, “end not recorded (recording ended)” or “end not decoded (too many
+edges)”. Neither an open item nor a cut one shows a duration. Both have a null selection end in the
+browser and `None` in egui.
 
 A window the forward pass hasn't reached yet starts at its own start instead, without context. Its
 items are provisional: they say what they can't know, and the view marks them. Once the pass is past
@@ -290,8 +304,7 @@ A checkpoint restores only onto the chain it was taken of: the same decoders, at
 and settings, reading the same input. A stacked analysis takes its upstream's output only as it
 comes, so changing an analysis's settings (`rebind`) decodes its whole chain again from the start.
 A decode record's checkpoints (below) still restore a chain whose settings changed only in
-output-only ones, where every analysis downstream targets contract 1.2 and none reads a field they
-change.
+output-only ones, where no analysis downstream reads a field they change.
 
 A recording can carry checkpoints of its own, in its decode record ([FORMAT.md,
 "Decode record"](FORMAT.md#decode-record)). The record also holds the summaries (below), and a
@@ -301,7 +314,7 @@ these in a forward pass before the recording is published. Where the record's re
 are the ones a host runs, the host restores a chain from one of the record's checkpoints as it would
 from one of its own. So a view derives any window exactly at once, with no forward pass. Each of the
 record's checkpoints is taken between steps, where everything stacked on the wire analysis has taken
-what was delivered to it. It holds the items open there without their elements, as a forward pass
+all that it gave. It holds the items open there without their elements, as a forward pass
 that keeps no items holds them.
 
 ## Summaries
@@ -322,7 +335,8 @@ recording without a record.
 
 ## Versions and state as data
 
-A definition gives three versions of the decoder, besides the contract version it targets:
+A definition gives three versions of the decoder, besides the version of the contract it was built
+for:
 
 - **Major**: what its kinds and fields mean. A recipe names it, and a citation keeps its meaning
   within it.
@@ -330,8 +344,8 @@ A definition gives three versions of the decoder, besides the contract version i
   schema's kinds, fields, sequences, links, roles, reasons, needs or causes do. A label's wording, a
   row's name, a setting's label or a sentence about it, or a port's saying that drivers share it
   changes no output.
-- **State**: raised each time the bytes it writes for its state change, for some input, or what it
-  makes of them changes. 0 where it writes no state.
+- **State**: raised each time the bytes of its state change, for some input, or what it makes of
+  them does. A decoder whose state version is 0 has no checkpoints in a decode record.
 
 A recording's decode record is keyed to these versions. A reader uses the record's summaries where
 its own decoders have the output versions the record states, and its checkpoints where they have its
@@ -342,30 +356,18 @@ tickwave's gate holds each reference decoder's items on its test recordings, and
 checkpoints, to what the repository stores. So if either changes without its version, the gate
 fails.
 
-A decoder whose state version isn't 0 writes its state as bytes, between turns. Its restorer is
-given beside its factory, and makes a decoder from those bytes and the binding it's restored with. A
-registry's entry holds the restorer, made for a window size as the factory is. So a checkpoint can
-be kept in a file and restored by another program, as a decode record's checkpoints are. The state
-keeps these rules:
+A decoder keeps its state as data, a type that serde writes and reads back. The host writes it for
+each checkpoint and makes a decoder of it again, in memory or from a decode record, in this program
+or another. The state keeps these rules:
 
-- The bytes hold what the decoder's input so far left it, and not what it was bound with. Its
-  settings come from the binding that restores it, and the window size from the restorer's.
-- A state has one spelling. Writing a state, making a decoder from the bytes and writing that
-  decoder's state gives the same bytes. A map goes in key order, never in a hash map's, and nothing
-  depends on an address, a buffer's capacity or the time.
-- A decoder made from the bytes emits from then on what the one that wrote them would have
-  emitted, for the same input.
-- Its first turn comes with no reply and no delivery, whatever it was waiting for: one that had
-  asked for a window asks again. A checkpoint the host keeps in memory restores the same way.
-- The bytes are untrusted, as a file is. Bytes that make no state come back as an error, never a
-  panic, and nothing is allocated past what the bytes can hold.
-
-A decoder that writes no state still copies it for the host's checkpoints in memory (`save`), but
-its chain has no checkpoints in a decode record.
-
-The output and state versions, a state written as bytes, and summary kinds are part of version 1.1
-of the contract, along with measures and the rest of what "Measures" names. A decoder that targets
-1.0 has an output and a state version of 0, writes no state and marks no summary kind.
+- It holds all that the decoder's input so far left it, and nothing of what it was bound with. A
+  decoder keeps nothing outside its state. Its settings come from the binding that restores it.
+- It has one spelling. The same state gives the same bytes each time. A `BTreeMap` does that, and a
+  `HashMap` doesn't. Nothing in it depends on an address, a buffer's capacity or the time.
+- From a state read back, the decoder emits what the one that wrote it would have, for the same
+  input.
+- Its bytes are untrusted, as a file is. Where they spell a state the decoder can't go on from, its
+  `restore` refuses it.
 
 ## In the native renderer
 
@@ -659,7 +661,7 @@ labels read. Then the second writes each line, with its label read through them.
 | `citation` | `<analysis>/<kind>/<anchor>`, with `.<discriminator>` where there is one, as a citation names the item |
 | `analysis`, `kind` | the analysis's id in the recipe, and the kind's name |
 | `start`, `end` | the item's extent in axis ticks. On a cut item, `end` is how far the view draws it |
-| `cut` | `gap` or `recording-end` if the recording doesn't show the end. Otherwise absent |
+| `cut` | what kept the decoder from seeing the end: `gap`, `recording-end`, or `too-dense` where the item's frame needed more edges than a decoder may hold. Otherwise absent |
 | `incomplete` | why it closed incomplete, the schema's cause; null when it closed complete |
 | `parent` | its parent's citation, or null |
 | `label` | what a view heads it with: the first of its kind's labels, in the order the schema lists them (fullest first), that names only fields the item and the closed items it links to hold and know, and is not empty; else the kind's name |
@@ -687,23 +689,52 @@ the record with a pass's in the same way ([ANNOTATIONS.md, "Checks"](ANNOTATIONS
 
 ## Writing a decoder
 
-A decoder implements `Decoder`, and comes with a `Definition` and a factory that makes it from the
-settings it was bound with. The reference decoders in `crates/decoders` are worked examples.
-JTAG-DP's is the shortest, and the clock's is the shortest that reads the wire. A decoder should:
+A decoder is a type that implements one of three traits of `escapement_tickwave_decode`:
+`WireDecoder`, `EdgeDecoder` or `StackedDecoder` ("How a decoder runs"). Begin with the first where
+the protocol has frames. An `EdgeDecoder` has to say what it holds back, and a `WireDecoder`
+doesn't.
 
-- declare everything it emits in its schema, with a sentence for each port, setting and input;
-- ask for windows of the size its factory is given, and take the reply it asked for before it waits
-  for input again. A window may end before or after where it was asked to: a host reads on where few
-  edges come, so a slow or silent line takes few turns;
-- keep its start frontier moving, so the items before it settle and views can draw them as final;
-- say what it cannot know, with the schema's reasons, rather than guess;
-- declare a measure on a kind whose figure a reader wants, rather than compute it;
-- give the same items whatever size its windows are, which the reference decoders' tests check;
-- copy its state for checkpoints (`save`), and say about how many bytes it holds (`heap_bytes`), so
-  the host can seek without replaying from the start;
-- write its state as bytes, and raise its output and state versions when either changes, so a
-  recording's decode record can carry its checkpoints;
-- mark as summary kinds those whose items the whole pass gives, few, that a view wants at once.
+The traits share most of what they ask:
+
+- `definition` gives the `Definition`: the name, the versions, the ports or inputs, the settings and
+  the schema.
+- `bind` makes the decoder of its settings (`Bound`), which the host has checked. The decoder never
+  changes after that.
+- `start` gives the `State` a run begins in: at the recording's start, or in the middle of it
+  without what came before.
+- `begin` and `cut` tell it where known input begins and where it ends, and why.
+- `restore` works out what a state's bytes leave out, or refuses them.
+
+Between those, a `WireDecoder` has two calls. `read` waits for the lines to change (`Wire`) and
+gives the next frame. It can change nothing, because the host may drop a read and make it again once
+it has more input. `take` says what the frame means: it changes the state and emits items (`Out`).
+An `EdgeDecoder` has `edge` for both, and a `StackedDecoder` has `take`, given an item (`Got`).
+Those two also have `holds`: where the earliest item still to come may start, if that's before the
+next edge or item. Views draw what's before it as final, so it should move on.
+
+The host refuses most mistakes. These it can't see, and they're yours to keep:
+
+- `read` and `take` return. A loop that never ends hangs the decode.
+- The state is all the decoder keeps. A `Mutex` in the decoder itself, a static or a clock gives a
+  window another answer than the forward pass.
+- The state keeps the rules of "Versions and state as data".
+
+A decoder that views read well also does this:
+
+- It declares everything it emits, with a sentence for each port, setting and input.
+- It says what it can't know, with the schema's reasons, rather than guess.
+- It declares a measure on a kind whose figure a reader wants, rather than compute it.
+- It closes what it has open at a cut (`Draft::cut`), with what cut it.
+- It marks as summary kinds those whose items are few, come of the whole pass, and are wanted at
+  once.
+- It has a state version, so that a decode record can hold its checkpoints. It raises its output and
+  state versions when either changes.
+
+A `Factory` makes the decoder's runs in a host: `Factory::frames::<Uart>()`, `Factory::edges` or
+`Factory::items`. `Host::add` takes one, and so does a registry's `Entry`, which a recipe binds. The
+documentation of `crates/decode` says what each call may do, and its tests hold small decoders of
+each kind. The reference decoders in `crates/decoders` are larger ones. JTAG-DP's is the shortest,
+and the clock's is the shortest that reads the wire.
 
 The reference decoders' expected output holds them to their versions.
 `crates/decoders/tests/expected/` holds a file for each decoder, named by its major, output version
@@ -728,5 +759,5 @@ or state: a fixture written again, or a case added. A new decoder needs a case i
 fails for a decoder no case runs. The clock's state isn't held, because its kinds are all summary
 kinds and the record takes no checkpoints of a chain whose kinds all are.
 
-The contract is versioned apart from the host. [`crates/decode/README.md`](crates/decode/README.md)
-describes the versions, and the recipe files that name which decoders to run over a recording.
+[`crates/decode/README.md`](crates/decode/README.md) describes the recipe files that name which
+decoders to run over a recording, and the version of the contract, which goes apart from the host's.

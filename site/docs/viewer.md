@@ -300,7 +300,8 @@ The readout under the view gives both cursors' times and the interval between th
 analog channel's value at each cursor, with "no unit" where the recording gives it none. Where
 samples were lost or the instrument paused, it gives a dash. It gives each digital channel's pulse
 at cursor A. With both cursors placed, it gives each digital channel's periods between them, the way
-a selection gives them for one channel.
+a selection gives them for one channel. A period that ends on the later cursor counts, so two
+cursors on rising edges ten periods apart give ten.
 
 For a span, the readout gives its length and counts each channel's edges in it. For one channel it
 measures the clock: how many periods there are, their least, median and greatest, and the running
@@ -819,7 +820,9 @@ Home shows that whole window, with each analog trace's whole range, and Enter on
   39.3 %". A stretch with edges and almost no time high reads "high under 3.6 %", because the edges
   show the channel did go high. Beside lost edges, or where the channel's data starts or ends, the
   label gives the edge count alone, as the overview can't say how long the channel was high there.
-  Closer in, the view reads the edges themselves, and the figures are exact.
+  On a stretched or merged recording the range of time high is a little wider, because an edge can
+  lie between two of the recording's ticks and the overview has it at the first. Closer in, the view
+  reads the edges themselves, and the figures are exact.
 - **A clock measure** over a span, the running clock, is the mean of the periods with the pauses
   left out. Past 2,097,152 different periods it takes every period, pauses included, and the
   readout says so.

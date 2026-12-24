@@ -241,8 +241,9 @@ impl Laid<'_> {
     }
 
     /// Note `i` of `out` answers the pointer resting on it with its time and its words, or an
-    /// alias with what its decode says of it.
-    pub(crate) fn hover(&self, ui: &Ui, id: egui::Id, i: usize, timebase: Ratio) {
+    /// alias with what its decode says of it. `tick` is the recording's timebase and the finest
+    /// source's tick.
+    pub(crate) fn hover(&self, ui: &Ui, id: egui::Id, i: usize, tick: (Ratio, Ratio)) {
         let Some(o) = self.out.get(i) else {
             return;
         };
@@ -250,7 +251,7 @@ impl Laid<'_> {
         let text = match n.hover {
             Some(said) => said.to_owned(),
             None => {
-                let at = |t: i64| format_interval(t, timebase, Ratio::ONE);
+                let at = |t: i64| format_interval(t, tick.0, tick.1);
                 let a = n.annotation;
                 let when = match a.end {
                     Some(end) if end > a.start => format!("{} to {}", at(a.start), at(end)),

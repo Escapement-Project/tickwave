@@ -242,8 +242,8 @@ export class Prober {
       const read = o.traces.map((t, k) => {
         const tl = t.track.tile;
         const cc = spanned(t.track.channel, tl?.data.listed);
-        if (!tl || tick < tl.start || tick >= tl.end || cc.kind !== "analog") return { line: NONE_READ, point: null };
         if (lostIn(t.track.channel, t.track.layers()).some((g) => g.from <= tick && tick < g.to)) return { line: UNMEASURED, point: null };
+        if (!tl || tick < tl.start || tick >= tl.end || cc.kind !== "analog") return { line: NONE_READ, point: null };
         if (!inChannel(cc, tick)) return { line: NONE_READ, point: null };
         const at = this.#analog(cc, tl, t0, t1, col, tick);
         return at ? { line: at.line, point: { row, tick: at.tick, lo: at.lo, hi: at.hi, trace: k } } : { line: NONE_READ, point: null };
@@ -260,13 +260,14 @@ export class Prober {
     // A channel whose list is in pages, as the tile's span sees it.
     const c = spanned(track.channel, tile?.data.listed);
     const text = (lines: string[]) => this.#set({ kind: "text", row, lines });
-    if (!tile || tick < tile.start || tick >= tile.end) {
-      this.#set(null);
-      return false;
-    }
-    // Where the instrument lost what the row would read, it says so, as the row shades it.
+    // Where the instrument lost what the row would read, it says so, as the row shades it: past the
+    // data a tile holds too, where samples were lost before the first or after the last.
     if (c.kind !== "unavailable" && lostIn(track.channel, track.layers()).some((g) => g.from <= tick && tick < g.to)) {
       text([c.kind === "analog" ? UNMEASURED : EDGES_LOST]);
+      return false;
+    }
+    if (!tile || tick < tile.start || tick >= tile.end) {
+      this.#set(null);
       return false;
     }
     if (c.kind === "unavailable" || !inChannel(c, tick)) {
@@ -284,8 +285,9 @@ export class Prober {
     if (tile.kind === "edges") {
       const from = rebased(c, tile.start, tile.data, tick);
       const t = tile.data.ticks;
-      // Two edges in the pixel: no one pulse is under the pointer.
-      if (lowerBound(t, Math.ceil(t1)) - lowerBound(t, Math.ceil(t0)) > 1) {
+      // Two edges in the pixel, on the pointer's side of any gap: no one pulse is under it.
+      const [lo, hi] = [Math.max(Math.ceil(t0), span.start.axis), Math.min(Math.ceil(t1), span.end.axis)];
+      if (lowerBound(t, hi) - lowerBound(t, lo) > 1) {
         text([...denseFigures(denseFromEdges(from.edges, c, t0, t1, span), loaded.info.timebase, step), ZOOM_IN]);
         return false;
       }
@@ -300,7 +302,7 @@ export class Prober {
       let quiet = level !== null;
       for (let k = k0 + 1; k < k1 && quiet; k++) quiet = quietLevel(o, k) === level;
       if (!quiet) {
-        text([...denseFigures(denseFromOverview(o, t0, t1, span, loaded.info.length), loaded.info.timebase, step), ZOOM_IN]);
+        text([...denseFigures(denseFromOverview(o, t0, t1, span, loaded.info.length, step), loaded.info.timebase, step), ZOOM_IN]);
         return false;
       }
       pulse = { level: level!, start: undefined, end: undefined, next: undefined };

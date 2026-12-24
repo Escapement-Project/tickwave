@@ -447,7 +447,7 @@ fn main() {
     for (k, input) in fz::decode_record::seeds().iter().enumerate() {
         c.put("record", &format!("fixture-{k}"), input);
     }
-    // The contract's: its programs read their lengths first, so noise makes ones that play to the end.
+    // The programs of `contract` read their lengths first, so noise makes ones that play to the end.
     for k in 0..48 {
         c.put("contract", &format!("noise-{k}"), &noise(k + 1, 4096));
     }
@@ -457,7 +457,6 @@ fn main() {
         .collect();
     for target in [
         "writer",
-        "host",
         "decode_swd",
         "decode_jtag",
         "decode_cjtag",

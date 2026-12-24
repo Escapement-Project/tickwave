@@ -18,7 +18,7 @@ import { FIRST_READ } from "../src/wasm/protocol.ts";
 import { readFixture } from "../src/fixture-file.ts";
 import { formatLevels, MemorySource } from "../src/memory-source.ts";
 import { isAbort, sourceEdges, sourceGapEnds, type Source } from "../src/source.ts";
-import { formatInterval, measureReading, ONE as STEP_ONE, periodStats } from "../src/readouts.ts";
+import { formatInterval, formatValue, measureReading, ONE as STEP_ONE, periodStats } from "../src/readouts.ts";
 import { openTickwave, wasm } from "../scripts/node-wasm.ts";
 import { blockRows, layout as tables, leaves, levelRows, range } from "./layout.ts";
 import { sortedStats } from "./sorted-periods.ts";
@@ -1288,4 +1288,26 @@ test("a gap that ends where a block starts sets the level there, read from insid
     const e = await r.edges(0, from, to);
     assert.deepEqual([e.level, [...e.ticks]], [0, from === 0 ? [10, 150] : [150]], `edges ${from}..${to}`);
   }
+});
+
+test("one code step is as large whichever way a channel's scale runs", async () => {
+  // energy's V counts millivolts, and here an inverting input's, each code −1 mV.
+  const file = readFileSync(at("fixtures/energy.tickwave"));
+  const module = wasm();
+  const api = module();
+  const Recording = new Proxy(api.Recording, {
+    construct(target, args) {
+      const rec = Reflect.construct(target, args) as InstanceType<typeof target>;
+      const h = JSON.parse(rec.header) as { channels: { name: string; coding?: { scale?: number[] } }[] };
+      const v = h.channels.find((c) => c.name === "V")!.coding!;
+      assert.deepEqual(v.scale, [1, 1000]);
+      v.scale = [-1, 1000];
+      return Object.defineProperty(rec, "header", { value: JSON.stringify(h) });
+    },
+  });
+  const r = await Opened.open(() => ({ ...api, Recording }), new MemoryBytes(file, "energy.tickwave"));
+  const v = r.info.channels.find((c) => c.name === "V")!;
+  assert.ok(v.kind === "analog");
+  assert.equal(v.resolution, 0.001);
+  assert.equal(formatValue(-0.007, v.resolution, v.unit), "\u22127\u00a0mV");
 });

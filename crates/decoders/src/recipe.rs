@@ -26,28 +26,15 @@ const PRESETS: [(&str, &str); 4] = [
 pub fn registry() -> Registry {
     Registry {
         decoders: vec![
-            Entry::new(swd::definition(), "SWD", swd::Swd::factory)
-                .with_restorer(swd::Swd::restorer),
-            Entry::new(jtag::definition(), "JTAG", jtag::Jtag::factory)
-                .with_restorer(jtag::Jtag::restorer),
-            Entry::new(cjtag::definition(), "cJTAG", cjtag::Cjtag::factory)
-                .with_restorer(cjtag::Cjtag::restorer),
-            Entry::new(jtagdp::definition(), "JTAG-DP", |_| {
-                jtagdp::JtagDp::factory()
-            })
-            .with_restorer(|_| jtagdp::JtagDp::restorer()),
-            Entry::new(adiv5::adi_definition(), "ADIv5", |_| adiv5::Adi::factory())
-                .with_restorer(|_| adiv5::Adi::restorer()),
-            Entry::new(adiv5::mem_definition(), "MEM-AP", |_| adiv5::Mem::factory())
-                .with_restorer(|_| adiv5::Mem::restorer()),
-            Entry::new(sessions::definition(), "SWD sessions", |_| {
-                sessions::Sessions::factory()
-            })
-            .with_restorer(|_| sessions::Sessions::restorer()),
-            Entry::new(uart::definition(), "UART", uart::Uart::factory)
-                .with_restorer(uart::Uart::restorer),
-            Entry::new(clock::definition(), "Clock", clock::Clock::factory)
-                .with_restorer(clock::Clock::restorer),
+            Entry::new("SWD", swd::factory()),
+            Entry::new("JTAG", jtag::factory()),
+            Entry::new("cJTAG", cjtag::factory()),
+            Entry::new("JTAG-DP", jtagdp::factory()),
+            Entry::new("ADIv5", adiv5::adi_factory()),
+            Entry::new("MEM-AP", adiv5::mem_factory()),
+            Entry::new("SWD sessions", sessions::factory()),
+            Entry::new("UART", uart::factory()),
+            Entry::new("Clock", clock::factory()),
         ],
         presets: (PRESETS.iter())
             .map(|&(name, text)| Preset {

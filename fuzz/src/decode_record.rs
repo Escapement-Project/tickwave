@@ -9,7 +9,7 @@
 //! of that index: restored on the SWD chain and a window derived from it. A seed is the fixture's
 //! payload, or one of its checkpoints, or a payload crafted to cost a reader the most it can.
 
-use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
+use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Options, Reading};
 use escapement_tickwave_decode::{AnalysisId, Host, HostOptions, Span, Tick};
 use escapement_tickwave_decoders::recipe::registry;
@@ -153,15 +153,9 @@ fn fixture() -> &'static Fixture {
 
 fn host(f: &Fixture) -> Host {
     let mut o = HostOptions::default();
-    o.window_turns = usize::MAX;
+    o.window_steps = usize::MAX;
     (f.recipe)
-        .bind(
-            &f.registry,
-            &f.recording,
-            recipe::window(&f.recording),
-            &[],
-            o,
-        )
+        .bind(&f.registry, &f.recording, &[], o)
         .unwrap()
         .host
 }

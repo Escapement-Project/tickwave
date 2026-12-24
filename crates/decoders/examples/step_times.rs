@@ -4,13 +4,12 @@
 //! or on a worker that the UI locks for its draw.
 //!
 //! `cargo run --release -p escapement-tickwave-decoders --example step_times -- REC STACK
-//! [WINDOW] [KEEP] [SLICE_MS] [DRAW_MS]`
+//! [KEEP] [SLICE_MS] [DRAW_MS]`
 
 #[path = "times/mod.rs"]
 mod times;
 
 use clap::Parser;
-use escapement_tickwave_decode::Tick;
 use escapement_tickwave_view::{Cache, Recording};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,9 +23,6 @@ struct Args {
     /// `swd` (SWD, ADIv5 and MEM-AP), `jtag` or `cjtag` (cJTAG with JTAG on it).
     #[arg(default_value = "swd")]
     stack: String,
-    /// The wire decoder's window, in ticks.
-    #[arg(default_value_t = 100_000)]
-    window: Tick,
     /// 1 keeps every item, as a view showing all of a recording would; 0 keeps none, as a forward
     /// pass with nothing on screen.
     #[arg(default_value_t = 1)]
@@ -54,18 +50,18 @@ fn next_frame(next: &mut Instant) {
 
 fn main() -> Result<(), Error> {
     let args = Args::parse();
-    let (kind, window, keep) = (args.stack.as_str(), args.window, args.keep == 1);
+    let (kind, keep) = (args.stack.as_str(), args.keep == 1);
     let slice = Duration::from_secs_f64(args.slice_ms / 1e3);
     let draw = Duration::from_secs_f64(args.draw_ms / 1e3);
     let file = std::fs::File::open(&args.rec)?;
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20))?);
     println!(
-        "{}: {kind}, window {window} ticks, keep {keep}, slice {slice:?}, draw {draw:?}",
+        "{}: {kind}, keep {keep}, slice {slice:?}, draw {draw:?}",
         args.rec.display()
     );
 
     // Each step alone, back to back.
-    let (mut h, _) = stack(&rec, kind, window, keep)?;
+    let (mut h, _) = stack(&rec, kind, keep)?;
     let mut steps = vec![];
     let all = Instant::now();
     loop {
@@ -88,7 +84,7 @@ fn main() -> Result<(), Error> {
     );
 
     // On the UI thread: each frame steps until its slice is spent, then draws.
-    let (mut h, _) = stack(&rec, kind, window, keep)?;
+    let (mut h, _) = stack(&rec, kind, keep)?;
     let (mut work, mut next) = (vec![], Instant::now());
     let all = Instant::now();
     loop {
@@ -118,7 +114,7 @@ fn main() -> Result<(), Error> {
 
     // On a worker: the worker steps while the UI does not want the host; each frame the UI
     // locks the host, waits for the step under way, and draws holding it.
-    let host = Arc::new(Mutex::new(stack(&rec, kind, window, keep)?.0));
+    let host = Arc::new(Mutex::new(stack(&rec, kind, keep)?.0));
     let wants = Arc::new(AtomicBool::new(false));
     let done = Arc::new(AtomicBool::new(false));
     let worker = {

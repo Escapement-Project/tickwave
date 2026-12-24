@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    Host, InputSpec, Item, KindId, Measure, Setting, Span, Status, Tick, Time, Value, name,
+    Host, Item, KindId, Measure, Setting, Span, Status, Tick, Time, Value, name,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 
@@ -220,32 +220,14 @@ impl Gen {
     }
 }
 
-fn all() -> Vec<Span> {
-    vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]
-}
-
 /// Every item cJTAG decodes from `w`, the target taken to drive TDO.
 fn decode(w: Wires, settings: &[(&str, Setting)]) -> (Host, Vec<Item>) {
     let mut h = Host::default();
     let mut bound = vec![cjtag::assume_qualified(true)];
     bound.extend(settings.iter().cloned());
-    let c = h
-        .add(
-            name("cjtag"),
-            cjtag::definition(),
-            InputSpec::Wire {
-                source: Box::new(w),
-                local: None,
-            },
-            cjtag::Cjtag::factory(1000),
-            &bound,
-            all(),
-        )
-        .unwrap();
+    let c = add(&mut h, "cjtag", cjtag::factory(), wire(w, None), &bound);
     h.run_until(|_| false).unwrap();
+    assert_eq!((h.stopped(c), h.left_open(c).1), (None, 0));
     fits_its_rows(&h, c);
     let mut items: Vec<Item> = h.store(c).items().values().cloned().collect();
     items.sort_by_key(|i| (i.start, i.id));
@@ -536,6 +518,8 @@ fn inside_a_burst_an_element_is_driven_from_the_fall_before_its_rise() {
     // which runs 80 from fall to fall; every element is 10 high. Past four high phases its cell
     // starts a high phase before its rise; inside a burst its stretch starts at that fall.
     for (low, gap, inside) in [
+        (40, None, true),
+        (41, None, true),
         (60, None, true),
         (320, None, true),
         (321, None, false),
@@ -552,12 +536,11 @@ fn inside_a_burst_an_element_is_driven_from_the_fall_before_its_rise() {
             let want = if inside { before } else { cell };
             let case = format!("low {low}, burst_gap {gap:?}");
             assert_eq!((packet, stretch), (want, want), "{case}");
-            if low > 40 {
-                assert!(
-                    cell > before,
-                    "{case}: the cell starts a high phase before the rise"
-                );
-            }
+            let starts = if low > 40 { before + low - 10 } else { before };
+            assert_eq!(
+                cell, starts,
+                "{case}: a high phase before the rise, or the fall"
+            );
         }
     }
 }
@@ -587,7 +570,7 @@ fn the_probe_drives_oscan6_pad_elements_unless_the_setting_says_nobody() {
 
 /// In every scan format, and with the TDO threshold, the burst gap and the PAD driver set.
 #[test]
-fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
+fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
     let ns = |t: u64| Time::ns(t);
     let settings = [
         vec![cjtag::assume_qualified(true)],
@@ -602,13 +585,15 @@ fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
         let g = session(format, sredge, 70);
         let end = g.t + 200;
         for set in &settings {
-            for (window, every) in [(11, 1), (90, 2)] {
-                let (want, a, _) = cjtag_stack(g.wires(end), window, set, None);
-                let (got, _, _) = cjtag_stack(g.wires(end), window, set, Some(every));
-                assert_eq!(
-                    a.map(|x| got.store(x).counts),
-                    a.map(|x| want.store(x).counts),
-                    "format {format}, SREDGE {sredge}, windows of {window}, {set:?}"
+            let (mut want, a) = cjtag_stack(g.wires(end), set);
+            want.run_until(|_| false).unwrap();
+            for (most, every) in [(1, 1), (7, 2)] {
+                let of = g.wires(end);
+                let (mut got, _) = cjtag_stack(Few { of, most }, set);
+                run_restored(&mut got, a[0], every);
+                assert!(
+                    all_items(&got, &a) == all_items(&want, &a),
+                    "format {format}, SREDGE {sredge}, {most} ticks a read, {set:?}"
                 );
             }
         }
@@ -628,8 +613,11 @@ fn an_output_only_setting_saves_the_same_state_in_every_scan_format() {
         let mut g = Gen::new(70);
         g.first_low = 1000;
         g.session(format, sredge);
-        let end = g.t + 200;
-        let (want, items) = chain_states(g.wires(end), 50, &base);
+        let few = || Few {
+            of: g.wires(g.t + 200),
+            most: 5,
+        };
+        let (want, items) = chain_states(few(), &base);
         assert!(want.len() > 50, "format {format}: {} states", want.len());
         let with = |s: (&'static str, Setting)| [base[0].clone(), s];
         // TDO elements run 80 from fall to fall: under 100, every packet names no driver.
@@ -637,7 +625,7 @@ fn an_output_only_setting_saves_the_same_state_in_every_scan_format() {
         cases.push((with(cjtag::pad(true)), format == 14));
         cases.push((with(cjtag::burst_gap(ns(5000))), false));
         for (settings, differs) in cases {
-            let (got, emitted) = chain_states(g.wires(end), 50, &settings);
+            let (got, emitted) = chain_states(few(), &settings);
             let case = format!("format {format}, SREDGE {sredge}, {:?}", settings[1]);
             if settings[1].0 == "burst_gap" {
                 assert!(got != want, "{case}: the burst gap saves another state");

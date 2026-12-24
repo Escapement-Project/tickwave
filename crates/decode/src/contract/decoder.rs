@@ -1,14 +1,15 @@
 //! The three kinds of decoder, and what each keeps between two calls.
 
 use super::{
-    Cut, Edge, Element, Out, Stop, Val, Why, Wire,
+    Cut, Edge, Out, Stop, Val, Wire,
     out::{Batch, FieldRec, ItemRec, Range},
     run::Reads,
 };
 use crate::{
     host::Bound,
-    output::{Id, LinkId, Ref, Span, Status, Tick},
-    schema::Definition,
+    output::{CutBy, Element, Id, LinkId, Ref, Span, Status, Tick},
+    schema::{Definition, Schema},
+    store::{Field, Item, value},
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -59,7 +60,8 @@ pub trait WireDecoder: Send + Sync + Sized + 'static {
     /// What a frame means: items, and the state after it.
     fn take(&self, state: &mut Self::State, frame: Self::Frame<'_>, out: &mut Out<'_>);
 
-    /// Known input begins at `at`: the run's start, or a gap's end.
+    /// Known input begins at `at`: the run's start, or a gap's end. At a gap's end a line's level just
+    /// before isn't known, so an edge at that very tick is given as part of the levels there.
     fn begin(&self, _state: &mut Self::State, _at: Tick, _out: &mut Out<'_>) {}
 
     /// The input ends, after every frame before there was taken. Closes what is open, and forgets
@@ -188,7 +190,7 @@ impl<'a> Got<'a> {
     }
 
     /// What cut it short, where the input ended before it did.
-    pub fn cut(&self) -> Option<Why> {
+    pub fn cut(&self) -> Option<CutBy> {
         self.item.closes.and_then(|(.., cut)| cut)
     }
 
@@ -232,6 +234,21 @@ impl<'a> Got<'a> {
         let batch = self.batch;
         let of = |r: Range| r.of(&batch.links).iter().copied();
         of(self.earlier().1).chain(of(self.item.links))
+    }
+
+    /// What a view heads it with, `schema` being its own analysis's: the first of its kind's labels
+    /// that the fields the input reads fill.
+    pub fn heading(&self, schema: &Schema) -> String {
+        let Some(kind) = schema.kind(self.item.id.kind) else {
+            return String::new();
+        };
+        let mut item = Item::new(self.item.id, self.item.start);
+        let read = (0..self.reads.fields.len()).filter_map(|k| self.record(k));
+        item.fields.extend(read.map(|f| {
+            let value = value(self.batch.value(f.value), kind, f.field);
+            Field::new(f.field, value)
+        }));
+        schema.heading(&item)
     }
 
     /// The elements this part brings to a sequence. Only an input that follows a kind gets any: the

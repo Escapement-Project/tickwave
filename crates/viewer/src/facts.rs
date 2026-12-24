@@ -7,7 +7,7 @@ use escapement_tickwave_egui::view::format::header::{Kept, Offset, RateOrigin, S
 use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::readouts::{
-    format_bytes, format_interval, format_source_interval,
+    format_bytes, format_interval, format_source_interval, format_tick,
 };
 use escapement_tickwave_egui::view::{ChannelKind, Recording};
 
@@ -123,10 +123,7 @@ pub fn rows(d: &Described) -> Vec<(String, String)> {
     let mut rows = vec![
         ("Recording".into(), title.unwrap_or(&d.name).to_owned()),
         ("Length".into(), format_interval(d.length, d.timebase, step)),
-        (
-            "One tick".into(),
-            format_source_interval(1, d.timebase, step),
-        ),
+        ("One tick".into(), format_tick(d.timebase, step)),
         ("Channels".into(), channels.join(", ")),
     ];
     if let Some(bytes) = d.bytes {
