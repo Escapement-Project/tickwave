@@ -227,7 +227,7 @@ test("a downloaded bundle opened with no attributes shows the stored view and th
   ];
   await expect.poll(() => swatches(view.locator(".key"))).toEqual(all);
   await mark(view.locator(".key"));
-  expect(held).toBeGreaterThan(0);
+  await expect.poll(() => held).toBeGreaterThan(0);
   release();
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   // The trace in the stored colour. Not looked for while the parts are held: a read of a block
