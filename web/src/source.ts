@@ -830,6 +830,17 @@ export function fillRuns(values: Samples["values"], min: SampleRuns["min"], max:
   }
 }
 
+/** `spans` with those that touch as one. */
+export function joined(spans: readonly (readonly [number, number])[]): (readonly [number, number])[] {
+  const out: [number, number][] = [];
+  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+    const last = out.at(-1);
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
 export interface Source {
   info(signal?: AbortSignal): Promise<RecordingInfo>;
 

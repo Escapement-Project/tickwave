@@ -3,7 +3,7 @@ import { parseSeries } from "../attributes.ts";
 import { onFaceChange, onFontsLoaded, onPixelRatioChange } from "../face.ts";
 import { resolvePalette, type Palette } from "../palette.ts";
 import type { Colour } from "../roles.ts";
-import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, sourceFor } from "../registry.ts";
+import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, sourceFor, type BundledRead } from "../registry.ts";
 import { formatCount } from "../readouts.ts";
 import { named, type RecordingInfo, type Source } from "../source.ts";
 import { STALL_MS } from "../render/plot.ts";
@@ -112,9 +112,25 @@ export async function loadAnnotations(recording: URL, annotations: string | null
   }
 }
 
+/** What each read of a bundled sidecar resolves to: one index of it for every element. */
+const resolved = new WeakMap<BundledRead, Promise<Resolved>>();
+
 /** As `loadAnnotations`, rejecting where they don't read: a read of more of a bundled sidecar
  * that fails leaves what was read before. */
 export async function readAnnotations(recording: URL, annotations: string | null, text: string | null, span: readonly [number, number] | null): Promise<Resolved> {
+  if (annotations || text !== null) return resolve(recording, annotations, text, null);
+  const read = await bundledIn(recording, span);
+  if (!read) return resolve(recording, null, null, null);
+  let r = resolved.get(read);
+  if (!r) {
+    resolved.set(read, (r = resolve(recording, null, null, read)));
+    r.catch(() => resolved.delete(read));
+  }
+  return r;
+}
+
+/** The sidecar at `annotations`, or whose hand-written file is `text`, or bundled as far as `read`. */
+async function resolve(recording: URL, annotations: string | null, text: string | null, read: BundledRead | null): Promise<Resolved> {
   let list: Annotation[];
   let declared: Declared = NONE_DECLARED;
   let decode: Decode = NO_DECODE;
@@ -129,7 +145,6 @@ export async function readAnnotations(recording: URL, annotations: string | null
     decode = { analyses: sidecar.analyses ?? [], pending: sidecar.pending ?? [], generators: sidecar.generators ?? [] };
     notes = sidecar.notes ?? [];
   } else {
-    const read = await bundledIn(recording, span);
     list = read?.annotations ?? [];
     declared = read?.declared ?? NONE_DECLARED;
     decode = { analyses: read?.analyses ?? [], pending: read?.pending ?? [], generators: read?.generators ?? [] };

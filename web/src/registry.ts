@@ -3,7 +3,7 @@
 // files; the dev page registers one for its fixtures.
 
 import { NONE_DECLARED, type Analysis, type Annotation, type Declared, type Sidecar, type Waiting } from "./annotations.ts";
-import { named, type RecordingInfo, type Source } from "./source.ts";
+import { joined, named, type RecordingInfo, type Source } from "./source.ts";
 
 /** Bundled annotations as far as they are read: a recording's parts are read a range at a time
  * (FORMAT.md, "Annotations"). */
@@ -170,9 +170,42 @@ export async function bundledHandFor(recording: URL): Promise<{ name: string; te
   return loader.bundledHand ? loader.bundledHand(recording, await sourceFor(recording)) : null;
 }
 
+/** What is read of a recording's bundled sidecar, for every element that shows it. */
+interface Bundle {
+  /** The loader's last answer, which holds those before it; undefined before one. */
+  read: BundledRead | null | undefined;
+  /** The spans it was asked for, and the reads under way by theirs. */
+  spans: readonly (readonly [number, number])[];
+  readonly asked: Map<string, Promise<BundledRead | null>>;
+}
+
+const bundles = new Map<string, Bundle>();
+
 /** The bundled annotations ticks `span` meet, with any read before, or every one where `span` is
- * null; null where the recording bundles none. Not cached here: the loader keeps what it reads. */
+ * null; null where the recording bundles none. One list a recording: an answer that holds them is
+ * given to each who asks, and nothing is read again. */
 export async function bundledIn(recording: URL, span: readonly [number, number] | null): Promise<BundledRead | null> {
+  let b = bundles.get(recording.href);
+  if (!b) bundles.set(recording.href, (b = { read: undefined, spans: [], asked: new Map() }));
+  const bundle = b;
+  const { read, spans, asked } = b;
+  const empty = span !== null && span[1] <= span[0];
+  if (read !== undefined && (!read || read.complete || empty || (span && spans.some(([from, to]) => from <= span[0] && span[1] <= to)))) return read;
+  const key = empty ? "" : String(span);
+  let p = asked.get(key);
+  if (!p) {
+    p = readBundle(recording, span).then((read) => {
+      if (span && !empty) bundle.spans = joined([...bundle.spans, span]);
+      return (bundle.read = read);
+    });
+    asked.set(key, p);
+    const done = () => asked.delete(key);
+    p.then(done, done);
+  }
+  return p;
+}
+
+async function readBundle(recording: URL, span: readonly [number, number] | null): Promise<BundledRead | null> {
   const loader = await loaderFor(recording);
   if (loader.bundledIn) return loader.bundledIn(recording, await sourceFor(recording), span);
   const whole = await bundledFor(recording);
