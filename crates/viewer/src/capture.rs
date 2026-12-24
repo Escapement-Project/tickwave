@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
+use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::format::annotations;
@@ -27,7 +28,7 @@ use self::folding::Folding;
 use self::navigating::Navigating;
 pub use self::stage::Stage;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
-use crate::capture_list::{First, Pressed, Shaping, TableFields};
+use crate::capture_list::{self, First, Pressed, Shaping, TableFields};
 use crate::convert::Progress;
 use crate::explain::Failure;
 use crate::facts;
@@ -705,9 +706,20 @@ impl Capture {
     }
 
     pub fn controls(&mut self, ui: &mut egui::Ui, palette: &Palette) {
-        ui.menu_button("Channels", |ui| {
+        let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
+        // The menu stays open as channels are ticked, and takes the window's height where it needs it.
+        let stays = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        MenuButton::new("Channels").config(stays).ui(ui, |ui| {
+            let mut names: Vec<String> = self.channels.iter().map(|c| c.name.clone()).collect();
+            for (c, name) in typed {
+                names[c] = name;
+            }
+            let below = ui.ctx().content_rect().bottom() - ui.cursor().top();
+            let most = (below - 24.0).max(280.0);
             egui::ScrollArea::vertical()
-                .max_height(280.0)
+                .max_height(most)
+                // A menu offers its contents less than the window has.
+                .min_scrolled_height(most)
                 .show(ui, |ui| {
                     let (trace_order, lane_order) = (self.ordered(analog), self.ordered(lane));
                     if !trace_order.is_empty() {
@@ -717,7 +729,7 @@ impl Capture {
                             .filter_map(|&index| {
                                 let shown = self.traces.iter().find(|row| row.channel == index);
                                 let mut visible = shown.is_some();
-                                ui.checkbox(&mut visible, &self.channels[index].name);
+                                ui.checkbox(&mut visible, &names[index]);
                                 visible.then(|| {
                                     shown.copied().unwrap_or_else(|| TraceState::new(index))
                                 })
@@ -744,7 +756,7 @@ impl Capture {
                         listed = true;
                         ui.label(title);
                         for (&index, visible) in kept {
-                            ui.checkbox(visible, &self.channels[index].name);
+                            ui.checkbox(visible, &names[index]);
                         }
                     }
                     self.lanes = (lane_order.iter().zip(shown))
@@ -1104,8 +1116,11 @@ impl Capture {
     /// The list under the view while the capture is shaped. A channel taken shows in the view,
     /// one not taken doesn't. The recording of a merge whose Remove was pressed, by its place.
     pub fn capture_list(&mut self, ui: &mut egui::Ui, palette: &Palette) -> Option<usize> {
+        // The view's height, over the list as it stands.
+        let list = capture_list::Drawn::load(ui.ctx()).height;
+        let measured = self.measurements_space(ui, palette, ui.available_height() - list);
         let shaping = self.stage.shaping_mut()?;
-        let (taken, remove) = shaping.list(ui, palette);
+        let (taken, remove) = shaping.list(ui, palette, measured);
         let changed = !taken.is_empty();
         for (channel, taken) in taken {
             self.set_shown(channel, taken);
@@ -1298,6 +1313,15 @@ impl Capture {
         self.decoding.decode.as_mut()?.1.panel.take_export()
     }
 
+    /// The room the Measurements panel takes under the plot in a view `height` tall: none closed.
+    fn measurements_space(&self, ui: &egui::Ui, palette: &Palette, height: f32) -> f32 {
+        if !self.measurements.open {
+            return 0.0;
+        }
+        let line = measurements::row_height(ui, palette);
+        self.measurements.height(line, MOST * height) + ui.spacing().item_spacing.y
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         self.watch_busy(ui.ctx());
         if let Some(shaping) = self.stage.shaping() {
@@ -1308,12 +1332,7 @@ impl Capture {
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
         );
         let most = MOST * ui.available_height();
-        let measurements_space = if self.measurements.open {
-            let line = measurements::row_height(ui, palette);
-            self.measurements.height(line, most) + ui.spacing().item_spacing.y
-        } else {
-            0.0
-        };
+        let measurements_space = self.measurements_space(ui, palette, ui.available_height());
         let readout_space = readout_height + ui.spacing().item_spacing.y + measurements_space;
         // With no channel shown there is no graph to take it.
         let press = self.press.take();

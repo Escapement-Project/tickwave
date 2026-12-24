@@ -202,6 +202,11 @@ Three refusals say what to do. A Logic 2 `.sal` file gets the steps to export on
 sidecar opened with a capture is listed as left out, where it was ignored. And a sidecar's TOML that
 doesn't read gives the reason on one line: the native viewer's list ended before it.
 
+The native viewer's Channels menu lists a capture's channels under the names you gave them, stays
+open as you tick, and shows as many as the window has room for. Measurements over a capture takes its
+room from the list under the view, so the rows stay where they are. A menu over the plot keeps the
+pointer from reading the row under it.
+
 While the Open page previews a merge, "Add decoder…" and the panel say to save the merge first. The
 menu's entry did nothing.
 

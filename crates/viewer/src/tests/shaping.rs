@@ -298,6 +298,56 @@ fn a_name_typed_shows_in_the_view() {
     assert!(top(&quiet(&mut app, &ctx), "Move analog_0").is_some());
 }
 
+/// The Channels menu lists a capture's channels under the names typed for them, and stays open as
+/// they're ticked.
+#[test]
+fn the_channels_menu_lists_the_names_typed_and_stays_open() {
+    let (ctx, mut app) = shaped();
+    type_into(&mut app, &ctx, "Name for analog_0", "VTREF");
+    press(&mut app, &ctx, "Channels");
+    let boxes = |app: &mut App| -> Vec<String> {
+        (nodes(app, &ctx).into_iter())
+            .filter(|n| n.role == egui::accesskit::Role::CheckBox && !n.label.starts_with("Take "))
+            .map(|n| n.label)
+            .collect()
+    };
+    let listed = boxes(&mut app);
+    assert!(listed.contains(&"VTREF".into()), "{listed:?}");
+    assert!(!listed.contains(&"analog_0".into()), "{listed:?}");
+    for name in ["analog_1", "digital_4_0"] {
+        let tick = (nodes(&mut app, &ctx).into_iter())
+            .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == name)
+            .unwrap();
+        click(&mut app, &ctx, tick.rect.center());
+        assert_eq!(boxes(&mut app), listed, "open after {name}");
+    }
+    press(&mut app, &ctx, "Channels");
+    let seen = quiet(&mut app, &ctx);
+    assert_eq!(top(&seen, "Move digital_4_0"), None, "ticked off");
+}
+
+/// Opening Measurements over a capture takes its room from the list under the view, and the rows
+/// stay where they were; closed, the list has it back.
+#[test]
+fn measurements_take_their_room_from_the_list() {
+    let (ctx, mut app) = shaped();
+    let places = |app: &mut App| -> Vec<f32> {
+        let seen = quiet(app, &ctx);
+        (["Move analog_0", "Move analog_1", "Move digital_4_0"].iter())
+            .map(|m| top(&seen, m).unwrap())
+            .collect()
+    };
+    let height = || crate::capture_list::Drawn::load(&ctx).height;
+    let before = places(&mut app);
+    let list = height();
+    press(&mut app, &ctx, "Measurements");
+    assert_eq!(places(&mut app), before, "open");
+    assert!(height() < list);
+    press(&mut app, &ctx, "Measurements");
+    assert_eq!(places(&mut app), before, "closed");
+    assert_eq!(height(), list);
+}
+
 /// Trim to the selection with nothing selected says to select a span first; with a span
 /// selected, every channel keeps the span where the view draws it, a moved channel's moved with
 /// it, and the Time fields show it.

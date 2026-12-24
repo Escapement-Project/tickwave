@@ -41,6 +41,29 @@ use crate::source::filename;
 /// The list's height until the reader drags it, and the least it takes.
 const LIST_HEIGHT: f32 = 260.0;
 const LIST_LEAST: f32 = 120.0;
+
+/// The list as last drawn. One for the window, as egui keeps the height the reader drags it to: a
+/// capture opened over another finds the list as that one left it.
+#[derive(Clone, Copy)]
+pub struct Drawn {
+    pub height: f32,
+    /// How much of its height it gives the Measurements panel.
+    lent: f32,
+}
+
+impl Drawn {
+    fn id() -> egui::Id {
+        egui::Id::unique("capture list drawn")
+    }
+
+    pub fn load(ctx: &egui::Context) -> Self {
+        let first = Self {
+            height: LIST_HEIGHT,
+            lent: 0.0,
+        };
+        ctx.data(|d| d.get_temp(Self::id())).unwrap_or(first)
+    }
+}
 /// The widths of a row's Name and Unit fields, and of a Time field.
 const NAME_WIDTH: f32 = 160.0;
 const UNIT_WIDTH: f32 = 64.0;
@@ -943,27 +966,40 @@ impl Shaping {
     /// heading and facts, its rows under a head row a recording, which gives its name, Aligned by
     /// and Remove, In its recording for In the capture, and the merge note after its rows. Each
     /// channel whose Take changed, and whether it is taken now; and the recording whose Remove was
-    /// pressed, by its place in the merge.
+    /// pressed, by its place in the merge. It gives up `lend` of its height, as far as the least it
+    /// takes, and has it back once `lend` is less: the Measurements panel opens in that room, and
+    /// the view's rows stay where they are.
     pub fn list(
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
+        lend: f32,
     ) -> (Vec<(usize, bool)>, Option<usize>) {
         let mut listed = (Vec::new(), None);
         let idle = self.saving.is_none();
-        egui::Panel::bottom("capture list")
-            .default_size(LIST_HEIGHT)
-            .resizable(true)
-            .size_range(LIST_LEAST..=(ui.available_height() - 120.0).max(LIST_LEAST))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("capture list")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        // While Save runs it converts what the list said when it was pressed.
-                        ui.add_enabled_ui(idle, |ui| listed = self.draw(ui, palette));
-                    });
-            });
+        let drawn = Drawn::load(ui.ctx());
+        let whole = drawn.height + drawn.lent;
+        let lent = lend.min(whole - LIST_LEAST).max(0.0);
+        let panel = egui::Panel::bottom("capture list").resizable(true);
+        // The height given for the frame it changes in is the one egui keeps from then on.
+        let panel = if lent == drawn.lent {
+            panel
+                .default_size(LIST_HEIGHT)
+                .size_range(LIST_LEAST..=(ui.available_height() - 120.0).max(LIST_LEAST))
+        } else {
+            panel.exact_size(whole - lent)
+        };
+        let shown = panel.show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("capture list")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    // While Save runs it converts what the list said when it was pressed.
+                    ui.add_enabled_ui(idle, |ui| listed = self.draw(ui, palette));
+                });
+        });
+        let height = shown.response.rect.height();
+        ui.data_mut(|d| d.insert_temp(Drawn::id(), Drawn { height, lent }));
         listed
     }
 
