@@ -567,7 +567,9 @@ impl<'a> Dialog<'a> {
             // hover.
             ui.add(egui::Label::new(self.quiet(a.record_said.clone())).wrap())
                 .on_hover_text(format!("{}\n{}", a.record_said, a.record));
-            ui.label(self.figures(a.pass.clone()));
+            // One line, whole on hover where it's cut: it says why a decoder stopped, as it does,
+            // and moves nothing of the form.
+            ui.add(egui::Label::new(self.figures(a.pass.clone())).truncate());
             // Why it may decode nothing, while it has decoded none.
             if let Some(why) = a.why_none.as_deref().filter(|_| a.items == 0) {
                 ui.add(egui::Label::new(self.quiet(why)).wrap());

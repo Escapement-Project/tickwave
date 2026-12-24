@@ -33,6 +33,8 @@ mod roles;
 mod rows;
 mod select;
 mod shape;
+#[cfg(feature = "decode")]
+mod stops;
 mod strip;
 mod tail;
 mod viewer;
