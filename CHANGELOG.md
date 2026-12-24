@@ -49,14 +49,14 @@ Decoding a slow or mostly silent line takes a fraction of the time it did, in th
 `tickwave decode`. With `--json`, the items of several analyses may interleave in another order; each
 analysis's own keep theirs. For Rust hosts, `HostOptions::filling` turns this on.
 
+In the native viewer, a decoder's changed setting could clear the selected item and say "The change
+leaves no such item here" where the item was still there.
+
 For decoder authors, a decoder can be written against `contract`: it reads its input a frame, an
 edge or an upstream item at a time, and takes no turns. `contract::run::{frames, edges, items}` make
 what `Host::add` takes of one. `Host::stopped` says where and why the host stopped a decoder that
 broke a rule, and `Host::left_open` which items it closed for one. Decoders that take turns run as
 before, and can stack on these.
-
-In the native viewer, a decoder's changed setting could clear the selected item and say "The change
-leaves no such item here" where the item was still there.
 
 A page that shows a recording while it's replaced on its server says so and asks for a reload, where
 it could draw parts of both versions.
