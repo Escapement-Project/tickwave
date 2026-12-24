@@ -7,7 +7,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fromMenu, menuItems, pickerButton, pickerOptions } from "./menus.ts";
+import { fromMenu, menuItems, pickerButton, pickerField, pickerOptions } from "./menus.ts";
 
 const VIEW = "/e2e/pages/view.html";
 /** The SWD capture with its sidecar's table, and a record of it. */
@@ -701,6 +701,29 @@ test("with two ports on one channel, the dialog says why nothing decodes by the 
   // Renamed while the dialog shows: the words follow, as the port's dropdown does.
   await names({ SWDIO: "WIRE" });
   await expect(said).toHaveText("SWCLK and SWDIO are on the same channel, WIRE.");
+});
+
+test("Enter right after typing, before the list has answered, takes the first choice for what was typed", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const d = await openAdd(view);
+  await expect(options(d).first()).toBeVisible();
+  // In one task, so no answer comes between.
+  const typed = (field: Locator, text: string) =>
+    field.evaluate((f, text) => {
+      (f as HTMLInputElement).value = text;
+      f.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }, text);
+  await typed(d.locator("input.find"), "clock");
+  await expect(d.locator(".title")).toHaveText("Add Clock");
+  await page.keyboard.press("Escape");
+  // The List's kinds, a list of the panel's.
+  await view.getByRole("button", { name: "Panel", exact: true }).click();
+  await view.getByRole("tab", { name: "List" }).click();
+  await pickerButton(view, "list").click();
+  await expect(pickerOptions(view, "list").first()).toBeVisible();
+  await typed(pickerField(view, "list"), "transfer");
+  await expect(pickerOptions(view, "list").first()).toHaveText(/^transfer$/);
 });
 
 test("a wire port's dropdown in its analysis's dialog puts it on another channel, firing tickwave-recipe once saved, and back; the name stays where it was; on the other port's channel, the dialog says why nothing decodes", async ({ page }) => {

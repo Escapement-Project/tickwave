@@ -76,6 +76,9 @@ For Rust hosts, `probe::dense_from_overview` takes the channel's known span arou
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.
 
+On a page, Enter in the list of decoders to add, or in the panel's Kinds list, takes the first choice
+for what you typed. Typed quickly, it could take one from the list as it stood before.
+
 The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
 tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
 
