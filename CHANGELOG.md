@@ -49,6 +49,9 @@ Decoding a slow or mostly silent line takes a fraction of the time it did, in th
 `tickwave decode`. With `--json`, the items of several analyses may interleave in another order; each
 analysis's own keep theirs. For Rust hosts, `HostOptions::filling` turns this on.
 
+In the native viewer, a decoder's changed setting could clear the selected item and say "The change
+leaves no such item here" where the item was still there.
+
 The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
 tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
 
@@ -80,9 +83,6 @@ others: `run::frames` for the UART, `run::edges` for `cjtag::Cjtag` and `clock::
 each was built from is gone from their modules: SWD's `Recogniser`, `Track`, `Transfer`, `Rise` and
 `BadSetting`, JTAG's `Tap`, `Clocked` and `Inputs`, and cJTAG's `Oscan`, `Lines`, `Change`, `Feed`
 and `JtagOnCjtag`.
-
-In the native viewer, a decoder's changed setting could clear the selected item and say "The change
-leaves no such item here" where the item was still there.
 
 A page that shows a recording while it's replaced on its server says so and asks for a reload, where
 it could draw parts of both versions.
