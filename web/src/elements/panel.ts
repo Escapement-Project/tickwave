@@ -6,7 +6,7 @@
 // controls' words, and fits them to its rows. Each tab's secondary actions are in its ⋯ menu,
 // and each choice among several is one control: a dropdown, or a list filtered as the reader types.
 
-import type { AnalysisInfo, ItemAt, ItemKey, ListPage, Ranked, Selected, SpanListed, TextPage } from "../decode/protocol.ts";
+import type { AnalysisInfo, Finding, FoundPage, ItemAt, ItemKey, ListPage, Ranked, Selected, SpanListed, TextPage } from "../decode/protocol.ts";
 import { CUT_WORDS } from "./ends.ts";
 import { sameKey } from "../render/decoded.ts";
 import { el, held } from "./dom.ts";
@@ -65,12 +65,18 @@ export const PANEL_CSS = `
 .panel .tab-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding-bottom: 4px; }
 .panel .tab-bar .group { display: flex; align-items: center; gap: 6px; flex: none; }
 .panel .tab-bar .group.end { flex: 1 0 auto; }
-.panel .tab-bar .grow { flex: 1 1 0; min-width: 0; text-align: end; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+/* What it did takes only the room left over: its words coming wrap nothing. */
+.panel .tab-bar .grow { flex: 1 1 0; width: 0; min-width: 0; text-align: end; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: var(--ink-2, GrayText); }
 .panel .tab-bar select, .panel .tab-bar button { flex: none; }
 .panel .tab-bar .spans { display: contents; }
 .panel .cite .menu-button { min-height: 22px; padding: 0 7px; }
+.panel .find { font: inherit; box-sizing: border-box; flex: none; width: 100%; min-height: 24px; margin: 0 0 4px; padding: 1px 6px;
+  border: 1px solid var(--rule, GrayText); border-radius: 4px; background: var(--page, Canvas); color: inherit; }
+.panel .find:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -2px; }
 .panel .tab-note { min-height: ${PANEL_ROW}px; }
+.panel .why { margin: 0; color: var(--ink-2, GrayText); }
+.panel .why:empty { display: none; }
 .panel .rows { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .panel .rows:focus-visible { outline-offset: -2px; }
 .panel .spacer { position: relative; }
@@ -78,12 +84,11 @@ export const PANEL_CSS = `
   white-space: nowrap; overflow: hidden; cursor: pointer; box-sizing: border-box; }
 .panel .row:hover, .panel .row.active { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .panel .row.picked { outline: 1px solid var(--ink, CanvasText); outline-offset: -1px; border-radius: 2px; }
-.panel .row .time { color: var(--ink-2, GrayText); flex: none; }
+.panel .row .time { color: var(--ink-2, GrayText); flex: none; min-width: var(--time-width, auto); }
 /* As wide as the analysis's widest kind, measured once a list, so the labels stay put. */
 .panel .row .kind { color: var(--ink-2, GrayText); flex: none; width: var(--kind-width, auto); }
 .panel .row .label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .panel .row .mark { flex: none; color: var(--attention-ink, CanvasText); font-weight: 600; }
-.panel .rows.text .row .time { min-width: var(--time-width, auto); }
 .panel .row .char:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .panel .row .char.doubted { color: var(--attention-ink, CanvasText); text-decoration: underline; }
 /* The selected item's characters, outlined in ink as its box is on the track. */
@@ -150,7 +155,17 @@ export interface PanelHost {
   listSpan(analysis: number, span: readonly [number, number] | null, text?: boolean): Promise<SpanListed | null>;
   /** Where that span stands as the decode last said, while it decodes. */
   listing(): SpanListed | null;
+  /** Has the decode find what `typed` spells among the analysis's items, over `span` or the whole
+   * capture, in place of what it looked for: whether it looks for anything. */
+  find(analysis: number, span: readonly [number, number] | null, typed: string): Promise<boolean>;
+  /** Rows of what it has found so far; null where it looks for nothing. */
+  found(hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<FoundPage | null>;
+  /** Where the find stands as the decode last said. */
+  finding(): Finding | null;
 }
+
+/** What the List's box takes, as egui's says it. */
+const FIND_TAKES = 'Items side by side that hold these words, such as 0x1A 0x20. "Text" in quotes is its bytes.';
 
 /** A row's gap between its time and its text, and its padding at either side, in CSS pixels, as
  * the panel's styles set them. */
@@ -164,13 +179,17 @@ interface Paged<T> {
   answered: boolean;
   total: number;
   reading: boolean;
-  /** Why the last answer holds no rows, as the decode says it. */
+  /** Why the last answer holds no rows, as the decode says it; of a find, why it looked no
+   * further. */
   says: string | null;
+  /** The line over a find's rows, and whether it is its last. */
+  line: string;
+  over: boolean;
   rows: Map<number, T>;
   asked: Set<number>;
 }
 
-const paged = <T>(version: number): Paged<T> => ({ version, answered: false, total: 0, reading: false, says: null, rows: new Map(), asked: new Set() });
+const paged = <T>(version: number): Paged<T> => ({ version, answered: false, total: 0, reading: false, says: null, line: "", over: false, rows: new Map(), asked: new Set() });
 
 type ListRow = ListPage["rows"][number];
 type TextLine = TextPage["lines"][number];
@@ -246,6 +265,23 @@ export class DecodePanel {
    * moving to another analysis, has it decoded again for that one, and so has a return from the
    * Text, whose window takes its place. */
   #spanFor: number | null = null;
+  /** The List's box: one element for good, so it keeps its text as the List is drawn afresh. */
+  readonly #box: HTMLInputElement;
+  /** The analysis the decode was last asked to find in, by its place; null while it looks for
+   * nothing. */
+  #findFor: number | null = null;
+  /** Counts what the box asked for: an answer to an older text is let go. `#foundSeq` is the last
+   * answered. */
+  #findSeq = 0;
+  #foundSeq = 0;
+  /** Whether the List shows a find's rows, and where the find stood as they were last read. */
+  #found = false;
+  #foundAt = "";
+  /** Whether the List keeps all the height it may take: from the first text typed until it is drawn
+   * afresh with none, so that neither rows found nor an emptied box move what is below. */
+  #tall = false;
+  /** The item last picked from a row, which the List doesn't scroll to: it is under the pointer. */
+  #pickedRow: { readonly analysis: number; readonly key: ItemKey } | null = null;
   #list: Paged<ListRow> = paged(0);
   /** The row the keys are on, and the selection's row where the list holds it. */
   #active = -1;
@@ -340,6 +376,22 @@ export class DecodePanel {
       boundary,
     );
     this.#textMenu.button.dataset.key = "menu";
+    this.#box = el("input", "find");
+    this.#box.type = "text";
+    this.#box.dataset.key = "find";
+    this.#box.placeholder = "Find";
+    this.#box.spellcheck = false;
+    this.#box.autocomplete = "off";
+    this.#box.setAttribute("aria-label", "Find");
+    this.#box.title = FIND_TAKES;
+    this.#box.setAttribute("part", "list-find");
+    this.#box.addEventListener("input", () => this.#find());
+    this.#box.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || this.#box.value === "") return;
+      e.preventDefault();
+      this.#box.value = "";
+      this.#find();
+    });
     this.#kinds = new Picker("list", "Kinds", (typed) => this.#kindChoices(typed), (c) => this.#takeKind(c), boundary, true);
     this.#kinds.button.dataset.key = "kinds";
     this.el.append(this.#selectedMenu.list, this.#listMenu.list, this.#textMenu.list, this.#kinds.list);
@@ -368,10 +420,12 @@ export class DecodePanel {
     this.open(null);
   }
 
-  /** Put away, as it was, until opened again. The List's span is let go. */
+  /** Put away, as it was, until opened again. The List's span is let go, and so is its find, whose
+   * text stays to be found again. */
   close(): void {
     this.el.hidden = true;
     for (const p of [this.#selectedMenu, this.#listMenu, this.#textMenu, this.#kinds]) p.close(false);
+    this.#dropFind();
     this.#toWindow();
     this.#letWindowGo();
     this.#host.shown(false);
@@ -394,6 +448,11 @@ export class DecodePanel {
     this.#spanState = null;
     this.#spanFor = null;
     this.#spanSeq++;
+    this.#box.value = "";
+    this.#findFor = null;
+    this.#foundSeq = ++this.#findSeq;
+    this.#found = false;
+    this.#tall = false;
     this.#noWindow();
     this.#shown = "";
     this.#shownCitation = null;
@@ -405,7 +464,7 @@ export class DecodePanel {
   /** The analyses were added, left out or bound afresh: the selection, and the analyses the List
    * and the Text show, keep what they stood for at `place` of their place before, which is null
    * for one left out; one left out goes. The List's span is decoded again for the analyses as
-   * they are. The panel stays as it is, on its tab. */
+   * they are; the decode starts its find over by itself. The panel stays as it is, on its tab. */
   tracksChanged(place: (k: number) => number | null): void {
     const s = this.#selected;
     this.#selected = s && moved(s, place);
@@ -420,7 +479,8 @@ export class DecodePanel {
     this.#text = paged(this.#text.version + 1);
     this.#noWindow();
     this.#spanFor = null;
-    if (this.#spanAt && this.#tab !== "text") this.#askSpan();
+    this.#findFor = this.#findFor === null ? null : place(this.#findFor);
+    if (this.#spanAt && this.#tab !== "text" && this.#box.value === "") this.#askSpan();
     if (!this.el.hidden) this.#render();
   }
 
@@ -430,8 +490,16 @@ export class DecodePanel {
   }
 
   /** The passes went on: the List says how far its span has decoded, and the Text how far its
-   * window has. */
+   * window has; and a find that went on has its rows read again. */
   progressed(): void {
+    if (this.#found && this.#listShown()) {
+      const at = JSON.stringify(this.#host.finding());
+      if (at !== this.#foundAt) {
+        this.#foundAt = at;
+        this.#again();
+      }
+      return;
+    }
     const now = this.#host.listing();
     if (this.#windowed && now?.tab === "text" && now.says && !this.#text.total) {
       this.#text.says = now.says;
@@ -456,6 +524,9 @@ export class DecodePanel {
     const listed = this.#listAnalysis();
     this.#selected = s;
     this.#why = s ? null : why;
+    const from = this.#pickedRow;
+    const here = from !== null && s !== null && from.analysis === s.analysis && sameKey(from.key, s.key);
+    if (!here) this.#pickedRow = null;
     if (this.el.hidden) return;
     if (this.#tab === "selected") {
       if (JSON.stringify([s, this.#why]) !== this.#shown) this.#renderSelected();
@@ -463,7 +534,8 @@ export class DecodePanel {
     else if (this.#tab === "list" && moved) {
       // The span choices follow the selection: the selected session's comes and goes with it.
       this.#renderSpans();
-      this.#fetchList(true, true);
+      // The window's own List goes with the window, which a pick can move: it scrolls to the item.
+      this.#fetchList(true, !(here && (this.#found || this.#spanAt !== null)));
     } else if (this.#tab === "text") this.#drawRows();
   }
 
@@ -475,14 +547,18 @@ export class DecodePanel {
   /** What the decode holds changed: the list and the text read again where they show, at most
    * every `REFRESH_MS`, and once more after the last change. */
   refresh(): void {
+    // A span decoded for the List alone changes with no window, and a find goes on by itself.
+    if (this.#tab === "list" && (this.#spanAt || this.#found)) return;
+    this.#again();
+  }
+
+  #again(): void {
     if (this.el.hidden || (this.#tab !== "list" && this.#tab !== "text") || this.#refreshTimer) return;
-    // A span decoded for the List alone changes with no window.
-    if (this.#tab === "list" && this.#spanAt) return;
     const wait = this.#refreshedAt + REFRESH_MS - performance.now();
     if (wait > 0) {
       this.#refreshTimer = window.setTimeout(() => {
         this.#refreshTimer = 0;
-        this.refresh();
+        this.#again();
       }, wait);
       return;
     }
@@ -514,7 +590,13 @@ export class DecodePanel {
     const max = `${px}px`;
     if (this.#body.style.maxHeight === max) return;
     this.#body.style.maxHeight = max;
+    this.#fit();
     if (!this.el.hidden) this.#drawRows();
+  }
+
+  /** The content's height: its own, or all it may take where the List keeps that. */
+  #fit(): void {
+    this.#body.style.height = this.#tall && this.#tab === "list" ? this.#body.style.maxHeight : "";
   }
 
   #renderBar(): void {
@@ -552,6 +634,8 @@ export class DecodePanel {
   #render(): void {
     this.#rowsEl = null;
     if (this.#tab !== "text") this.#letWindowGo();
+    this.#tall = this.#box.value !== "";
+    this.#fit();
     if (this.#tab === "selected") this.#renderSelected();
     else if (this.#tab === "list") this.#renderList();
     else this.#renderText();
@@ -761,7 +845,6 @@ export class DecodePanel {
           String(a),
           (v) => {
             this.#listed = Number(v);
-            if (this.#spanAt) this.#askSpan();
             this.#renderList();
           },
         ),
@@ -777,6 +860,7 @@ export class DecodePanel {
     this.#sayKinds();
     const note = el("div", "note tab-note");
     note.setAttribute("aria-live", "polite");
+    const why = el("p", "why");
     const rows = el("div", "rows");
     rows.tabIndex = 0;
     rows.setAttribute("role", "listbox");
@@ -785,11 +869,16 @@ export class DecodePanel {
     rows.addEventListener("scroll", () => this.#drawRows());
     rows.addEventListener("keydown", (e) => this.#listKey(e));
     this.#rowsEl = rows;
-    this.#body.replaceChildren(bar, note, rows);
+    this.#body.replaceChildren(bar, this.#box, note, why, rows);
     this.#renderSpans();
+    this.#timeWidth(rows);
     this.#kindWidth();
-    if (this.#spanAt && this.#spanFor !== a) this.#askSpan();
-    this.#relist();
+    // The analysis listed is the one looked in.
+    if (this.#box.value !== "" && this.#findFor !== a) this.#find();
+    else {
+      if (this.#spanAt && !this.#found && this.#spanFor !== a) this.#askSpan();
+      this.#relist();
+    }
     this.#refocus(focused);
   }
 
@@ -815,7 +904,8 @@ export class DecodePanel {
   #chooseSpan(span: ListedSpan): void {
     if (span === "window") {
       this.#toWindow();
-      this.#relist();
+      if (this.#box.value !== "") this.#find();
+      else this.#relist();
       return;
     }
     const { selection, cursors, item } = this.#host.spans();
@@ -824,6 +914,11 @@ export class DecodePanel {
     this.#span = span;
     this.#spanAt = at;
     this.#spanWords = span === "item" && item ? `the ${item.kind}` : "";
+    if (this.#box.value !== "") {
+      this.#spanFor = null;
+      this.#find();
+      return;
+    }
     this.#askSpan();
     this.#relist();
   }
@@ -838,6 +933,46 @@ export class DecodePanel {
     this.#spanFor = null;
     this.#spanSeq++;
     void this.#host.listSpan(a, null).catch(() => {});
+  }
+
+  /** Has the decode find what the box holds, over the analysis and the span the List lists, in place
+   * of what it looked for, whose rows and line go at once. With nothing typed, the List is back as
+   * it was. */
+  #find(): void {
+    const seq = ++this.#findSeq;
+    const a = this.#listAnalysis();
+    const typed = this.#box.value;
+    // Rows asked for before are another text's.
+    this.#list = paged(this.#list.version + 1);
+    this.#drawList();
+    this.#findFor = typed === "" ? null : a;
+    // The find looks in the span itself, and waits while the List's is decoded.
+    if (typed !== "" && this.#spanAt && this.#spanState?.state !== "listed" && this.#spanFor !== null) {
+      this.#spanFor = null;
+      this.#spanSeq++;
+      void this.#host.listSpan(a, null).catch(() => {});
+    }
+    const take = (looks: boolean) => {
+      if (seq !== this.#findSeq) return;
+      this.#foundSeq = seq;
+      this.#found = looks;
+      this.#foundAt = "";
+      if (!this.#listShown()) return;
+      this.#tall ||= looks;
+      this.#fit();
+      if (!looks && this.#spanAt && this.#spanFor !== this.#listAnalysis()) this.#askSpan();
+      this.#relist(!looks);
+    };
+    void this.#host.find(a, this.#spanAt, typed).then(take, () => take(false));
+  }
+
+  /** The decode's find let go, its text kept in the box. */
+  #dropFind(): void {
+    if (this.#findFor === null) return;
+    this.#foundSeq = ++this.#findSeq;
+    this.#findFor = null;
+    this.#found = false;
+    void this.#host.find(this.#listAnalysis(), null, "").catch(() => {});
   }
 
   /** Asks the decode for the List's span over the analysis listed; once it is listed, or too
@@ -863,16 +998,43 @@ export class DecodePanel {
     );
   }
 
-  /** The List read afresh: its rows asked for again, from the top or the selection's row. */
-  #relist(): void {
+  /** The List read afresh: its rows asked for again, from the top or, with `scroll`, the
+   * selection's row. */
+  #relist(scroll = true): void {
     this.#list = paged(this.#list.version + 1);
     this.#active = -1;
     this.#picked = null;
-    if (this.#spanAt && this.#spanState?.state !== "listed") {
+    if (!this.#found && this.#spanAt && this.#spanState?.state !== "listed") {
       this.#drawList();
       return;
     }
-    this.#fetchList(true, true);
+    this.#fetchList(true, scroll);
+  }
+
+  /** Rows of what the List shows, and the row of `item`: a find's, or the analysis's over the span
+   * or the window. */
+  #page(rows: readonly [number, number], item: ItemKey | null): Promise<ListPage | FoundPage | null> {
+    const a = this.#listAnalysis();
+    const hidden = [...(this.#hidden.get(a) ?? [])];
+    return this.#found ? this.#host.found(hidden, this.#conditions, rows, item) : this.#host.list(a, hidden, this.#conditions, rows, item, this.#spanAt !== null);
+  }
+
+  /** How wide `text` stands in `rows` as a part `cls` of a row. */
+  #wide(rows: HTMLElement, cls: string, text: string): number {
+    const s = el("span", cls, text);
+    s.style.position = "absolute";
+    s.style.visibility = "hidden";
+    rows.append(s);
+    const w = s.getBoundingClientRect().width;
+    s.remove();
+    return w;
+  }
+
+  /** The times' column as wide as the widest time, whatever the rows' own: its width. */
+  #timeWidth(rows: HTMLElement): number {
+    const time = Math.ceil(this.#wide(rows, "time figures", this.#host.widestTime() ?? "000.000000\u00a0ms"));
+    rows.style.setProperty("--time-width", `${time}px`);
+    return time;
   }
 
   /** The kinds' column as wide as the analysis's widest kind. */
@@ -933,12 +1095,9 @@ export class DecodePanel {
    * where the List names each row's, its label, and "!" where its track marks it, tab-separated.
    * Null while the decode is still being read, as the List then says. */
   async #rowsText(): Promise<string | null> {
-    const a = this.#listAnalysis();
-    const hidden = [...(this.#hidden.get(a) ?? [])];
-    const span = this.#spanAt !== null;
-    const first = await this.#host.list(a, hidden, this.#conditions, [0, 1], null, span);
+    const first = await this.#page([0, 1], null);
     if (!first || first.reading) return null;
-    const page = await this.#host.list(a, hidden, this.#conditions, [0, first.total], null, span);
+    const page = await this.#page([0, first.total], null);
     if (!page || page.reading || page.header === null) return null;
     // Rows and header as present writes them, as egui's List copies them.
     return [page.header, ...page.rows.map((r) => r.tabbed)].map((l) => `${l}\n`).join("");
@@ -963,20 +1122,23 @@ export class DecodePanel {
    * selection's row is, and with `scroll`, scrolls the list to it, near the middle, the keys on
    * it. */
   #fetchList(find = false, scroll = false): void {
-    const a = this.#listAnalysis();
-    const hidden = [...(this.#hidden.get(a) ?? [])];
-    const span = this.#spanAt !== null;
-    if (span && this.#spanState?.state !== "listed") return;
+    // Until the decode has taken the text last typed, its rows are the text's before.
+    if (this.#foundSeq !== this.#findSeq) return;
+    if (!this.#found && this.#spanAt && this.#spanState?.state !== "listed") return;
     const s = this.#selected;
-    const item = find && s && s.analysis === a ? s.key : null;
-    const [from, to] = this.#onScreen();
-    const start = item ? from : this.#firstMissing(this.#list, from, to);
-    if (start === null) return;
+    const item = find && s && s.analysis === this.#listAnalysis() ? s.key : null;
     const list = this.#list;
+    // A find's rows start at the top, whatever is scrolled to of those they replace.
+    const [from, to] = this.#found && !list.answered ? [0, PAGE] : this.#onScreen();
+    const start = item ? from : this.#firstMissing(list, from, to);
+    if (start === null) return;
     const version = list.version;
     for (let i = start; i < start + PAGE; i++) list.asked.add(i);
-    void this.#host.list(a, hidden, this.#conditions, [start, start + PAGE], item, span).then((page) => {
+    void this.#page([start, start + PAGE], item).then((page) => {
       if (!page || this.#list.version !== version || this.#tab !== "list") return;
+      const by = "line" in page ? this.#shifted(start, page) : 0;
+      if (by !== 0) list.rows.clear();
+      if ("line" in page) [list.line, list.over] = [page.line, page.over];
       list.answered = true;
       list.total = page.total;
       list.reading = page.reading;
@@ -984,12 +1146,32 @@ export class DecodePanel {
       if (page.reading) list.asked.clear();
       page.rows.forEach((r, k) => list.rows.set(start + k, r));
       if (find) this.#picked = page.row;
+      if (by !== 0) {
+        if (this.#active >= 0) this.#active += by;
+        this.#rowsEl!.querySelector<HTMLElement>(".spacer")!.style.height = `${list.total * PANEL_ROW}px`;
+        this.#rowsEl!.scrollTop += by * PANEL_ROW;
+      }
       if (scroll && page.row !== null) {
         this.#active = page.row;
         this.#scrollTo(page.row, true);
       }
       this.#drawRows();
     });
+  }
+
+  /** How many rows a find's page from `start` puts before the first on screen, which then keeps its
+   * place; a find's first page goes to the top. */
+  #shifted(start: number, page: ListPage): number {
+    const r = this.#rowsEl;
+    if (!r) return 0;
+    if (!this.#list.answered) {
+      r.scrollTop = 0;
+      return 0;
+    }
+    const [first] = this.#onScreen();
+    const top = this.#list.rows.get(first);
+    const at = top ? page.rows.findIndex((x) => sameKey(x.key, top.key)) : -1;
+    return at < 0 ? 0 : start + at - first;
   }
 
   #firstMissing<T>(p: Paged<T>, from: number, to: number): number | null {
@@ -1020,9 +1202,10 @@ export class DecodePanel {
     else if (this.#tab === "text" && this.#rowsEl) this.#drawText(this.#rowsEl);
   }
 
-  /** What the List's line says, as the decode says it: how its span stands while it isn't
-   * listed, else why it shows no rows; empty while it shows them. */
+  /** What the List's line says, as the decode says it: what a find has found; else how its span
+   * stands while it isn't listed, or why it shows no rows; empty while it shows them. */
   #listSays(): string {
+    if (this.#found) return this.#list.line;
     if (this.#spanAt && this.#spanState?.state !== "listed") return this.#spanState?.says ?? "";
     return this.#list.says ?? "";
   }
@@ -1031,9 +1214,15 @@ export class DecodePanel {
     const r = this.#rowsEl;
     if (!r) return;
     const list = this.#list;
-    const note = this.#body.querySelector<HTMLElement>(".tab-note");
+    const note = this.#body.querySelector<HTMLElement>(".tab-note")!;
     const say = this.#listSays();
-    if (note && note.textContent !== say) note.textContent = say;
+    // A screen reader hears where a find ends, not each count on the way.
+    note.setAttribute("aria-live", this.#found && !list.over ? "off" : "polite");
+    if (note.textContent !== say) note.textContent = say;
+    // Why a find looked no further, in the rows' place where there are none.
+    const why = (this.#found && list.says) || "";
+    note.title = list.total > 0 ? why : "";
+    this.#body.querySelector(".why")!.textContent = list.total > 0 ? "" : why;
     const spacer = r.querySelector<HTMLElement>(".spacer")!;
     spacer.style.height = `${list.total * PANEL_ROW}px`;
     const [from, to] = this.#onScreen();
@@ -1072,6 +1261,7 @@ export class DecodePanel {
   }
 
   #pick(row: ListRow): void {
+    this.#pickedRow = { analysis: this.#listAnalysis(), key: row.key };
     this.#host.go({ analysis: this.#listAnalysis(), key: row.key, start: row.start, end: row.end, frameEnd: row.frameEnd });
   }
 
@@ -1175,21 +1365,11 @@ export class DecodePanel {
    * onto the rows under it rather than running off the panel's edge. Its time's width is set on
    * `rows`, so a line's later rows, which carry none, stand where its first row's text does. */
   #textColumns(rows: HTMLElement): number {
-    const probe = (cls: string, text: string) => {
-      const s = el("span", cls, text);
-      s.style.position = "absolute";
-      s.style.visibility = "hidden";
-      rows.append(s);
-      const w = s.getBoundingClientRect().width;
-      s.remove();
-      return w;
-    };
     // The widest a character shows, as a byte not printable shows: \xff.
-    const char = probe("label figures", "\\xff".repeat(8)) / 32;
-    const time = Math.ceil(probe("time figures", this.#host.widestTime() ?? "000.000000\u00a0ms"));
-    rows.style.setProperty("--time-width", `${time}px`);
+    const char = this.#wide(rows, "label figures", "\\xff".repeat(8)) / 32;
+    const time = this.#timeWidth(rows);
     // Each row keeps room for its mark.
-    const room = rows.clientWidth - time - probe("mark", "!") - 2 * TEXT_GAP - 2 * TEXT_PAD;
+    const room = rows.clientWidth - time - this.#wide(rows, "mark", "!") - 2 * TEXT_GAP - 2 * TEXT_PAD;
     return char > 0 && room > 0 ? Math.max(8, Math.floor(room / char)) : 0;
   }
 

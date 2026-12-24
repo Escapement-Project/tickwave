@@ -124,6 +124,12 @@ pub fn rank(typed: &str, choices: &str) -> Result<String, JsError> {
     Ok(serde_json::json!({"order": order, "matched": matched}).to_string())
 }
 
+/// `span`, a JSON `[start, end]` of ticks on the axis.
+fn read_span(span: &str) -> Result<std::ops::Range<i64>, JsError> {
+    let [a, b]: [f64; 2] = serde_json::from_str(span).map_err(err)?;
+    Ok(a as i64..b as i64)
+}
+
 /// `shape`, a JSON array of `{channel, by, keep}` (`Shaped`).
 fn read_shape(shape: &str) -> Result<Vec<Shaped>, JsError> {
     serde_json::from_str(shape).map_err(|e| err(format!("the shape: {e}")))
@@ -168,9 +174,9 @@ impl DecodeSession {
         let with = BindWith {
             cache: file.cache.clone(),
             ladders,
-            list_at_most: escapement_tickwave_present::decoding::LIST_ITEMS_AT_MOST,
             generators,
             shape: read_shape(shape)?,
+            ..BindWith::default()
         };
         let s = Session::bind_with(Arc::clone(&file.held), &tables, aliases, with).map_err(err)?;
         Ok(DecodeSession { s })
@@ -351,12 +357,8 @@ impl DecodeSession {
     /// the List reads that the file doesn't hold yet (`Session::list_plan`).
     #[wasm_bindgen(js_name = listPlan)]
     pub fn list_plan(&self, analysis: usize, span: &str) -> Result<String, JsError> {
-        let [a, b]: [f64; 2] = serde_json::from_str(span).map_err(err)?;
-        Ok(self
-            .s
-            .list_plan(analysis, a as i64..b as i64)
-            .map_err(err)?
-            .to_string())
+        let span = read_span(span)?;
+        Ok(self.s.list_plan(analysis, span).map_err(err)?.to_string())
     }
 
     /// Has analysis `analysis`'s chain decode `span`, `[start, end]` on the axis, for the Text
@@ -369,19 +371,64 @@ impl DecodeSession {
         span: Option<String>,
     ) -> Result<(), JsError> {
         let tab = if text { SpanFor::Text } else { SpanFor::List };
-        let span = match span {
-            Some(s) => {
-                let [a, b]: [f64; 2] = serde_json::from_str(&s).map_err(err)?;
-                Some(a as i64..b as i64)
-            }
-            None => None,
-        };
+        let span = span.as_deref().map(read_span).transpose()?;
         self.s.list_span(tab, analysis, span).map_err(err)
     }
 
     /// Where the List's span stands (`Session::listing`).
     pub fn listing(&self) -> String {
         self.s.listing().to_string()
+    }
+
+    /// Finds what `typed` spells among analysis `analysis`'s items, over `span`, `[start, end]` on
+    /// the axis, or the whole capture (`Session::find`). Whether it looks for anything.
+    pub fn find(
+        &mut self,
+        analysis: usize,
+        span: Option<String>,
+        typed: &str,
+    ) -> Result<bool, JsError> {
+        let span = span.as_deref().map(read_span).transpose()?;
+        Ok(self.s.find(analysis, span, typed))
+    }
+
+    /// Whether the find waits for the bytes its next piece reads (`Session::find_waits`).
+    #[wasm_bindgen(js_name = findWaits)]
+    pub fn find_waits(&self) -> bool {
+        self.s.find_waits()
+    }
+
+    /// The bytes the find's next piece reads that the file doesn't hold yet, and where that piece
+    /// ends (`Session::find_plan`).
+    #[wasm_bindgen(js_name = findPlan)]
+    pub fn find_plan(&self) -> Result<String, JsError> {
+        Ok(self.s.find_plan().map_err(err)?.to_string())
+    }
+
+    /// The find reads its piece that ends at `to` on the axis, now fetched (`Session::find_on`).
+    #[wasm_bindgen(js_name = findOn)]
+    pub fn find_on(&mut self, to: f64) {
+        self.s.find_on(to as i64);
+    }
+
+    /// Where the find stands (`Session::finding`).
+    pub fn finding(&self) -> String {
+        self.s.finding().to_string()
+    }
+
+    /// Rows `from..to` of what the find has found, and the row of `item`, a key or null
+    /// (`Session::found`).
+    pub fn found(
+        &self,
+        hidden: Vec<u16>,
+        conditions: bool,
+        from: usize,
+        to: usize,
+        item: &str,
+    ) -> Result<String, JsError> {
+        let item: Option<Key> = serde_json::from_str(item).map_err(err)?;
+        let page = self.s.found(&hidden, conditions, from..to, item);
+        Ok(page.to_string())
     }
 
     pub fn text(&self, analysis: usize, from: usize, to: usize, columns: usize) -> String {

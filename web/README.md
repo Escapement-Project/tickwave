@@ -264,7 +264,8 @@ converter is built, `swd-long.tickwave`: 48 ms of synthetic SWD converted from a
 RX with one framing error in it. And it writes decode records into recordings with
 `tickwave decode --record`: `decoding.record.tickwave` with `decoding.bundle.tickwave`'s own table,
 `swd-long.record.tickwave` with SWD, and `jtag-dap.record.tickwave` and `cjtag.record.tickwave` with
-the recipes above. For persistence views it writes `persistence.bundle.tickwave`,
+the recipes above. `swd-longer.record.tickwave` is 384 ms of the same SWD, 2.9 MB, which a find in
+the List reads in several pieces. For persistence views it writes `persistence.bundle.tickwave`,
 `swd-long.tickwave` with an SWD table and three views bundled, and
 `persistence-analog.bundle.tickwave`, the overlaid rails of `overlaid.tickwave` with two.
 
@@ -736,6 +737,22 @@ waits for it. A span of more than 150,000 items, every analysis of its chain cou
 and the List says about how many it holds. Going back to the window, choosing another span or
 putting the panel away lets the span's decode go.
 
+The Find box under the dropdowns lists the items that say what the reader types, in place of the
+others. It looks through the whole capture where the List is of the window, and through the span
+where it's of one. Words match in the order the items stand along a row of the track, and `"text"`
+in quotes matches its bytes, so `0x1A 0x20` finds a 0x1A with a 0x20 right after it. Each row is a
+match, named by its items, and selecting it selects the first of them. The line over the rows says
+how many are found and how far the find has looked. It's a live region for a screen reader once the
+find is over, and stays quiet while it runs. New rows go below those there, so nothing moves, and a
+find ends at 10,000 rows. The box keeps its text as the reader changes tab or puts the panel away.
+Choosing another analysis or span finds the same text there, and a changed setting finds it again. A
+recording opened in the view's place empties it.
+
+A find reads the capture from its start, whatever the window shows. With a decode record it fetches
+the blocks it needs, at most 1 MiB at a time, and a pan or a zoom stops that fetch and goes first.
+Without one it follows the pass and fetches nothing of its own, so a short capture's rows come
+together as the pass ends. Until something is typed, nothing is fetched or decoded for it.
+
 A Kinds button opens a list of the analysis's kinds, filtered as the reader types, each ticked while
 the List shows it. At its top is "marked only", which shows only the items their tracks mark: those
 decoding cut short, or that hold a value it couldn't know. The button says how many are shown, as
@@ -746,8 +763,9 @@ The List's ⋯ menu holds Copy the rows, which copies the rows the List shows as
 naming each column, then a row a line, its columns tab-separated: the item's start in milliseconds
 as a plain number, its kind where the List names each row's, its label, and "!" where the track
 marks it. The line beside the menu says "Copied 120 rows" for a moment. Download as `wire.tsv`,
-named after the analysis's id, saves the same. Both wait for a row, so where the window counts an
-analysis's items, zoomed out, the List says to zoom in to list them.
+named after the analysis's id, saves the same. While something is typed, both give the find's rows.
+Both wait for a row, so where the window counts an analysis's items, zoomed out, the List says to
+zoom in to list them.
 
 Text shows the lines an analysis's text kind declares, where one does, the analysis chosen from a
 dropdown where several do. MEM-AP's reads give theirs, each read's bytes in memory order, so a
@@ -831,20 +849,22 @@ one fires `tickwave-recipe`.
 
 A row, the stepper's ‹ and ›, a link or a reader selects its item. Where the window doesn't show the
 item whole, the plot moves to it: the window keeps its span with the item in its middle, or fits an
-item longer than it with a quarter of the item's length either side. A row of a span the List
-decoded for itself moves the plot first, and the item is selected from the window the plot then
-shows. A click on a track never moves the plot.
+item longer than it with a quarter of the item's length either side. A row of a find, or of a span
+the List decoded for itself, moves the plot first, and the item is selected from the window the plot
+then shows. Where the tracks only count the window's items, the plot zooms in to the item, as Zoom
+to it does. The row stays where it is in the List. A click on a track never moves the plot.
 
 Tab reaches the panel's tabs after the plot, and the arrow keys move between them. Beside the rows,
 the readout comes between, as it sits under the plot. In List, up and down move along the rows and
-Enter selects one. A ⋯ menu opens from its button with Enter, a click, or the down or up arrow, at
-its first or last item. The arrows, Home and End move along it, Enter takes an item, and Escape
-closes it, giving the focus back to the button. Each ⋯ is named for its place to a screen reader:
-"More for the view", "More for the List" and so on. A filtered list takes the focus in its field,
-where typing filters it, the arrows move along it, Enter takes the lit choice, and Escape closes
-it. Escape anywhere else in the panel gives the focus back to the plot. Tab reaches each decoded
-track's name after the plot's row handles. Enter opens its dialog, and Tab goes on to its grip,
-then its ⋯. A key the dialog, a menu or a track's controls act on reaches the page marked as handled
+Enter selects one. In the Find box, Escape empties it and keeps the focus there. A ⋯ menu opens from
+its button with Enter, a click, or the down or up arrow, at its first or last item. The arrows, Home
+and End move along it, Enter takes an item, and Escape closes it, giving the focus back to the
+button. Each ⋯ is named for its place to a screen reader: "More for the view", "More for the List"
+and so on. A filtered list takes the focus in its field, where typing filters it, the arrows move
+along it, Enter takes the lit choice, and Escape closes it. Escape anywhere else in the panel, an
+empty Find box included, gives the focus back to the plot. Tab reaches each decoded track's name
+after the plot's row handles. Enter opens its dialog, and Tab goes on to its grip, then its ⋯. A key
+the dialog, a menu or a track's controls act on reaches the page marked as handled
 (`defaultPrevented`), but none is stopped, so the page's own handlers still see it.
 
 Where the decode record doesn't give every analysis whole, a line between the toolbar and the plot
@@ -1302,15 +1322,15 @@ button is a `menu-button`, and its list a `menu`, each also named for its place:
 `toolbar-menu-button` and `toolbar-menu`, and likewise `selected-`, `list-`, `text-` and `track-` (a
 decoded track's ⋯); the Download button is a `menu-button` too. Each button that opens a filtered
 list is a `picker-button`, and its list a `picker`: `list-picker-button` and `list-picker` (Kinds).
-A decoded track's controls over its name are a `track-name`, holding its `track-grip`, its
-`track-name-button` (the name, which opens its dialog) and its ⋯. The decoder dialog is
-`decoder-dialog`, its add list's field `decoder-dialog-find` and the list `decoder-dialog-options`.
-Inside `facts`, each fact is a `fact` and also `fact-length`, `fact-channels` or `fact-size`, with a
-`fact-separator` ("; ") between two. On the inset: `inset`, `label`, `text`, `frame`, `canvas`,
-`plot` (over the canvas, what the pointer and the keys reach), `opens-at` (its "Opens here"),
-`foot`, `measure`, `reading` (what the pointer or the keys lit), `open` (Open, at the foot's end),
-`key`, `notice` and `decoded-note` (over an alias's track, why its item doesn't show). On the
-reference: `popover` and `differs` (the line on the view's settings).
+The List's Find box is `list-find`. A decoded track's controls over its name are a `track-name`,
+holding its `track-grip`, its `track-name-button` (the name, which opens its dialog) and its ⋯. The
+decoder dialog is `decoder-dialog`, its add list's field `decoder-dialog-find` and the list
+`decoder-dialog-options`. Inside `facts`, each fact is a `fact` and also `fact-length`,
+`fact-channels` or `fact-size`, with a `fact-separator` ("; ") between two. On the inset: `inset`,
+`label`, `text`, `frame`, `canvas`, `plot` (over the canvas, what the pointer and the keys reach),
+`opens-at` (its "Opens here"), `foot`, `measure`, `reading` (what the pointer or the keys lit),
+`open` (Open, at the foot's end), `key`, `notice` and `decoded-note` (over an alias's track, why its
+item doesn't show). On the reference: `popover` and `differs` (the line on the view's settings).
 
 A part an element hides stays hidden, whatever `display` a page's rule gives it. A page's slotted
 spans sit inside `title` and `facts`, and take the page's own rules.

@@ -184,6 +184,15 @@ export type DecodeRequest =
    * that go. Answers `SpanListed` once the span is decoded, holds more items than are decoded for
    * a tab, or is let go; the progress pushes say how far it is meanwhile. */
   | { id: number; op: "listSpan"; key: string; text: boolean; analysis: number; span: readonly [number, number] | null }
+  /** Finds what `typed` spells among analysis `analysis`'s items, over axis ticks [a, b) or, with
+   * null, the whole capture, in place of what the session looked for before: whether it looks for
+   * anything, as it doesn't for text of no word. The progress pushes say how it goes on (`Finding`),
+   * with any change of the decode too, which has it start over. */
+  | { id: number; op: "find"; key: string; analysis: number; span: readonly [number, number] | null; typed: string }
+  /** Rows [a, b) of what the find has found so far, its kinds `hidden` left out, or only those
+   * holding a condition, and the row of `item` where it found it: `FoundPage`, or null where there is
+   * no find. */
+  | { id: number; op: "found"; key: string; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number]; item: ItemKey | null }
   /** `choices` ranked against `typed` as a fuzzy filter does, best first, those it doesn't match
    * left out: `Ranked`. Every choice in order where `typed` is empty. */
   | { id: number; op: "rank"; typed: string; choices: readonly string[] }
@@ -252,8 +261,8 @@ export type DecodeReply = { id: number; ok: true; value: unknown } | { id: numbe
 /** What the worker sends unasked, as a bound recording's passes run. */
 export type DecodePush =
   /** How far each analysis's pass has gone, the view's line on the decode record, and where the
-   * List's span stands, at most every 100 ms while one runs. */
-  | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null; listing: SpanListed | null }
+   * List's span and its find stand, at most every 100 ms while one runs. */
+  | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null; listing: SpanListed | null; finding: Finding | null }
   /** The aliases that changed, each in place in the arrays of the bind's `aliases` (`withChanged`). */
   | { push: "aliases"; key: string; changed: readonly AliasChange[] }
   /** The analyses, when what they take from the record changes. */
@@ -378,6 +387,17 @@ export interface SpanListed {
   readonly atMost: number | null;
   /** What the tab says in place of its rows until it shows them; none where the page made it. */
   readonly says?: string | null;
+}
+
+/** Where a find stands (`find`). */
+export interface Finding {
+  /** Tells one find from the next, and from itself started over. */
+  readonly n: number;
+  /** How many matches it has found, whatever their kinds. */
+  readonly found: number;
+  /** How far on the axis it has looked. */
+  readonly at: number;
+  readonly over: boolean;
 }
 
 /** Choices ranked against what was typed: their places, best first, and the characters of each
@@ -646,6 +666,14 @@ export interface ListPage {
     readonly end: number | null;
     readonly frameEnd: number;
   }[];
+}
+
+/** Rows of a find: `says` is why it looked no further, where it fell short. */
+export interface FoundPage extends ListPage {
+  /** What it has found and how far it is, over the rows. */
+  readonly line: string;
+  /** Whether it looks no further: the line then stays as it is. */
+  readonly over: boolean;
 }
 
 export interface TextPage {

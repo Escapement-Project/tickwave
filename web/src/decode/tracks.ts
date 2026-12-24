@@ -20,6 +20,8 @@ import {
   type Cited,
   type Columns,
   type DecodePush,
+  type Finding,
+  type FoundPage,
   type ItemKey,
   type LaneAnswer,
   type ListPage,
@@ -85,6 +87,7 @@ export class ViewDecode {
   #progress: readonly Progress[] = [];
   #line: RecordLine | null = null;
   #listing: SpanListed | null = null;
+  #finding: Finding | null = null;
   #answers: (TrackAnswer | null)[] = [];
   /** The answers drawn before the last window answered, newest first, while the view may still
    * show what they drew outside it; none once the analyses change. */
@@ -176,6 +179,11 @@ export class ViewDecode {
   /** Where the List's span stands, as last told; null where the List lists the window. */
   get listing(): SpanListed | null {
     return this.#listing;
+  }
+
+  /** Where the List's find stands, as last told; null where it looks for nothing. */
+  get finding(): Finding | null {
+    return this.#finding;
   }
 
   /** Whether every analysis's pass is over, or the record gives it whole. */
@@ -347,6 +355,7 @@ export class ViewDecode {
       this.#progress = p.progress;
       this.#line = p.line;
       this.#listing = p.listing;
+      this.#finding = p.finding;
       this.#hooks.progressed?.();
       if (!was && this.over) this.#hooks.decoders?.();
       this.#askAgain();
@@ -533,6 +542,18 @@ export class ViewDecode {
     const got = await this.#decoding.listSpan(analysis, at, text);
     this.#listing = span ? got : null;
     return got;
+  }
+
+  /** Finds what `typed` spells among analysis `analysis`'s items, over axis ticks `span` or the
+   * whole capture, in place of the last find: whether it looks for anything; false before the bind. */
+  find(analysis: number, span: readonly [number, number] | null, typed: string): Promise<boolean> {
+    const at = span && ([Math.floor(span[0]), Math.ceil(span[1])] as const);
+    return this.#decoding ? this.#decoding.find(analysis, at, typed) : Promise.resolve(false);
+  }
+
+  /** Rows of what the find has found so far. */
+  found(hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<FoundPage | null> {
+    return this.#decoding ? this.#decoding.found(hidden, conditions, rows, item) : Promise.resolve(null);
   }
 
   text(analysis: number, lines: readonly [number, number], columns: number): Promise<TextPage | null> {

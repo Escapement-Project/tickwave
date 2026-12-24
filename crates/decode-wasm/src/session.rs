@@ -17,6 +17,7 @@ use escapement_tickwave_present::decoding::{
     Origin, Record, Running, SpanFor, cite, held, list_empty, not_bound, on_channels, preset_says,
     settings, tab_added, text_empty,
 };
+use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
     END_UNKNOWN, Found, Index, Kept, Lanes, READ_AT_MOST, Row, candidates, driver_paint,
@@ -38,6 +39,9 @@ pub const CACHE: usize = 64 << 20;
 /// A sequence's elements are given once every cell is this many points wide, where the page doesn't
 /// say (`Window::bit`).
 const BIT: f64 = 9.0;
+
+/// The most bytes a find's piece fetches (`BindWith::find_bytes`).
+const FIND_BYTES: u64 = 1 << 20;
 
 /// What a shaped capture's view does to one channel, as the page gives it.
 #[derive(Clone, Debug, Deserialize)]
@@ -61,6 +65,9 @@ pub struct BindWith {
     pub ladders: bool,
     /// The most items a span the List decodes for itself may hold (`DecodeOptions::list_at_most`).
     pub list_at_most: u64,
+    /// The most bytes a find fetches for a piece, where it can read as little: its first matches
+    /// then come soon, and a window's fetch shares the line with little of it.
+    pub find_bytes: u64,
     /// The names of the sidecar's generators, beside its aliases: an analysis a reader adds takes
     /// none of them as its id (`tab_added`).
     pub generators: Vec<String>,
@@ -75,6 +82,7 @@ impl Default for BindWith {
             cache: Cache::new(CACHE),
             ladders: true,
             list_at_most: LIST_ITEMS_AT_MOST,
+            find_bytes: FIND_BYTES,
             generators: vec![],
             shape: vec![],
         }
@@ -106,12 +114,24 @@ pub struct Session {
     /// The List's reading of the span it decodes for itself: its analysis's place, and its store
     /// as the panel reads it.
     listed: Option<(usize, Index)>,
+    /// What the List's box looks for, where a reader typed there; and how many times a find has
+    /// begun, for it or for a change of the decode, so that the page tells one from the next.
+    looking: Option<Looking>,
+    looked: u64,
     /// The lanes each analysis's items took in the last answer the view drew, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
     /// Whether the view draws the answer for the window last asked for (`Window::drawn`).
     drawn: bool,
     /// The name the page shows each channel under, by its recorded name, where it shows another.
     names: BTreeMap<String, String>,
+}
+
+/// What the List's box looks for: the analysis by its id, which a change of the others leaves it,
+/// and the span of the axis it looks in, none for the whole capture.
+struct Looking {
+    analysis: String,
+    span: Option<Range<i64>>,
+    query: Query,
 }
 
 /// Columns over a window, in axis ticks: `count` of them, `per` wide, from `x0`.
@@ -166,7 +186,7 @@ impl From<Id> for Key {
 
 impl Key {
     fn id(self) -> Id {
-        let mut id = Id::new(escapement_tickwave_decode::KindId(self.kind), self.anchor);
+        let mut id = Id::new(KindId(self.kind), self.anchor);
         id.disc = self.disc;
         id
     }
@@ -223,6 +243,8 @@ impl Session {
             asked: None,
             bit: BIT,
             listed: None,
+            looking: None,
+            looked: 0,
             kept: BTreeMap::new(),
             drawn: true,
             names: BTreeMap::new(),
@@ -591,6 +613,7 @@ impl Session {
         // The List's span went with the analyses it was decoded for.
         self.listed = None;
         self.kept.clear();
+        self.look();
         self.ask_again()
     }
 
@@ -801,14 +824,16 @@ impl Session {
     /// was drawn in place of another or a cited marker changed.
     pub fn step(&mut self, more: &mut dyn FnMut() -> bool) -> Result<Json, String> {
         let (mut ran, mut changed) = (false, false);
+        let mut idle = false;
         loop {
             let did = self.running.host.step().map_err(|e| e.to_string())?;
             let moved = self.running.after_step();
             changed |= moved;
             ran |= did;
             // A step with no work may have started some: the aliases' derives, which the bind
-            // leaves to the first step.
-            if !(did || moved) || !more() {
+            // leaves to the first step, or a find's next piece, which waited for a window's.
+            let rested = std::mem::replace(&mut idle, !(did || moved));
+            if rested && idle || !more() {
                 break;
             }
         }
@@ -912,6 +937,118 @@ impl Session {
             _ => "list",
         };
         json!({"tab": tab, "state": state, "done": done, "items": items, "atMost": at_most, "says": says})
+    }
+
+    /// Finds what `typed` spells among analysis `a`'s items, over `span` or the whole capture, in
+    /// place of what it looked for before; or nothing where it spells no word. Whether it looks for
+    /// anything. It reads what the worker has fetched for it (`find_plan`, `find_on`), a piece at a
+    /// time, and starts over with any change of its decode.
+    pub fn find(&mut self, a: usize, span: Option<Range<i64>>, typed: &str) -> bool {
+        self.looking = (self.running.lanes.get(a)).and_then(|lane| {
+            Some(Looking {
+                analysis: self.running.host.name(lane.id).to_owned(),
+                span,
+                query: Query::parse(typed)?,
+            })
+        });
+        self.looked += 1;
+        self.look();
+        self.looking.is_some()
+    }
+
+    /// Begins the find `looking` asks for over the analyses as bound; none where they no longer hold
+    /// its own.
+    fn look(&mut self) {
+        self.running.drop_find();
+        let r = &self.running;
+        let k = (self.looking.as_ref())
+            .and_then(|l| (r.lanes.iter()).position(|x| r.host.name(x.id) == l.analysis));
+        let Some((l, k)) = self.looking.as_ref().zip(k) else {
+            self.looking = None;
+            return;
+        };
+        let axis = l.span.clone().unwrap_or(0..r.recording.length());
+        let (query, labels) = (l.query.clone(), r.lanes[k].labels.clone());
+        // It derives nothing yet, so there is nothing to fail.
+        let _ = self.running.find_matches_fetched(k, axis, query, labels);
+    }
+
+    /// Whether the find waits for the bytes its next piece reads.
+    pub fn find_waits(&self) -> bool {
+        self.running.finding().is_some_and(|f| f.waits())
+    }
+
+    /// The bytes the find's next piece reads that the file doesn't hold yet, as `plan` gives a
+    /// window's, and where that piece ends, `to`, for `find_on`: null where no find waits.
+    pub fn find_plan(&self) -> Result<Json, String> {
+        self.held.planning();
+        let held = |o, l| self.held.holds(o, u64::from(l));
+        let planned = self.running.plan_find(self.with.find_bytes, held);
+        let missed = self.held.planned();
+        match planned {
+            Ok(piece) => {
+                let (to, ranges) = piece.unzip();
+                let ranges = self.joined(ranges.unwrap_or_default());
+                Ok(json!({"ready": true, "ranges": ranges, "to": to}))
+            }
+            Err(_) if !missed.is_empty() => {
+                Ok(json!({"ready": false, "ranges": self.joined(missed), "to": null}))
+            }
+            Err(why) => Err(why),
+        }
+    }
+
+    /// The worker has fetched the find's piece that ends at `to`: it reads that.
+    pub fn find_on(&mut self, to: i64) {
+        self.running.find_on(to);
+    }
+
+    /// Where the find stands, for the worker to tell the page as it changes: `{n, found, at,
+    /// over}`, `n` telling one find from the next and `at` how far on the axis it has looked; null
+    /// where there is none.
+    pub fn finding(&self) -> Json {
+        let Some(f) = self.running.finding() else {
+            return Json::Null;
+        };
+        json!({"n": self.looked, "found": f.found().len(), "at": f.through() as f64, "over": f.over()})
+    }
+
+    /// Rows `from..to` of what the find has found, the kinds `hidden` left out, or only those
+    /// marked, as `list` gives an analysis's items, and the `line` over them, its last once it is
+    /// `over`. `says` is why it looked no further, where it fell short. Null where there is no find.
+    pub fn found(
+        &self,
+        hidden: &[u16],
+        conditions: bool,
+        rows: Range<usize>,
+        item: Option<Key>,
+    ) -> Json {
+        let r = &self.running;
+        let Some(f) = r.finding() else {
+            return Json::Null;
+        };
+        let lane = &r.lanes[f.lane()];
+        let hidden: Vec<KindId> = hidden.iter().map(|&k| KindId(k)).collect();
+        let kinds = lane.schema.kinds.len().saturating_sub(hidden.len()) > 1;
+        let shown = f.rows(&hidden, conditions);
+        let tb = r.recording.timebase();
+        let out: Vec<Json> = (shown.iter().skip(rows.start).take(rows.len()))
+            .map(|m| {
+                let row = m.row(&lane.schema, &lane.map, tb, kinds);
+                row_json(m.id, &row, &lane.map, m.start, m.end)
+            })
+            .collect();
+        let at = item.map(Key::id);
+        let page = json!({
+            "reading": false,
+            "total": shown.len(),
+            "row": at.and_then(|id| shown.iter().position(|m| m.id == id)),
+            "header": Row::header(kinds),
+            "line": r.find_line(shown.len()),
+            "over": f.over(),
+            "says": r.find_short(),
+        });
+        joined(page, [("rows", Json::Array(out))])
     }
 
     /// What each analysis draws over the window last asked for: how many of each row's items
@@ -1346,10 +1483,7 @@ impl Session {
         if !index.read() {
             return reading;
         }
-        let hidden: Vec<escapement_tickwave_decode::KindId> = hidden
-            .iter()
-            .map(|&k| escapement_tickwave_decode::KindId(k))
-            .collect();
+        let hidden: Vec<KindId> = hidden.iter().map(|&k| KindId(k)).collect();
         let mut shown = index.shown(&hidden, conditions);
         if !span {
             let window = self.window_asked();
@@ -1370,18 +1504,7 @@ impl Session {
                     tb,
                     kinds,
                 );
-                Some(json!({
-                    "key": Key::from(id),
-                    "time": row.time,
-                    "tabbed": row.tabbed(),
-                    "kind": row.kind,
-                    "label": row.label,
-                    "condition": row.marked,
-                    "line": row.line(),
-                    "start": lane.map.axis_saturating(item.start) as f64,
-                    "end": item.end.map(|t| lane.map.axis_saturating(t) as f64),
-                    "frameEnd": lane.map.axis_saturating(item.end.unwrap_or(item.start)) as f64,
-                }))
+                Some(row_json(id, &row, &lane.map, item.start, item.end))
             })
             .collect();
         let row = item.and_then(|k| shown.row(k.id()));
@@ -1666,8 +1789,9 @@ impl Session {
     }
 
     /// Asks again for the window asked last, so `answer` gives it as a change leaves it; and keeps
-    /// the record's bytes the decode now reads.
+    /// the record's bytes the decode now reads. A find starts over with the decode it reads.
     fn ask_again(&mut self) -> Result<(), String> {
+        self.looked += 1;
         if let Some((asked, _)) = &self.asked {
             let asked = asked.clone();
             self.running.ask(&asked)?;
@@ -1778,6 +1902,24 @@ fn bound(
         Some(aliases.to_vec()),
         with.generators.clone(),
     )
+}
+
+/// Row `row` of a List as the page takes one: the item it selects, and where that starts and ends
+/// on the axis.
+fn row_json(id: Id, row: &Row, map: &Mapping, start: Tick, end: Option<Tick>) -> Json {
+    let axis = |t| map.axis_saturating(t) as f64;
+    json!({
+        "key": Key::from(id),
+        "time": row.time,
+        "tabbed": row.tabbed(),
+        "kind": row.kind,
+        "label": row.label,
+        "condition": row.marked,
+        "line": row.line(),
+        "start": axis(start),
+        "end": end.map(axis),
+        "frameEnd": axis(end.unwrap_or(start)),
+    })
 }
 
 /// An alias's marker as `Session::aliases` gives it.
