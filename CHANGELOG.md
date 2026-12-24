@@ -49,6 +49,38 @@ Decoding a slow or mostly silent line takes a fraction of the time it did, in th
 `tickwave decode`. With `--json`, the items of several analyses may interleave in another order; each
 analysis's own keep theirs. For Rust hosts, `HostOptions::filling` turns this on.
 
+The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
+tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
+
+A cJTAG Check Packet that resets the controller ends its control level and its scan format on the
+tracks, as a reset escape does. JTAG on cJTAG takes the reset too. It goes to Test-Logic-Reset, or
+to Run-Test/Idle where the controller comes up offline, and a scan the reset interrupts says so. It
+went on from the state before the reset. Test-Logic-Reset starts where the reset ends, so its id can
+differ from 0.3.0's. If an annotation cites a TAP state over cJTAG, check it. Each of its bits shows
+the time it was read at, where it said "from upstream".
+
+A window over JTAG stops once nothing more starts in it, whatever is stacked on JTAG. A TAP state
+that runs on past the window shows no end until a window reads as far as its end. An exact window
+read on for that end where JTAG-DP was stacked on JTAG.
+
+The decode records that 0.3.0 wrote are stale, and a view decodes those recordings from the start.
+`tickwave decode --record` writes them anew. The new ones are smaller for JTAG and cJTAG, and about
+as long as before for SWD.
+
+For decoder authors, a decoder can be written against `contract`: it reads its input a frame, an
+edge or an upstream item at a time, and takes no turns. `contract::run::{frames, edges, items}` make
+what `Host::add` takes of one. `Host::stopped` says where and why the host stopped a decoder that
+broke a rule, and `Host::left_open` which items it closed for one. `Got::heading` gives the label of
+an item a decoder reads. Decoders that take turns run as before, and can stack on these.
+
+For Rust hosts, the reference decoders are all written against `contract`, so
+`run::edges::<swd::Swd>()` makes what `Swd::factory` and `Swd::restorer` did, and likewise for the
+others: `run::frames` for the UART, `run::edges` for `cjtag::Cjtag` and `clock::Clock`, and
+`run::items` for those stacked on another. `jtag::makes()` makes JTAG, on the wire or on cJTAG. What
+each was built from is gone from their modules: SWD's `Recogniser`, `Track`, `Transfer`, `Rise` and
+`BadSetting`, JTAG's `Tap`, `Clocked` and `Inputs`, and cJTAG's `Oscan`, `Lines`, `Change`, `Feed`
+and `JtagOnCjtag`.
+
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.
 
@@ -107,38 +139,6 @@ held.
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.
-
-The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
-tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
-
-A cJTAG Check Packet that resets the controller ends its control level and its scan format on the
-tracks, as a reset escape does. JTAG on cJTAG takes the reset too. It goes to Test-Logic-Reset, or
-to Run-Test/Idle where the controller comes up offline, and a scan the reset interrupts says so. It
-went on from the state before the reset. Test-Logic-Reset starts where the reset ends, so its id can
-differ from 0.3.0's. If an annotation cites a TAP state over cJTAG, check it. Each of its bits shows
-the time it was read at, where it said "from upstream".
-
-A window over JTAG stops once nothing more starts in it, whatever is stacked on JTAG. A TAP state
-that runs on past the window shows no end until a window reads as far as its end. An exact window
-read on for that end where JTAG-DP was stacked on JTAG.
-
-The decode records that 0.3.0 wrote are stale, and a view decodes those recordings from the start.
-`tickwave decode --record` writes them anew. The new ones are smaller for JTAG and cJTAG, and about
-as long as before for SWD.
-
-For decoder authors, a decoder can be written against `contract`: it reads its input a frame, an
-edge or an upstream item at a time, and takes no turns. `contract::run::{frames, edges, items}` make
-what `Host::add` takes of one. `Host::stopped` says where and why the host stopped a decoder that
-broke a rule, and `Host::left_open` which items it closed for one. `Got::heading` gives the label of
-an item a decoder reads. Decoders that take turns run as before, and can stack on these.
-
-For Rust hosts, the reference decoders are all written against `contract`, so
-`run::edges::<swd::Swd>()` makes what `Swd::factory` and `Swd::restorer` did, and likewise for the
-others: `run::frames` for the UART, `run::edges` for `cjtag::Cjtag` and `clock::Clock`, and
-`run::items` for those stacked on another. `jtag::makes()` makes JTAG, on the wire or on cJTAG. What
-each was built from is gone from their modules: SWD's `Recogniser`, `Track`, `Transfer`, `Rise` and
-`BadSetting`, JTAG's `Tap`, `Clocked` and `Inputs`, and cJTAG's `Oscan`, `Lines`, `Change`, `Feed`
-and `JtagOnCjtag`.
 
 ## v0.3.0
 
