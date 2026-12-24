@@ -244,7 +244,7 @@ fn reads_links(
         else {
             return false;
         };
-        let schema = &e.definition.schema;
+        let schema = &e.definition().schema;
         (schema.kinds.iter().enumerate()).any(|(k, kind)| {
             let id = KindId(u16::try_from(k).unwrap_or(u16::MAX));
             (kinds.is_empty() || kinds.iter().any(|n| *n == kind.name)) && schema.reads_links(id)
@@ -409,7 +409,7 @@ fn wanted_kinds(
                 continue;
             }
             let has = (registry.find(&a.decoder, a.version))
-                .is_some_and(|e| e.definition.schema.kind_id(kind).is_some());
+                .is_some_and(|e| e.definition().schema.kind_id(kind).is_some());
             if has {
                 found = true;
                 wanted
@@ -626,8 +626,8 @@ pub(crate) mod tests {
     use super::*;
     use escapement_tickwave_decode::recipe::Entry;
     use escapement_tickwave_decode::{
-        Bound, Cut, Definition, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId,
-        LinkTo, Notation, Out, State, Stop, Val, Wire, WireDecoder, field, name, run,
+        Bound, Cut, Definition, Factory, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl,
+        LinkId, LinkTo, Notation, Out, State, Stop, Val, Wire, WireDecoder, field, name,
     };
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, Kept, Shaping, SourceFormat, SourceHeader,
@@ -681,8 +681,7 @@ pub(crate) mod tests {
 
     /// `H`'s decoder in a registry, `label` its track's name.
     pub(crate) fn entry<H: Hundreds>(label: &str) -> Entry {
-        let definition = Arc::new(H::definition());
-        Entry::new(definition, label, run::frames::<Every<H>>())
+        Entry::new(label, Factory::frames::<Every<H>>())
     }
 
     /// One item from tick 1010 to 3000: it starts before `--to` and stays open long after what has

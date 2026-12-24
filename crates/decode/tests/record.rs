@@ -7,7 +7,7 @@
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Options, Written};
 use escapement_tickwave_decode::{
-    Bound, Cut, Definition, KindDecl, KindId, Out, Schema, Stop, Tick, Wire, WireDecoder, run,
+    Bound, Cut, Definition, Factory, KindDecl, KindId, Out, Schema, Stop, Tick, Wire, WireDecoder,
 };
 use escapement_tickwave_view::format::header::{
     Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
@@ -90,8 +90,7 @@ impl<const FAR: bool> WireDecoder for Spans<FAR> {
 
 /// `Spans` as the only decoder.
 fn registry<const FAR: bool>() -> Registry {
-    let def = Arc::new(Spans::<FAR>::definition());
-    let entry = Entry::new(def, "Spans", run::frames::<Spans<FAR>>());
+    let entry = Entry::new("Spans", Factory::frames::<Spans<FAR>>());
     Registry {
         decoders: vec![entry],
         presets: vec![],

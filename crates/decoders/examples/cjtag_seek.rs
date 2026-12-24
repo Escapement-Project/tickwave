@@ -11,7 +11,7 @@ mod check;
 
 use clap::Parser;
 use escapement_tickwave_decode::{
-    Host, InputSpec, Keeping, Seek, Source, Span, Tick, name, run, wire::WireSource,
+    Host, InputSpec, Keeping, Seek, Source, Span, Tick, name, wire::WireSource,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_view::{Cache, Recording};
@@ -67,20 +67,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut h = Host::default();
     let c = h.add(
         name("cjtag"),
-        cjtag::definition(),
+        cjtag::factory(),
         InputSpec::Wire {
             source: Box::new(WireSource::new(rec.clone(), lines.clone())?),
             local: None,
         },
-        run::edges::<cjtag::Cjtag>(),
         &[cjtag::assume_qualified(true)],
         vec![],
     )?;
     let j = h.add(
         name("jtag"),
-        jtag::definition(),
+        jtag::factory(),
         InputSpec::Upstream(c),
-        jtag::makes(),
         &[],
         vec![],
     )?;

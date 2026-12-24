@@ -12,7 +12,7 @@ mod check;
 use check::Seen;
 use clap::Parser;
 use escapement_tickwave_decode::{
-    Host, InputSpec, Item, KindId, Schema, Status, Tick, Value, name, run, wire::WireSource,
+    Host, InputSpec, Item, KindId, Schema, Status, Tick, Value, name, wire::WireSource,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_view::{Cache, Recording};
@@ -120,12 +120,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut h = Host::default();
     let c = h.add(
         name("cjtag"),
-        cjtag::definition(),
+        cjtag::factory(),
         InputSpec::Wire {
             source: Box::new(source),
             local: None,
         },
-        run::edges::<cjtag::Cjtag>(),
         &[cjtag::assume_qualified(false)],
         vec![],
     )?;
@@ -136,9 +135,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let j = h.add(
         name("jtag"),
-        jtag::definition(),
+        jtag::factory(),
         InputSpec::Upstream(c),
-        jtag::makes(),
         &[jtag_chain],
         vec![],
     )?;

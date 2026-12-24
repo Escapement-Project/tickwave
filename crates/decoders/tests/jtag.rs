@@ -6,8 +6,8 @@ use common::jtag_wire::bits;
 use common::jtag_wire::*;
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Cut, Definition, Edge, EdgeDecoder, Element, Host, InputSpec, Item, KindId,
-    Out, Setting, Source, Span, Status, Tick, Val, Value, name, run,
+    AnalysisId, Bound, Cut, Definition, Edge, EdgeDecoder, Element, Factory, Host, InputSpec, Item,
+    KindId, Out, Setting, Source, Span, Status, Tick, Val, Value, name,
 };
 use escapement_tickwave_decoders::jtag::{self, TdoEdge};
 use escapement_tickwave_decoders::{adiv5, jtagdp, swd};
@@ -134,8 +134,8 @@ fn jtag_on(
     settings: &[(&str, Setting)],
 ) -> (Host, AnalysisId) {
     let mut h = Host::default();
-    let (def, input) = (jtag::definition(), wire(source, local));
-    let j = add(&mut h, "jtag", def, input, jtag::makes(), settings);
+    let (factory, input) = (jtag::factory(), wire(source, local));
+    let j = add(&mut h, "jtag", factory, input, settings);
     (h, j)
 }
 
@@ -931,9 +931,8 @@ fn jtag_dp_reads_only_scans_as_long_as_the_register_selected() {
     }
     s.end = s.t + 20;
     let (mut h, j) = jtag_on(s.wires(), None, &[jtag::chain(&[4])]);
-    let (def, input) = (jtagdp::definition(), InputSpec::Upstream(j));
-    let makes = run::items::<jtagdp::JtagDp>();
-    let dp = add(&mut h, "dp", def, input, makes, &[]);
+    let (factory, input) = (jtagdp::factory(), InputSpec::Upstream(j));
+    let dp = add(&mut h, "dp", factory, input, &[]);
     h.run_until(|_| false).unwrap();
     let items = of(&h, dp, &[jtagdp::TRANSFER, jtagdp::IDCODE]);
     let got: Vec<_> = (items.iter())
@@ -949,9 +948,8 @@ fn adiv5_is_refused_on_jtag_without_jtag_dp() {
     let (mut h, j) = jtag_on(dap_session().wires(), None, &[]);
     let adi = h.add(
         name("adi"),
-        adiv5::adi_definition(),
+        adiv5::adi_factory(),
         InputSpec::Upstream(j),
-        run::items::<adiv5::Adi>(),
         &[],
         vec![],
     );
@@ -1031,13 +1029,13 @@ fn a_gap_forgets_the_instructions() {
 fn dap_stack(w: impl Source + 'static) -> (Host, Vec<AnalysisId>) {
     let (mut h, j) = jtag_on(w, None, &[jtag::chain(&[4, 6])]);
     let mut ids = vec![j];
-    for (id, def, makes) in [
-        ("dp", jtagdp::definition(), run::items::<jtagdp::JtagDp>()),
-        ("adi", adiv5::adi_definition(), run::items::<adiv5::Adi>()),
-        ("mem", adiv5::mem_definition(), run::items::<adiv5::Mem>()),
+    for (id, factory) in [
+        ("dp", jtagdp::factory()),
+        ("adi", adiv5::adi_factory()),
+        ("mem", adiv5::mem_factory()),
     ] {
         let input = InputSpec::Upstream(ids[ids.len() - 1]);
-        ids.push(add(&mut h, id, def, input, makes, &[]));
+        ids.push(add(&mut h, id, factory, input, &[]));
     }
     (h, ids)
 }
@@ -1101,10 +1099,10 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     let (mut h, ids) = dap_stack(Few { of, most: 3 });
     let written = run_restored(&mut h, ids[0], 1);
     let restorers = [
-        jtag::makes(),
-        run::items::<jtagdp::JtagDp>(),
-        run::items::<adiv5::Adi>(),
-        run::items::<adiv5::Mem>(),
+        jtag::factory(),
+        jtagdp::factory(),
+        adiv5::adi_factory(),
+        adiv5::mem_factory(),
     ];
     for ((r, &a), w) in restorers.iter().zip(&ids).zip(&written) {
         refuses_broken_states(r, h.settings(a), w);
@@ -1203,12 +1201,15 @@ impl EdgeDecoder for Uneven {
 /// JTAG-DP on `Uneven` on `w`.
 fn uneven_dp(w: Wires) -> (Host, AnalysisId) {
     let mut h = Host::default();
-    let def = std::sync::Arc::new(Uneven::definition());
-    let makes = run::edges::<Uneven>();
-    let j = add(&mut h, "jtag", def, wire(w, None), makes, &[]);
-    let (def, input) = (jtagdp::definition(), InputSpec::Upstream(j));
-    let makes = run::items::<jtagdp::JtagDp>();
-    let dp = add(&mut h, "dp", def, input, makes, &[]);
+    let j = add(
+        &mut h,
+        "jtag",
+        Factory::edges::<Uneven>(),
+        wire(w, None),
+        &[],
+    );
+    let (factory, input) = (jtagdp::factory(), InputSpec::Upstream(j));
+    let dp = add(&mut h, "dp", factory, input, &[]);
     h.run_until(|_| false).unwrap();
     (h, dp)
 }

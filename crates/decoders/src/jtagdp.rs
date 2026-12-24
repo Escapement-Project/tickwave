@@ -14,12 +14,11 @@
 
 use crate::{jtag, swd};
 use escapement_tickwave_decode::{
-    Bound, Cause, Cut, CutBy, Definition, Draft, FieldId, FieldType, Got, Id, KindDecl, KindId,
-    Label, Mode, Out, Reason, Schema, SettingDecl, SettingId, Span, StackedDecoder, Status, Tick,
-    UpstreamDecl, Val, field,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Factory, FieldId, FieldType, Got, Id, KindDecl,
+    KindId, Label, Mode, Out, Reason, Schema, SettingDecl, SettingId, Span, StackedDecoder, Status,
+    Tick, UpstreamDecl, Val, field,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
 pub const TRANSFER: KindId = KindId(0);
 pub const IDCODE: KindId = KindId(1);
@@ -72,22 +71,8 @@ const TAP_INDEX: usize = 0;
 const TDI: usize = 1;
 const TDO: usize = 2;
 
-pub fn definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("jtag-dp", 1, schema())
-            .with_versions(2, 2)
-            .with_inputs([UpstreamDecl::new("scans", Mode::Whole)
-                .from(["jtag"])
-                .with_kinds(["instruction", "data"])
-                .with_fields("instruction", READS)
-                .with_fields("data", READS)
-                .about("JTAG's instructions and data, cut by its chain setting.")])
-            .with_settings(vec![
-                SettingDecl::int("tap", 0..=7, 0)
-                    .label("DP's TAP")
-                    .about("The DP's place in JTAG's chain, counting from the TAP nearest TDO."),
-            ]),
-    )
+pub fn factory() -> Factory {
+    Factory::items::<JtagDp>()
 }
 
 /// A part's bits as a number, the first shifted the lowest, where it has `len` of them, at most 64.
@@ -123,7 +108,19 @@ impl StackedDecoder for JtagDp {
     type State = Dp;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(definition())
+        Definition::new("jtag-dp", 1, schema())
+            .with_versions(2, 2)
+            .with_inputs([UpstreamDecl::new("scans", Mode::Whole)
+                .from(["jtag"])
+                .with_kinds(["instruction", "data"])
+                .with_fields("instruction", READS)
+                .with_fields("data", READS)
+                .about("JTAG's instructions and data, cut by its chain setting.")])
+            .with_settings(vec![
+                SettingDecl::int("tap", 0..=7, 0)
+                    .label("DP's TAP")
+                    .about("The DP's place in JTAG's chain, counting from the TAP nearest TDO."),
+            ])
     }
 
     fn bind(b: &Bound) -> Self {

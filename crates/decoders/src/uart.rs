@@ -36,9 +36,9 @@
 //! byte is, and the item covers the whole stretch and says why.
 
 use escapement_tickwave_decode::{
-    Bound, Cause, Cut, CutBy, Definition, Draft, Element, ElementType, FieldId, FieldType, Id,
-    KindDecl, KindId, Label, Out, PortDecl, Reason, Schema, SeqId, SettingDecl, SettingId, Span,
-    Status, Stop, Tick, TickLength, Val, Wire, WireDecoder, field, grouped, name, seq,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Element, ElementType, Factory, FieldId, FieldType,
+    Id, KindDecl, KindId, Label, Out, PortDecl, Reason, Schema, SeqId, SettingDecl, SettingId,
+    Span, Status, Stop, Tick, TickLength, Val, Wire, WireDecoder, field, grouped, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::{ops::RangeInclusive, sync::Arc};
@@ -208,48 +208,8 @@ pub fn schema() -> Schema {
     .with_open_at_most(3)
 }
 
-pub fn definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("uart", 1, schema())
-            .with_versions(1, 1)
-            .with_ports([PortDecl::new("line").about(
-                "The line one end sends on. The other direction is an analysis of its own.",
-            )])
-            .with_settings(vec![
-                SettingDecl::decimal("baud", 2, BAUDS, BAUD_DEFAULT)
-                    .label("Baud rate")
-                    .about(
-                        "The bits the line carries a second, start, parity and stop bits included.",
-                    ),
-                SettingDecl::flag("measure", false)
-                    .label("Measure the baud rate")
-                    .about(
-                        "Whether the rate is measured from the line's first bytes. The baud rate \
-                         set isn't used then.",
-                    ),
-                SettingDecl::int("data", 5..=9, 8)
-                    .label("Data bits")
-                    .about("The data bits of a byte, its parity bit not counted."),
-                SettingDecl::choice("parity", ["none", "even", "odd", "mark", "space"], 0)
-                    .label("Parity bit")
-                    .about(
-                        "The bit after the data: none, one that makes the count of ones even or \
-                         odd, or one that is always 1 (mark) or 0 (space).",
-                    ),
-                SettingDecl::choice("stop", ["1", "1.5", "2"], 0)
-                    .label("Stop bits")
-                    .about("The least time the line idles after a byte, in bits."),
-                SettingDecl::flag("msb_first", false)
-                    .label("Most significant bit first")
-                    .about(
-                        "Whether a byte's most significant bit comes first. Most lines send the \
-                         least significant first.",
-                    ),
-                SettingDecl::flag("inverted", false)
-                    .label("Inverted line")
-                    .about("Whether the line idles low, as at an RS-232 connector."),
-            ]),
-    )
+pub fn factory() -> Factory {
+    Factory::frames::<Uart>()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -579,7 +539,45 @@ impl WireDecoder for Uart {
     type Frame<'a> = Frame;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(definition())
+        Definition::new("uart", 1, schema())
+            .with_versions(1, 1)
+            .with_ports([PortDecl::new("line").about(
+                "The line one end sends on. The other direction is an analysis of its own.",
+            )])
+            .with_settings(vec![
+                SettingDecl::decimal("baud", 2, BAUDS, BAUD_DEFAULT)
+                    .label("Baud rate")
+                    .about(
+                        "The bits the line carries a second, start, parity and stop bits included.",
+                    ),
+                SettingDecl::flag("measure", false)
+                    .label("Measure the baud rate")
+                    .about(
+                        "Whether the rate is measured from the line's first bytes. The baud rate \
+                         set isn't used then.",
+                    ),
+                SettingDecl::int("data", 5..=9, 8)
+                    .label("Data bits")
+                    .about("The data bits of a byte, its parity bit not counted."),
+                SettingDecl::choice("parity", ["none", "even", "odd", "mark", "space"], 0)
+                    .label("Parity bit")
+                    .about(
+                        "The bit after the data: none, one that makes the count of ones even or \
+                         odd, or one that is always 1 (mark) or 0 (space).",
+                    ),
+                SettingDecl::choice("stop", ["1", "1.5", "2"], 0)
+                    .label("Stop bits")
+                    .about("The least time the line idles after a byte, in bits."),
+                SettingDecl::flag("msb_first", false)
+                    .label("Most significant bit first")
+                    .about(
+                        "Whether a byte's most significant bit comes first. Most lines send the \
+                         least significant first.",
+                    ),
+                SettingDecl::flag("inverted", false)
+                    .label("Inverted line")
+                    .about("Whether the line idles low, as at an RS-232 connector."),
+            ])
     }
 
     fn bind(b: &Bound) -> Self {

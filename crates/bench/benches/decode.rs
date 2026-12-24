@@ -36,7 +36,7 @@ use egui::{Pos2, RawInput, Rect, vec2};
 use escapement_tickwave_bench::{cjtag_wires, jtag_wires, log_text, uart_edges, uart_text};
 use escapement_tickwave_decode::{
     Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Setting, Source,
-    SourceError, Span, Status, Store, Tick, TickLength, Window, name, run,
+    SourceError, Span, Status, Store, Tick, TickLength, Window, name,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};
@@ -253,21 +253,19 @@ fn cjtag_keeping(keep: Vec<Span>) -> Host {
     let c = h
         .add(
             name("cjtag"),
-            cjtag::definition(),
+            cjtag::factory(),
             InputSpec::Wire {
                 source: Box::new(oscan1()),
                 local: None,
             },
-            run::edges::<cjtag::Cjtag>(),
             &[cjtag::assume_qualified(true)],
             keep.clone(),
         )
         .unwrap();
     h.add(
         name("jtag"),
-        jtag::definition(),
+        jtag::factory(),
         InputSpec::Upstream(c),
-        jtag::makes(),
         &[],
         keep,
     )
@@ -284,27 +282,13 @@ fn jtag_host(_: ()) -> Host {
         source: Box::new(Wires::of(edges, end)),
         local: None,
     };
-    let (def, chain) = (jtag::definition(), [jtag::chain(&[4])]);
-    let j = h.add(name("jtag"), def, on, jtag::makes(), &chain, vec![]);
+    let (factory, chain) = (jtag::factory(), [jtag::chain(&[4])]);
+    let j = h.add(name("jtag"), factory, on, &chain, vec![]);
     let on = InputSpec::Upstream(j.unwrap());
-    let dp = h.add(
-        name("dp"),
-        jtagdp::definition(),
-        on,
-        run::items::<jtagdp::JtagDp>(),
-        &[],
-        vec![],
-    );
+    let dp = h.add(name("dp"), jtagdp::factory(), on, &[], vec![]);
     let on = InputSpec::Upstream(dp.unwrap());
-    h.add(
-        name("adi"),
-        adiv5::adi_definition(),
-        on,
-        run::items::<adiv5::Adi>(),
-        &[],
-        vec![],
-    )
-    .unwrap();
+    h.add(name("adi"), adiv5::adi_factory(), on, &[], vec![])
+        .unwrap();
     h
 }
 
@@ -337,12 +321,11 @@ fn host(keep: Vec<Span>) -> Host {
     let s = h
         .add(
             name("swd"),
-            swd::definition(),
+            swd::factory(),
             InputSpec::Wire {
                 source: Box::new(Wires::new()),
                 local: None,
             },
-            run::edges::<swd::Swd>(),
             &[],
             keep.clone(),
         )
@@ -350,18 +333,16 @@ fn host(keep: Vec<Span>) -> Host {
     let a = h
         .add(
             name("adi"),
-            adiv5::adi_definition(),
+            adiv5::adi_factory(),
             InputSpec::Upstream(s),
-            run::items::<adiv5::Adi>(),
             &[],
             keep.clone(),
         )
         .unwrap();
     h.add(
         name("mem"),
-        adiv5::mem_definition(),
+        adiv5::mem_factory(),
         InputSpec::Upstream(a),
-        run::items::<adiv5::Mem>(),
         &[],
         keep,
     )
@@ -389,21 +370,19 @@ fn sessions_host(_: ()) -> Host {
     let s = h
         .add(
             name("swd"),
-            swd::definition(),
+            swd::factory(),
             InputSpec::Wire {
                 source: Box::new(Wires::new()),
                 local: None,
             },
-            run::edges::<swd::Swd>(),
             &[],
             vec![],
         )
         .unwrap();
     h.add(
         name("sessions"),
-        sessions::definition(),
+        sessions::factory(),
         InputSpec::Upstream(s),
-        run::items::<sessions::Sessions>(),
         &[],
         vec![],
     )
@@ -447,7 +426,7 @@ fn clock_over(options: HostOptions, edges: Vec<Tick>, end: Tick) -> Host {
     let mut h = Host::new(options);
     h.add(
         name("clock"),
-        clock::definition(),
+        clock::factory(),
         InputSpec::Wire {
             source: Box::new(Line {
                 high: false,
@@ -456,7 +435,6 @@ fn clock_over(options: HostOptions, edges: Vec<Tick>, end: Tick) -> Host {
             }),
             local: None,
         },
-        run::edges::<clock::Clock>(),
         &[],
         vec![],
     )
@@ -519,12 +497,11 @@ fn uart_over(options: HostOptions, line: Line, measured: bool) -> Host {
     let mut h = Host::new(options);
     h.add(
         name("uart"),
-        uart::definition(),
+        uart::factory(),
         InputSpec::Wire {
             source: Box::new(line),
             local: None,
         },
-        run::frames::<uart::Uart>(),
         &[("measure", Setting::Flag(measured))],
         vec![],
     )

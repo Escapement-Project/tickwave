@@ -7,7 +7,6 @@ use common::*;
 use escapement_tickwave_decode::{
     AnalysisId, BindError, Host, Id, InputSpec, Item, KindId, Ref, Setting, Span, Status, Tick,
     Time, name,
-    run::{edges, items},
 };
 use escapement_tickwave_decoders::{sessions, swd};
 
@@ -84,11 +83,9 @@ fn run_reading(w: Wires, settings: &[(&str, Setting)], most: usize) -> (Host, [A
 fn bound(w: Wires, settings: &[(&str, Setting)], most: usize) -> (Host, [AnalysisId; 2]) {
     let mut h = Host::default();
     let input = common::wire(Few { of: w, most }, None);
-    let (def, swd) = (swd::definition(), edges::<swd::Swd>());
-    let s = add(&mut h, "swd", def, input, swd, &[]);
-    let (def, on) = (sessions::definition(), InputSpec::Upstream(s));
-    let makes = items::<sessions::Sessions>();
-    let a = add(&mut h, "sessions", def, on, makes, settings);
+    let s = add(&mut h, "swd", swd::factory(), input, &[]);
+    let (factory, on) = (sessions::factory(), InputSpec::Upstream(s));
+    let a = add(&mut h, "sessions", factory, on, settings);
     (h, [s, a])
 }
 
@@ -488,24 +485,9 @@ fn its_settings_are_times_its_wires_ticks_convert() {
         source: Box::new(Untimed(w)),
         local: None,
     };
-    let s = h.add(
-        name("swd"),
-        swd::definition(),
-        source,
-        edges::<swd::Swd>(),
-        &[],
-        all(),
-    );
+    let s = h.add(name("swd"), swd::factory(), source, &[], all());
     let up = InputSpec::Upstream(s.unwrap());
-    let factory = items::<sessions::Sessions>();
-    let a = h.add(
-        name("sessions"),
-        sessions::definition(),
-        up,
-        factory,
-        &[],
-        all(),
-    );
+    let a = h.add(name("sessions"), sessions::factory(), up, &[], all());
     assert_eq!(a.err(), Some(BindError::NoTick(name("pause"))));
 }
 
@@ -591,7 +573,7 @@ fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
 fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     let (mut h, [s, a]) = bound(two_sessions(), &[pause()], 20);
     let written = run_restored(&mut h, s, 1);
-    let restorer = items::<sessions::Sessions>();
+    let restorer = sessions::factory();
     refuses_broken_states(&restorer, h.settings(a), &written[1]);
 }
 

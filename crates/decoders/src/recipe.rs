@@ -3,7 +3,6 @@
 
 use crate::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
 use escapement_tickwave_decode::recipe::{Entry, Preset, Recipe, Registry};
-use escapement_tickwave_decode::run;
 
 /// The presets: each `recipes/` file a whole stack, or a UART's two directions side by side, by the
 /// name it is offered under.
@@ -27,27 +26,15 @@ const PRESETS: [(&str, &str); 4] = [
 pub fn registry() -> Registry {
     Registry {
         decoders: vec![
-            Entry::new(swd::definition(), "SWD", run::edges::<swd::Swd>()),
-            Entry::new(jtag::definition(), "JTAG", jtag::makes()),
-            Entry::new(cjtag::definition(), "cJTAG", run::edges::<cjtag::Cjtag>()),
-            Entry::new(
-                jtagdp::definition(),
-                "JTAG-DP",
-                run::items::<jtagdp::JtagDp>(),
-            ),
-            Entry::new(adiv5::adi_definition(), "ADIv5", run::items::<adiv5::Adi>()),
-            Entry::new(
-                adiv5::mem_definition(),
-                "MEM-AP",
-                run::items::<adiv5::Mem>(),
-            ),
-            Entry::new(
-                sessions::definition(),
-                "SWD sessions",
-                run::items::<sessions::Sessions>(),
-            ),
-            Entry::new(uart::definition(), "UART", run::frames::<uart::Uart>()),
-            Entry::new(clock::definition(), "Clock", run::edges::<clock::Clock>()),
+            Entry::new("SWD", swd::factory()),
+            Entry::new("JTAG", jtag::factory()),
+            Entry::new("cJTAG", cjtag::factory()),
+            Entry::new("JTAG-DP", jtagdp::factory()),
+            Entry::new("ADIv5", adiv5::adi_factory()),
+            Entry::new("MEM-AP", adiv5::mem_factory()),
+            Entry::new("SWD sessions", sessions::factory()),
+            Entry::new("UART", uart::factory()),
+            Entry::new("Clock", clock::factory()),
         ],
         presets: (PRESETS.iter())
             .map(|&(name, text)| Preset {

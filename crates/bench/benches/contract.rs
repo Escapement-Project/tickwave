@@ -14,7 +14,7 @@ use escapement_tickwave_bench::{swd_wires, uart_text};
 use escapement_tickwave_decode::{
     Bound, Cut, CutBy, Definition, Element, Host, HostOptions, InputSpec, Observed, Out, Source,
     SourceError, Span, Stop, Tick, TickLength, Val, Window, Wire, WireDecoder, name,
-    run::{self, Batch, Feed, OnFrames, Step},
+    run::{Batch, Feed, OnFrames, Step},
 };
 use escapement_tickwave_decoders::uart::{BITS, BYTE, CHAR, DATA, LINE, START, STOP, STOP_BAD};
 use escapement_tickwave_decoders::{adiv5, swd, uart};
@@ -38,7 +38,7 @@ impl WireDecoder for Uart {
     type Frame<'a> = Byte;
 
     fn definition() -> Definition {
-        (*uart::definition()).clone()
+        (**uart::factory().definition()).clone()
     }
 
     fn bind(_: &Bound) -> Self {
@@ -126,15 +126,7 @@ fn bound() -> Bound {
         source,
         local: None,
     };
-    let factory = run::frames::<uart::Uart>();
-    let a = host.add(
-        name("uart"),
-        uart::definition(),
-        input,
-        factory,
-        &[],
-        vec![],
-    );
+    let a = host.add(name("uart"), uart::factory(), input, &[], vec![]);
     host.settings(a.unwrap()).clone()
 }
 
@@ -265,8 +257,7 @@ fn uart_over(whole: bool) -> Host {
         source: Box::new(Lines::new(&[edges], true, end)),
         local: None,
     };
-    let (def, makes) = (uart::definition(), run::frames::<uart::Uart>());
-    let a = host.add(name("uart"), def, input, makes, &[], keep(whole));
+    let a = host.add(name("uart"), uart::factory(), input, &[], keep(whole));
     host.tally(a.unwrap());
     host
 }
@@ -288,16 +279,15 @@ fn swd_over(stacked: bool, whole: bool) -> Host {
         source: Box::new(Lines::new(&lines, false, end)),
         local: None,
     };
-    let (def, makes) = (swd::definition(), run::edges::<swd::Swd>());
-    let a = host.add(name("swd"), def, input, makes, &[], keep(whole));
+    let a = host.add(name("swd"), swd::factory(), input, &[], keep(whole));
     let a = a.unwrap();
     host.tally(a);
     if !stacked {
         return host;
     }
-    let (def, makes) = (adiv5::adi_definition(), run::items::<adiv5::Adi>());
+    let factory = adiv5::adi_factory();
     let up = InputSpec::Upstream(a);
-    let adi = host.add(name("adi"), def, up, makes, &[], keep(whole));
+    let adi = host.add(name("adi"), factory, up, &[], keep(whole));
     host.tally(adi.unwrap());
     host
 }

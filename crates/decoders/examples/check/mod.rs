@@ -6,8 +6,8 @@
 pub mod rows;
 
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Cut, Definition, Got, Host, InputSpec, Item, KindDecl, KindId, Mode, Out,
-    Schema, StackedDecoder, Status, Tick, UpstreamDecl, Value, name, run as makes,
+    AnalysisId, Bound, Cut, Definition, Factory, Got, Host, InputSpec, Item, KindDecl, KindId,
+    Mode, Out, Schema, StackedDecoder, Status, Tick, UpstreamDecl, Value, name,
 };
 use escapement_tickwave_decoders::jtag;
 use escapement_tickwave_view::Recording;
@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 #[derive(Default, Debug)]
 pub struct Seen {
@@ -190,10 +189,9 @@ pub fn watch_switch<'a>(
     seen: &'a RefCell<Seen>,
 ) -> Result<(AnalysisId, Reader<'a>), Box<dyn std::error::Error>> {
     seen.borrow_mut().switch_watched = true;
-    let def = Arc::new(ZeroBits::definition());
-    let factory = makes::items::<ZeroBits>();
+    let factory = Factory::items::<ZeroBits>();
     let on = InputSpec::Upstream(j);
-    let a = h.add(name("zero-bit"), def, on, factory, &[], vec![])?;
+    let a = h.add(name("zero-bit"), factory, on, &[], vec![])?;
     let read = |i: &Item| seen.borrow_mut().zero_bit.push(i.start);
     Ok((a, Box::new(read)))
 }
@@ -597,17 +595,15 @@ pub fn stack_dp(
     use escapement_tickwave_decoders::{adiv5, jtagdp, swd};
     let dp = h.add(
         name("jtag-dp"),
-        jtagdp::definition(),
+        jtagdp::factory(),
         InputSpec::Upstream(j),
-        makes::items::<jtagdp::JtagDp>(),
         &[("tap", Setting::Int(tap))],
         vec![],
     )?;
     let adi = h.add(
         name("adiv5"),
-        adiv5::adi_definition(),
+        adiv5::adi_factory(),
         InputSpec::Upstream(dp),
-        makes::items::<adiv5::Adi>(),
         &[],
         vec![],
     )?;

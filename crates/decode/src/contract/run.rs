@@ -2,7 +2,7 @@
 //! takes and gives flat data, so that a decoder loaded at run time could answer it too, and what it
 //! answers is held to the input it was given. [`Feed`] gives a wire decoder's run its input.
 //!
-//! [`frames`], [`edges`] and [`items`] make what [`Host::add`](crate::Host::add) takes of a decoder.
+//! A [`Host`](crate::Host) makes its runs with the [`Factory`](crate::Factory) it is given.
 
 use super::{
     Breach, Broke, Cut, Edge, EdgeDecoder, Got, StackedDecoder, Wire, WireDecoder,
@@ -21,7 +21,6 @@ pub use super::{
     feed::{Feed, Step},
     out::Batch,
 };
-pub use crate::host::{edges, frames, items};
 
 /// The frames in a row that may take no input.
 pub(super) const STILL_AT_MOST: u32 = 16;

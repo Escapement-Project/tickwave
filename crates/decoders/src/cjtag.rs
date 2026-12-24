@@ -36,12 +36,12 @@ mod tap7;
 
 use crate::jtag::Packed;
 use escapement_tickwave_decode::{
-    Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, FieldId,
-    FieldType, Id, KindDecl, KindId, Label, Measure, Notation, Out, PortDecl, Reason, Role, Schema,
-    SeqId, Setting, SettingDecl, SettingId, Span, Status, Tick, Time, Val, field, name, seq,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, Factory,
+    FieldId, FieldType, Id, KindDecl, KindId, Label, Measure, Notation, Out, PortDecl, Reason,
+    Role, Schema, SeqId, Setting, SettingDecl, SettingId, Span, Status, Tick, Time, Val, field,
+    name, seq,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 use tap7::{
     Cr, Drive, Driver, Escape, Ev, MNEMONICS, Offline, Outcome, Path, Response, Selection, Ssd,
     SsdKind, Tap7, format_name,
@@ -576,52 +576,8 @@ pub fn pad(nobody: bool) -> (&'static str, Setting) {
     ("pad", Setting::Name(name(PAD_DRIVERS[usize::from(nobody)])))
 }
 
-pub fn definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("cjtag", 1, schema())
-            .with_versions(3, 2)
-            .with_ports([
-                PortDecl::new("TCKC").about("The clock. A bit is TMSC's level at its fall."),
-                PortDecl::new("TMSC")
-                    .about(
-                        "The data line, carrying TMS, TDI and TDO in turn, and the escapes on its \
-                         edges while TCKC is high.",
-                    )
-                    .shared(),
-            ])
-            .with_settings(vec![
-                SettingDecl::flag("assume_qualified", false)
-                    .label("TDO driven while unknown")
-                    .about(
-                        "Whether the target is taken to drive TDO where the controller's counts \
-                         are not known, until a reset makes them known.",
-                    )
-                    .output_only(["driver"]),
-                SettingDecl::choice("start_up", START_UPS, 0)
-                    .label("After a reset")
-                    .about("Whether a reset leaves the controller online or offline."),
-                SettingDecl::time("tdo_at_least", Time::ZERO)
-                    .label("Least TDO element")
-                    .about(
-                        "The least time a TDO element runs from fall to fall for the target to \
-                         have driven it: a Scan Packet whose TDO element runs shorter names no \
-                         driver. 0 takes every one.",
-                    )
-                    .output_only(["driver"]),
-                SettingDecl::time("burst_gap", Time::ZERO).label("Gap inside a burst").about(
-                    "The longest low phase of TCKC inside a burst: who drives TMSC through a Scan \
-                     Packet element runs from the fall before its rise across a shorter one. 0 \
-                     takes one no longer than four times the period before it.",
-                ),
-                SettingDecl::choice("pad", PAD_DRIVERS, 0)
-                    .label("PAD driver")
-                    .about(
-                        "Who drives TMSC through OScan6's PAD element: the probe, as reference \
-                         probes do, or nobody. The standard allows either.",
-                    )
-                    .output_only::<&str>([]),
-            ]),
-    )
+pub fn factory() -> Factory {
+    Factory::edges::<Cjtag>()
 }
 
 // ---- The decoder ------------------------------------------------------------------------------
@@ -718,7 +674,49 @@ impl EdgeDecoder for Cjtag {
     type State = Session;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(definition())
+        Definition::new("cjtag", 1, schema())
+            .with_versions(3, 2)
+            .with_ports([
+                PortDecl::new("TCKC").about("The clock. A bit is TMSC's level at its fall."),
+                PortDecl::new("TMSC")
+                    .about(
+                        "The data line, carrying TMS, TDI and TDO in turn, and the escapes on its \
+                         edges while TCKC is high.",
+                    )
+                    .shared(),
+            ])
+            .with_settings(vec![
+                SettingDecl::flag("assume_qualified", false)
+                    .label("TDO driven while unknown")
+                    .about(
+                        "Whether the target is taken to drive TDO where the controller's counts \
+                         are not known, until a reset makes them known.",
+                    )
+                    .output_only(["driver"]),
+                SettingDecl::choice("start_up", START_UPS, 0)
+                    .label("After a reset")
+                    .about("Whether a reset leaves the controller online or offline."),
+                SettingDecl::time("tdo_at_least", Time::ZERO)
+                    .label("Least TDO element")
+                    .about(
+                        "The least time a TDO element runs from fall to fall for the target to \
+                         have driven it: a Scan Packet whose TDO element runs shorter names no \
+                         driver. 0 takes every one.",
+                    )
+                    .output_only(["driver"]),
+                SettingDecl::time("burst_gap", Time::ZERO).label("Gap inside a burst").about(
+                    "The longest low phase of TCKC inside a burst: who drives TMSC through a Scan \
+                     Packet element runs from the fall before its rise across a shorter one. 0 \
+                     takes one no longer than four times the period before it.",
+                ),
+                SettingDecl::choice("pad", PAD_DRIVERS, 0)
+                    .label("PAD driver")
+                    .about(
+                        "Who drives TMSC through OScan6's PAD element: the probe, as reference \
+                         probes do, or nobody. The standard allows either.",
+                    )
+                    .output_only::<&str>([]),
+            ])
     }
 
     fn bind(b: &Bound) -> Self {

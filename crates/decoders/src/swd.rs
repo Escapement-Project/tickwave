@@ -44,13 +44,13 @@
 //! where something did.
 
 use escapement_tickwave_decode::{
-    Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, Factory,
     FieldDecl, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure,
     Notation, Out, PortDecl, Reason, Ref, Role, Schema, SeqId, Setting, SettingDecl, SettingId,
     Span, Status, Tick, TickLength, Val, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::VecDeque, sync::Arc};
+use std::collections::VecDeque;
 
 pub const SWCLK: u8 = 0;
 pub const SWDIO: u8 = 1;
@@ -365,27 +365,8 @@ pub fn turnaround(cycles: u8) -> (&'static str, Setting) {
     ("turnaround", Setting::Int(cycles.into()))
 }
 
-pub fn definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("swd", 1, schema())
-            .with_versions(4, 3)
-            .with_ports([
-                PortDecl::new("SWCLK").about("The clock. SWDIO is read at each of its rises."),
-                PortDecl::new("SWDIO")
-                    .about("The data line, which the probe and the target take turns to drive.")
-                    .shared(),
-            ])
-            .with_settings(vec![
-                SettingDecl::int("turnaround", 1..=4, 1).label("Turnaround cycles").about(
-                    "The turnaround in cycles where the recording starts, until a DLCR write or \
-                     a line reset changes it.",
-                ),
-                SettingDecl::flag("orundetect", false).label("Overrun detection").about(
-                    "Whether overrun detection is on where the recording starts, until a \
-                     CTRL/STAT write changes it.",
-                ),
-            ]),
-    )
+pub fn factory() -> Factory {
+    Factory::edges::<Swd>()
 }
 
 /// Rises held past a candidate before it is framed, and the most held.
@@ -504,7 +485,24 @@ impl EdgeDecoder for Swd {
     type State = Link;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(definition())
+        Definition::new("swd", 1, schema())
+            .with_versions(4, 3)
+            .with_ports([
+                PortDecl::new("SWCLK").about("The clock. SWDIO is read at each of its rises."),
+                PortDecl::new("SWDIO")
+                    .about("The data line, which the probe and the target take turns to drive.")
+                    .shared(),
+            ])
+            .with_settings(vec![
+                SettingDecl::int("turnaround", 1..=4, 1).label("Turnaround cycles").about(
+                    "The turnaround in cycles where the recording starts, until a DLCR write or \
+                     a line reset changes it.",
+                ),
+                SettingDecl::flag("orundetect", false).label("Overrun detection").about(
+                    "Whether overrun detection is on where the recording starts, until a \
+                     CTRL/STAT write changes it.",
+                ),
+            ])
     }
 
     fn bind(b: &Bound) -> Self {

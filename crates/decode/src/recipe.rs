@@ -72,34 +72,35 @@ impl Registry {
     /// The decoder of this name and major version.
     pub fn find(&self, name: &str, version: u32) -> Option<&Entry> {
         (self.decoders.iter())
-            .find(|e| e.definition.name == name && e.definition.version == version)
+            .find(|e| e.definition().name == name && e.definition().version == version)
     }
 }
 
-/// A decoder a registry holds: its definition, the name its track takes where a recipe gives none,
-/// and what makes its runs.
+/// A decoder a registry holds, and the name its track takes where a recipe gives none.
 #[derive(Clone)]
 pub struct Entry {
-    pub definition: Arc<Definition>,
     pub label: String,
     pub factory: Factory,
 }
 
 impl Entry {
-    pub fn new(definition: Arc<Definition>, label: impl Into<String>, factory: Factory) -> Self {
+    pub fn new(label: impl Into<String>, factory: Factory) -> Self {
         Self {
-            definition,
             label: label.into(),
             factory,
         }
+    }
+
+    pub fn definition(&self) -> &Arc<Definition> {
+        self.factory.definition()
     }
 }
 
 impl std::fmt::Debug for Entry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         (f.debug_struct("Entry"))
-            .field("decoder", &self.definition.name)
-            .field("version", &self.definition.version)
+            .field("decoder", &self.definition().name)
+            .field("version", &self.definition().version)
             .field("label", &self.label)
             .finish_non_exhaustive()
     }
@@ -263,7 +264,7 @@ impl Recipe {
         let Some(entry) = registry.find(&root.decoder, root.version) else {
             return vec![];
         };
-        (entry.definition.ports.iter())
+        (entry.definition().ports.iter())
             .filter_map(|p| root.channel(&p.name).map(str::to_owned))
             .collect()
     }
@@ -383,7 +384,7 @@ impl Recipe {
                 continue;
             }
             let mut inputs = vec![];
-            for p in &entry.definition.ports {
+            for p in &entry.definition().ports {
                 let named = (a.inputs.iter())
                     .find(|(n, _)| p.name == n.as_str())
                     .and_then(|(_, i)| match i {
@@ -587,8 +588,8 @@ impl Analysis {
         let analysis = || self.id.clone();
         let entry = (registry.find(&self.decoder, self.version)).ok_or_else(|| {
             let mut has: Vec<u32> = (registry.decoders.iter())
-                .filter(|e| e.definition.name == self.decoder)
-                .map(|e| e.definition.version)
+                .filter(|e| e.definition().name == self.decoder)
+                .map(|e| e.definition().version)
                 .collect();
             has.sort_unstable();
             has.dedup();
@@ -599,7 +600,7 @@ impl Analysis {
                 has,
             }
         })?;
-        let def = entry.definition.clone();
+        let def = entry.definition().clone();
         let unknown_port = |port: &str| RecipeError::UnknownPort {
             analysis: analysis(),
             decoder: self.decoder.clone(),
@@ -683,9 +684,8 @@ impl Analysis {
         let id = h
             .add(
                 Name::Owned(self.id.clone()),
-                def,
-                input,
                 entry.factory.clone(),
+                input,
                 &settings,
                 keep.to_vec(),
             )
@@ -741,7 +741,7 @@ pub fn reading(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::{Cut, Edge, EdgeDecoder, Out, run};
+    use crate::contract::{Cut, Edge, EdgeDecoder, Out};
     use crate::{KindDecl, Mode, PortDecl, Tick, UpstreamDecl};
 
     /// One a registry holds and nothing here runs.
@@ -872,10 +872,11 @@ inputs = { TCK = "TCK" }
 
     #[test]
     fn ports_take_the_channel_named_else_one_named_as_the_port() {
+        let defined = |def: Definition| Factory::by_input(def, |_| Factory::edges::<Never>());
         let wire = |name: &'static str, ports: Vec<PortDecl>| {
             let def =
                 Definition::new(name, 1, Schema::new(vec![KindDecl::new("k")])).with_ports(ports);
-            Entry::new(Arc::new(def), name, run::edges::<Never>())
+            Entry::new(name, defined(def))
         };
         let mut tdo = PortDecl::new("TDO");
         tdo.optional = true;
@@ -885,7 +886,7 @@ inputs = { TCK = "TCK" }
             decoders: vec![
                 wire("swd", vec!["SWCLK".into(), "SWDIO".into()]),
                 wire("jtag", vec!["TCK".into(), "TMS".into(), tdo]),
-                Entry::new(Arc::new(adi), "ADIv5", run::edges::<Never>()),
+                Entry::new("ADIv5", defined(adi)),
             ],
             presets: vec![],
         };

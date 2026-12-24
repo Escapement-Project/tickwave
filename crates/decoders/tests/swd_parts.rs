@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    Host, Id, InputSpec, Item, KindId, Measure, Role, Setting, Span, Tick, Value, name, run,
+    Host, Id, InputSpec, Item, KindId, Measure, Role, Setting, Span, Tick, Value, name,
 };
 use escapement_tickwave_decoders::swd;
 
@@ -58,12 +58,11 @@ fn decode(w: Wires, settings: &[(&str, Setting)]) -> Vec<Item> {
     let s = h
         .add(
             name("swd"),
-            swd::definition(),
+            swd::factory(),
             InputSpec::Wire {
                 source: Box::new(w),
                 local: None,
             },
-            run::edges::<swd::Swd>(),
             settings,
             all,
         )

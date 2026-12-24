@@ -13,8 +13,8 @@ use crate::decode::{DecodeOptions, Phase, Running};
 use egui_kittest::Harness;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{
-    Bound, Cut, Definition, Id, Item, KindDecl, KindId, Out, Schema, Setting, Stop, Tick, Wire,
-    WireDecoder, citation, run,
+    Bound, Cut, Definition, Factory, Id, Item, KindDecl, KindId, Out, Schema, Setting, Stop, Tick,
+    Wire, WireDecoder, citation,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::annotations::Annotation;
@@ -622,8 +622,7 @@ inputs = { clock = "SWCLK" }
 
 fn marks_registry() -> escapement_tickwave_decode::recipe::Registry {
     use escapement_tickwave_decode::recipe::{Entry, Registry};
-    let definition = Arc::new(Marks::definition());
-    let entry = Entry::new(definition, "Marks", run::frames::<Marks>());
+    let entry = Entry::new("Marks", Factory::frames::<Marks>());
     Registry {
         decoders: vec![entry],
         presets: vec![],

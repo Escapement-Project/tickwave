@@ -9,10 +9,10 @@ use crate::wires::{self, LineIn, Wires};
 use arbitrary::{Arbitrary, Result, Unstructured};
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element,
-    ElementType, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, Keeping, KindDecl,
-    KindId, LinkDecl, LinkId, LinkTo, Mode, Need, Out, Raw, Reason, Ref, Role, Schema, SeqId,
-    Source, SourceError, Span, StackedDecoder, Status, Stop, Tick, TickLength, UpstreamDecl, Val,
-    Window, WindowId, Wire, WireDecoder, field, name, run, seq,
+    ElementType, Factory, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, Keeping,
+    KindDecl, KindId, LinkDecl, LinkId, LinkTo, Mode, Need, Out, Raw, Reason, Ref, Role, Schema,
+    SeqId, Source, SourceError, Span, StackedDecoder, Status, Stop, Tick, TickLength, UpstreamDecl,
+    Val, Window, WindowId, Wire, WireDecoder, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -673,11 +673,10 @@ fn host(case: &Case, reads: &[u8], keep: &[Span], options: HostOptions) -> (Host
         local: None,
     };
     let makes = match case.edges {
-        true => run::edges::<ByEdges>(),
-        false => run::frames::<ByFrames>(),
+        true => Factory::edges::<ByEdges>(),
+        false => Factory::frames::<ByFrames>(),
     };
-    let def = Arc::new(ByFrames::definition());
-    let wire = h.add(name("wire"), def, input, makes, &[], keep.to_vec());
+    let wire = h.add(name("wire"), makes, input, &[], keep.to_vec());
     let wire = wire.expect("it binds");
     let mut ids = vec![wire];
     if let Some((follows, _)) = &case.stacked {
@@ -689,16 +688,10 @@ fn host(case: &Case, reads: &[u8], keep: &[Span], options: HostOptions) -> (Host
             .with_kinds(["a", "b"])
             .with_fields("a", ["w", "n", "b"]);
         let def = OnItems::definition().with_inputs([input]);
-        let makes = run::items::<OnItems>();
+        let makes = Factory::items::<OnItems>();
+        let factory = Factory::by_input(def, move |_| makes.clone());
         let on = InputSpec::Upstream(wire);
-        let a = h.add(
-            name("stacked"),
-            Arc::new(def),
-            on,
-            makes,
-            &[],
-            keep.to_vec(),
-        );
+        let a = h.add(name("stacked"), factory, on, &[], keep.to_vec());
         let a = a.expect("it binds");
         ids.push(a);
     }

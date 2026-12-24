@@ -5,7 +5,7 @@
 
 use escapement_tickwave_decode::recipe::{self, Input, Recipe, RecipeError};
 use escapement_tickwave_decode::{
-    Host, HostOptions, InputSpec, Span, Tick, name, run, wire::WireSource,
+    Host, HostOptions, InputSpec, Span, Tick, name, wire::WireSource,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{adiv5, swd};
@@ -86,12 +86,11 @@ fn a_recipe_binds_what_code_binds_by_hand() {
     let s = by_hand
         .add(
             name("swd"),
-            swd::definition(),
+            swd::factory(),
             InputSpec::Wire {
                 source: Box::new(WireSource::new(rec.clone(), vec![clock, data]).unwrap()),
                 local: None,
             },
-            run::edges::<swd::Swd>(),
             &[swd::turnaround(1)],
             all(),
         )
@@ -99,9 +98,8 @@ fn a_recipe_binds_what_code_binds_by_hand() {
     let a = by_hand
         .add(
             name("adi"),
-            adiv5::adi_definition(),
+            adiv5::adi_factory(),
             InputSpec::Upstream(s),
-            run::items::<adiv5::Adi>(),
             &[],
             all(),
         )
@@ -109,9 +107,8 @@ fn a_recipe_binds_what_code_binds_by_hand() {
     let m = by_hand
         .add(
             name("mem"),
-            adiv5::mem_definition(),
+            adiv5::mem_factory(),
             InputSpec::Upstream(a),
-            run::items::<adiv5::Mem>(),
             &[],
             all(),
         )
@@ -282,7 +279,7 @@ fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds()
     let r = registry();
     let mut summaries = vec![];
     for e in &r.decoders {
-        let d = &e.definition;
+        let d = e.definition();
         let versions = match d.name.as_ref() {
             "swd" => (4, 3),
             "uart" => (1, 1),
@@ -312,7 +309,7 @@ fn every_decoder_gives_its_versions_and_a_restorer_and_marks_its_summary_kinds()
 fn every_decoders_every_setting_has_a_label() {
     let mut unlabelled = vec![];
     for e in &registry().decoders {
-        let d = &e.definition;
+        let d = e.definition();
         for s in &d.settings {
             match s.label.as_deref() {
                 Some(l) if !l.is_empty() && l != s.name.as_ref() => {}
@@ -322,7 +319,7 @@ fn every_decoders_every_setting_has_a_label() {
     }
     assert_eq!(unlabelled, Vec::<String>::new());
     let settings: usize = (registry().decoders.iter())
-        .map(|e| e.definition.settings.len())
+        .map(|e| e.definition().settings.len())
         .sum();
     assert!(settings >= 16, "{settings} settings");
 }

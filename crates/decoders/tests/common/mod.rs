@@ -11,13 +11,12 @@ pub mod jtag_wire;
 pub mod uart_wire;
 
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Definition, Factory, Host, InputSpec, Observed, Setting, Source,
-    SourceError, Span, Tick, Window, name, run,
+    AnalysisId, Bound, Factory, Host, InputSpec, Observed, Setting, Source, SourceError, Span,
+    Tick, Window, name,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_format::decode_record::Checkpoint;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 /// One line: its level from tick 0, its edges, and its gaps.
 #[derive(Clone, Debug, Default)]
@@ -342,16 +341,15 @@ pub fn fits_its_rows(h: &Host, a: escapement_tickwave_decode::AnalysisId) {
 pub fn add(
     h: &mut Host,
     id: &'static str,
-    definition: Arc<Definition>,
+    factory: Factory,
     input: InputSpec,
-    makes: Factory,
     settings: &[(&str, Setting)],
 ) -> AnalysisId {
     let keep = vec![Span {
         start: Tick::MIN,
         end: Tick::MAX,
     }];
-    let added = h.add(name(id), definition, input, makes, settings, keep);
+    let added = h.add(name(id), factory, input, settings, keep);
     added.unwrap()
 }
 
@@ -430,21 +428,12 @@ pub fn cjtag_stack(
     settings: &[(&str, Setting)],
 ) -> (Host, [AnalysisId; 2]) {
     let mut h = Host::default();
-    let makes = run::edges::<cjtag::Cjtag>();
-    let c = add(
-        &mut h,
-        "cjtag",
-        cjtag::definition(),
-        wire(w, None),
-        makes,
-        settings,
-    );
+    let c = add(&mut h, "cjtag", cjtag::factory(), wire(w, None), settings);
     let j = add(
         &mut h,
         "jtag",
-        jtag::definition(),
+        jtag::factory(),
         InputSpec::Upstream(c),
-        jtag::makes(),
         &[jtag::chain(&[4])],
     );
     (h, [c, j])

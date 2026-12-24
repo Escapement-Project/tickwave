@@ -30,8 +30,8 @@ fn a_tracks_height_follows_the_rows_and_lanes_its_schema_declares() {
         .parts(parts)
         .height()
     };
-    let swd = swd::definition().schema.clone();
-    let adi = adiv5::adi_definition().schema.clone();
+    let swd = swd::schema();
+    let adi = adiv5::adi_schema();
     let one = height(&Schema::new(vec![KindDecl::new("a")]), false);
     assert!(one > 0.0);
     assert_eq!(

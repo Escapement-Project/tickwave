@@ -5,11 +5,11 @@ mod common;
 use common::cjtag_wire::*;
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Cut, Definition, Got, Host, InputSpec, Item, KindDecl, KindId, Mode, Out,
-    Schema, Setting, Span, StackedDecoder, Status, Tick, UpstreamDecl, Value, name, run as makes,
+    AnalysisId, Bound, Cut, Definition, Factory, Got, Host, InputSpec, Item, KindDecl, KindId,
+    Mode, Out, Schema, Setting, Span, StackedDecoder, Status, Tick, UpstreamDecl, Value, name,
 };
 use escapement_tickwave_decoders::{
-    cjtag::{self, Cjtag},
+    cjtag::{self},
     jtag,
 };
 
@@ -22,17 +22,10 @@ fn host(
     settings: &[(&str, Setting)],
 ) -> (Host, [AnalysisId; 2]) {
     let mut h = Host::default();
-    let (def, input) = (cjtag::definition(), wire(w, local));
-    let c = add(
-        &mut h,
-        "cjtag",
-        def,
-        input,
-        makes::edges::<Cjtag>(),
-        settings,
-    );
-    let (def, input) = (jtag::definition(), InputSpec::Upstream(c));
-    let j = add(&mut h, "jtag", def, input, jtag::makes(), &[]);
+    let (factory, input) = (cjtag::factory(), wire(w, local));
+    let c = add(&mut h, "cjtag", factory, input, settings);
+    let (factory, input) = (jtag::factory(), InputSpec::Upstream(c));
+    let j = add(&mut h, "jtag", factory, input, &[]);
     (h, [c, j])
 }
 
@@ -234,8 +227,8 @@ fn jtag_on_cjtag_decodes_what_jtag_does_of_the_same_clocks_on_four_wires() {
     }
     s.end = s.t + 20;
     let mut wired = Host::default();
-    let (def, input) = (jtag::definition(), wire(s.wires(), None));
-    let w = add(&mut wired, "jtag", def, input, jtag::makes(), &[]);
+    let (factory, input) = (jtag::factory(), wire(s.wires(), None));
+    let w = add(&mut wired, "jtag", factory, input, &[]);
     wired.run_until(|_| false).unwrap();
 
     let (h, [c, j]) = run(synth());
@@ -554,9 +547,8 @@ fn the_chain_setting_cuts_jtags_scans_on_cjtag() {
     let (mut h, [c, j]) = cjtag_stack(synth(), &[cjtag::assume_qualified(true)]);
     let edge = h.add(
         name("edge"),
-        jtag::definition(),
+        jtag::factory(),
         InputSpec::Upstream(c),
-        jtag::makes(),
         &[jtag::tdo_edge(jtag::TdoEdge::Fall)],
         vec![],
     );
@@ -1889,7 +1881,7 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
     };
     let (mut h, a) = cjtag_stack(few, &[cjtag::assume_qualified(true)]);
     let written = run_restored(&mut h, a[0], 1);
-    let restorers = [makes::edges::<Cjtag>(), jtag::makes()];
+    let restorers = [cjtag::factory(), jtag::factory()];
     for ((r, &x), w) in restorers.iter().zip(&a).zip(&written) {
         refuses_broken_states(r, h.settings(x), w);
     }
@@ -2122,11 +2114,10 @@ impl StackedDecoder for Notes {
 fn what_the_end_cuts_part_way_is_told_downstream() {
     let clear = |g: &Gen| {
         let mut h = Host::default();
-        let (def, input) = (cjtag::definition(), wire(g.wires(), None));
-        let c = add(&mut h, "cjtag", def, input, makes::edges::<Cjtag>(), &[]);
-        let def = std::sync::Arc::new(Notes::definition());
-        let input = InputSpec::Upstream(c);
-        let n = add(&mut h, "notes", def, input, makes::items::<Notes>(), &[]);
+        let (factory, input) = (cjtag::factory(), wire(g.wires(), None));
+        let c = add(&mut h, "cjtag", factory, input, &[]);
+        let (factory, input) = (Factory::items::<Notes>(), InputSpec::Upstream(c));
+        let n = add(&mut h, "notes", factory, input, &[]);
         h.run_until(|_| false).unwrap();
         of(&h, n, &[KindId(0)])[0].start
     };

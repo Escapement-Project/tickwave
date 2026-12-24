@@ -702,11 +702,11 @@ inputs = { transfers = { analysis = "swd" } }
     /// been read, and before its record is written.
     fn during(meanwhile: impl FnOnce() + Send + 'static) -> Registry {
         let mut registry = registry();
-        let swd = (registry.decoders.iter_mut()).find(|e| e.definition.name == "swd");
+        let swd = (registry.decoders.iter_mut()).find(|e| e.definition().name == "swd");
         let swd = swd.unwrap();
         let own = swd.factory.clone();
         let meanwhile = std::sync::Mutex::new(Some(meanwhile));
-        swd.factory = Factory::by_input(move |_| {
+        swd.factory = Factory::by_input(own.definition().clone(), move |_| {
             if let Some(run) = meanwhile.lock().unwrap().take() {
                 run();
             }

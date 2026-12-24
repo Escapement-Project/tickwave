@@ -5,12 +5,12 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, Bound, CONTRACT, CheckpointError, Definition, EdgeDecoder, ElementType,
+    AnalysisId, BindError, Bound, CONTRACT, CheckpointError, Definition, ElementType, Factory,
     FieldDecl, FieldId, FieldType, Host, HostOptions, Id, InputDecl, InputId, InputSpec, Item,
     Keeping, KindDecl, LinkDecl, LinkId, LinkTo, MAX_PHRASE, Measure, Mode, Name, Notation,
     PortDecl, Ref, RunView, Schema, SchemaError, Seek, Setting, SettingDecl, SettingId, Source,
     SourceError, Span, Status, Store, Tick, TickLength, Time, UpstreamDecl, Value, Window,
-    WindowId, field, name, run, seq,
+    WindowId, field, name, seq,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -1961,9 +1961,8 @@ fn only_a_wire_analysis_is_sought_or_replaced() {
         source: Box::new(line(40, 3, 20, vec![])),
         local: Some(500),
     };
-    let def = Arc::new(Pulses::definition());
-    let pulses = run::edges::<Pulses>();
-    let p = h.add(name("pulses"), def, input, pulses, &[], all());
+    let pulses = Factory::edges::<Pulses>();
+    let p = h.add(name("pulses"), pulses, input, &[], all());
     let p = p.unwrap();
     run_all(&mut h);
     assert_eq!(h.seek(p, 0), Ok(Seek::FromStart));

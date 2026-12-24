@@ -504,12 +504,13 @@ mod channels {
     /// shared port bound to another analysis's output.
     #[test]
     fn a_decode_paints_the_channels_on_its_wire_analyses_shared_ports() {
-        let (swd, cjtag, jtag, adi) = (
-            swd::definition(),
-            cjtag::definition(),
-            jtag::definition(),
-            adiv5::adi_definition(),
-        );
+        let decoders = [
+            swd::factory(),
+            cjtag::factory(),
+            jtag::factory(),
+            adiv5::adi_factory(),
+        ];
+        let [swd, cjtag, jtag, adi] = decoders.map(|f| f.definition().clone());
         let swd_in = wire(&[("SWCLK", "CLK"), ("SWDIO", "DATA")]);
         let cjtag_in = wire(&[("TCKC", "TCKC"), ("TMSC", "TMSC")]);
         let jtag_in = wire(&[

@@ -5037,7 +5037,7 @@ fn an_analysis_one_bound_stands_for_is_not_added_again() {
     let entry = |name: &str| {
         reg.decoders
             .iter()
-            .position(|e| e.definition.name.as_ref() == name)
+            .position(|e| e.definition().name.as_ref() == name)
             .unwrap()
     };
     let offered = |r: &Running, recipe: &Recipe| -> Vec<(usize, usize)> {

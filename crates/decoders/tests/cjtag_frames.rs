@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    Host, Item, KindId, Measure, Setting, Span, Status, Tick, Time, Value, name, run,
+    Host, Item, KindId, Measure, Setting, Span, Status, Tick, Time, Value, name,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 
@@ -225,8 +225,7 @@ fn decode(w: Wires, settings: &[(&str, Setting)]) -> (Host, Vec<Item>) {
     let mut h = Host::default();
     let mut bound = vec![cjtag::assume_qualified(true)];
     bound.extend(settings.iter().cloned());
-    let (def, makes) = (cjtag::definition(), run::edges::<cjtag::Cjtag>());
-    let c = add(&mut h, "cjtag", def, wire(w, None), makes, &bound);
+    let c = add(&mut h, "cjtag", cjtag::factory(), wire(w, None), &bound);
     h.run_until(|_| false).unwrap();
     assert_eq!((h.stopped(c), h.left_open(c).1), (None, 0));
     fits_its_rows(&h, c);

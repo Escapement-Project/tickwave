@@ -526,7 +526,7 @@ fn each_decoders_output_is_its_expected_output_at_its_versions() {
     let names = files();
     let mut problems = vec![];
     for entry in &registry().decoders {
-        let d = &entry.definition;
+        let d = entry.definition();
         if !decoded.keys().any(|s| s.decoder == d.name.as_ref()) {
             problems.push(format!(
                 "decoder {}: no case exercises it; give it a fixture",

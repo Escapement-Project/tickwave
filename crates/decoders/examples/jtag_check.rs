@@ -61,12 +61,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut h = Host::default();
     let j = h.add(
         name("jtag"),
-        jtag::definition(),
+        jtag::factory(),
         InputSpec::Wire {
             source: Box::new(source),
             local: None,
         },
-        jtag::makes(),
         &[jtag::tdo_edge(edge), jtag::chain(&chain)],
         vec![],
     )?;

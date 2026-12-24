@@ -28,11 +28,10 @@ use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, Factory,
     FieldId, FieldType, Got, Id, InputDecl, InputId, KindDecl, KindId, Label, MAX_BITS, Mode, Need,
     Notation, Out, PortDecl, Reason, Schema, SeqId, Setting, SettingDecl, SettingId, Span,
-    StackedDecoder, Status, Tick, UpstreamDecl, Val, field, name, run, seq,
+    StackedDecoder, Status, Tick, UpstreamDecl, Val, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
-use std::sync::Arc;
 
 pub const TCK: u8 = 0;
 pub const TMS: u8 = 1;
@@ -289,51 +288,48 @@ pub fn tdo_edge(edge: TdoEdge) -> (&'static str, Setting) {
     ("tdo_edge", Setting::Name(name(TdoEdge::NAMES[n])))
 }
 
-pub fn definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("jtag", 1, schema())
-            .with_versions(3, 2)
-            .with_ports([
-                PortDecl::new("TCK")
-                    .about("The test clock. The TAP reads TMS and TDI at its rise."),
-                PortDecl::new("TMS").about("Test mode select, which moves the TAP between states."),
-                PortDecl::new("TDI").about("The data shifted into the chain."),
-            ])
-            .with_optional_ports([PortDecl::new("TDO")
-                .about("The data shifted out of the chain. Without it, a scan's TDO is unknown.")])
-            .with_inputs([
-                InputDecl::Wire,
-                // The Standard Protocol's TMS bits, an escape's among them, and the Scan Packets. An
-                // escape or a Check Packet that resets the controller resets the TAP, and so does
-                // coming up Offline after one.
-                UpstreamDecl::new("clocks", Mode::Parts)
-                    .from(["cjtag"])
-                    .with_kinds(["jscan", "escape", "packet", "check", "offline"])
-                    .with_sequences(["tms", "ntdi", "tdo"])
-                    .with_fields("packet", ["tms", "tdi", "tdo", "advance"])
-                    .with_fields("escape", ["meaning"])
-                    .with_fields("check", ["result"])
-                    .with_fields("offline", ["by"])
-                    .about("cJTAG's TMS bits and Scan Packets, a JTAG clock each, and its resets.")
-                    .into(),
-            ])
-            .with_settings(vec![
-                SettingDecl::choice("tdo_edge", TdoEdge::NAMES, 2)
-                    .label("TDO read at")
-                    .for_inputs([FROM_WIRE])
-                    .about(
-                        "The TCK edge TDO is read at: the rise, the fall after it, or whichever \
+fn definition() -> Definition {
+    Definition::new("jtag", 1, schema())
+        .with_versions(3, 2)
+        .with_ports([
+            PortDecl::new("TCK").about("The test clock. The TAP reads TMS and TDI at its rise."),
+            PortDecl::new("TMS").about("Test mode select, which moves the TAP between states."),
+            PortDecl::new("TDI").about("The data shifted into the chain."),
+        ])
+        .with_optional_ports([PortDecl::new("TDO")
+            .about("The data shifted out of the chain. Without it, a scan's TDO is unknown.")])
+        .with_inputs([
+            InputDecl::Wire,
+            // The Standard Protocol's TMS bits, an escape's among them, and the Scan Packets. An
+            // escape or a Check Packet that resets the controller resets the TAP, and so does
+            // coming up Offline after one.
+            UpstreamDecl::new("clocks", Mode::Parts)
+                .from(["cjtag"])
+                .with_kinds(["jscan", "escape", "packet", "check", "offline"])
+                .with_sequences(["tms", "ntdi", "tdo"])
+                .with_fields("packet", ["tms", "tdi", "tdo", "advance"])
+                .with_fields("escape", ["meaning"])
+                .with_fields("check", ["result"])
+                .with_fields("offline", ["by"])
+                .about("cJTAG's TMS bits and Scan Packets, a JTAG clock each, and its resets.")
+                .into(),
+        ])
+        .with_settings(vec![
+            SettingDecl::choice("tdo_edge", TdoEdge::NAMES, 2)
+                .label("TDO read at")
+                .for_inputs([FROM_WIRE])
+                .about(
+                    "The TCK edge TDO is read at: the rise, the fall after it, or whichever \
                          the IR scans' captures show.",
-                    ),
-                SettingDecl::list("chain", 1..=IR_AT_MOST, CHAIN_AT_MOST, vec![])
-                    .label("IR lengths")
-                    .about(
-                        "Each TAP's IR length, the TAP nearest TDO first, to cut each scan into \
+                ),
+            SettingDecl::list("chain", 1..=IR_AT_MOST, CHAIN_AT_MOST, vec![])
+                .label("IR lengths")
+                .about(
+                    "Each TAP's IR length, the TAP nearest TDO first, to cut each scan into \
                          its TAPs' parts.",
-                    )
-                    .entries("TAP"),
-            ]),
-    )
+                )
+                .entries("TAP"),
+        ])
 }
 
 /// The states possible after one TCK rise with `tms`, from a set of possible states.
@@ -959,7 +955,7 @@ impl EdgeDecoder for Jtag {
     type State = Wired;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(definition())
+        definition()
     }
 
     fn bind(b: &Bound) -> Self {
@@ -1062,7 +1058,7 @@ impl StackedDecoder for OnCjtag {
     type State = Tap;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(definition())
+        definition()
     }
 
     fn bind(b: &Bound) -> Self {
@@ -1151,11 +1147,12 @@ impl OnCjtag {
     }
 }
 
-/// What makes JTAG, on the wire or on cJTAG as its input is bound.
-pub fn makes() -> Factory {
-    Factory::by_input(|input| match input {
-        FROM_CJTAG => run::items::<OnCjtag>(),
-        _ => run::edges::<Jtag>(),
+/// JTAG, on the wire or on cJTAG as its input is bound.
+pub fn factory() -> Factory {
+    let (wire, cjtag) = (Factory::edges::<Jtag>(), Factory::items::<OnCjtag>());
+    Factory::by_input(wire.definition().clone(), move |input| match input {
+        FROM_CJTAG => cjtag.clone(),
+        _ => wire.clone(),
     })
 }
 

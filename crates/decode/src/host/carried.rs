@@ -11,7 +11,7 @@ use crate::{
         run::{Batch, ItemRun, OnEdges, OnFrames, OnItems, Reads, WireRun},
     },
     output::{Id, KindId, Span, Tick},
-    schema::{InputId, Time},
+    schema::{Definition, InputId, Time},
     store::ItemFault,
 };
 use std::sync::Arc;
@@ -43,45 +43,66 @@ impl Hand {
     }
 }
 
-/// What makes a decoder's runs in a host: [`Host::add`] takes one.
+/// A decoder as a host adds it: its definition, and what makes its runs.
 #[derive(Clone)]
-pub struct Factory(Arc<Make>);
+pub struct Factory {
+    definition: Arc<Definition>,
+    make: Arc<Make>,
+}
 
 /// Makes a run from the recording's start, or from the middle of it.
 type Make = dyn Fn(&Bound, Option<Tick>) -> Hand + Send + Sync;
 
-/// What makes runs of a [`WireDecoder`].
-pub fn frames<D: WireDecoder>() -> Factory {
-    on_wire(|bound, from| Box::new(OnFrames::<D>::new(bound, from)))
-}
-
-/// What makes runs of an [`EdgeDecoder`].
-pub fn edges<D: EdgeDecoder>() -> Factory {
-    on_wire(|bound, from| Box::new(OnEdges::<D>::new(bound, from)))
-}
-
-/// What makes runs of a [`StackedDecoder`].
-pub fn items<D: StackedDecoder>() -> Factory {
-    Factory(Arc::new(|bound, from| {
-        Hand::Items(Box::new(OnItems::<D>::new(bound, from)))
-    }))
-}
-
-fn on_wire(run: fn(&Bound, Option<Tick>) -> Box<dyn WireRun>) -> Factory {
-    Factory(Arc::new(move |bound, from| {
-        let lines = bound.ports.iter().copied();
-        let from_tick = from.unwrap_or(0);
-        Hand::Wire(Box::new(Lines::new(run(bound, from), lines, from_tick)))
-    }))
-}
-
 impl Factory {
-    /// The factory that `pick` gives for the input an analysis is bound to, where a definition's
-    /// inputs are read by different decoders.
-    pub fn by_input(pick: impl Fn(InputId) -> Factory + Send + Sync + 'static) -> Self {
-        Self(Arc::new(move |bound, from| {
+    pub fn frames<D: WireDecoder>() -> Self {
+        Self::on_wire(D::definition(), |bound, from| {
+            Box::new(OnFrames::<D>::new(bound, from))
+        })
+    }
+
+    pub fn edges<D: EdgeDecoder>() -> Self {
+        Self::on_wire(D::definition(), |bound, from| {
+            Box::new(OnEdges::<D>::new(bound, from))
+        })
+    }
+
+    pub fn items<D: StackedDecoder>() -> Self {
+        Self::new(D::definition(), |bound, from| {
+            Hand::Items(Box::new(OnItems::<D>::new(bound, from)))
+        })
+    }
+
+    /// A decoder defined as `definition`, run as the factory that `pick` gives for the input it's
+    /// bound to runs its own: where each input is read by another decoder.
+    pub fn by_input(
+        definition: impl Into<Arc<Definition>>,
+        pick: impl Fn(InputId) -> Factory + Send + Sync + 'static,
+    ) -> Self {
+        Self::new(definition, move |bound, from| {
             pick(bound.input()).run(bound, from)
-        }))
+        })
+    }
+
+    fn new(
+        definition: impl Into<Arc<Definition>>,
+        make: impl Fn(&Bound, Option<Tick>) -> Hand + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            definition: definition.into(),
+            make: Arc::new(make),
+        }
+    }
+
+    fn on_wire(definition: Definition, run: fn(&Bound, Option<Tick>) -> Box<dyn WireRun>) -> Self {
+        Self::new(definition, move |bound, from| {
+            let lines = bound.ports.iter().copied();
+            let from_tick = from.unwrap_or(0);
+            Hand::Wire(Box::new(Lines::new(run(bound, from), lines, from_tick)))
+        })
+    }
+
+    pub fn definition(&self) -> &Arc<Definition> {
+        &self.definition
     }
 
     /// Whether `state` spells a state of the decoder bound with `bound`, as a checkpoint's data
@@ -93,14 +114,14 @@ impl Factory {
     /// One whose runs all begin in the state that `state` spells, or as they would where it's none
     /// ([`Self::restores`]).
     pub fn from_state(self, state: Vec<u8>) -> Self {
-        Self(Arc::new(move |bound, from| {
+        Self::new(self.definition.clone(), move |bound, from| {
             let restored = self.restore(bound, &state);
             restored.unwrap_or_else(|_| self.run(bound, from))
-        }))
+        })
     }
 
     pub(super) fn run(&self, bound: &Bound, from: Option<Tick>) -> Hand {
-        (self.0)(bound, from)
+        (self.make)(bound, from)
     }
 
     /// The run whose state `state` spells, or why it's none.

@@ -4,9 +4,9 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    Binding, Bound, Counts, Cut, Definition, Edge, EdgeDecoder, FieldId, FieldType, Host,
+    Binding, Bound, Counts, Cut, Definition, Edge, EdgeDecoder, Factory, FieldId, FieldType, Host,
     InputSpec, Item, KindDecl, KindId, Observed, Out, Schema, Source, SourceError, Span, Tick,
-    TickLength, Val, Value, Window, field, name, run,
+    TickLength, Val, Value, Window, field, name,
     wire::{BindWire, WireSource},
 };
 use escapement_tickwave_decoders::{adiv5, swd};
@@ -91,30 +91,27 @@ fn decoded(source: Box<dyn Source>) -> [Counts; 3] {
     let mut h = Host::default();
     let s = (h.add(
         name("swd"),
-        swd::definition(),
+        swd::factory(),
         InputSpec::Wire {
             source,
             local: None,
         },
-        run::edges::<swd::Swd>(),
         &[],
         all(),
     ))
     .unwrap();
     let a = (h.add(
         name("adi"),
-        adiv5::adi_definition(),
+        adiv5::adi_factory(),
         InputSpec::Upstream(s),
-        run::items::<adiv5::Adi>(),
         &[],
         all(),
     ))
     .unwrap();
     let m = (h.add(
         name("mem"),
-        adiv5::mem_definition(),
+        adiv5::mem_factory(),
         InputSpec::Upstream(a),
-        run::items::<adiv5::Mem>(),
         &[],
         all(),
     ))
@@ -309,12 +306,11 @@ fn swd_items(source: Box<dyn Source>) -> (String, Vec<Span>) {
     let mut h = Host::default();
     let s = (h.add(
         name("swd"),
-        swd::definition(),
+        swd::factory(),
         InputSpec::Wire {
             source,
             local: None,
         },
-        run::edges::<swd::Swd>(),
         &[],
         all(),
     ))
@@ -555,9 +551,8 @@ fn a_ticks_changes_come_port_by_port_and_make_edges_in_that_order() {
                 source,
                 local: None,
             };
-            let def = Arc::new(Edges::definition());
-            let makes = run::edges::<Edges>();
-            let a = h.add(name("edges"), def, input, makes, &[], all()).unwrap();
+            let edges = Factory::edges::<Edges>();
+            let a = h.add(name("edges"), edges, input, &[], all()).unwrap();
             h.run_until(|_| false).unwrap();
             let word = |i: &Item, f| match i.field(FieldId(f)).map(|f| &f.value) {
                 Some(Value::Word { value, .. }) => *value,

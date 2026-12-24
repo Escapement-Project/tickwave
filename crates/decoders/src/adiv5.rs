@@ -25,14 +25,13 @@
 
 use crate::swd;
 use escapement_tickwave_decode::{
-    Bound, Cause, Cut, CutBy, Definition, Draft, FieldId, FieldType, Got, Id, InputId, KindDecl,
-    KindId, Label, LinkDecl, LinkId, LinkTo, Mode, Need, Notation, Out, Reason, Ref, Schema,
-    Setting, SettingDecl, SettingId, Span, StackedDecoder, Status, Tick, UpstreamDecl, Val, field,
-    name,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Factory, FieldId, FieldType, Got, Id, InputId,
+    KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Mode, Need, Notation, Out, Reason, Ref,
+    Schema, Setting, SettingDecl, SettingId, Span, StackedDecoder, Status, Tick, UpstreamDecl, Val,
+    field, name,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 // ---- ADIv5 -------------------------------------------------------------------------------------
 
@@ -222,32 +221,8 @@ pub const FROM_JTAG_DP: InputId = InputId(1);
 pub const IDR: SettingId = SettingId(0);
 pub const IDR_NOT_GIVEN: i64 = -1;
 
-pub fn adi_definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("adiv5", 1, adi_schema())
-            .with_versions(3, 2)
-            .with_inputs([
-                ("swd", "SWD's transfers, an AP read's data arriving in the next AP or RDBUFF read."),
-                ("jtag-dp", "JTAG-DP's transfers, each read carrying its own data."),
-            ]
-            .map(|(from, about)| {
-                UpstreamDecl::new("transfers", Mode::Whole)
-                    .from([from])
-                    .with_kinds(["transfer"])
-                    .with_fields("transfer", TRANSFER_READS)
-                    .about(about)
-            }))
-            .with_settings(vec![
-                SettingDecl::list("idr", IDR_NOT_GIVEN..=0xFFFF_FFFF, 256, vec![])
-                    .label("APs' IDRs")
-                    .about(
-                        "Each AP's IDR where the recording starts, AP 0 first, until an IDR read \
-                         gives it; -1 for an AP left out.",
-                    )
-                    .notation(Notation::Hex)
-                    .entries("AP"),
-            ]),
-    )
+pub fn adi_factory() -> Factory {
+    Factory::items::<Adi>()
 }
 
 /// ADIv5's IDR setting, as a binding gives it: each AP's IDR from the start, AP 0 first.
@@ -416,7 +391,29 @@ impl StackedDecoder for Adi {
     type State = Dp;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(adi_definition())
+        Definition::new("adiv5", 1, adi_schema())
+            .with_versions(3, 2)
+            .with_inputs([
+                ("swd", "SWD's transfers, an AP read's data arriving in the next AP or RDBUFF read."),
+                ("jtag-dp", "JTAG-DP's transfers, each read carrying its own data."),
+            ]
+            .map(|(from, about)| {
+                UpstreamDecl::new("transfers", Mode::Whole)
+                    .from([from])
+                    .with_kinds(["transfer"])
+                    .with_fields("transfer", TRANSFER_READS)
+                    .about(about)
+            }))
+            .with_settings(vec![
+                SettingDecl::list("idr", IDR_NOT_GIVEN..=0xFFFF_FFFF, 256, vec![])
+                    .label("APs' IDRs")
+                    .about(
+                        "Each AP's IDR where the recording starts, AP 0 first, until an IDR read \
+                         gives it; -1 for an AP left out.",
+                    )
+                    .notation(Notation::Hex)
+                    .entries("AP"),
+            ])
     }
 
     fn bind(b: &Bound) -> Self {
@@ -738,17 +735,8 @@ pub fn mem_schema() -> Schema {
     .with_open_at_most(257)
 }
 
-pub fn mem_definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("mem-ap", 1, mem_schema())
-            .with_versions(2, 2)
-            .with_inputs([UpstreamDecl::new("accesses", Mode::Whole)
-                .from(["adiv5"])
-                .with_kinds(["ap-read", "ap-write"])
-                .with_fields("ap-read", ACCESS_READS)
-                .with_fields("ap-write", ACCESS_READS)
-                .about("ADIv5's AP reads and writes.")]),
-    )
+pub fn mem_factory() -> Factory {
+    Factory::items::<Mem>()
 }
 
 /// A System Control Space register's name, by its index in `SCS_NAMES`.
@@ -859,7 +847,14 @@ impl StackedDecoder for Mem {
     type State = Memory;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(mem_definition())
+        Definition::new("mem-ap", 1, mem_schema())
+            .with_versions(2, 2)
+            .with_inputs([UpstreamDecl::new("accesses", Mode::Whole)
+                .from(["adiv5"])
+                .with_kinds(["ap-read", "ap-write"])
+                .with_fields("ap-read", ACCESS_READS)
+                .with_fields("ap-write", ACCESS_READS)
+                .about("ADIv5's AP reads and writes.")])
     }
 
     fn bind(_: &Bound) -> Self {

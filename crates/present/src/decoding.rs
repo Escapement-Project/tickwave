@@ -2048,7 +2048,7 @@ pub fn on_channels(
         return on;
     };
     for a in &mut on.analyses {
-        let Some(def) = registry.find(&a.decoder, a.version).map(|e| &e.definition) else {
+        let Some(def) = registry.find(&a.decoder, a.version).map(|e| e.definition()) else {
             continue;
         };
         let Some(port) = clock_port(def) else {
@@ -2529,10 +2529,10 @@ impl Running {
         for (k, lane) in self.lanes.iter().enumerate() {
             let read = self.host.definition(lane.id);
             for (e, entry) in registry.decoders.iter().enumerate() {
-                let Some(port) = settings::reads(&entry.definition, read) else {
+                let Some(port) = settings::reads(entry.definition(), read) else {
                     continue;
                 };
-                let d = &entry.definition;
+                let d = entry.definition();
                 let one = Planned {
                     id: d.name.to_string(),
                     decoder: d.name.to_string(),

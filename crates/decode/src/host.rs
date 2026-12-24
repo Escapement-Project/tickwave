@@ -23,7 +23,7 @@ use carried::Hand;
 #[cfg(feature = "record")]
 pub(crate) use data::item_data;
 
-pub use carried::{Factory, LeftOpen, StopReason, StoppedAt, edges, frames, items};
+pub use carried::{Factory, LeftOpen, StopReason, StoppedAt};
 
 /// An analysis of a host, as `Host::add` or `Host::index` gives it. A host's methods panic on one
 /// another host gave that it does not hold.
@@ -952,20 +952,20 @@ impl Host {
 
     /// Adds analysis `name` after those it reads from, and creates its first run, which starts on
     /// the next step. `settings` gives its decoder's settings by name, each one left out at its
-    /// default, and `keep` is where the run's store retains whole items. A decoder that targets a
-    /// contract this host does not run is refused here, as is a setting it does not take or a
-    /// required port with no channel. Stacked on a chain that has run, or has checkpoints or
-    /// window chains, it decodes the chain again, as `rebind` does: what its upstream gave so far
-    /// would not reach it.
+    /// default, and `keep` is where the run's store retains whole items. A decoder built for
+    /// another contract than this host's is refused here, as is a setting it does not take or a
+    /// required port with no channel. Stacked on a chain that has run, or has checkpoints or window
+    /// chains, it decodes the chain again, as `rebind` does: what its upstream gave so far would
+    /// not reach it.
     pub fn add(
         &mut self,
         name: Name,
-        def: Arc<Definition>,
-        input: InputSpec,
         factory: Factory,
+        input: InputSpec,
         settings: &[(&str, Setting)],
         keep: Vec<Span>,
     ) -> Result<AnalysisId, BindError> {
+        let def = factory.definition().clone();
         if def.contract != CONTRACT {
             let (decoder, built) = (def.name.clone(), def.contract);
             return Err(BindError::Contract { decoder, built });

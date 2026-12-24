@@ -13,7 +13,7 @@ use common::*;
 use escapement_tickwave_decode::recipe::{Entry, Recipe};
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Breach, Cut, Definition, Factory, Host, HostOptions, InputSpec, Item,
-    Keeping, Out, Setting, Span, Stop, Tick, Time, Wire, WireDecoder, record, run,
+    Keeping, Out, Setting, Span, Stop, Tick, Time, Wire, WireDecoder, record,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
@@ -21,11 +21,10 @@ use escapement_tickwave_format::decode_record;
 use escapement_tickwave_view::{Cache, Recording};
 use std::sync::Arc;
 
-/// A decoder of a stack: its name, what makes it, its settings, and the place in the stack of the
-/// one it reads, none for the wire's.
+/// A decoder of a stack, its settings, and the place in the stack of the one it reads, none for the
+/// wire's.
 struct Layer {
-    definition: Arc<Definition>,
-    makes: Factory,
+    factory: Factory,
     settings: Vec<(&'static str, Setting)>,
     on: Option<usize>,
 }
@@ -46,8 +45,8 @@ fn host(w: &Few<Wires>, stack: Stack, keep: Vec<Span>) -> (Host, Vec<AnalysisId>
             None => wire(w.clone(), None),
             Some(up) => InputSpec::Upstream(ids[up]),
         };
-        let (n, factory) = (l.definition.name.clone(), l.makes);
-        let a = h.add(n, l.definition, input, factory, &l.settings, keep.clone());
+        let n = l.factory.definition().name.clone();
+        let a = h.add(n, l.factory, input, &l.settings, keep.clone());
         let a = a.unwrap();
         ids.push(a);
     }
@@ -312,15 +311,9 @@ fn spoilt(r: &mut fastrand::Rng, mut of: Wires) -> Wires {
     }
 }
 
-fn layer(
-    definition: Arc<Definition>,
-    makes: Factory,
-    settings: Vec<(&'static str, Setting)>,
-    on: Option<usize>,
-) -> Layer {
+fn layer(factory: Factory, settings: Vec<(&'static str, Setting)>, on: Option<usize>) -> Layer {
     Layer {
-        definition,
-        makes,
+        factory,
         settings,
         on,
     }
@@ -338,8 +331,7 @@ fn a_uarts_windows_and_checkpoints_give_what_its_pass_does() {
             ("baud", Setting::Int(baud)),
             ("measure", Setting::Flag(r.u8(..) < 60)),
         ];
-        let makes = run::frames::<uart::Uart>();
-        vec![layer(uart::definition(), makes, settings, None)]
+        vec![layer(uart::factory(), settings, None)]
     });
 }
 
@@ -347,10 +339,9 @@ fn a_uarts_windows_and_checkpoints_give_what_its_pass_does() {
 fn adi_and_mem(r: &mut fastrand::Rng, on: usize) -> [Layer; 2] {
     let idrs = [0x2477_0011, adiv5::IDR_NOT_GIVEN];
     let idrs = vec![adiv5::idr(&idrs[..r.usize(..3)])];
-    let (adi, mem) = (run::items::<adiv5::Adi>(), run::items::<adiv5::Mem>());
     [
-        layer(adiv5::adi_definition(), adi, idrs, Some(on)),
-        layer(adiv5::mem_definition(), mem, vec![], Some(on + 1)),
+        layer(adiv5::adi_factory(), idrs, Some(on)),
+        layer(adiv5::mem_factory(), vec![], Some(on + 1)),
     ]
 }
 
@@ -362,11 +353,9 @@ fn swds_windows_and_checkpoints_give_what_its_pass_does() {
             ("pause", ns(r.u64(20..2_000))),
             ("stretch", ns(r.u64(1..30))),
         ];
-        let makes = run::edges::<swd::Swd>();
-        let mut stack = vec![layer(swd::definition(), makes, settings, None)];
+        let mut stack = vec![layer(swd::factory(), settings, None)];
         stack.extend(adi_and_mem(r, 0));
-        let makes = run::items::<sessions::Sessions>();
-        stack.push(layer(sessions::definition(), makes, pauses, Some(0)));
+        stack.push(layer(sessions::factory(), pauses, Some(0)));
         stack
     });
 }
@@ -385,10 +374,9 @@ fn jtags_windows_and_checkpoints_give_what_its_pass_does() {
         ];
         let chain: &[u8] = [&[4, 6][..], &[4, 6], &[4, 6], &[4], &[]][r.usize(..5)];
         let settings = vec![jtag::tdo_edge(edges[r.usize(..3)]), jtag::chain(chain)];
-        let dp = run::items::<jtagdp::JtagDp>();
         let mut stack = vec![
-            layer(jtag::definition(), jtag::makes(), settings, None),
-            layer(jtagdp::definition(), dp, vec![], Some(0)),
+            layer(jtag::factory(), settings, None),
+            layer(jtagdp::factory(), vec![], Some(0)),
         ];
         stack.extend(adi_and_mem(r, 1));
         stack
@@ -409,12 +397,11 @@ fn cjtags_windows_and_checkpoints_give_what_its_pass_does() {
             cjtag::tdo_at_least(Time::ns([0, 0, 30, 60][r.usize(..4)])),
             cjtag::burst_gap(Time::ns([0, 0, 40][r.usize(..3)])),
         ];
-        let (c, dp) = (run::edges::<cjtag::Cjtag>(), run::items::<jtagdp::JtagDp>());
         let chain = vec![jtag::chain(&[4, 6])];
         let mut stack = vec![
-            layer(cjtag::definition(), c, settings, None),
-            layer(jtag::definition(), jtag::makes(), chain, Some(0)),
-            layer(jtagdp::definition(), dp, vec![], Some(1)),
+            layer(cjtag::factory(), settings, None),
+            layer(jtag::factory(), chain, Some(0)),
+            layer(jtagdp::factory(), vec![], Some(1)),
         ];
         stack.extend(adi_and_mem(r, 2));
         stack
@@ -433,8 +420,7 @@ fn a_clocks_windows_and_checkpoints_give_what_its_pass_does() {
             ("pause", ns(r.u64(200..5_000))),
             ("gap", ns(r.u64(20..300))),
         ];
-        let makes = run::edges::<clock::Clock>();
-        vec![layer(clock::definition(), makes, settings, None)]
+        vec![layer(clock::factory(), settings, None)]
     });
 }
 
@@ -524,7 +510,7 @@ impl WireDecoder for Stops {
     type Frame<'a> = ();
 
     fn definition() -> Definition {
-        (*swd::definition()).clone()
+        (**swd::factory().definition()).clone()
     }
 
     fn bind(_: &Bound) -> Self {
@@ -556,7 +542,7 @@ fn no_record_is_written_of_a_decoder_that_stops() {
     let file = tickwave_file(&w, &["SWCLK", "SWDIO"]);
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap());
     let mut registry = registry();
-    registry.decoders[0] = Entry::new(swd::definition(), "SWD", run::frames::<Stops>());
+    registry.decoders[0] = Entry::new("SWD", Factory::frames::<Stops>());
     let e = record::write(&rec, &Recipe::parse(RECIPE).unwrap(), &registry);
     let Err(record::WriteError::Stopped { analysis, stopped }) = e else {
         panic!("{:?}", e.map(|w| w.stats));

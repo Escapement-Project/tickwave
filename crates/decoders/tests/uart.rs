@@ -7,9 +7,9 @@ use common::uart_wire::{Format, N81, PARITIES, Sender, baud, from_tick};
 use common::*;
 use escapement_tickwave_decode::{
     AnalysisId, Binding, CutBy, Decimal, FieldId, Host, Id, Item, Keeping, KindId, Reason, Setting,
-    Source, SourceError, Span, Status, Tick, TickLength, Value, Window, run,
+    Source, SourceError, Span, Status, Tick, TickLength, Value, Window,
 };
-use escapement_tickwave_decoders::uart::{self, Uart};
+use escapement_tickwave_decoders::uart::{self};
 
 /// A UART on `source`, at most `most` ticks of its edges a read.
 fn host(
@@ -19,8 +19,7 @@ fn host(
 ) -> (Host, AnalysisId) {
     let mut h = Host::default();
     let input = wire(Few { of: source, most }, None);
-    let makes = run::frames::<Uart>();
-    let a = add(&mut h, "uart", uart::definition(), input, makes, settings);
+    let a = add(&mut h, "uart", uart::factory(), input, settings);
     (h, a)
 }
 
@@ -1024,7 +1023,7 @@ fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
         let (h, a, written) = restored(w, &session_settings(f, measured), 1, 1);
         // Picks among them that hold a break and a rate being found as well as those at the ends.
         for some in written.chunks(written.len() / 12) {
-            let restorer = run::frames::<Uart>();
+            let restorer = uart::factory();
             refuses_broken_states(&restorer, h.settings(a), some);
         }
     }

@@ -11,9 +11,9 @@ use common::*;
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, At, Fault, Options, Reading};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Cut, Definition, Edge, EdgeDecoder, Got, Host, HostOptions, Id, InputDecl,
-    Item, KindDecl, KindId, Mode, Out, Schema, Setting, Span, StackedDecoder, Tick, Time,
-    UpstreamDecl, name, run,
+    AnalysisId, Bound, Cut, Definition, Edge, EdgeDecoder, Factory, Got, Host, HostOptions, Id,
+    InputDecl, Item, KindDecl, KindId, Mode, Out, Schema, Setting, Span, StackedDecoder, Tick,
+    Time, UpstreamDecl, name,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::decode_record as rec;
@@ -488,12 +488,8 @@ impl StackedDecoder for Behind {
 fn with_late() -> Registry {
     let mut reg = registry();
     reg.decoders.extend([
-        Entry::new(Arc::new(Late::definition()), "Late", run::edges::<Late>()),
-        Entry::new(
-            Arc::new(Behind::definition()),
-            "Behind",
-            run::items::<Behind>(),
-        ),
+        Entry::new("Late", Factory::edges::<Late>()),
+        Entry::new("Behind", Factory::items::<Behind>()),
     ]);
     reg
 }
@@ -653,10 +649,11 @@ fn the_records_summaries_are_the_items_the_pass_closed_of_its_summary_kinds() {
 fn changed(reg: &Registry, name: &str, change: impl Fn(&mut Definition)) -> Registry {
     let mut reg = reg.clone();
     for e in &mut reg.decoders {
-        if e.definition.name == name {
-            let mut d = (*e.definition).clone();
+        if e.definition().name == name {
+            let mut d = (**e.definition()).clone();
             change(&mut d);
-            e.definition = Arc::new(d);
+            let own = e.factory.clone();
+            e.factory = Factory::by_input(d, move |_| own.clone());
         }
     }
     reg

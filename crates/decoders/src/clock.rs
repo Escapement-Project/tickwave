@@ -11,13 +11,12 @@
 //! that median otherwise.
 
 use escapement_tickwave_decode::{
-    Bound, Cause, Cut, CutBy, Definition, Edge, EdgeDecoder, FieldId, FieldType, Id, KindDecl,
-    KindId, Label, Measure, Notation, Out, PortDecl, Schema, SettingDecl, SettingId, Status, Tick,
-    TickLength, Time, Val, field,
+    Bound, Cause, Cut, CutBy, Definition, Edge, EdgeDecoder, Factory, FieldId, FieldType, Id,
+    KindDecl, KindId, Label, Measure, Notation, Out, PortDecl, Schema, SettingDecl, SettingId,
+    Status, Tick, TickLength, Time, Val, field,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 pub const CLOCK_PORT: u8 = 0;
 
@@ -97,26 +96,8 @@ pub fn schema() -> Schema {
     .with_open_at_most(2)
 }
 
-pub fn definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("clock", 1, schema())
-            .with_versions(3, 2)
-            .with_ports([PortDecl::new("clock").about("The clock, read at its rises.")])
-            .with_settings(vec![
-                SettingDecl::time("pause", Time::ms(20))
-                    .label("Pause between sessions")
-                    .about("A pause between rises longer than this ends a session."),
-                SettingDecl::time("gap", Time::us(5))
-                    .label("Gap between bursts")
-                    .about("The shortest gap between rises that ends a burst."),
-                SettingDecl::decimal("share", 2, 0..=10_000, 200)
-                    .label("Group share, %")
-                    .about(
-                        "The least share of a session's periods, in percent, a group takes to have \
-                         an example.",
-                    ),
-            ]),
-    )
+pub fn factory() -> Factory {
+    Factory::edges::<Clock>()
 }
 
 /// `ticks` as a time where `tick` says how long one is: nanoseconds, to the digit of one tick as the
@@ -220,7 +201,23 @@ impl EdgeDecoder for Clock {
     type State = Option<Session>;
 
     fn definition() -> Definition {
-        Arc::unwrap_or_clone(definition())
+        Definition::new("clock", 1, schema())
+            .with_versions(3, 2)
+            .with_ports([PortDecl::new("clock").about("The clock, read at its rises.")])
+            .with_settings(vec![
+                SettingDecl::time("pause", Time::ms(20))
+                    .label("Pause between sessions")
+                    .about("A pause between rises longer than this ends a session."),
+                SettingDecl::time("gap", Time::us(5))
+                    .label("Gap between bursts")
+                    .about("The shortest gap between rises that ends a burst."),
+                SettingDecl::decimal("share", 2, 0..=10_000, 200)
+                    .label("Group share, %")
+                    .about(
+                        "The least share of a session's periods, in percent, a group takes to have \
+                         an example.",
+                    ),
+            ])
     }
 
     fn bind(b: &Bound) -> Self {

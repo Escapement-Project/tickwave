@@ -5,10 +5,10 @@
 
 use escapement_tickwave_decode::{
     AnalysisId, BindError, Binding, Bound, Cut, Definition, Edge, EdgeDecoder, Element,
-    ElementType, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, KindDecl, KindId,
-    LinkDecl, LinkTo, Mode, Observed, Out, Ref, Schema, SeqId, Setting, SettingDecl, SettingId,
-    Source, SourceError, Span, StackedDecoder, Status, Tick, TickLength, UpstreamDecl, Val, Window,
-    field, name, run, seq,
+    ElementType, Factory, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, KindDecl,
+    KindId, LinkDecl, LinkTo, Mode, Observed, Out, Ref, Schema, SeqId, Setting, SettingDecl,
+    SettingId, Source, SourceError, Span, StackedDecoder, Status, Tick, TickLength, UpstreamDecl,
+    Val, Window, field, name, seq,
 };
 use std::sync::Arc;
 
@@ -132,6 +132,11 @@ impl StackedDecoder for Swallow {
     fn cut(&self, (): &mut (), _: Cut, _: Tick, _: &mut Out<'_>) {}
 }
 
+/// `factory`'s decoder under the definition `def`.
+pub fn defined(def: impl Into<Arc<Definition>>, factory: Factory) -> Factory {
+    Factory::by_input(def, move |_| factory.clone())
+}
+
 /// Adds one that gives nothing, defined as `def`, on `input`.
 pub fn swallow(
     h: &mut Host,
@@ -141,10 +146,11 @@ pub fn swallow(
     settings: &[(&str, Setting)],
 ) -> Result<AnalysisId, BindError> {
     let factory = match input {
-        InputSpec::Upstream(_) => run::items::<Swallow>(),
-        _ => run::edges::<Swallow>(),
+        InputSpec::Upstream(_) => Factory::items::<Swallow>(),
+        _ => Factory::edges::<Swallow>(),
     };
-    h.add(n.to_owned().into(), def, input, factory, settings, all())
+    let factory = defined(def, factory);
+    h.add(n.to_owned().into(), factory, input, settings, all())
 }
 
 /// `source` as a wire analysis's input from its start.
@@ -422,19 +428,16 @@ pub fn pulses_alone(source: impl Source + 'static, options: HostOptions) -> (Hos
 }
 
 fn pulses_on(h: &mut Host, input: InputSpec, tail: Tick) -> AnalysisId {
-    let makes = run::edges::<Pulses>();
-    let def = Arc::new(Pulses::definition());
+    let pulses = Factory::edges::<Pulses>();
     let tail = [("tail", Setting::Int(tail))];
-    let p = h.add(name("pulses"), def, input, makes, &tail, all());
+    let p = h.add(name("pulses"), pulses, input, &tail, all());
     p.unwrap()
 }
 
 /// `Pairs` stacked on `p`.
 pub fn pairs_on(h: &mut Host, p: AnalysisId) -> AnalysisId {
-    let makes = run::items::<Pairs>();
-    let def = Arc::new(Pairs::definition());
     let on = InputSpec::Upstream(p);
-    let q = h.add(name("pairs"), def, on, makes, &[], all());
+    let q = h.add(name("pairs"), Factory::items::<Pairs>(), on, &[], all());
     q.unwrap()
 }
 

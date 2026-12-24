@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use egui_kittest::Harness;
 use escapement_tickwave_decode::{
-    AnalysisId, Host, Id, InputSpec, Out, Ref, Schema, Span, Store, Tick, Value, name, run,
+    AnalysisId, Host, Id, InputSpec, Out, Ref, Schema, Span, Store, Tick, Value, name,
     wire::WireSource,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
@@ -119,12 +119,11 @@ fn jtag_case(path: &Path) -> Case {
     let j = h
         .add(
             name("JTAG"),
-            jtag::definition(),
+            jtag::factory(),
             InputSpec::Wire {
                 source: Box::new(source),
                 local: None,
             },
-            jtag::makes(),
             &[],
             all(),
         )
@@ -153,12 +152,11 @@ fn cjtag_case(path: &Path, ahead: Tick) -> Case {
     let c = h
         .add(
             name("cJTAG"),
-            cjtag::definition(),
+            cjtag::factory(),
             InputSpec::Wire {
                 source: Box::new(source),
                 local: None,
             },
-            run::edges::<cjtag::Cjtag>(),
             &[cjtag::assume_qualified(true)],
             all(),
         )
@@ -166,9 +164,8 @@ fn cjtag_case(path: &Path, ahead: Tick) -> Case {
     let j = h
         .add(
             name("JTAG"),
-            jtag::definition(),
+            jtag::factory(),
             InputSpec::Upstream(c),
-            jtag::makes(),
             &[],
             all(),
         )
@@ -226,12 +223,11 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
     let s = h
         .add(
             name("SWD"),
-            swd::definition(),
+            swd::factory(),
             InputSpec::Wire {
                 source: Box::new(source),
                 local: None,
             },
-            run::edges::<swd::Swd>(),
             &[],
             all(),
         )
@@ -239,9 +235,8 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
     let a = h
         .add(
             name("ADIv5"),
-            adiv5::adi_definition(),
+            adiv5::adi_factory(),
             InputSpec::Upstream(s),
-            run::items::<adiv5::Adi>(),
             &[],
             all(),
         )
@@ -249,9 +244,8 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
     let m = mem.then(|| {
         h.add(
             name("MEM-AP"),
-            adiv5::mem_definition(),
+            adiv5::mem_factory(),
             InputSpec::Upstream(a),
-            run::items::<adiv5::Mem>(),
             &[],
             all(),
         )

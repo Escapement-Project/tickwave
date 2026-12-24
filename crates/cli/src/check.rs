@@ -2510,7 +2510,11 @@ ref = "groups/group/100"
             citations(&rec, tables, "sessions/group"),
         );
         let registry = swd_registry();
-        let schema = &registry.find("swd-sessions", 1).unwrap().definition.schema;
+        let schema = &registry
+            .find("swd-sessions", 1)
+            .unwrap()
+            .definition()
+            .schema;
         let group = schema.kind_id("group").unwrap();
         let count = (schema.kind(group).unwrap().fields.iter())
             .position(|f| f.name.as_ref() == "count")
