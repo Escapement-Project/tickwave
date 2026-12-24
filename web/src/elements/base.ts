@@ -6,6 +6,7 @@ import type { Colour } from "../roles.ts";
 import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, sourceFor } from "../registry.ts";
 import { formatCount } from "../readouts.ts";
 import { named, type RecordingInfo, type Source } from "../source.ts";
+import { STALL_MS } from "../render/plot.ts";
 import { HOST_TEXT } from "./summary-style.ts";
 
 export const SHARED_CSS = `
@@ -329,6 +330,23 @@ export abstract class TickwaveElement extends HTMLElement {
   protected waiting(ms: number | null): void {
     this.#waiting = ms === null ? null : `Still loading after ${ms / 1000} s.`;
     this.#showNotice();
+  }
+
+  /** The open under way that `opening` says of. */
+  #opening: Promise<unknown> | null = null;
+
+  /** Says that `head`, a recording's open, is still going once it has run as long as a read of an
+   * open one that says so. */
+  protected opening(head: Promise<unknown>): void {
+    this.#opening = head;
+    const timer = setTimeout(() => this.#opening === head && this.waiting(STALL_MS), STALL_MS);
+    const done = () => {
+      clearTimeout(timer);
+      if (this.#opening !== head) return;
+      this.#opening = null;
+      this.waiting(null);
+    };
+    head.then(done, done);
   }
 
   /** What the element says of rows it can't draw; null where it draws them all. */

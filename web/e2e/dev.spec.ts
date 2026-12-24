@@ -356,9 +356,10 @@ test("a failed read's notice goes once the read is asked again and lands", async
 test("a read still going after five seconds says so, until it lands", async ({ page }, info) => {
   const tag = tagged(info, "stall");
   await recordReady(page);
-  // Past the whole view's reads, the zoom's first, of the three channels' pages, waits 7 s.
+  // Past the whole view's reads, the zoom's first, of the three channels' pages, waits 7 s, and so
+  // does the second request that a page makes for it after 5.
   const n = await wholeReads(page, info);
-  await page.goto(`/e2e/pages/view.html?open&src=${JTAG}&firstRead=1024&tag=${tag}&after=${n}&until=${n + 1}&stall=7000`);
+  await page.goto(`/e2e/pages/view.html?open&src=${JTAG}&firstRead=1024&tag=${tag}&after=${n}&until=${n + 2}&stall=7000`);
   await waitReady(page, ["v"]);
   const view = page.locator("#v");
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(465e6, 485e6));

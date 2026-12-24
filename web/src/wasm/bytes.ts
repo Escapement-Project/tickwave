@@ -125,6 +125,111 @@ export class FileVersions {
   }
 }
 
+/** A request with no answer after this long is made a second time. */
+export const ASK_AGAIN_MS = 5_000;
+/** A read that brings nothing for this long fails, as the native reader's does (`Options::new` in
+ * crates/viewer/src/http.rs). */
+export const SILENT_MS = 30_000;
+
+/**
+ * `fetchFn`, for a server or a network that can lose a request. One with no answer after
+ * `ASK_AGAIN_MS` goes out a second time, past the browser's cache, and the first answer of the two is
+ * taken. Chromium holds each request for a URL until the one before it has its answer, so without
+ * that one lost request holds every read after it. A request with no answer after `SILENT_MS` fails,
+ * and so does an answer that then brings nothing for as long.
+ */
+export function patient(fetchFn: Fetch): Fetch {
+  return async (url, init) => {
+    const { host, pathname } = new URL(url);
+    const silent = (what: string) => Object.assign(named("TickwaveNetworkError", `${decodeURIComponent(pathname.split("/").pop() ?? url)}: ${what} for ${SILENT_MS / 1000} s`), { silent: true });
+    const tries: AbortController[] = [];
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const answer = new Promise<{ res: Response; mine: AbortController }>((resolve, reject) => {
+      let out = 0;
+      const ask = (init: RequestInit) => {
+        const mine = new AbortController();
+        tries.push(mine);
+        out++;
+        fetchFn(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, mine.signal]) : mine.signal }).then(
+          (res) => resolve({ res, mine }),
+          (e: unknown) => --out === 0 && reject(e as Error),
+        );
+      };
+      ask(init);
+      timers.push(
+        setTimeout(() => ask({ ...init, cache: "no-store" }), ASK_AGAIN_MS),
+        setTimeout(() => reject(silent(`no answer from ${host || "the server"}`)), SILENT_MS),
+      );
+    });
+    let got: AbortController | null = null;
+    try {
+      const { res, mine } = await answer;
+      got = mine;
+      return followed(res, async (chunk) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(silent(`${host || "the server"} sent nothing more`));
+            mine.abort();
+          }, SILENT_MS);
+        });
+        try {
+          return await Promise.race([chunk, late]);
+        } finally {
+          clearTimeout(timer);
+        }
+      });
+    } finally {
+      timers.forEach(clearTimeout);
+      for (const t of tries) if (t !== got) t.abort();
+    }
+  };
+}
+
+const isSilent = (e: unknown) => (e as { silent?: boolean }).silent === true;
+
+type Chunk = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
+
+/** `res`, each read of its body passed through `read`. None is made before its bytes are wanted. The
+ * body is put together here: where it fails, Chromium's own `arrayBuffer` and `text` give an error of
+ * their own in place of the body's. */
+export function followed(res: Response, read: (chunk: Promise<Chunk>) => Promise<Chunk>): Response {
+  if (!res.body) return res;
+  const reader = res.body.getReader();
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(to) {
+        const { done, value } = await read(reader.read());
+        if (done) to.close();
+        else to.enqueue(value);
+      },
+      cancel: (why) => reader.cancel(why),
+    },
+    { highWaterMark: 0 },
+  );
+  const whole = async () => {
+    const parts: Uint8Array[] = [];
+    let length = 0;
+    const from = body.getReader();
+    for (let got = await from.read(); !got.done; got = await from.read()) {
+      parts.push(got.value);
+      length += got.value.length;
+    }
+    const out = new Uint8Array(length);
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out.buffer;
+  };
+  return Object.defineProperties(new Response(body, res), {
+    url: { value: res.url },
+    arrayBuffer: { value: whole },
+    text: { value: async () => new TextDecoder().decode(await whole()) },
+  });
+}
+
 /** Opens a file over HTTP by `open`, given the fetch to read it by, and once more where what came
  * doesn't open. The browser's cache may hold part of a version the server no longer has, or the file
  * may be replaced as it opens, and nothing is drawn yet that another version could mix with. The
@@ -141,6 +246,12 @@ export async function openFresh<T>(open: (fetchFn: Fetch) => Promise<T>, fetchFn
       return fetchFn(u, init);
     });
   }
+}
+
+/** An answer, and what stops its body. */
+interface Answered {
+  readonly res: Response;
+  readonly stop: AbortController;
 }
 
 /** What is held of a file's end, from `from` to its last byte. */
@@ -176,7 +287,9 @@ export class HttpBytes implements Bytes {
   readonly name: string;
   readonly #url: string;
   readonly #fetch: Fetch;
-  readonly otherOrigin: boolean;
+  /** Whether the file is on another origin, or an answer has shown that its address leads to one. */
+  otherOrigin: boolean;
+  readonly #origin: string | undefined;
   #whole: Uint8Array | null = null;
   #end: Uint8Array = new Uint8Array(0);
   /** Where `#end` starts in the file, once a tail is read. */
@@ -193,7 +306,8 @@ export class HttpBytes implements Bytes {
   constructor(url: string, fetchFn: Fetch = (u, i) => fetch(u, i), origin: string | undefined = globalThis.origin, given?: FileTail) {
     this.#url = url;
     this.name = fileNameOf(new URL(url));
-    this.#fetch = fetchFn;
+    this.#fetch = patient(fetchFn);
+    this.#origin = origin;
     this.otherOrigin = origin !== undefined && new URL(url).origin !== origin;
     this.versions = new FileVersions(given?.size, given?.versions);
     if (given) [this.#end, this.#endFrom] = [given.bytes, given.from];
@@ -259,15 +373,18 @@ export class HttpBytes implements Bytes {
   async #send(range: string, signal: AbortSignal | undefined, stop: AbortController, cache?: RequestCache): Promise<Response> {
     if (signal?.aborted) throw aborted();
     try {
-      return await this.#fetch(this.#url, { headers: { Range: range }, signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal, ...(cache && { cache }) });
+      const res = await this.#fetch(this.#url, { headers: { Range: range }, signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal, ...(cache && { cache }) });
+      if (res.url && this.#origin !== undefined && new URL(res.url).origin !== this.#origin) this.otherOrigin = true;
+      return res;
     } catch (e) {
       if (signal?.aborted) throw aborted();
+      if (isSilent(e)) throw e;
       throw named("TickwaveNetworkError", `${this.name}: no answer from ${new URL(this.#url).host || "the server"} (${e instanceof Error ? e.message : e})`);
     }
   }
 
   /** An answer for `range` from the file read, and what stops its body. */
-  async #get(range: string, signal?: AbortSignal, allow416 = false): Promise<{ res: Response; stop: AbortController }> {
+  async #get(range: string, signal?: AbortSignal, allow416 = false): Promise<Answered> {
     let stop = new AbortController();
     let res = await this.#send(range, signal, stop);
     // Chromium's cache asks for a range by `If-Range` where it holds others of an older version, and
@@ -340,7 +457,16 @@ export class HttpBytes implements Bytes {
   async tail(n: number, signal?: AbortSignal): Promise<Tail> {
     if (this.#whole) return { bytes: this.#whole.subarray(Math.max(0, this.#whole.length - n)), size: this.#whole.length };
     if (this.otherOrigin) return this.#tailFromStart(n, signal);
-    const { res, stop } = await this.#get(`bytes=-${n}`, signal, true);
+    let got: Answered;
+    try {
+      got = await this.#get(`bytes=-${n}`, signal, true);
+    } catch (e) {
+      // Where the address leads to another site, a read from the end takes a preflight, which that
+      // site can refuse. All a page hears of it is that no answer came.
+      if ((e as Error).name !== "TickwaveNetworkError" || isSilent(e)) throw e;
+      return this.#tailFromStart(n, signal);
+    }
+    const { res, stop } = got;
     if (res.status === 200) {
       await this.#keepWhole(res);
       return this.tail(n, signal);

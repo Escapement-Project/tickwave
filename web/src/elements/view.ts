@@ -246,6 +246,13 @@ function sameItem(a: Picked | null, b: Picked | null): boolean {
 
 export type { ChannelGroup, ChannelShape } from "./shaping.ts";
 
+/** The most characters of a title a view shows. A recording's can be as long as its header, and the
+ * browser lays out all it is given. */
+const TITLE_SHOWN = 1000;
+
+/** `title` as far as a view shows it. */
+const shownTitle = (title: string) => (title.length <= TITLE_SHOWN ? title : `${title.slice(0, TITLE_SHOWN).replace(/[\ud800-\udbff]$/, "")}…`);
+
 export class TickwaveView extends TickwaveElement {
   static observedAttributes = VIEW_ATTRIBUTES;
   readonly #plot: Plot;
@@ -850,7 +857,9 @@ export class TickwaveView extends TickwaveElement {
       // room from the first draw where some are expected, so nothing moves when they land.
       const at = parseWindow(this.getAttribute("window"))?.kind === "annotation";
       if (text === null) sidecarAhead(src, annotations);
-      this.#loading = loadHead(src).then(
+      const head = loadHead(src);
+      this.opening(head);
+      this.#loading = head.then(
         async (head) => {
           if (this.#loadKey !== key) return null;
           this.#laneKept = text !== null || annotations !== null || head.info.bundled === true;
@@ -991,7 +1000,8 @@ export class TickwaveView extends TickwaveElement {
     }
     // Collapsed, the view shows what is here; the head arrives once the view scrolls into sight.
     const info = peekInfo(src);
-    const title = info?.title ?? fileNameOf(src);
+    const whole = info?.title ?? fileNameOf(src);
+    const title = shownTitle(whole);
     // The facts count the channels the view opens with, so they wait for a stored view still being
     // read, as they wait for the head: no fact shown, compared or sent before them.
     const pending = info !== null && this.#storedPending(src, info);
@@ -1017,18 +1027,18 @@ export class TickwaveView extends TickwaveElement {
     }
     let matches = true;
     for (const [what, page, own] of [
-      ["title", pageTitle, title],
+      ["title", pageTitle, whole],
       ["facts", slotted(this.#factsSlot), factsText],
     ] as const) {
       if (page === null || page === collapse(own)) continue;
       matches = false;
-      const warning = `tickwave-view${this.id ? `#${this.id}` : ""} src="${this.getAttribute("src")}": the page's ${what} "${page}" ${what === "title" ? "differs" : "differ"} from the recording's, "${own}"`;
+      const warning = `tickwave-view${this.id ? `#${this.id}` : ""} src="${this.getAttribute("src")}": the page's ${what} "${page}" ${what === "title" ? "differs" : "differ"} from the recording's, "${shownTitle(own)}"`;
       if (!this.#warned.has(warning)) {
         this.#warned.add(warning);
         console.warn(warning);
       }
     }
-    this.#setSummary({ title, facts: factsText, matches });
+    this.#setSummary({ title: whole, facts: factsText, matches });
   }
 
   /**
@@ -1140,7 +1150,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plotBox.setAttribute(
       "aria-label",
       this.#persistenceSaid ??
-        `${l.info.title}. Left and right arrows pan, up and down zoom, Home fits the capture, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them; a double click on a decoded item zooms to it.`,
+        `${shownTitle(l.info.title)}. Left and right arrows pan, up and down zoom, Home fits the capture, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them; a double click on a decoded item zooms to it.`,
     );
   }
 

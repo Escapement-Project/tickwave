@@ -2,7 +2,7 @@
 // requests; each answer goes back with its arrays transferred, not copied.
 
 import init, { cutOff, footerStart, Recording, setCacheBytes as setModuleBytes } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
-import { FileBytes, HttpBytes, openFresh, type Bytes } from "./bytes.ts";
+import { FileBytes, HttpBytes, openFresh, patient, type Bytes } from "./bytes.ts";
 import { beside, isFileName, unescaped } from "../names.ts";
 import { handJson } from "./hand.ts";
 import { Opened, setCacheBytes, type WasmApi } from "./opened.ts";
@@ -26,7 +26,7 @@ async function recording(key: string): Promise<Opened> {
 /** The text at `url`, as the server has it: a sidecar from the browser's cache can be for the
  * recording an open one took the place of. */
 async function fetchText(url: string, signal: AbortSignal): Promise<string> {
-  const r = await fetch(url, { signal, cache: "no-cache" });
+  const r = await patient(fetch)(url, { signal, cache: "no-cache" });
   if (!r.ok) throw new Error(`${unescaped(new URL(url).pathname)}: HTTP ${r.status}`);
   return r.text();
 }

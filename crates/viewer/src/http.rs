@@ -151,6 +151,8 @@ impl From<HttpError> for io::Error {
     fn from(error: HttpError) -> Self {
         let kind = match error {
             HttpError::Stopped => io::ErrorKind::Interrupted,
+            // The plot stops asking for it by itself.
+            HttpError::Changed { .. } => io::ErrorKind::StaleNetworkFileHandle,
             _ => io::ErrorKind::Other,
         };
         io::Error::new(kind, error)
@@ -1943,6 +1945,7 @@ pub(crate) mod tests {
                 for at in [0, 131_072] {
                     let err = read(&http, at, 8).unwrap_err();
                     assert_eq!(err.to_string(), CHANGED, "{what}, at {at}");
+                    assert_eq!(err.kind(), io::ErrorKind::StaleNetworkFileHandle);
                 }
             }
         }

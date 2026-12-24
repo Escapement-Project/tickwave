@@ -798,6 +798,32 @@ test.describe("evidence", () => {
     }).toBe(true);
   });
 
+  for (const loads of [true, false]) {
+    test(`a click before the view's module has loaded ${loads ? "opens the view once it has" : "says so where it doesn't load"}`, async ({ page }) => {
+      let answer = () => {};
+      const asked = new Promise<void>((r) => (answer = r));
+      await page.route("**/dist/tickwave.js", async (r) => {
+        await asked;
+        await (loads ? r.continue() : r.abort());
+      });
+      const thrown: string[] = [];
+      page.on("pageerror", (e) => thrown.push(e.message));
+      const last = await point(page, 2);
+      await page.mouse.click(last.x, last.y);
+      expect(await evidence(page)).toHaveLength(1);
+      expect(await page.evaluate(() => customElements.get("tickwave-view") === undefined)).toBe(true);
+      answer();
+      if (loads) {
+        await expect(page.locator("#v")).toHaveAttribute("open", "");
+        await expect.poll(async () => {
+          const w = await viewWindow(page);
+          return w.start < 377094557 && w.end > 377140560 && w.end - w.start < 100_000;
+        }).toBe(true);
+      } else await expect(page.locator("#c .tw-notice")).toBeVisible();
+      expect(thrown).toEqual([]);
+    });
+  }
+
   test("a click still fires tickwave-evidence when the chart redraws while the button is down", async ({ page }) => {
     const last = await point(page, 2);
     await page.mouse.move(last.x, last.y);

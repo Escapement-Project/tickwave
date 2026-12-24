@@ -290,7 +290,7 @@ const MOVING_ALPHA = 0.4;
 /** A frame at 60 Hz, in milliseconds: a view whose draws take longer can't ease a step at 60 fps. */
 export const FRAME_MS = 1000 / 60;
 /** How long a read may run before the element says it is still loading. */
-const STALL_MS = 5000;
+export const STALL_MS = 5000;
 
 /** A failed read as the reader meets it: data that did not load. The name stays, for a page to tell the cause. */
 function notLoaded(e: unknown): Error {

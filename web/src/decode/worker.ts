@@ -10,7 +10,7 @@
 
 import init, { DecodeFile, DecodeSession, PersistSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { aborted, named } from "../source.ts";
-import { FileBytes, HttpBytes, openFresh, pastEnd, type Bytes, type Fetch } from "../wasm/bytes.ts";
+import { FileBytes, followed, HttpBytes, openFresh, pastEnd, type Bytes, type Fetch } from "../wasm/bytes.ts";
 import type { FileTail } from "../wasm/client.ts";
 import { FIRST_READ } from "../wasm/protocol.ts";
 import {
@@ -170,14 +170,11 @@ function aheadFetch(timeout: number, counts: Counts): Fetch {
   return async (url, init) => {
     const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
     counts.ahead.requests++;
-    const res = await fetch(url, { cache: "no-store", ...init, signal });
-    const body = res.arrayBuffer.bind(res);
-    res.arrayBuffer = async () => {
-      const b = await body();
-      counts.ahead.bytes += b.byteLength;
-      return b;
-    };
-    return res;
+    return followed(await fetch(url, { cache: "no-store", ...init, signal }), async (chunk) => {
+      const got = await chunk;
+      counts.ahead.bytes += got.value?.byteLength ?? 0;
+      return got;
+    });
   };
 }
 
