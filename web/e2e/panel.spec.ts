@@ -365,8 +365,9 @@ test("the stuck toolbar takes the viewer's background, as a page sets it", async
   expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".toolbar")!).backgroundColor)).toBe("rgb(10, 20, 30)");
 });
 
+// Narrower than where the recording takes the window, and the page scrolls.
 for (const [width, under] of [
-  [1280, true],
+  [860, true],
   [390, false],
 ] as const) {
   test(`on the Open page at ${width}, the toolbar ${under ? "sticks under the header" : "stays in its place, as the header scrolls away"}`, async ({ page }) => {

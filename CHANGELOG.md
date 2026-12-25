@@ -20,6 +20,11 @@ after them, and a capture you add to a merge says what was left out of it too.
 Drop a DSView `.dsl` file on either viewer, or give it to a command, and it says how to export one
 that tickwave reads, or what to ask whoever sent it for.
 
+On the Open page, a recording takes the whole window once it's open, under one bar: Open…, Add…,
+Save, its name, Edit annotations, Details and Share. A capture's channels and the notes' editor open
+beside the plot, one at a time, and rows that don't fit scroll. On a phone they stay under it. Press
+elsewhere, or Escape, and what a button of the bar dropped down goes.
+
 In a page that gives a view a height, digital rows share what is left over, up to 84 px each, and
 analog rows up to 320 px. Drag a row's edge, and the rows over it stay as they are. A persistence
 view fills the height too. Under the rows, a click places a cursor and a drag moves along time, as

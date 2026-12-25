@@ -25,12 +25,17 @@ ways:
   browser](converter.md#converting-in-a-browser) shows.
 - **A zip.** A `.zip` of any of these opens just as the files would.
 
-Recording details, under the view, gives the recording's title, its length and channels, the time
-one tick stands for, its size, what it was converted from and its content id. Where a capture was
-trimmed before it was saved, they say how far into it the recording starts.
+Once a recording is open it takes the whole window, under a bar with what you can do with it.
+Channels share the height there is, and rows that don't fit scroll. On a phone the page scrolls
+instead. Open… in the bar brings back the ways in above, and you can always drop files on the page.
 
-On the Open page you can also add another capture or recording to the one shown, so that both are
-merged on one time axis. You line the recordings up with each other by hand
+Details in the bar gives the recording's title, its length and channels, the time one tick stands
+for, its size, what it was converted from and its content id. Where a capture was trimmed before it
+was saved, they say how far into it the recording starts. Share gives a link to what you see, where
+the recording came from an address.
+
+Add… takes another capture or recording from this computer, to merge with one you opened from it on
+one time axis. You line them up with each other by hand
 ([Converting in a browser](converter.md#converting-in-a-browser)).
 
 If a recording won't open, the page says why, and
@@ -980,11 +985,11 @@ keeps only those where a channel is painted a role, such as the bits the target 
 ### Opening one
 
 On the Open page, a recording whose sidecar declares persistence views gets a Persistence view
-dropdown under the view. Choose one, and it takes the timeline's place, at the timeline's height,
+dropdown in its bar. Choose one, and it takes the timeline's place, at the timeline's height,
 so nothing under the view moves. Where a persistence view needs more room than that, the view grows
 to fit it and keeps that height. Choose None to go back to the timeline as you left it.
 
-[![The Open page on the SWD example, its sidecar declaring the table above. The Persistence view dropdown under the view goes from None to "SWCLK and SWDIO at each SWCLK rise", and the timeline gives way to the persistence view at the same height: SWCLK and SWDIO from −0.5 µs to 1.5 µs around each rise, a row each, and the key "share of 7,643 occurrences". Ctrl and the wheel then zoom in about the rise at 0, and SWDIO's changes just after it stand apart](img/viewer/persistence-open-day.webp)](img/viewer/persistence-open-day.mp4)
+[![The Open page on the SWD example, its sidecar declaring the table above. The Persistence view dropdown in the bar goes from None to "SWCLK and SWDIO at each SWCLK rise", and the timeline gives way to the persistence view at the same height: SWCLK and SWDIO from −0.5 µs to 1.5 µs around each rise, a row each, and the key "share of 7,643 occurrences". Ctrl and the wheel then zoom in about the rise at 0, and SWDIO's changes just after it stand apart](img/viewer/persistence-open-day.webp)](img/viewer/persistence-open-day.mp4)
 
 The page's address, and its link to share, name the view you chose, as `?persistence=rises`, so the
 link opens on it. A page shows one with the view's `persistence` attribute
@@ -1008,7 +1013,7 @@ native viewer](native-viewer.md#persistence-views)).
 - **The pointer.** Point at a trace, and the label gives the time from the anchor and how many of
   the occurrences passed through that pixel, with their share.
 
-![The persistence view of every SWCLK rise in the SWD example, from −0.5 µs to 1.5 µs. SWCLK is low before 0 and high from 0 in every occurrence, and most fall at 0.5 µs. Past that its strokes spread out to 1.4 µs, with a darker one at 1.0 µs, where most rise again. SWDIO holds its two levels, with bands of strokes where it changes, just after 0, 0.5 µs and 1.0 µs. The key on the toolbar reads "share of 7,643 occurrences", and the pointer on SWCLK's high level just past 0.5 µs reads "+553 ns from the anchor · 296 of 7,643 occurrences, 3.9 %"](img/viewer/persistence-day.webp)
+![The persistence view of every SWCLK rise in the SWD example, from −0.5 µs to 1.5 µs. SWCLK is low before 0 and high from 0 in every occurrence, and most fall at 0.5 µs. Past that its strokes spread out to 1.4 µs, with a darker one at 1.0 µs, where most rise again. SWDIO holds its two levels, with bands of strokes where it changes, just after 0, 0.5 µs and 1.0 µs. The key on the toolbar reads "share of 7,643 occurrences", and the pointer on SWCLK's high level just past 0.5 µs reads "+554 ns from the anchor · 296 of 7,643 occurrences, 3.9 %"](img/viewer/persistence-day.webp)
 
 A view whose anchor, `paint` or `span` needs decoded items waits for the decode, and its key says
 so.
@@ -1033,8 +1038,8 @@ window, cursors and selection are as you left them.
 
 ## Editing annotations
 
-On the Open page, Edit annotations opens the sidecar's hand-written file for editing: the file
-beside the recording, or the one the recording carries in it. A recording without a sidecar starts
+On the Open page, Edit annotations opens the sidecar's hand-written file for editing, beside the
+plot: the file next to the recording, or the one the recording carries in it. A recording without a sidecar starts
 one. On a capture you've just converted, the notes go into the recording that Save writes
 ([Converting in a browser](converter.md#converting-in-a-browser)).
 
@@ -1199,7 +1204,7 @@ Each case gives what you see, why it happens, and what to do.
   rest of the sidecar shows, unless the list says the file doesn't parse, is of another format or is
   for another recording. Then none of it does. Mend each problem the list names. [`tickwave
   annotations check`](converter.md#checking-a-sidecar) lists the same problems. A sidecar you write
-  by hand needs the recording's id as `recording_id`, which Recording details and `tickwave info`
+  by hand needs the recording's id as `recording_id`, which Details and `tickwave info`
   give.
 - **"decode … does not bind: …"** The sidecar asks for a decoder this viewer doesn't have, such as
   one a newer version added, or gives one a setting it doesn't take. That decoder has no track, and
