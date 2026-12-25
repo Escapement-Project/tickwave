@@ -115,6 +115,14 @@ The decode records that 0.3.0 wrote are stale, and a view decodes those recordin
 `tickwave decode --check` exits with status 3. The new ones are smaller for JTAG and cJTAG, and
 about as long as before for SWD.
 
+If a decoder breaks a rule of how decoders work, tickwave stops it there and says so.
+`tickwave decode` writes the items that came before, says which decoder stopped, when and why, and
+exits with status 1. Its `--json` ends with a line whose one key is `stopped`. Items a decoder leaves
+open where its input ends are a warning, and a line of `left_open`. `annotations check --decode`
+lists a stop as a problem, and `decode --check --full` exits with status 4. Both viewers and
+`tickwave render` shade a track from where its decoder stopped, and in the viewers the pointer over
+the shading says why.
+
 For decoder authors, the contract is a new one, and a decoder written for 0.3.0 has to be written
 again. A decoder reads its input a frame, an edge or an upstream item at a time, as a `WireDecoder`,
 an `EdgeDecoder` or a `StackedDecoder`. It takes no turns, asks for no windows, and gives the same
@@ -131,6 +139,8 @@ For Rust hosts that run decoders:
 - `Host::stopped` says where and why the host stopped a decoder that broke a rule, and
   `Host::left_open` which items it closed for one. `Got::heading` gives the label of an item a
   decoder reads.
+- `Host::over` says whether an analysis gives nothing more: it has finished, or the host stopped it.
+  Wait for a pass to end by that, as one that was stopped never finishes.
 - The host's calls for turns, requests and replies are gone, and so is `interrupt`. `Host::step`
   reads and decodes. `Source::window` takes no flag to cancel it, and always gives a window.
 - `HostOptions` holds `recent_at_most`, `open_at_most` and `window_steps`.
