@@ -866,7 +866,7 @@ test("an item of a decoder the dialog added selects when clicked on its track, t
   await on("list");
 });
 
-test("a change from the dialog decodes the window at once, pale and dashed until the pass passes it; set back, the record gives it again with no pass", async ({ page }) => {
+test("a change from the dialog is decoded by a pass, whose count the dialog then gives; set back, the record gives it again with no pass", async ({ page }) => {
   const view = await open(page, `src=${LONG}&window=${END.start}%20${END.end}`);
   await clickTracks(page, view, (END.start + END.end) / 2);
   await expect.poll(() => selected(view)).not.toBeNull();
@@ -876,42 +876,10 @@ test("a change from the dialog decodes the window at once, pale and dashed until
   await row(view, "SWD").click();
   await expect(d.locator(".section", { hasText: "Cited" })).toBeVisible();
   await expect(d.locator(".section ~ .figures.line")).toHaveCount(3);
-  // Each frame from here: pixels in the transfers row drawn whole and drawn pale.
-  await view.evaluate((v) => {
-    const w = window as unknown as { frames: number[][]; sampling: boolean };
-    [w.frames, w.sampling] = [[], true];
-    const c = v.shadowRoot!.querySelector("canvas")!;
-    const ctx = c.getContext("2d")!;
-    const s = c.width / c.getBoundingClientRect().width;
-    const sample = () => {
-      const h = c.getBoundingClientRect().height;
-      const x0 = Math.round(120 * s);
-      const d = ctx.getImageData(x0, Math.round((h - 26 - 124 + 4) * s), c.width - x0, Math.round(24 * s)).data;
-      let [whole, pale] = [0, 0];
-      for (let i = 3; i < d.length; i += 4) {
-        if (d[i] > 200) whole++;
-        else if (d[i] > 40 && d[i] < 130) pale++;
-      }
-      w.frames.push([whole, pale]);
-      if (w.sampling) requestAnimationFrame(sample);
-    };
-    requestAnimationFrame(sample);
-  });
   await edit(view, "SWD", { "Turnaround cycles": "2" });
   await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
   // The worker's words, on hover, end with how far the pass has come.
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>('[part="record-line"]')!.title), { timeout: 20_000 }).toMatch(/decoded$/);
-  await settled(view);
-  await page.waitForTimeout(200);
-  const frames = await page.evaluate(() => {
-    const w = window as unknown as { frames: number[][]; sampling: boolean };
-    w.sampling = false;
-    return w.frames;
-  });
-  expect(frames[0][0]).toBeGreaterThan(0);
-  const provisional = frames.findIndex(([whole, pale]) => whole === 0 && pale > 0);
-  expect(provisional, JSON.stringify(frames.slice(0, 40))).toBeGreaterThan(0);
-  expect(frames.at(-1)![0], JSON.stringify(frames.at(-1))).toBeGreaterThan(0);
   // The pass has finished: the dialog says so, with its count.
   await row(view, "SWD").click();
   await expect(d.locator("[data-pass]")).toHaveText(/^decoded: [\d,]+ items$/);

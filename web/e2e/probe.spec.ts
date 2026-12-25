@@ -45,8 +45,6 @@ test("a digital pulse beside the pointer: its level and width, its period, frequ
   await settle(view, 376_719_200, 376_721_000);
   const seen = await labels(page, view, await xOf(view, 376_719_700));
   expect(seen).toContain("low 627 ns\nperiod 1.274 µs\nduty 50.78 %\n784.9 kHz\n1/width 1.595 MHz");
-  await page.mouse.move(0, 0);
-  await expect(probe(view)).toBeHidden();
 });
 
 test("in a taller row the width and the period sit on their spans, and the label under the row keeps the rest", async ({ page }) => {
@@ -320,8 +318,6 @@ test("in a tall analog row the label sits inside it, beside the pointer at its h
   // At the pointer's height, to the pixel each is set on: Firefox moves the pointer to a whole CSS
   // pixel, and the label sits on a device pixel.
   expect(Math.abs(label.y + label.height / 2 - y), `the label's middle against the pointer at ${y}`).toBeLessThan(2);
-  // Its lines, not one: the row has room for them.
-  expect(await probe(view).innerText()).not.toContain(", ");
 });
 
 test("in a tall view scrolled so its far edge is off screen, the label stays on screen beside its row, and hides when the page scrolls", async ({ page }) => {

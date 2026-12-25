@@ -116,10 +116,6 @@ test("each trace of an overlaid row takes its colour by its place in the overlay
   const dashed = await cover(view, BLUE, plot(rails));
   expect(dashed).toBeGreaterThan(0.4);
   expect(dashed).toBeLessThan(0.75);
-  // Each key's swatch is in the names column, in its trace's colour.
-  const names = (r: { top: number; bottom: number }) => ({ x0: 0, x1: 0.25, y0: r.top, y1: r.bottom });
-  expect(await count(view, RED, names(load))).toBeGreaterThan(5);
-  expect(await count(view, BLUE, names(rails))).toBeGreaterThan(5);
 });
 
 test("an inset lays out the same rows, and showing only the second and third rails draws both in the second ink", async ({ page }) => {

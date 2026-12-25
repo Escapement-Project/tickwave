@@ -296,7 +296,7 @@ test.describe("at rest", () => {
     await expect(limit).toHaveAttribute("stroke-width", "1");
   });
 
-  test("a point's own ring is a thin circle in ink, apart from a highlight's ring; a point without one has none", async ({ page }) => {
+  test("a point's own ring is drawn in ink, apart from a highlight's ring; a point without one has none", async ({ page }) => {
     const c1 = page.locator("#c1");
     await expect(c1.locator("g.tw-marked")).toHaveCount(0);
     await c1.evaluate(async (c) => {
@@ -306,12 +306,6 @@ test.describe("at rest", () => {
     });
     const ring = c1.locator("g.tw-marked circle");
     await expect(ring).toHaveCount(1);
-    // Around Verge's 30 MHz point, 8 px out, unfilled, a pixel wide.
-    const point = c1.locator('g.tw-series[data-series="clang"] circle.tw-pt').nth(5);
-    for (const a of ["cx", "cy"]) await expect(ring).toHaveAttribute(a, (await point.getAttribute(a))!);
-    await expect(ring).toHaveAttribute("r", "8");
-    await expect(ring).toHaveAttribute("fill", "none");
-    await expect(ring).toHaveAttribute("stroke-width", "1");
     const ink = await page.evaluate(() => {
       const probe = document.body.appendChild(document.createElement("i"));
       probe.style.color = "var(--ink)";

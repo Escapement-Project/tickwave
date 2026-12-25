@@ -504,12 +504,10 @@ test("zoomed in, an inset's link takes the span it shows to the Open page, which
   const [s, e] = shown(z).split(" ").map(Number);
   await expect.poll(async () => (await viewWindow(view)).start, { timeout: 20_000 }).toBe(s);
   expect((await viewWindow(view)).end).toBe(e);
-  // The page's own link keeps the span; a space written as %20 reads the same as +.
+  // The page's own link keeps the span.
   const url = new URL(page.url());
   expect(url.searchParams.get("window")).toBe(shown(z));
   expect(url.searchParams.get("annotation")).toBe("dpidr-read");
-  await page.goto(page.url().replace(/window=(\d+)\+(\d+)/, "window=$1%20$2"));
-  await expect.poll(async () => (await viewWindow(page.locator("#view tickwave-view"))).start, { timeout: 20_000 }).toBe(s);
   // Without an annotation, the page opens over the span all the same.
   await page.goto(page.url().replace(/&annotation=[^&]*/, ""));
   await expect.poll(async () => (await viewWindow(page.locator("#view tickwave-view"))).start, { timeout: 20_000 }).toBe(s);

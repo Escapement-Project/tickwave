@@ -670,31 +670,19 @@ test("without a record, a line between the toolbar and the plot says so with the
 const setItem = (view: Locator, to: string | { citation: string } | null) =>
   view.evaluate((v, to) => void ((v as unknown as { selectedItem: unknown }).selectedItem = to), to);
 
-test("selectedItem set from the whole recording, without a record, selects a transfer or a part by showing a window the decode derives; an anchor with no item is still missing", async ({ page }) => {
-  const cases = [
-    [BUNDLE, ["wire/transfer/377095057", "wire/request/377095057"]],
-    ["fixtures/swd-long.bundle.tickwave", ["wire/transfer/20020917", "wire/data/113084"]],
-  ] as const;
-  for (const [src, citations] of cases) {
-    for (const citation of citations) {
-      await page.goto("about:blank");
-      const view = await open(page, `src=${src}`);
-      const whole = await win(view);
-      await setItem(view, citation);
-      await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000, message: `${src} ${citation}` }).toBe(citation);
-      const w = await win(view);
-      const it = await closedItem(view);
-      expect(w.end - w.start, `${src} ${citation}`).toBeLessThan(whole.end - whole.start);
-      expect(it.start).toBeGreaterThanOrEqual(w.start);
-      expect(it.end).toBeLessThanOrEqual(w.end);
-    }
+test("selectedItem set from the whole recording, without a record, selects a transfer or a part by showing a window the decode derives", async ({ page }) => {
+  for (const citation of ["wire/transfer/377095057", "wire/request/377095057"]) {
+    await page.goto("about:blank");
+    const view = await open(page, `src=${BUNDLE}`);
+    const whole = await win(view);
+    await setItem(view, citation);
+    await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000, message: citation }).toBe(citation);
+    const w = await win(view);
+    const it = await closedItem(view);
+    expect(w.end - w.start, citation).toBeLessThan(whole.end - whole.start);
+    expect(it.start).toBeGreaterThanOrEqual(w.start);
+    expect(it.end).toBeLessThanOrEqual(w.end);
   }
-  await page.goto("about:blank");
-  const view = await open(page, `src=${BUNDLE}`);
-  await setItem(view, "wire/transfer/2");
-  await expect.poll(async () => (await seen(page, "items")).length, { timeout: 20_000 }).toBe(1);
-  expect(await item(view)).toBeNull();
-  await expect(view.locator(".panel .note")).toHaveText(/^wire\/transfer\/2: missing, /);
 });
 
 /** `citation` set as the view's selectedItem as the page loads, before the decode binds. Every

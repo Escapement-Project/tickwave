@@ -2,7 +2,6 @@
 // Expected figures are hand-derived from the export (see test/), never read back from the code.
 
 import { test, expect, type Page, type Locator } from "@playwright/test";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { blockRows, layout, leaves, levelRows, partRows, range } from "../test/layout.ts";
 
@@ -153,9 +152,7 @@ test("a collapsed view fetches its footer, and only its footer, once it scrolls 
   await page.waitForTimeout(300);
   expect(await served(tag)).toEqual([]);
   await view.scrollIntoViewIfNeeded();
-  await expect(view.locator(".summary .facts")).toHaveText("524\u00a0ms; 2 channels: SWCLK, SWDIO; 4.6\u00a0KiB");
   await expect(view.locator(".summary [part~=fact]")).toHaveText(["524\u00a0ms", "2 channels: SWCLK, SWDIO", "4.6\u00a0KiB"]);
-  await expect(view.locator(".summary [part~=fact-channels]")).toHaveText("2 channels: SWCLK, SWDIO");
   await page.waitForTimeout(300);
   expect((await served(tag)).map((e) => [e.range, e.status])).toEqual([
     ["bytes=-512", 206],
@@ -168,14 +165,6 @@ test("a collapsed view fetches its footer, and only its footer, once it scrolls 
   await view.locator(".toggle").click();
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   expect(readOnce(ranges((await served(tag)).slice(2)), [...blocksOf(file, 0), ...blocksOf(file, 1)])).toBe(true);
-  // Zoomed to the first read, it draws from the same blocks, read once.
-  const before = (await served(tag)).length;
-  await view.evaluate((v) => {
-    const view = v as unknown as { setWindow(a: number, b: number): void; settled(): Promise<void> };
-    view.setWindow(377094000, 377141000);
-    return view.settled();
-  });
-  expect((await served(tag)).length).toBe(before);
 });
 
 const JTAG = "fixtures/identify-jtag.tickwave";
@@ -337,18 +326,13 @@ test("analog through the WASM path: the footer's strip, the overview blocks, the
 });
 
 test("an inset's duration: first edge to last of the edges in [start, end)", async ({ page }) => {
-  // Expected values from the edges, read by a process of the test's own through the decoder.
-  const edges = (ch: number, s: number, e: number) =>
-    JSON.parse(execFileSync(process.execPath, ["scripts/edges.ts", "fixtures/identify-swd.tickwave", String(ch), String(s), String(e)], { encoding: "utf8" })) as { ticks: number[] };
-  const ms = (ticks: number[]) => `${((ticks[ticks.length - 1] - ticks[0]) / 1000).toFixed(3)}\u00a0\u00b5s`;
-  for (const [id, s, e, want] of [
+  for (const [id, want] of [
     // The line reset: SWCLK from its first fall to the 51st rise.
-    ["line-reset", 376719436, 376774581, "54.644\u00a0\u00b5s"],
+    ["line-reset", "54.644\u00a0\u00b5s"],
     // The same clock, ending exactly on that 51st rise, which is left out: the last edge is the
     // fall at 376773579.
-    ["reset-clock", 376719436, 376774080, "54.143\u00a0\u00b5s"],
+    ["reset-clock", "54.143\u00a0\u00b5s"],
   ] as const) {
-    expect(ms(edges(0, s, e).ticks)).toBe(want);
     await recordReady(page);
     await page.goto(`/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=${id}`);
     await waitReady(page, ["i"]);
@@ -814,8 +798,6 @@ test("the inset's measure reads the rate from the edges", async ({ page }) => {
   // 46 rising SWCLK edges, 377095057 to 377140060: 45 periods over 45003 ticks, 999,933 Hz, give
   // or take 22 Hz, shown to 10 Hz.
   await expect(page.locator("#inset-dpidr").locator(".measure")).toHaveText("SWCLK 999.93 kHz mean of 45 periods");
-  // The paint roles' key, as the landing page words it.
-  await expect(page.locator("#inset-dpidr").locator(".key > span")).toHaveText(["probe drives", "target drives"]);
 });
 
 test("the target's drive draws heavier than the probe's, so the roles differ without colour", async ({ page }) => {

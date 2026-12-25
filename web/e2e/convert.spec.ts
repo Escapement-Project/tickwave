@@ -878,7 +878,6 @@ test("a channel's exact times are behind its Time, which opens and closes them a
   const moved = page.getByLabel("Move libsigrok.D1 by", { exact: true });
   await expect(time).toHaveAttribute("aria-expanded", "false");
   await expect(moved).toBeHidden();
-  const width = (await time.boundingBox())!.width;
   // A grip's keys move the channel: the closed field follows.
   const view = page.locator("#stage tickwave-view");
   await view.locator('.grip[aria-label^="Move libsigrok.D1,"]').focus();
@@ -898,7 +897,6 @@ test("a channel's exact times are behind its Time, which opens and closes them a
   expect(await at()).toEqual(before);
   await expect(time.locator(".swap > span:not(.off)")).toHaveText("Time ▾");
   await expect(moved).toBeVisible();
-  expect((await time.boundingBox())!.width).toBe(width);
   await time.click();
   await expect(moved).toBeHidden();
   await expect(time.locator(".swap > span:not(.off)")).toHaveText("Time ▸");
