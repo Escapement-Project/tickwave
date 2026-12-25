@@ -395,8 +395,8 @@ For Rust hosts that run decoders:
 - A decoder's `bind` gives a `Result`. Where the decoder can't read its input as it's bound, it gives a
   `Refusal`, made of a sentence, and the host stops that decoder where the input begins and shows the
   sentence as the reason. `Bound`'s settings each give a `Result` too, for `?`. One read as another
-  type than it's declared stops the decoder, where it gave None. `Breach` has two more variants for
-  these, and isn't `Copy`.
+  type than it's declared stops the decoder, where it gave None, and so does a run of lines it doesn't
+  declare. `Breach` has three more variants for these, and isn't `Copy`.
 - The host stops a decoder that waits for a line it doesn't declare to change, where it read to the
   input's end and gave nothing.
 - The decode crate's feature `testing` has checks for a decoder of yours that need no expected answers,

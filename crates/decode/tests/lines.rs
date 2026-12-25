@@ -6,17 +6,19 @@ mod common;
 use common::*;
 use escapement_tickwave_decode::{
     BindError, Bound, Cut, Definition, Edge, EdgeDecoder, Element, ElementType, Factory, FieldType,
-    Host, InputSpec, KindDecl, KindId, LineSet, LinesDecl, LinesId, Out, PortDecl, Refusal, Schema,
-    SchemaError, SeqId, Source, SourceError, Span, Tick, Val, Value, Window, field, name, seq,
+    Host, InputDecl, InputSpec, KindDecl, KindId, LineSet, LinesDecl, LinesId, Mode, Out, PortDecl,
+    Refusal, Schema, SchemaError, SeqId, Source, SourceError, Span, Tick, UpstreamDecl, Val, Value,
+    Window, field, name, seq,
 };
 
 const STROBE: u8 = 0;
 const DATA: LinesId = LinesId(0);
 
-/// A bus read at each rise of its strobe, its lines there an element of `ROW` lines.
-struct Strobed<const ROW: u8>(LineSet);
+/// A bus read at each rise of its strobe, its lines there an element of `ROW` lines. It asks for run
+/// `RUN`, and declares run 0.
+struct Strobed<const ROW: u8, const RUN: u16 = 0>(LineSet);
 
-impl<const ROW: u8> EdgeDecoder for Strobed<ROW> {
+impl<const ROW: u8, const RUN: u16> EdgeDecoder for Strobed<ROW, RUN> {
     type State = ();
 
     fn definition() -> Definition {
@@ -32,7 +34,7 @@ impl<const ROW: u8> EdgeDecoder for Strobed<ROW> {
     }
 
     fn bind(b: &Bound) -> Result<Self, Refusal> {
-        Ok(Self(b.lines(DATA)))
+        Ok(Self(b.lines(LinesId(RUN))?))
     }
 
     fn start(&self, _: Option<Tick>) {}
@@ -144,13 +146,13 @@ fn spi(data: &[usize]) -> Result<Bound, String> {
 
 #[test]
 fn a_run_with_optional_ports_may_leave_them_out_at_its_least_count() {
-    let miso = spi(&[1]).unwrap().lines(DATA);
+    let miso = spi(&[1]).unwrap().lines(DATA).unwrap();
     assert_eq!(miso.count(), 2);
     assert_eq!(
         (miso.line(0), miso.line(1), miso.line(2)),
         (None, Some(2), None)
     );
-    let four = spi(&[0, 1, 2, 3]).unwrap().lines(DATA);
+    let four = spi(&[0, 1, 2, 3]).unwrap().lines(DATA).unwrap();
     assert_eq!(
         (four.count(), four.first(1).count(), four.first(9).count()),
         (4, 1, 4)
@@ -352,4 +354,44 @@ fn a_run_is_checked_when_its_decoder_is_added() {
         assert_eq!(add(also(taken)), Some(BindError::Schema(twice)), "{taken}");
     }
     assert_eq!(add(with(&[65])), Some(BindError::TooManyLines(65)));
+}
+
+/// A run its decoder doesn't declare has no lines to read, and reading none would give a word of
+/// zeros at each clock. So it stops where its input begins, and no other decoder with it. One that
+/// it declares, on a bus stacked on, has none and is no mistake.
+#[test]
+fn a_decoder_that_asks_for_a_run_it_doesnt_declare_stops() {
+    let mut h = Host::default();
+    let mut add = |n: &'static str, factory| {
+        let source = Words {
+            ports: ports(&[0, 1]),
+            words: vec![1, 2, 3],
+        };
+        h.add(name(n), factory, on_wire(source), &[], all())
+            .unwrap()
+    };
+    let sound = add("sound", Factory::edges::<Strobed<8>>());
+    let astray = add("astray", Factory::edges::<Strobed<8, 1>>());
+    h.run_until(|_| false).unwrap();
+    assert_eq!(h.stopped(sound), None);
+    assert_eq!(h.store(sound).items().len(), 3);
+    let stopped = h.stopped(astray).unwrap();
+    assert_eq!(
+        (stopped.at, stopped.why.to_string().as_str()),
+        (0, "it asks for run of lines 1, which it doesn't declare")
+    );
+    assert_eq!(h.store(astray).items().len(), 0);
+
+    let kinds = Schema::new(vec![KindDecl::new("k")]);
+    let either = Definition::new("either", 1, kinds)
+        .with_lines(LinesDecl::numbered("D", [1, 2]))
+        .with_inputs([
+            InputDecl::Wire,
+            UpstreamDecl::new("bus", Mode::Whole).into(),
+        ]);
+    let on = InputSpec::Upstream(sound);
+    let either = swallow(&mut h, "either", either.into(), on, &[]).unwrap();
+    let bound = h.settings(either);
+    assert_eq!(bound.lines(DATA).map(LineSet::count), Ok(0));
+    assert!(bound.lines(LinesId(1)).is_err());
 }

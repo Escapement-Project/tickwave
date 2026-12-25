@@ -1,7 +1,10 @@
 //! What a decoder is written against, and in [`run`] a host's side of it. The crate's own
 //! documentation says how the parts fit.
 
-use crate::{output::Tick, schema::SettingId};
+use crate::{
+    output::Tick,
+    schema::{LinesId, SettingId},
+};
 use std::sync::Arc;
 
 mod decoder;
@@ -72,6 +75,9 @@ pub enum Breach {
     /// those it declares.
     #[error("it reads setting {} as what it isn't", .0.0)]
     Misread(SettingId),
+    /// It asked the binding for a run of lines past those its definition declares.
+    #[error("it asks for run of lines {}, which it doesn't declare", .0.0)]
+    UndeclaredLines(LinesId),
     /// The decoder says so itself: it can't read this input as it's bound.
     #[error("{0}")]
     Unreadable(Arc<str>),
@@ -81,7 +87,8 @@ pub enum Breach {
 /// it too. A reader sees the reason where the decoder's items would be.
 ///
 /// It's made of a sentence that says what's wrong with the input as it's bound and what would help,
-/// with the figures that show it, or by [`Bound`](crate::Bound) where the decoder misreads a setting.
+/// with the figures that show it, or by [`Bound`](crate::Bound) where the decoder misreads a setting
+/// or asks for a run of lines it doesn't declare.
 /// `?` turns either into one. The sentence comes after "stopped at 0 ms: ", so it begins in lower
 /// case and has no full stop.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

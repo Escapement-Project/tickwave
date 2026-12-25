@@ -182,8 +182,12 @@ impl Bound {
             }
         }
         let mut lines = Vec::with_capacity(def.lines.len());
-        // A stacked analysis has no ports.
-        for l in def.lines.iter().filter(|_| !ports.is_empty()) {
+        for l in &def.lines {
+            // A stacked analysis has no ports, and so none of the lines.
+            if ports.is_empty() {
+                lines.push(LineSet::new(0, 0, 0));
+                continue;
+            }
             let ours = ports.get(l.places()).unwrap_or_default();
             let count = l.count(|k| ours.get(k).copied().unwrap_or(false));
             let count = count.map_err(BindError::Lines)?;
@@ -329,10 +333,12 @@ impl Bound {
         self.ports.get(usize::from(p)).copied().unwrap_or(false)
     }
 
-    /// The lines of run `l`, as many as the binding gives: one of the counts it declares. None for a
-    /// stacked analysis, or a run the definition doesn't declare.
-    pub fn lines(&self, l: LinesId) -> LineSet {
-        (self.lines.get(usize::from(l.0)).copied()).unwrap_or_default()
+    /// The lines of run `l`, as many as the binding gives: one of the counts it declares, and none on
+    /// a stacked analysis. It fails for a run the definition doesn't declare, which stops the decoder,
+    /// as reading a setting so does.
+    pub fn lines(&self, l: LinesId) -> Result<LineSet, Refusal> {
+        let lines = self.lines.get(usize::from(l.0)).copied();
+        lines.ok_or(Refusal(Breach::UndeclaredLines(l)))
     }
 }
 

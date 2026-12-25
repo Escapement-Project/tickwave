@@ -324,7 +324,7 @@ impl<const TOGETHER: bool> EdgeDecoder for Strobed<TOGETHER> {
     }
 
     fn bind(b: &Bound) -> Result<Self, Refusal> {
-        Ok(Self(b.lines(LinesId(0))))
+        Ok(Self(b.lines(LinesId(0))?))
     }
 
     fn start(&self, _: Option<Tick>) {}

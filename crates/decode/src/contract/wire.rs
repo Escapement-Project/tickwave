@@ -20,7 +20,7 @@ const fn level(levels: Levels, line: u8) -> bool {
 /// The first lines of a run its decoder declares ([`LinesDecl`](crate::LinesDecl)), as many as the
 /// binding gave ([`Bound::lines`](crate::Bound::lines)), read as one number: the first line's level
 /// in its lowest bit.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineSet {
     first: u8,
     count: u8,

@@ -126,7 +126,8 @@ and fails ("From the command line").
 A decoder can also stop itself. Its `bind` may refuse the input as it's bound, as the UART's does at
 a rate too fast to read. It then stops where the input begins, with the decoder's own sentence as the
 reason, figures and all: "at 3,000,000 baud a bit is 1.33 ticks long, and reading one takes 2, so
-capture faster". It stops there too where its `bind` reads a setting as another type than it declares.
+capture faster". It stops there too where its `bind` reads a setting as another type than it declares,
+or asks for a run of lines that it doesn't declare.
 
 Two things break no rule:
 
