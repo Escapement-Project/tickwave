@@ -2253,8 +2253,11 @@ fn panel(
             Some((tab, k, axis)) => {
                 if r.list_span(tab, k, axis).is_err() {
                     r.drop_list();
-                    if tab == SpanFor::List {
-                        state.panel.span = None;
+                    match (tab, &mut state.panel.windowed) {
+                        (SpanFor::List, _) => state.panel.span = None,
+                        (SpanFor::Text, windowed) => {
+                            windowed.iter_mut().for_each(|t| t.refused = true);
+                        }
                     }
                 }
             }

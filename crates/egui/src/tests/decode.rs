@@ -5806,6 +5806,16 @@ fn the_text_reads_a_window_whose_items_the_track_only_counts() {
 
     h.state_mut().state.window = Window::At(0..end);
     reads_as(&mut h, TX.1);
+
+    // Started again, as after a trim, the decode is asked for the same window again.
+    let Configuring {
+        decode, decoded, ..
+    } = h.state_mut();
+    decode.restart(decoded);
+    stepped(&mut h, "decoded again", finished);
+    reads_as(&mut h, TX.1);
+    h.run_steps(5);
+    assert!(h.query_by_label_contains("hello from TX").is_some());
     let row = h.get_by_label_contains("hello from TX").rect();
     let mut at = row.left_center();
     while h.state().decoded.panel.lit.is_none() {
