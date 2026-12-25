@@ -21,6 +21,9 @@ use crate::sidecar::Sidecar;
 /// The web's lead over a sidecar's problems.
 pub(super) const PROBLEMS_LEAD: &str =
     "The sidecar has problems, so the recording shows without its annotations:";
+/// The same where the recording has annotations bundled, which show in the sidecar's place.
+pub(super) const OWN_LEAD: &str =
+    "The sidecar has problems, so the recording shows the annotations it holds:";
 /// The lead over the problems of a sidecar opened over the capture shown, which keeps its own.
 pub(super) const REFUSED_LEAD: &str = "The sidecar has problems, so it wasn't opened:";
 /// The most the problems' list takes of the window's height; past it, it scrolls.

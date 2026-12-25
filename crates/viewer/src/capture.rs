@@ -17,14 +17,15 @@ use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::format::annotations;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
+use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
 use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
-use escapement_tickwave_egui::view::{Answer, ChannelInfo, ChannelKind, Error};
+use escapement_tickwave_egui::view::{Answer, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
     Cursors, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, TraceState, UNDER, ViewState,
     Viewer, ViewerOptions, Window, Y,
 };
 
-use self::annotating::{Annotating, PROBLEMS_LEAD, SidecarProblems};
+use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
 use self::cursor_time::{Typed, Typing};
 use self::decoding::Decoding;
 use self::folding::Folding;
@@ -111,6 +112,13 @@ pub struct Capture {
     /// many it shows, for the timing log.
     #[cfg(feature = "figures")]
     reads: Option<(usize, usize)>,
+}
+
+/// The hand-written file of the sidecar `r` has bundled, where it has one.
+fn bundled_hand(r: &Recording) -> Option<String> {
+    let bundle = r.bundled_sidecar(MAX_BUNDLE).ok()??;
+    let sidecar = Sidecar::from_bundle(PathBuf::new(), bundle.files).ok()?;
+    Some(sidecar.hand)
 }
 
 fn analog(kind: ChannelKind) -> bool {
@@ -210,11 +218,12 @@ impl Capture {
             sidecar: loaded,
             placed,
         } = Hand::load(hand, &source);
-        let problems = |path: PathBuf, lines| {
+        let problems = |path: PathBuf, lines, viewer: &Result<Viewer, Error>| {
+            let own = (viewer.as_ref()).is_ok_and(|v| v.recording(bundled_hand).is_some());
             Some(SidecarProblems {
                 path,
                 lines,
-                lead: PROBLEMS_LEAD,
+                lead: if own { OWN_LEAD } else { PROBLEMS_LEAD },
                 shown: true,
             })
         };
@@ -235,13 +244,18 @@ impl Capture {
                             }
                             _ => vec![problem],
                         };
-                        (viewer, None, problems(sidecar.path.clone(), lines))
+                        let problems = problems(sidecar.path.clone(), lines, &viewer);
+                        (viewer, None, problems)
                     }
                     Err(error) => (Err(error), None, None),
                 }
             }
             Ok(None) => (open(None), None, None),
-            Err(error) => (open(None), None, problems(problem_path, vec![error])),
+            Err(error) => {
+                let viewer = open(None);
+                let problems = problems(problem_path, vec![error], &viewer);
+                (viewer, None, problems)
+            }
         };
         let viewer = viewer.map_err(|error| match Failure::of_open(&error, &name) {
             // Only a copy downloaded or unzipped can be repaired.
@@ -528,6 +542,14 @@ impl Capture {
             Some(d) => d.changed(),
             None => false,
         }
+    }
+
+    /// A sidecar saved for the recording since says otherwise than the one in it, which has the
+    /// notes the capture has.
+    pub fn sidecar_since(&self) -> bool {
+        (self.annotating.sidecar.as_ref()).is_some_and(|sidecar| {
+            self.viewer.recording(bundled_hand).as_ref() != Some(&sidecar.hand)
+        })
     }
 
     /// The document's save state, where it says anything: "Changes not saved" and the like.

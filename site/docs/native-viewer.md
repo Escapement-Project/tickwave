@@ -364,7 +364,9 @@ channel under its new name, so one file opens with them anywhere. The bar says w
 holds and what was left out: notes outside it or on channels you didn't take, names of decoded
 items, and decoders reading a channel you didn't take. On the recording saved, the editor's Save
 writes a sidecar beside it, asking first where a file is already there. Shape again asks before it
-drops notes made on the saved recording since.
+leaves notes made on the saved recording since, saved in a sidecar or not. Saved again, the recording
+is another one than that sidecar's. It opens with the notes it holds, and a box says what's wrong
+with the sidecar.
 
 Decoders on a shaped capture read its channels moved, as they do [in a
 browser](converter.md#converting-in-a-browser).
