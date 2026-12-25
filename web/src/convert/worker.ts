@@ -4,7 +4,7 @@
 // page keeps for editing a sidecar's hand-written file takes only edits and rankings, which read
 // no files.
 
-import init, { bundle, convert, describe, editAnnotations, merge, rank, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import init, { bundle, convert, derive, describe, editAnnotations, merge, rank, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { handJson } from "../wasm/hand.ts";
 import { request, type FromWorker, type HandAnnotation, type Pass, type ToWorker } from "./protocol.ts";
 
@@ -62,6 +62,10 @@ async function answer(m: ToWorker): Promise<void> {
     }
     if (m.op === "unzip") {
       post({ op: "unzipped", files: unzipped(m.file, m.ends) });
+      return;
+    }
+    if (m.op === "derive") {
+      post({ op: "derived", units: JSON.parse(derive(JSON.stringify({ channels: m.channels, derived: m.derived }))) as string[] });
       return;
     }
     if (m.op === "rank") {

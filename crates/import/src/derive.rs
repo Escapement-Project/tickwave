@@ -97,6 +97,26 @@ pub(crate) fn of_recording(recording: &Recording, asked: &[Derive]) -> Result<Ve
 }
 
 impl Derive {
+    /// What it's worked out from, as a list of channels says after its name: `from VSENSE: 100 mV
+    /// is 1 mA, 0 at 3 mV`. The Open page says the same, both held to testdata/view/capture.json.
+    pub fn about(&self) -> String {
+        match &self.rule {
+            Rule::Sensor {
+                from,
+                output,
+                reading,
+                zero,
+            } => {
+                let (output, reading) = (spaced(output), spaced(reading));
+                let zero = (zero.as_deref()).map(|z| format!(", 0 at {}", spaced(z)));
+                let zero = zero.unwrap_or_default();
+                format!("from {from}: {output} is {reading}{zero}")
+            }
+            Rule::Power { from: [a, b] } => format!("from {a} × {b}"),
+            Rule::Difference { from: [a, b] } => format!("from {a} − {b}"),
+        }
+    }
+
     fn refused(&self, why: impl Into<String>) -> Error {
         Error {
             name: self.name.clone(),
@@ -243,6 +263,18 @@ impl Derive {
             .and_then(|(factor, zero)| Scale::new(factor, zero))
             .ok_or_else(digits)?;
         Ok((base, scale))
+    }
+}
+
+/// `100mV` as `100 mV`.
+fn spaced(figure: &str) -> String {
+    let figure = figure.trim();
+    let sign = figure.strip_prefix(['-', '+', '−']).unwrap_or(figure);
+    let unit = sign.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let number = &figure[..figure.len() - unit.len()];
+    match number.is_empty() {
+        true => unit.to_owned(),
+        false => format!("{number} {}", unit.trim_start()),
     }
 }
 

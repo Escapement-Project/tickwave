@@ -37,9 +37,18 @@ export interface Settings {
   /** The `begin_s` of the conversion the kept parts were chosen on; null where their times count
    * from this one's start. A Saleae export starts later without the channel that began first. */
   keepsBeginS: number | null;
+  /** Channels to add, worked out from those stored, by the names stored. */
+  derived: Derive[];
 }
 
-export const DEFAULTS: Settings = { channels: [], title: null, meta: [], level: 19, blockKib: 1024, units: [], rate: null, offsets: [], keeps: [], keepsBeginS: null };
+/** A channel worked out from others: what a sensor measures, where channel `from` is its output;
+ * the power of a voltage and a current; or one channel less another. A figure is a number with its
+ * unit, such as `100 mV`: `output` stands for `reading`, and `zero` is the output at 0. */
+export type Derive =
+  | { name: string; rule: "sensor"; from: string; output: string; reading: string; zero: string | null }
+  | { name: string; rule: "power" | "difference"; from: [string, string] };
+
+export const DEFAULTS: Settings = { channels: [], title: null, meta: [], level: 19, blockKib: 1024, units: [], rate: null, offsets: [], keeps: [], keepsBeginS: null, derived: [] };
 
 /** A recording a merge takes, and what to take of it. */
 export interface MergeInput {
@@ -136,11 +145,16 @@ export type ToWorker =
   | { op: "unzip"; file: File; ends: string[] }
   /** `file` with `files`, its sidecar's by name, bundled in it, as `tickwave bundle` writes it. */
   | { op: "bundle"; file: File; files: Record<string, string> }
+  /** Whether `derived` can be worked out over `channels`, each its name and unit, null where it's
+   * digital. */
+  | { op: "derive"; channels: [string, string | null][]; derived: Derive[] }
   /** `choices` ranked against `typed`, as the viewer's filtered lists rank theirs. */
   | { op: "rank"; typed: string; choices: string[] };
 
 export type FromWorker =
   | { op: "described"; described: Described }
+  /** Each derived channel's unit. */
+  | { op: "derived"; units: string[] }
   | { op: "edited"; text: string; hand: HandAnnotation[] }
   | { op: "unzipped"; files: File[] }
   /** The bundled recording: `file`'s first `keep` bytes, then `tail`. */

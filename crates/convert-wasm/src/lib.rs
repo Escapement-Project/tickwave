@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{Keep, Pass, Progress, Settings, Step};
-use escapement_tickwave_import::derive::Derive;
+use escapement_tickwave_import::derive::{self, Derive, Offered};
 use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::saleae::SampleRate;
 use serde::{Deserialize, Serialize};
@@ -205,6 +205,28 @@ struct Request {
     /// rule: "power" | "difference", from: [name, name]}`.
     #[serde(default)]
     derived: Vec<Derive>,
+}
+
+#[derive(Deserialize)]
+struct DeriveRequest {
+    /// `[name, unit]`, the unit null for a digital channel.
+    channels: Vec<(String, Option<String>)>,
+    derived: Vec<Derive>,
+}
+
+/// The unit of each channel `derived` asks for over `channels`, as a JSON array of strings; throws
+/// why where one can't be worked out. `request` is `{channels, derived}`, `derived` as `convert`
+/// takes it.
+#[wasm_bindgen]
+pub fn derive(request: &str) -> Result<String, JsError> {
+    hook();
+    let DeriveRequest { channels, derived } = serde_json::from_str(request).map_err(js)?;
+    let channels: Vec<Offered<'_>> = (channels.iter())
+        .map(|(name, unit)| (name.as_str(), unit.as_deref()))
+        .collect();
+    let derived = derive::resolve(&channels, &derived).map_err(js)?;
+    let units: Vec<&str> = derived.iter().map(|d| d.unit.as_str()).collect();
+    serde_json::to_string(&units).map_err(js)
 }
 
 struct Report;
