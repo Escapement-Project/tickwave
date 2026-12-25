@@ -15,7 +15,7 @@ is uploaded.
   a VCD file's digital channels, and a CSV file with a column of times. Logic 2's own `.sal` files don't open.
 - **It decodes** SWD, JTAG and cJTAG, down to the memory accesses a debug probe makes over them, and
   UART, I2C, SMBus, SPI and CAN. The last four are written from the documents, and haven't been
-  tried on a real bus yet.
+  tried on a real bus yet. [The decoders](site/docs/decoders.md) says what each one needs.
 - **It's tested** in Firefox and in Chromium, which Chrome and Edge are built on. The same viewer
   comes as an app, and there's a `tickwave` command for scripts. Both are for Linux and Windows on
   x86-64, and for Macs with Apple silicon.

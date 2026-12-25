@@ -311,7 +311,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
   {
     href: "docs/decoding.html",
     group: "for-authors",
-    name: "Decoding",
+    name: "Writing a decoder",
     markdown: readFileSync(join(repo, "DECODING.md"), "utf8"),
     description: "How protocol decoding works: the host, a decoder's turns, what the host checks, checkpoints and windows, and writing a decoder.",
     source: "DECODING.md",
