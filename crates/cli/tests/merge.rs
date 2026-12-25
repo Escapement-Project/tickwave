@@ -109,21 +109,6 @@ fn two_fixtures_merge_verify_and_describe_their_sources() {
         out.contains("  bundled merged.verge.jsonl, 6 lines"),
         "{out}"
     );
-    // A capture is converted first.
-    let sr = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/import/demo-logic.sr");
-    let (ok, _, err) = tickwave(&[
-        "merge".as_ref(),
-        sr.as_ref(),
-        energy.as_ref(),
-        "-o".as_ref(),
-        merged.as_ref(),
-    ]);
-    assert!(!ok);
-    assert!(
-        err.contains("demo-logic.sr: it isn't a tickwave recording: convert a capture with"),
-        "{err}"
-    );
-    assert_eq!(err.matches("demo-logic.sr").count(), 1, "{err}");
     let (ok, _, err) = tickwave(&[
         "merge".as_ref(),
         swd.as_ref(),

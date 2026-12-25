@@ -9,12 +9,14 @@ use escapement_tickwave_import::repair;
 use tracing::info;
 
 use crate::TARGET;
+use crate::input::{READS_RECORDINGS, needs_recording};
 use crate::words::{Rewritten, annotations, blocks, seconds};
 
 pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
     let len = fs::metadata(file)
         .with_context(|| format!("reading {}", file.display()))?
         .len();
+    needs_recording(file, READS_RECORDINGS)?;
     crate::output::check(output, [file])?;
     let repaired =
         match repair::repair_file(file, output, level, &mut |_| ControlFlow::Continue(())) {

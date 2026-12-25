@@ -105,7 +105,9 @@ decode with it.
 
 `tickwave info`, `decode` and `render` take a capture without converting it first: a sigrok session, a
 VCD file or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps
-the recording. For Rust hosts, `Capture::at` in the import crate tells what a file or folder holds.
+the recording. The commands that work on recordings alone, such as `verify`, `merge` and `open`, say
+what a capture is and give that line too, where they called it a recording cut off. For Rust hosts,
+`Capture::at` in the import crate tells what a file or folder holds.
 
 `tickwave decode` and `render` take a decoder on the command line, with no recipe file:
 `tickwave decode x.sr -d uart:line=D5,baud=115200`. Give `-d` once for each decoder; one that reads
