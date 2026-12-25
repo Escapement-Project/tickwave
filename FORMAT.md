@@ -98,6 +98,26 @@ Two rules follow, and the rest of this document leans on them:
 - A gap isn't an item. A recorder can learn of a loss after it wrote the ticks around it, so a gap
   record can start before the tick its channel is settled to. It can't end before it.
 
+## Facts and results
+
+Every record holds one of three things, and most of what a reader or a tool does with it follows
+from which:
+
+| | Facts | Results | Auxiliary records |
+| --- | --- | --- | --- |
+| What they are | what the instruments and the generators gave: the declaration, blocks, gap, run and known-through records, annotation records and the annotation bundle | what follows from the facts: overview blocks, index and list pages, and annotation parts that cover annotation records | what a program worked out from the recording: the decode record |
+| Can one be out of date? | no | no: one that isn't what the facts give is damage | yes, once the program changes |
+| A reader in order | reads them | may skip them | may skip them |
+| A full check | reads them | compares each with what the facts give | leaves them alone |
+| A tool that writes the recording again | keeps what they say, in blocks of its own size where it re-cuts | works them out again, or keeps those the facts give | drops them |
+
+An annotation part that covers no annotation record is a fact, since its lines are nowhere else. The
+footer holds both: its index, its strips and most of its header are results. The facts only it has
+are what a writer learns at the end, such as a digital channel's `end` or the samples lost after an
+analog channel's last one.
+
+A tool that writes a recording again is one that re-cuts, repairs, merges or bundles it.
+
 ## Layout
 
 All numbers are little-endian, and an f32 is an IEEE 754 binary32.
@@ -136,10 +156,10 @@ Version 1.1 adds two operations, `"scale"` and `"multiply-scaled"` (see Derived 
 nothing else. A writer states the least minor version that defines what the recording holds, so one
 without either is a 1.0 recording, the same bytes as a writer of 1.0 gives.
 
-A tool that writes a recording again from one it reads, as re-cutting, repair, merging and bundling
-do, writes only what its own version defines. So it refuses an input of a later minor version than
-its own, and one holding an optional record of a kind it doesn't know, because it would leave out
-what that version adds while the content id stayed the same. It drops every auxiliary record.
+A tool that writes a recording again (see Facts and results) writes only what its own version
+defines. So it refuses an input of a later minor version than its own, and one holding an optional
+record of a kind it doesn't know, because it would leave out what that version adds while the
+content id stayed the same.
 
 ### Records
 
@@ -175,10 +195,8 @@ for later versions, except the decode record's, and a reader skips one it doesn'
 
 - **128 to 191, optional records:** what a later minor version adds. A tool that writes the
   recording again refuses one it doesn't know (see Preamble).
-- **192 to 255, auxiliary records:** only what can be computed again from the rest of the file,
-  such as a cache or an index. An auxiliary record is not content: no content id covers it, and a
-  full check doesn't check it. A reader that knows its kind and finds it doesn't fit the file
-  ignores it rather than refusing the file. A tool that writes the recording again drops it. A
+- **192 to 255, auxiliary records** (see Facts and results): no content id covers one. A reader that
+  knows its kind and finds it doesn't fit the file ignores it rather than refusing the file. A
   writer may add one without raising the minor version. The header's `auxiliary` says where
   auxiliary records are, for a reader with random access. This version defines one, the decode
   record, kind 192.
@@ -924,9 +942,7 @@ once it has read every part.
 A decode record holds what decoding the recording gives, so a reader shows it without decoding the
 recording first. [`DECODE-RECORD.md`](DECODE-RECORD.md) says what is in it, when a reader may use it
 and how tickwave writes it. This section says only what a reader or a tool needs that doesn't look
-inside: a reader can ignore the record, and then decodes as it would without one. It is an auxiliary
-record: everything in it follows from the recording and the recipe it states, no content id covers
-it, and a full check doesn't check it.
+inside. It is an auxiliary record: a reader can ignore it, and then decodes as it would without one.
 
 A file holds at most one. The header's `auxiliary` places it, as `decode`, an object of three
 integers: `offset`, the record's offset in the file; `length`, its length, framing included; and
@@ -946,8 +962,8 @@ bundle's offset in its top index, and then the trailer. Nothing else is compress
 kept in git stores the file, decoded again, as a change about the size of the record.
 `tickwave decode --record` refuses a file whose decode record lies anywhere else.
 
-A tool that writes the recording again, as re-cutting, repair, merging and bundling do, drops the
-record (see Preamble). So a recording is bundled, re-cut or repaired first, and decoded last.
+A tool that writes the recording again drops the record, so a recording is bundled, re-cut or
+repaired first, and decoded last.
 
 ### Files alike but for their auxiliary records
 
@@ -1318,20 +1334,18 @@ check a channel it can't read, so it refuses a recording that has one and says w
 
 A reader takes the records from the start. Each block record carries its channel, its span and its
 word, so the reader decodes a channel's blocks without the footer, and each known-through record
-settles every channel to its tick. It may skip pages, and annotation parts that cover records, whose
-contents follow from the records it reads; tickwave's reader checks each against them instead, and
-refuses one that differs by a byte from what the records before it give. A part that stands alone,
-and the annotation bundle, follow from no record: the bundle holds the hand-written file and each
-generator file's first line. The reader refuses each record that breaks a rule this document gives
-for records in order. It stops at the first record that runs past the end of the file, whose `n`
-passes its kind's limit, or whose check does not match, and keeps every record before it. What
-follows a crash can be any bytes, which can claim any kind and length, so a reader that can't hold a
-record says so only once the record is whole and its check matches. A file that stops before its
-trailer is cut off, not finished: a full check refuses it, and repair can finish it. A file that
-ends with a trailer whose footer ends where the trailer starts is finished; if its records stop
-before that footer, it is damaged, not cut off. A reader with random access may still read it, and
-repair and re-cutting refuse it, since finishing it again would drop what follows the stop. After
-the footer record come exactly the trailer's 24 bytes.
+settles every channel to its tick. It may skip the results (see Facts and results). tickwave's
+reader checks each page, and each annotation part that covers records, against the records before it
+instead, and refuses one that differs by a byte. The reader refuses each record that breaks a rule
+this document gives for records in order. It stops at the first record that runs past the end of the
+file, whose `n` passes its kind's limit, or whose check does not match, and keeps every record
+before it. What follows a crash can be any bytes, which can claim any kind and length, so a reader
+that can't hold a record says so only once the record is whole and its check matches. A file that
+stops before its trailer is cut off, not finished: a full check refuses it, and repair can finish
+it. A file that ends with a trailer whose footer ends where the trailer starts is finished; if its
+records stop before that footer, it is damaged, not cut off. A reader with random access may still
+read it, and repair and re-cutting refuse it, since finishing it again would drop what follows the
+stop. After the footer record come exactly the trailer's 24 bytes.
 
 A viewer reading a file that is still being written meets a last record cut off where the writer
 has got to. It reads that record again once the file grows. The declaration fixes each channel's
@@ -1397,7 +1411,7 @@ where:
 - A gap record before the cut reaches its channel's `end` (step 4) while its `to` maps before the
   length (step 3): the header can't leave the gap out (see Gap and run records).
 - An auxiliary record lies before the cut, since a tool that writes a recording again drops every
-  one (see Preamble).
+  one (see Facts and results).
 - An overview block before the cut isn't the one the content gives, or comes before the content
   settles it. With no known-through record, a file cut off inside its finish is re-cut where a mark
   past its last data makes it longer than that finish had it.
