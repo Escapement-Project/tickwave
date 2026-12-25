@@ -7,11 +7,12 @@ use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool};
 
 use anyhow::{Context, Result, bail};
-use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
+use escapement_tickwave_decode::recipe::{self, Recipe, Registry, Stop};
 use escapement_tickwave_decode::{
-    AnalysisId, HostOptions, Id, Item, KindId, LabelPiece, LinkTo, Measure, Ref, Schema, Status,
-    Tick, Value, citation,
+    AnalysisId, Host, HostOptions, Id, Item, KindId, LabelPiece, LinkTo, Measure, Ref, Schema,
+    Status, Tick, Value, citation,
 };
+use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::times::{Time, ticks};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::format_count;
@@ -159,6 +160,96 @@ fn label_targets(schema: &Schema) -> Vec<KindId> {
     out
 }
 
+/// The items a decoder left open where its input ended, which the host closed there.
+#[derive(Serialize)]
+struct Left {
+    analysis: String,
+    count: u64,
+    /// The first of them, as many as the host names.
+    items: Vec<LeftItem>,
+    #[serde(skip)]
+    first: String,
+}
+
+#[derive(Serialize)]
+struct LeftItem {
+    citation: String,
+    at: i64,
+}
+
+impl Left {
+    fn of(host: &Host, run: &Run, timebase: Ratio) -> Option<Self> {
+        let (named, count) = host.left_open(run.id);
+        let first = named.first()?;
+        let items = named.iter().map(|l| LeftItem {
+            citation: host.id_text(run.id, &l.id),
+            at: run.map.axis_saturating(l.at),
+        });
+        Some(Self {
+            analysis: run.name.clone(),
+            count,
+            items: items.collect(),
+            first: recipe::place(first.at, &run.map, timebase),
+        })
+    }
+}
+
+impl std::fmt::Display for Left {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (what, was) = match self.count {
+            1 => ("1 item".to_owned(), "it was closed there:"),
+            n => (
+                format!("{} items", format_count(n as i64)),
+                "they were closed there: the first is",
+            ),
+        };
+        let citation = self.items.first().map_or("?", |i| &i.citation);
+        write!(
+            f,
+            "{} left {what} open where its input ended, so {was} {citation}, at {}",
+            self.analysis, self.first
+        )
+    }
+}
+
+/// What a decoder did that it shouldn't, over a pass.
+#[derive(Default)]
+struct Faults {
+    /// Those that broke a rule, so that items asked for are missing.
+    stops: Vec<Stop>,
+    left: Vec<Left>,
+}
+
+/// A line of `--json` that is no item's, told by its one key.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum FaultLine<'a> {
+    Stopped(&'a Stop),
+    LeftOpen(&'a Left),
+}
+
+impl Faults {
+    fn lines(&self) -> impl Iterator<Item = FaultLine<'_>> {
+        let stopped = self.stops.iter().map(FaultLine::Stopped);
+        self.left.iter().map(FaultLine::LeftOpen).chain(stopped)
+    }
+
+    /// Says each of them of the recording at `path`. Fails where a decoder stopped.
+    fn said(&self, path: &Path) -> Result<()> {
+        for left in &self.left {
+            warn!("{}: {left}", path.display());
+        }
+        for stop in &self.stops {
+            eprintln!("{}: {stop}", path.display());
+        }
+        match self.stops.len() {
+            0 => Ok(()),
+            1 => bail!("1 decoder stopped"),
+            n => bail!("{n} decoders stopped"),
+        }
+    }
+}
+
 /// What a pass does with the items handed over.
 enum Pass {
     /// Keeps the closed items of the kinds labels read through links, and writes nothing.
@@ -179,7 +270,8 @@ struct Asking<'a> {
 /// Runs `recipe`'s analyses over the recording at `path` through `registry`, writing the items
 /// `asked` names to `out`. Where a label written out reads a field of an item it links to,
 /// a first pass keeps the items labels read, so the second writes every line whole in the order
-/// the items close.
+/// the items close. Where a decoder broke a rule and left some of them out, it writes what there
+/// is, then says so and fails.
 pub fn decode(
     registry: &Registry,
     path: &Path,
@@ -235,13 +327,18 @@ pub fn decode(
         wanted: &wanted,
     };
     let closed = if asked.json && reads_links(registry, &recipe, &wanted) {
-        let runs = pass(registry, &rec, &recipe, &asking, Pass::Linked, out)?;
+        let (runs, _) = pass(registry, &rec, &recipe, &asking, Pass::Linked, out)?;
         runs.into_iter().map(|r| (r.name, r.closed)).collect()
     } else {
         HashMap::new()
     };
-    let runs = pass(registry, &rec, &recipe, &asking, Pass::Write(closed), out)?;
-    if !asked.json {
+    let (runs, faults) = pass(registry, &rec, &recipe, &asking, Pass::Write(closed), out)?;
+    if asked.json {
+        for line in faults.lines() {
+            serde_json::to_writer(&mut *out, &line)?;
+            out.write_all(b"\n")?;
+        }
+    } else {
         for run in &runs {
             for (k, kind) in run.schema.kinds.iter().enumerate() {
                 if run.written[k] {
@@ -252,7 +349,7 @@ pub fn decode(
         }
     }
     out.flush()?;
-    Ok(())
+    faults.said(path)
 }
 
 /// Whether a label of a kind `wanted` names reads a field of an item it links to.
@@ -275,7 +372,8 @@ fn reads_links(
 }
 
 /// One pass of `recipe`'s analyses over `rec`, from its start until every item asked for that
-/// starts before `--to` has closed, doing with each item handed over what `mode` says.
+/// starts before `--to` has closed, doing with each item handed over what `mode` says; and what its
+/// decoders did that they shouldn't.
 fn pass(
     registry: &Registry,
     rec: &Arc<Recording>,
@@ -283,7 +381,7 @@ fn pass(
     asking: &Asking<'_>,
     mode: Pass,
     out: &mut dyn Write,
-) -> Result<Vec<Run>> {
+) -> Result<(Vec<Run>, Faults)> {
     let mut bound = recipe.bind(registry, rec, &[], HostOptions::default())?;
     let host = &mut bound.host;
     let (collect, mut closed) = match mode {
@@ -380,7 +478,7 @@ fn pass(
         }
         let writing = || runs.iter().filter(|r| r.written.contains(&true));
         if let Some(t) = to
-            && writing().all(|r| past(host, r, t))
+            && writing().all(|r| past(host, r, t) || host.over(r.id))
         {
             break;
         }
@@ -394,12 +492,26 @@ fn pass(
         }
     }
     drop(entered);
-    Ok(runs)
+    // A stop is no matter to an analysis that had given every item asked of it by then.
+    let short = |a| {
+        let run = runs.iter().find(|r| r.id == a);
+        run.is_some_and(|r| {
+            r.written.contains(&true) && to.is_none_or(|t| !past(&bound.host, r, t))
+        })
+    };
+    let host = &bound.host;
+    let faults = Faults {
+        stops: bound.stops(rec.timebase(), short),
+        left: (runs.iter())
+            .filter_map(|r| Left::of(host, r, rec.timebase()))
+            .collect(),
+    };
+    Ok((runs, faults))
 }
 
-/// Whether analysis `r` will hand over no more items that start before axis tick `to`: it has
+/// Whether analysis `r` has handed over every item that starts before axis tick `to`: it has
 /// finished, or promised to start nothing more before it and holds nothing open from before it.
-fn past(host: &escapement_tickwave_decode::Host, r: &Run, to: i64) -> bool {
+fn past(host: &Host, r: &Run, to: i64) -> bool {
     let t = r.map.first_at(to);
     host.finished(r.id).is_some()
         || (host.start_frontier(r.id) >= t
@@ -642,6 +754,9 @@ fn line<'a>(run: &'a Run, rec: &Recording, item: &Item, cancel: &AtomicBool) -> 
         measure,
     })
 }
+
+#[cfg(test)]
+mod stops;
 
 #[cfg(test)]
 pub(crate) mod tests {

@@ -12,7 +12,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use escapement_tickwave_decode::recipe::{Recipe, Registry};
+use escapement_tickwave_decode::recipe::{self, Recipe, Registry, Stop};
 use escapement_tickwave_decode::{Item, Schema, SeqId, Tick};
 use escapement_tickwave_present::decoding::cite::{Aliased, Cited};
 use escapement_tickwave_present::decoding::{
@@ -163,6 +163,15 @@ impl Decode {
             .map(|k| r.lanes[k].name.as_str())
     }
 
+    /// Each decoder that broke a rule and was stopped before axis tick `to`, once `run` has run.
+    pub fn stops(&self, to: i64) -> Vec<Stop> {
+        let r = &self.running;
+        let analyses = r.lanes.iter().map(|l| (l.id, l.map));
+        let mut stops = recipe::stops(&r.host, analyses, r.recording.timebase(), |_| true);
+        stops.retain(|s| s.at < to);
+        stops
+    }
+
     /// Runs the forward pass to its end.
     pub fn run(&mut self, cancel: &AtomicBool) -> Result<(), Error> {
         settle(&mut self.running, cancel)
@@ -264,7 +273,8 @@ struct Part {
 
 /// What a track draws over the window.
 pub(crate) struct Answer {
-    /// Where its input was lost, in axis ticks.
+    /// Where its input was lost, in axis ticks, and all from where its decoder broke a rule and was
+    /// stopped.
     lost: Vec<(i64, i64)>,
     /// Crowded: its rows' counts in `columns`.
     counted: Option<(Columns, Vec<Counted>)>,
@@ -313,6 +323,7 @@ impl Decode {
         let axis = |t: Tick| map.axis_saturating(t);
         let lost = (src.lost.iter())
             .map(|s| (axis(s.start), axis(s.end)))
+            .chain(src.stopped.map(|s| (axis(s.at), i64::MAX)))
             .collect();
         let (n_lanes, rows) = lane.schema.layout();
         let mut laid = Lanes::new(n_lanes, &rows);

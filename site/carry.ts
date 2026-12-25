@@ -136,14 +136,13 @@ export function carry(notes: readonly Note[], tables: readonly Analysis[], saved
   return { fields, decode, outside, past, unkept, aliases, decoders: tables.length - decode.length };
 }
 
-/** What Save says of the notes and decoders it carried, or null where there were none: into a new
- * sidecar, or for Save with its sidecar, `bundled`, into the sidecar it saved in the recording. */
-export function carriedText(c: Carried, bundled = false): string | null {
+/** What Save says of the notes and decoders it carried into the recording, or null where there were
+ * none. */
+export function carriedText(c: Carried): string | null {
   const count = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
   const held = [c.fields.length > 0 ? count(c.fields.length, "note") : null, c.decode.length > 0 ? count(c.decode.length, "decoder") : null].filter((s): s is string => s !== null);
   const said: string[] = [];
-  const sidecar = bundled ? "The sidecar saved in the recording" : "The new sidecar";
-  if (held.length > 0) said.push(`${sidecar} holds ${held.join(" and ")} from the capture${c.outside > 0 ? `, ${c.outside} outside what was kept` : ""}.`);
+  if (held.length > 0) said.push(`The recording holds ${held.join(" and ")} from the capture${c.outside > 0 ? `, ${c.outside} outside what was kept` : ""}.`);
   const left = [
     c.past > 0 ? `${count(c.past, "note")} outside the recording` : null,
     c.unkept > 0 ? `${count(c.unkept, "note")} on channels not kept` : null,

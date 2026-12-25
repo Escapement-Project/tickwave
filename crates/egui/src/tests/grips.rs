@@ -408,7 +408,7 @@ fn a_bar_dragged_trims_its_channel_to_whole_ticks_or_onto_its_own_edge() {
     shape(&mut h).set_offset(DIO3, d);
     landed_moved(&mut h);
     let lane = drawn(&h).layout.lanes[3];
-    let start = pos2(x_at(&h, d as f64), lane.center().y);
+    let start = pos2(x_at(&h, d as f64) - 1.0, lane.center().y);
     assert!(
         h.query_by_label("End of what is kept of DIO3").is_none(),
         "an end past the window has no bar"
@@ -445,9 +445,10 @@ fn a_bar_dragged_trims_its_channel_to_whole_ticks_or_onto_its_own_edge() {
     assert!(drawn(&h).reading.is_some(), "let go of, the probe reads");
     // A drag moves the bar from its first point, as the web's does: 3 points in the first frame.
     let from = pos2(x_at(&h, dropped.round()), lane.center().y);
-    h.event(egui::Event::PointerMoved(from));
+    let on = from - vec2(1.0, 0.0);
+    h.event(egui::Event::PointerMoved(on));
     h.step();
-    button(&mut h, from, true);
+    button(&mut h, on, true);
     h.event(egui::Event::PointerMoved(from + vec2(3.0, 0.0)));
     h.step();
     let kept = dropped.round() as i64 - d + 3 * PER;
@@ -456,7 +457,7 @@ fn a_bar_dragged_trims_its_channel_to_whole_ticks_or_onto_its_own_edge() {
     // The press gave the bar the focus, so its keys work after the drag.
     assert!(h.get_by_label("Start of what is kept of DIO3").is_focused());
     // Dropped 3 points short of DIO3's rise at 1 s of its own, it lands on it.
-    let from = pos2(x_at(&h, (kept + d) as f64), lane.center().y);
+    let from = pos2(x_at(&h, (kept + d) as f64) - 1.0, lane.center().y);
     let near = x_at(&h, (SECOND + d) as f64) - 3.0;
     drag_held(
         &mut h,
@@ -467,6 +468,123 @@ fn a_bar_dragged_trims_its_channel_to_whole_ticks_or_onto_its_own_edge() {
         |_| {},
     );
     assert_eq!(shape(&mut h).keep(DIO3), Some(SECOND..length));
+}
+
+/// The whole recording shown with cursors, `DIO3`'s row and both its bars at the plot's ends.
+fn whole<'a>() -> (Harness<'a, Host>, std::sync::Arc<Gate>, Rect) {
+    let (mut h, gate) = shaped(pulsed().write(), true);
+    h.state_mut().cursors = Some(crate::Cursors::default());
+    let length = pulsed().length();
+    h.state_mut().state.window = Window::At(0..length);
+    answered(&mut h, 0..length);
+    h.run_steps(2);
+    let lane = drawn(&h).layout.lanes[3];
+    (h, gate, lane)
+}
+
+/// A row's first and last points are the plot's: a click there places a cursor, and a drag from
+/// there, as the select gesture starts at the end of the data, trims nothing.
+#[test]
+fn a_press_on_the_ends_of_the_data_is_the_plots() {
+    let (mut h, _gate, lane) = whole();
+    let y = lane.center().y;
+    for (n, x) in [lane.left() + 1.0, lane.right() - 1.0]
+        .into_iter()
+        .enumerate()
+    {
+        h.event(egui::Event::PointerMoved(pos2(x, y)));
+        button(&mut h, pos2(x, y), true);
+        button(&mut h, pos2(x, y), false);
+        h.run_steps(4);
+        let placed = h.state().cursors.as_ref().unwrap().ticks();
+        assert_eq!(placed.iter().flatten().count(), n + 1, "{placed:?}");
+    }
+    let last = pos2(lane.right() - 1.0, y);
+    let changes = drag_held(&mut h, last, vec2(-40.0, 0.0), 4, Modifiers::SHIFT, |_| {});
+    assert_eq!(changes, []);
+    assert!(h.state().state.selection.is_some(), "it selects");
+    assert_eq!(shape(&mut h).keep(DIO3), None);
+    // Outside the data, the bar.
+    let bar = h.get_by_label("End of what is kept of DIO3").rect();
+    assert!(bar.left() >= lane.right(), "{bar:?} from {}", lane.right());
+    drag_held(
+        &mut h,
+        bar.center(),
+        vec2(-40.0, 0.0),
+        4,
+        Modifiers::NONE,
+        |_| {},
+    );
+    assert!(shape(&mut h).keep(DIO3).is_some());
+}
+
+/// Escape takes back the trim just made: on the bar after a drag or a run of keys, with the drag
+/// still held, and pressed by the host. The trim before it stays, and once a cursor is placed
+/// Escape clears the marks instead.
+#[test]
+fn escape_takes_back_the_trim_just_made() {
+    let (mut h, _gate, _) = whole();
+    let length = pulsed().length();
+    let before = Some(SECOND / 2..length);
+    shape(&mut h).set_keep(DIO3, before.clone());
+    h.run_steps(2);
+    let start = |h: &Harness<'_, Host>| h.get_by_label("Start of what is kept of DIO3").rect();
+    let last = |h: &Harness<'_, Host>| drawn(h).last_trim;
+    assert_eq!(last(&h), None);
+    let drag = |h: &mut Harness<'_, Host>| {
+        let at = start(h).center();
+        drag_held(h, at, vec2(60.0, 0.0), 4, Modifiers::NONE, |_| {});
+        h.step();
+        assert_ne!(shape(h).keep(DIO3), Some(SECOND / 2..length));
+        assert_eq!(last(h), Some(DIO3));
+    };
+    drag(&mut h);
+    changes(&mut h);
+    press(&mut h, Modifiers::NONE, egui::Key::Escape);
+    assert_eq!(shape(&mut h).keep(DIO3), before);
+    assert_eq!(changes(&mut h), [ShapeChange::Trimmed { channel: DIO3 }]);
+    assert_eq!(last(&h), None);
+    // The keys, as one.
+    h.get_by_label("Start of what is kept of DIO3").focus();
+    h.step();
+    for _ in 0..3 {
+        press(&mut h, Modifiers::NONE, egui::Key::ArrowRight);
+    }
+    assert_ne!(shape(&mut h).keep(DIO3), before);
+    press(&mut h, Modifiers::NONE, egui::Key::Escape);
+    assert_eq!(shape(&mut h).keep(DIO3), before);
+    // The drag still held: its moves after Escape do nothing.
+    let at = start(&h).center();
+    drag_held(&mut h, at, vec2(60.0, 0.0), 4, Modifiers::NONE, |h| {
+        press(h, Modifiers::NONE, egui::Key::Escape);
+        h.event(egui::Event::PointerMoved(at + vec2(90.0, 0.0)));
+        h.step();
+        assert_eq!(shape(h).keep(DIO3), Some(SECOND / 2..length));
+    });
+    assert_eq!(shape(&mut h).keep(DIO3), before);
+    // The host's Clear.
+    drag(&mut h);
+    h.state_mut().press = Some(egui::Key::Escape);
+    h.run_steps(2);
+    assert_eq!(shape(&mut h).keep(DIO3), before);
+    // A keep the host sets since, and a cursor, each put the trim past taking back.
+    drag(&mut h);
+    shape(&mut h).set_keep(DIO3, None);
+    h.run_steps(2);
+    assert_eq!(last(&h), None);
+    shape(&mut h).set_keep(DIO3, before.clone());
+    h.run_steps(2);
+    drag(&mut h);
+    let kept = shape(&mut h).keep(DIO3);
+    let at = drawn(&h).layout.plot.center();
+    h.event(egui::Event::PointerMoved(at));
+    button(&mut h, at, true);
+    button(&mut h, at, false);
+    h.run_steps(4);
+    assert_eq!(last(&h), None);
+    press(&mut h, Modifiers::NONE, egui::Key::Escape);
+    assert_eq!(h.state().cursors.as_ref().unwrap().ticks(), [None; 2]);
+    assert_eq!(shape(&mut h).keep(DIO3), kept, "the trim stays");
 }
 
 #[test]
@@ -612,7 +730,7 @@ fn a_shaping_graph_keeps_room_for_its_grips_and_draws_them_hue_free() {
     assert!(ringed(&h), "ringed in ink with the keys' focus");
     // A bar's line: ink at rest a little faded, whole under the pointer.
     let lane = drawn(&h).layout.lanes[3];
-    let x = drawn(&h).layout.plot.left();
+    let x = drawn(&h).layout.plot.left() - 1.0;
     let line = |h: &Harness<'_, Host>, colour: egui::Color32| {
         shapes(h).iter().any(|s| {
             matches!(&s.shape, Shape::LineSegment { points, stroke } if stroke.color == colour
@@ -620,7 +738,7 @@ fn a_shaping_graph_keeps_room_for_its_grips_and_draws_them_hue_free() {
         })
     };
     assert!(line(&h, p.ink.gamma_multiply(0.55)));
-    h.event(egui::Event::PointerMoved(pos2(x + 1.0, lane.center().y)));
+    h.event(egui::Event::PointerMoved(pos2(x - 1.0, lane.center().y)));
     h.run_steps(2);
     assert!(line(&h, p.ink), "whole under the pointer");
 }

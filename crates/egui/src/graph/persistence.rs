@@ -307,6 +307,7 @@ impl<'a> Graph<'a> {
         shown.reading = None;
         shown.clicked_note = None;
         shown.shape_change = None;
+        shown.last_trim = None;
         #[cfg(feature = "decode")]
         {
             shown.entered = None;

@@ -1711,6 +1711,7 @@ fn track_row(
     )
     .settled(src.settled)
     .lost(src.lost)
+    .stopped(src.stopped.map(|s| (s.at, r.stop_tip(k, s))))
     .parts(lane.reads.is_none())
     .provisional(src.provisional)
     .summaries((r.summaries_of(k)).map(|s| (s.items(), r.summary_reach(k))))
@@ -1962,6 +1963,11 @@ fn panel(
         counted: (0..r.lanes.len())
             .map(|k| r.source(k, &window).counted(&window, plot.end - plot.start))
             .collect(),
+        stopped: (0..r.lanes.len())
+            .map(|k| r.stopped_before(k, &window))
+            .collect(),
+        span_stopped: (state.panel.span.as_ref())
+            .and_then(|s| r.stopped_before(s.lane, r.list_axis()?)),
         ask: &mut ask,
         beyond,
         selected_provisional: state
@@ -2067,7 +2073,7 @@ fn dialog(
                     definition: r.host.definition(l.id),
                     bound: r.host.settings(l.id),
                     reads: l.reads,
-                    done: r.done(k),
+                    pass: r.pass_says(k),
                     items: r.items(k),
                     record: r.recorded(k),
                     record_said: r.recorded_plainly(k),

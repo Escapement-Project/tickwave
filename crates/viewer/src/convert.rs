@@ -12,6 +12,7 @@ use std::time::Instant;
 use eframe::egui;
 use escapement_tickwave_import::capture::Capture as Captured;
 use escapement_tickwave_import::convert::{self, Pass, Settings, Step};
+use escapement_tickwave_import::sigrok::Skipped;
 
 use crate::capture::Capture;
 use crate::capture_list::First;
@@ -19,7 +20,7 @@ use crate::capture_words::{
     capture_name, failed, left_out, no_channels, pass_count, pass_label, unread,
 };
 use crate::explain::Failure;
-use crate::files::{CaptureFiles, Kind};
+use crate::files::{CaptureFiles, Kind, beside_capture};
 use crate::save::Origin;
 use crate::source::{self, Item, Source};
 use crate::spool;
@@ -146,7 +147,11 @@ pub fn convert(
             }
         }
     };
-    let described = captured.describe().map_err(|e| unread(&e))?;
+    let mut described = captured.describe().map_err(|e| unread(&e))?;
+    let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
+    (described.skipped).extend(
+        (beside_capture(&names).into_iter()).map(|(name, reason)| Skipped { name, reason }),
+    );
     if described.channels.is_empty() {
         let skipped = (described.skipped.iter())
             .map(|s| (s.name.clone(), s.reason.clone()))

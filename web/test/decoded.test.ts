@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boxAt, drawTracks, HIT_PX, laidOut, LANE_PX, PALE, PARTS_ROW, trackGutter, windowLayout, type Box, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
+import { boxAt, drawTracks, HIT_PX, laidOut, LANE_PX, PALE, PARTS_ROW, stoppedAt, trackGutter, windowLayout, type Box, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
 import { squeezeFor } from "../src/render/fit.ts";
 import type { DensityRow, ItemAnswer, LaneAnswer } from "../src/decode/protocol.ts";
 import type { Palette } from "../src/palette.ts";
@@ -73,6 +73,7 @@ function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, p
     analysis: 0,
     settled: null,
     lost: [],
+    stopped: null,
     provisional,
     deriving: false,
     skipped: false,
@@ -302,6 +303,7 @@ const answer = (items: ItemAnswer[] | null, rows: DensityRow[] | null = null): L
   analysis: 0,
   settled: null,
   lost: [],
+  stopped: null,
   provisional: false,
   deriving: false,
   skipped: false,
@@ -479,4 +481,37 @@ test("a box a pixel wide is found a few pixels beside it; a box under the pointe
   assert.equal(boxAt([box(110, 111), wide], 112, 10), wide);
   // Another row's box is not found from this one.
   assert.equal(boxAt([box(100, 101, 30, 54)], 102, 10), null);
+});
+
+/** The fills over a track's whole height, by x and width: the hatch's own wash and the lost wash. */
+function washes(lane: Partial<LaneAnswer>): { hatched: number[][]; lost: number[][] } {
+  const { ctx, fills } = recorder();
+  const height = SESSIONS.lanes * LANE_PX;
+  drawTracks({
+    ctx, palette, rows: [{ analysis: 0, spec: SESSIONS, top: 0, height, alpha: 1 }],
+    answers: [{ lane: { ...answer([item(0, 0, 0, 20)]), ...lane }, columns: { x0: 0, per: 1, count: 100 } }],
+    plotLeft: 0, plotRight: 100, view: { start: 0, end: 100 }, timebase: { num: 1_000_000_000, den: 1 },
+    xAt: (t) => t, measure: () => 0, font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
+  });
+  const over = (style: string) => fills.filter((f) => f.style === style && f.h === height).map((f) => [f.x, f.w]);
+  return { hatched: over(palette.ink2), lost: over(palette.wash) };
+}
+
+test("a track is shaded as over lost input from where its decoder stopped, and hatched no further", () => {
+  const stopped = (at: number) => ({ at, said: "SWD stopped" });
+  assert.deepEqual(washes({}), { hatched: [], lost: [] });
+  assert.deepEqual(washes({ settled: 60 }), { hatched: [[60, 40]], lost: [] }, "still to come");
+  assert.deepEqual(washes({ settled: 60, stopped: stopped(60) }), { hatched: [], lost: [[60, 40]] });
+  // An answer that reaches less far than the stop, as where a pan shows more than it.
+  assert.deepEqual(washes({ settled: 30, stopped: stopped(60) }), { hatched: [[30, 30]], lost: [[60, 40]] });
+  assert.deepEqual(washes({ stopped: stopped(-50), settled: -50 }), { hatched: [], lost: [[0, 100]] }, "before the window");
+  assert.deepEqual(washes({ stopped: stopped(150) }), { hatched: [], lost: [] }, "past it");
+});
+
+test("a tip says why past where a decoder stopped, and nowhere else", () => {
+  const at = (lane: Partial<LaneAnswer>, x: number) => stoppedAt({ lane: { ...answer([]), ...lane }, columns: { x0: 0, per: 2, count: 50 } }, x, (t) => t / 2);
+  const lane = { stopped: { at: 60, said: "SWD stopped at 60 ns\nan end before its start" } };
+  assert.deepEqual([29, 30, 45].map((x) => at(lane, x)), [null, lane.stopped.said, lane.stopped.said]);
+  assert.equal(at({}, 45), null);
+  assert.equal(stoppedAt(null, 45, (t) => t), null);
 });

@@ -272,6 +272,26 @@ pub(super) fn view_with(
     window: Range<i64>,
     width: f32,
 ) -> Harness<'static, View> {
+    let start = |ctx: &egui::Context| decode_with(ctx, Arc::clone(&bytes), sidecar.clone(), recipe);
+    view_through(
+        start,
+        Arc::clone(&bytes),
+        sidecar.clone(),
+        channels,
+        window,
+        width,
+    )
+}
+
+/// `view_with`, its tracks drawing the decode that `start` starts.
+pub(super) fn view_through(
+    start: impl FnOnce(&egui::Context) -> Decode,
+    bytes: Arc<dyn Bytes>,
+    sidecar: Option<String>,
+    channels: &[&str],
+    window: Range<i64>,
+    width: f32,
+) -> Harness<'static, View> {
     let rec = Recording::open(Arc::clone(&bytes), Cache::new(64 << 20)).unwrap();
     let lanes = channels.iter().map(|c| rec.channel(c).unwrap()).collect();
     let ctx = egui::Context::default();
@@ -308,7 +328,7 @@ pub(super) fn view_with(
                     window: Window::At(window),
                     ..ViewState::default()
                 },
-                decode: decode_with(&ctx, bytes, sidecar, recipe),
+                decode: start(&ctx),
                 decoded: DecodeState::default(),
                 lanes,
                 plot: None,
@@ -730,7 +750,7 @@ fn bands_in_row(h: &Harness<'_, View>, row: &str) -> Vec<f32> {
 }
 
 /// Each text the last frame drew, with its rect.
-fn texts_of_view(h: &Harness<'_, View>) -> Vec<(String, egui::Rect)> {
+pub(super) fn texts_of_view(h: &Harness<'_, View>) -> Vec<(String, egui::Rect)> {
     (h.output().shapes.iter())
         .filter_map(|c| match &c.shape {
             egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),

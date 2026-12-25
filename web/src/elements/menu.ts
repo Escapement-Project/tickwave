@@ -15,6 +15,8 @@ export interface MenuItem {
   readonly shows?: string;
   readonly gesture?: string;
   readonly disabled?: boolean;
+  /** Beside one that is disabled, in place of its key or gesture: what to do first, or why. */
+  readonly why?: string;
   /** Said on hover: more of what it does. */
   readonly title?: string;
   run(): void;
@@ -40,9 +42,10 @@ export const MENU_CSS = `
 .menu-list.picker { width: min(24em, calc(100vw - 16px)); max-width: none; }
 .menu-list [role=menuitem], .menu-list [role=option] { display: flex; justify-content: space-between; align-items: baseline; gap: 18px;
   padding: 3px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
-.menu-list [role=menuitem][aria-disabled=true] { opacity: .45; cursor: default; }
+.menu-list [role=menuitem][aria-disabled=true] { cursor: default; }
+.menu-list [role=menuitem][aria-disabled=true] > :not(.why) { opacity: .45; }
 .menu-list .lit { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
-.menu-list .keys, .menu-list .aside { color: var(--ink-2, GrayText); }
+.menu-list .keys, .menu-list .why, .menu-list .aside { color: var(--ink-2, GrayText); }
 .menu-list .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .menu-list .matched { font-weight: 600; }
 .menu-list .tick { flex: none; width: 1em; margin-right: -12px; }
@@ -176,7 +179,8 @@ export class Menu extends Popover {
       e.setAttribute("role", "menuitem");
       e.tabIndex = -1;
       e.append(el("span", "label", item.label));
-      if (item.keys) {
+      if (item.disabled && item.why) e.append(el("span", "why", item.why));
+      else if (item.keys) {
         const k = el("span", "keys", item.shows ?? item.keys);
         k.setAttribute("aria-hidden", "true");
         e.append(k);

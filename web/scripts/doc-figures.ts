@@ -1178,12 +1178,12 @@ async function renderFigures(_page: Page, face: Face): Promise<void> {
   const dir = join(imgRoot, "render");
   mkdirSync(dir, { recursive: true });
   const swd = ["testdata/decoders/swd-wait-runs.tickwave", "--sidecar", "crates/render/tests/sidecars/swd-wait-runs.annotations.toml"];
-  // The doc's sidecar of the SWD example, its tables under the head every sidecar of it takes.
+  // The doc's sidecar of the SWD example, as it stands there.
   const doc = readFileSync(join(repo, "site", "docs", "render.md"), "utf8");
-  const tables = /^## Persistence views$[\s\S]*?^```toml\n([\s\S]*?)^```$/m.exec(doc)?.[1];
-  if (!tables) fail("the render doc has no sidecar under Persistence views");
+  const sidecar = /^## Persistence views$[\s\S]*?^```toml\n([\s\S]*?)^```$/m.exec(doc)?.[1];
+  if (!sidecar) fail("the render doc has no sidecar under Persistence views");
   const target = join(scratch, "target.annotations.toml");
-  writeFileSync(target, `format = "tickwave-annotations/1.3"\nrecording = "identify-swd.tickwave"\nrecording_id = "${IDENTIFY_SWD_ID}"\n\n${tables}`);
+  writeFileSync(target, sidecar);
   const figures: { name: string; args: string[]; quotes: string[] }[] = [
     { name: "rails", args: ["web/fixtures/overlaid.tickwave", "--sidecar", "web/fixtures/overlaid.annotations.toml"], quotes: ["The load is on", "Rails", "V5", "V3", "V1", "6 V", "1 V", "I / P", "150 mA", "400 mW", "EN"] },
     { name: "transfer", args: [...swd, "--annotation", "swd/transfer/23510"], quotes: ["Read AP 0x0C: OK, 0x24770011", "Request", "OK", "Data and parity", "0x9F"] },

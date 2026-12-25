@@ -694,10 +694,12 @@ density a zoomed-out track draws, and the analyses a `Decode` runs on its worker
 
 `Decode::start` takes a recipe, the registry to bind it through, and a function that opens the
 recording. It returns at once, and a worker opens the recording, binds the recipe and runs the
-forward pass. `Decode::progress` says where that stands, or why the recording didn't open. An
-analysis that doesn't bind is left out with those that read it, `Decode::left_out` says why, and the
-others decode. `Decode::recipe` keeps its table, so a sidecar written from it loses none. The pass
-keeps no items. It tallies each analysis's items as they close, each in its kind's row, and a track
+forward pass. `Decode::progress` says where that stands, or why the recording didn't open. Wait for a
+pass to end by `Reached::over`: one whose decoder was stopped never finishes. An analysis that doesn't
+bind is left out with those that read it, `Decode::left_out` says why, and the others decode.
+`Decode::recipe` keeps its table, so a sidecar written from it loses none.
+
+The pass keeps no items. It tallies each analysis's items as they close, each in its kind's row, and a track
 draws that tally zoomed out as a crowded lane draws its edges. In each row, a column where its items
 start is filled to the row's height, shaded by the rate they start at on the lanes' scale, so a
 steady run reads as one band. The parts row, named "bits", shows where the rows' items start
@@ -761,7 +763,8 @@ A track keeps its rows' height from the first frame. Its gutter names the analys
 A row with more than one lane, where its items may overlap, has a bracket down its lanes beside the
 plot, so a lane under its name reads as part of that row.
 Lost input is shaded as the graph shades lost time, input not decoded yet is hatched, and decoded
-input with nothing in it is left bare. An item closed incomplete, or holding a value the decoder
+input with nothing in it is left bare. Where a decoder broke a rule and was stopped, its track is
+shaded from there on, and the pointer resting on that says when and why (`Track::stopped`). An item closed incomplete, or holding a value the decoder
 couldn't know, is marked at every zoom. The pointer resting on a box shows its fullest label,
 start and length, and a click selects it, outlined in ink. A double click zooms to it, as Zoom to it
 does.
@@ -868,7 +871,8 @@ that frame.
 A track's name opens its analysis's form, which says the decoder and what it reads; what it takes
 from the decode record, in plain words with the worker's on hover, wrapped where the dialog is
 narrow; what it has decoded, or while it has decoded nothing, why where its channels tell: two
-ports on the same channel, or a port's channel with no edges in the recording. Each wire port's
+ports on the same channel, or a port's channel with no edges in the recording; and where its
+decoder stopped, when and why, on one line, whole on hover. Each wire port's
 channel is a dropdown naming each channel with its edges, and each setting one control under its
 label, its key on hover, with its default beside it, what it does under it, and where it differs
 from the recording's tables, their value. Under them, each of its items the sidecar cites, and

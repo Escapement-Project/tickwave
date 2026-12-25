@@ -394,7 +394,7 @@ impl<D: StackedDecoder> ItemRun for OnItems<D> {
                 reads,
             };
             let floor = held.map_or(got.from(), |t| t.min(got.from()));
-            let full = giving.frame(item.start, floor, |out| {
+            let full = giving.frame(item.given, floor, |out| {
                 decoder.take(state, &got, out);
                 held = decoder.holds(state);
                 held
