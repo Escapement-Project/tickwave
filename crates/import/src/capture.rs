@@ -41,6 +41,12 @@ pub enum NotCapture {
     #[error("this zip holds no sigrok session: unzip it, and give what was in it")]
     Zip,
     #[error(
+        "this is a DSView capture, which only DSView reads. Open it there, choose File, then \
+         Export, and give the .csv or .vcd file it writes. If someone sent it to you, ask them for \
+         that file"
+    )]
+    DsView,
+    #[error(
         "this is no recording, and no capture tickwave converts: those are a sigrok session \
          (.sr), a VCD file, a CSV table (.csv) and the folder of a Saleae Logic 2 binary export"
     )]
@@ -88,7 +94,7 @@ impl Capture {
 
     /// The capture at `path`, told by what is there and not by its name: a folder with a Saleae
     /// export's files, a sigrok session or a VCD file. A CSV table alone is known by its name, as its
-    /// text could be anything's.
+    /// text could be anything's, and so is a DSView capture, which is refused.
     pub fn at(path: &Path) -> Result<Self, NotCapture> {
         if std::fs::metadata(path)?.is_dir() {
             let files = saleae::export_files(path).map_err(|e| match e {
@@ -99,6 +105,10 @@ impl Capture {
                 true => Ok(Self::Saleae(files)),
                 false => Err(NotCapture::Folder),
             };
+        }
+        let named = |end| (path.extension()).is_some_and(|e| e.eq_ignore_ascii_case(end));
+        if named("dsl") {
+            return Err(NotCapture::DsView);
         }
         let input = input::map(path)?;
         let name = (path.file_name())
@@ -116,7 +126,7 @@ impl Capture {
             }
         } else if text.starts_with(b"$") && text.get(1).is_some_and(u8::is_ascii_alphabetic) {
             Ok(Self::Vcd { name, input })
-        } else if (path.extension()).is_some_and(|e| e.eq_ignore_ascii_case("csv")) {
+        } else if named("csv") {
             Ok(Self::Csv { name, input })
         } else {
             Err(NotCapture::Unknown)

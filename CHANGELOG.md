@@ -17,8 +17,8 @@ left out, with why.
 In both viewers, what was left out of a capture shows above its list of channels, where it came
 after them, and a capture you add to a merge says what was left out of it too.
 
-Drop a DSView `.dsl` file on either viewer, and it says how to export one that tickwave reads, or
-what to ask whoever sent it for.
+Drop a DSView `.dsl` file on either viewer, or give it to a command, and it says how to export one
+that tickwave reads, or what to ask whoever sent it for.
 
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
