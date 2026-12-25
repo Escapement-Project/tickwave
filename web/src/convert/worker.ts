@@ -90,6 +90,7 @@ async function answer(m: ToWorker): Promise<void> {
         stem: i.stem,
         align: i.align,
         channels: i.channels,
+        derived: i.derived,
         ...(i.sidecar.length > 0 && { annotations: Object.fromEntries(i.sidecar.map((f) => [f.name, reader.readAsText(f)])) }),
       }));
       const started = performance.now();
