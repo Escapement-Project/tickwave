@@ -109,7 +109,8 @@ pub enum Error {
 pub enum ChannelKind {
     Digital,
     Analog,
-    /// The product of two analog channels, by index (FORMAT.md, "Derived channels").
+    /// Worked out from two analog channels, by index, or from one, which is then both (FORMAT.md,
+    /// "Derived channels").
     Derived {
         operands: (usize, usize),
     },
@@ -121,11 +122,11 @@ pub enum ChannelKind {
 /// The finest a channel's readings show.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Resolution {
-    /// An `int` channel, or a derived channel of two `int` operands (`Product::step`): a value is
+    /// An `int` channel, or a derived channel of `int` operands (`Product::step`): a value is
     /// `code × scale + offset` for a whole code, exactly where it is stored as an integer, and
     /// one code step is |scale|. `readouts::format_code` reads it.
     Code { scale: Exact, offset: Exact },
-    /// A `codes` channel's step, in its unit.
+    /// A `codes` channel's step, in its unit, or that of a channel scaled from one.
     Step(f64),
 }
 
@@ -186,6 +187,7 @@ impl Rule {
                 Exact::new(num as i64, den as i64)?,
                 Exact::new(onum as i64, oden as i64)?,
             )),
+            Self::Product(Product::Scaled(int)) => Some((int.scale(), int.offset())),
             _ => None,
         }
     }
@@ -1298,7 +1300,10 @@ fn derived_info(
         kind: ChannelKind::Derived { operands },
         unit: d.unit.clone(),
         unavailable: None,
-        resolution: (product.step()).map(|(scale, offset)| Resolution::Code { scale, offset }),
+        resolution: match product.step() {
+            Some((scale, offset)) => Some(Resolution::Code { scale, offset }),
+            None => product.step_size().map(Resolution::Step),
+        },
         significant: d.significant,
     }
 }

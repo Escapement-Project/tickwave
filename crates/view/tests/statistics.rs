@@ -2,7 +2,13 @@
 
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_view::{ChannelStatistics, Recording, Sum, Ticks};
+use escapement_tickwave_format::header::{
+    AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact, IntCoding, Scale,
+    SourceFormat, SourceHeader,
+};
+use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+use escapement_tickwave_view::{ChannelKind, ChannelStatistics, Recording, Resolution, Sum, Ticks};
 
 mod common;
 use common::{Oracle, Truth, bare, fixture, handed, kept_file, open, oracle, synth_cases};
@@ -277,4 +283,74 @@ fn what_a_span_takes_is_known_before_any_of_it_is_read() {
             assert!(rounds.len() <= 2, "{at}: {} rounds", rounds.len());
         }
     }
+}
+
+/// A sensor's volts, 100 mV to a milliamp with 3 mV for none, as an `int` channel's millivolts and
+/// as f32s: the amps' charge worked by hand, 0, 1 and 20 mA over 100 µs each.
+#[test]
+fn a_scaled_channel_has_the_charge_of_the_current_it_stands_for() {
+    let ratio = |n, d| Exact::new(n, d).unwrap();
+    let mv = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Some(ratio(1, 1000))));
+    let volts = |name: &str, coding| {
+        let period = Ratio::integer(100).unwrap();
+        DeclaredChannel::new(
+            name.into(),
+            DeclaredKind::analog("V".into(), period, coding),
+        )
+    };
+    let mhz = Ratio::integer(1_000_000).unwrap();
+    let sensor = Scale::new(ratio(1, 100), ratio(3, 1000)).unwrap();
+    let d = Declaration::new(
+        mhz,
+        vec![volts("VSENSE", mv), volts("COARSE", AnalogCoding::F32)],
+        vec![SourceHeader::new(SourceFormat::Other("test".into()), mhz)],
+    )
+    .with_derived(vec![
+        Derived::scale("I", "A", "VSENSE", sensor),
+        Derived::scale("J", "A", "COARSE", sensor),
+        Derived::multiply_scaled("P", "W", "VSENSE", "VSENSE", sensor),
+    ]);
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    for c in 0..2 {
+        w.run(c, 0, 0).unwrap();
+    }
+    for code in [3u64, 103, 2003] {
+        w.sample(0, code).unwrap();
+        w.sample(1, code as f32 / 1000.0).unwrap();
+    }
+    let mut file = w.take_output();
+    file.extend(w.finish(300, &[], Finish::default()).unwrap().tail);
+
+    let rec = open(&file);
+    let never = AtomicBool::new(false);
+    let i = rec.channel_statistics(2, 0..300, &never).unwrap();
+    assert_eq!((i.samples, i.min, i.max), (3, Some(0.0), Some(0.02)));
+    assert_eq!(i.mean(), Some(7e-3));
+    assert_eq!(i.integral(rec.timebase()), 2.1e-6);
+    let info = &rec.channels()[2];
+    assert_eq!(info.kind, ChannelKind::Derived { operands: (0, 0) });
+    assert_eq!(info.unavailable, None);
+    let step = ratio(1, 100_000);
+    let from = ratio(-3, 100_000);
+    assert_eq!(
+        info.resolution,
+        Some(Resolution::Code {
+            scale: step,
+            offset: from
+        })
+    );
+    // From f32s it comes within their rounding, and has no step to state.
+    let j = rec.channel_statistics(3, 0..300, &never).unwrap();
+    assert!(
+        (j.integral(rec.timebase()) / 2.1e-6 - 1.0).abs() < 1e-6,
+        "{j:?}"
+    );
+    assert_eq!(rec.channels()[3].resolution, None);
+    // 3, 103 and 2003 mV by 0, 1 and 20 mA.
+    let p = rec.channel_statistics(4, 0..300, &never).unwrap();
+    let joules = (0.103 * 1e-3 + 2.003 * 20e-3) * 1e-4;
+    assert!(
+        (p.integral(rec.timebase()) / joules - 1.0).abs() < 1e-12,
+        "{p:?}"
+    );
 }
