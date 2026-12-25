@@ -1,5 +1,7 @@
 // The messages between the page and the decoder's worker.
 
+import type { PairsAsk } from "../pairs.ts";
+
 /** The first read of a recording's head, unless the page configures another (FORMAT.md). */
 export const FIRST_READ = 32 * 1024;
 
@@ -9,7 +11,15 @@ export const MAX_DECODED = 64 << 20;
 
 export type Request =
   | { id: number; op: "open"; key: string; url?: string; file?: File; firstRead?: number; maxDecoded?: number; cacheBytes?: number }
+  | { id: number; op: "close"; key: string }
   | { id: number; op: "edges" | "samples" | "edgeCount" | "periods"; key: string; channel: number; start: number; end: number }
+  /** Starts reading pairs of edges, and gives the number the next three take. */
+  | { id: number; op: "pairs"; key: string; ask: PairsAsk }
+  /** Reads further and gives a `PairsRead`; what a limit parts the pairs into; lets them go. */
+  | { id: number; op: "pairsOn"; key: string; pairs: number }
+  | { id: number; op: "pairsPast"; key: string; pairs: number; floor: number; ceil: number }
+  | { id: number; op: "pairsClose"; key: string; pairs: number }
+  | { id: number; op: "statistics"; key: string; channel: number; start: number; end: number; atMost: number }
   | { id: number; op: "overview"; key: string; channel: number; start: number; end: number; maxBucket: number }
   | { id: number; op: "sidecar"; key: string; url: string; recordingFile: string | null }
   /** The bundled annotations the parts meeting ticks `span` hold, with every part read before; all

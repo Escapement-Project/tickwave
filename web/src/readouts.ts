@@ -61,18 +61,25 @@ export const RATE_UNITS: readonly Unit[] = [
   { exp: 0, name: "Hz" },
 ];
 
-/** SI prefixes for a value's unit, largest first. */
+/** SI prefixes, largest first (escapement-tickwave-format's `units`). */
+const PREFIXES: readonly [number, string][] = [[9, "G"], [6, "M"], [3, "k"], [0, ""], [-3, "m"], [-6, "µ"], [-9, "n"], [-12, "p"]];
+
+/** The units a prefix is read off: the `p` of `psi` and the `m` of `mol` aren't prefixes. */
+const PREFIXED = new Set(["A", "V", "W", "Ω", "Hz", "s", "m", "g", "N", "Pa", "J", "C", "F", "H", "T", "G", "K", "°C", "Wh", "Ah", "bar"]);
+
+/** The power of ten a unit's prefix stands for, and the unit without it: `mA` is `[-3, "A"]`. */
+function splitUnit(unit: string): [number, string] {
+  const [head] = unit.split(/[/·]/, 1);
+  if (head === "pH" || head === "Gs" || PREFIXED.has(head)) return [0, unit];
+  const found = [...PREFIXES, [-6, "u"] as const, [-6, "\u03bc"] as const].find(([exp, p]) => exp !== 0 && head.startsWith(p) && PREFIXED.has(head.slice(p.length)));
+  return found ? [found[0], unit.slice(found[1].length)] : [0, unit];
+}
+
+/** A value's unit under each SI prefix, largest first. One that has a prefix already gives it up:
+ * thousandths of `mA` are `µA`. */
 export function prefixedUnits(unit: string): Unit[] {
-  return [
-    { exp: 9, name: `G${unit}` },
-    { exp: 6, name: `M${unit}` },
-    { exp: 3, name: `k${unit}` },
-    { exp: 0, name: unit },
-    { exp: -3, name: `m${unit}` },
-    { exp: -6, name: `µ${unit}` },
-    { exp: -9, name: `n${unit}` },
-    { exp: -12, name: `p${unit}` },
-  ];
+  const [has, base] = splitUnit(unit);
+  return PREFIXES.map(([exp, prefix]) => ({ exp: exp - has, name: prefix + base }));
 }
 
 function big(x: number): bigint {
@@ -263,6 +270,29 @@ export function formatSourceMeanPeriod(periods: number, span: number, timebase: 
   }, PAST);
 }
 
+/** The place of one code step, or null where `resolution` states none. */
+function stepPlace(resolution: number | null): number | null {
+  if (resolution === null || !(resolution > 0)) return null;
+  if (!Number.isFinite(resolution)) throw new RangeError(`${resolution} is not finite`);
+  return placeOf(...rational(resolution));
+}
+
+/**
+ * The place the value n/d reads to: that of one code step, `step`, or of the last of its
+ * `significant` figures, whichever is coarser. Without a step it gets four figures unless it states
+ * otherwise. Zero has no leading digit to count figures from: it keeps to the code step where there
+ * is one.
+ */
+function valuePlace(n: bigint, d: bigint, step: number | null, significant?: number): number {
+  const figures = significant ?? (step === null ? 4 : undefined);
+  if (figures === undefined || n === 0n) return step ?? 0;
+  const p = placeOf(n < 0n ? -n : n, d) - (figures - 1);
+  if (step !== null && step > p) return step;
+  // Rounding up can add a figure (0.99996 to 1.0000): one place coarser then.
+  const scaled = roundAt(n, d, p);
+  return (scaled < 0n ? -scaled : scaled) >= pow10(figures) ? p + 1 : p;
+}
+
 /**
  * A value of an analog channel, to the digit of one code step (`resolution`), and to `significant`
  * figures where the channel states them, whichever is coarser. A source that stored floating-point
@@ -270,20 +300,36 @@ export function formatSourceMeanPeriod(periods: number, span: number, timebase: 
  */
 export function formatValue(value: number, resolution: number | null, unit: string, significant?: number): string {
   if (!Number.isFinite(value)) throw new RangeError(`${value} is not finite`);
-  const stepped = resolution !== null && resolution > 0;
-  if (stepped && !Number.isFinite(resolution)) throw new RangeError(`${resolution} is not finite`);
   return figure(() => {
     const [n, d] = rational(value);
-    const figures = significant ?? (stepped ? undefined : 4);
-    let p = -Infinity;
-    if (stepped) {
-      const [rn, rd] = rational(resolution);
-      p = placeOf(rn, rd);
-    }
-    // Zero has no leading digit to count figures from: it keeps to the code step where there is
-    // one.
-    if (figures !== undefined && (n !== 0n || p === -Infinity)) p = Math.max(p, n === 0n ? 0 : placeOf(n < 0n ? -n : n, d) - (figures - 1));
+    const p = valuePlace(n, d, stepPlace(resolution), significant);
     return formatScaled(roundAt(n, d, p), p, prefixedUnits(unit));
+  }, PAST);
+}
+
+/** How far `b` lies from `a`, two values of an analog channel, to no finer a place than either reads
+ * to (`formatValue`, whose arguments the others are). */
+export function formatDifference(a: number, b: number, resolution: number | null, unit: string, significant?: number): string {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) throw new RangeError(`${a} or ${b} is not finite`);
+  return figure(() => {
+    const step = stepPlace(resolution);
+    // A zero without a step has no place of its own.
+    const places = [a, b].map(rational).filter(([n]) => n !== 0n || step !== null).map(([n, d]) => valuePlace(n, d, step, significant));
+    const p = places.length > 0 ? Math.max(...places) : 0;
+    if (!Number.isFinite(b - a)) throw new Past();
+    return formatScaled(roundAt(...rational(b - a), p), p, prefixedUnits(unit));
+  }, PAST);
+}
+
+/** How long one of a source's ticks lasts, `m` of the recording's. The header states it as a ratio, so
+ * it isn't read to a tick: four figures, or fewer where those say it exactly, 2.5 ns at 400 MHz. */
+export function formatTick(timebase: Ratio, m: Ratio): string {
+  return figure(() => {
+    const [n, d] = [held(big(m.num) * big(timebase.den)), held(big(m.den) * big(timebase.num))];
+    let p = valuePlace(n, d, null);
+    let scaled = roundAt(n, d, p);
+    for (; scaled % 10n === 0n; p++) scaled /= 10n;
+    return formatScaled(scaled, p, TIME_UNITS);
   }, PAST);
 }
 

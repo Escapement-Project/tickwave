@@ -59,7 +59,12 @@ fn with_footer(file: &[u8], footer: &Footer, payload: &[u8]) -> Vec<u8> {
     let keep = footer.trailer.footer_offset as usize;
     let mut out = file[..keep].to_vec();
     let mut tail = Vec::new();
-    record::write_footer(&mut tail, keep as u64, payload);
+    record::write_footer(
+        &mut tail,
+        keep as u64,
+        payload,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     out.extend(tail);
     out
 }

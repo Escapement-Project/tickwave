@@ -2173,6 +2173,31 @@ fn a_checkpoint_holds_what_ends_past_the_input_it_took() {
     }
 }
 
+/// As above, of the checkpoints the host keeps, for a window that starts past the input's end.
+#[test]
+fn a_window_past_the_inputs_end_holds_what_ends_in_it() {
+    let mut h = Host::default();
+    let input = InputSpec::Wire {
+        source: Box::new(Lines {
+            lines: vec![clock(40, &[])],
+            most: 1,
+        }),
+        local: None,
+    };
+    let reaches = Factory::frames::<Reaches>();
+    let a = h.add(name("wire"), reaches, input, &[], vec![]).unwrap();
+    h.keep_checkpoints(a, Keeping::new(1, usize::MAX)).unwrap();
+    run_all(&mut h);
+    let end = h.finished(a).unwrap();
+    let window = over(end + 1, end + 5);
+    let d = h.derive(a, window).unwrap();
+    assert!(!d.provisional);
+    h.run_until(|h| h.window_settled(d.window)).unwrap();
+    let items = h.window_run(d.window, a).unwrap().store().items();
+    let there = items.values().filter(|i| i.start < window.end);
+    assert!(there.count() > 0, "none of what ends past {end}");
+}
+
 #[cfg(feature = "record")]
 #[test]
 fn a_checkpoint_kept_as_data_says_where_its_input_stands_once() {

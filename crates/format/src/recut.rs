@@ -14,7 +14,8 @@ use crate::model::{Break, Gap};
 use crate::reader::{Ending, Event, ReadBlock, Reader};
 use crate::record::Rewrite;
 use crate::repair::{
-    HOLD, Hold, Tail, kept_ends, latest_start, repaired_length, trimmed_notes, values_size,
+    HOLD, Hold, Tail, held_by_hand, kept_ends, latest_start, repaired_length, trimmed_notes,
+    values_size,
 };
 use crate::samples::Values;
 use crate::writer::{Bundle, Finish, Finished, WriteError, WriteOptions, Writer, groups};
@@ -200,6 +201,16 @@ impl Recutter {
         }
     }
 
+    /// What the hand-written file of the input's bundle holds of its own, where the copy doesn't
+    /// carry it, as `Repaired::hand_written` gives it: once the input is fed, for one cut off after
+    /// its bundle.
+    pub fn hand_written(&self) -> Vec<String> {
+        match &self.bundled {
+            Some(files) if self.footer.is_none() => held_by_hand(files),
+            _ => Vec::new(),
+        }
+    }
+
     /// Bundles a cut-off input's annotations into the output, as the writer would have, as
     /// `Repairer::bundle` does. A finished input keeps the bundle it holds.
     pub fn bundle(&mut self, bundle: Bundle) {
@@ -239,8 +250,8 @@ impl Recutter {
         while let Some(event) = self.reader.next_event()? {
             let at = self.reader.record_at();
             if let Event::Declaration(d) = event {
-                let minor = self.reader.minor().expect("the preamble comes first");
-                if let Some(why) = Rewrite::of_minor(minor, DOING) {
+                let version = self.reader.version().expect("the preamble comes first");
+                if let Some(why) = Rewrite::of_minor(version.minor, DOING) {
                     return Err(why.into());
                 }
                 self.declare(*d)?;

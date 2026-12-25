@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{Keep, Pass, Progress, Settings, Step};
+use escapement_tickwave_import::derive::{self, Derive, Offered};
 use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::saleae::SampleRate;
 use serde::{Deserialize, Serialize};
@@ -200,6 +201,32 @@ struct Request {
     /// one.
     #[serde(default)]
     keeps_begin_s: Option<f64>,
+    /// Channels to add, each `{name, rule: "sensor", from, output, reading, zero}`, or `{name,
+    /// rule: "power" | "difference", from: [name, name]}`.
+    #[serde(default)]
+    derived: Vec<Derive>,
+}
+
+#[derive(Deserialize)]
+struct DeriveRequest {
+    /// `[name, unit]`, the unit null for a digital channel.
+    channels: Vec<(String, Option<String>)>,
+    derived: Vec<Derive>,
+}
+
+/// The unit of each channel `derived` asks for over `channels`, as a JSON array of strings; throws
+/// why where one can't be worked out. `request` is `{channels, derived}`, `derived` as `convert`
+/// takes it.
+#[wasm_bindgen]
+pub fn derive(request: &str) -> Result<String, JsError> {
+    hook();
+    let DeriveRequest { channels, derived } = serde_json::from_str(request).map_err(js)?;
+    let channels: Vec<Offered<'_>> = (channels.iter())
+        .map(|(name, unit)| (name.as_str(), unit.as_deref()))
+        .collect();
+    let derived = derive::resolve(&channels, &derived).map_err(js)?;
+    let units: Vec<&str> = derived.iter().map(|d| d.unit.as_str()).collect();
+    serde_json::to_string(&units).map_err(js)
 }
 
 struct Report;
@@ -295,9 +322,9 @@ pub fn unzip(request: &str) -> Result<String, JsError> {
 /// index, fields}`, `{op: "change", index, fields, remove}`, which leaves every field it doesn't
 /// name as it is, `{op: "remove", index}`, `{op: "move", from, to}`, or `{op: "decode",
 /// recipe}` or `{op: "decode", tables}`, which puts a recipe's `[[decode]]` tables, or tables
-/// given as JSON, in place of the file's. Throws with a message
-/// when the edit can't be made. Needs nothing from `tickwaveConvert`, so a page can call it from
-/// a worker that never converts.
+/// given as JSON, in place of the file's, or `{op: "view", channels, start, end}`, which stores
+/// how the recording opens. Throws with a message when the edit can't be made. Needs nothing from
+/// `tickwaveConvert`, so a page can call it from a worker that never converts.
 #[wasm_bindgen(js_name = editAnnotations)]
 pub fn edit_annotations(text: &str, op: &str) -> Result<String, JsError> {
     escapement_tickwave_format::edit::edit_json(text, op).map_err(js)
@@ -330,6 +357,7 @@ pub fn convert(request: &str) -> Result<Converted, JsError> {
         offsets: r.offsets,
         keeps: r.keeps,
         keeps_begin_s: r.keeps_begin_s,
+        derived: r.derived,
     };
     let rate = (r.rate.as_deref())
         .map(str::parse::<SampleRate>)
@@ -360,6 +388,10 @@ struct MergeInput {
     /// `[name, new name or null]`, in the order to store them; none takes every channel.
     #[serde(default)]
     channels: Vec<(String, Option<String>)>,
+    /// `[name, new name or null]`: the derived channels that don't come along under their own names,
+    /// null for one left out.
+    #[serde(default)]
+    derived: Vec<(String, Option<String>)>,
     /// The sidecar beside the file, name to text, for a recording that bundles none.
     #[serde(default)]
     annotations: Option<std::collections::BTreeMap<String, String>>,
@@ -410,7 +442,7 @@ impl MergedFile {
 
 /// Merges .tickwave recordings as `tickwave merge` does, with the same defaults and checks. It
 /// decodes only the channels the merge takes.
-/// `request` is `{inputs: [{file, stem, align, stretch, channels, annotations}], offsets, keeps, units,
+/// `request` is `{inputs: [{file, stem, align, stretch, channels, derived, annotations}], offsets, keeps, units,
 /// title, meta, level, blockKib, stem}`, as JSON.
 #[wasm_bindgen]
 pub fn merge(request: &str) -> Result<MergedFile, JsError> {
@@ -425,6 +457,7 @@ pub fn merge(request: &str) -> Result<MergedFile, JsError> {
                 align: i.align.clone().filter(|a| !a.is_empty()),
                 stretch: i.stretch.clone().filter(|s| !s.is_empty()),
                 channels: i.channels.clone(),
+                derived: i.derived.clone(),
                 anchor: None,
             })
             .collect(),
@@ -489,10 +522,12 @@ impl Bundled {
 }
 
 /// Of a sidecar's `files`, by name, those a bundle holds: its hand-written file, its one TOML file,
-/// and those it includes. Refused where they hold no TOML file or more than one, as `tickwave`
+/// and those it includes. One it includes that isn't among them comes from `held`, the files the
+/// recording holds already. Refused where they hold no TOML file or more than one, as `tickwave`
 /// refuses a bundled sidecar that holds more than one.
 fn bundled_files(
     mut files: std::collections::BTreeMap<String, String>,
+    held: impl FnOnce() -> Result<std::collections::BTreeMap<String, String>, String>,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
     use escapement_tickwave_format::annotations::{hand_written, include_order};
     let hand = hand_written(files.keys().map(String::as_str))
@@ -500,13 +535,19 @@ fn bundled_files(
         .to_owned();
     let included = include_order(&files[&hand]).unwrap_or_default();
     files.retain(|name, _| *name == hand || included.contains(name));
+    if included.iter().any(|name| !files.contains_key(name)) {
+        let mut held = held()?;
+        held.retain(|name, _| *name != hand && included.contains(name));
+        held.append(&mut files);
+        files = held;
+    }
     Ok(files)
 }
 
 /// Bundles a sidecar into a recording as `tickwave bundle` does, at the converter's level: a
 /// bundle the recording held is replaced. `request` is `{file: {id, name, size}, files: {name:
 /// text}}`, as JSON; of the files, the hand-written one and those it includes go in, as the CLI
-/// reads only those. Where the recording's annotation parts lie among its data, as a recorder
+/// reads only those, and one it includes that isn't given is the one the recording holds. Where the recording's annotation parts lie among its data, as a recorder
 /// writes them, the copy is written again whole; else it keeps the recording's bytes up to its old
 /// tail.
 #[wasm_bindgen]
@@ -517,7 +558,6 @@ pub fn bundle(request: &str) -> Result<Bundled, JsError> {
     use escapement_tickwave_format::writer::WriteOptions;
     hook();
     let BundleRequest { file, files } = serde_json::from_str(request).map_err(js)?;
-    let files = bundled_files(files).map_err(|e| JsError::new(&e))?;
     let input = file.input();
     let len = input.size();
     let fetch = |at: u64, n: u32| -> Result<Vec<u8>, DecodeError> {
@@ -539,6 +579,11 @@ pub fn bundle(request: &str) -> Result<Bundled, JsError> {
             Err(e) => return Err(js(e)),
         }
     };
+    let held = || {
+        let held = footer.read_sidecar(fetch).map_err(|e| e.to_string())?;
+        Ok(held.map(|s| s.files).unwrap_or_default())
+    };
+    let files = bundled_files(files, held).map_err(|e| JsError::new(&e))?;
     let record = fetch(footer.trailer.footer_offset, footer.trailer.footer_len).map_err(js)?;
     let level = Settings::default().level;
     match bundled_tail(&record, &footer, files, level, fetch).map_err(js)? {
@@ -615,16 +660,39 @@ mod tests {
                 .map(|(n, t)| (n, t.to_owned()))
                 .collect()
         };
-        let kept = bundled_files(files(&["r.annotations.toml", "g.jsonl", "other.jsonl"]));
+        let none = || -> Result<_, String> { panic!("nothing is missing") };
+        let kept = bundled_files(
+            files(&["r.annotations.toml", "g.jsonl", "other.jsonl"]),
+            none,
+        );
         let names: Vec<String> = kept.unwrap().into_keys().collect();
         assert_eq!(names, ["g.jsonl", "r.annotations.toml"]);
         assert_eq!(
-            bundled_files(files(&["a.recipe.toml", "r.annotations.toml", "g.jsonl"])),
+            bundled_files(
+                files(&["a.recipe.toml", "r.annotations.toml", "g.jsonl"]),
+                none
+            ),
             Err("the sidecar holds 2 TOML files, not one hand-written one".into())
         );
         assert_eq!(
-            bundled_files(files(&["g.jsonl"])),
+            bundled_files(files(&["g.jsonl"]), none),
             Err("the sidecar holds 0 TOML files, not one hand-written one".into())
+        );
+        // A hand-written file edited alone: what it includes is the recording's own.
+        let held = || {
+            let own = |n: &str| (n.to_owned(), format!("held {n}"));
+            Ok(["r.annotations.toml", "g.jsonl", "other.jsonl"]
+                .map(own)
+                .into())
+        };
+        let kept = bundled_files(files(&["r.annotations.toml"]), held).unwrap();
+        let kept: Vec<(&str, &str)> = kept.iter().map(|(n, t)| (&**n, &**t)).collect();
+        assert_eq!(
+            kept,
+            [
+                ("g.jsonl", "held g.jsonl"),
+                ("r.annotations.toml", "include = [\"g.jsonl\"]\n")
+            ]
         );
     }
 }

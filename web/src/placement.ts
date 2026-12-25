@@ -2,7 +2,8 @@
 // it reads, on the side toward the middle of the rows, never over that row; inside a row at least
 // three readings tall, beside the pointer at its height, clear of what the row draws there. Where a
 // tall row has no clear place on either side of the pointer, and in every other row, beside the
-// row; where neither side of the row has room, on one line beside it, or else over the time axis.
+// row; where neither side of the row has room, on one line over the time axis, so it covers no row
+// it could be compared with, or beside the row where the axis is off screen.
 // Across, a marked pulse's reading is centred under the pulse; any other sits beside the pointer's
 // x, to its left, the right where the left has no room on screen. Always inside the part of the
 // view on screen. In the plot's CSS pixels.
@@ -116,10 +117,10 @@ export function place(w: Where): Placement {
   if (w.rows.count > 1 || Math.max(row.top, plot.height - bottom) >= size.h + GAP) {
     const r = beside(size);
     if (r) return keep(r.x, r.y, size, false);
-    const o = beside(w.one());
+    const onScreen = w.axis !== null && w.axis.top >= visible.top && w.axis.bottom <= visible.bottom;
+    const o = onScreen ? null : beside(w.one());
     if (o) return keep(o.x, o.y, w.one(), true);
   }
-  // A plot of one short row: over the time axis, on one line.
   const one = w.one();
   const x = across(one.w);
   const axis = w.axis ?? { top: bottom, bottom: bottom + one.h };

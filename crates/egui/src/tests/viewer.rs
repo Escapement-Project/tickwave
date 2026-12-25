@@ -22,6 +22,7 @@ fn request(window: Range<i64>, selection: Option<Range<i64>>) -> Request {
         flags: Vec::new(),
         strip: None,
         fallbacks: Vec::new(),
+        measures_window: true,
         selection,
         markers: MarkerQuery::default(),
     }

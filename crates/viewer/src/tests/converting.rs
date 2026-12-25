@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::{Capture as Captured, Described};
 use escapement_tickwave_import::convert::{Pass, Progress, Settings, Step};
 use serde_json::Value;
@@ -109,8 +110,8 @@ pub(super) fn settled(app: &mut App, ctx: &Context, what: &str) -> Vec<(String, 
 
 /// What `path`'s capture converts to by import's own conversion with the first conversion's
 /// settings, written beside it in `dir`, the way `tickwave convert` writes it; what the capture
-/// offered, and its reader.
-fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described, Captured) {
+/// offered, its reader, and the recording's header.
+fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described, Captured, Header) {
     let files: Vec<PathBuf> = match first.kind {
         files::Kind::Saleae => {
             let mut files: Vec<PathBuf> = (std::fs::read_dir(source).unwrap())
@@ -148,8 +149,8 @@ fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described, Cap
         .collect();
     let path = dir.join("by-path.tickwave");
     let mut out = std::fs::File::create(&path).unwrap();
-    (captured.convert(&channels, None, &Settings::default(), &Quiet, &mut out)).unwrap();
-    (path, described, captured)
+    let converted = captured.convert(&channels, None, &Settings::default(), &Quiet, &mut out);
+    (path, described, captured, converted.unwrap().header)
 }
 
 /// Every capture fixture, dropped on the window, converts as it opens: its recording has the
@@ -229,7 +230,7 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
         );
 
         // Shaped as the converted capture is, so its plot lies where that one's does.
-        let (path, described, captured) = by_path(&first, &source, dir.path());
+        let (path, described, captured, header) = by_path(&first, &source, dir.path());
         let mut opened = Capture::open(&ctx, path, None).unwrap();
         opened.start_shaping(crate::capture_list::First {
             kind: first.kind,
@@ -241,6 +242,8 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
                 captured,
                 files: Vec::new(),
             }),
+            header: Arc::new(header),
+            added: Default::default(),
         });
         let mut shown = app_with(opened);
         settled(&mut shown, &ctx, name);
@@ -619,6 +622,37 @@ fn the_command_line_converts_a_capture() {
     assert_eq!(app.error, None);
     let shown = app.capture.as_ref().map(|c| c.source.name());
     assert_eq!(shown.as_deref(), Some("energy.rec"));
+}
+
+/// Logic 2's own capture is refused with how to export one, opened by its path or from Open…; and
+/// a capture's list says that it left out the sidecar opened with it.
+#[test]
+fn what_a_capture_cant_take_is_said() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let dir = tempfile::tempdir().unwrap();
+    let sal = dir.path().join("session.sal");
+    std::fs::write(&sal, "PK").unwrap();
+    let mut app = app(None);
+    app.open_given(&ctx, sal.clone(), None, OpenAt::default());
+    assert_eq!(app.error.as_deref(), Some(crate::files::LOGIC2_OWN));
+    app.error = None;
+    app.take(&ctx, vec![sal], None);
+    assert_eq!(app.error.as_deref(), Some(crate::files::LOGIC2_OWN));
+    let notes = dir.path().join("marker.annotations.toml");
+    std::fs::write(&notes, "").unwrap();
+    app.take(&ctx, vec![data().join("import/marker.vcd"), notes], None);
+    settled(&mut app, &ctx, "marker.vcd with a sidecar");
+    let output = frame(&mut app, &ctx, vec![], false, None);
+    let nodes = crate::testing::nodes_of(&output);
+    output.drop_without_applying_deltas();
+    let left =
+        "Left out: marker.annotations.toml: a sidecar opens only with the recording it names.";
+    let labels: Vec<&str> = nodes.iter().map(|n| n.label.as_str()).collect();
+    assert!(
+        nodes.iter().any(|n| n.label == left || n.value == left),
+        "{labels:?}"
+    );
 }
 
 /// A zip of `files`, each stored as it is, under its name.

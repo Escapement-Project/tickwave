@@ -76,6 +76,9 @@ article.doc th { border-bottom-color: var(--rule); }
 .found { position: relative; }
 .found .doc-name { margin: 14px 0 4px; padding: 2px 0; font-weight: 600; color: var(--ink-2); }
 .found [role="group"]:first-child .doc-name { margin-top: 0; }
+/* The docs an index sets apart, after the rest, under their page's name. */
+.found .later { margin: 28px 0 0; padding-top: 10px; border-top: 1px solid var(--hair); font-size: 13px; color: var(--ink-2); }
+.found .later:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .found a[role="option"], .found .more { display: block; padding: 4px 0 6px 14px; border-left: 2px solid var(--hair); text-decoration: none; color: var(--ink); cursor: pointer; }
 .found .h { display: block; font-size: 13px; font-weight: 600; line-height: 1.4; }
 .found .snip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 1px; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
@@ -124,6 +127,8 @@ div.docs-index.searching .doc-groups { display: none; }
   .doc-list.more-above.more-below { mask-image: linear-gradient(to bottom, transparent, #000 32px, #000 calc(100% - 40px), transparent); }
 }
 .doc-nav details + details { margin-top: 12px; }
+/* From a doc set apart, the way back to the others. */
+.doc-nav .up { margin-bottom: 14px; padding-left: 0; border-left: 0; text-decoration: underline; }
 .doc-nav summary { list-style: none; cursor: pointer; padding: 2px 0; font-weight: 600; color: var(--ink-2); }
 .doc-nav summary::-webkit-details-marker { display: none; }
 .doc-nav summary::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 10px 2px 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }

@@ -10,20 +10,26 @@ use std::collections::BTreeMap;
 
 use crate::compress::compress;
 use crate::decode::{DecodeError, Footer, corrupt};
-use crate::header::ChannelKind;
+use crate::header::{ChannelKind, Preamble, Trailer};
 use crate::index::{Table, TableWriter};
 use crate::parts::PartRow;
-use crate::record::{self, Kind, Rewrite};
+use crate::record::{self, Kind, MAX_BUNDLE, Rewrite};
 use crate::recut::{RecutError, Recutter};
 use crate::writer::{Bundle, Bundling, WriteOptions, place_dues, write_part_record};
 
 /// The annotation bundle record's payload for `files`: their decoded length, then one zstd frame
-/// of their JSON, at `level`.
+/// of their JSON, at `level`. Files past what a reader decodes are refused.
 pub fn bundle_payload(
     files: &BTreeMap<String, String>,
     level: i32,
 ) -> Result<Vec<u8>, DecodeError> {
     let json = serde_json::to_vec(files).expect("a map of strings serialises");
+    if json.len() > MAX_BUNDLE {
+        return Err(corrupt(format!(
+            "the sidecar's files take {} bytes, more than the {MAX_BUNDLE} an annotation bundle holds",
+            json.len()
+        )));
+    }
     let frame = compress(&json, level).map_err(|e| DecodeError::Zstd(e.to_string()))?;
     let mut out = Vec::with_capacity(4 + frame.len());
     out.extend_from_slice(&(json.len() as u32).to_le_bytes());
@@ -185,12 +191,10 @@ pub fn bundled_tail<E: From<DecodeError>>(
         }
     }
     index.extend_from_slice(&payload[channels..strips]);
-    let new = record::footer_bytes(&json, &index, &payload[strips..]).map_err(|n| {
-        corrupt(format!(
-            "the footer would be {n} bytes, past its u32 length"
-        ))
-    })?;
-    record::write_footer(&mut tail, keep, &new);
+    let new = record::footer_bytes(&json, &index, &payload[strips..])
+        .map_err(|e| corrupt(e.to_string()))?;
+    let Trailer { major, minor, .. } = footer.trailer;
+    record::write_footer(&mut tail, keep, &new, Preamble { major, minor });
     Ok(Tail::Append { keep, tail })
 }
 

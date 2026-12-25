@@ -73,10 +73,10 @@ test("in a taller row the width and the period sit on their spans, and the label
   expect(Math.abs(label.x + label.width / 2 - middle)).toBeLessThan(1.5);
 });
 
-test("the label sits beside the row it reads, toward the rows' middle, on one line where the plot is too short for its lines", async ({ page }) => {
+test("where the plot is too short for the label's lines, it goes over the time axis on one line and covers neither row", async ({ page }) => {
   await page.goto(`${VIEW}?open`);
   const view = page.locator("#v");
-  // SWCLK, the upper row: its low pulse from 376,719,436 to 376,720,063. The label goes under it.
+  // SWCLK, the upper row: its low pulse from 376,719,436 to 376,720,063.
   await settle(view, 376_719_200, 376_721_000);
   const [swclkEnd, swdioEnd] = await Promise.all([0, 1].map(async (i) => {
     const b = (await view.locator('[part="row-handle"]').nth(i).boundingBox())!;
@@ -86,17 +86,16 @@ test("the label sits beside the row it reads, toward the rows' middle, on one li
   const inside = (l: { y: number; height: number }) => l.y >= p.y && l.y + l.height <= p.y + p.height;
   await page.mouse.move(await xOf(view, 376_719_700), (p.y + swclkEnd) / 2 - 4);
   await expect(probe(view)).toContainText("low 627 ns");
-  // Its five lines don't fit in the plot either side of the row: one line, just under it.
   expect(await probe(view).innerText()).toMatch(/^low 627\sns, period /);
   let label = (await probe(view).boundingBox())!;
-  expect(Math.abs(label.y - (swclkEnd + 6))).toBeLessThan(1.5);
+  expect(label.y).toBeGreaterThanOrEqual(swdioEnd - 1);
   expect(inside(label)).toBe(true);
-  // SWDIO, the lower row: its high pulse from 376,846,682 to 376,851,176. The label goes above it.
+  // SWDIO, the lower row: its high pulse from 376,846,682 to 376,851,176.
   await settle(view, 376_845_000, 376_853_000);
   await page.mouse.move(await xOf(view, 376_848_000), (swclkEnd + swdioEnd) / 2);
   await expect(probe(view)).toContainText("high 4.494 µs");
   label = (await probe(view).boundingBox())!;
-  expect(label.y + label.height).toBeLessThanOrEqual(swclkEnd - 5);
+  expect(label.y).toBeGreaterThanOrEqual(swdioEnd - 1);
   expect(inside(label)).toBe(true);
 });
 
@@ -246,7 +245,7 @@ test("a cursor where samples were lost or the instrument paused has no value, an
   // A sample's time is 960 ticks: the last before the loss ends at 960,000.
   await page.goto(`${VIEW}?open&src=fixtures/energy.tickwave`);
   const view = page.locator("#v");
-  const analog = async () => (await view.locator(".readout .line").allTextContents()).map((t) => /^[VIP] A (.+?)(?: B (.+?))?(?: Δ .+)?$/.exec(t.replace(/\u00a0/g, " "))).filter((m) => m !== null);
+  const analog = async () => (await view.locator(".readout .line").allTextContents()).map((t) => /^[VIP] A (.+?)(?: B (.+?))?(?: Δ .+)?(?: (?:charge|energy) .+)?$/.exec(t.replace(/\u00a0/g, " "))).filter((m) => m !== null);
   const place = async (tick: number) => {
     await settle(view, tick - 500, tick + 500);
     await view.locator(".plot").focus();

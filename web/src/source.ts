@@ -8,6 +8,7 @@
 // ticks of one digital channel is its source ticks' (FORMAT.md, "Sources"), which its `map` works
 // back from the axis, but for a channel that states them (`sourceTicks`).
 
+import type { PairsAsk, PairsReading } from "./pairs.ts";
 import type { GapEnd, PeriodStats, SourceEdges } from "./readouts.ts";
 import { lowerBound } from "./search.ts";
 
@@ -170,6 +171,9 @@ export interface AnalogChannel {
   /** At most this many significant figures in a reading, where the channel states it: an instrument
    * whose step changes with its range. */
   readonly significant?: number;
+  /** What a readout's line calls its `SpanStatistics`, in the line's order, and the integral's unit;
+   * absent where its source gives none. */
+  readonly statistics?: { readonly names: readonly string[]; readonly unit: string };
   /** A derived channel: computed by `op` from its `operands`' values, named in order (FORMAT.md,
    * "Derived channels"). The file stores none of its samples, and it sits where they do. */
   readonly derived?: { readonly op: string; readonly operands: readonly string[] };
@@ -882,6 +886,31 @@ export function fillRuns(values: Samples["values"], min: SampleRuns["min"], max:
   }
 }
 
+/** `spans` with those that touch as one. */
+export function joined(spans: readonly (readonly [number, number])[]): (readonly [number, number])[] {
+  const out: [number, number][] = [];
+  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+    const last = out.at(-1);
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
+/** What a span of an analog channel holds. A sample counts by its time inside the span, and one
+ * whose time only reaches into it counts too. */
+export interface SpanStatistics {
+  readonly samples: number;
+  /** Null where no sample counts. */
+  readonly min: number | null;
+  /** Over the time the samples cover: a loss counts in nothing. */
+  readonly mean: number | null;
+  readonly max: number | null;
+  /** Over that time, in the channel's unit times seconds. Null where the source read none of the
+   * samples, more than it was asked to at most: the figures above are then null too. */
+  readonly integral: number | null;
+}
+
 export interface Source {
   info(signal?: AbortSignal): Promise<RecordingInfo>;
 
@@ -897,6 +926,16 @@ export interface Source {
    * read, so none of them comes back to the caller. A source without it is measured from `edges`
    * (`sourceEdges`). */
   periods?(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null>;
+
+  /** Starts reading the pairs of two digital channels' edges, worked out where the edges are read.
+   * `ask.shape` stands for any move of this source's own. A source without it, one put together of
+   * several recordings, can't give them. */
+  pairs?(ask: PairsAsk): Promise<PairsReading>;
+
+  /** An analog channel's statistics over [start, end), worked out where its samples are read, so
+   * none of them comes back to the caller. It reads at most `atMost` samples: a channel whose
+   * overview keeps sums takes few however long the span, and any other takes them all. */
+  statistics?(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics>;
 
   /**
    * The coarsest overview level whose bucket is no larger than `maxBucket` ticks, covering
@@ -917,6 +956,10 @@ export interface Source {
 
   /** Fetch what `info` and the coarse overview need, ahead of a view. Never rejects. */
   prefetch(): Promise<void>;
+
+  /** Lets go of what it holds of the recording, as no element shows it. A read after that takes up
+   * what it needs again. */
+  close?(): void;
 }
 
 /** The tick of sample i: first + floor(i * period), as FORMAT.md places it. */
@@ -964,7 +1007,8 @@ export const RETRY_MS = 3000;
  * answer, which a refused cross-origin request looks like too), `TickwaveHttpError` (an answer that
  * was not the bytes), `TickwaveChanged` (another version of the file than the one first read),
  * `TickwaveNotRecording`, `TickwaveUnfinished` (a recording cut off before its footer, or still
- * being written), `TickwaveSidecarError`, `TickwaveNoLoader` (a URL no loader reads).
+ * being written), `TickwaveFault` (the decoder stopped on it, out of memory for one),
+ * `TickwaveSidecarError`, `TickwaveNoLoader` (a URL no loader reads).
  */
 export function named(name: string, message: string): Error {
   const e = new Error(message);

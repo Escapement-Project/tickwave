@@ -216,6 +216,93 @@ test("the trim handles keep part of a channel, snapping to its edges, and Home a
   expect((await shape(view)).SWCLK.keep).toBeNull();
 });
 
+test("the first and last pixels of a row's data are the plot's: a click there places a cursor, a Shift-drag from there selects, and neither trims", async ({ page }) => {
+  const view = await ready(page);
+  await settled(view);
+  const [start, end] = [view.locator(".trim").nth(0), view.locator(".trim").nth(1)];
+  // The whole recording shown, so both handles stand at the plot's ends.
+  const s = (await start.boundingBox())!, e = (await end.boundingBox())!;
+  const y = s.y + s.height / 2;
+  const [first, last] = [s.x + s.width + 1, e.x - 1];
+  const marks = () => view.evaluate((v) => { const { a, b } = (v as unknown as { cursors: { a: number | null; b: number | null } }).cursors; return [a !== null, b !== null]; });
+  await page.mouse.click(first, y);
+  await page.mouse.click(last, y);
+  expect(await marks()).toEqual([true, true]);
+  await page.keyboard.down("Shift");
+  await page.mouse.move(last, y);
+  await page.mouse.down();
+  await page.mouse.move(last - 200, y, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect(view.locator(".readout")).toContainText("Selection");
+  expect((await shape(view)).SWCLK.keep).toBeNull();
+});
+
+test("Escape or Clear takes back the trim just made, by a drag let go of or still held or a run of keys, and a trim before it stays; once a cursor is placed they clear the marks instead", async ({ page }) => {
+  const view = await ready(page);
+  await show(view, 376_715_000, 376_725_000);
+  const before = { from: 376_716_000, to: 376_724_000 };
+  await setShape(view, { SWCLK: { offset: 0, keep: before } });
+  const start = view.locator(".trim").nth(0);
+  const readout = view.locator(".readout");
+  const keep = async () => (await shape(view)).SWCLK.keep;
+  const clear = readout.getByRole("button", { name: "Clear the trim of SWCLK" });
+  await expect(readout.getByRole("button")).toHaveCount(0);
+  // A drag, and Clear beside what the channel keeps.
+  await drag(page, start, 150);
+  const kept = (await keep())!;
+  expect(kept.from).toBeGreaterThan(before.from);
+  await expect(readout).toContainText(/SWCLK kept\s376\.71\d+\sms to 376\.724000\sms/);
+  await clear.click();
+  expect(await keep()).toEqual(before);
+  await expect(readout.getByRole("button")).toHaveCount(0);
+  // A run of keys, and Escape on the handle.
+  await start.focus();
+  for (const key of ["ArrowRight", "ArrowRight", "ArrowRight"]) await page.keyboard.press(key);
+  expect((await keep())!.from).toBeGreaterThan(before.from);
+  await page.keyboard.press("Escape");
+  expect(await keep()).toEqual(before);
+  // Escape with the drag held: the moves after it do nothing.
+  const b = (await start.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 100, b.y + b.height / 2, { steps: 4 });
+  expect((await keep())!.from).toBeGreaterThan(before.from);
+  await page.keyboard.press("Escape");
+  await page.mouse.move(b.x + 200, b.y + b.height / 2, { steps: 4 });
+  await page.mouse.up();
+  expect(await keep()).toEqual(before);
+  // A cursor placed after a trim: Clear is the cursor's, and the trim stays.
+  await drag(page, start, 150);
+  await page.mouse.click(b.x + 400, b.y + b.height / 2);
+  await readout.getByRole("button", { name: "Clear the cursors and the selection" }).click();
+  expect((await keep())!.from).toBeGreaterThan(before.from);
+  await expect(readout.getByRole("button")).toHaveCount(0);
+});
+
+test("a grip dragged slowly over seven rows takes its row to the last place, and the Tab order follows", async ({ page }) => {
+  await page.goto("/dist/site/open.html");
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
+  const view = page.locator("#stage tickwave-view");
+  await settled(view);
+  const names = () => view.evaluate((v) => [...v.shadowRoot!.querySelectorAll(".grip")].map((g) => /D\d/.exec(g.getAttribute("aria-label")!)![0]));
+  expect(await names()).toEqual(["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"]);
+  // Every row on screen: Firefox sends no moves from past the window's edge.
+  await view.locator(".grip").nth(4).evaluate((g) => g.scrollIntoView({ block: "center" }));
+  const [first, last] = [(await view.locator(".grip").first().boundingBox())!, (await view.locator(".grip").last().boundingBox())!];
+  const x = first.x + first.width / 2;
+  await page.mouse.move(x, first.y + first.height / 2);
+  await page.mouse.down();
+  for (let k = 1; k <= 40; k++) {
+    await page.mouse.move(x, first.y + first.height / 2 + ((last.y - first.y) * k) / 40);
+    await page.waitForTimeout(8);
+  }
+  await page.mouse.up();
+  await expect.poll(names).toEqual(["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D0"]);
+  expect((await shape(view))["libsigrok.D0"].offset).toBe(0);
+});
+
 test("a shape's kept span is held inside its channel and a tick long at least, and one that keeps all of it is none", async ({ page }) => {
   const view = await ready(page);
   await settled(view);
@@ -344,6 +431,18 @@ test("a grip dragged over the row above trades places with it, and the view keep
   await expect(view.locator(".grip").first()).toHaveAttribute("aria-label", /^Move SWCLK/);
 });
 
+test("a channel whose gaps are in pages takes them with it as it moves", async ({ page }) => {
+  // crates/format/examples/gaps.rs: paged-gaps' A is not known from 12,500 to 13,500, in its cycle
+  // from 12,000 to 16,000, where it is high from 12,000 to 14,000.
+  const view = await ready(page, "&src=fixtures/paged-gaps.tickwave");
+  await show(view, 10_000, 18_000);
+  expect(await readingAt(page, view, 0, 13_000)).toBe("edges lost");
+  await setShape(view, { A: { offset: 2_000, keep: null } });
+  await settled(view);
+  expect(await readingAt(page, view, 0, 15_000)).toBe("edges lost");
+  expect(await readingAt(page, view, 0, 13_000)).toMatch(/^low 2\.000 µs/);
+});
+
 test("without shaping, the view has no grips or trim handles and keeps no room for them, and draws the recording where it was recorded", async ({ page }) => {
   // The names column's width, which each row's height handle spans, in a view that never shaped.
   await page.goto("/e2e/pages/view.html?open");
@@ -396,6 +495,8 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   expect(s.digital_3_0.keep).toEqual({ from: sel.start, to: sel.end });
   expect(s.digital_3_1.keep).toEqual({ from: sel.start + 40, to: sel.end + 40 });
   await expect(page.getByLabel("Keep digital_3_1 from")).toHaveValue(`${((sel.start + 40) / 1e6).toFixed(6)} ms`);
+  // Beside Save, how much of the capture that leaves, in the place of its size.
+  await expect(page.locator("#took")).toHaveText(new RegExp(`^Save writes ${((sel.end - sel.start) / 1e3).toFixed(3)} µs of 523\\.\\d+ ms$`));
   // Save converts with the moves, the trims and the order, as the CLI does with the same times.
   const order = ["digital_3_1", "digital_3_0", "digital_3_2"];
   const flags = order.flatMap((c) => ["--channel", `${c}=${c}`]);
@@ -408,6 +509,7 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await expect(view).not.toHaveAttribute("shaping");
   // Its ticks start at the cut: every channel was cut to the same span, after SWDIO's move.
   await expect(page.locator("#facts")).toContainText(/digital_3_1 \(moved 40\sns earlier for a known delay, source data from 0\sns to [\d.]+\sµs\), digital_3_0 \(source data from 0\sns to /);
+  await expect(page.locator("#facts")).toContainText(new RegExp(`Starts${(sel.start / 1e6).toFixed(6)}\\sms into the capture`));
   await page.locator('[part~="stage-menu-button"]').click();
   await expect(page.getByRole("menuitem", { name: "Shape again" })).not.toHaveAttribute("aria-disabled");
 });

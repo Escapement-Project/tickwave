@@ -484,7 +484,12 @@ fn verify_refuses_a_strip_whose_empty_bucket_holds_other_bytes() {
     edited[top + 12..top + 16].copy_from_slice(&(frame.len() as u32).to_le_bytes());
     edited.extend_from_slice(&frame);
     let mut changed = file[..at].to_vec();
-    record::write_footer(&mut changed, 0, &edited);
+    record::write_footer(
+        &mut changed,
+        0,
+        &edited,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     // A reader takes it: the strip parses as the one written.
     let read = Footer::parse_file(&changed).unwrap();
     assert_eq!(read.strip(0).unwrap(), footer.strip(0).unwrap());
@@ -686,4 +691,192 @@ fn an_overview_block_written_before_its_run_ends_is_refused() {
         recut.finish().unwrap().header.content_id,
         Footer::parse_file(&file).unwrap().header.content_id
     );
+}
+
+/// `file` cut before its pages, each overview block's frame made again with no content size.
+fn unsized_overview(file: &[u8]) -> Vec<u8> {
+    use zstd::zstd_safe::CParameter;
+    let mut out = file[..escapement_tickwave_format::header::PREAMBLE_LEN].to_vec();
+    for (kind, r) in common::whole_records(file) {
+        if kind == Kind::IndexPage as u8 {
+            break;
+        }
+        if kind != Kind::OverviewBlock as u8 {
+            out.extend(r);
+            continue;
+        }
+        let (head, frame) = record::OverviewHead::parse(common::payload(r)).unwrap();
+        let raw = zstd::bulk::decompress(frame, record::MAX_OVERVIEW_BLOCK).unwrap();
+        let mut c = zstd::bulk::Compressor::new(3).unwrap();
+        c.set_parameter(CParameter::ChecksumFlag(true)).unwrap();
+        c.set_parameter(CParameter::ContentSizeFlag(false)).unwrap();
+        let frame = c.compress(&raw).unwrap();
+        assert_eq!(
+            zstd::zstd_safe::get_frame_content_size(&frame).unwrap(),
+            None
+        );
+        record::write(&mut out, Kind::OverviewBlock, &[&head.to_bytes(), &frame]);
+    }
+    out
+}
+
+/// FORMAT.md, "Overview": a frame may leave its decoded size out, as any may, and a reader in order
+/// works an overview block's out from its buckets: 4,096, or a level's last block's rest, one here.
+/// Repair keeps such blocks where they lie, and a full check takes the file.
+#[test]
+fn an_overview_blocks_size_follows_from_its_buckets() {
+    let cut = unsized_overview(&file());
+    let r = escapement_tickwave_format::repair::repair(&cut, 3).unwrap();
+    assert_eq!(r.keep, cut.len() as u64);
+    let whole = [&cut[..], &r.tail].concat();
+    verify(&whole[..], recording(EDGES.to_vec())).unwrap();
+    let index = Index::of_file(&whole).unwrap();
+    let sizes: Vec<u32> = (index.levels[0][0].iter())
+        .map(|b| b.row.decoded_length)
+        .collect();
+    // C's level at 2^12: 6,144 bytes for 4,096 digital buckets, and 2 for the last block's one.
+    assert_eq!((sizes[0], *sizes.last().unwrap()), (6144, 2));
+}
+
+/// An f32 channel V, a sample each 16 ticks, one bucket of the finest level each, whose samples 100
+/// and 101 are infinities of opposite signs: they share a bucket of the next level.
+fn infinities() -> Recording {
+    let timebase = Ratio::integer(1000).unwrap();
+    const COUNT: u64 = 70_000;
+    let value = |i: u64| match i {
+        100 => f32::INFINITY,
+        101 => f32::NEG_INFINITY,
+        i => (i % 7) as f32,
+    };
+    let v = Analog {
+        unit: "V".into(),
+        first: 0,
+        period: Ratio::integer(16).unwrap(),
+        count: COUNT,
+        breaks: Vec::new(),
+        significant: None,
+        samples: Samples::F32(Box::new((0..COUNT).map(value))),
+        lost_before: 0,
+        lost_after: 0,
+        phase: None,
+    };
+    Recording {
+        timebase,
+        length: 16 * COUNT as i64,
+        channels: vec![Channel {
+            name: "V".into(),
+            source_name: "v".into(),
+            source: 0,
+            data: ChannelData::Analog(v),
+            shaping: Default::default(),
+        }],
+        derived: Vec::new(),
+        sources: vec![Source::new(SourceFormat::Other("t".into()), timebase)],
+    }
+}
+
+/// `raw`, one block's or strip's f32 buckets, with its one NaN sum put as `sum`.
+fn with_nan_sum(raw: &mut [u8], sum: f64) {
+    let sums = raw.len() / 2;
+    let mut nans = 0;
+    for s in raw[sums..].as_chunks_mut::<8>().0 {
+        if f64::from_le_bytes(*s).is_nan() {
+            *s = sum.to_le_bytes();
+            nans += 1;
+        }
+    }
+    assert_eq!(nans, 1);
+}
+
+/// `file`, of one channel, with its strip's bytes edited: the footer's last frame, whose length the
+/// channel's entry starts with, after the bundle's 12 bytes.
+fn with_strip(file: &[u8], edit: impl FnOnce(&mut [u8])) -> Vec<u8> {
+    let (_, footer) = common::whole_records(file).pop().unwrap();
+    let payload = common::payload(footer);
+    let entry = 8 + u32::from_le_bytes(payload[..4].try_into().unwrap()) as usize + 12;
+    let len = u32::from_le_bytes(payload[entry..entry + 4].try_into().unwrap()) as usize;
+    let (head, frame) = payload.split_at(payload.len() - len);
+    let mut raw = zstd::bulk::decompress(frame, record::MAX_OVERVIEW_BLOCK).unwrap();
+    edit(&mut raw);
+    let frame = escapement_tickwave_format::compress::compress(&raw, 3).unwrap();
+    let mut new = [head, &frame].concat();
+    new[entry..entry + 4].copy_from_slice(&(frame.len() as u32).to_le_bytes());
+    let at = footer.as_ptr() as usize - file.as_ptr() as usize;
+    let mut out = file[..at].to_vec();
+    let version = escapement_tickwave_format::header::Preamble::stating(&[]);
+    record::write_footer(&mut out, 0, &new, version);
+    out
+}
+
+/// FORMAT.md, "Overview": a sum of an infinity of each sign is NaN, and which NaN differs from one
+/// machine to the next. A full check and repair take any for any, and no number for one.
+#[test]
+fn a_sum_that_is_nan_is_alike_whatever_its_bits() {
+    let file = encode(infinities(), &{
+        let mut o = Options::default();
+        o.overview_shift = Some(4);
+        o
+    })
+    .unwrap();
+    // The file cut before its pages, with the NaN sum of its overview blocks, at 2^8, put as `sum`.
+    let with = |sum: f64| {
+        let mut out = file[..escapement_tickwave_format::header::PREAMBLE_LEN].to_vec();
+        for (kind, r) in common::whole_records(&file) {
+            if kind == Kind::IndexPage as u8 {
+                break;
+            }
+            let head = (kind == Kind::OverviewBlock as u8)
+                .then(|| record::OverviewHead::parse(common::payload(r)).unwrap());
+            let Some((head, frame)) = head.filter(|(h, _)| (h.shift, h.k) == (8, 0)) else {
+                out.extend(r);
+                continue;
+            };
+            let mut raw = zstd::bulk::decompress(frame, record::MAX_OVERVIEW_BLOCK).unwrap();
+            with_nan_sum(&mut raw, sum);
+            let frame = escapement_tickwave_format::compress::compress(&raw, 3).unwrap();
+            record::write(&mut out, Kind::OverviewBlock, &[&head.to_bytes(), &frame]);
+        }
+        out
+    };
+    for bits in [
+        0x7ff8_0000_0000_0000,
+        0xfff8_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+    ] {
+        let sum = f64::from_bits(bits);
+        let cut = with(sum);
+        let r = escapement_tickwave_format::repair::repair(&cut, 3).unwrap();
+        assert_eq!(r.keep, cut.len() as u64, "{bits:x}");
+        let whole = [&cut[..], &r.tail].concat();
+        let whole = with_strip(&whole, |raw| with_nan_sum(raw, sum));
+        verify(&whole[..], infinities()).unwrap();
+    }
+    assert!(matches!(
+        escapement_tickwave_format::repair::repair(&with(0.0), 3),
+        Err(escapement_tickwave_format::repair::RepairError::Overview)
+    ));
+    let numbered = with_strip(&file, |raw| with_nan_sum(raw, 0.0));
+    let refused = verify(&numbered[..], infinities()).unwrap_err().to_string();
+    assert!(
+        refused.contains("the footer's strip differs from the content"),
+        "{refused}"
+    );
+    // Bytes for one bucket: -1 and 1, and a NaN sum. An extreme isn't a sum, and an integer
+    // channel's sums are numbers all.
+    let column = overview::Column::of_coding(escapement_tickwave_format::header::AnalogCoding::F32);
+    let bucket = |min: f32, sum: f64| {
+        [
+            &min.to_le_bytes()[..],
+            &1f32.to_le_bytes(),
+            &sum.to_le_bytes(),
+        ]
+        .concat()
+    };
+    let nan = f64::from_bits(0xfff8_0000_0000_0000);
+    assert!(column.alike(&bucket(-1.0, f64::NAN), &bucket(-1.0, nan)));
+    assert!(!column.alike(&bucket(-1.0, f64::NAN), &bucket(-2.0, nan)));
+    assert!(!column.alike(&bucket(-1.0, f64::NAN), &bucket(-1.0, 3.0)));
+    assert!(!column.alike(&bucket(-1.0, 0.0), &bucket(-1.0, -0.0)));
+    assert!(!column.alike(&bucket(-1.0, nan), &bucket(-1.0, nan)[..15]));
+    assert!(!overview::Column::Digital.alike(&bucket(-1.0, f64::NAN), &bucket(-1.0, nan)));
 }

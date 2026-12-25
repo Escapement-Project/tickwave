@@ -43,7 +43,7 @@ tickwave-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz: OK
 
 - `saleae`: Saleae Logic 2's binary export, version 0 or 1, which is a directory with one file for each channel.
 - `sigrok`: a sigrok session file (`.sr`), as PulseView, sigrok-cli and verge write them.
-- `vcd`: a value change dump (`.vcd`). The converter takes its one-bit signals and lists the rest as skipped.
+- `vcd`: a value change dump (`.vcd`), as simulators and others write them.
 
 The converter doesn't read Logic 2's own `.sal` files, because Saleae doesn't document that format and may change it. So export the capture from Logic 2 first: click Options at the bottom right, then Export Raw Data, and choose the binary format.
 
@@ -86,7 +86,13 @@ Without `--channel`, every enabled channel goes in under its own name. With it, 
 tickwave convert vcd dump.vcd -o dump.tickwave --channel top.dut.clk=CLK
 ```
 
-Without `--channel`, every one-bit signal goes in, named by its scope path. With it, name each signal by its scope path.
+Without `--channel`, every signal goes in, named by its scope path. With it, name each signal by its scope path.
+
+A bus goes in as a channel for each of its bits, named by the bit's index: `top.dut.data[7]` for bit 7 of `data[7:0]`. A recording holds at most 4,096 channels, so name the ones you want from a large dump. Real signals, strings and events are skipped, and the converter says so.
+
+A level that's neither 0 nor 1, such as the `x` a simulator starts with or a `z`, is unknown, and the channel has a gap there. VHDL's weak `L` and `H` count as 0 and 1. A signal that's never 0 or 1 is skipped.
+
+To convert an FST file, write it as a VCD first, with GTKWave's `fst2vcd`.
 
 ### Analog channels
 
@@ -95,6 +101,20 @@ Where a capture's analog values are the instrument's integer codes, the converte
 A capture doesn't state the step, so the converter takes the largest one that gives every value in the channel's whole capture, also where you keep only part of it. That's the instrument's own resolution, unless the channel holds only a few values that lie further apart. A channel that holds one value throughout, such as a steady supply rail, shows no step, so it's stored as floats.
 
 If the source doesn't state a channel's unit, give it with `--unit <name>=<unit>`, such as `--unit A0=V`.
+
+### A current, a power or a difference
+
+An analyser records volts, also where the volts come from a current sensor. Say what the sensor's output stands for, and the recording has the current as a channel of its own, in amps. Here the amplifier gives 100 mV for each mA, and 3 mV when no current flows:
+
+```sh
+tickwave convert saleae wakeups/ --channel analog_0=VSENSE --sensor I=VSENSE:100mV=1mA,0=3mV -o wakeups.tickwave
+```
+
+It works for any sensor with a straight line between its output and what it measures, such as a pressure or temperature sensor: `--sensor T=VTEMP:10mV=1C,0=500mV`. Leave out the `,0=…` where the output is 0 at 0.
+
+`--power P=VDD,I` multiplies a voltage by a current, and the current can be a sensor's reading you add in the same command. `--difference D=VP,VN` takes the second channel from the first, for example the two sides of a differential line. A power needs a channel in volts and one in amps, a difference two channels in the same unit, and each needs both channels sampled at the same times.
+
+The volts stay in the recording as they were captured, and the file stores the rule beside them instead of a second set of samples. So you can always check it against what was recorded, and the file grows only by what a zoomed-out view draws from, 7 % in this example. You read and measure it like any other channel, including the charge or energy over a span. A program made for tickwave 0.3 or older opens the recording too, but can't show a sensor's reading, or a power worked out from one.
 
 ### Moving and trimming channels
 
@@ -111,6 +131,7 @@ Here `<name>` is the name the channel takes in the recording, and it ends at the
 | `-o`, `--output <file>` | where to write the recording |
 | `--title <text>` | the recording's title, which a view shows; without one, a view shows the file's name |
 | `--meta <key>=<value>` | free metadata, such as `--meta firmware=verge`, as often as you like |
+| `--sensor`, `--power`, `--difference` | add a channel worked out from others ([above](#a-current-a-power-or-a-difference)) |
 | `--offset <name>=<time>` | move a channel, later when the time is positive (above) |
 | `--keep <name>=<from>..<to>` | keep only that part of a channel (above) |
 | `--level <n>` | the zstd compression level, 19 by default |
@@ -131,17 +152,21 @@ Every edge in a recording lies on a whole tick from the capture's start, and one
 
 Under the view, the page lists the capture's channels with the options a command line takes: the channels to take and their names, units, a title, metadata, the zstd level, the block size, and for a version 0 Saleae export, `--rate`. Leave the rate empty to infer it, as the command line does without `--rate`. Take none clears every channel, so you can tick the few you want, and Take all ticks them all again. A name you type shows in the view and its decoder dialog's channel choices as you type it, and Save writes it into the recording. If an analog channel has no unit in the capture, the page says so over the list, and you type one under Unit. Beside Save, the page says how each analog channel is stored: exactly, as the capture's whole-number codes, or as 32-bit floating point.
 
-![The Open page on identify-swd's Saleae export, converted: Save identify-swd.tickwave and its menu, the view of SWCLK and SWDIO, each with a grip at the left of its name, Add a capture or recording, and the list of the export's channels under Take, In the capture, Name, Unit and Time. digital_3_0 is named SWCLK and digital_3_1 SWDIO, and digital_3_2, with 0 edges, is left out](img/converter/convert-day.webp)
+To see a sensor's volts as what it measures, press Add a channel worked out from these, under the list. Choose the channel, say what its output stands for, such as 100 mV for 1 mA, and give the new channel a name. It shows in the view right under the one it's from. The same form adds a power or a difference, as [`--power` and `--difference`](#a-current-a-power-or-a-difference) do. The page converts the capture again to add the channel, so on a large capture that takes as long as opening it did. Remove, in the channel's row, takes it off again.
 
-In the view, a grip at the left of each row's name moves its channel. Drag it sideways to move the channel in time, as `--offset` does, or up or down to change its row. Zoomed in far enough to show edges, a channel you drag to within a few pixels of another row's edge puts its own nearest edge on it; hold Alt to move it freely. The bars at the ends of a channel's data trim it, as `--keep` does, and the part left out fades. Trim every channel to the selection, in the menu beside Save, keeps the part of each channel you selected. With a grip or a bar focused, the arrow keys move it.
+![The Open page on identify-swd's Saleae export, converted: Save identify-swd.tickwave, the view of SWCLK and SWDIO, each with a grip at the left of its name, Add a capture or recording, and the list of the export's channels under Take, In the capture, Name, Unit and Time. digital_3_0 is named SWCLK and digital_3_1 SWDIO, and digital_3_2, with 0 edges, is left out](img/converter/convert-day.webp)
+
+In the view, a grip at the left of each row's name moves its channel. Drag it sideways to move the channel in time, as `--offset` does, or up or down to change its row. Zoomed in far enough to show edges, a channel you drag to within a few pixels of another row's edge puts its own nearest edge on it; hold Alt to move it freely. The bars outside the ends of a channel's data trim it, as `--keep` does, and the part left out fades. Escape, or Clear under the view, takes back the trim you just made. Trim every channel to the selection, in the menu beside Save, keeps the part of each channel you selected. With a grip or a bar focused, the arrow keys move it.
 
 [![The view of the export's SWCLK and SWDIO: SWDIO's grip, at the left of its name, dragged sideways to move SWDIO later, then the bar at the start of SWCLK's data dragged in, and the part of SWCLK left out fading](img/converter/shape-day.webp)](img/converter/shape-day.mp4)
 
-A channel's Time in the list shows its move and trim, and takes them typed too, as times such as `-40 ns`. A move takes the channel's trim with it, so you can move and trim in either order. The view always shows all of the capture, so a trim can be undone.
+A channel's Time in the list shows its move and trim, and takes them typed too, as times such as `-40 ns`. A move takes the channel's trim with it, so you can move and trim in either order. The view always shows all of the capture, so a trim can be undone, and the line beside Save says how much of it Save writes.
 
-Save keeps the recording. With nothing changed, that's the capture as converted; otherwise Save first converts the capture again with the list's settings. The recording saved then opens, and you can edit its annotations. Shape again, in the menu beside Save, goes back to the capture, with the settings as they were.
+Save keeps the recording. With nothing changed, that's the capture as converted; otherwise Save first converts the capture again with the list's settings. The recording saved then opens, and you can edit its annotations. Save keeps those too: press it again, and the file it gives holds what you've added since. The file opens on the stretch of time the view showed when you pressed Save, in any viewer and in [`tickwave render`](render.md). Shape again, in the menu beside Save, goes back to the capture, with the settings as they were.
 
-Edit annotations works on the capture too, before you save it. A note on one channel moves with that channel, in the view and when saved, and a note on no channel, or on several, stays where it is. Save puts the notes into a new sidecar for the recording it writes, which opens with it, ready to download. Decoders added on the capture go into it too, reading the channels by their new names. Save's menu has Save with its sidecar, which puts the sidecar in the recording: one file, which opens with its notes and decoders anywhere, as [`tickwave bundle`](#bundling-a-sidecar-into-its-recording) writes it. Download the sidecar, in the same menu, saves the sidecar alone. A note outside what its channel keeps still goes in, and the page says how many do. Notes that would land outside the recording, notes on channels you didn't take, names of decoded items, and decoders reading a channel you didn't take are left out, and the page says how many. Shape again brings the notes back with the capture.
+To set up the next capture the way you set up the last one, choose Use the setup of a recording… from the menu beside Save, and pick the recording you saved. The capture takes the names, units and order of its channels, and its decoders in place of any it has. It goes by the instrument's own name for each channel, such as `digital_3`, and the page says how many it knew. A channel that recording opens without is hidden in the one Save writes too. Moves, trims and notes stay behind, since they belong to one capture.
+
+Edit annotations works on the capture too, before you save it. A note on one channel moves with that channel, in the view and when saved, and a note on no channel, or on several, stays where it is. Save puts the notes in the recording it writes, and the decoders you added on the capture too, reading the channels by their new names. You get one file, which opens with its notes and decoders anywhere, as [`tickwave bundle`](#bundling-a-sidecar-into-its-recording) writes it. For a page that keeps the sidecar beside the recording, Download the sidecar, in the menu beside Save, gives it alone once the recording is saved. A note outside what its channel keeps still goes in, and the page says how many do. Notes that would land outside the recording, notes on channels you didn't take, names of decoded items, and decoders reading a channel you didn't take are left out, and the page says how many. Shape again brings the notes back with the capture.
 
 Decoders on the capture read its channels moved, as the view draws them and as the recording Save writes holds them. They start again once a move settles: when you let go of a grip, release an arrow key, or type a channel's Time. The panel, its dialog and the decoders as you set them stay. A decoded item's citation follows its channels' ticks, so an item selected on a channel you moved goes, and the panel says why. A persistence view reads the capture as converted, so it folds nothing while any channel is moved, and says why.
 
@@ -149,7 +174,7 @@ For a Saleae export, the page first checks that every edge sits on the sample gr
 
 The page runs the converter's own code, compiled to WebAssembly, so the same capture and settings give the same file, byte for byte. It stores channels in the order it lists them, which for a Saleae export is by file name, numbers in order, until you move one. A command line that names the same channels in that order, with the same moves and trims, makes the same file.
 
-Add a capture or recording, under the view, takes another to merge with the one shown, and its menu takes an export's folder, as [`tickwave merge`](#merging-recordings) does. Drop it on the view or choose it: a `.tickwave` recording with its sidecar's files, a capture, which converts whole first, or a `.zip` of either. The view then shows them all on one time axis, each recording's rows under its name.
+Add a capture or recording, under the view, takes another to merge with the one shown, and its menu takes an export's folder, as [`tickwave merge`](#merging-recordings) does. Drop it on the view or choose it: a `.tickwave` recording with its sidecar's files, a capture, which converts whole first, or a `.zip` of either. The view then shows them all on one time axis, each recording's rows under its name. Save the merge before you add a decoder, as the page decodes one file.
 
 To line a recording up with the others, drag the grip by its name sideways to move the whole recording in time, as `--align` does. While you drag, its alignment shows beside the pointer. An edge of it lands on another recording's edge within a few pixels as you drag, and within 24 pixels when you let go; hold Alt to move it freely. Hold the pointer at the view's edge, or past it, and the view scrolls that way, taking the recording with it. The list gives each recording a head with its alignment, which takes a time typed too, and Remove. A channel's own grip and bars work as they do for one capture, but a channel's own move lands on a whole number of its own instrument's ticks, as Save writes it. An alignment takes any tick of the merge. Save merges the recordings with the list's settings and opens the result, and the page says what the merge carried, left out or renamed.
 
@@ -206,7 +231,9 @@ Here `<name>` is the name the channel takes in the merged recording, up to the l
 
 A merge copies each channel's blocks as its recording holds them, already compressed, rather than compressing them again. It encodes a channel again where it can't copy it: the channel is cut, stretched or moved by part of one of its recording's ticks, it has a gap or a break, or its recording's ticks aren't a whole number of the merged recording's. `--level` and `--block-kib` apply to those channels alone. Either way the merged recording holds the same edges and samples.
 
-A recording's generated annotations come with it, from its decoders' files, bundled or in a sidecar beside it. Their times move with the recording, and each stays on the edges it marks. One goes along where `--offset` moves the channel it measures, or all its channels alike where one instrument recorded them. [ANNOTATIONS.md](../../ANNOTATIONS.md#merging) gives the rule, and says how their names follow the merge's. Annotations written by hand don't come, since their times are the recording's own, and `merge` says how many it left out. A derived channel, such as power from a current and a voltage, comes as long as both its channels do, moved and trimmed alike.
+A recording's generated annotations come with it, from its decoders' files, bundled or in a sidecar beside it. Their times move with the recording, and each stays on the edges it marks. One goes along where `--offset` moves the channel it measures, or all its channels alike where one instrument recorded them. [ANNOTATIONS.md](../../ANNOTATIONS.md#merging) gives the rule, and says how their names follow the merge's. The roles they paint with come too. `merge` names any it leaves out for breaking a rule in their own recording. Annotations written by hand don't come, since their times are the recording's own, and `merge` says how many it left out. A derived channel, such as power from a current and a voltage, comes as long as both its channels do, moved and trimmed alike.
+
+A sidecar only goes with the recording it was made for. If you convert a capture again with other settings, the sidecar beside it still names the old recording, and its times may no longer fit. `merge` then leaves the sidecar out, says so with both ids, and merges the recordings without it. To bring its annotations along, run their decoder on the new recording, and give the hand-written file the new `recording_id`.
 
 A channel's move is in its own instrument's ticks, since that's where its edges and samples sit: a whole number of them, or a time with a unit within a hundredth of one.
 
@@ -229,7 +256,7 @@ identify-swd
   SWDIO        overview strip at 2^24
 ```
 
-Times are in seconds to one tick, here a nanosecond, and never have more digits than the recording carries. Each channel has an overview of its own, which a view draws from when it's zoomed out: levels of buckets of 2^n ticks, from finer ones in the file to the strip in the footer. `--json` prints the header and the block statistics as JSON, for a script. `info` reads the recording's footer, at its end, and its index a page at a time, so it holds little however large the recording.
+Times are in seconds to one tick, here a nanosecond, and never have more digits than the recording carries. Each channel has an overview of its own, which a view draws from when it's zoomed out: levels of buckets of 2^n ticks, from finer ones in the file to the strip in the footer. Where a channel has gaps, its line says how many and for how long its level is unknown, such as `known to 0.010000 s but for 2 gaps, 0.009800 s in all`. An analog channel's line counts its breaks and the samples lost before the first sample, at the breaks and after the last. `--json` prints the header, each channel's gaps or losses and the block statistics as JSON, for a script. `info` reads the recording's footer, at its end, and its index a page at a time, so it holds little however large the recording.
 
 For a merged recording, `info` lists each instrument's source, with how many of the merged recording's ticks one of its ticks lasts, and any stretch. Where two instruments may have recorded the same periodic signal, such as a marker line, it says that `--drift` measures the drift between their clocks. `tickwave info --drift` decodes the whole recording for it. In this example, an analyser at 1 GHz and a probe at 100 MHz both recorded a 10 ms marker, in two VCD files made for this example. The probe's clock ran 1,000 ppm fast, so it measured each period as 10.01 ms:
 
@@ -466,7 +493,7 @@ tickwave bundle identify-swd.tickwave identify-swd.annotations.toml -o identify-
 identify-swd.bundle.tickwave: identify-swd.tickwave with 1 annotation
 ```
 
-`bundle` writes a copy of the recording with the sidecar's files inside, so one file carries both. It checks the sidecar first. The copy's content id is the recording's, because a bundle holds the same capture. A view of a bundled recording shows its annotations when the page names no sidecar.
+`bundle` writes a copy of the recording with the sidecar's files inside, so one file carries both. It checks the sidecar first, and names any annotation the recording already held that this sidecar doesn't. The copy's content id is the recording's, because a bundle holds the same capture. A view of a bundled recording shows its annotations when the page names no sidecar.
 
 Bundling drops a recording's decode record, so bundle a recording first and decode it after.
 
@@ -633,7 +660,7 @@ energy.recut.tickwave: 0.01 MB from 0.02 MB, 5 blocks, blake3:d9a38a24d16a4cdb98
 
 `tickwave info` counts 24 blocks of 13 to 360 bytes in the original and 5 of 21 to 530 bytes in the copy, 18 KB against 14 KB.
 
-The copy holds the same content, with the same content id, and is checked before it's written. `--block-kib` and `--level` work as they do for a conversion. A recording cut off before its end is finished as `repair` would finish it, and each annotation generator's file goes beside the copy.
+The copy holds the same content, with the same content id, and is checked before it's written. `--block-kib` and `--level` work as they do for a conversion. A recording cut off before its end is finished as `repair` would finish it. Its annotations are in the copy alone: `recut` writes no generator's file beside it.
 
 ## When a command fails
 
@@ -644,7 +671,7 @@ A command that fails says why on its last line, after `Error:`, and exits with a
 - **"records a sample rate of … Hz, which does not divide the … Hz given"** The file records its rate, and `--rate` isn't a multiple of it. Leave out `--rate` for a version 1 export, and for a version 0 one give the rate the capture ran at.
 - **"records a sample rate of … Hz, which does not divide …'s … Hz"** Two of the export's files record rates, and the faster isn't a multiple of the slower. Convert them separately and join the recordings with `tickwave merge --align` ([Merging recordings](#merging-recordings)).
 - **A Logic 2 `.sal` file.** The converter doesn't read Logic 2's own files, as Saleae doesn't document them. Export the capture from Logic 2 as binary raw data first ([Converting a capture](#converting-a-capture)).
-- **A VCD's signals listed as skipped.** The converter only takes one-bit signals.
+- **A VCD's signals listed as skipped.** A recording can't hold a real signal, whose changes don't come at a steady rate, or a signal that's never 0 or 1.
 - **`annotations check` lists problems.** Mend each one, in the sidecar's hand-written file or in the program that wrote a generator's file ([Checking a sidecar](#checking-a-sidecar)).
 - **"this tickwave was built without the browser viewer: run …"** The program was built without the `viewer` feature, which `tickwave open` and `--open` need. A release's program has it, and if you build it yourself, the message says how.
 

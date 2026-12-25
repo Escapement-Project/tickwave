@@ -22,7 +22,8 @@ use crate::recording::{is_recording, read_footer};
 use crate::words::{Origin, describe_drift, origins};
 
 /// The capture at `against` imported as the source `source` of the recording `h` says it was: its
-/// channels of that source by their source names, under the recording's names and units.
+/// channels of that source by their source names, under the recording's names and units, and the
+/// recording's derived channels over them.
 fn capture(h: &Header, source: usize, against: &Path) -> Result<Recording> {
     let wanted: Vec<(String, String)> = h
         .channels
@@ -64,7 +65,12 @@ fn capture(h: &Header, source: usize, against: &Path) -> Result<Recording> {
             ChannelKind::Digital { .. } | ChannelKind::Other { .. } => None,
         })
         .collect();
-    Ok(set_units(recording, &units)?)
+    let mut recording = set_units(recording, &units)?;
+    recording.derived = (h.derived.iter())
+        .filter(|d| (d.operands.iter()).all(|o| wanted.iter().any(|(_, name)| name == o)))
+        .map(|d| d.declared())
+        .collect();
+    Ok(recording)
 }
 
 pub fn verify_file(file: &Path, against: &[PathBuf], max: usize) -> Result<()> {

@@ -3,8 +3,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseTime, toTicks } from "../src/time.ts";
-import { parsePad, parseScale, parseWindow, parseChannels, parseSweep } from "../src/attributes.ts";
+import { parseTime, ticksAround, toTicks, typedTime } from "../src/time.ts";
+import { channelsText, DEFAULT_PAD, parseChannels, parsePad, parseScale, parseSeries, parseSweep, parseWindow } from "../src/attributes.ts";
 import { ratio, runTable } from "./tables.ts";
 
 const GS = { num: 1_000_000_000, den: 1 };
@@ -16,6 +16,11 @@ runTable("time", {
     return toTicks(t, ratio(a.timebase));
   },
   parse_time: (a) => parseTime(a.text),
+  ticks_around: (a) => ticksAround(parseTime(a.text)!, ratio(a.timebase), ratio(a.m)),
+  typed_time: (a) => {
+    const t = typedTime(a.text, a.shown);
+    return t && toTicks(t, ratio(a.timebase));
+  },
 });
 
 test("attributes", () => {
@@ -31,11 +36,37 @@ test("attributes", () => {
   assert.equal(parseWindow("a b"), null);
   assert.deepEqual(parsePad("10%"), { fraction: 0.1 });
   const pad = parsePad("50 ns");
-  assert.ok("time" in pad && toTicks(pad.time, GS) === 50);
+  assert.ok(pad && "time" in pad && toTicks(pad.time, GS) === 50);
+  for (const none of [null, "", "  "]) assert.equal(parsePad(none), DEFAULT_PAD);
+  for (const unread of ["lots", "5 parsecs", "%", "5 constructor"]) assert.equal(parsePad(unread), null, unread);
   const scale = parseScale("2 ns/px");
   assert.ok(scale);
   assert.equal(toTicks({ seconds: scale }, GS), 2);
   assert.equal(parseScale("2 ns"), null);
+  assert.equal(parseSeries("verge-2"), "verge-2");
+  assert.equal(parseSeries("verge_2"), "verge_2");
+  for (const no of ["Verge", "2verge", "_verge", "verge 2", ""]) assert.equal(parseSeries(no), null, no);
   assert.equal(parseSweep("off"), false);
   assert.equal(parseSweep(null), true);
+});
+
+test("channel names: apart by white space, or a JSON list where one holds white space or starts with [", () => {
+  const lists: [string[], string][] = [
+    [["CLK", "D[0]", "run1/CLK"], "CLK D[0] run1/CLK"],
+    [["CLK", "data out"], '["CLK","data out"]'],
+    [["I (verge)"], '["I (verge)"]'],
+    [["[0]", "CLK"], '["[0]","CLK"]'],
+    [["a\u00a0b"], '["a\u00a0b"]'],
+    [['say "hi"', "a\\b c"], '["say \\"hi\\"","a\\\\b c"]'],
+    [["CLK", ""], '["CLK",""]'],
+  ];
+  for (const [names, text] of lists) {
+    assert.equal(channelsText(names), text);
+    assert.deepEqual(parseChannels(text), names);
+  }
+  assert.deepEqual(parseChannels(' [ "data out",\n  "CLK" ] '), ["data out", "CLK"]);
+  assert.equal(parseChannels("[]"), null);
+  // No list of names: the names it held before there were lists.
+  assert.deepEqual(parseChannels("[0]"), ["[0]"]);
+  assert.deepEqual(parseChannels("[0] CLK"), ["[0]", "CLK"]);
 });

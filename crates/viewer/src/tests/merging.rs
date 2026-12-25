@@ -86,8 +86,7 @@ fn merging(ctx: &Context) -> (tempfile::TempDir, App) {
 /// The merge's list: its heading and facts, each recording's head row over its channels' rows,
 /// their Aligned by fields and Removes standing under each other, In its recording, no row for
 /// the energy fixture's derived P, the page's merge note; the view's groups, a recording's
-/// channels, derived ones among them; and Save on, Save with its sidecar off saying why. A
-/// recording whose channels' names clash is
+/// channels, derived ones among them; and Save on. A recording whose channels' names clash is
 /// named apart in the merge, its rows by those names, In its recording by its own; and each
 /// recording's rows stay under one head where the merged file lists a derived channel later.
 #[test]
@@ -141,33 +140,6 @@ fn the_list_heads_each_recordings_rows() {
     let note = note.replace("<code>", "").replace("</code>", "");
     assert!(all.iter().any(|n| n.value == note), "{note}");
     assert!(!node(&all, "Save identify-swd+energy.tickwave").off);
-    let more = (all.iter().filter(|n| n.label == "▾"))
-        .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
-        .unwrap()
-        .rect;
-    click(&mut app, &ctx, more.center());
-    ctx.global_style_mut(|s| {
-        s.interaction.tooltip_delay = 0.0;
-        s.interaction.show_tooltips_only_when_still = false;
-    });
-    let menu = nodes(&mut app, &ctx);
-    let item = node(&menu, "Save with its sidecar");
-    assert!(item.off, "off on a merge being made");
-    let hover = egui::Event::PointerMoved(item.rect.center());
-    frame(&mut app, &ctx, vec![hover], false, None).drop_without_applying_deltas();
-    // A menu's item shows its hover a few frames after the pointer comes to rest on it.
-    let says = |said: &[(String, egui::Rect)]| {
-        (said.iter()).any(|(l, _)| l == crate::capture_list::MERGE_BUNDLES)
-    };
-    let mut said = quiet(&mut app, &ctx);
-    for _ in 0..20 {
-        if says(&said) {
-            break;
-        }
-        said = quiet(&mut app, &ctx);
-    }
-    assert!(says(&said), "{said:?}");
-    frame(&mut app, &ctx, vec![key(egui::Key::Escape)], false, None).drop_without_applying_deltas();
     let groups: Vec<(String, Vec<usize>)> = shape(&app).groups().to_vec();
     let of = |names: &[&str]| names.iter().map(|n| channel(&app, n)).collect::<Vec<_>>();
     assert_eq!(
@@ -868,12 +840,52 @@ fn save_takes_each_time_on_its_own_ticks() {
     let plan = crate::save::MergePlan {
         inputs: merging.inputs.clone(),
         settings,
+        opens: crate::carry::Opens::default(),
         destination: dir.path().join("moved.tickwave"),
     };
     let progress = crate::convert::Progress::new(&ctx);
     let still = std::sync::atomic::AtomicBool::new(false);
     let saved = crate::save::save_merge(&ctx, plan, &progress, &still);
     assert_eq!(saved.err(), None, "the merge takes them");
+}
+
+/// A merge's Save keeps how its view stands, its first recording aligned later and an earlier
+/// window's axis with it: the merged recording opens on the same data, its hidden channels hidden,
+/// a derived one among them, beside the notes its second recording brings.
+#[test]
+fn a_saved_merge_opens_as_the_view_stood() {
+    let ctx = desktop_context();
+    let (dir, mut app) = merging(&ctx);
+    crate::testing::set_save_to(&ctx, dir.path().join("opens.tickwave"));
+    typed(&mut app, &ctx, "Align identify-swd.tickwave by", "2 ms");
+    let align = shape(&app).align(0);
+    assert_eq!(align, 24_000_000);
+    let start = |app: &App, name: &str| {
+        (app.capture.as_ref().unwrap().viewer())
+            .recording(|r| r.known(r.channel(name).unwrap()).unwrap().start())
+    };
+    let clk = start(&app, "SWCLK");
+    assert_eq!(clk, align, "where it's drawn, moved");
+    super::shaping::tick(&mut app, &ctx, &["SWDIO", "P"]);
+    let window = clk..clk + 6_000_000;
+    app.capture.as_mut().unwrap().set_window(window);
+    press(&mut app, &ctx, "Save identify-swd+energy.tickwave");
+    run_until(&mut app, &ctx, SIZE, "the save", |app| {
+        app.capture.as_ref().unwrap().stage.saved().is_some()
+    });
+    settled(&mut app, &ctx, "the saved merge");
+    let capture = app.capture.as_ref().unwrap();
+    let names = channels_of(&app);
+    let shown: Vec<&str> = capture.rows().iter().map(|&c| names[c].as_str()).collect();
+    assert_eq!(shown, ["SWCLK", "V", "I", "range", "under_range", "DIO0"]);
+    let now = start(&app, "SWCLK");
+    assert_eq!(capture.window(), Some(now..now + 6_000_000));
+    let bundle = (capture.viewer()).recording(|r| r.bundled_sidecar(1 << 20).unwrap());
+    let files: Vec<String> = bundle.unwrap().files.into_keys().collect();
+    assert_eq!(files, ["opens.annotations.toml", "opens.verge.jsonl"]);
+    let said = "It opens on the window shown, with 2 channels hidden.";
+    let nodes = quiet(&mut app, &ctx);
+    assert!(nodes.iter().any(|(l, _)| l.contains(said)), "{nodes:?}");
 }
 
 /// A merge's Save over one of its recordings is refused in the bar's words, and they stay.
@@ -913,6 +925,7 @@ fn a_merges_save_cancelled_at_its_end_places_nothing() {
     let plan = crate::save::MergePlan {
         inputs: merging.inputs.clone(),
         settings,
+        opens: crate::carry::Opens::default(),
         destination: to.clone(),
     };
     let progress = crate::convert::Progress::new(&ctx);

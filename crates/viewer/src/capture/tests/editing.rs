@@ -262,6 +262,113 @@ fn an_aliass_span_and_channels_are_off_and_the_form_keeps_its_height() {
     assert_eq!(held, foot, "the form keeps its height");
 }
 
+/// Every change of testdata/view/edits.json, which the Open page's editor is held to as well
+/// (web/e2e/editor.spec.ts), typed and pressed in the form: the file is the one the table gives
+/// after each, whatever of an annotation the form can't show or offer.
+#[test]
+fn a_change_to_one_field_leaves_every_other_as_the_file_has_it() {
+    use egui::accesskit::Role;
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../testdata/view/edits.json")).unwrap();
+    let file = |key: &str| -> String {
+        (table[key].as_array().unwrap().iter())
+            .map(|l| format!("{}\n", l.as_str().unwrap()))
+            .collect()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let recording = dir.path().join("every.tickwave");
+    fs::copy(fixture("unavailable.tickwave"), &recording).unwrap();
+    fs::write(Sidecar::adjacent(&recording), file("hand")).unwrap();
+    fs::write(dir.path().join("every.gen.jsonl"), file("generated")).unwrap();
+    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    capture.edit();
+
+    // What the form shows of each note: its channels, its measure, and whether its text's hint is
+    // the generator's.
+    let shows = |capture: &mut Scene| {
+        let (nodes, texts) = capture.seen();
+        let text = field(&nodes, "Text").rect;
+        (
+            field(&nodes, "Channels").label.clone(),
+            field(&nodes, "Measure").value.clone(),
+            drawn_in(&texts, "What the generator says", text),
+        )
+    };
+    let mut text = file("hand");
+    let mut on = "";
+    for change in table["changes"].as_array().unwrap() {
+        let of = |key: &str| change[key].as_str();
+        let note = of("note").unwrap();
+        if note != on {
+            capture.press_row(note);
+            let expected = match note {
+                "alias" => ("D", "None", false),
+                "of-e" => ("Every channel", "E rate", false),
+                _ => ("2 channels", "D jitter", false),
+            };
+            let (channels, measure, hinted) = shows(&mut capture);
+            assert_eq!(
+                (channels.as_str(), measure.as_str(), hinted),
+                expected,
+                "{note}"
+            );
+        }
+        on = note;
+        let value = of("value").unwrap_or_default();
+        match of("field") {
+            None => {}
+            Some("channels") => {
+                let picker = field(&capture.seen().0, "Channels").rect.center();
+                capture.click(picker);
+                let nodes = capture.seen().0;
+                let choice = (nodes.iter()).find(|n| n.role == Role::CheckBox && n.label == value);
+                capture.click(choice.unwrap().rect.center());
+                capture.whole(vec![pressed(egui::Key::Escape)]);
+            }
+            Some(name @ ("paint" | "measure")) => {
+                assert_eq!(value, "", "the table takes one out");
+                let label = if name == "paint" { "Paint" } else { "Measure" };
+                let list = field(&capture.seen().0, label).rect;
+                capture.click(list.center());
+                // The list opens under or over its field, its first choice None.
+                let nodes = capture.seen().0;
+                let none = (nodes.iter())
+                    .find(|n| n.role != Role::ComboBox && n.label == "None")
+                    .unwrap_or_else(|| panic!("{label}'s None"));
+                capture.click(none.rect.center());
+            }
+            Some(name) => {
+                let label = match name {
+                    "label" => "Label",
+                    "id" => "ID",
+                    "start" => "Start",
+                    "end" => "End",
+                    "kind" => "Kind",
+                    "text" => "Text",
+                    other => panic!("{other}"),
+                };
+                capture.retype(label, value);
+                if value.is_empty() {
+                    capture.whole(vec![pressed(egui::Key::Backspace)]);
+                }
+            }
+        }
+        if let (Some(was), Some(is)) = (of("was"), of("is")) {
+            assert_eq!(text.matches(was).count(), 1, "{was} is in the file once");
+            text = text.replace(was, is);
+        }
+        let nodes = capture.seen().0;
+        let apply = (nodes.iter())
+            .find(|n| n.role == Role::Button && n.label == "Apply")
+            .unwrap();
+        capture.click(apply.rect.center());
+        capture.landed();
+        let doc = capture.annotating.editing.document().unwrap();
+        assert_eq!(doc.problem(), None, "{change}");
+        assert_eq!(doc.text(), text, "{change}");
+    }
+}
+
 /// A sidecar whose generator file holds one line with a label, a kind and a text.
 fn events_copy() -> (tempfile::TempDir, PathBuf) {
     let (dir, recording) = identify_copy(false);
@@ -329,6 +436,50 @@ fn name_it_opens_an_alias_with_the_generated_ones_words_as_hints() {
     assert_eq!(field(&nodes, "ID").value, "target-ready");
     assert_eq!(field(&nodes, "Start").value, "377.100000 ms");
     assert!(field(&nodes, "Start").off);
+}
+
+/// An alias's empty Label, Kind and Text are its own where the file gives them as empty: the form
+/// shows no hint of the generated one's there. Neither drawing them nor a text typed and taken out
+/// again is a change, so another annotation picked asks nothing. Its measure, a later version's with
+/// no channel, reads by its name.
+#[test]
+fn an_aliass_empty_fields_show_no_hints_and_are_no_changes() {
+    let (_dir, recording) = events_copy();
+    let path = Sidecar::adjacent(&recording);
+    let hand = (fs::read_to_string(&path).unwrap()).replace("annotations/1\"", "annotations/1.4\"")
+        + "\n[[annotation]]\nid = \"quiet\"\nref = \"events/ready\"\nlabel = \"\"\nkind = \"\"\n\
+           text = \"\"\nmeasure = { what = \"ripple\", of = \"SWCLK\" }\n";
+    fs::write(&path, &hand).unwrap();
+    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    capture.edit();
+    capture.press_row("quiet");
+    let (nodes, texts) = capture.seen();
+    for (label, hint) in [
+        ("Label", "Target ready"),
+        ("Kind", "event"),
+        ("Text", "The target answers."),
+    ] {
+        let rect = field(&nodes, label).rect;
+        assert!(!drawn_in(&texts, hint, rect), "{label} hints at {hint}");
+    }
+    assert_eq!(field(&nodes, "Measure").value, "ripple");
+    capture.retype("Label", "Loud");
+    capture.whole(vec![pressed_with(egui::Key::A, egui::Modifiers::COMMAND)]);
+    capture.whole(vec![pressed(egui::Key::Backspace)]);
+    capture.press_row("events/ready");
+    let doc = capture.annotating.editing.document().unwrap();
+    assert!(!doc.asking(), "nothing changed");
+    assert_eq!(doc.text(), hand);
+    assert_eq!(capture.title(), "events/ready");
+    // Another field's change leaves them empty.
+    capture.press_row("quiet");
+    capture.retype("ID", "hush");
+    let nodes = capture.whole(vec![]);
+    capture.click(at(&nodes, "Apply").center());
+    capture.landed();
+    let doc = capture.annotating.editing.document().unwrap();
+    assert_eq!(doc.problem(), None);
+    assert_eq!(doc.text(), hand.replace("\"quiet\"", "\"hush\""));
 }
 
 /// The Channels picker says "Every channel" for none, the channel's name for one, and "n
@@ -441,7 +592,8 @@ fn a_notes_click_fills_the_form_and_a_rows_click_shows_it_in_the_plot() {
     );
 }
 
-const PLOT: &str = "Plot. ← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, Esc clears";
+const PLOT: &str = "Plot. ← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes A to the \
+    next edge and > B, Esc clears";
 
 /// Edit opens the editor beside the plot and, pressed again, closes it; the Annotations
 /// panel has no Edit annotations… of its own.
@@ -551,7 +703,7 @@ fn save_keeps_the_view_and_reopens_nothing() {
     capture.cursors.place_at(377_020_000);
     capture.state.selection = Some(377_030_000..377_040_000);
     let viewer = Arc::clone(&capture.viewer);
-    capture.press("Save sidecar");
+    capture.press("Save");
     capture.landed();
     assert!(!capture.unsaved());
     let saved = fs::read_to_string(&sidecar).unwrap();
@@ -568,6 +720,25 @@ fn save_keeps_the_view_and_reopens_nothing() {
         capture.save_state().as_deref(),
         Some("Saved identify-swd.annotations.toml")
     );
+}
+
+/// A copy of the recording with its notes opens as the view stands while the editor is open.
+#[test]
+fn a_copy_saved_from_the_editor_opens_as_the_view_stands() {
+    let (dir, recording) = identify_copy(false);
+    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    capture.edit();
+    capture.lanes.remove(0);
+    let window = Window::At(376_900_000..377_300_000);
+    capture.state.window = window.clone();
+    let to = dir.path().join("copy.tickwave");
+    crate::testing::set_save_to(&capture.ctx, to.clone());
+    capture.press("▾");
+    capture.press("Copy of the recording with the notes…");
+    capture.landed();
+    let copy = Capture::open(&capture.ctx, to, None).ok().unwrap();
+    assert_eq!(copy.rows(), [1]);
+    assert_eq!(copy.state.window, window);
 }
 
 /// New annotation takes the selection; else a point at cursor A; with neither, the web's
@@ -593,7 +764,10 @@ fn new_annotation_takes_the_selection_else_cursor_a_else_says_so() {
     assert_eq!(times(&capture), None, "no form");
     capture.cursors.place_at(377_050_000);
     capture.press("New annotation");
-    assert_eq!(times(&capture), Some(("377050000".into(), String::new())));
+    assert_eq!(
+        times(&capture),
+        Some(("377.050000 ms".into(), String::new()))
+    );
     // The new one untouched, New annotation takes the selection in its place: the button,
     // over the form's title that says the same.
     capture.state.selection = Some(377_000_000..377_100_000);
@@ -606,16 +780,16 @@ fn new_annotation_takes_the_selection_else_cursor_a_else_says_so() {
     capture.click(button.center());
     assert_eq!(
         times(&capture),
-        Some(("377000000".into(), "377100000".into()))
+        Some(("377.000000 ms".into(), "377.100000 ms".into()))
     );
 }
 
-/// The save state line, a polite live region under the editor's head, in the web's words: a
-/// sidecar started here reads as not saved yet through its changes until its first save, then
-/// "Saved" and the file until the next change, then "Changes not saved". With the editor
-/// closed, the capture gives the same words for the toolbar.
+/// The save state line, a polite live region under the editor's head, in the web's words: nothing
+/// until there is a note, then that it's not saved and where Save puts it, then "Saved" and the
+/// recording's file until the next change. With the editor closed, the capture gives the same words
+/// for the toolbar.
 #[test]
-fn the_save_state_reads_new_then_saved_then_changed() {
+fn the_save_state_reads_changed_then_saved() {
     let (_dir, recording) = identify_copy(false);
     let mut capture = Scene::desktop(recording.clone(), None, egui::vec2(1600.0, 900.0));
     capture.edit();
@@ -629,9 +803,7 @@ fn the_save_state_reads_new_then_saved_then_changed() {
             .filter(|(_, n)| n.role() == egui::accesskit::Role::Label)
             .find(|(_, n)| {
                 let words = n.label().or(n.value()).unwrap_or_default();
-                words.starts_with("New sidecar")
-                    || words.starts_with("Saved ")
-                    || words == "Changes not saved"
+                words.starts_with("Saved ") || words.starts_with("Changes not saved")
             })
             .map(|(_, n)| {
                 let words = n.label().or(n.value()).unwrap_or_default().to_owned();
@@ -643,36 +815,30 @@ fn the_save_state_reads_new_then_saved_then_changed() {
             words
         })
     };
-    assert_eq!(
-        state(&mut capture).as_deref(),
-        Some("New sidecar, not saved yet")
-    );
+    assert_eq!(state(&mut capture), None);
+    let changed = Some("Changes not saved: Save puts them in the recording");
     capture.state.selection = Some(377_000_000..377_100_000);
     capture.press("New annotation");
     capture.press("Add");
     capture.landed();
-    assert_eq!(
-        state(&mut capture).as_deref(),
-        Some("New sidecar, not saved yet")
-    );
-    capture.press("Save sidecar");
+    assert_eq!(state(&mut capture).as_deref(), changed);
+    capture.press("Save");
     capture.landed();
     assert_eq!(
         state(&mut capture).as_deref(),
-        Some("Saved identify-swd.annotations.toml")
+        Some("Saved identify-swd.tickwave")
     );
-    let saved = recording.with_file_name("identify-swd.annotations.toml");
-    assert_eq!(
-        capture.sidecar_path(),
-        Some(saved.as_path()),
-        "read from now on"
-    );
+    assert!(!capture.unsaved());
     capture.press("New annotation");
     capture.press("Add");
     capture.landed();
-    assert_eq!(state(&mut capture).as_deref(), Some("Changes not saved"));
+    assert_eq!(state(&mut capture).as_deref(), changed);
     capture.press("Edit");
-    assert_eq!(capture.save_state().as_deref(), Some("Changes not saved"));
+    assert_eq!(capture.save_state().as_deref(), changed);
+    // The recording on its own has the notes saved, and not the one since.
+    let mut again = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    again.edit();
+    assert_eq!(again.annotating.editing.document().unwrap().notes(), 1);
 }
 
 /// While the editor is open the lane of notes stays, though the capture has no annotation,
@@ -851,7 +1017,7 @@ fn the_toolbar_says_the_state_only_while_unsaved() {
     );
     capture.navigating.target = None;
     capture.press("Edit");
-    capture.press("Save sidecar");
+    capture.press("Save");
     capture.landed();
     capture.press("Edit");
     assert!(!capture.unsaved());

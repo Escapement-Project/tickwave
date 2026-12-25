@@ -1,4 +1,6 @@
-use escapement_tickwave_format::annotations::{Analysis, Included, analyses, recipe_text, resolve};
+use escapement_tickwave_format::annotations::{
+    self, Analysis, Included, analyses, recipe_text, resolve,
+};
 use escapement_tickwave_format::edit::{Fields, Op, edit, edit_json, fields};
 use escapement_tickwave_format::header::{
     ChannelHeader, ChannelKind, Header, SourceFormat, SourceHeader,
@@ -313,6 +315,56 @@ stretched = "3 us"
         resolved(&out)[2],
         ("stretch".into(), Some(r#"{"stretched": "3 us"}"#.into()))
     );
+}
+
+/// What a later version adds to a `measure` is left out of the fields read, and the change that takes
+/// them to others leaves it in the file.
+#[test]
+fn fields_read_past_what_a_later_version_adds_to_a_measure() {
+    let measure = |text: &str| {
+        let table = format!("[[annotation]]\nid = \"a\"\nmeasure = {text}\n");
+        fields(&table).unwrap()[0].measure.clone().unwrap()
+    };
+    let m = measure("{ channel = \"CLK\", what = \"rate\", edge = \"fall\", over = [1, 2] }");
+    assert_eq!((m.channel.as_str(), m.what.as_str()), ("CLK", "rate"));
+    let m = measure("{ what = \"ripple\", of = \"CLK\" }");
+    assert_eq!((m.channel.as_str(), m.what.as_str()), ("", "ripple"));
+    assert!(fields("[[annotation]]\nid = \"a\"\nmeasure = { channel = \"CLK\" }\n").is_err());
+}
+
+#[test]
+fn changes_name_the_fields_a_form_changed_and_no_other() {
+    let read = |json: &str| serde_json::from_str::<Fields>(json).unwrap();
+    let was = r#"{"id": "a", "start": 5, "end": "6 us", "channels": ["B", "A"], "label": "",
+        "kind": "k", "measure": {"channel": "A", "what": "jitter"}}"#;
+    for (now, set, remove) in [
+        (was, "{}", &[][..]),
+        // As a form gives them back: an empty text as none, the channels in their own order.
+        (
+            r#"{"id": "a", "start": 5, "end": "6 us", "channels": ["A", "B"], "kind": "k", "text": "",
+                "measure": {"channel": "A", "what": "jitter"}}"#,
+            "{}",
+            &[],
+        ),
+        (
+            r#"{"id": "b", "start": "5 ns", "channels": ["A"], "label": "l", "text": "t", "paint": "p",
+                "measure": {"channel": "A", "what": "rate"}}"#,
+            r#"{"id": "b", "start": "5 ns", "channels": ["A"], "label": "l", "text": "t", "paint": "p",
+                "measure": {"channel": "A", "what": "rate"}}"#,
+            &["kind", "end"],
+        ),
+        (
+            r#"{"id": "a", "ref": "gen/read", "kind": "k"}"#,
+            r#"{"ref": "gen/read"}"#,
+            &["channels", "start", "end", "measure"],
+        ),
+    ] {
+        let (given, gone) = read(now).changes_from(&read(was));
+        assert_eq!(given, read(set), "{now}");
+        assert_eq!(gone, remove, "{now}");
+    }
+    let empty = read(r#"{"channels": []}"#);
+    assert_eq!(empty.changes_from(&read("{}")), Default::default());
 }
 
 /// A file of a later minor version, with a `measure` and keys this one doesn't know, and values
@@ -913,4 +965,78 @@ fn edits_leave_the_overlay_tables_alone() {
         .concat()
     );
     assert_eq!(ok(&with, &decode_op("")), text);
+}
+
+/// `op` on `text`, and `op` again on what it gave, which changes nothing.
+fn viewed(text: &str, op: &str) -> String {
+    let out = ok(text, op);
+    assert_eq!(ok(&out, op), out, "again");
+    out
+}
+
+/// A `[view]` table goes before the file's first table, and holds what is given; the rest of the
+/// file stays as it was.
+#[test]
+fn view_puts_a_table_before_the_others() {
+    let op =
+        r#"{"op": "view", "channels": ["SWDIO", "SWCLK"], "start": "317.8 us", "end": 400000}"#;
+    let new = "\n[view]\nchannels = [\"SWDIO\", \"SWCLK\"]\nstart = \"317.8 us\"\nend = 400000\n";
+    assert_eq!(viewed(&fixture(), op), [HEAD, new, A, B, C, TAIL].concat());
+    let crlf = |s: &str| s.replace('\n', "\r\n");
+    assert_eq!(
+        viewed(&crlf(&fixture()), op),
+        crlf(&[HEAD, new, A, B, C, TAIL].concat())
+    );
+    // A file of no tables, without a last line end; and one of nothing at all.
+    assert_eq!(viewed(HEAD.trim_end(), op), format!("{HEAD}{new}"));
+    assert_eq!(viewed("", op), new.trim_start());
+    for nothing in [r#"{"op": "view"}"#, r#"{"op": "view", "channels": []}"#] {
+        assert_eq!(viewed(&fixture(), nothing), fixture());
+    }
+}
+
+/// A `[view]` table the file has takes what is given and loses the rest, but for its colour, and
+/// its channels where the edit doesn't say; what stays keeps how it is written.
+#[test]
+fn view_changes_the_table_the_file_has() {
+    const VIEW: &str = "\n# How it opens.\n[ view ]  # by hand\nchannels = [ 'SWDIO' ]   # the one that matters\nend  =  '1 ms'\ncolour = [\"#d9480f\", \"#ff8a50\"]\n";
+    let with = |view: &str| [HEAD, A, view, B, C, TAIL].concat();
+    let text = with(VIEW);
+    let to = |op: &str, view: &str| assert_eq!(viewed(&text, op), with(view), "{op}");
+    to(
+        r#"{"op": "view", "start": 5, "end": "1 ms"}"#,
+        &VIEW.replace("end  =", "start = 5\nend  ="),
+    );
+    to(
+        r#"{"op": "view", "channels": ["SWCLK"], "end": "2 ms"}"#,
+        &VIEW
+            .replace("[ 'SWDIO' ]", "[\"SWCLK\"]")
+            .replace("'1 ms'", "\"2 ms\""),
+    );
+    let colour = "\n# How it opens.\n[ view ]  # by hand\ncolour = [\"#d9480f\", \"#ff8a50\"]\n";
+    to(r#"{"op": "view", "channels": []}"#, colour);
+    // With no colour, nothing of it is left, its comments with it.
+    let plain = with("\n# How it opens.\n[view]\nstart = 3\n");
+    assert_eq!(viewed(&plain, r#"{"op": "view"}"#), with(""));
+}
+
+/// A view written inline or as dotted keys becomes a table where the edit changes it, and what
+/// isn't a table is refused.
+#[test]
+fn view_makes_a_table_of_one_written_otherwise() {
+    let header = header();
+    for written in [
+        "view = { channels = [\"SWDIO\"], start = 5, colour = \"#d9480f\" }\n",
+        "view.channels = [\"SWDIO\"]\nview.start = 5\nview.colour = \"#d9480f\"\n",
+    ] {
+        let text = format!("{HEAD}{written}{A}{B}{C}{TAIL}");
+        let out = viewed(&text, r#"{"op": "view", "end": 9000}"#);
+        let view = annotations::view(&out, &header).unwrap().unwrap();
+        assert_eq!(view.channels.as_deref(), Some(&["SWDIO".to_owned()][..]));
+        assert_eq!((view.start, view.end), (None, Some(9000)));
+        assert!(view.colour.is_some());
+        assert_eq!(resolved(&out), resolved(&text));
+    }
+    let why = refused(&format!("{HEAD}view = 3\n"), r#"{"op": "view", "end": 9}"#);
+    assert_eq!(why, "`view` is not a table");
 }

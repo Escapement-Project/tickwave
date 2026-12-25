@@ -222,7 +222,9 @@ has taken the place of the one it opened, waits for the window or the channels t
 
 
 `Viewer::answer` gives the latest answer, with the window's and the selection's statistics for your
-panel. `Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query
+panel. A float channel's take every sample of the span, so where no panel shows the window's, turn
+them off with `Graph::window_statistics(false)`: else a capture is read whole as it opens.
+`Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query
 runs, a follow-up included, so the answer drawn may be older than the view. Once it's false, the
 answer is of the last snapshot given, unless `Viewer::failure` says why not. `Viewer::failure` says
 why the last query or snapshot failed. A query's failure stays until a query's answer lands, a retry
@@ -422,11 +424,13 @@ frame waits on a query.
   the pulse doesn't restart the rest. A measured pulse then reads at once anywhere within it,
   except where the answer says for certain the tick is at the other level, and not past a gap of
   lost edges that bounds it. A measurement that
-  fails reads the level alone, and the pulse isn't asked again until the rest ends. While a
-  recording is being written, a measured pulse that runs to the end of what is known is
-  measured again after each rest, its end searched for from where it was known to, and its
-  figures read meanwhile. A graph handed another `Viewer` under the same id reads nothing the
-  old one measured.
+  fails reads the level alone, and the pulse isn't asked again until the rest ends. So does a
+  pointer at a tick before the channel's data starts or past its end, in a column that holds some of
+  it: there is no pulse there to measure, and the next tick the pointer comes to is asked anew.
+  While a recording is being written, a measured pulse that runs to the end of what is known is
+  measured again after each rest, its end searched for from where it was known to, and its figures
+  read meanwhile. A graph handed another `Viewer` under the same id reads nothing the old one
+  measured.
 - **Where it sits.** The reading sits beside the row it reads, on the side toward the middle of the
   rows. A measured pulse's is centred under the pulse. Any other sits beside the pointer's x, as far
   from it on either side. It takes the left, or the right where the left has no room on screen, and
@@ -477,6 +481,16 @@ nor a trace's values says to Shift-drag. A press on the Live toggle stays the to
 it selects nothing, moves nothing and leaves the focus where it was, and the pointer coming onto the
 axis there says nothing.
 
+With `Graph::cursors`, a drag that starts on a cursor moves it instead: within 4 points of its line,
+over the rows or a decode's tracks, or of its tag, above the time axis. Where both are as near it
+takes B. A finger takes the tag alone, within 14 points, as it pans over the rows. The cursor keeps
+its distance from the pointer, stays inside the plot, and may cross the other. It snaps to an edge
+within 6 points, as a click does, of the digital row under the pointer, or, held by its tag with the
+pointer down there, of any digital row. Escape puts it back. Shift or `select_mode` selects over a
+cursor as anywhere else. The response is `changed()` as the cursor goes. `Shown::cursor_span`, and
+so what the panel's List offers from A to B, stays as the drag found it until the search after the
+release is done, and `Cursors::moving` is true until then.
+
 The wheel zooms at once. For a graph inside a scrolling area, `Graph::wheel_after_press(true)` takes
 the web view's rule instead: the wheel zooms once the reader has pressed in the graph or its
 tracks, until the pointer leaves them, and stays in the input until then, over a value scale too.
@@ -523,7 +537,17 @@ tracks aren't Tab stops themselves. With the focus it takes the web view's keys:
   grows with the recording; a focused scale's Home still fixes its whole range.
 - **Cursors.** With `Graph::cursors`, Enter places A at the window's middle, then B, as a click
   does but snapping to no edge; Shift and Enter places B there, keeping A, or A where none is.
-  Escape clears the cursors and the selection.
+  Escape clears the cursors and the selection. `Cursors::channels` gives the digital channel of the
+  edge each was put on by a click, a drag or a step.
+- **From edge to edge.** With `Graph::cursors`, `.` and `,` take A to the next edge and the one
+  before, and `>` and `<` take B, by the character typed, whatever keys the layout has it on. They
+  go along the digital channel a cursor was last placed or dragged on, or else the first digital
+  row shown; pressed on a row's lower edge, along that row. The plot names the channel
+  as it changes, and says where there is no edge to go to. A step starts from its cursor, B's from A
+  where B isn't placed, or from the window's middle where that is out of view. Where A isn't placed,
+  B's keys place A. The window pans to an edge outside it. The search runs on the viewer's thread,
+  from the overview first, and up to 8 steps wait their turn; Escape, `Cursors::clear` or another
+  viewer drops them.
 - **Decoded items.** Under a decode's tracks (`Graph::decoded`), Enter selects the decoded item
   under cursor A instead, placing A at the middle where none is, or under the middle without
   cursors: the topmost track's, and on it the topmost row's. Where a crowded track counts items
@@ -539,7 +563,9 @@ a track grip's tooltip, draw the arrows where their font has them, and say them 
 doesn't, as egui's own proportional fonts don't; the desktop face's fonts have them.
 `Graph::press` takes a key for the reader as the focused plot takes it, for a menu item that does
 what its key does, as the native viewer's View menu does. `Cursors::place_at` places the next
-cursor at a tick, as Enter does.
+cursor at a tick, as Enter does, and `place_a_at` and `place_b_at` place one of them, keeping the
+other. `Cursors::bring_into_view` pans to a tick outside the window, as a step does. `Graph::say`
+has the plot say a line of yours for two seconds.
 
 A focused scale or plot takes its keys out of the input as the graph draws, so a host that answers
 Home itself reads it after the graph and presses it for the next frame (`Graph::press`), as the

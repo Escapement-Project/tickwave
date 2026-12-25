@@ -39,6 +39,30 @@ export function flagsOf(m: Marked, l: MarksLayout, font: string): Flag[] {
   return out;
 }
 
+/** How near a rule or a flag a pointer takes hold of its cursor, and a finger of the flag, CSS px. */
+const HOLD_PX = 4;
+const FINGER_PX = 14;
+
+/** The cursor a press at (x, y) takes hold of: the nearest whose rule or flag is within a few
+ * pixels, B where both are as near. A finger takes a flag alone, as it pans over the rows. */
+export function heldAt(m: Marked, l: MarksLayout, flags: readonly Flag[], x: number, y: number, finger: boolean): "a" | "b" | null {
+  if (x < l.plotLeft - FINGER_PX || (finger && y < l.axisTop)) return null;
+  const away = (f: Flag): number => {
+    const which = f.name === "A" ? m.cursors.a : m.cursors.b;
+    const rule = which === null ? Infinity : Math.abs(m.xAt(which) - x);
+    return y < l.axisTop ? rule : Math.min(rule, Math.max(0, f.x - x, x - f.x - f.w));
+  };
+  let held: "a" | "b" | null = null;
+  let least = finger ? FINGER_PX : HOLD_PX;
+  for (const f of flags) {
+    const d = away(f);
+    if (d > least) continue;
+    least = d;
+    held = f.name === "A" ? "a" : "b";
+  }
+  return held;
+}
+
 /** `m`'s rules in ink from `top` to `bottom`, and with `flags`, its cursors' flags in `font` at the
  * axis band's top: ink, their names in the page's colour. A plot without an axis passes no flags,
  * and its font is left as it was. */

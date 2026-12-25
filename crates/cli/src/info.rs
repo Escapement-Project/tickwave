@@ -6,7 +6,8 @@ use std::path::Path;
 
 use anyhow::Result;
 use escapement_tickwave_format::decode::{DecodeError, Footer, Index};
-use escapement_tickwave_format::header::{AnalogCoding, ChannelKind, Op};
+use escapement_tickwave_format::header::{AnalogCoding, ChannelKind, Derived, Exact, Header, Op};
+use escapement_tickwave_format::model::{Break, Gap};
 use escapement_tickwave_format::samples::coding_name;
 use escapement_tickwave_import::drift;
 use escapement_tickwave_import::input::map;
@@ -142,6 +143,30 @@ impl Sizes {
 }
 
 /// What `info` prints of the recording `head` ends, `len` bytes long. It reads the index from
+/// Operand `a` as the scaled channel `d` takes it: its zero, then its factor.
+fn scaled(a: &str, d: &Derived) -> String {
+    let Some(terms) = d.terms() else {
+        return a.to_owned();
+    };
+    let ratio = |r: Exact| {
+        let sign = if r.num() < 0 { "−" } else { "" };
+        let num = r.num().unsigned_abs();
+        match r.den() {
+            1 => format!("{sign}{num}"),
+            den => format!("{sign}{num}/{den}"),
+        }
+    };
+    let (zero, factor) = (terms.zero(), ratio(terms.factor()));
+    match zero.num() {
+        0 => format!("{a} × {factor}"),
+        n if n < 0 => {
+            let up = Exact::new(-n, zero.den()).expect("positive");
+            format!("({a} + {}) × {factor}", ratio(up))
+        }
+        _ => format!("({a} − {}) × {factor}", ratio(zero)),
+    }
+}
+
 /// `input` a page at a time, and only `drift` reads blocks, holding the index whole to do so.
 fn write_info(
     out: &mut impl Write,
@@ -182,6 +207,22 @@ fn write_info(
             "footer_bytes": head.trailer.footer_len,
             "block_bytes": { "total": blocks_total, "min": min, "median": median, "max": max },
             "overview_block_bytes": { "count": overview_count, "total": overview_total },
+            "losses": (h.channels.iter().enumerate()).map(|(i, c)| match &c.data {
+                ChannelKind::Digital { .. } => head.gaps(i).map(|gaps| serde_json::json!({
+                    "gaps": gaps.len(),
+                    "unknown_ticks": unknown_ticks(h, i, gaps),
+                })),
+                ChannelKind::Analog { lost_before, lost_after, .. } => {
+                    head.breaks(i).map(|breaks| {
+                        let lost = lost_samples(breaks, *lost_before, *lost_after);
+                        serde_json::json!({
+                            "breaks": breaks.len(),
+                            "lost_samples": sum(lost),
+                        })
+                    })
+                }
+                ChannelKind::Other { .. } => None,
+            }).collect::<Vec<_>>(),
             "drift_candidates": candidates.map(|c| serde_json::json!({
                 "channels": c.channels,
                 "blocks": c.blocks,
@@ -267,31 +308,38 @@ fn write_info(
                 end,
                 edges,
                 ..
-            } => writeln!(
-                out,
-                "  {:<12} digital, {edges} edges, starts {}, known to {} ({}{from}){}",
-                c.name,
-                u8::from(*initial),
-                h.mapping(i)
+            } => {
+                let gaps = head.gaps(i).unwrap_or_default();
+                let known = h
+                    .mapping(i)
                     .and_then(|m| m.axis(*end))
-                    .map_or_else(|| format!("source tick {end}"), |t| seconds(t, h)),
-                c.source_name,
-                unavailable(i)
-            )?,
+                    .map_or_else(|| format!("source tick {end}"), |t| seconds(t, h));
+                // A channel never known ends at its start, with no gap.
+                let lost_from = gaps.first().map_or(*end, |g| g.from);
+                let starts = match h.start(i) == Some(lost_from) {
+                    true => "unknown".to_owned(),
+                    false => u8::from(*initial).to_string(),
+                };
+                writeln!(
+                    out,
+                    "  {:<12} digital, {edges} edges, starts {starts}, known to {known}{} ({}{from}){}",
+                    c.name,
+                    unknown_for(h, i, gaps),
+                    c.source_name,
+                    unavailable(i)
+                )?
+            }
             ChannelKind::Analog {
                 unit,
                 count,
                 coding,
-                breaks,
                 phase,
+                lost_before,
+                lost_after,
                 ..
             } => {
-                let lost: u64 = breaks.iter().map(|b| b.lost).sum();
-                let breaks = match (breaks.len(), lost) {
-                    (0, _) => String::new(),
-                    (n, 0) => format!(", {n} breaks"),
-                    (n, lost) => format!(", {n} breaks, {lost} samples lost"),
-                };
+                let breaks = head.breaks(i).unwrap_or_default();
+                let losses = losses(breaks, *lost_before, *lost_after);
                 let unit = if unit.is_empty() {
                     String::new()
                 } else {
@@ -306,7 +354,7 @@ fn write_info(
                 });
                 writeln!(
                     out,
-                    "  {:<12} analog, {count} samples{unit}{breaks}{phase}, {} ({}{from}){}",
+                    "  {:<12} analog, {count} samples{unit}{losses}{phase}, {} ({}{from}){}",
                     c.name,
                     describe_coding(*coding),
                     c.source_name,
@@ -326,6 +374,10 @@ fn write_info(
         let of = match (&d.op, d.operands.as_slice()) {
             (Op::Multiply, [a, b]) if d.params.is_empty() => format!("{a} × {b}"),
             (Op::Subtract, [a, b]) if d.params.is_empty() => format!("{a} − {b}"),
+            (Op::Scale, [a]) if d.declared().known() => scaled(a, &d.declared()),
+            (Op::MultiplyScaled, [a, b]) if d.declared().known() => {
+                format!("{a} × {}", scaled(b, &d.declared()))
+            }
             (op, operands) => format!("{op}({})", operands.join(", ")),
         };
         writeln!(
@@ -394,6 +446,59 @@ fn write_info(
     Ok(())
 }
 
+/// How long the gaps `gaps` of channel `i` last together, in the recording's ticks: their lengths in
+/// its source's, summed before they are mapped.
+fn unknown_ticks(h: &Header, i: usize, gaps: &[Gap]) -> i64 {
+    let own: i128 = gaps.iter().map(|g| i128::from(g.to - g.from)).sum();
+    let m = h.m(h.channels[i].source as usize);
+    let all = m.map_or(own, |m| own * i128::from(m.num()) / i128::from(m.den()));
+    i64::try_from(all).unwrap_or(i64::MAX)
+}
+
+/// The samples the instrument lost of an analog channel: before its first, at its breaks, and after
+/// its last. A break may state up to 2^53 lost, however short it is, so the sums saturate.
+fn lost_samples(breaks: &[Break], before: u64, after: u64) -> [u64; 3] {
+    [before, sum(breaks.iter().map(|b| b.lost)), after]
+}
+
+fn sum(counts: impl IntoIterator<Item = u64>) -> u64 {
+    counts.into_iter().fold(0, u64::saturating_add)
+}
+
+/// What `info` says of a digital channel's gaps, after how far it is known.
+fn unknown_for(h: &Header, i: usize, gaps: &[Gap]) -> String {
+    let all = unknown_ticks(h, i, gaps);
+    match gaps.len() {
+        0 => String::new(),
+        1 => format!(" but for 1 gap of {}", seconds(all, h)),
+        n => format!(" but for {n} gaps, {} in all", seconds(all, h)),
+    }
+}
+
+/// What `info` says of an analog channel's breaks and the samples it lost, after its count.
+fn losses(breaks: &[Break], before: u64, after: u64) -> String {
+    let lost = lost_samples(breaks, before, after);
+    let mut out = match breaks.len() {
+        0 => String::new(),
+        1 => ", 1 break".to_owned(),
+        n => format!(", {n} breaks"),
+    };
+    match sum(lost) {
+        0 => return out,
+        1 => out += ", 1 sample lost",
+        n => out += &format!(", {n} samples lost"),
+    }
+    if before > 0 || after > 0 {
+        let at = ["before the first", "at breaks", "after the last"];
+        let parts: Vec<String> = (lost.iter().zip(at))
+            .filter(|&(&n, _)| n > 0)
+            .map(|(n, at)| format!("{n} {at}"))
+            .collect();
+        out += &format!(" ({})", parts.join(", "));
+    }
+    out
+}
+
 /// A coding as `info` shows it.
 fn describe_coding(coding: AnalogCoding) -> String {
     match coding {
@@ -416,7 +521,7 @@ fn describe_coding(coding: AnalogCoding) -> String {
 mod tests {
     use std::fs;
 
-    use escapement_tickwave_format::header::SourceHeader;
+    use escapement_tickwave_format::header::{Scale, SourceHeader};
     use escapement_tickwave_format::model::{Recording, SourceFormat};
     use escapement_tickwave_format::writer::WriteOptions;
     use escapement_tickwave_import::merge;
@@ -487,6 +592,19 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    /// A scaled channel reads as what works it out, its zero in its operand's unit.
+    #[test]
+    fn a_scaled_channel_reads_as_what_works_it_out() {
+        let by = |zero: (i64, i64), factor: (i64, i64)| {
+            let of = |(n, d)| Exact::new(n, d).unwrap();
+            let scale = Scale::new(of(factor), of(zero)).unwrap();
+            scaled("VSENSE", &Derived::scale("I", "A", "VSENSE", scale))
+        };
+        assert_eq!(by((0, 1), (1, 100)), "VSENSE × 1/100");
+        assert_eq!(by((5, 2), (-20, 1)), "(VSENSE − 5/2) × −20");
+        assert_eq!(by((-3, 1000), (1, 1)), "(VSENSE + 3/1000) × 1");
     }
 
     #[test]
@@ -570,7 +688,12 @@ mod tests {
         new.extend_from_slice(&json);
         new.extend_from_slice(&payload[8 + header_len..]);
         let mut edited = input.bytes[..at].to_vec();
-        escapement_tickwave_format::record::write_footer(&mut edited, 0, &new);
+        escapement_tickwave_format::record::write_footer(
+            &mut edited,
+            0,
+            &new,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
         let input = Counted {
             bytes: edited,
             reads: Default::default(),
@@ -710,6 +833,150 @@ mod tests {
         }
     }
 
+    /// What `info` prints of `file`, as text or JSON.
+    fn info_of(file: &[u8], json: bool, drift: bool) -> String {
+        let input = Counted {
+            bytes: file.to_vec(),
+            reads: Default::default(),
+        };
+        let mut out = Vec::new();
+        let head = Footer::parse_file(file).unwrap();
+        write_info(&mut out, head, file.len() as u64, json, &input, drift).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    /// Each channel's gaps and losses, in the text and in the JSON: none, one, several, more than
+    /// the header holds, and a level or samples lost at either end.
+    #[test]
+    fn info_states_each_channels_gaps_and_losses() {
+        use escapement_tickwave_format::header::{
+            AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, IntCoding,
+        };
+        use escapement_tickwave_format::model::Ratio;
+        use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+        let digital = |name: &str| DeclaredChannel::new(name.into(), DeclaredKind::digital(false));
+        let analog = |name: &str| {
+            let coding = AnalogCoding::Int(IntCoding::new(8, false));
+            let kind = DeclaredKind::analog("V".into(), Ratio::integer(10).unwrap(), coding);
+            DeclaredChannel::new(name.into(), kind)
+        };
+        let tb = Ratio::integer(1000).unwrap();
+        let names = ["whole", "once", "start", "many", "never"];
+        let mut channels: Vec<_> = names.iter().map(|n| digital(n)).collect();
+        channels.extend([
+            analog("kept"),
+            analog("paused"),
+            analog("ends"),
+            analog("one"),
+        ]);
+        let source = SourceHeader::new(SourceFormat::Other("t".into()), tb);
+        let d = Declaration::new(tb, channels, vec![source]).with_overview_shift(4);
+        let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+        let mut gap = |c: usize, from: i64, to: i64| {
+            let level = true;
+            w.gap(c, Gap { from, to, level }).unwrap();
+        };
+        gap(1, 100, 350);
+        gap(2, 0, 4000);
+        gap(2, 4100, 9900);
+        for k in 0..70 {
+            gap(3, 100 * k + 10, 100 * k + 20);
+        }
+        // Four of 40 samples: whole; paused at 20 with none lost; 10 lost before the first, 5 at a
+        // break and 30 after the last; and one lost at a break.
+        for (c, before, at_break) in [
+            (5, 0, None),
+            (6, 0, Some(0)),
+            (7, 10, Some(5)),
+            (8, 0, Some(1)),
+        ] {
+            w.run(c, 1000, before).unwrap();
+            for i in 0..40u64 {
+                if let Some(lost) = at_break.filter(|_| i == 20) {
+                    w.run(c, 3000, lost).unwrap();
+                }
+                w.sample(c, i).unwrap();
+            }
+        }
+        let mut file = w.take_output();
+        let mut finish = Finish::default();
+        finish.lost_after = [(7, 30)].into();
+        let ends = [10_000, 10_000, 10_000, 10_000, 0];
+        file.extend(w.finish(10_000, &ends, finish).unwrap().tail);
+        for drift in [false, true] {
+            let out = info_of(&file, false, drift);
+            let line = |name: &str| {
+                let of = |l: &&str| l.trim_start().starts_with(&format!("{name} "));
+                out.lines().find(of).unwrap().trim().to_owned()
+            };
+            let known = "known to 10.000 s";
+            for (name, says) in [
+                ("whole", format!("0 edges, starts 0, {known} (")),
+                (
+                    "once",
+                    format!("starts 0, {known} but for 1 gap of 0.250 s ("),
+                ),
+                (
+                    "start",
+                    format!("starts unknown, {known} but for 2 gaps, 9.800 s in all ("),
+                ),
+                (
+                    "many",
+                    format!("starts 0, {known} but for 70 gaps, 0.700 s in all ("),
+                ),
+                ("never", "starts unknown, known to 0.000 s (".to_owned()),
+                ("kept", "40 samples in V, unsigned".to_owned()),
+                ("paused", "40 samples in V, 1 break, unsigned".to_owned()),
+                (
+                    "ends",
+                    "1 break, 45 samples lost (10 before the first, 5 at breaks, 30 after the \
+                     last), unsigned"
+                        .to_owned(),
+                ),
+                ("one", "1 break, 1 sample lost, unsigned".to_owned()),
+            ] {
+                assert!(line(name).contains(&says), "{}", line(name));
+            }
+        }
+        let json: serde_json::Value = serde_json::from_str(&info_of(&file, true, false)).unwrap();
+        let digital =
+            |gaps: u64, ticks: u64| serde_json::json!({"gaps": gaps, "unknown_ticks": ticks});
+        let analog =
+            |breaks: u64, lost: u64| serde_json::json!({"breaks": breaks, "lost_samples": lost});
+        assert_eq!(
+            json["losses"],
+            serde_json::json!([
+                digital(0, 0),
+                digital(1, 250),
+                digital(2, 9800),
+                digital(70, 700),
+                digital(0, 0),
+                analog(0, 0),
+                analog(1, 0),
+                analog(1, 45),
+                analog(1, 1),
+            ])
+        );
+    }
+
+    /// More breaks than the header holds, each stating the most samples lost that one may: their
+    /// sum is past a u64.
+    #[test]
+    fn the_samples_lost_at_crafted_breaks_are_counted_without_overflow() {
+        let b = Break {
+            index: 1,
+            tick: 0,
+            phase: 0,
+            lost: (1 << 53) - 1,
+        };
+        let said = losses(&vec![b; 2049], 1, 0);
+        assert_eq!(
+            said,
+            ", 2049 breaks, 18446744073709551615 samples lost (1 before the first, \
+             18446744073709551615 at breaks)"
+        );
+    }
+
     /// `info` on the revision: a channel's phase, a channel this version can't read and the
     /// derived channel over it, each named as such and why, and the annotation parts. Its JSON
     /// keeps the keys the bench tools read.
@@ -769,7 +1036,12 @@ mod tests {
         new.extend_from_slice(&json);
         new.extend_from_slice(&payload[8 + header_len..]);
         let mut edited = file[..at].to_vec();
-        escapement_tickwave_format::record::write_footer(&mut edited, 0, &new);
+        escapement_tickwave_format::record::write_footer(
+            &mut edited,
+            0,
+            &new,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
 
         let input = Counted {
             bytes: edited,
@@ -895,7 +1167,12 @@ mod tests {
         new.extend_from_slice(&json);
         new.extend_from_slice(&payload[8 + header_len..]);
         let mut edited = file[..at].to_vec();
-        record::write_footer(&mut edited, 0, &new);
+        record::write_footer(
+            &mut edited,
+            0,
+            &new,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
         let input = Counted {
             bytes: edited,
             reads: Default::default(),

@@ -19,7 +19,7 @@ use escapement_tickwave_present::decoding::{
     Asked, BindFailure, DecodeOptions, Lane, Running, Source,
 };
 use escapement_tickwave_present::{
-    Kept, Lanes, candidates, condition, every_cell, first_fitting, part_texts, spans, summary_rows,
+    Kept, Lanes, candidates, condition, every_cell, first_fitting, part_texts, summary_rows,
 };
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::annotations::roles::Role;
@@ -31,15 +31,16 @@ use crate::plot::{LABEL_PX, Layout, View, WASH};
 use crate::scene::{Item as Drawn, Paint};
 use crate::text::{Face, Text, fit_name, least_room};
 
-/// A lane's height, as egui's track's.
+/// A lane's height, as egui's track's, and a row's that draws nothing over the window: its name's.
 pub(crate) const LANE: f64 = 24.0;
+const SLIM: f64 = 14.0;
 /// The gap above the tracks, under the rows.
 pub(crate) const TRACKS_GAP: f64 = 4.0;
 /// Room in a box around its label, and above and below it in its lane.
 const PAD: f64 = 3.0;
 /// The names column's room between a track's name and its rows' names.
 const NAME_GAP: f64 = 12.0;
-/// How far left of the plot a row of more than one lane has its bracket.
+/// How far left of the plot a row drawn in more than one lane has its bracket.
 const BRACKET: f64 = 4.0;
 /// How far right of the names column's left a track's name starts.
 const NAME_LEFT: f64 = 6.0;
@@ -49,14 +50,14 @@ const PART: f64 = 0.18;
 const PARTS_ROW: &str = "bits";
 
 /// A track as it lays out before its window is decoded: its analysis's name, its lanes, whether
-/// it has a parts row, each named row by its first lane, each row of more than one lane, and its
-/// decoder's roles, by the place a part names.
+/// it has a parts row, each named row by its first lane, each row's lanes, and its decoder's
+/// roles, by the place a part names.
 pub(crate) struct Spec {
     pub name: String,
     pub lanes: usize,
     pub parts: bool,
-    rows: Vec<(usize, String)>,
-    spans: Vec<Range<usize>>,
+    names: Vec<(usize, String)>,
+    rows: Vec<Range<usize>>,
     pub roles: Vec<String>,
 }
 
@@ -67,19 +68,45 @@ impl Spec {
             name: lane.name.clone(),
             lanes,
             parts: lane.reads.is_none(),
-            rows: named_rows(&lane.schema, &rows),
-            spans: spans(&rows),
+            names: named_rows(&lane.schema, &rows),
+            rows: distinct(rows),
             roles: lane.schema.roles.iter().map(|r| r.to_string()).collect(),
         }
     }
 
-    pub fn height(&self) -> f64 {
-        (self.lanes + usize::from(self.parts)) as f64 * LANE
+    /// Where its lanes lie while it draws `answer`. A view keeps every lane a row may take, so that
+    /// nothing moves as the reader pans; a still figure's row takes the lanes that hold an item of
+    /// its, one for its counts, and where it draws nothing the room of its name.
+    pub fn place(&self, answer: &Answer) -> Place {
+        let mut heights = vec![0.0; self.lanes + usize::from(self.parts)];
+        for row in &self.rows {
+            heights[row.start] = SLIM;
+        }
+        let counted = answer.counted.iter().flat_map(|(_, rows)| rows);
+        for row in counted.clone() {
+            heights[row.lane] = LANE;
+        }
+        for item in &answer.items {
+            heights[item.lane.unwrap_or(item.row)] = LANE;
+        }
+        if self.parts {
+            let drawn = counted.flat_map(|r| &r.counts).any(|&n| n > 0)
+                || (answer.items.iter()).any(|i| i.lane.is_some() && !i.parts.is_empty());
+            heights[self.lanes] = if drawn { LANE } else { SLIM };
+        }
+        let mut height = 0.0;
+        let lanes = (heights.into_iter())
+            .map(|h| {
+                height += h;
+                (height - h, h)
+            })
+            .collect();
+        Place { lanes, height }
     }
 
     /// Its named rows by first lane, and its parts row where it has one.
     fn named(&self) -> Vec<(usize, &str)> {
-        let rows = self.rows.iter().map(|(lane, name)| (*lane, name.as_str()));
+        let rows = (self.names.iter()).map(|(lane, name)| (*lane, name.as_str()));
         let parts = self.parts.then_some((self.lanes, PARTS_ROW));
         rows.chain(parts).collect()
     }
@@ -88,9 +115,23 @@ impl Spec {
     /// lane of its own, under the name, so it needs no room beside it (decoded.ts's `trackGutter`).
     pub fn gutter(&self, text: &Text) -> f64 {
         let measure = |t: &str| f64::from(text.width(Face::Text500, LABEL_PX as f32, t));
-        let rows = (self.rows.iter()).fold(0.0, |w: f64, (_, n)| w.max(measure(n) + NAME_GAP));
+        let rows = (self.names.iter()).fold(0.0, |w: f64, (_, n)| w.max(measure(n) + NAME_GAP));
         measure(&self.name) + rows
     }
+}
+
+/// Where a track's lanes lie under its top, each its top and its height, its parts row's last. A
+/// lane it draws nothing in has no height.
+pub(crate) struct Place {
+    lanes: Vec<(f64, f64)>,
+    pub height: f64,
+}
+
+/// Each row's lanes once, in order: `rows` is each kind's row's, as `Schema::layout` gives them.
+fn distinct(mut rows: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    rows.sort_unstable_by_key(|r| r.start);
+    rows.dedup();
+    rows
 }
 
 /// Each row its schema names, by the first lane it takes, in lane order.
@@ -176,20 +217,13 @@ impl Decode {
     }
 
     /// The span of the decoded item `id` names, a sidecar's alias of one or the citation `bind`
-    /// was given, once `run` has run, and the ids an inset over it leaves out of its lane: the
-    /// alias and its citation. Err where the decode found no item, and why.
-    pub fn item(&self, id: &str) -> Result<(i64, Option<i64>, Vec<String>), String> {
+    /// was given, once `run` has run. Err where the decode found no item, and why.
+    pub fn item(&self, id: &str) -> Result<(i64, Option<i64>), String> {
         let c = (self.running.cites.iter())
             .find(|c| c.alias.id == id)
             .ok_or("neither an alias of the sidecar's nor the citation asked for")?;
         match &c.state {
-            Cited::Current { marker, .. } => {
-                let mut own = vec![c.alias.id.clone()];
-                if c.alias.citation != c.alias.id {
-                    own.push(c.alias.citation.clone());
-                }
-                Ok((marker.start, marker.end, own))
-            }
+            Cited::Current { marker, .. } => Ok((marker.start, marker.end)),
             Cited::Pending(why) | Cited::Missing(why) => Err(why.clone()),
         }
     }
@@ -230,11 +264,10 @@ impl Columns {
     }
 }
 
-/// A row of a crowded track: its first lane and how many it takes, and how many of its items start
-/// in each column and how many of those are conditions.
+/// A row of a crowded track: its first lane, and how many of its items start in each column and how
+/// many of those are conditions.
 struct Counted {
     lane: usize,
-    lanes: usize,
     counts: Vec<u64>,
     marked: Vec<u64>,
 }
@@ -342,10 +375,11 @@ impl Decode {
                     first_fitting(labels, room as f32, |s| s, width)
                 })
                 .flatten();
-            let parts = match lane.reads {
+            let mut parts = match lane.reads {
                 None => parts_of(&lane.schema, &map, item, per, bit),
                 Some(_) => vec![],
             };
+            parts.retain(|p| v.x(p.end) >= l.left && v.x(p.start) <= l.right);
             Boxed {
                 cut,
                 x0,
@@ -437,7 +471,6 @@ fn counted(
         if counts.iter().chain(&marked).any(|&n| n > 0) {
             out.push(Counted {
                 lane: lanes.start,
-                lanes: lanes.len(),
                 counts,
                 marked,
             });
@@ -523,12 +556,25 @@ pub(crate) fn draw(
     out: &mut Vec<Drawn>,
 ) {
     let l = v.layout;
-    names(text, l, top, spec, s, out);
+    let place = spec.place(answer);
+    names(text, l, top, spec, &place, s, out);
     let mut drawn = Vec::new();
     if let Some((columns, rows)) = &answer.counted {
-        density(v, top, spec, *columns, rows, timebase, s, &mut drawn);
+        density(
+            v, top, spec, &place, *columns, rows, timebase, s, &mut drawn,
+        );
     }
-    items(text, v, top, spec, &answer.items, driver, s, &mut drawn);
+    items(
+        text,
+        v,
+        top,
+        spec,
+        &place,
+        &answer.items,
+        driver,
+        s,
+        &mut drawn,
+    );
     for &(from, to) in &answer.lost {
         let x0 = v.x(from as f64).max(l.left);
         let x1 = v.x(to as f64).min(l.right);
@@ -554,8 +600,16 @@ pub(crate) fn draw(
 /// The track's name at the names column's left, as much of it as fits the room its first lane's
 /// row name leaves, and each row's name beside the plot, as much as fits the column; where the
 /// room left can't show the track's name, that row's name gives way (decoded.ts's `trackName`).
-/// And each row of more than one lane bracketed down its lanes beside the plot.
-fn names(text: &Text, l: &Layout, top: f64, spec: &Spec, s: f64, out: &mut Vec<Drawn>) {
+/// And each row drawn in more than one lane bracketed down its lanes beside the plot.
+fn names(
+    text: &Text,
+    l: &Layout,
+    top: f64,
+    spec: &Spec,
+    place: &Place,
+    s: f64,
+    out: &mut Vec<Drawn>,
+) {
     let measure = |t: &str| text.width(Face::Text500, LABEL_PX as f32, t);
     let column = (l.left - 12.0) as f32;
     let named = spec.named();
@@ -576,13 +630,13 @@ fn names(text: &Text, l: &Layout, top: f64, spec: &Spec, s: f64, out: &mut Vec<D
         let left = column - room - NAME_GAP as f32;
         rows[k] = (0, fit_name(named[k].1, left, measure), left);
     }
-    let lane_top = |lane: usize| top + lane as f64 * LANE;
     let mut put = |x: f64, lane: usize, name: String, width: f32, paint| {
         let squeeze = (measure(&name) > width).then_some(f64::from(width) * s);
         text.draw(Face::Text500, &name);
+        let (y, height) = place.lanes[lane];
         out.push(Drawn::Text {
             x: x * s,
-            y: (lane_top(lane) + LANE / 2.0 + 4.0) * s,
+            y: (top + y + height / 2.0 + 4.0) * s,
             face: Face::Text500,
             size: LABEL_PX * s,
             paint,
@@ -599,8 +653,14 @@ fn names(text: &Text, l: &Layout, top: f64, spec: &Spec, s: f64, out: &mut Vec<D
             put(x, lane, name, width, Paint::Role("ink-2"));
         }
     }
-    for lanes in &spec.spans {
-        let (a, b) = (lane_top(lanes.start) + PAD, lane_top(lanes.end) - PAD);
+    for row in &spec.rows {
+        let drawn: Vec<(f64, f64)> = (place.lanes[row.clone()].iter().copied())
+            .filter(|lane| lane.1 > 0.0)
+            .collect();
+        let [first, .., last] = drawn[..] else {
+            continue;
+        };
+        let (a, b) = (top + first.0 + PAD, top + last.0 + last.1 - PAD);
         let x = l.left - BRACKET;
         for (x, y, w, h) in [
             (x, a, 1.0, b - a),
@@ -619,9 +679,9 @@ fn names(text: &Text, l: &Layout, top: f64, spec: &Spec, s: f64, out: &mut Vec<D
     }
 }
 
-/// Where each counted row's items start, in its lanes: each column where any does filled to the
-/// row's height at the band's opacity for their rate, and a mark along the row's top where any is
-/// a condition; and in the parts row, where its rows' items start together.
+/// Where each counted row's items start: each column where any does filled to the row's height at
+/// the band's opacity for their rate, and a mark along the row's top where any is a condition; and
+/// in the parts row, where its rows' items start together.
 #[expect(
     clippy::too_many_arguments,
     reason = "a track's place, its counts, and the list it adds to"
@@ -630,6 +690,7 @@ fn density(
     v: &View,
     top: f64,
     spec: &Spec,
+    place: &Place,
     c: Columns,
     rows: &[Counted],
     timebase: Ratio,
@@ -642,19 +703,19 @@ fn density(
         let x1 = v.x(c.x0 + (i + 1) as f64 * c.per).max(x0 + 1.0);
         (x1 >= l.left && x0 <= l.right).then_some((x0, x1))
     };
-    let fill = |n: u64, (x0, x1): (f64, f64), top: f64, height: f64, out: &mut Vec<Drawn>| {
+    let fill = |n: u64, (x0, x1): (f64, f64), top: f64, out: &mut Vec<Drawn>| {
         out.push(Drawn::Rect {
             x: x0 * s,
             y: (top + PAD) * s,
             w: (x1 - x0) * s,
-            h: (height - 2.0 * PAD) * s,
+            h: (LANE - 2.0 * PAD) * s,
             paint: Paint::Role("ink"),
             alpha: shade::band(shade::rate(n as f64, c.per, timebase)),
         });
     };
     let mut parts = vec![0u64; if spec.parts { c.count } else { 0 }];
     for r in rows {
-        let row_top = top + r.lane as f64 * LANE;
+        let row_top = top + place.lanes[r.lane].0;
         for (i, (&n, &m)) in r.counts.iter().zip(&r.marked).enumerate() {
             if let Some(p) = parts.get_mut(i) {
                 *p += n;
@@ -666,7 +727,7 @@ fn density(
                 continue;
             };
             if n > 0 {
-                fill(n, x, row_top, r.lanes as f64 * LANE, out);
+                fill(n, x, row_top, out);
             }
             if m > 0 {
                 out.push(Drawn::Rect {
@@ -680,10 +741,9 @@ fn density(
             }
         }
     }
-    let parts_top = top + spec.lanes as f64 * LANE;
     for (i, &n) in parts.iter().enumerate() {
         if let Some(x) = span(i).filter(|_| n > 0) {
-            fill(n, x, parts_top, LANE, out);
+            fill(n, x, top + place.lanes[spec.lanes].0, out);
         }
     }
 }
@@ -701,6 +761,7 @@ fn items(
     v: &View,
     top: f64,
     spec: &Spec,
+    place: &Place,
     items: &[Boxed],
     driver: &dyn Fn(usize) -> Option<Paint>,
     s: f64,
@@ -743,12 +804,11 @@ fn items(
         });
     };
     let figures = LABEL_PX - 1.0;
-    let parts_top = top + spec.lanes as f64 * LANE;
     for item in items {
         let Some(lane) = item.lane else {
             fills.push(Drawn::Rect {
                 x: item.x0.round() * s,
-                y: (top + item.row as f64 * LANE) * s,
+                y: (top + place.lanes[item.row].0) * s,
                 w: s,
                 h: PAD * s,
                 paint: Paint::Role("attention-ink"),
@@ -756,8 +816,8 @@ fn items(
             });
             continue;
         };
-        let y0 = top + lane as f64 * LANE + PAD;
-        let y1 = top + (lane + 1) as f64 * LANE - PAD;
+        let y0 = top + place.lanes[lane].0 + PAD;
+        let y1 = y0 + LANE - 2.0 * PAD;
         let ink = match item.condition {
             true => Paint::Role("attention-ink"),
             false => Paint::Role("ink-2"),
@@ -807,13 +867,10 @@ fn items(
         if !spec.parts {
             continue;
         }
-        let (y0, y1) = (parts_top + PAD, parts_top + LANE - PAD);
+        let y0 = top + place.lanes[spec.lanes].0 + PAD;
+        let y1 = y0 + LANE - 2.0 * PAD;
         for part in &item.parts {
-            let (a, b) = (v.x(part.start), v.x(part.end));
-            if b < l.left || a > l.right {
-                continue;
-            }
-            let (x0, x1) = (a.max(l.left), b.min(l.right));
+            let (x0, x1) = (v.x(part.start).max(l.left), v.x(part.end).min(l.right));
             if let Some(paint) = part.role.and_then(driver) {
                 fills.push(Drawn::Rect {
                     x: x0 * s,
@@ -898,8 +955,8 @@ mod tests {
             name: "T".into(),
             lanes: 2,
             parts: false,
-            rows: vec![(0, "r".into())],
-            spans: vec![],
+            names: vec![(0, "r".into())],
+            rows: std::iter::once(0..2).collect(),
             roles: vec![],
         };
         let boxed = |lane| Boxed {
@@ -913,13 +970,19 @@ mod tests {
             parts: vec![],
         };
         let (top, s) = (l.tracks[0].0, 2.0);
+        let answer = Answer {
+            lost: vec![],
+            counted: None,
+            items: vec![boxed(Some(1)), boxed(None)],
+        };
         let mut out = vec![];
         items(
             &text,
             &v,
             top,
             &spec,
-            &[boxed(Some(1)), boxed(None)],
+            &spec.place(&answer),
+            &answer.items,
             &|_| None,
             s,
             &mut out,

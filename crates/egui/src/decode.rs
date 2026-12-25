@@ -10,13 +10,14 @@
 
 mod seek;
 
+use crate::cursors;
 use crate::dialog::{Configured, Dialog, DialogState, Stack};
 use crate::graph::{
-    self as graphs, CitedLook, CitedMarker, DecodedPaint, Driven, EASE, Graph, Shown,
+    self as graphs, CitedLook, CitedMarker, DecodedPaint, Driven, EASE, Graph, Shown, View,
 };
 use crate::keyboard;
 use crate::palette::{Palette, mix};
-use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Sought, Spans, Tab};
+use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Sought, Spans, Tab, menu_item};
 use crate::state::Window;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
 use crate::viewer::{Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
@@ -1468,6 +1469,19 @@ fn tracked(
             ui.ctx().request_repaint();
         }
         state.tracks = tracks;
+        let foot = ui.min_rect().bottom();
+        let plot = Rect::from_x_y_ranges(shown.plot.start..=shown.plot.end, origin..=foot);
+        cursors::paint_rules(
+            ui,
+            shown.marks,
+            &View::new(shown.window.clone(), plot),
+            plot,
+            palette,
+        );
+        // A track sets the pointer's shape for what lies under a cursor's line.
+        if shown.on_cursor {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
         // Until the worker has decoded the window shown, an item may yet come.
         let taken = g.shown.as_ref().is_some_and(|a| a.window == shown.window);
         let settled = taken && (0..r.lanes.len()).all(|k| !r.deriving(k, &shown.window));
@@ -2432,14 +2446,14 @@ impl Decode {
         // What had the focus outside the menu as it opened: kept while the menu shows.
         let opener = state.opener(ui);
         state.dialog.menu = Some((ui.ctx().cumulative_pass_nr(), opener));
-        if ui.button("Add decoder…").clicked() {
+        if menu_item(ui, true, Button::new("Add decoder…")) {
             state.add_decoder(ui);
         }
         let words = match mine {
             true => "Use my settings",
             false => "Use the recording's settings",
         };
-        if ui.add_enabled(can, Button::new(words)).clicked() {
+        if menu_item(ui, can, Button::new(words)) {
             state.dialog.switch = Some(!mine);
             ui.ctx().request_repaint();
         }
@@ -2645,10 +2659,10 @@ fn name_controls(
     Popup::menu(&m).show(|ui| {
         let up = place.is_some_and(|k| k > 0);
         let down = place.is_some_and(|k| k + 1 < count);
-        if ui.add_enabled(up, Button::new("Move up")).clicked() {
+        if menu_item(ui, up, Button::new("Move up")) {
             asked = place.map(|k| Named::Move(k - 1));
         }
-        if ui.add_enabled(down, Button::new("Move down")).clicked() {
+        if menu_item(ui, down, Button::new("Move down")) {
             asked = place.map(|k| Named::Move(k + 1));
         }
         let remove = ui.button("Remove");
@@ -2657,6 +2671,7 @@ fn name_controls(
             .clicked()
         {
             asked = Some(Named::Remove);
+            ui.close();
         }
     });
     m.on_hover_text(format!("More for {label}"));

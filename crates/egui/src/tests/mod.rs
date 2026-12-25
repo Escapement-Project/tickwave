@@ -5,6 +5,7 @@
 mod annotate;
 #[cfg(feature = "decode")]
 mod cite;
+mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
 mod ease;
@@ -586,6 +587,8 @@ pub struct Host {
     pub now: Option<i64>,
     /// Whether a zoom step eases: off but in the tests of the ease.
     pub motion: bool,
+    /// Whether an answer holds the window's statistics; on, as a graph's does by default.
+    pub window_statistics: bool,
     /// What the graph's response said it drew, through `Graph::shown`.
     pub shown: Option<crate::Shown>,
     /// A span lit from elsewhere, in axis ticks.
@@ -620,6 +623,8 @@ pub struct Host {
     pub empty_notes: Option<&'static str>,
     /// Whether every note's bounds are ruled across the rows (`Graph::note_rules`).
     pub note_rules: bool,
+    /// Where a menu lies over the graph.
+    pub covered: Option<Rect>,
     /// The overlays the graph draws, where a test chooses them (`Graph::overlays`).
     pub overlays: Option<Vec<Overlay>>,
     /// A decoded item's span the graph zooms to in the next frame (`Graph::frame`).
@@ -683,6 +688,7 @@ pub fn harness_sized(
         strip_changed: false,
         now: None,
         motion: false,
+        window_statistics: true,
         shown: None,
         decoded: Default::default(),
         lit: None,
@@ -700,6 +706,7 @@ pub fn harness_sized(
         notes: None,
         empty_notes: None,
         note_rules: false,
+        covered: None,
         overlays: None,
         frame: None,
         shape: None,
@@ -742,6 +749,7 @@ pub fn harness_sized(
                 .extras(host.extras)
                 .now(host.now)
                 .motion(host.motion)
+                .window_statistics(host.window_statistics)
                 .decoded_paint(&decoded)
                 .lit(host.lit.clone())
                 .probe(host.probe)
@@ -801,6 +809,11 @@ pub fn harness_sized(
             host.scroll_left += ui.input(|i| i.smooth_scroll_delta);
             host.changed |= response.changed();
             host.shown = Graph::shown(&response);
+            if let Some(over) = host.covered {
+                egui::Area::new(egui::Id::unique("over the graph"))
+                    .fixed_pos(over.min)
+                    .show(ui.ctx(), |ui| ui.allocate_space(over.size()));
+            }
             host.shape_changes
                 .extend(host.shown.as_ref().and_then(|s| s.shape_change));
             if host.strip {

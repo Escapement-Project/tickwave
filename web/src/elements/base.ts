@@ -3,7 +3,7 @@ import { parseSeries } from "../attributes.ts";
 import { onFaceChange, onFontsLoaded, onPixelRatioChange } from "../face.ts";
 import { resolvePalette, type Palette } from "../palette.ts";
 import type { Colour } from "../roles.ts";
-import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, sourceFor } from "../registry.ts";
+import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, keepOpen, sourceFor, type BundledRead } from "../registry.ts";
 import { formatCount } from "../readouts.ts";
 import { named, type RecordingInfo, type Source } from "../source.ts";
 import { STALL_MS } from "../render/plot.ts";
@@ -112,9 +112,25 @@ export async function loadAnnotations(recording: URL, annotations: string | null
   }
 }
 
+/** What each read of a bundled sidecar resolves to: one index of it for every element. */
+const resolved = new WeakMap<BundledRead, Promise<Resolved>>();
+
 /** As `loadAnnotations`, rejecting where they don't read: a read of more of a bundled sidecar
  * that fails leaves what was read before. */
 export async function readAnnotations(recording: URL, annotations: string | null, text: string | null, span: readonly [number, number] | null): Promise<Resolved> {
+  if (annotations || text !== null) return resolve(recording, annotations, text, null);
+  const read = await bundledIn(recording, span);
+  if (!read) return resolve(recording, null, null, null);
+  let r = resolved.get(read);
+  if (!r) {
+    resolved.set(read, (r = resolve(recording, null, null, read)));
+    r.catch(() => resolved.delete(read));
+  }
+  return r;
+}
+
+/** The sidecar at `annotations`, or whose hand-written file is `text`, or bundled as far as `read`. */
+async function resolve(recording: URL, annotations: string | null, text: string | null, read: BundledRead | null): Promise<Resolved> {
   let list: Annotation[];
   let declared: Declared = NONE_DECLARED;
   let decode: Decode = NO_DECODE;
@@ -129,7 +145,6 @@ export async function readAnnotations(recording: URL, annotations: string | null
     decode = { analyses: sidecar.analyses ?? [], pending: sidecar.pending ?? [], generators: sidecar.generators ?? [] };
     notes = sidecar.notes ?? [];
   } else {
-    const read = await bundledIn(recording, span);
     list = read?.annotations ?? [];
     declared = read?.declared ?? NONE_DECLARED;
     decode = { analyses: read?.analyses ?? [], pending: read?.pending ?? [], generators: read?.generators ?? [] };
@@ -184,6 +199,19 @@ export abstract class TickwaveElement extends HTMLElement {
 
   disconnectedCallback(): void {
     for (const u of this.#unsubscribe.splice(0)) u();
+    this.showsRecording(null);
+  }
+
+  /** The recording the element keeps open, and what lets it go. */
+  #kept: { readonly src: string; readonly letGo: () => void } | null = null;
+
+  /** Keeps the recording at `src` open, as the element shows it, in place of the one before; null
+   * for none. */
+  protected showsRecording(src: string | null): void {
+    const url = src === null ? null : absolute(src);
+    if (this.#kept?.src === url?.href) return;
+    this.#kept?.letGo();
+    this.#kept = url && { src: url.href, letGo: keepOpen(url) };
   }
 
   attributeChangedCallback(name: string, old: string | null, value: string | null): void {
@@ -298,6 +326,7 @@ export abstract class TickwaveElement extends HTMLElement {
   /** Forgets the problems and notes reported so far: a notice is about the recording or sidecar it
    * came from, and a new one starts without it. */
   protected clearProblems(): void {
+    this.#attributeProblems.clear();
     this.#reportedErrors.clear();
     this.#notes.clear();
     this.#leftOut = null;
@@ -307,6 +336,21 @@ export abstract class TickwaveElement extends HTMLElement {
   /** Forgets one problem, once what it was about has gone. */
   protected forgetProblem(message: string): void {
     if (this.#reportedErrors.delete(message)) this.#showNotice();
+  }
+
+  /** The problem said of each attribute's value, by the attribute's name. */
+  readonly #attributeProblems = new Map<string, string>();
+
+  /** Says `problem` of attribute `name`'s value, in place of what was said of the value before it;
+   * with null, that is forgotten. */
+  protected attributeProblem(name: string, problem: string | null): void {
+    const was = this.#attributeProblems.get(name) ?? null;
+    if (was === problem) return;
+    if (was !== null) this.forgetProblem(was);
+    this.#attributeProblems.delete(name);
+    if (problem === null) return;
+    this.#attributeProblems.set(name, problem);
+    this.fail(new Error(problem));
   }
 
   /** Says a read has run `ms` and is still going, or with null that none is. A problem or a note
@@ -362,8 +406,9 @@ export abstract class TickwaveElement extends HTMLElement {
           : `${shown[0]} (and ${shown.length - 1} more ${shown.length === 2 ? word : `${word}s`}; see the console)`;
   }
 
-  protected emit(name: string, detail: unknown): void {
-    this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
+  /** False where the page cancelled it, for an event it can. */
+  protected emit(name: string, detail: unknown, cancelable = false): boolean {
+    return this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true, cancelable }));
   }
 
   /** The persistence views last told, as JSON; null before the first since `forgetPersistences`. */

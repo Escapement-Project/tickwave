@@ -7,7 +7,7 @@ use escapement_tickwave_egui::view::format::header::{Kept, Offset, RateOrigin, S
 use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::readouts::{
-    format_bytes, format_interval, format_source_interval,
+    format_bytes, format_interval, format_source_interval, format_tick,
 };
 use escapement_tickwave_egui::view::{ChannelKind, Recording};
 
@@ -123,10 +123,7 @@ pub fn rows(d: &Described) -> Vec<(String, String)> {
     let mut rows = vec![
         ("Recording".into(), title.unwrap_or(&d.name).to_owned()),
         ("Length".into(), format_interval(d.length, d.timebase, step)),
-        (
-            "One tick".into(),
-            format_source_interval(1, d.timebase, step),
-        ),
+        ("One tick".into(), format_tick(d.timebase, step)),
         ("Channels".into(), channels.join(", ")),
     ];
     if let Some(bytes) = d.bytes {
@@ -140,6 +137,11 @@ pub fn rows(d: &Described) -> Vec<(String, String)> {
             .filter(|part| !part.is_empty())
             .collect();
         rows.push(("From".into(), from.join(", ")));
+        // A capture trimmed at its start: its own time where the recording's 0 is.
+        if s.origin < 0 {
+            let into = format_interval(s.origin.saturating_neg(), d.timebase, step);
+            rows.push(("Starts".into(), format!("{into} into the capture")));
+        }
         // A merged recording's source keeps the metadata of the recording it came from.
         rows.extend(
             entries(&s.meta)
@@ -254,6 +256,7 @@ mod tests {
                 h.files = (s["files"].as_array().into_iter().flatten())
                     .map(|f| f.as_str().unwrap().to_owned())
                     .collect();
+                h.origin = s["origin"].as_i64().unwrap_or(0);
                 h.stretch = (!s["stretch"].is_null()).then(|| ratio(&s["stretch"]));
                 h.title = text(&s["title"]);
                 h.meta = map_of(&s["meta"]);

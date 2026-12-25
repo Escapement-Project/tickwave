@@ -474,6 +474,18 @@ test("in List, up and down move along the rows and Enter selects one, the plot m
   expect(row.label).toContain(it.label);
 });
 
+test("Enter in a List with no row marked takes its first", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await view.locator(".panel-open").click();
+  await view.locator("[role=tab]", { hasText: "List" }).click();
+  const rows = view.locator(".panel .rows");
+  const first = parseFloat((await rows.locator("[role=option]").first().getAttribute("aria-label"))!);
+  expect(await item(view)).toBeNull();
+  await rows.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await item(view))?.start).toBe(Math.round(first * 1e6));
+});
+
 test("the stepper's › and ‹ step through the selected item's kind, moving the plot to an item off screen; a click on a track never moves it", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
@@ -1399,7 +1411,7 @@ test("every ⋯ menu opens from its button by the arrows, moves by them, takes a
   // The toolbar's items name their keys, and Enter takes one: Zoom in narrows the window.
   await menuButton(view, "toolbar").focus();
   await page.keyboard.press("ArrowDown");
-  expect(await menuItems(view, "toolbar").evaluateAll((es) => es.map((e) => e.getAttribute("aria-keyshortcuts")))).toEqual(["Home", "ArrowUp", "ArrowDown", null, null]);
+  expect(await menuItems(view, "toolbar").evaluateAll((es) => es.map((e) => e.getAttribute("aria-keyshortcuts")))).toEqual(["Home", "ArrowUp", "ArrowDown", null, null, null]);
   expect(await menuItems(view, "toolbar").locator(".keys").allTextContents()).toEqual(["Home", "↑", "↓"]);
   const before = await win(view);
   await page.keyboard.press("ArrowDown");
@@ -1518,6 +1530,29 @@ test.describe("at 1280, a view wider than --tickwave-panel-beside", () => {
       await page.goto("about:blank");
     }
   });
+});
+
+test("a span dragged over a decoded track starts on the channels' edge near it", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=377118000%20377122000`);
+  await clickTrack(page, view, 377_120_000);
+  const { start } = await picked(view);
+  await view.evaluate((v, t) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(t - 1_000, t + 1_000), start);
+  await settled(view);
+  const track = (await view.locator('[part="row-handle"]').last().boundingBox())!;
+  const x = await view.evaluate((v, t) => {
+    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const at = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(x);
+    const [a, b] = [c.x + c.width * 0.4, c.x + c.width * 0.6];
+    return a + ((t - at(a)) / (at(b) - at(a))) * (b - a);
+  }, start);
+  await page.keyboard.down("Shift");
+  // From its right: the other channel has an edge a tick before it.
+  await page.mouse.move(x + 4, track.y + 16);
+  await page.mouse.down();
+  await page.mouse.move(x + 150, track.y + 16, { steps: 3 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { selection: { start: number } | null }).selection?.start)).toBe(start);
 });
 
 test("the List lists the selection's items, decoded for it whatever the window; a row selects its item, bringing it into view; back on the window, the span is let go", async ({ page }) => {

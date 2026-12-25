@@ -2,7 +2,7 @@
 // a row. The native viewer gives the same rows, both held to testdata/view/facts.json.
 
 import type { Channel, RecordingInfo } from "tickwave";
-import { formatBytes, formatInterval, formatSourceInterval } from "../web/src/readouts.ts";
+import { formatBytes, formatInterval, formatSourceInterval, formatTick } from "../web/src/readouts.ts";
 import { axisTick, IDENTITY, readingStep, type Ratio } from "../web/src/source.ts";
 
 /** A channel as the details list it: its name, an analog one's unit, and how it was moved, and
@@ -26,12 +26,14 @@ export function recordingFacts(info: RecordingInfo, name: string): [string, stri
     ["Recording", info.title || name],
     ["Length", formatInterval(info.length, info.timebase, readingStep(info))],
     // A merged recording's sources tick at their own rates: the finest one's tick.
-    ["One tick", formatSourceInterval(1, info.timebase, readingStep(info))],
+    ["One tick", formatTick(info.timebase, readingStep(info))],
     ["Channels", info.channels.map((c, i) => channelFacts(c, info.timebase, readingStep(info, [i]))).join(", ")],
   ];
   if (info.bytes !== undefined) rows.push(["Size", formatBytes(info.bytes)]);
   for (const source of info.sources ?? []) {
     rows.push(["From", [source.title, source.format, ...source.files].filter(Boolean).join(", ")]);
+    // A capture trimmed at its start: its own time where the recording's 0 is.
+    if (source.origin < 0) rows.push(["Starts", `${formatInterval(-source.origin, info.timebase, readingStep(info))} into the capture`]);
     // A merged recording's source keeps the metadata of the recording it came from.
     for (const [k, v] of Object.entries(source.meta ?? {})) rows.push([k, v]);
     if (source.rate === "inferred") rows.push(["Sample rate", "inferred from the edges"]);

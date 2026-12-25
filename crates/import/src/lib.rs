@@ -1,13 +1,16 @@
 pub mod capture;
 pub mod codes;
 pub mod convert;
+pub mod derive;
 pub mod drift;
 pub mod input;
+mod levels;
 pub mod merge;
 pub mod recording;
 pub mod repair;
 pub mod saleae;
 pub mod shape;
 pub mod sigrok;
+mod text;
 pub mod vcd;
 pub mod zipped;

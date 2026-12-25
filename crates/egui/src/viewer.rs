@@ -16,13 +16,14 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::format::snapshot::Snapshot;
 use escapement_tickwave_view::overlay::Overlay;
 use escapement_tickwave_view::probe::{self, Known, Pulse};
+use escapement_tickwave_view::readouts::finest_step;
 use escapement_tickwave_view::scale::ValueRange;
-use escapement_tickwave_view::spans::ChannelPlace;
+use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{
     Answer, Bytes, Cache, ChannelInfo, Error, MarkerQuery, Query, Recording,
 };
 
-use crate::cursors::{PendingSnap, Snap};
+use crate::cursors::{Found, PendingSeek, SEEKS, Seek};
 use crate::graph;
 use crate::state::Window;
 
@@ -75,6 +76,8 @@ pub(crate) struct Request {
     pub strip: Option<(usize, u32)>,
     /// The lanes' columns over the extent, which a lane draws past `around`.
     pub fallbacks: Vec<(usize, u32)>,
+    /// The answer holds the window's statistics, before the selection's.
+    pub measures_window: bool,
     pub selection: Option<Range<i64>>,
     pub markers: MarkerQuery,
 }
@@ -90,7 +93,7 @@ impl Request {
     pub(crate) fn query(&self, extent: Option<&Range<i64>>, live: bool) -> Query {
         let window = self.window.resolve(extent, self.now);
         let mut q = Query::new(window.clone(), self.columns);
-        q.statistics = std::iter::once(window)
+        q.statistics = (self.measures_window.then_some(window).into_iter())
             .chain(self.selection.clone())
             .collect();
         q.channels = self.channels.clone();
@@ -152,6 +155,8 @@ pub(crate) struct Measured {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Landed {
     Measured(Measured),
+    /// The channel isn't known at the tick asked, so no pulse holds it.
+    Outside,
     /// It failed: the row's own query reports why.
     Failed,
 }
@@ -160,6 +165,8 @@ pub(crate) enum Landed {
 #[derive(Clone, Debug)]
 pub(crate) struct Facts {
     pub timebase: Ratio,
+    /// The finest source's tick, in the recording's: what a time tied to no channel reads to.
+    pub step: Ratio,
     pub channels: Arc<[ChannelInfo]>,
     /// The recording has annotations, read or not, its aliases of decoded items among them: the
     /// graph shows its lane of notes where `Notes::Annotated` asks.
@@ -200,11 +207,9 @@ impl Facts {
         });
         Self {
             timebase: r.timebase(),
+            step: finest_step(r.timebase(), r.sources()),
             channels: r.channels().into(),
-            // A sidecar of aliases alone has no marker until a decode resolves one. Where there is
-            // no marker, `decoded_aliases` reads nothing: a file without a bundle has none to read,
-            // and a host's sidecar or a writer's annotations are read already.
-            markers: r.has_markers() || r.decoded_aliases().is_ok_and(|a| !a.is_empty()),
+            markers: r.annotated(),
             live,
             length: r.length(),
             roles: r.roles().unwrap_or_default().into(),
@@ -223,21 +228,22 @@ struct Job {
     held: Option<Held>,
 }
 
-struct SnapJob {
-    query: Snap,
+struct SeekJob {
+    seek: Seek,
     cancel: Arc<AtomicBool>,
-    answer: Sender<Option<i64>>,
+    answer: Sender<Found>,
 }
 
+/// The edges the cursors look for.
 #[derive(Default)]
-struct Snaps {
-    pending: [Option<SnapJob>; 2],
+struct Seeks {
+    pending: [Option<SeekJob>; SEEKS],
     running: Option<Arc<AtomicBool>>,
 }
 
-impl Snaps {
+impl Seeks {
     fn cancel(&mut self) {
-        self.pending = [None, None];
+        self.pending = Default::default();
         if let Some(cancel) = &self.running {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -311,7 +317,7 @@ struct Slot {
     no_sketch: bool,
     /// The file is let go of until `reopen`: the query thread runs nothing.
     released: bool,
-    snaps: Snaps,
+    seeks: Seeks,
     /// The newest pulse a graph asked to have measured, not yet started, by its ask's number.
     measure: Option<(u64, Measure)>,
     /// The measurement running, which a newer ask or `cancel_measure` cancels.
@@ -350,7 +356,7 @@ impl Slot {
     fn put(&mut self, recording: Recording) -> u64 {
         self.replaces += 1;
         self.replace = Some((self.replaces, recording));
-        self.snaps.cancel();
+        self.seeks.cancel();
         #[cfg(feature = "live")]
         {
             self.finished_live |= self.facts.live;
@@ -671,7 +677,7 @@ impl Viewer {
                 no_sketch: false,
                 released: false,
                 measure: None,
-                snaps: Snaps::default(),
+                seeks: Seeks::default(),
                 measuring: None,
                 measured: None,
                 measures: 0,
@@ -801,7 +807,7 @@ impl Viewer {
         let bytes = {
             let mut slot = self.shared.slot();
             slot.released = true;
-            slot.snaps.cancel();
+            slot.seeks.cancel();
             if let Some(cancel) = &slot.running {
                 cancel.store(true, Ordering::Relaxed);
             }
@@ -813,8 +819,9 @@ impl Viewer {
         bytes.release();
     }
 
-    /// The latest answer: the window's and the selection's statistics for a host's panel, and the
-    /// marker pages its `Extras` asked for.
+    /// The latest answer: the window's statistics, where the graph asks for them
+    /// (`Graph::window_statistics`), and the selection's for a host's panel, and the marker pages its
+    /// `Extras` asked for.
     pub fn answer(&self) -> Option<Arc<Answer>> {
         self.shared
             .slot()
@@ -866,14 +873,14 @@ impl Viewer {
     }
 
     /// Has the query thread read the recording with each of `moves`' channels moved, in place of
-    /// the moves it had (`Recording::moved`), before the next query. Cancels what runs, a snap
-    /// and a measurement too, and has the graph ask again. It doesn't wait.
+    /// the moves it had (`Recording::moved`), before the next query. Cancels what runs, an edge
+    /// search and a measurement too, and has the graph ask again. It doesn't wait.
     pub(crate) fn shape(&self, moves: Vec<(usize, i64)>) {
         let mut slot = self.shared.slot();
         let moves: Moves = moves.into();
         slot.asked = Some(Arc::clone(&moves));
         slot.moving = Some(moves);
-        slot.snaps.cancel();
+        slot.seeks.cancel();
         slot.measure = None;
         if let Some((_, cancel)) = &slot.measuring {
             cancel.store(true, Ordering::Relaxed);
@@ -1011,20 +1018,22 @@ impl Viewer {
         }
     }
 
-    pub(crate) fn snap(&self, index: usize, query: Snap) -> PendingSnap {
+    /// Looks for an edge before any query, in the place of the last search `index` where that
+    /// hasn't started.
+    pub(crate) fn seek(&self, index: usize, seek: Seek) -> PendingSeek {
         let (send, answer) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let mut slot = self.shared.slot();
         if !slot.released && slot.replace.is_none() {
-            slot.snaps.pending[index] = Some(SnapJob {
-                query,
+            slot.seeks.pending[index] = Some(SeekJob {
+                seek,
                 cancel: Arc::clone(&cancel),
                 answer: send,
             });
         }
         drop(slot);
         self.shared.wake.notify_all();
-        PendingSnap { answer, cancel }
+        PendingSeek { answer, cancel }
     }
 
     /// Told apart from every other viewer in the process.
@@ -1177,7 +1186,7 @@ impl Drop for Viewer {
     fn drop(&mut self) {
         let mut slot = self.shared.slot();
         slot.stopped = true;
-        slot.snaps.cancel();
+        slot.seeks.cancel();
         if let Some(cancel) = &slot.running {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -1220,8 +1229,8 @@ fn answer(shared: &Shared) {
                     slot = shape_job(shared, slot, moves);
                     continue;
                 }
-                if let Some(snap) = slot.snaps.pending.iter_mut().find_map(Option::take) {
-                    slot = snap_job(shared, slot, snap);
+                if let Some(seek) = slot.seeks.pending.iter_mut().find_map(Option::take) {
+                    slot = seek_job(shared, slot, seek);
                     continue;
                 }
                 if let Some((ask, m)) = slot.measure.take() {
@@ -1327,28 +1336,30 @@ fn shape_job<'s>(
     slot
 }
 
-/// Finds the edge a cursor snaps to for `snap`, unless it is cancelled, and sends it to the graph
-/// that asked.
-fn snap_job<'s>(
+/// Finds the edge `job` looks for, unless it is cancelled, and sends it to the graph that asked.
+fn seek_job<'s>(
     shared: &'s Shared,
     mut slot: MutexGuard<'s, Slot>,
-    snap: SnapJob,
+    job: SeekJob,
 ) -> MutexGuard<'s, Slot> {
-    if snap.cancel.load(Ordering::Relaxed) {
+    if job.cancel.load(Ordering::Relaxed) {
         return slot;
     }
-    slot.snaps.running = Some(Arc::clone(&snap.cancel));
+    slot.seeks.running = Some(Arc::clone(&job.cancel));
     drop(slot);
-    let edge = catch_unwind(AssertUnwindSafe(|| {
-        snap.query.find(&shared.read(), &snap.cancel)
-    }))
-    .ok()
-    .and_then(Result::ok)
-    .flatten();
+    let found = catch_unwind(AssertUnwindSafe(|| {
+        job.seek.find(&shared.read(), &job.cancel)
+    }));
     slot = shared.slot();
-    slot.snaps.running = None;
-    let edge = edge.filter(|_| !snap.cancel.load(Ordering::Relaxed));
-    if snap.answer.send(edge).is_ok() {
+    slot.seeks.running = None;
+    let found = match found {
+        _ if job.cancel.load(Ordering::Relaxed) => Found::Dropped,
+        Ok(Ok(Some((tick, channel)))) => Found::Edge(tick, channel),
+        Ok(Ok(None)) => Found::None,
+        Ok(Err(e)) => Found::Failed(e.to_string()),
+        Err(_) => Found::Failed("the search stopped on a fault".into()),
+    };
+    if job.answer.send(found).is_ok() {
         shared.ctx.request_repaint();
     }
     slot
@@ -1379,7 +1390,8 @@ fn measure_job<'s>(
     // waiting on it, and the row's own query reports why.
     if !cancel.load(Ordering::Relaxed) {
         let landed = match done {
-            Ok(Ok(found)) => Landed::Measured(found),
+            Ok(Ok(Some(found))) => Landed::Measured(found),
+            Ok(Ok(None)) => Landed::Outside,
             _ => Landed::Failed,
         };
         slot.measured = Some((ask, landed));
@@ -1478,9 +1490,13 @@ fn query_job(shared: &Shared, job: Job, live: bool) {
 }
 
 /// `m`'s pulse with the edges it lacks found in `r`, the span its channel is known over around
-/// `m.tick` and the gaps bounding that span.
-fn measure(r: &Recording, m: &Measure, cancel: &AtomicBool) -> Result<Measured, Error> {
+/// `m.tick` and the gaps bounding that span. None where the channel isn't known at `m.tick`: a
+/// column its data starts in is drawn from there, and its first ticks lie outside it.
+fn measure(r: &Recording, m: &Measure, cancel: &AtomicBool) -> Result<Option<Measured>, Error> {
     let place = r.known(m.channel)?;
+    if known_spans(&place, m.tick, m.tick.saturating_add(1)).is_empty() {
+        return Ok(None);
+    }
     let known = probe::known_span(&place, Some(m.tick)).ok_or(Error::NoChannel(m.channel))?;
     let pulse = probe::complete_pulse(r, m.channel, &m.pulse, m.after, known, cancel)?;
     let gaps = match place {
@@ -1491,13 +1507,13 @@ fn measure(r: &Recording, m: &Measure, cancel: &AtomicBool) -> Result<Measured, 
         gaps.iter().any(|g| g.to == known.start.axis),
         gaps.iter().any(|g| g.from == known.end.axis),
     );
-    Ok(Measured {
+    Ok(Some(Measured {
         channel: m.channel,
         pulse,
         known,
         lost,
         length: r.length(),
-    })
+    }))
 }
 
 /// The sketch of `job`'s request, held for frames to draw until an answer lands, unless the job
@@ -1549,7 +1565,7 @@ mod tests {
     use escapement_tickwave_view::format::model::Ratio;
     use escapement_tickwave_view::{Cache, MarkerQuery, Recording};
 
-    use super::{Facts, Held, Job, Request, Slot, Snaps};
+    use super::{Facts, Held, Job, Request, Seeks, Slot};
     use crate::Window;
 
     fn slot(issued: u64, held: Option<Held>) -> Slot {
@@ -1579,6 +1595,7 @@ mod tests {
             replaced: 0,
             facts: Facts {
                 timebase: Ratio::ONE,
+                step: Ratio::ONE,
                 channels: Arc::new([]),
                 markers: false,
                 live: true,
@@ -1597,7 +1614,7 @@ mod tests {
             idle: false,
             no_sketch: false,
             released: false,
-            snaps: Snaps::default(),
+            seeks: Seeks::default(),
             measure: None,
             measuring: None,
             measured: None,
@@ -1627,6 +1644,7 @@ mod tests {
             flags: Vec::new(),
             strip: None,
             fallbacks: Vec::new(),
+            measures_window: true,
             selection: None,
             markers: MarkerQuery::default(),
         };

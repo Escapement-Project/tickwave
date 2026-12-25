@@ -127,6 +127,17 @@ enum Listed {
     Pick(usize),
 }
 
+/// Whether the item `item` of the menu `ui` is in was chosen this frame, which closes the menu:
+/// egui's own closes on a click alone, and stays open where a key presses an item. `Decode::menu`'s
+/// items do so, and a host's beside them can.
+pub fn menu_item(ui: &mut Ui, enabled: bool, item: impl Widget) -> bool {
+    let clicked = ui.add_enabled(enabled, item).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
 /// The rows a view `view` points tall shows whole, rows `ROW` tall `gap` apart.
 fn rows_shown(view: f32, gap: f32) -> usize {
     ((view + gap) / (ROW + gap)).floor().max(0.0) as usize
@@ -135,7 +146,7 @@ fn rows_shown(view: f32, gap: f32) -> usize {
 /// The List's key this frame, from row `at` (the active row, else the selected item's), of
 /// `total`, `shown` of them in view: ↑ ↓ a row, PageUp PageDown a page (the rows shown less one, at
 /// least one), Home End the first and last, all held to the list's ends; ↑ and ↓ from none go to
-/// the first. Enter selects `at`.
+/// the first. Enter selects `at`, or from none the first.
 fn list_key(ui: &Ui, at: Option<usize>, total: usize, shown: usize) -> Option<Listed> {
     let last = total.checked_sub(1)?;
     let page = shown.saturating_sub(1).max(1);
@@ -156,7 +167,7 @@ fn list_key(ui: &Ui, at: Option<usize>, total: usize, shown: usize) -> Option<Li
         Key::PageUp => at.map_or(0, |k| k.saturating_sub(page)),
         Key::Home => 0,
         Key::End => last,
-        _ => return at.map(Listed::Pick),
+        _ => return Some(Listed::Pick(at.unwrap_or(0))),
     };
     Some(Listed::Move(to.min(last)))
 }
@@ -470,10 +481,10 @@ impl PanelState {
     }
 
     fn output_menu(&self, ui: &mut Ui, copy: &str, save: &str) -> Option<Output> {
-        if ui.button(copy).clicked() {
+        if menu_item(ui, true, Button::new(copy)) {
             return Some(Output::Copy);
         }
-        (self.export_enabled && ui.button(save).clicked()).then_some(Output::Save)
+        (self.export_enabled && menu_item(ui, true, Button::new(save))).then_some(Output::Save)
     }
 
     /// The items of `id`'s kind just before and after it, as the panel's index of analysis `a`'s
@@ -1658,7 +1669,7 @@ impl<'a> Panel<'a> {
         ui.horizontal_wrapped(|ui| {
             ui.label(self.quiet(cite.clone()));
             ui.menu_button(self.text("⋯"), |ui| {
-                if ui.button("Copy the citation").clicked() {
+                if menu_item(ui, true, Button::new("Copy the citation")) {
                     ui.ctx().copy_text(cite.clone());
                 }
                 if let Some(output) =
@@ -1668,7 +1679,7 @@ impl<'a> Panel<'a> {
                     let name = export_name(self.analyses[a].id, "-item.txt", "item.txt");
                     output.write(ui.ctx(), &mut self.state.export, name, sel.as_text());
                 }
-                if ui.button("Zoom to it").clicked() {
+                if menu_item(ui, true, Button::new("Zoom to it")) {
                     frame = true;
                 }
             })

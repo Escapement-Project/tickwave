@@ -4,24 +4,28 @@
 //! next run of items, and the spool goes with the worker's end. A capture added to a merge is
 //! converted the same way.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use eframe::egui;
+use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::Capture as Captured;
-use escapement_tickwave_import::convert::{self, Pass, Settings, Step};
+use escapement_tickwave_import::convert::{self, Found, Pass, Settings, Step};
+use escapement_tickwave_import::sigrok::Skipped;
+use tempfile::NamedTempFile;
 
 use crate::capture::Capture;
-use crate::capture_list::First;
+use crate::capture_list::{Adding, First};
 use crate::capture_words::{
     capture_name, failed, left_out, no_channels, pass_count, pass_label, unread,
 };
 use crate::explain::Failure;
-use crate::files::{CaptureFiles, Kind};
-use crate::save::Origin;
-use crate::source::{self, Item, Source};
+use crate::files::{CaptureFiles, Kind, beside_capture};
+use crate::save::{Carrying, Origin};
+use crate::sidecar::Sidecar;
+use crate::source::{self, Hand, Item, Source};
 use crate::spool;
 
 /// How far a conversion has got, which the toolbar's line says, and the flag Cancel sets.
@@ -146,7 +150,11 @@ pub fn convert(
             }
         }
     };
-    let described = captured.describe().map_err(|e| unread(&e))?;
+    let mut described = captured.describe().map_err(|e| unread(&e))?;
+    let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
+    (described.skipped).extend(
+        (beside_capture(&names).into_iter()).map(|(name, reason)| Skipped { name, reason }),
+    );
     if described.channels.is_empty() {
         let skipped = (described.skipped.iter())
             .map(|s| (s.name.clone(), s.reason.clone()))
@@ -159,21 +167,10 @@ pub fn convert(
     let channels: Vec<(String, String)> = (described.channels.iter())
         .map(|c| (c.name.clone(), c.name.clone()))
         .collect();
-    let failed = |e: &dyn std::fmt::Display| Unconverted::Failed(e.to_string());
-    let mut spool = spool::create(spools).map_err(|e| failed(&e))?;
-    let started = Instant::now();
-    let converted = captured
-        .convert(
-            &channels,
-            None,
-            &Settings::default(),
-            progress,
-            spool.as_file_mut(),
-        )
-        .map_err(|e| failed(&e))?;
-    let seconds = started.elapsed().as_secs_f64();
-    let size = (spool.as_file().metadata()).map_or(0, |m| m.len());
     let recording = format!("{}.tickwave", chosen.stem);
+    let (spool, found, header) =
+        write(&captured, &channels, &Settings::default(), spools, progress)
+            .map_err(Unconverted::Failed)?;
     let converted_source = source::Converted {
         spool,
         name: recording.clone(),
@@ -184,13 +181,105 @@ pub fn convert(
         name: capture_name(chosen.kind, &chosen.stem, first),
         recording,
         described,
-        found: (converted.codes, size, seconds),
+        found,
         origin: Arc::new(Origin {
             captured,
             files: items.to_vec(),
         }),
+        header: Arc::new(header),
+        added: Adding::default(),
     };
     Ok((Source::Converted(Arc::new(converted_source)), first))
+}
+
+/// `captured`'s `channels` converted with `settings` into a spool file in `spools`: the file; each
+/// analog channel's codes, the recording's size and the seconds it took; and the recording's
+/// header. Or why not.
+#[expect(clippy::type_complexity)]
+fn write(
+    captured: &Captured,
+    channels: &[(String, String)],
+    settings: &Settings,
+    spools: &Path,
+    progress: &Progress,
+) -> Result<(NamedTempFile, (Found, u64, f64), Header), String> {
+    let mut spool = spool::create(spools).map_err(|e| e.to_string())?;
+    let started = Instant::now();
+    let converted = captured
+        .convert(channels, None, settings, progress, spool.as_file_mut())
+        .map_err(|e| e.to_string())?;
+    let seconds = started.elapsed().as_secs_f64();
+    let size = (spool.as_file().metadata()).map_or(0, |m| m.len());
+    Ok((spool, (converted.codes, size, seconds), converted.header))
+}
+
+/// A capture converted again to add a channel worked out from its own.
+pub struct Again {
+    pub first: First,
+    /// The folder the capture is in.
+    pub beside: PathBuf,
+    /// The notes and decoders on it, held to the recording they were made on.
+    pub carrying: Option<Carrying>,
+}
+
+/// `again` converted into a spool file in `spools` and opened, with its notes and decoders, whose
+/// recording it now is.
+pub fn again(
+    ctx: &egui::Context,
+    again: Again,
+    spools: &Path,
+    progress: &Progress,
+) -> Result<Capture, Failure> {
+    let Again {
+        mut first,
+        beside,
+        carrying,
+    } = again;
+    let channels: Vec<(String, String)> = (first.described.channels.iter())
+        .map(|c| (c.name.clone(), c.name.clone()))
+        .collect();
+    let settings = Settings {
+        units: first.added.units.clone(),
+        derived: first.added.derived.clone(),
+        ..Settings::default()
+    };
+    let (spool, found, header) = write(
+        &first.origin.captured,
+        &channels,
+        &settings,
+        spools,
+        progress,
+    )
+    .map_err(|why| Failure::Other {
+        message: failed(&why, false),
+    })?;
+    (first.found, first.header) = (found, Arc::new(header));
+    let source = Source::Converted(Arc::new(source::Converted {
+        spool,
+        name: first.recording.clone(),
+        beside,
+    }));
+    reopened(ctx, source, first, carrying)
+}
+
+/// `first`'s recording `source` opened to be shaped, with the notes and decoders `carrying`.
+pub fn reopened(
+    ctx: &egui::Context,
+    source: Source,
+    first: First,
+    carrying: Option<Carrying>,
+) -> Result<Capture, Failure> {
+    let id = |h: &Header| h.content_id.to_string();
+    let hand = carrying.map(|c| {
+        Hand::Read(Arc::new(Sidecar {
+            path: source.path(),
+            hand: c.hand.replace(&id(&c.header), &id(&first.header)),
+            files: Vec::new(),
+        }))
+    });
+    let mut capture = Capture::open_source(ctx, source, hand)?;
+    capture.start_shaping(first);
+    Ok(capture)
 }
 
 /// The capture `chosen` names among `items`, converted into a spool file in `spools` and opened,

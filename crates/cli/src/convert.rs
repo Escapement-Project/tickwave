@@ -87,6 +87,11 @@ impl Common {
             offsets: self.offsets.clone(),
             keeps: self.keeps.clone(),
             keeps_begin_s: None,
+            derived: [&self.sensors, &self.powers, &self.differences]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect(),
         }
     }
 }

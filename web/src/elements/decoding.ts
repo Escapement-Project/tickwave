@@ -13,6 +13,7 @@ import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tra
 import { sameKey, countedAt, stoppedAt, LANE_PX, NAME_LEFT, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
+import { isMergePreview } from "../merge-preview.ts";
 import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
 import type { DecoderDialog } from "./decoders.ts";
 import { el, scroller } from "./dom.ts";
@@ -653,6 +654,17 @@ export class Decoding {
     this.#panel.el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
   }
 
+  /** Why the view can't decode what it shows, beside "Add decoder…" in the menu and in the panel;
+   * null where it can, or shows nothing. The decode worker reads one file, and a merge's preview is
+   * in none. */
+  get cannot(): { readonly menu: string; readonly panel: string } | null {
+    const src = this.#host.loaded()?.src;
+    if (!src || decodeTarget(src)) return null;
+    return isMergePreview(src)
+      ? { menu: "save the merge first", panel: "A merge decodes once it's saved. Save it, then add a decoder." }
+      : { menu: "not for this recording", panel: "This page can't decode this recording." };
+  }
+
   /** "Add decoder…": the decoder dialog on the list of what can be added, the focus going back to
    * `back` once it closes. Over a recording with nothing decoded, it binds a decode of no tables
    * first, where there is none. */
@@ -674,11 +686,16 @@ export class Decoding {
       this.#panel.openForItem();
       this.#opening = null;
       void this.select({ analysis: box.analysis, key: box.key, start: box.start, end: null, frameEnd: box.end }, false);
-      if (this.#panel.el.getBoundingClientRect().top >= (window.visualViewport?.height ?? window.innerHeight)) this.#host.say(DETAILS_BELOW);
+      if (this.panelBelow()) this.#host.say(DETAILS_BELOW);
       return;
     }
     ++this.#selectSeq;
     this.#none(null, false);
+  }
+
+  /** The panel lies under the screen's foot. */
+  panelBelow(): boolean {
+    return this.#panel.el.getBoundingClientRect().top >= (window.visualViewport?.height ?? window.innerHeight);
   }
 
   /** Nothing selected, with `why` in the panel; `tickwave-item` null where an item was selected,
@@ -855,6 +872,7 @@ export class Decoding {
     const start = at.start ?? known?.start ?? null;
     const end = at.frameEnd ?? known?.frameEnd ?? null;
     this.#opening = start !== null && end !== null ? { start, frameEnd: end } : null;
+    this.#panel.setNote(null);
     this.#panel.open();
     this.#opening = null;
     this.#plot.selectedItem = { analysis: at.analysis, key: at.key, start: start ?? 0 };

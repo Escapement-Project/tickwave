@@ -293,7 +293,7 @@ fn each_broken_rule_is_a_problem_and_its_table_is_left_out() {
         ),
         (
             format!("paint = {{ channel = \"P\", role = \"probe\" }}\n{}", anchored("TCKC:rise")),
-            "paint: \"P\" is a derived channel, which no annotation or analysis paints",
+            "paint: \"P\" is a derived channel, and a view's paint is another channel's",
         ),
         (
             format!("paint = {{ channel = \"TMSC\", role = \"Probe\" }}\n{}", anchored("TCKC:rise")),
@@ -346,7 +346,7 @@ fn each_broken_rule_is_a_problem_and_its_table_is_left_out() {
         ),
         (
             traced("{ channel = \"TMSC\", series = \"Verge\" }"),
-            "\"TMSC\": a series is lower-case letters, digits and '_', starting with a letter",
+            "\"TMSC\": a series is lower-case letters, digits, '_' and '-', starting with a letter",
         ),
         (traced("{ channel = \"TMSC\", colour = \"red\" }"), "\"TMSC\": colour is"),
         (

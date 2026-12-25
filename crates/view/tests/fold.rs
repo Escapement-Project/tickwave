@@ -571,7 +571,12 @@ fn with_header(file: &[u8], edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8
     new.extend_from_slice(&json);
     new.extend_from_slice(&payload[8 + header_len..]);
     let mut out = file[..at].to_vec();
-    record::write_footer(&mut out, 0, &new);
+    record::write_footer(
+        &mut out,
+        0,
+        &new,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     out
 }
 

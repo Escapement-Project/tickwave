@@ -516,12 +516,23 @@ pub(crate) fn check_source(source: &str) -> Option<String> {
 /// The footer record's payload before the header: its length, then the top index's.
 pub const FOOTER_HEAD_LEN: usize = 8;
 
-/// The footer record's payload: the header's JSON, the top index, then the strips. Err with the
-/// size if it passes what a record's u32 length holds.
-pub fn footer_bytes(json: &[u8], top: &[u8], strips: &[u8]) -> Result<Vec<u8>, usize> {
+/// A footer past what a reader takes (FORMAT.md, "Limits").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FooterTooLarge {
+    #[error("the header is {0} bytes, more than the {MAX_DECLARATION} a header holds")]
+    Header(usize),
+    #[error("the footer is {0} bytes, more than the {MAX_FOOTER} a footer holds")]
+    Footer(usize),
+}
+
+/// The footer record's payload: the header's JSON, the top index, then the strips.
+pub fn footer_bytes(json: &[u8], top: &[u8], strips: &[u8]) -> Result<Vec<u8>, FooterTooLarge> {
+    if json.len() > MAX_DECLARATION {
+        return Err(FooterTooLarge::Header(json.len()));
+    }
     let total = FOOTER_HEAD_LEN + json.len() + top.len() + strips.len();
-    if u32::try_from(total + FRAMING).is_err() {
-        return Err(total);
+    if total + FRAMING > MAX_FOOTER {
+        return Err(FooterTooLarge::Footer(total + FRAMING));
     }
     let mut out = Vec::with_capacity(total);
     out.extend_from_slice(&(json.len() as u32).to_le_bytes());
@@ -532,16 +543,17 @@ pub fn footer_bytes(json: &[u8], top: &[u8], strips: &[u8]) -> Result<Vec<u8>, u
     Ok(out)
 }
 
-/// Appends the footer record and the trailer to `out`, whose first byte sits at `at` in the file.
-pub fn write_footer(out: &mut Vec<u8>, at: u64, footer: &[u8]) {
+/// Appends the footer record and the trailer to `out`, whose first byte sits at `at` in the file,
+/// which states `version` in its preamble.
+pub fn write_footer(out: &mut Vec<u8>, at: u64, footer: &[u8], version: Preamble) {
     let footer_offset = at + out.len() as u64;
     write(out, Kind::Footer, &[footer]);
     out.extend_from_slice(
         &Trailer {
             footer_offset,
             footer_len: (footer.len() + FRAMING) as u32,
-            major: Preamble::CURRENT.major,
-            minor: Preamble::CURRENT.minor,
+            major: version.major,
+            minor: version.minor,
         }
         .to_bytes(),
     );

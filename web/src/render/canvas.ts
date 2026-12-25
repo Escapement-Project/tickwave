@@ -25,3 +25,17 @@ export function canvasRatio(width: number, height: number, screen = globalThis.d
   const most = Math.min(LONGEST_SIDE / width, LONGEST_SIDE / height, Math.sqrt(LARGEST_AREA / (width * height)));
   return Math.floor(most * 1000 - 1) / 1000;
 }
+
+/** A copy of `canvas` from its pixel `left`, `top` on, over `colours`, the first undermost: a canvas
+ * is clear where nothing is drawn. */
+export function onColours(canvas: HTMLCanvasElement, colours: readonly string[], left = 0, top = 0): HTMLCanvasElement {
+  const [width, height] = [canvas.width - left, canvas.height - top];
+  const copy = Object.assign(document.createElement("canvas"), { width, height });
+  const ctx = copy.getContext("2d")!;
+  for (const c of colours) {
+    ctx.fillStyle = c;
+    ctx.fillRect(0, 0, width, height);
+  }
+  ctx.drawImage(canvas, -left, -top);
+  return copy;
+}

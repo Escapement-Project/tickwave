@@ -2,6 +2,7 @@
 
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::drift;
+use escapement_tickwave_view::readouts::{finest_step, tick_place};
 use tracing::{info, warn};
 
 use crate::TARGET;
@@ -19,18 +20,16 @@ pub fn annotations(n: u64) -> String {
     }
 }
 
-/// A tick as seconds, to the decimal place of one tick and no further: as many digits as the
-/// timebase carries. Ticks where the arithmetic would pass u128.
+/// A tick as seconds, to the decimal place of one tick of the finest source and no further. Ticks
+/// where the arithmetic would pass u128.
 pub fn seconds(ticks: i64, header: &Header) -> String {
     let (num, den) = (
         u128::from(header.timebase.num()),
         u128::from(header.timebase.den()),
     );
     let ticks = ticks.max(0) as u128;
-    let mut places = 0;
-    while 10u128.pow(places) * den < num {
-        places += 1;
-    }
+    let step = finest_step(header.timebase, &header.sources);
+    let places = (-tick_place(header.timebase, step)).max(0) as u32;
     let unit = 10u128.pow(places);
     let Some(scaled) = ticks
         .checked_mul(den)
@@ -116,13 +115,25 @@ pub fn describe_drift(h: &Header, d: &drift::Drift, origins: &[Origin]) -> Strin
     )
 }
 
+/// `names` as a line lists them: the first few, and how many more.
+pub fn listed(names: &[String]) -> String {
+    const SHOWN: usize = 8;
+    let shown = names[..names.len().min(SHOWN)].join(", ");
+    match names.len().saturating_sub(SHOWN) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
 /// What repair or a re-cut says of what it wrote again: each annotation line it left out, as it
-/// would not resolve, what it carried that this version doesn't know, by generator, and the
-/// samples it left out of a derived channel's operand, as the other holds none beside them.
+/// would not resolve, what it carried that this version doesn't know, by generator, the samples it
+/// left out of a derived channel's operand, as the other holds none beside them, and what the
+/// hand-written file of a cut-off recording's bundle held, which the copy doesn't.
 pub struct Rewritten {
     pub left_out: Vec<String>,
     pub carried: Vec<String>,
     pub trimmed: Vec<String>,
+    pub hand_written: Vec<String>,
 }
 
 impl Rewritten {
@@ -135,6 +146,13 @@ impl Rewritten {
         }
         for what in &self.trimmed {
             warn!(target: TARGET, "{what}");
+        }
+        if !self.hand_written.is_empty() {
+            warn!(
+                target: TARGET,
+                "left out what the bundled hand-written file holds: {}",
+                listed(&self.hand_written)
+            );
         }
     }
 }

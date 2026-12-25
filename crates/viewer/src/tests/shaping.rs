@@ -55,6 +55,18 @@ pub(super) fn node<'a>(nodes: &'a [crate::testing::Node], label: &str) -> &'a cr
         .unwrap_or_else(|| panic!("{label}"))
 }
 
+/// Ticks each of `channels` in the Channels menu, on or off as it was, and closes the menu.
+pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
+    press(app, ctx, "Channels");
+    for name in channels {
+        let tick = (nodes(app, ctx).into_iter())
+            .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == *name)
+            .unwrap_or_else(|| panic!("{name}"));
+        click(app, ctx, tick.rect.center());
+    }
+    press(app, ctx, "Channels");
+}
+
 /// The top of the node whose label starts `start`, where one shows.
 fn top(nodes: &[(String, egui::Rect)], start: &str) -> Option<f32> {
     nodes
@@ -101,6 +113,11 @@ fn typing(app: &mut App, ctx: &Context, label: &str, text: &str) {
 
 /// Tab until the focus is on the node whose label starts `start`.
 pub(super) fn focus(app: &mut App, ctx: &Context, start: &str) {
+    focus_where(app, ctx, start, |l| l.starts_with(start));
+}
+
+/// Tab until the focus is on a node whose label `is` the one wanted, `what`.
+pub(super) fn focus_where(app: &mut App, ctx: &Context, what: &str, is: impl Fn(&str) -> bool) {
     for _ in 0..80 {
         let out = frame(app, ctx, vec![key(egui::Key::Tab)], false, None);
         let update = out.platform_output.accesskit_update.as_ref().unwrap();
@@ -108,11 +125,11 @@ pub(super) fn focus(app: &mut App, ctx: &Context, start: &str) {
             .find(|(id, _)| *id == update.focus)
             .and_then(|(_, n)| n.label().map(str::to_owned));
         out.drop_without_applying_deltas();
-        if focused.is_some_and(|l| l.starts_with(start)) {
+        if focused.is_some_and(|l| is(&l)) {
             return;
         }
     }
-    panic!("{start} never focused");
+    panic!("{what} never focused");
 }
 
 /// The toolbar's line says `said`, as a problem is said.
@@ -298,6 +315,140 @@ fn a_name_typed_shows_in_the_view() {
     assert!(top(&quiet(&mut app, &ctx), "Move analog_0").is_some());
 }
 
+/// The Channels menu lists a capture's channels under the names typed for them, and stays open as
+/// they're ticked.
+#[test]
+fn the_channels_menu_lists_the_names_typed_and_stays_open() {
+    let (ctx, mut app) = shaped();
+    type_into(&mut app, &ctx, "Name for analog_0", "VTREF");
+    press(&mut app, &ctx, "Channels");
+    let boxes = |app: &mut App| -> Vec<String> {
+        (nodes(app, &ctx).into_iter())
+            .filter(|n| n.role == egui::accesskit::Role::CheckBox && !n.label.starts_with("Take "))
+            .map(|n| n.label)
+            .collect()
+    };
+    let listed = boxes(&mut app);
+    assert!(listed.contains(&"VTREF".into()), "{listed:?}");
+    assert!(!listed.contains(&"analog_0".into()), "{listed:?}");
+    for name in ["analog_1", "digital_4_0"] {
+        let tick = (nodes(&mut app, &ctx).into_iter())
+            .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == name)
+            .unwrap();
+        click(&mut app, &ctx, tick.rect.center());
+        assert_eq!(boxes(&mut app), listed, "open after {name}");
+    }
+    press(&mut app, &ctx, "Channels");
+    let seen = quiet(&mut app, &ctx);
+    assert_eq!(top(&seen, "Move digital_4_0"), None, "ticked off");
+}
+
+/// A right click on a row opens a menu of what the list does for its channel: Rename… puts the
+/// reader in its Name with the name there to type over, and the reading opens the form under the
+/// list with the channel chosen, its output to type. Hide takes the row away, and its Take stays.
+#[test]
+fn a_right_click_on_a_row_does_what_the_list_does() {
+    let (ctx, mut app) = shaped();
+    let menu = |app: &mut App, row: &str| -> Vec<String> {
+        let grip = nodes(app, &ctx);
+        let grip = grip.iter().find(|n| n.label.starts_with(row)).unwrap().rect;
+        let at = egui::pos2(SIZE.x / 2.0, grip.center().y);
+        for events in crate::testing::right_click(at) {
+            frame(app, &ctx, events, false, None).drop_without_applying_deltas();
+        }
+        let items = [
+            "Rename…",
+            "Add a sensor's reading from it…",
+            "Fit its values",
+            "Hide",
+        ];
+        let nodes = nodes(app, &ctx);
+        let offered = |i: &&str| nodes.iter().any(|n| n.label == *i && !n.off);
+        (items.into_iter().filter(offered))
+            .map(str::to_owned)
+            .collect()
+    };
+    let typed = |app: &mut App, text: &str| {
+        frame(app, &ctx, vec![egui::Event::Text(text.into())], false, None)
+            .drop_without_applying_deltas();
+    };
+
+    let offered = menu(&mut app, "Move analog_1,");
+    assert_eq!(
+        offered,
+        ["Rename…", "Add a sensor's reading from it…", "Hide"]
+    );
+    press(&mut app, &ctx, "Rename…");
+    quiet(&mut app, &ctx);
+    typed(&mut app, "VBUS");
+    let seen = quiet(&mut app, &ctx);
+    assert!(top(&seen, "Move VBUS,").is_some(), "{seen:?}");
+    assert_eq!(top(&seen, "Hide"), None, "the menu closed");
+
+    menu(&mut app, "Move VBUS,");
+    press(&mut app, &ctx, "Add a sensor's reading from it…");
+    quiet(&mut app, &ctx);
+    typed(&mut app, "50 mV");
+    let seen = nodes(&mut app, &ctx);
+    assert_eq!(node(&seen, "Its output").value, "50 mV");
+    assert_eq!(node(&seen, "From").value, "VBUS");
+
+    assert_eq!(menu(&mut app, "Move digital_4_0,"), ["Rename…", "Hide"]);
+    press(&mut app, &ctx, "Hide");
+    let seen = quiet(&mut app, &ctx);
+    assert_eq!(top(&seen, "Move digital_4_0,"), None);
+    let taken = app.capture.as_ref().unwrap().stage.shaping().unwrap();
+    assert_eq!(taken.taken(channel(&app, "digital_4_0")), Some(true));
+}
+
+/// Opening Measurements over a capture takes its room from the list under the view, and the rows
+/// stay where they were; closed, the list has it back.
+#[test]
+fn measurements_take_their_room_from_the_list() {
+    let (ctx, mut app) = shaped();
+    let places = |app: &mut App| -> Vec<f32> {
+        let seen = quiet(app, &ctx);
+        (["Move analog_0", "Move analog_1", "Move digital_4_0"].iter())
+            .map(|m| top(&seen, m).unwrap())
+            .collect()
+    };
+    let height = || crate::capture_list::Drawn::load(&ctx).height;
+    let before = places(&mut app);
+    let list = height();
+    press(&mut app, &ctx, "Measurements");
+    assert_eq!(places(&mut app), before, "open");
+    assert!(height() < list);
+    press(&mut app, &ctx, "Measurements");
+    assert_eq!(places(&mut app), before, "closed");
+    assert_eq!(height(), list);
+}
+
+/// Before Save, Measurements calls a channel by the name typed for it, as its row does: its own may
+/// be another row's new one.
+#[test]
+fn measurements_take_the_names_the_rows_show() {
+    let (ctx, mut app) = shaped();
+    let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+    let names = [("analog_0", "analog_1"), ("analog_1", "VDD")];
+    list.take_as(&names.map(|(c, n)| (c.to_owned(), n.to_owned())));
+    let plot = (quiet(&mut app, &ctx).into_iter())
+        .find(|(l, _)| l.starts_with("Plot."))
+        .unwrap()
+        .1;
+    click(&mut app, &ctx, plot.center());
+    press(&mut app, &ctx, "Measurements");
+    run_until(&mut app, &ctx, SIZE, "the reading", |app| {
+        app.capture.as_ref().unwrap().placed()[0].is_some()
+    });
+    // The table's rows, above the list's, which say each channel's own name too.
+    let mut table = nodes(&mut app, &ctx);
+    table.retain(|n| ["analog_0", "analog_1", "VDD"].contains(&n.value.as_str()));
+    table.sort_by(|m, n| m.rect.top().total_cmp(&n.rect.top()));
+    let mut said: Vec<&str> = table.iter().map(|n| n.value.as_str()).collect();
+    said.dedup();
+    assert_eq!(said[..2], ["analog_1", "VDD"], "{said:?}");
+}
+
 /// Trim to the selection with nothing selected says to select a span first; with a span
 /// selected, every channel keeps the span where the view draws it, a moved channel's moved with
 /// it, and the Time fields show it.
@@ -322,6 +473,13 @@ fn trim_to_the_selection_trims_every_channel() {
     let seen = nodes(&mut app, &ctx);
     assert_eq!(node(&seen, "Keep analog_1 from").value, "10.040 µs");
     assert_eq!(node(&seen, "Keep analog_1 to").value, "20.040 µs");
+    // Beside Save, how much of the capture that leaves, in the place of its size.
+    let beside = |seen: &[crate::testing::Node]| {
+        let mut said = seen.iter().map(|n| n.value.clone());
+        said.find(|v| v.starts_with("Save writes "))
+    };
+    let of = beside(&seen).expect("how much Save writes");
+    assert!(of.starts_with("Save writes 10.000 µs of "), "{of}");
 
     // Past the analog channels' 50,000 samples: their last tick.
     app.capture
@@ -741,6 +899,47 @@ fn trimming(
     }
     kept.dedup();
     kept
+}
+
+/// Clear, off with nothing to clear, takes back the trim a bar just made, and the channel's Time in
+/// the list with it.
+#[test]
+fn clear_takes_back_the_trim_just_made() {
+    const BAR: &str = "Start of what is kept of digital_4_0";
+    let (ctx, mut app) = shaped();
+    let c = channel(&app, "digital_4_0");
+    let clear = |app: &mut App| {
+        let nodes = nodes(app, &ctx);
+        let clear = node(&nodes, "Clear");
+        (clear.rect.center(), clear.off)
+    };
+    assert!(clear(&mut app).1, "nothing to clear");
+    quiet(&mut app, &ctx);
+    let bar = node(&nodes(&mut app, &ctx), BAR).rect.center();
+    let button = |at, pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let to = bar + egui::vec2(80.0, 0.0);
+    for events in [
+        vec![egui::Event::PointerMoved(bar)],
+        vec![button(bar, true)],
+        vec![egui::Event::PointerMoved(to)],
+        vec![button(to, false)],
+    ] {
+        frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+    }
+    assert!(shape(&app).keep(c).is_some());
+    let (at, off) = clear(&mut app);
+    assert!(!off);
+    crate::testing::click(at)
+        .into_iter()
+        .for_each(|e| frame(&mut app, &ctx, e, false, None).drop_without_applying_deltas());
+    quiet(&mut app, &ctx);
+    assert_eq!(shape(&app).keep(c), None);
+    assert!(clear(&mut app).1, "and nothing left to clear");
 }
 
 /// A trim bar's drag starts the decode again once, at its let-go, and its keys held once, at their

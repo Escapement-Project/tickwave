@@ -10,6 +10,8 @@ use escapement_tickwave_egui::view::format::{
 };
 use escapement_tickwave_files::Staged;
 
+use crate::source::filename;
+
 #[derive(Clone, Debug)]
 pub struct Sidecar {
     pub path: PathBuf,
@@ -90,7 +92,7 @@ impl Sidecar {
 
     pub fn bundle_files(&self, hand: String) -> BTreeMap<String, String> {
         let mut files: BTreeMap<_, _> = self.files.iter().cloned().collect();
-        files.insert("annotations.toml".into(), hand);
+        files.insert(filename(&self.path), hand);
         files
     }
 

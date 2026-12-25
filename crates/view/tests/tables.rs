@@ -262,6 +262,14 @@ fn readouts() {
             m(a)
         )),
         "clock_note" => json!(readouts::clock_note(&stats(a, before))),
+        "format_tick" => json!(readouts::format_tick(ratio(&a["timebase"]), ratio(&a["m"]))),
+        "format_difference" => json!(readouts::format_difference(
+            f(&a["a"]),
+            f(&a["b"]),
+            opt(&a["resolution"], f),
+            a["unit"].as_str().unwrap(),
+            opt(&a["significant"], |v| uint(v) as u32)
+        )),
         "format_value" => json!(readouts::format_value(
             f(&a["value"]),
             opt(&a["resolution"], f),
@@ -382,6 +390,16 @@ fn time() {
                 json!({"seconds": {"mantissa": s.mantissa.to_string(), "exp": s.exp}})
             }
         },
+        "ticks_around" => {
+            let spec = time::parse_time(a["text"].as_str().unwrap()).unwrap();
+            let (floor, ceil) = time::ticks_around(&spec, ratio(&a["timebase"]), ratio(&a["m"]));
+            json!([floor, ceil])
+        }
+        "typed_time" => {
+            let text = |k: &str| a[k].as_str().unwrap();
+            let typed = time::typed_time(text("text"), text("shown"));
+            json!(typed.and_then(|t| time::to_ticks(&t, ratio(&a["timebase"]))))
+        }
         other => panic!("time has no {other}"),
     });
 }
@@ -998,6 +1016,7 @@ fn probe() {
                 f(&a["t1"]),
                 known(&a["known"]),
                 int(&a["length"]),
+                m(a),
             ))
         }
         "dense_figures" => json!(probe::dense_figures(

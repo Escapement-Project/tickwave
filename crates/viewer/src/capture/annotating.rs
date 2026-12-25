@@ -21,6 +21,9 @@ use crate::sidecar::Sidecar;
 /// The web's lead over a sidecar's problems.
 pub(super) const PROBLEMS_LEAD: &str =
     "The sidecar has problems, so the recording shows without its annotations:";
+/// The same where the recording has annotations bundled, which show in the sidecar's place.
+pub(super) const OWN_LEAD: &str =
+    "The sidecar has problems, so the recording shows the annotations it holds:";
 /// The lead over the problems of a sidecar opened over the capture shown, which keeps its own.
 pub(super) const REFUSED_LEAD: &str = "The sidecar has problems, so it wasn't opened:";
 /// The most the problems' list takes of the window's height; past it, it scrolls.
@@ -74,8 +77,8 @@ pub(super) type Viewed = Arc<Mutex<Option<Arc<Sidecar>>>>;
 /// The capture's annotations: the sidecar they are read from, and the editor's document of it.
 pub(super) struct Annotating {
     pub(super) sidecar: Option<Arc<Sidecar>>,
-    /// Save writes the sidecar where it stands: one read from disk, or beside a local recording.
-    /// Otherwise the editor's first Save asks where.
+    /// The sidecar is a file on disk, or would be beside a local recording. Otherwise the editor's
+    /// first Save asks where.
     pub(super) placed: bool,
     /// The sidecar that didn't resolve, the capture shown without it.
     pub(super) problems: Option<SidecarProblems>,
@@ -88,9 +91,6 @@ pub(super) struct Annotating {
     /// The sidecar the viewer reads now, which the decode's opener reads each time it opens the
     /// recording: a decode bound again in place takes the document's text as it is then.
     pub(super) viewed: Viewed,
-    /// The sidecar Save carried into this recording from the capture it was written from, saved
-    /// nowhere yet: the document opens with it over a new sidecar's text.
-    pub(super) carried_in: Option<String>,
 }
 
 impl Annotating {
@@ -109,7 +109,6 @@ impl Annotating {
             editor_open: false,
             editing: Editing::Idle,
             viewed: Arc::new(Mutex::new(sidecar)),
-            carried_in: None,
         }
     }
 
@@ -233,7 +232,7 @@ impl Annotating {
         }
         let (ask, name) = ask.unzip();
         let ctx = ui.ctx().clone();
-        (self.measure).ask(&ctx, viewer, ask, "tickwave measure", read_measure);
+        (self.measure).ask(&ctx, viewer, (ask, false), "tickwave measure", read_measure);
         let Some(name) = name else {
             return;
         };

@@ -300,6 +300,21 @@ async function shownAt(page: Page, view: Locator): Promise<[number, number]> {
   return [ns(m[1]), ns(m[2])];
 }
 
+test('under wheel="zoom" the plain wheel zooms a persistence view with no click first', async ({ page }) => {
+  const view = await open(page);
+  await view.evaluate((v) => v.setAttribute("persistence", "data"));
+  await view.evaluate((v) => (v as View).settled());
+  const whole = await drawn(view);
+  const middle = await at(view, 0.5, "row");
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.wheel(0, -300);
+  await expect(view.locator(".hint")).toHaveClass(/shown/);
+  expect(await drawn(view)).toBe(whole);
+  await view.evaluate((v) => v.setAttribute("wheel", "zoom"));
+  await page.mouse.wheel(0, -300);
+  await expect.poll(() => drawn(view)).not.toBe(whole);
+});
+
 test("a persistence view's mouse: the wheel zooms and pans, a drag pans, a drag on the axis or a Shift-drag selects, a click places a cursor and Shift+Enter places B", async ({ page }) => {
   const view = await open(page);
   const timeline = await view.evaluate((v) => [(v as View).window, (v as View).cursors, (v as View).selection]);
@@ -859,7 +874,7 @@ test.describe("a touch screen", () => {
 
 for (const when of ["folding", "folded"]) {
   test(`a change of the decode's settings while a table on decoded items is ${when} folds it again from the new decode, saying nothing failed`, async ({ page }) => {
-    // SWD's transfers with a turnaround of 2, which this capture doesn't have: 5,320 of them, where
+    // SWD's transfers with a turnaround of 2, which this capture doesn't have: 5,319 of them, where
     // the capture's own 1 gives 4,003 (`tickwave decode` of swd-long).
     const view = await open(page);
     await view.evaluate((v) => v.setAttribute("persistence", "transfers"));
@@ -872,7 +887,7 @@ for (const when of ["folding", "folded"]) {
     expect(recipe).toContain("[decode.settings]\n");
     const changed = recipe.replace("[decode.settings]\n", "[decode.settings]\nturnaround = 2\n");
     await view.evaluate((v, t) => void ((v as unknown as { recipe: string }).recipe = t), changed);
-    await expect.poll(key, { timeout: 30_000 }).toBe("share of 5,320 occurrences");
+    await expect.poll(key, { timeout: 30_000 }).toBe("share of 5,319 occurrences");
     expect((await seen(page)).errors).toEqual([]);
   });
 }

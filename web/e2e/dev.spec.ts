@@ -676,7 +676,7 @@ test.describe("the identify view", () => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
     const readout = view.locator(".readout");
-    // The last row's middle, and the axis: every edge is between them, as in the drag below.
+    // The last row's middle: every edge is between them, as in the drag below.
     const row = box.y + box.height - 26 - 14;
     const [left, right] = [box.x + 70, box.x + box.width - 12];
     await page.mouse.click(left, row);
@@ -685,12 +685,14 @@ test.describe("the identify view", () => {
     // 7643 rising SWCLK edges, so 7642 periods; SWDIO's too.
     await expect(between("SWCLK")).toContainText("count 7,642");
     for (const name of ["SWCLK", "SWDIO"]) for (const word of ["count", "min", "median", "max", "clock"]) await expect(between(name)).toContainText(word);
-    // The selection over the same span gives SWCLK's figures alike.
-    const y = box.y + box.height - 10;
-    await page.mouse.move(left, y);
+    // The selection over the same span gives SWCLK's figures alike: with Shift, as a drag from a
+    // cursor moves it.
+    await page.keyboard.down("Shift");
+    await page.mouse.move(left, row);
     await page.mouse.down();
-    await page.mouse.move(right, y, { steps: 8 });
+    await page.mouse.move(right, row, { steps: 8 });
     await page.mouse.up();
+    await page.keyboard.up("Shift");
     const periods = readout.locator(".line", { hasText: "Periods of" });
     await expect(periods).toContainText("count 7,642");
     const figures = async (l: typeof periods) => {
@@ -794,10 +796,10 @@ test.describe("the identify view", () => {
     const detail = (await selected()) as { start: number; end: number; periods: { count: number } };
     expect(detail.periods.count).toBe(7642);
     const posted = await page.evaluate(() => (window as unknown as { posted: Posted[] }).posted);
-    const over = posted.filter((r) => r.start === detail.start && r.end === detail.end);
-    // SWCLK, channel 0, is the one measured: its periods asked for over the selection, and no
-    // channel's edges over it.
-    expect(over).toContainEqual({ op: "periods", channel: 0, start: detail.start, end: detail.end });
+    const over = posted.filter((r) => r.start === detail.start && r.end! >= detail.end && r.end! <= detail.end + 1);
+    // SWCLK, channel 0, is the one measured: its periods asked for over the selection, one that ends
+    // as it does among them, and no channel's edges over it.
+    expect(over).toContainEqual({ op: "periods", channel: 0, start: detail.start, end: detail.end + 1 });
     expect(over.filter((r) => r.op === "edges")).toEqual([]);
   });
 

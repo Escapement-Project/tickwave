@@ -26,7 +26,8 @@ ways:
 - **A zip.** A `.zip` of any of these opens just as the files would.
 
 Recording details, under the view, gives the recording's title, its length and channels, the time
-one tick stands for, its size, what it was converted from and its content id.
+one tick stands for, its size, what it was converted from and its content id. Where a capture was
+trimmed before it was saved, they say how far into it the recording starts.
 
 On the Open page you can also add another capture or recording to the one shown, so that both are
 merged on one time axis. You line the recordings up with each other by hand
@@ -101,15 +102,20 @@ share captures in a public one.
 
 ## Moving and zooming
 
-- **Zoom.** Hold Ctrl (Cmd on a Mac) and turn the wheel to zoom about the pointer, or pinch on a
-  trackpad or a touch screen. Once you've clicked in the plot, the plain wheel zooms too, until the
-  pointer leaves it. Before that, the plain wheel scrolls the page.
+- **Zoom.** On the Open page, turn the wheel over the plot to zoom about the pointer. Over a
+  digital channel's name it scrolls the page. Pinch on a trackpad or a touch screen to zoom too. In an
+  article, hold Ctrl (Cmd on a Mac) and turn the wheel, or click in the plot first, and the plain
+  wheel zooms until the pointer leaves it. Before that, it scrolls the page.
 - **Move.** Drag, swipe sideways, or hold Shift and turn the wheel to move along the capture.
 - **Keys.** With the view focused, the left and right arrows move it by an eighth of the span shown,
   or by half with Shift. The up and down arrows, or plus and minus, zoom in and out. Home shows the
   whole capture, and every analog channel's whole range.
 - **The menu.** The ⋯ menu beside the Panel button does these too, with Fit the whole capture, Zoom
   in and Zoom out, each with its key beside it.
+
+A recording can open with some of its channels hidden. The ⋯ menu then has Show 2 hidden channels,
+with however many there are, which puts them under the others, and Hide them again. The next time,
+it opens with them hidden as before.
 
 Tab to the view and it shows its keys for a few seconds. [Keys](#keys) lists every key the view
 takes.
@@ -132,7 +138,7 @@ the page, as it does on a phone, the toolbar stays in its place in the page.
 
 Point at a row to read it there. Here the pointer is on a pulse of SWCLK:
 
-![12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the row reads "high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz"](img/viewer/pulse-day.webp)
+![12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the rows reads "high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz"](img/viewer/pulse-day.webp)
 
 - **A digital channel** marks the pulse under the pointer with two spans: its width, between its
   edges, and its period, to the next edge the same way. A label gives the pulse's duty, its
@@ -175,9 +181,10 @@ inside, beside the pointer, clear of the trace and the pulse's marks. If the tra
 inside the row on either side of the pointer, the label sits next to the row, as it does for a
 short one.
 
-When there's no room for its lines, the label goes on one line, or over the time axis. It always
-stays on the part of the view you can see. It hides when the page scrolls, or a box the view sits
-in, until you move the pointer again.
+When there's no room for its lines, the label goes on one line over the time axis, clear of the
+other rows. With the axis off screen, it goes next to the row. It always stays on the part of the
+view you can see. It hides when the page scrolls, or a box the view sits in, until you move the
+pointer again.
 
 ## Where edges crowd
 
@@ -224,8 +231,8 @@ its least and greatest height, and Enter or a double click gives it its default.
 
 An analog row's scale, the values at its left, zooms and moves on its own.
 
-- **Zoom.** Hold Ctrl (Cmd on a Mac) and turn the wheel over the scale to zoom its values about the
-  pointer, or pinch it with two fingers on a touch screen.
+- **Zoom.** Turn the wheel over the scale on the Open page, or hold Ctrl (Cmd on a Mac) as you do in
+  an article, to zoom its values about the pointer. Or pinch it with two fingers on a touch screen.
 - **Move.** Drag the scale up or down. Once the values are zoomed in, a drag over the row's traces
   with a mouse or a pen moves them up and down as well as along the capture. On a touch screen, a
   finger moving up or down there scrolls the page, so move the values with a finger on the scale.
@@ -289,25 +296,70 @@ The readout under the view gives each channel of the row as its own, as it does 
   too. With the view focused, Enter places them at the middle of the view, and Shift+Enter places
   cursor B there, or A if none is placed. On a view with decoded tracks, Enter selects a decoded
   item instead ([Selecting an item](#selecting-an-item)).
-- **A span.** Drag along the time axis to select a span, or hold Shift and drag anywhere on the
-  plot. The plot tells you so as the pointer comes onto the axis, until you've done it once.
+- **Moving a cursor.** Drag it by its line, or by its flag on the time axis. It snaps to the edges
+  of the row the pointer is on, or of any row when you hold it by the flag. Escape puts it back. On
+  a touch screen, drag the flag.
+- **From edge to edge.** With the view focused, full stop takes cursor A to the next edge, and comma
+  to the one before. `>` and `<` do the same for cursor B, which starts from A if it isn't placed.
+  They follow the channel you last placed or dragged a cursor on, or the first digital one, and the
+  plot names it. To follow another one by keyboard, press Tab until you reach that row's lower edge,
+  then press them there. The view moves along when the next edge is off screen, however far away it
+  is.
+- **Going to a time.** Click a cursor's time in the readout and type another, such as `12.4 ms`, then
+  press Enter. The cursor goes there and the view follows. A number alone is in the unit the time
+  had.
+- **A span.** Drag along the time axis, beside a cursor's flag, to select a span, or hold Shift and
+  drag anywhere on the plot. Each end goes to an edge near it, of the row it's on or, along the axis,
+  of any, or to a cursor. The plot tells you how to select as the pointer comes onto the axis, until
+  you've done it once.
 - **Clear.** Clear, at the end of the readout's first line, removes the cursors and the selection,
   and so does Escape.
 
 [![The pointer coming onto the time axis, the plot saying "Drag along the time axis, or Shift-drag on the plot, to select a span", and a drag along the axis selecting 30 µs. The readout under the view gives the selection and its length, SWCLK's 60 edges and SWDIO's 14, then SWCLK's periods: count 29, min, median and max, and its clock, 999.97 kHz, the mean of 29 periods](img/viewer/span-day.webp)](img/viewer/span-day.mp4)
 
 The readout under the view gives both cursors' times and the interval between them. It gives each
-analog channel's value at each cursor, with "no unit" where the recording gives it none. Where
-samples were lost or the instrument paused, it gives a dash. It gives each digital channel's pulse
-at cursor A. With both cursors placed, it gives each digital channel's periods between them, the way
-a selection gives them for one channel.
+analog channel's value at each cursor, with "no unit" where the recording gives it none. A channel
+in amps also gets the charge between them, and one in watts the energy. Where samples were lost or
+the instrument paused, it gives a dash. It gives each digital channel's pulse at cursor A. With both
+cursors placed, it gives each digital channel's periods between them, the way a selection gives them
+for one channel. A period that ends on the later cursor counts, so two cursors on rising edges ten
+periods apart give ten.
 
-For a span, the readout gives its length and counts each channel's edges in it. For one channel it
-measures the clock: how many periods there are, their least, median and greatest, and the running
-clock, which is the clock's rate and period with the pauses left out.
+For a span, the readout gives its length and counts each channel's edges in it, without one right at
+its end. For one channel it measures the clock: how many periods there are, their least, median and
+greatest, and the running clock, which is the clock's rate and period with the pauses left out. Each
+analog channel gets its least, mean and greatest value in the span, and its integral over time: the
+charge of a current, the energy of a power. Lost time counts in none of them. A channel converted
+from Logic 2 takes every sample of the span, so past 4,000,000 of them the readout asks you to
+select fewer.
 
 The panel's List can list a decoder's items in the selection, or between cursors A and B
 ([The panel](#the-panel)).
+
+### From one channel's edge to another's
+
+To see how long a chip takes to answer, or how long a data line is steady before each clock edge, put
+cursor A on one edge and B on the other. Then press "Every pair like this" in the readout. The viewer
+finds every such pair in the recording. It gives how many there are, and the shortest, the median and
+the longest time from one edge to the other.
+
+A pair is an edge of the first kind and the next one of the second, with no other edge of either kind
+between them. A request nobody answers before the next request is left out, and so is a second answer
+to the same request. The line that starts "Left out" counts both. It counts apart the edges whose
+partner may be lost in a gap, or lie outside what was read.
+
+- **Which edges count.** The earlier cursor gives the first kind of edge and the later one the second.
+  Each has a dropdown: rise, fall, or edge for either. A data line can change either way before a
+  clock edge, so choose edge for it. Where counting both ways would find more pairs, a line says how
+  many and the shortest, such as "With each edge of MOSI: count 10,034, min 61 ns".
+- **A limit.** Type a time beside Limit, such as `10 us`, and the readout counts the pairs under it and
+  over it. A number alone is in the unit shown.
+- **Seeing one.** Press an underlined figure, and the cursors go to that pair and the view with them.
+  "5 over" starts with the longest and "3 under" with the shortest, and the stepper in the toolbar
+  goes through the rest, up to 1,000 of them. The edges left out work the same way.
+- **Part of the recording.** While a span is selected, only the pairs in it count.
+
+Press the button again to close the answer. On a merge you haven't saved, save it first.
 
 ### What the readout keeps
 
@@ -321,6 +373,14 @@ A span can hold a gap, where the instrument lost edges. The readout then says so
 channel's edge count and its periods, such as "1 gap in span", since neither counts the edges it
 lost. No period runs across a gap.
 
+### Saving a picture
+
+To show somebody the plot, for example in a forum post, choose Save a picture from the ⋯ menu beside
+Panel. You get a PNG of the plot as it stands: every row and decoded track, the notes, your cursors
+and the selection, on the page's own background. What the pointer adds is left out, and so are the
+grips of a capture that isn't saved yet. For an SVG, or a
+picture at another width, use [`tickwave render`](render.md).
+
 ## Annotations
 
 A recording can come with annotations from its sidecar: named spans and points, shown above the
@@ -328,7 +388,9 @@ channels.
 
 ![identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from "Attaching: line reset, select, line reset, then the first read" down to "request 0xA5" and "data", and on the toolbar the key, "probe drives" and "target drives", and the stepper on wait, "of 16"](img/viewer/annotations-day.webp)
 
-- **Show one.** Click an annotation's label to show its span.
+- **Read one.** Point at an annotation for its time, its label and its text.
+- **Show one.** Click its label to show its span. Where it has a text, the panel opens on it, under
+  Selected, and follows as you step through the others.
 - **Step through them.** The stepper at the toolbar's end steps through one kind of annotation,
   such as every WAIT a target answered. › goes to the next and ‹ to the one before, and its
   dropdown chooses the kind.
@@ -441,12 +503,14 @@ it at any time and puts it away again, keeping the selection. It opens under the
 in a view at least 1200 px wide. Beside it, the plot keeps its scale, and its right end comes in.
 Each tab's own actions are in its ⋯ menu.
 
-Selected shows the selected item in full: its heading, its time and length, its status and its
-citation. Then come its fields, and its parts, each of which opens to its bits. After those come
-the values it couldn't know and why, its links to other items, each named by its analysis, kind and
-label, and the items that read it, such as ADIv5's register access for an SWD transfer. A link
-selects its item. For an item its track marks, Selected says why, in the ink the track marks it
-with. Its ⋯ menu has Copy the citation, Copy as text, which copies the whole tab, and Zoom to it.
+Selected shows the selected item, or the annotation you last showed. An annotation has its label,
+its time, its text and its id. An item is there in full: its heading, its time and length, its
+status and its citation. Then come its fields, and its parts, each of which opens to its bits. After
+those come the values it couldn't know and why, its links to other items, each named by its
+analysis, kind and label, and the items that read it, such as ADIv5's register access for an SWD
+transfer. A link selects its item. For an item its track marks, Selected says why, in the ink the
+track marks it with. Its ⋯ menu has Copy the citation, Copy as text, which copies the whole tab, and
+Zoom to it.
 
 List shows an analysis's items as rows in time order: each item's start, its kind and its label,
 with ! where its track marks it. Where the view runs more than one analysis, the first dropdown
@@ -737,7 +801,7 @@ occurrence.
   at the new zoom once you stop.
 - **Home**, or Fit the window around each occurrence in the ⋯ menu, shows the whole window again,
   and each analog trace's whole range.
-- **Cursors and spans** are placed as on the timeline, but a cursor doesn't snap to an edge. They
+- **Cursors and spans** are placed as on the timeline, but a cursor doesn't snap to an edge, and stays where you put it. They
   measure time from the anchor: the readout gives cursors A and B from the anchor and B − A, and a
   span's start and end from the anchor and its duration.
 - **The analog row's scale** zooms and moves as an overlaid row's does. Enter or a double click
@@ -750,12 +814,13 @@ window, cursors and selection are as you left them.
 
 On the Open page, Edit annotations opens the sidecar's hand-written file for editing: the file
 beside the recording, or the one the recording carries in it. A recording without a sidecar starts
-one. On a capture you've just converted, the notes go into the sidecar of the recording that Save
-writes ([Converting in a browser](converter.md#converting-in-a-browser)).
+one. On a capture you've just converted, the notes go into the recording that Save writes
+([Converting in a browser](converter.md#converting-in-a-browser)).
 
-To add an annotation, drag along the time axis to select a span, or click to place cursor A, and
-press New annotation. It covers the selection, or it's a point at cursor A. Give it a label, and
-its id follows the label until you type one of your own. A page cites it by its id.
+To add an annotation, drag along the time axis to select a span, or place cursors A and B at its
+ends, and press New annotation. It covers the selection, or the span between the cursors. With
+cursor A alone it's a point there. Give it a label, and its id follows the label until you type one
+of your own. A page cites it by its id.
 
 ![The editor's head, Download the sidecar and New annotation, over the form of a new annotation: the label "The first read" and the id "the-first-read" that follows it, the start and end of the span selected, Channels, Text, Paint and Measure, and Add](img/viewer/editor-day.webp)
 
@@ -781,12 +846,14 @@ in the sidecar's file first.
 A change that would break one of the sidecar's checks is refused, and the form says why. The
 editor changes only what you change, so the file keeps its comments, its order and its layout.
 
-On this site, Download the sidecar saves the file to your downloads. When
-[`tickwave open`](converter.md#opening-a-recording) shows the recording, Save the sidecar writes
-it back beside the recording instead. Either one says it's done beside Edit annotations, as "Saved"
-and the file's name, until the next change. For a recording you opened from this computer, the menu
-beside Download the sidecar has Save with its sidecar, which saves one file holding the recording
-and its sidecar. For a capture you converted here, both are in Save's menu.
+For a recording you opened from this computer, or a capture you converted here, Save gives you the
+recording with your notes in it, one file that opens with them anywhere, on the stretch of time the
+view shows. The menu beside it has
+Download the sidecar, for a page that keeps the sidecar beside the recording. For a recording the
+page opened by its link, Download the sidecar is the button. When
+[`tickwave open`](converter.md#opening-a-recording) shows the recording, Save the sidecar writes the
+sidecar back beside the recording instead. Each says it's done beside Edit annotations, with the
+file's name, until the next change.
 
 ## Keys
 
@@ -800,10 +867,13 @@ keys for a few seconds.
 | The plot | Home | show the whole capture, and every analog channel's whole range |
 | The plot | Enter | place cursors A and B at the middle of the view; on a view with decoded tracks, select the item under cursor A |
 | The plot | Shift+Enter | place cursor B at the middle of the view, or A where none is placed |
+| The plot | . , | take cursor A to the next edge, or the one before |
+| The plot | > < | take cursor B to the next edge, or the one before |
 | The plot | Escape | clear the cursors and the selection |
 | A row's lower edge | ↑ ↓ | make the row shorter or taller; with Shift, by bigger steps |
 | A row's lower edge | Home, End | give the row its least or its greatest height |
 | A row's lower edge | Enter | give the row its default height |
+| A row's lower edge | . , > < | take a cursor along that row's edges |
 | An analog scale | ↑ ↓ | move the values; with Shift, by bigger steps |
 | An analog scale | + − | zoom the values in or out |
 | An analog scale | Enter | fit the values in view |
@@ -825,7 +895,8 @@ beside the plot. It reaches each decoded track's name after the rows' lower edge
 then its ⋯.
 
 A persistence view's plot takes the same keys, inside the window around each occurrence. There,
-Home shows that whole window, with each analog trace's whole range, and Enter only places cursors.
+Home shows that whole window, with each analog trace's whole range, Enter only places cursors, and
+no key steps them along edges.
 
 ## What a reading can be trusted to
 
@@ -841,7 +912,9 @@ Home shows that whole window, with each analog trace's whole range, and Enter on
   39.3 %". A stretch with edges and almost no time high reads "high under 3.6 %", because the edges
   show the channel did go high. Beside lost edges, or where the channel's data starts or ends, the
   label gives the edge count alone, as the overview can't say how long the channel was high there.
-  Closer in, the view reads the edges themselves, and the figures are exact.
+  On a stretched or merged recording the range of time high is a little wider, because an edge can
+  lie between two of the recording's ticks and the overview has it at the first. Closer in, the view
+  reads the edges themselves, and the figures are exact.
 - **A clock measure** over a span, the running clock, is the mean of the periods with the pauses
   left out. Past 2,097,152 different periods it takes every period, pauses included, and the
   readout says so.
@@ -883,15 +956,20 @@ Each case gives what you see, why it happens, and what to do.
 - **"… changed on the server while it was read: reload the page."** Another recording took its place
   on the server after the page opened it. Reload the page to read the new one.
 - **"There's nothing here to open or convert."** The files are neither a recording nor a capture
-  the page reads. Logic 2's own `.sal` files are one of these, so export the capture from Logic 2
-  as binary raw data first ([Converting a capture](converter.md#converting-a-capture)).
+  the page reads.
+- **"tickwave doesn't read Logic 2's own .sal files."** Export the capture from Logic 2 as binary
+  raw data, as the message says ([Converting a capture](converter.md#converting-a-capture)).
+- **"Left out: …: a sidecar opens only with the recording it names."** You opened a sidecar with a
+  capture. The capture converts without it, as a sidecar gives the id of the recording it's for. Add
+  its notes and decoders in the viewer, and Save puts them in the recording.
 - **"… couldn't be unzipped"** The zip holds two files with the same name, a file that's encrypted,
   or one compressed some other way than stored or deflated, and the page says which. Zip the files
   again with no password and no two files of one name, as common zip tools write them.
 - **"… holds nothing to open or convert"** The zip holds no recording and no capture.
 - **"The sidecar has problems, so the recording shows without its annotations:"** and a list. Mend
   each problem the list names. [`tickwave annotations check`](converter.md#checking-a-sidecar)
-  lists the same problems.
+  lists the same problems. A sidecar you write by hand needs the recording's id as `recording_id`,
+  which Recording details and `tickwave info` give.
 - **A row that says it's unavailable.** The recording holds a channel this viewer can't read, such
   as one a newer tool wrote in a way this version doesn't know. Its row keeps its place, but
   nothing of it is drawn. Annotations that name it are left out, and a note under the view says

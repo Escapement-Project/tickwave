@@ -25,6 +25,7 @@ fn request(window: Window) -> Request {
         flags: Vec::new(),
         strip: Some((I, 640)),
         fallbacks: Vec::new(),
+        measures_window: true,
         selection: None,
         markers: MarkerQuery::default(),
     }

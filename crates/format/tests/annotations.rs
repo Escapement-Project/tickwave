@@ -273,6 +273,53 @@ fn reports_every_problem() {
     assert_problem(&found, "fall outside the capture");
 }
 
+/// ANNOTATIONS.md, "Fields": `channels` may name a derived channel, in the hand-written file and in
+/// a generator's, however a reader resolves them. It is analog, so no measure is taken from it.
+#[test]
+fn an_annotation_may_name_a_derived_channel() {
+    let mut header = header();
+    header.derived = vec![escapement_tickwave_format::header::DerivedHeader {
+        name: "P".into(),
+        unit: "W".into(),
+        op: escapement_tickwave_format::header::Op::Multiply,
+        operands: vec!["V".into(), "V".into()],
+        params: Default::default(),
+        significant: None,
+        requires: Vec::new(),
+        overview_blocks: Vec::new(),
+    }];
+    let hand = HAND.replace("[\"SWCLK\", \"SWDIO\"]", "[\"P\", \"SWDIO\"]");
+    let line = r#"{"id":"peak","start":10,"end":20,"channels":["P"]}"#;
+    let generated = format!("{GENERATED}{line}\n");
+    let included = [Included {
+        name: "rec.wire_swd.jsonl",
+        text: &generated,
+    }];
+    let checked = resolve(&hand, &included, &header, None).unwrap();
+    let named = |id: &str| {
+        let a = checked.annotations.iter().find(|a| a.id == id).unwrap();
+        a.channels.clone()
+    };
+    assert_eq!(named("read-ack-check"), ["P", "SWDIO"]);
+    assert_eq!(named("wire_swd/peak"), ["P"]);
+    let (one, _) = resolve_line("wire_swd", line, &header, false).unwrap();
+    assert_eq!(one.channels, ["P"]);
+    let head = generated.lines().next().unwrap().to_owned() + "\n";
+    let heads = [Included {
+        name: "rec.wire_swd.jsonl",
+        text: &head,
+    }];
+    let target = |id: &str| checked.annotations.iter().find(|a| a.id == id).cloned();
+    let apart = resolve_apart(&hand, &heads, &header, &target);
+    assert_eq!(apart.problems, [""; 0]);
+    let measured = hand.replace("channel = \"SWCLK\"", "channel = \"P\"");
+    let found = resolve(&measured, &included, &header, None).unwrap_err();
+    assert_problem(
+        &found,
+        "measure: \"P\" is analog; measures are taken from edges",
+    );
+}
+
 #[test]
 fn a_dropped_generated_annotation_breaks_its_ref() {
     let generated = GENERATED.replace("misread/412000", "misread/412001");
@@ -579,6 +626,46 @@ fn messages_point_at_what_the_author_wrote() {
     )
     .unwrap_err();
     assert!(found.iter().all(|p| !p.contains(" at line ")), "{found:#?}");
+}
+
+/// A sidecar's TOML that doesn't read is refused on one line, the reason in it, from the TOML and
+/// from a page's JSON of it alike.
+#[test]
+fn a_refusal_of_the_toml_gives_its_reason_on_one_line() {
+    let no_id = HAND.replace(&format!("recording_id = \"{ID}\"\n"), "");
+    let says = "the TOML file: missing field `recording_id`, its recording's id, which Recording \
+                details and `tickwave info` give";
+    assert_eq!(problems(&no_id, GENERATED), [says]);
+    let from_json = escapement_tickwave_format::annotations::resolve_json(
+        "{\"format\": \"tickwave-annotations/1\"}",
+        &included(GENERATED),
+        &header(),
+        None,
+    );
+    assert_eq!(from_json.unwrap_err(), [says]);
+    // A key it doesn't know, on the third line of the first annotation's table.
+    let table = HAND.find("[[annotation]]").unwrap();
+    let line = HAND[..table].matches('\n').count() + 2;
+    let unknown = format!(
+        "{}[[annotation]]\nzop = 1\n{}",
+        &HAND[..table],
+        &HAND[table + "[[annotation]]\n".len()..]
+    );
+    let found = problems(&unknown, GENERATED);
+    assert!(
+        found[0].starts_with(&format!(
+            "the TOML file: line {line}, column 1: unknown field `zop`"
+        )),
+        "{found:#?}"
+    );
+    assert!(!found[0].contains('\n'), "{found:#?}");
+    // A key given twice is named, which the parser's reason leaves out.
+    let twice = HAND.replacen("recording_id", "format = \"x\"\nrecording_id", 1);
+    let found = problems(&twice, GENERATED);
+    assert!(
+        found[0].ends_with(", column 1, `format`: duplicate key"),
+        "{found:#?}"
+    );
 }
 
 #[test]
@@ -1018,12 +1105,12 @@ fn a_generator_file_is_named_by_its_head_of_this_major_version_only() {
     assert_eq!(generator_source(&other), None);
 }
 
-/// A hand-written file's include order and annotation count read through `toml_edit` as the
-/// `toml` crate's serde reads them: the same lists and counts, and None for the same files, over
+/// A hand-written file's keys, include order and annotation count read through `toml_edit` as the
+/// `toml` crate's serde reads them: the same values and counts, and None for the same files, over
 /// the fixtures' sidecars and files that give either key another shape, or aren't TOML.
 #[test]
-fn include_order_and_count_read_as_the_toml_crate_reads_them() {
-    use escapement_tickwave_format::annotations::{hand_written_count, include_order};
+fn a_hand_written_file_reads_as_the_toml_crate_reads_it() {
+    use escapement_tickwave_format::annotations::{hand_keys, hand_written_count, include_order};
     #[derive(serde::Deserialize)]
     struct Include {
         #[serde(default)]
@@ -1069,6 +1156,8 @@ fn include_order_and_count_read_as_the_toml_crate_reads_them() {
             "[[annotation]]\nid = 'a'\n[annotation.values]\nx = '1'\n",
             "[[annotation]\n",
             "a = \n",
+            "[[role]]\nname = 'a'\nweight = 1.5\ncolour = ['#ffffff', '#000000']\ndash = [2, 1]\n",
+            "since = 2026-12-23\nview = { span = '1..2ms' }\n",
         ]
         .map(str::to_owned),
     );
@@ -1080,6 +1169,10 @@ fn include_order_and_count_read_as_the_toml_crate_reads_them() {
             .ok()
             .map(|a| a.annotation.len());
         assert_eq!(hand_written_count(text), count, "{text}");
+        let keys = toml::from_str::<toml::Table>(text)
+            .ok()
+            .map(|t| serde_json::to_value(t).unwrap());
+        assert_eq!(hand_keys(text).map(Into::into), keys, "{text}");
         refused += usize::from(theirs.is_none()) + usize::from(count.is_none());
         read += usize::from(theirs.is_some_and(|i| !i.is_empty()))
             + usize::from(count.is_some_and(|n| n > 0));

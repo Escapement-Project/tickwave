@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use escapement_tickwave_format::encode::{EncodeError, Options, encode_to};
 use escapement_tickwave_format::header::{AnalogCoding, Header};
 use escapement_tickwave_format::model::{Channel, ChannelData, Recording, Samples, Wrap};
+use escapement_tickwave_format::record::MAX_CHANNELS;
 
+use crate::derive::{self, Derive};
 use crate::shape::{self, Plan};
 use crate::{codes, saleae, sigrok, vcd};
 
@@ -28,6 +30,10 @@ pub enum Error {
     Vcd(#[from] vcd::Error),
     #[error("no channel {name:?}; the source has {has:?}")]
     NoChannel { name: String, has: Vec<String> },
+    #[error("the source has no channel to convert")]
+    NoChannels,
+    #[error("{0} channels, and a recording holds at most {MAX_CHANNELS}: name the ones to convert")]
+    TooManyChannels(usize),
     #[error("a unit for {0:?}: no channel by that name")]
     UnitNoChannel(String),
     #[error("a unit for {0}: it is digital")]
@@ -36,6 +42,8 @@ pub enum Error {
     Encode(#[from] EncodeError),
     #[error(transparent)]
     Shape(#[from] shape::Error),
+    #[error(transparent)]
+    Derive(#[from] derive::Error),
     /// The progress's stop flag was set (`Progress::stop`).
     #[error("the conversion was stopped")]
     Stopped,
@@ -63,6 +71,8 @@ pub struct Settings {
     /// conversion's tick 0, which lies later in a Saleae export where a channel left out began
     /// first.
     pub keeps_begin_s: Option<f64>,
+    /// Channels to add, worked out from those the recording stores.
+    pub derived: Vec<Derive>,
 }
 
 impl Default for Settings {
@@ -76,6 +86,7 @@ impl Default for Settings {
             offsets: Vec::new(),
             keeps: Vec::new(),
             keeps_begin_s: None,
+            derived: Vec::new(),
         }
     }
 }
@@ -399,6 +410,11 @@ pub fn convert<F: Write + Seek>(
     let open = || set_units(open()?, &settings.units);
     // The first pass's recording resolves the moves and cuts, before any pass reads an item.
     let whole = open()?;
+    match whole.channels.len() {
+        0 => return Err(Error::NoChannels),
+        n if n > MAX_CHANNELS => return Err(Error::TooManyChannels(n)),
+        _ => {}
+    }
     let mut plan = Plan::new(
         &whole,
         &settings.offsets,
@@ -410,6 +426,12 @@ pub fn convert<F: Write + Seek>(
         plan.count(stoppable(open()?, &stop));
         halt(&stop)?;
     }
+    // Over the channels as moved and cut, before a pass that would fail partway.
+    let derived = match settings.derived.as_slice() {
+        [] => Vec::new(),
+        asked => derive::of_recording(&plan.apply(stoppable(open()?, &stop)), asked)?,
+    };
+    halt(&stop)?;
     let (analog, codes) = recover_codes(whole, progress);
     halt(&stop)?;
     let options = {
@@ -428,8 +450,10 @@ pub fn convert<F: Write + Seek>(
         o
     };
     out.seek(SeekFrom::Start(0)).map_err(EncodeError::Io)?;
+    let mut shaped = plan.apply(open()?);
+    shaped.derived.extend(derived);
     let finished = encode_to(
-        counted(plan.apply(open()?), progress, Pass::Encode),
+        counted(shaped, progress, Pass::Encode),
         &options,
         std::io::BufWriter::with_capacity(1 << 20, &mut *out),
     );

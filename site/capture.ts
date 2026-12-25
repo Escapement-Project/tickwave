@@ -142,6 +142,23 @@ export function metaOf(text: string): [string, string][] | string {
   return meta;
 }
 
+/** A channel Save writes: where its data lies, its move, and the span it keeps where it's trimmed. */
+export interface Trimmed {
+  readonly start: number;
+  readonly end: number;
+  readonly moved: number;
+  readonly keep: { readonly from: number; readonly to: number } | null;
+}
+
+/** How much of the capture Save writes, where a channel is trimmed: from the first of what the
+ * channels keep to the last of it. Null where none is trimmed. */
+export function trimmed(channels: readonly Trimmed[], tb: { num: number; den: number }): string | null {
+  if (!channels.some((c) => c.keep)) return null;
+  const across = (spans: readonly (readonly [number, number])[]) => timeOf(Math.max(...spans.map((s) => s[1])) - Math.min(...spans.map((s) => s[0])), tb);
+  const kept = across(channels.map((c) => [(c.keep?.from ?? c.start) + c.moved, (c.keep?.to ?? c.end) + c.moved]));
+  return `Save writes ${kept} of ${across(channels.map((c) => [c.start, c.end]))}`;
+}
+
 /** The recording's size, and the seconds its conversion or merge took. */
 export const took = (size: number, seconds: number, merged: boolean) => `${formatBytes(size)}, ${merged ? "merged" : "converted"} in ${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
 
