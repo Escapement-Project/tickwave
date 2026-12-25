@@ -274,6 +274,16 @@ function sameItem(a: Picked | null, b: Picked | null): boolean {
 
 export type { ChannelGroup, ChannelShape } from "./shaping.ts";
 
+/** What a page sets by property that is one recording's: `#pageSet`. */
+interface PageSet {
+  shape?: Record<string, ChannelShape>;
+  aligns?: Record<string, number>;
+  recipe?: string;
+  item?: string;
+  /** Why the recording shown can't take one of them. */
+  refused?: unknown;
+}
+
 /** The most characters of a title a view shows. A recording's can be as long as its header, and the
  * browser lays out all it is given. */
 const TITLE_SHOWN = 1000;
@@ -310,8 +320,14 @@ export class TickwaveView extends TickwaveElement {
   #recordingKey = "";
   /** The recording drawn, whose cursors and selection the plot holds. */
   #shownSrc = "";
-  /** A window asked for before the head arrived, applied once it has. */
+  /** The recording alone, null before one was named. */
+  #askedSrc: string | null = null;
+  /** A window asked for before the head arrived, applied once it has, and the `src` it was asked of. */
   #pendingWindow: [number | TimeSpec, number | TimeSpec] | null = null;
+  #pendingFor: string | null = null;
+  /** What the page has set since the last update, which takes the attributes up: a page that names
+   * another recording beside it, before or after, means it for that one. */
+  #pageSet: PageSet = {};
   /** Whether the view is on screen: a collapsed one fetches its head then. */
   #inView = false;
   #size = { width: 0, height: 0 };
@@ -502,6 +518,7 @@ export class TickwaveView extends TickwaveElement {
       panel: this.#panel,
       dialog: this.#dialog,
       loaded: () => this.#loaded,
+      current: () => this.#current,
       shape: () => this.#editor.shaped,
       open: () => this.open,
       hoverColumn: () => this.#hoverColumn,
@@ -560,6 +577,7 @@ export class TickwaveView extends TickwaveElement {
       plotBox: this.#plotBox,
       root: this.root,
       loaded: () => this.#loaded,
+      current: () => this.#current,
       setLoaded: (l) => {
         const moved = l.annotations !== this.#loaded?.annotations;
         this.#loaded = l;
@@ -832,7 +850,8 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set shape(v: Record<string, ChannelShape>) {
-    this.#editor.shape = v ?? {};
+    this.#pageSet.shape = { ...this.#pageSet.shape, ...v };
+    this.#giving(() => (this.#editor.shape = v || {}));
   }
 
   /**
@@ -849,7 +868,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set names(v: Record<string, string>) {
-    const shown = new Map(Object.entries(v ?? {}).filter(([k, n]) => typeof n === "string" && n !== "" && n !== k));
+    const shown = new Map(Object.entries(v || {}).filter(([k, n]) => typeof n === "string" && n !== "" && n !== k));
     const was = this.#plot.shownNames;
     if (shown.size === was.size && [...shown].every(([k, n]) => was.get(k) === n)) return;
     this.#plot.shownNames = shown;
@@ -874,7 +893,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set groups(v: readonly ChannelGroup[]) {
-    this.#editor.groups = v ?? [];
+    this.#editor.groups = v || [];
   }
 
   /** Each group's alignment, by its name: the ticks every channel in it is moved by, positive later,
@@ -884,7 +903,19 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set aligns(v: Record<string, number>) {
-    this.#editor.aligns = v ?? {};
+    this.#pageSet.aligns = { ...this.#pageSet.aligns, ...v };
+    this.#giving(() => (this.#editor.aligns = v || {}));
+  }
+
+  /** Sets what the recording shown takes at once. Why it can't waits for the update, as it may be
+   * for another recording. */
+  #giving(set: () => void): void {
+    this.queueUpdate();
+    try {
+      set();
+    } catch (e) {
+      this.#pageSet.refused = e;
+    }
   }
 
   /** The annotations again, from the text or the file, over the recording already shown. */
@@ -932,6 +963,13 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.drawNow();
   }
 
+  /** The recording shown, while it is the one the attributes name. A recording just set is taken up in a
+   * microtask, and by a closed view once it opens: until then the last one is loaded. */
+  get #current(): Loaded | null {
+    const asked = this.#askedNow();
+    return this.#askedKey === asked && this.#loadKey === asked ? this.#loaded : null;
+  }
+
   protected update(): void {
     if (this.shaping !== this.#editor.on) this.#editor.setShaping(this.shaping);
     const fit = this.getAttribute("values") === "fit";
@@ -949,11 +987,24 @@ export class TickwaveView extends TickwaveElement {
     const key = this.#askedNow();
     // Another recording or sidecar starts without the last one's notice, collapsed or not. The
     // next Open loads it afresh, so a sidecar's problems come back with it.
+    const given = this.#pageSet;
+    this.#pageSet = {};
     if (key !== this.#askedKey) {
       this.#askedKey = key;
       this.#loadKey = "";
       this.clearProblems();
     }
+    this.#pendingFor ??= src;
+    if (src !== this.#askedSrc) {
+      if (this.#askedSrc !== null) {
+        if (this.#pendingFor !== src) this.#pendingWindow = null;
+        this.#editor.otherRecording(given.shape ?? null, given.aligns ?? null);
+        this.#decoding.otherRecording();
+      }
+      this.#askedSrc = src;
+    } else if (given.refused !== undefined) this.fail(given.refused);
+    if (given.recipe !== undefined) this.#decoding.recipe = given.recipe;
+    if (given.item !== undefined) this.#decoding.selectedItem = given.item;
     if (!open) {
       this.#fetchHead();
       return;
@@ -983,7 +1034,8 @@ export class TickwaveView extends TickwaveElement {
           this.#plot.keepLane = this.#laneKept;
           const first = (l: Loaded) => {
             this.#loaded = this.#editor.wrap(l);
-            this.#windowAttr = null;
+            // With another sidecar alone, a reader who has moved on from the window it gives stays.
+            if (l.src.href !== this.#shownSrc || this.#unmoved) this.#windowAttr = null;
             this.#apply();
             if (this.#editor.on) this.#editor.applyPending();
           };
@@ -1016,8 +1068,7 @@ export class TickwaveView extends TickwaveElement {
           this.#plot.emptyLane = list.errors.length === 0 ? EMPTY_LANE : null;
           if (at) first({ ...head, annotations: list });
           else {
-            this.#loaded = { ...this.#loaded!, annotations: list };
-            this.#editor.annotate(list);
+            this.#loaded = { ...this.#loaded!, annotations: this.#editor.annotate(list) };
             this.#apply();
           }
           this.reportSidecar(list);
@@ -1274,10 +1325,11 @@ export class TickwaveView extends TickwaveElement {
     if (fresh || annotated) this.#plot.overlays = overlaysIn(l.annotations.declared.overlays, (name) => channelIndex(l.info, name));
     this.#layout(fresh || annotated);
     this.#describeLane();
+    // Asked for before the recording was here, it wins over the window the page or the sidecar gives.
+    const pending = this.#pendingWindow;
     const w = this.getAttribute("window");
     if (w !== this.#windowAttr) {
       this.#windowAttr = w;
-      if (w === null) this.#opened = this.window;
       const spec = parseWindow(w);
       let problem = spec === null && w?.trim() ? unreadWindow(w) : null;
       if (spec?.kind === "annotation") void this.show(spec.id);
@@ -1287,6 +1339,7 @@ export class TickwaveView extends TickwaveElement {
         // recording's.
         if (Math.min(a, b) >= Math.max(l.info.length, this.#extent())) problem = `window="${w}" starts past the recording's end, ${formatInterval(l.info.length, l.info.timebase)}`;
         this.setWindow(a, b);
+        this.#opened = this.window;
       }
       this.attributeProblem("window", problem);
     }
@@ -1296,12 +1349,11 @@ export class TickwaveView extends TickwaveElement {
     const storedKey = `${l.src.href}\n${stored?.start ?? ""} ${stored?.end ?? ""}`;
     if (w === null && stored && (stored.start !== null || stored.end !== null) && storedKey !== this.#storedSpanAt) {
       this.#storedSpanAt = storedKey;
-      if (this.#unmoved) {
+      if (this.#unmoved && !pending) {
         this.#showTicks(stored.start ?? 0, stored.end ?? l.info.length);
         this.#opened = this.window;
       }
     }
-    const pending = this.#pendingWindow;
     if (pending) this.#showTicks(pending[0], pending[1]);
     this.#persistence.sync(this.getAttribute("persistence"), this.#annotated);
     if (this.#annotated) this.tellPersistences(this.persistences);
@@ -1331,7 +1383,9 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set recipe(text: string | null) {
-    if (text !== null && text !== undefined) this.#decoding.recipe = text;
+    if (text === null || text === undefined) return;
+    this.#pageSet.recipe = String(text);
+    this.queueUpdate();
   }
 
   [ALIAS](id: string): Promise<AliasState | null> {
@@ -1392,7 +1446,9 @@ export class TickwaveView extends TickwaveElement {
    * or null, with why in the panel, where the citation names none. Set before the decode binds, it
    * applies once it has. */
   set selectedItem(item: string | { readonly citation: string } | null) {
-    this.#decoding.selectedItem = item ?? null;
+    this.#pageSet.item = item ? String(typeof item === "object" ? item.citation : item) : undefined;
+    if (this.#pageSet.item === undefined) this.#decoding.selectedItem = null;
+    else this.queueUpdate();
   }
 
   /**
@@ -1797,10 +1853,10 @@ export class TickwaveView extends TickwaveElement {
 
   #showTicks(start: number | TimeSpec, end: number | TimeSpec): void {
     this.#opened = null;
-    // A recording just set is taken up in a microtask: until then the last one is loaded.
-    const info = this.#askedKey === this.#askedNow() ? this.#loaded?.info : undefined;
+    const info = this.#current?.info;
     if (!info) {
       this.#pendingWindow = [start, end];
+      this.#pendingFor = this.getAttribute("src");
       return;
     }
     this.#pendingWindow = null;
@@ -1809,9 +1865,10 @@ export class TickwaveView extends TickwaveElement {
     const e = ticks(end);
     const to = { start: Math.min(s, e), end: Math.max(s, e) };
     // A page that states where an ease is going, as one passing `tickwave-window` back does,
-    // leaves it to go there; any other window ends it.
+    // leaves it to go there; any other window ends it. Where the view stands is nothing new to say:
+    // two views that each pass it to the other come to rest.
     const t = this.#plot.target;
-    if (this.#plot.easing && to.start === t.start && to.end === t.end) return;
+    if (to.start === t.start && to.end === t.end) return;
     this.#plot.view = to;
     this.#viewChanged();
   }
@@ -2054,8 +2111,7 @@ export class TickwaveView extends TickwaveElement {
     const noted = this.#panel.noted;
     const at = this.#ofKind()[this.#stepIndex]?.id;
     this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
-    this.#loaded = { ...now, annotations };
-    this.#editor.annotate(annotations);
+    this.#loaded = { ...now, annotations: this.#editor.annotate(annotations) };
     this.reportSidecar(annotations);
     this.#apply();
     this.#plot.focus = focus !== null && this.#decoding.annotationsOf(this.#loaded).byId.has(focus) ? focus : null;
