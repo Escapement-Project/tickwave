@@ -37,7 +37,7 @@ impl TryFrom<u128> for Raw {
 
 /// The furthest from 0 a tick lies, and the most a count is: a sum or difference of two stays in
 /// range. A recording's ticks lie within 2^53, moved by an offset of as much.
-const TICK_BOUND: Tick = 1 << 60;
+pub(super) const TICK_BOUND: Tick = 1 << 60;
 const COUNT_BOUND: u64 = 1 << 62;
 
 /// Appends `state`'s bytes to `out`, or nothing where it holds what a state may not.
