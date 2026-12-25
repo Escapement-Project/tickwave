@@ -105,7 +105,7 @@ const closing = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** How long a recording that nothing shows any more stays open: a reader who closes a reference's
  * popover often opens it again. */
-const LINGER_MS = 10_000;
+export const LINGER_MS = 10_000;
 
 /** Has the recording at `url` stay open while an element shows it, until the function given is called.
  * With no other showing it, it then lets go of what it holds. */

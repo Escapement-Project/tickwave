@@ -1021,33 +1021,28 @@ fn without_its_second() -> Session {
 /// The places no analysis is at once the second has gone.
 const GONE: [usize; 2] = [1, usize::MAX];
 
+/// Nothing is being read there: a panel that asks again while something is would never rest.
 #[test]
-fn the_text_of_an_analysis_no_longer_held_reads_as_its_list_does() {
-    let s = without_its_second();
-    for a in GONE {
-        let (text, list) = (
-            s.text(a, 0, 0..10, 0),
-            s.list(a, &[], false, 0..10, None, false),
-        );
-        let nothing = |v: &Value| (v["reading"].clone(), v["total"].clone(), v["says"].clone());
-        assert_eq!(nothing(&text), nothing(&list), "{a}");
-        assert_eq!(
-            (&text["reading"], &text["lines"]),
-            (&json!(true), &json!([]))
-        );
-        assert_eq!(text["counted"], false, "nothing asks for its window");
-    }
-}
-
-#[test]
-fn the_list_of_an_analysis_no_longer_held_is_still_read() {
+fn an_analysis_no_longer_held_lists_nothing_and_has_no_text() {
     let s = without_its_second();
     for (a, span) in GONE.into_iter().flat_map(|a| [(a, false), (a, true)]) {
         let list = s.list(a, &[0, 99], true, 0..10, None, span);
         assert_eq!(
-            (&list["reading"], &list["rows"]),
-            (&json!(true), &json!([]))
+            (&list["reading"], &list["total"], &list["rows"]),
+            (&json!(false), &json!(0), &json!([])),
+            "{a}"
         );
+        assert!(list["says"].is_string(), "{a}: {list}");
+    }
+    for a in GONE {
+        let text = s.text(a, 0, 0..10, 0);
+        assert_eq!(
+            (&text["reading"], &text["total"], &text["lines"]),
+            (&json!(false), &json!(0), &json!([])),
+            "{a}"
+        );
+        assert_eq!(text["says"], "No text here.", "{a}");
+        assert_eq!(text["counted"], false, "nothing asks for its window");
     }
 }
 
@@ -2095,7 +2090,7 @@ fn fetch_plan(s: &Session, held: &Held, bytes: &[u8], w: &Window) -> (u64, usize
 
 /// Fetches what `plan` asks for into `held` round by round until it is ready, as the worker does;
 /// the bytes fetched, and the rounds that took.
-fn fetch_rounds(held: &Held, bytes: &[u8], plan: impl Fn() -> Value) -> (u64, usize) {
+fn fetch_rounds(held: &Held, bytes: &[u8], mut plan: impl FnMut() -> Value) -> (u64, usize) {
     let mut fetched = 0;
     for round in 1..10 {
         let plan = plan();
@@ -2553,6 +2548,131 @@ fn an_alias_is_current_from_the_record_once_the_window_holding_its_item_is_drawn
     );
 }
 
+/// `Served`, the reads that overlap a range of it failing as `kind` until that is taken away.
+struct Failing {
+    of: Reader,
+    at: std::ops::Range<u64>,
+    kind: Arc<Mutex<Option<io::ErrorKind>>>,
+}
+
+impl Fetch for Failing {
+    fn fetch(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        let hit = offset < self.at.end && self.at.start < offset + len as u64;
+        match *self.kind.lock().unwrap() {
+            Some(kind) if hit => Err(io::Error::new(kind, "the frame's read failed")),
+            _ => self.of.fetch(offset, len),
+        }
+    }
+}
+
+/// What `fetch` reads, with room for little of it: an open's reads of the file's end, which can
+/// cover the record's frames, are let go.
+fn little_held(fetch: impl Fetch + 'static, size: usize) -> Arc<Held> {
+    Arc::new(Held::new(size as u64, Box::new(fetch), 8 << 10))
+}
+
+/// The frame of `bytes`' decode record that `span`'s window derives from.
+fn frame_of(bytes: &[u8], span: &std::ops::Range<i64>) -> std::ops::Range<u64> {
+    let place = (Recording::open(Arc::new(bytes.to_vec()), Cache::new(1 << 20)).unwrap())
+        .decode_place()
+        .unwrap()
+        .unwrap();
+    let held = little_held(Reader(served(bytes.to_vec()).0), bytes.len());
+    let s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+    let w = window(span.start, span.end, 1200.0);
+    let mut frames = vec![];
+    fetch_rounds(&held, bytes, || {
+        let plan = s.plan(&w).unwrap();
+        for r in plan["ranges"].as_array().unwrap() {
+            let (o, l) = (r[0].as_u64().unwrap(), r[1].as_u64().unwrap());
+            if (place.offset..place.offset + place.length).contains(&o) {
+                frames.push(o..o + l);
+            }
+        }
+        plan
+    });
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    frames.remove(0)
+}
+
+/// A read of a checkpoint's frame that fails says nothing of the record: a window derives from the
+/// checkpoint once the frame can be read.
+#[test]
+fn a_checkpoints_frame_that_couldnt_be_read_leaves_the_record_in_use() {
+    let bytes = synthetic_recorded();
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    let from_record = |s: &mut Session| {
+        let a = settled_answer(s);
+        assert_eq!(a[0]["provisional"], false, "{}", s.record_line());
+        a[0]["items"].clone()
+    };
+    let expected = {
+        let (_, held) = served(bytes.clone());
+        let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+        s.window(&w).unwrap();
+        from_record(&mut s)
+    };
+    for kind in [io::ErrorKind::WouldBlock, io::ErrorKind::Other] {
+        let failing = Failing {
+            of: Reader(served(bytes.clone()).0),
+            at: frame_of(&bytes, &MIDDLE),
+            kind: Arc::default(),
+        };
+        let fails = Arc::clone(&failing.kind);
+        let held = little_held(failing, bytes.len());
+        let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+        *fails.lock().unwrap() = Some(kind);
+        s.window(&w).unwrap();
+        // Bytes that come later are waited for. Any other failure holds no window up: the pass goes
+        // on for it.
+        let waits = kind == io::ErrorKind::WouldBlock;
+        settle(&mut s, |s| !s.deriving());
+        assert_eq!(s.deriving(), waits, "{kind}");
+        let line = s.record_line();
+        assert!(!line.to_string().contains("broken"), "{kind}: {line}");
+        *fails.lock().unwrap() = None;
+        if !waits {
+            s.window(&w).unwrap();
+        }
+        assert_eq!(from_record(&mut s), expected, "{kind}");
+    }
+}
+
+/// Bytes of a frame that arrived and don't decode do break the record; the aliases it was deriving
+/// then go to the pass, and none is left deriving for a view to wait on.
+#[test]
+fn an_alias_deriving_from_a_record_that_breaks_goes_to_the_pass() {
+    let mut bytes = synthetic_recorded();
+    let cited = {
+        let (_, held) = served(bytes.clone());
+        let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+        s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+        let a = settled_answer(&mut s);
+        let key: Key = serde_json::from_value(a[0]["items"][0]["key"].clone()).unwrap();
+        s.select(0, key)["citation"].as_str().unwrap().to_owned()
+    };
+    let late = 40_000_000..40_100_000;
+    let (whole, broken) = (frame_of(&bytes, &MIDDLE), frame_of(&bytes, &late));
+    assert_ne!(whole, broken);
+    bytes[broken.start as usize..broken.end as usize].fill(0x5a);
+    let (_, held) = served(bytes);
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![alias(0, &cited)]).unwrap();
+    s.step(&mut || false).unwrap();
+    let deriving = |s: &Session| s.aliases()["annotations"][0]["deriving"].clone();
+    assert_eq!(deriving(&s), true, "{}", s.aliases());
+    s.window(&window(late.start, late.end, 1200.0)).unwrap();
+    assert_ne!(s.record_line(), Value::Null, "the record should be broken");
+    s.step(&mut || false).unwrap();
+    assert_eq!(deriving(&s), false, "{}", s.aliases());
+    settle(&mut s, |s| s.aliases()["markers"][0]["look"] != "pending");
+    assert_eq!(
+        s.aliases()["markers"][0]["look"],
+        "current",
+        "{}",
+        s.aliases()
+    );
+}
+
 /// The SWD example's sidecar includes a generator named `swd`: SWD a reader adds takes `swd-2`,
 /// which the tables are written with and its items cited by. With no generator it takes `swd`.
 #[test]
@@ -2796,6 +2916,34 @@ fn a_window_drawn_by_a_step_that_then_fails_is_told_by_the_next() {
     assert!(!s.deriving());
     served.fail.store(false, Ordering::Relaxed);
     assert_eq!(s.step(&mut || false).unwrap()["changed"], true);
+}
+
+/// Where the pass's bytes aren't here yet, a step ends with what it drew and the panel's indexes
+/// read, for the worker to go on with meanwhile.
+#[test]
+fn a_step_whose_bytes_arent_here_yet_tells_what_it_drew() {
+    let bytes = synthetic(2000, true);
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.);
+    let failing = Failing {
+        of: Reader(served(bytes.clone()).0),
+        at: 0..u64::MAX,
+        kind: Arc::default(),
+    };
+    let fails = Arc::clone(&failing.kind);
+    let held = Arc::new(Held::new(bytes.len() as u64, Box::new(failing), 64 << 20));
+    let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+    fetch_plan(&s, &held, &bytes, &w);
+    s.window(&w).unwrap();
+    assert!(s.deriving());
+    *fails.lock().unwrap() = Some(io::ErrorKind::WouldBlock);
+    let stepped = s.step(&mut || true).unwrap();
+    assert!(!s.deriving());
+    assert_eq!(
+        stepped,
+        json!({"ran": true, "changed": true, "reading": false})
+    );
+    // Nothing is left that it can do.
+    assert_eq!(s.step(&mut || true).unwrap()["ran"], false);
 }
 
 /// A change is made or refused whole: where only the window's own read fails, the change is made,
@@ -4313,7 +4461,7 @@ fn the_list_lists_a_span_decoded_for_it_whatever_the_window() {
     assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
     // An analysis there is none of: nothing listed, either way.
     for span in [false, true] {
-        assert_eq!(s.list(9, &[], false, 0..1, None, span)["reading"], true);
+        assert_eq!(s.list(9, &[], false, 0..1, None, span)["reading"], false);
     }
 }
 

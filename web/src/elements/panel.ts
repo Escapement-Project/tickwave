@@ -333,6 +333,10 @@ export class DecodePanel {
     this.el.hidden = true;
     this.el.innerHTML = HTML;
     this.#body = this.el.querySelector(".body")!;
+    // Rows are drawn for the height there is, which is none while the page hides the view.
+    new ResizeObserver(() => {
+      if (this.#body.clientHeight > 0) this.#drawRows();
+    }).observe(this.#body);
     this.#tabs = [...this.el.querySelectorAll<HTMLButtonElement>("[role=tab]")];
     const boundary = () => host.boundary();
     for (const t of this.#tabs) t.addEventListener("click", () => this.#choose(t.dataset.tab as Tab, false));
@@ -504,6 +508,13 @@ export class DecodePanel {
     this.#noWindow();
     if (this.#spanAt && this.#listShown() && this.#box.value === "") this.#askSpan(true);
     else if (!this.#found) this.#again();
+  }
+
+  /** Another decode holds the same analyses, as where the view comes back to the page: it has no
+   * span of the List's, no window of the Text's and no find yet. */
+  boundAgain(): void {
+    this.#findFor = null;
+    this.tracksChanged((k) => k);
   }
 
   /** The analyses as bound changed: Selected says where to add a decoder while none is bound. */

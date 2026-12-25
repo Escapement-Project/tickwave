@@ -7,7 +7,9 @@
 // milliseconds, then fail with status `fail` or be answered; with `until=M`, only the reads up to
 // the Mth, and none once GET /__up?tag=X has named its tag. With `by=decode`, only the decode
 // worker's reads count, and only they wait or fail. With `half`, each of them is sent half its
-// bytes at once, and no more; with `half=cut`, its connection then closes. With `then=PATH`, web/PATH takes a recording's place once
+// bytes at once, and no more; with `half=cut`, its connection then closes. GET
+// /__refuse?tag=X&ranges=A-B,C-D has each of the decode worker's reads for the tag that takes a
+// byte of a range named, from A to before B, answered 503, in place of those named before. With `then=PATH`, web/PATH takes a recording's place once
 // GET /__replace?tag=X has named its tag, and each of the
 // two has an ETag and a Last-Modified of its own. With `copies=N`, a tag's
 // recordings come from N copies by turns, each with an ETag and a Last-Modified of its own. `fresh`
@@ -28,11 +30,14 @@ interface Entry {
   url: string;
   range: string | null;
   status: number;
+  /** Whether the decode worker asked: a worker's requests name its script as their referrer. */
+  decodes: boolean;
 }
 const log: Entry[] = [];
 const rangeReads = new Map<string, number>();
 const replaced = new Set<string>();
 const up = new Set<string>();
+const refused = new Map<string, number[][]>();
 const turns = new Map<string, number>();
 
 function serve(port: number, acceptRanges: boolean, cors = false): void {
@@ -54,12 +59,18 @@ function serve(port: number, acceptRanges: boolean, cors = false): void {
       res.end();
       return;
     }
+    if (url.pathname === "/__refuse") {
+      const ranges = url.searchParams.get("ranges") ?? "";
+      refused.set(url.searchParams.get("tag") ?? "", ranges ? ranges.split(",").map((r) => r.split("-").map(Number)) : []);
+      res.end();
+      return;
+    }
     if (!cors && url.searchParams.has("leads") && url.pathname.endsWith(".tickwave")) {
       res.writeHead(302, { location: `http://127.0.0.1:8126${req.url}` });
       res.end();
       return;
     }
-    const entry: Entry = { port, url: req.url ?? "/", range: req.headers.range ?? null, status: 0 };
+    const entry: Entry = { port, url: req.url ?? "/", range: req.headers.range ?? null, status: 0, decodes: (req.headers.referer ?? "").includes("tickwave-decode-worker") };
     log.push(entry);
     res.on("finish", () => (entry.status = res.statusCode));
     const fresh = url.searchParams.get("fresh");
@@ -95,8 +106,13 @@ function serve(port: number, acceptRanges: boolean, cors = false): void {
         })
         .pipe(res);
     const after = url.searchParams.get("after");
-    // A worker's requests name its script as their referrer.
-    const counted = url.searchParams.get("by") !== "decode" || (req.headers.referer ?? "").includes("tickwave-decode-worker");
+    const counted = url.searchParams.get("by") !== "decode" || entry.decodes;
+    const asked = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
+    if (entry.decodes && asked && refused.get(url.searchParams.get("tag") ?? "")?.some(([from, to]) => Number(asked[1]) < to && Number(asked[2]) >= from)) {
+      res.statusCode = 503;
+      res.end();
+      return;
+    }
     if (after !== null && req.headers.range && counted) {
       const tag = url.searchParams.get("tag") ?? "";
       const n = (rangeReads.get(tag) ?? 0) + 1;

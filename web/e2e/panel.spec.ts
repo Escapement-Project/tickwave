@@ -268,6 +268,45 @@ test("over a recording with nothing to decode, the Panel button says where to ad
   await expect(body).toContainText("Select an item on a track to see it here.");
 });
 
+/** Counts each `op` the page asks its decode worker, set up before it loads. */
+async function counted(page: Page): Promise<(op: string) => Promise<number>> {
+  await page.addInitScript(() => {
+    const asked = ((window as unknown as { asked: Record<string, number> }).asked = {});
+    const post = Worker.prototype.postMessage as (this: Worker, ...a: unknown[]) => void;
+    Worker.prototype.postMessage = function (this: Worker, m: { op?: string }, ...rest: unknown[]) {
+      if (m.op) (asked as Record<string, number>)[m.op] = ((asked as Record<string, number>)[m.op] ?? 0) + 1;
+      post.call(this, m, ...rest);
+    };
+  });
+  return (op) => page.evaluate((op) => (window as unknown as { asked: Record<string, number> }).asked[op] ?? 0, op);
+}
+
+for (const [what, start] of [
+  ["Add decoder… opened and put away", async (page: Page, view: Locator) => {
+    await fromMenu(view, "toolbar", "Add decoder…");
+    await expect(view.locator("dialog.decoder-dialog input.find")).toBeFocused();
+    await page.keyboard.press("Escape");
+  }],
+  ["a recipe refused", async (_: Page, view: Locator) => {
+    await view.evaluate((v) => void ((v as unknown as { recipe: string }).recipe = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "none", SWDIO = "SWDIO" }\n'));
+    await expect(view.locator(".notice")).toBeVisible();
+  }],
+] as const) {
+  test(`the List asks once and rests over a decode that holds no analysis: ${what}`, async ({ page }) => {
+    const asked = await counted(page);
+    const view = await open(page, "src=fixtures/identify-swd.tickwave");
+    await start(page, view);
+    await panelButton(view).click();
+    await view.locator("[role=tab]", { hasText: "List" }).click();
+    await expect(view.locator(".panel .tab-note")).toHaveText("No items here.");
+    const before = await asked("list");
+    expect(before).toBeGreaterThan(0);
+    // Each answer draws the rows, which asked again at once: a round trip for each frame.
+    await page.evaluate(async () => { for (let i = 0; i < 30; i++) await new Promise((r) => requestAnimationFrame(r)); });
+    expect(await asked("list")).toBe(before);
+  });
+}
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
@@ -1237,6 +1276,38 @@ test("Zoom to it, in the Selected menu, fits the window to the selected item, a 
   expect(w.start).toBeCloseTo(it.start - quarter, -1);
   expect(w.end).toBeCloseTo(it.end + quarter, -1);
   await expect.poll(drawn).toContain(READ_LABEL);
+});
+
+test("a List answered while its view is hidden shows its rows once it shows again", async ({ page }) => {
+  // When the decode last answered anything.
+  await page.addInitScript(() => {
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.addEventListener("message", () => ((window as unknown as { listed: number }).listed = performance.now()));
+      }
+    };
+  });
+  const view = await open(page, `src=fixtures/swd-long.record.tickwave&window=20000000%2020150000`);
+  await clickTrack(page, view, 20_030_000);
+  await picked(view);
+  await view.locator("[role=tab]", { hasText: "List" }).click();
+  const rows = view.locator(".panel .rows .row");
+  await expect.poll(() => rows.count()).toBeGreaterThan(5);
+  const shown = await rows.count();
+  const time = () => rows.first().locator(".time").textContent();
+  const before = await time();
+  await view.evaluate((v) => {
+    document.body.style.display = "none";
+    (v as unknown as { setWindow(a: number, b: number): void }).setWindow(30_000_000, 30_150_000);
+  });
+  // Another window's rows, and all it will be told of them, answered while it's hidden.
+  await expect.poll(time).not.toBe(before);
+  await settled(view);
+  await expect.poll(() => page.evaluate(() => performance.now() - (window as unknown as { listed: number }).listed)).toBeGreaterThan(1_000);
+  await page.evaluate(() => void (document.body.style.display = ""));
+  await expect(rows).toHaveCount(shown);
 });
 
 test("the List follows a pan, its kinds' column one width whatever the kind, and PageDown, PageUp, Home and End move along it", async ({ page }) => {

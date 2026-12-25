@@ -1736,8 +1736,9 @@ function openPage(): void {
   }
 
   /** Saves `file`, the recording on the stage, with its sidecar as it stands in it, to open as the
-   * view stands. The file saved, or null where it couldn't be. */
-  async function saveWithSidecar(file: File): Promise<File | null> {
+   * view stands. The file saved and the hand-written file's text it was saved with, or null where it
+   * couldn't be. */
+  async function saveWithSidecar(file: File): Promise<{ whole: File; kept: string } | null> {
     const at = editor;
     const now = await stands();
     const files = await sidecarFiles();
@@ -1752,7 +1753,7 @@ function openPage(): void {
     if (!whole) return null;
     download(whole);
     if (at?.name === hand) at.bundled(kept, whole.name);
-    return whole;
+    return { whole, kept };
   }
 
   /** Save: the recording saved before, with what has changed on it since, else a conversion or a
@@ -1773,8 +1774,8 @@ function openPage(): void {
         download(shown);
         return;
       }
-      const whole = await saveWithSidecar(shown);
-      if (whole && result === shown) [result, resultHand, resultWindow] = [whole, editor?.text ?? hand, window];
+      const saved = await saveWithSidecar(shown);
+      if (saved && result === shown) [result, resultHand, resultWindow] = [saved.whole, saved.kept, window];
       return;
     }
     [standing, hiding] = [now, []];
