@@ -333,6 +333,10 @@ export class DecodePanel {
     this.el.hidden = true;
     this.el.innerHTML = HTML;
     this.#body = this.el.querySelector(".body")!;
+    // Rows are drawn for the height there is, which is none while the page hides the view.
+    new ResizeObserver(() => {
+      if (this.#body.clientHeight > 0) this.#drawRows();
+    }).observe(this.#body);
     this.#tabs = [...this.el.querySelectorAll<HTMLButtonElement>("[role=tab]")];
     const boundary = () => host.boundary();
     for (const t of this.#tabs) t.addEventListener("click", () => this.#choose(t.dataset.tab as Tab, false));

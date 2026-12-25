@@ -1277,6 +1277,38 @@ test("Zoom to it, in the Selected menu, fits the window to the selected item, a 
   await expect.poll(drawn).toContain(READ_LABEL);
 });
 
+test("a List answered while its view is hidden shows its rows once it shows again", async ({ page }) => {
+  // When the decode last answered anything.
+  await page.addInitScript(() => {
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.addEventListener("message", () => ((window as unknown as { listed: number }).listed = performance.now()));
+      }
+    };
+  });
+  const view = await open(page, `src=fixtures/swd-long.record.tickwave&window=20000000%2020150000`);
+  await clickTrack(page, view, 20_030_000);
+  await picked(view);
+  await view.locator("[role=tab]", { hasText: "List" }).click();
+  const rows = view.locator(".panel .rows .row");
+  await expect.poll(() => rows.count()).toBeGreaterThan(5);
+  const shown = await rows.count();
+  const time = () => rows.first().locator(".time").textContent();
+  const before = await time();
+  await view.evaluate((v) => {
+    document.body.style.display = "none";
+    (v as unknown as { setWindow(a: number, b: number): void }).setWindow(30_000_000, 30_150_000);
+  });
+  // Another window's rows, and all it will be told of them, answered while it's hidden.
+  await expect.poll(time).not.toBe(before);
+  await settled(view);
+  await expect.poll(() => page.evaluate(() => performance.now() - (window as unknown as { listed: number }).listed)).toBeGreaterThan(1_000);
+  await page.evaluate(() => void (document.body.style.display = ""));
+  await expect(rows).toHaveCount(shown);
+});
+
 test("the List follows a pan, its kinds' column one width whatever the kind, and PageDown, PageUp, Home and End move along it", async ({ page }) => {
   const view = await open(page, `src=fixtures/swd-long.record.tickwave&window=20000000%2020150000`);
   await clickTrack(page, view, 20_030_000);
