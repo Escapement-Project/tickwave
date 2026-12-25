@@ -588,6 +588,10 @@ export interface LaneAnswer {
   readonly deriving: boolean;
   /** The window was too far from a checkpoint to derive. */
   readonly skipped: boolean;
+  /** Where its pass must settle before the window, skipped ahead of it, is worth asking for again.
+   * Null where nothing waits, and of an analysis stacked on another, whose window derives with
+   * that one's. */
+  readonly waits: number | null;
   readonly density?: { readonly rows: readonly DensityRow[] };
   readonly items?: readonly ItemAnswer[];
   /** [role, start, end] */

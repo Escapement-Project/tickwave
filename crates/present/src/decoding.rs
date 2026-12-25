@@ -1490,6 +1490,14 @@ impl Running {
         Ok(())
     }
 
+    /// Where the pass of wire analysis lane `root` must settle, on the axis, before another `ask`
+    /// for the window it last left underived ahead of that pass counts it: none where it derived
+    /// that window, or left it to counts that had counted it.
+    pub fn waits_for(&self, root: usize) -> Option<i64> {
+        let left = self.skipped.get(root)?.as_ref()?;
+        (!self.chains[root].to_counts).then(|| widened(left).end)
+    }
+
     /// Retires each of wire analysis lane `root`'s held chains that no lane draws any more.
     fn let_go(&mut self, root: usize) {
         let Chains { pending, held, .. } = &mut self.chains[root];

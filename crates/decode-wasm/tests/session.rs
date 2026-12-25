@@ -1472,6 +1472,36 @@ fn passed(s: &mut Session) {
     });
 }
 
+/// A window left to the counts ahead of its pass says where the pass must settle for an ask to
+/// derive it: past the window's end by its width, as a chain derives that much of either side. Once
+/// there, one more ask is enough.
+#[test]
+fn a_window_skipped_ahead_of_its_pass_says_where_the_pass_must_settle_to_derive_it() {
+    let (_, held) = served(synthetic(2000, true));
+    let mut s = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
+    let w = window(16_000_000, 20_000_000, 40_000.0);
+    // Asks, where the pass has settled past `to`, a host step at a time.
+    let ask = |s: &mut Session, to: f64| {
+        // Null is everywhere, as before its first step it is not.
+        let at = |s: &Session| s.progress()[0]["settled"].as_f64().unwrap_or(f64::MAX);
+        while at(s) < to {
+            s.step(&mut || false).unwrap();
+        }
+        s.window(&w).unwrap();
+        let (at, a) = (at(s), s.answer());
+        let waits = a[0]["waits"].as_f64();
+        assert!(
+            a[1]["waits"].is_null(),
+            "SWD's sessions wait for SWD's pass: {a}"
+        );
+        (at < 24_000_000.0, a[0]["skipped"] == true, waits)
+    };
+    assert_eq!(ask(&mut s, f64::MIN), (true, true, Some(24_000_000.0)));
+    // Past the window's end, and still short.
+    assert_eq!(ask(&mut s, 20_000_000.0), (true, true, Some(24_000_000.0)));
+    assert_eq!(ask(&mut s, 24_000_000.0), (false, false, None));
+}
+
 /// `answer` with each span clamped to `w`, as it draws there: how far past the window's end a chain
 /// has reached, or holds an item open, changes nothing drawn.
 fn drawn(mut answer: Vec<Value>, w: &std::ops::Range<i64>) -> Vec<Value> {

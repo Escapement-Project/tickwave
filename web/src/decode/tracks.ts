@@ -115,8 +115,6 @@ export class ViewDecode {
   /** Pushed before the bind's answer came, as the worker's first steps push: taken in once it
    * has, as they are newer than it. */
   #early: DecodePush[] = [];
-  /** The window last asked for again, once, after a pass went past it. */
-  #askedAgain: Asked | null = null;
   /** What the reads that failed and wait to be made again said (`DecodePush`'s `failed`). */
   readonly #failing = new Set<string>();
   /** Lets the bind go, where the view closes first. */
@@ -309,6 +307,8 @@ export class ViewDecode {
       this.#decoded.delete(w);
       w.resolve();
     }
+    // A pass can have come far enough while the window was out.
+    this.#askAgain();
     this.#hooks.changed();
   }
 
@@ -331,19 +331,16 @@ export class ViewDecode {
     );
   }
 
-  /** Asks once more for the window answered where the decode skipped it and a pass has since
-   * gone past it: it skips one a pass behind it hasn't counted, and may derive it now. egui's
-   * view asks for its window every frame. */
+  /** Asks again for the window answered where the decode skipped it ahead of a pass that has since
+   * gone as far as it waits for: its answer then waits for that pass no more. egui's view asks for
+   * its window every frame. */
   #askAgain(): void {
-    const a = this.#answered;
-    if (!a || a === this.#askedAgain || this.#asking) return;
-    const again = this.#answers.some((x, k) => {
-      const p = this.#progress[k];
-      return x?.lane.skipped && p !== undefined && (p.over || p.settled === null || p.settled >= a.window.end);
+    if (!this.#answered || this.#asking || this.#answersEpoch !== this.#epoch) return;
+    const reached = this.#answers.some((x, k) => {
+      const [waits, p] = [x?.lane.waits ?? null, this.#progress[k]];
+      return waits !== null && p !== undefined && (p.over || p.settled === null || p.settled >= waits);
     });
-    if (!again) return;
-    this.#askedAgain = a;
-    this.#send(a);
+    if (reached) this.#send(this.#answered);
   }
 
   #push(p: DecodePush): void {
@@ -483,7 +480,6 @@ export class ViewDecode {
   }
 
   async #changed(reply: Promise<Analyses | null>): Promise<boolean> {
-    this.#askedAgain = null;
     this.#changes++;
     try {
       const analyses = await reply;

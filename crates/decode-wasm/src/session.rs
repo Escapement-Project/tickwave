@@ -199,7 +199,7 @@ impl Key {
 
 /// A tick on the axis as a page's number: none for one past every tick.
 fn tick(t: i64) -> Option<f64> {
-    (t != i64::MAX && t != i64::MIN).then_some(t as f64)
+    (t != i64::MAX).then_some(t as f64)
 }
 
 impl Session {
@@ -1124,6 +1124,7 @@ impl Session {
                     "provisional": src.provisional,
                     "deriving": deriving[k],
                     "skipped": r.skipped.get(lane.root).is_some_and(Option::is_some),
+                    "waits": r.waits_for(k),
                 });
                 let o = out.as_object_mut().expect("an object");
                 let (n_lanes, rows) = lane.schema.layout();
