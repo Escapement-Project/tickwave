@@ -145,6 +145,9 @@ impl From<UpstreamDecl> for InputDecl {
 #[non_exhaustive]
 pub struct PortDecl {
     pub name: Name,
+    /// A second name, for a form to show beside the first and to find a channel by: SPI's MOSI is IO0
+    /// where a word takes four lines. A recipe binds the port by its first name alone.
+    pub also: Option<Name>,
     pub optional: bool,
     /// A sentence saying what it is, for a form that binds it.
     pub about: Option<Name>,
@@ -158,10 +161,17 @@ impl PortDecl {
     pub fn new(name: impl Into<Name>) -> Self {
         Self {
             name: name.into(),
+            also: None,
             optional: false,
             about: None,
             shared: false,
         }
+    }
+
+    /// A second name.
+    pub fn also(mut self, name: impl Into<Name>) -> Self {
+        self.also = Some(name.into());
+        self
     }
 
     pub fn about(mut self, about: impl Into<Name>) -> Self {
@@ -1085,8 +1095,13 @@ impl Definition {
         for p in &self.ports {
             named(&p.name)?;
             phrase(p.about.as_ref())?;
-            if !seen.insert(&p.name) {
-                return Err(SchemaError::DuplicatePort(p.name.clone()));
+            if let Some(also) = &p.also {
+                named(also)?;
+            }
+            for name in std::iter::once(&p.name).chain(&p.also) {
+                if !seen.insert(name) {
+                    return Err(SchemaError::DuplicatePort(name.clone()));
+                }
             }
         }
         at_most(self.lines.len(), MAX_LIST, "runs of lines")?;

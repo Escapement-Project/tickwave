@@ -465,7 +465,8 @@ impl Recipe {
                 if there.is_some() {
                     named.push(&p.name);
                 }
-                let on = there.or_else(|| called(channels, &shown, &p.name));
+                let on = (there.or_else(|| called(channels, &shown, &p.name)))
+                    .or_else(|| p.also.as_ref().and_then(|n| called(channels, &shown, n)));
                 if let Some(c) = on {
                     inputs.push((p.name.to_string(), Input::Channel(c.clone())));
                 }
@@ -1024,6 +1025,61 @@ inputs = { TCK = "TCK" }
         assert_eq!(find(&["top.SDA", "SDA"], "SDA"), some("SDA"), "whole first");
         assert_eq!(find(&["left/SDA", "right/SDA"], "SDA"), None, "either");
         assert_eq!(find(&["MSDA", "SDA.en"], "SDA"), None, "another's name");
+    }
+
+    /// SPI's MOSI is IO0 too: a channel of either name fills it, its own name first.
+    #[test]
+    fn a_channel_fills_a_port_by_its_second_name() {
+        let either = [("MOSI", "IO0"), ("MISO", "IO1")];
+        let either = either.map(|(n, also)| PortDecl::new(n).also(also).optional());
+        let run = LinesDecl::new(
+            "data",
+            [2, 4],
+            either.into_iter().chain(["IO2".into(), "IO3".into()]),
+        );
+        let def = Definition::new("spi", 1, Schema::new(vec![KindDecl::new("k")]))
+            .with_ports(["SCK"])
+            .with_lines(run);
+        let registry = Registry {
+            decoders: vec![Entry::new(
+                "SPI",
+                Factory::by_input(def, |_| Factory::edges::<Never>()),
+            )],
+            presets: vec![],
+        };
+        let r = Recipe::parse(
+            "[[decode]]\nid = \"s\"\ndecoder = \"spi\"\nversion = 1\ninputs = { SCK = \"SCK\" }\n",
+        )
+        .unwrap();
+        let start = |channels: &[&str]| -> Vec<(String, String)> {
+            let channels: Vec<String> = channels.iter().map(|c| (*c).to_owned()).collect();
+            let r = r.on_channels(&registry, &channels, |c| c);
+            (r.analyses[0].inputs.iter())
+                .filter_map(|(p, i)| match i {
+                    Input::Channel(c) => Some((p.clone(), c.clone())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let on = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            (pairs.iter())
+                .map(|&(p, c)| (p.to_owned(), c.to_owned()))
+                .collect()
+        };
+        assert_eq!(
+            start(&["SCK", "io0", "IO1", "IO2", "IO3"]),
+            on(&[
+                ("SCK", "SCK"),
+                ("MOSI", "io0"),
+                ("MISO", "IO1"),
+                ("IO2", "IO2"),
+                ("IO3", "IO3")
+            ])
+        );
+        assert_eq!(
+            start(&["SCK", "IO0", "MOSI"]),
+            on(&[("SCK", "SCK"), ("MOSI", "MOSI")])
+        );
     }
 
     #[test]

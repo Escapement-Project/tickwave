@@ -181,18 +181,20 @@ A decoder declares such lines as a run, with the counts it takes (`Definition::w
 
 ```rust
 .with_lines(LinesDecl::new("data", [2, 4, 8], [
-    PortDecl::new("MOSI").optional(),
-    PortDecl::new("MISO").optional(),
+    PortDecl::new("MOSI").also("IO0").optional(),
+    PortDecl::new("MISO").also("IO1").optional(),
     PortDecl::new("IO2"),
     // … IO7
 ]))
 .with_lines(LinesDecl::numbered("DAT", [0, 1, 4])) // DAT0 to DAT3
 ```
 
-Each is a port, and a recipe gives each a channel by its name. The count is the least that takes in
-every line given, and no setting says it. A count above the least needs all its lines. The least
-needs those not declared optional, and at least one, unless 0 is a count too. The host refuses any
-other binding, and says what it lacks: "data takes 2, 4 or 8 lines: for 4, IO3 needs a channel".
+Each is a port, and a recipe gives each a channel by its name. A port's second name
+(`PortDecl::also`) fills it from a channel of that name in a form, where none has its first, and a
+recipe never holds it. The count is the least that takes in every line given, and no setting says
+it. A count above the least needs all its lines. The least needs those not declared optional, and at
+least one, unless 0 is a count too. The host refuses any other binding, and says what it lacks:
+"data takes 2, 4 or 8 lines: for 4, IO3 needs a channel".
 
 `Bound::lines` gives the decoder its lines as a `LineSet`, and `Edge::all_before` reads them as one
 number, the first line in the lowest bit. `LineSet::first` narrows them, for a word that comes on one

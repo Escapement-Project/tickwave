@@ -379,7 +379,8 @@ lines that have a channel, which `Edge::all_before` and `Edge::all_after` read a
 recipe names a channel for each line, and how many it names is the width. Channels that make no
 width of the bus are refused with what they lack, in both viewers and in `tickwave decode`. A
 sequence of `ElementType::Lines` holds what up to 8 lines were at each clock, and a view writes them
-in hex in the item's cells.
+in hex in the item's cells. `PortDecl::also` gives a port a second name, such as IO0 for SPI's MOSI,
+and a form starts the port on a channel of either name.
 
 For Rust hosts that run decoders:
 

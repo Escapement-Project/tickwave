@@ -339,5 +339,17 @@ fn a_run_is_checked_when_its_decoder_is_added() {
         .with_ports(["D1"])
         .with_lines(LinesDecl::numbered("D", [2]));
     assert!(add(twice).is_some());
+    let also = |n: &'static str| {
+        let ports = [
+            PortDecl::new("MOSI").also(n),
+            PortDecl::new("MISO").also("IO1"),
+        ];
+        Definition::new("d", 1, kinds()).with_ports(ports)
+    };
+    assert_eq!(add(also("IO0")), None);
+    for taken in ["IO1", "MISO", "MOSI"] {
+        let twice = SchemaError::DuplicatePort(name(taken));
+        assert_eq!(add(also(taken)), Some(BindError::Schema(twice)), "{taken}");
+    }
     assert_eq!(add(with(&[65])), Some(BindError::TooManyLines(65)));
 }
