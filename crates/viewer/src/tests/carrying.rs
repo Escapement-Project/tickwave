@@ -8,6 +8,7 @@ use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::times::Time;
 
 use super::converting::{data, settled};
+use super::shaping::nodes;
 use super::*;
 use crate::annotation_edit::HELD;
 
@@ -122,6 +123,48 @@ fn the_editor_on_a_shaped_capture_holds_its_notes() {
     let row = (drawn.iter()).find(|(l, _)| l.starts_with("a-note, "));
     let row = row.map(|(l, _)| l.replace('\u{a0}', " "));
     assert_eq!(row, Some(format!("a-note, {after}")), "the list as drawn");
+}
+
+/// A new annotation covers the span between the cursors, whichever is first, and says it in times
+/// that read back as the cursors' ticks.
+#[test]
+fn a_new_annotation_covers_the_span_between_the_cursors() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("span.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+    press(&mut app, &ctx, "Edit");
+    run_until(&mut app, &ctx, SIZE, "the document", |app| {
+        app.capture.as_ref().unwrap().document().is_some()
+    });
+    let plot = (quiet(&mut app, &ctx).into_iter())
+        .find(|(l, _)| l.starts_with("Plot."))
+        .unwrap()
+        .1;
+    for (i, x) in [0.75, 0.5].into_iter().enumerate() {
+        let at = egui::pos2(plot.left() + x * plot.width(), plot.center().y);
+        click(&mut app, &ctx, at);
+        run_until(&mut app, &ctx, SIZE, "the cursor", |app| {
+            app.capture.as_ref().unwrap().placed()[i].is_some()
+        });
+    }
+    let [Some(a), Some(b)] = capture(&mut app).placed() else {
+        unreachable!()
+    };
+    assert!(b < a, "B is the first: {b} {a}");
+    press(&mut app, &ctx, "New annotation");
+    let tb = capture(&mut app).viewer().recording(|r| r.timebase());
+    let mut fields = nodes(&mut app, &ctx);
+    fields.retain(|n| n.role == egui::accesskit::Role::TextInput);
+    fields.sort_by(|m, n| m.rect.top().total_cmp(&n.rect.top()));
+    let shown: Vec<String> = fields.into_iter().map(|n| n.value).collect();
+    let ticks = |t: &String| {
+        crate::capture_words::ticks_of(t, tb)
+            .ok()
+            .flatten()
+            .filter(|_| t.contains('s'))
+    };
+    let times: Vec<i64> = shown.iter().filter_map(ticks).collect();
+    assert_eq!(times, [b, a], "{shown:?}");
 }
 
 /// Save puts the capture's notes and decoders in the recording it writes: a note on one moved

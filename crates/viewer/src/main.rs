@@ -2245,7 +2245,9 @@ mod tests {
         click(app, ctx, plot.center());
         // A new annotation starts at A once A has snapped, which the viewer's thread looks up.
         until(app, ctx, "cursor A", |app| {
-            app.capture.as_ref().is_some_and(|c| c.placed_a())
+            app.capture
+                .as_ref()
+                .is_some_and(|c| c.placed()[0].is_some())
         });
         let nodes = quiet(app, ctx);
         let button = (nodes.iter())
