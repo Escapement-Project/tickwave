@@ -641,11 +641,16 @@ export class Decoding {
       this.#panel.openForItem();
       this.#opening = null;
       void this.select({ analysis: box.analysis, key: box.key, start: box.start, end: null, frameEnd: box.end }, false);
-      if (this.#panel.el.getBoundingClientRect().top >= (window.visualViewport?.height ?? window.innerHeight)) this.#host.say(DETAILS_BELOW);
+      if (this.panelBelow()) this.#host.say(DETAILS_BELOW);
       return;
     }
     ++this.#selectSeq;
     this.#none(null, false);
+  }
+
+  /** The panel lies under the screen's foot. */
+  panelBelow(): boolean {
+    return this.#panel.el.getBoundingClientRect().top >= (window.visualViewport?.height ?? window.innerHeight);
   }
 
   /** Nothing selected, with `why` in the panel; `tickwave-item` null where an item was selected,
@@ -798,6 +803,7 @@ export class Decoding {
     const start = at.start ?? known?.start ?? null;
     const end = at.frameEnd ?? known?.frameEnd ?? null;
     this.#opening = start !== null && end !== null ? { start, frameEnd: end } : null;
+    this.#panel.setNote(null);
     this.#panel.open();
     this.#opening = null;
     this.#plot.selectedItem = { analysis: at.analysis, key: at.key, start: start ?? 0 };

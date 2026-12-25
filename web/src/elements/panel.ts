@@ -47,6 +47,7 @@ export const PANEL_CSS = `
 /* A reader's link runs across the grid: its words name its role. */
 .panel .grid > button.link.whole { grid-column: 1 / -1; }
 .panel .heading { font-weight: 600; }
+.panel .words { margin: 6px 0; white-space: pre-line; overflow-wrap: anywhere; }
 /* Why the track marks it, in the ink it marks it with. */
 .panel .marked { color: var(--attention-ink, CanvasText); }
 .panel .cite { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; }
@@ -98,6 +99,14 @@ const HTML = `
 <div class="body" id="panel-body" role="tabpanel" part="panel-body"></div>`;
 
 type Tab = "selected" | "list" | "text";
+
+/** An annotation as Selected shows it: its label, or its id where it has none, its time and text. */
+export interface NoteShown {
+  readonly id: string;
+  readonly heading: string;
+  readonly when: string;
+  readonly text: string | null;
+}
 
 /** What the List lists: the window, as the tracks draw it, or a span decoded for it alone. */
 type ListedSpan = "window" | "selection" | "cursors" | "item";
@@ -209,6 +218,8 @@ export class DecodePanel {
   readonly #tabs: HTMLButtonElement[];
   #tab: Tab = "selected";
   #selected: Selected | null = null;
+  /** The note shown since an item was last selected, which Selected shows in the item's place. */
+  #note: NoteShown | null = null;
   /** Why nothing is selected, where a selection asked for found nothing: Rust's words. */
   #why: string | null = null;
   #lines = LINES;
@@ -360,6 +371,7 @@ export class DecodePanel {
     this.el.hidden = true;
     this.#tab = "selected";
     this.#selected = null;
+    this.#note = null;
     this.#why = null;
     this.#listed = null;
     this.#texted = null;
@@ -424,6 +436,8 @@ export class DecodePanel {
     const listed = this.#listAnalysis();
     this.#selected = s;
     this.#why = s ? null : why;
+    // Why an item asked for isn't there is said over a note, too.
+    if (this.#why !== null) this.#note = null;
     if (this.el.hidden) return;
     if (this.#tab === "selected") {
       if (JSON.stringify([s, this.#why]) !== this.#shown) this.#renderSelected();
@@ -433,6 +447,23 @@ export class DecodePanel {
       this.#renderSpans();
       this.#fetchList(true, true);
     } else if (this.#tab === "text") this.#drawRows();
+  }
+
+  /** Whether Selected shows a note. */
+  get noted(): boolean {
+    return this.#note !== null;
+  }
+
+  /** Whether the reader sees note `id` in Selected. */
+  showsNote(id: string): boolean {
+    return this.#note?.id === id && this.#tab === "selected" && !this.el.hidden;
+  }
+
+  /** The note shown on the plot, in the selected item's place, or none. */
+  setNote(n: NoteShown | null): void {
+    if (JSON.stringify(n) === JSON.stringify(this.#note)) return;
+    this.#note = n;
+    if (this.#tab === "selected" && !this.el.hidden) this.#renderSelected();
   }
 
   /** The selection, or the cursors, moved: the List's span choices follow them. */
@@ -567,7 +598,8 @@ export class DecodePanel {
    * keeps it, by its name, and for the same item, the sections the reader opened stay open,
    * scrolled where they were. */
   #renderSelected(): void {
-    const s = this.#selected;
+    const n = this.#note;
+    const s = n ? null : this.#selected;
     const same = s !== null && s.citation === this.#shownCitation;
     this.#shown = JSON.stringify([s, this.#why]);
     this.#shownCitation = s?.citation ?? null;
@@ -575,10 +607,18 @@ export class DecodePanel {
     if (!s) {
       this.#sections = [];
       this.#selectedMenu.close(false);
+      const scroll = el("div", "scroll");
+      if (n) {
+        scroll.append(el("div", "heading", n.heading), el("div", "figures when", n.when));
+        if (n.text) scroll.append(el("p", "words", n.text));
+        if (n.id !== n.heading) scroll.append(el("div", "quiet citation", n.id));
+        this.#body.replaceChildren(scroll);
+        this.#refocus(focused);
+        return;
+      }
       const none = this.#host.decodes()
         ? "Select an item on a track to see it here."
         : (this.#host.cannotDecode() ?? "Nothing decoded yet: add a decoder with Add decoder… in the ⋯ menu beside Panel.");
-      const scroll = el("div", "scroll");
       scroll.append(el("p", "note", this.#why ?? none));
       this.#body.replaceChildren(scroll);
       this.#refocus(focused);

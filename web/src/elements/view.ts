@@ -2,7 +2,7 @@
 // a channel and an annotation lane, with zoom, pan, cursors, a selection and its readouts; and where
 // its sidecar has `[[decode]]` tables, a track an analysis under the rows.
 
-import { around, citesItem, indexAnnotations, ofKind, stepCount, stepFrom, stepKinds, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
+import { around, citesItem, indexAnnotations, noteText, ofKind, stepCount, stepFrom, stepKinds, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, unreadWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
 import { fileNameOf } from "../names.ts";
@@ -26,7 +26,7 @@ import { sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import type { AliasState } from "../decode/protocol.ts";
 import { rank } from "../decode/client.ts";
-import { DecodePanel, PANEL_CSS } from "./panel.ts";
+import { DecodePanel, PANEL_CSS, type NoteShown } from "./panel.ts";
 import { DecoderDialog, DIALOG_CSS } from "./decoders.ts";
 import { Decoding, DECODING_CSS } from "./decoding.ts";
 import { deepActiveElement, download, scroller } from "./dom.ts";
@@ -111,6 +111,7 @@ ${PAIRS_CSS}.steps { display: flex; gap: 4px; align-items: center; }
 @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
 ${readingCss(".reading")}
 .reading .more { color: var(--ink-2, GrayText); }
+.reading.noted > div { white-space: pre-line; overflow-wrap: anywhere; max-width: 44ch; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
 ${SCALE_CSS}
 .scale.fitted { pointer-events: none; }
 .row-handle { position: absolute; left: 0; height: 8px; margin-top: -4px; cursor: row-resize; touch-action: none; }
@@ -509,6 +510,14 @@ export class TickwaveView extends TickwaveElement {
       hoverStop: () => {
         const track = trackUnder(this.#hoverStop);
         return track && { ...track, said: this.#hoverStop!.said };
+      },
+      hoverNote: () => {
+        const l = this.#plot.layout;
+        const a = l && this.#noteAt(this.#plot.hoverNote);
+        // What the panel says already isn't said again over the rows.
+        if (!a || this.#panel.showsNote(a.id)) return null;
+        const { heading, when, text } = this.#noteShown(a);
+        return { top: l.laneTop, height: l.laneHeight, said: noteText(a) ? `${when} · ${heading}` : when, text };
       },
     });
     this.#prober = new Prober(
@@ -1161,6 +1170,7 @@ export class TickwaveView extends TickwaveElement {
       this.storedColourChanged();
       this.#renderKey();
       this.#plot.focus = null;
+      this.#panel.setNote(null);
       this.#stepIndex = -1;
     }
     this.#renderKinds();
@@ -1672,6 +1682,7 @@ export class TickwaveView extends TickwaveElement {
       return;
     }
     this.#plot.focus = a.id;
+    this.#panel.setNote(this.#noteShown(a));
     if (span) this.#plot.view = { start: span.start, end: span.end };
     else this.#plot.view = this.#around(a.start, a.end, loaded.info.length);
     if (a.kind !== null && this.#kind.value !== a.kind) {
@@ -1681,6 +1692,19 @@ export class TickwaveView extends TickwaveElement {
     this.#renderSteps();
     this.#viewChanged();
     await this.#plot.whenSettled();
+  }
+
+  /** The annotation `id` names among those shown, aliases of decoded items too. */
+  #noteAt(id: string | null): Annotation | null {
+    return (id !== null && this.#loaded && this.#decoding.annotationsOf(this.#loaded).byId.get(id)) || null;
+  }
+
+  /** A note in words: its label or id, its time and its text. */
+  #noteShown(a: Annotation): NoteShown {
+    const info = this.#loaded!.info;
+    const time = (t: number) => formatInterval(t, info.timebase, readingStep(info));
+    const when = a.end !== null && a.end > a.start ? `${time(a.start)} to ${time(a.end)}` : time(a.start);
+    return { id: a.id, heading: noteText(a) || a.id, when, text: a.text?.trim() || null };
   }
 
   /** A span about `start` to `end`, a quarter of its length either side; a point's, a few of its
@@ -1873,6 +1897,7 @@ export class TickwaveView extends TickwaveElement {
     if (seq !== this.#textSeq || !now || now.src.href !== l.src.href) return;
     if (span) this.#readSpans.push(span);
     const focus = this.#plot.focus;
+    const noted = this.#panel.noted;
     const at = this.#ofKind()[this.#stepIndex]?.id;
     this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
     this.#loaded = { ...now, annotations };
@@ -1880,6 +1905,8 @@ export class TickwaveView extends TickwaveElement {
     this.reportSidecar(annotations);
     this.#apply();
     this.#plot.focus = focus !== null && this.#decoding.annotationsOf(this.#loaded).byId.has(focus) ? focus : null;
+    const note = noted ? this.#noteAt(this.#plot.focus) : null;
+    this.#panel.setNote(note && this.#noteShown(note));
     this.#stepIndex = at === undefined ? -1 : this.#ofKind().findIndex((a) => a.id === at);
     this.#renderSteps();
   }
@@ -2045,8 +2072,14 @@ export class TickwaveView extends TickwaveElement {
       const l = this.#plot.layout!;
       const inPlot = p.x >= l.plotLeft && p.x <= l.plotRight;
       if (hit.area === "lane" && hit.note) {
-        void this.show(hit.note.id);
-        this.emit("tickwave-annotation", { id: hit.note.id });
+        const id = hit.note.id;
+        const text = this.#noteAt(id)?.text;
+        void this.show(id);
+        // Its text is read in the panel, unless the page shows the note itself.
+        if (this.emit("tickwave-annotation", { id }, true) && text && !this.#panel.shown) {
+          this.#panel.open("selected");
+          if (this.#decoding.panelBelow()) this.#say("The note's text is below");
+        }
       }
       // The lane between its notes places a cursor as the rows do, on no row's edges.
       else if (hit.area === "lane" && inPlot) this.#placeCursorAt(Math.round(this.#plot.tickAt(p.x)), e.pointerType === "touch");
