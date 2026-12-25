@@ -1604,7 +1604,7 @@ impl Capture {
                 }
                 let rows = graph.least_height(ui.ctx());
                 self.plot_least =
-                    rows + tracks + under + strip_space + lines * (readout_height + gap);
+                    rows + tracks + under + strip_space + lines * (readout_height + gap) + gap;
                 let response = if let Some((decode, state)) = &mut self.decoding.decode {
                     ui.add(graph.decoded(decode, state).panel(place))
                 } else {

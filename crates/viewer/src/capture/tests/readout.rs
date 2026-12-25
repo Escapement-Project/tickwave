@@ -333,6 +333,33 @@ fn the_panel_leaves_the_plots_rows_in_sight() {
     assert_eq!(most, MOST * 2000.0);
 }
 
+/// In the app's own type and spacing the plot's axis, its last row, shows whole above the panel.
+#[test]
+fn the_panel_cuts_nothing_off_the_plots_axis() {
+    let size = egui::vec2(1400.0, 900.0);
+    let mut capture = Scene::desktop(fixture("energy.tickwave"), None, size);
+    capture.measurements.open = true;
+    capture.cursors.place_at(48_000);
+    capture.cursors.place_at(96_000);
+    capture.state.selection = Some(0..96_000);
+    for _ in 0..4 {
+        capture.settled();
+    }
+    let output = capture.frame(vec![]);
+    let mut labels = 0;
+    for s in &output.shapes {
+        if let egui::Shape::Text(t) = &s.shape
+            && t.galley.text().ends_with("\u{a0}ms")
+        {
+            let label = t.visual_bounding_rect();
+            assert!(s.clip_rect.contains_rect(label), "{label:?} is cut off");
+            labels += 1;
+        }
+    }
+    assert!(labels > 10, "{labels}");
+    output.drop_without_applying_deltas();
+}
+
 /// In a window too short for the plot's rows and the panel, its lines take `LEAST` of the room
 /// under the toolbar, and scroll past it: energy's fifteen lines.
 #[test]
