@@ -1,8 +1,8 @@
-//! The drawing list as an SVG that stands alone: shown at the scene's CSS size, its coordinates
-//! device pixels. Each colour is a page's token with the design system's value after it, by day,
-//! and by night where the reader's system is, so the image follows the reader's face and, set
-//! inline in a page of the project, that page's tokens. The faces it uses are subsets in data URIs,
-//! so text stays text and loads nothing.
+//! The drawing list as an SVG that stands alone: shown at the scene's CSS size, or its size on
+//! paper in mm, its coordinates device pixels. Each colour is a page's token with the design
+//! system's value after it, by day, and by night where the reader's system is, so the image follows
+//! the reader's face and, set inline in a page of the project, that page's tokens. The faces it uses
+//! are subsets in data URIs, so text stays text and loads nothing.
 
 use std::collections::BTreeSet;
 use std::convert::Infallible;
@@ -13,7 +13,7 @@ use escapement_tickwave_view::overlay::{self, TraceColour};
 use escapement_tickwave_view::roles::{self, Host, LookColour};
 
 use crate::Error;
-use crate::scene::{Item, OverlaidColour, Paint, Scene, Trace, strip_runs};
+use crate::scene::{self, Item, OverlaidColour, Paint, Scene, Trace, strip_runs};
 use crate::text::font_face;
 use crate::tokens;
 
@@ -544,11 +544,15 @@ impl Scene {
     pub fn svg(&self) -> Result<String, Error> {
         let mut out = String::new();
         let s = self.scale;
+        let (per, unit) = match self.paper {
+            true => (scene::MM_PER_PX, "mm"),
+            false => (1.0, ""),
+        };
         let _ = writeln!(
             out,
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\" text-rendering=\"geometricPrecision\">",
-            num(self.width),
-            num(self.height),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}{unit}\" height=\"{}{unit}\" viewBox=\"0 0 {} {}\" text-rendering=\"geometricPrecision\">",
+            num(self.width * per),
+            num(self.height * per),
             num(self.width * s),
             num(self.height * s)
         );

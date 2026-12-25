@@ -294,6 +294,23 @@ fn a_digital_trace_takes_the_first_places_look_in_its_own_row() {
 }
 
 #[test]
+fn a_fold_takes_a_size_on_paper_as_a_window_does() {
+    let rec = swd();
+    let table = (rec.persistences().unwrap().into_iter())
+        .find(|t| t.id() == "times")
+        .unwrap();
+    let ask = Ask::fold(table).paper(25.4, 192.0);
+    let scene = render(&rec, &ask, &NEVER, &|_, _, _| {}).unwrap();
+    let svg = scene.svg().unwrap();
+    assert!(svg.contains(" width=\"25.4mm\""), "{svg}");
+    let png = scene.png(Colours::Day).unwrap();
+    let reader = png::Decoder::new(Cursor::new(png)).read_info().unwrap();
+    assert_eq!(reader.info().width, 192);
+    let a_metre = reader.info().pixel_dims.map(|d| (d.xppu, d.unit));
+    assert_eq!(a_metre, Some((7559, png::Unit::Meter)));
+}
+
+#[test]
 fn a_paint_filter_folds_only_the_occurrences_its_role_paints() {
     let rec = swd();
     let (_, all) = fold(&rec, "whole", 240.0, true);

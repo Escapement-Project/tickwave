@@ -383,6 +383,53 @@ fn a_figure_of_an_alias_labels_it_with_its_own_words_and_the_items() {
     assert_eq!(drawn(&["--window", "20000..80000"]), [true, true]);
 }
 
+/// The PNG's width and height, and its pixels a metre where it says.
+fn png_size(png: &[u8]) -> (u32, u32, Option<(u32, u32)>) {
+    let u32_at = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    // Chunks from byte 8: a length, a type, the data and a checksum.
+    let mut at = 8;
+    let mut a_metre = None;
+    while at < png.len() {
+        if &png[at + 4..at + 8] == b"pHYs" {
+            // Its unit is 1, the metre.
+            assert_eq!(png[at + 16], 1);
+            a_metre = Some((u32_at(at + 8), u32_at(at + 12)));
+        }
+        at += u32_at(at) as usize + 12;
+    }
+    (u32_at(16), u32_at(20), a_metre)
+}
+
+#[test]
+fn a_width_in_mm_is_the_images_size_on_paper_at_as_many_pixels_an_inch_as_asked() {
+    let f = fixture();
+    let png = |args: &[&str]| {
+        let out = f.dir.path().join("out.png");
+        let rec = f.rec.to_str().unwrap();
+        let mut all = vec!["render", rec, "-o", out.to_str().unwrap()];
+        all.extend(["--window", "100000..300000"]);
+        all.extend(args);
+        let (ok, _, err) = tickwave(&all);
+        assert!(ok, "{args:?}: {err}");
+        png_size(&std::fs::read(out).unwrap())
+    };
+    // 85 mm is 3.3465 inches: 1003.9 pixels at 300 an inch, which is 11,811 a metre.
+    let (w, h, a_metre) = png(&["--width", "85mm"]);
+    assert_eq!((w, a_metre), (1004, Some((11_811, 11_811))));
+    assert_eq!(png(&["--width", "85 mm", "--dpi", "300"]), (w, h, a_metre));
+    // A width of whole pixels is as many, and not one more for its last bit: 10 a mm here.
+    let (w, _, a_metre) = png(&["--width", "26.1mm", "--dpi", "254"]);
+    assert_eq!((w, a_metre), (261, Some((10_000, 10_000))));
+    // CSS px aren't a size on paper: the PNG says none.
+    let (w, _, a_metre) = png(&["--width", "480"]);
+    assert_eq!((w, a_metre), (960, None));
+    // An SVG says it in mm, whatever the dpi.
+    for dpi in ["150", "300"] {
+        let svg = f.render(&["--window", "0..1000", "--width", "85mm", "--dpi", dpi]);
+        assert!(svg.contains(" width=\"85mm\" height=\""), "{dpi}: {svg}");
+    }
+}
+
 #[test]
 fn a_bundled_sidecar_answers_for_its_annotations() {
     let f = fixture();
@@ -466,6 +513,17 @@ fn what_render_refuses_it_says() {
             "a whole number from 1",
         ),
         (vec!["--window", "0..1000", "--width", "0"], "--width 0: "),
+        (vec!["--width", "0mm"], "--width 0mm: "),
+        (vec!["--width", "8.5cm"], "such as 85mm"),
+        (
+            vec!["--width", "480", "--dpi", "300"],
+            "give --width in millimetres",
+        ),
+        (
+            vec!["--width", "85mm", "--scale", "2"],
+            "give --dpi in place of --scale",
+        ),
+        (vec!["--width", "85mm", "--dpi", "10"], "at least 24"),
         (
             vec!["--window", "0..1000", "--annotation", "span"],
             "cannot be used with",

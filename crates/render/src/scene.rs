@@ -140,6 +140,29 @@ pub(crate) fn strip_runs(alpha: &[u8]) -> impl Iterator<Item = (usize, usize, u8
     })
 }
 
+/// CSS px an inch, as CSS defines one, and the mm one takes on paper.
+pub(crate) const PX_PER_INCH: f64 = 96.0;
+pub(crate) const MM_PER_PX: f64 = 25.4 / PX_PER_INCH;
+
+/// The whole device px that hold `length` of them; a rounding error past a whole number holds no
+/// more.
+pub(crate) fn whole(length: f64) -> f64 {
+    (length - 1e-6).ceil()
+}
+
+/// The surface under a figure `w` by `h` device px, out to whole ones, so that a PNG's last row
+/// and column are opaque.
+pub(crate) fn ground(w: f64, h: f64) -> Item {
+    Item::Rect {
+        x: 0.0,
+        y: 0.0,
+        w: whole(w),
+        h: whole(h),
+        paint: Paint::Role("surface"),
+        alpha: 1.0,
+    }
+}
+
 /// The trace's colour as a render knows it: the series the ask names, and the stored view's
 /// colour, day and night.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -155,6 +178,8 @@ pub struct Scene {
     pub(crate) width: f64,
     pub(crate) height: f64,
     pub(crate) scale: f64,
+    /// Whether its size is one on paper (`Ask::paper`).
+    pub(crate) paper: bool,
     pub(crate) items: Vec<Item>,
     pub(crate) trace: Trace,
     pub(crate) overlaid: Vec<OverlaidColour>,

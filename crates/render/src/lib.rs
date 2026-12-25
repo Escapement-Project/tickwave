@@ -103,6 +103,7 @@ pub struct Ask {
     channels: Vec<usize>,
     width: f64,
     scale: f64,
+    paper: bool,
     oversample: Oversample,
     series: Option<String>,
     overlays: Option<Vec<Overlay>>,
@@ -121,6 +122,7 @@ impl Ask {
             channels,
             width: 960.0,
             scale: 2.0,
+            paper: false,
             oversample: Oversample::default(),
             series: None,
             overlays: None,
@@ -133,7 +135,7 @@ impl Ask {
 
     /// A table's fold, its whole `around` over the width, in place of a window and its channels
     /// (ANNOTATIONS.md, "Persistence"). It folds to the end, a decode's walk feeding it where the
-    /// table needs decoded items. Of the rest asked, the width, scale, series and decoders
+    /// table needs decoded items. Of the rest asked, the size, series and decoders
     /// apply; the fold reads as it does whatever the oversampling, an occurrence busier than 64
     /// edges or samples a column from an overview. `progress` is told each anchor's occurrences
     /// folded and how many there are, 0 until that is known, under the anchor's place among the
@@ -159,6 +161,17 @@ impl Ask {
     #[must_use]
     pub fn scale(mut self, device_px: f64) -> Self {
         self.scale = device_px;
+        self
+    }
+
+    /// The width the figure is printed at, `mm` wide, at `dpi` device pixels an inch: `width` and
+    /// `scale` at a CSS px of 1/96 inch, so a name is set at 9 pt and an axis label at 8.25 pt
+    /// whatever the width. The SVG gives its size in mm, and the PNG carries its pixels an inch.
+    #[must_use]
+    pub fn paper(mut self, mm: f64, dpi: f64) -> Self {
+        self.width = mm / scene::MM_PER_PX;
+        self.scale = dpi / scene::PX_PER_INCH;
+        self.paper = true;
         self
     }
 
@@ -759,14 +772,7 @@ pub fn render_with(
         window: &window,
     };
     let columns = ((l.right - l.left) * s).round().max(1.0);
-    let mut items = vec![Item::Rect {
-        x: 0.0,
-        y: 0.0,
-        w: width * s,
-        h: l.height * s,
-        paint: Paint::Role("surface"),
-        alpha: 1.0,
-    }];
+    let mut items = vec![scene::ground(width * s, l.height * s)];
     let reader = Reader {
         rec,
         ask,
@@ -818,6 +824,7 @@ pub fn render_with(
         width,
         height: l.height,
         scale: s,
+        paper: ask.paper,
         items,
         trace: Trace {
             series: ask.series.clone(),

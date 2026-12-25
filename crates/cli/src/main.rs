@@ -335,10 +335,11 @@ struct RenderArgs {
     /// channels don't choose them, as they don't choose an inset's.
     #[arg(long = "channel", value_name = "NAME")]
     channels: Vec<String>,
-    /// The width the image is shown at, in CSS px. Names, axis labels and how crowded a channel
-    /// reads are decided at it.
-    #[arg(long, default_value_t = 960.0)]
-    width: f64,
+    /// The width the image is shown at: in CSS px, such as 720, or on paper in millimetres, such
+    /// as 85mm. Names, axis labels and how crowded a channel reads are decided at it. On paper a
+    /// name is set at 9 pt and an axis label at 8.25 pt, whatever the width.
+    #[arg(long, value_name = "PX|MMmm", default_value = "960", value_parser = render::parse_width)]
+    width: render::Width,
     /// Draw each channel in a row of its own, though the recording's sidecar overlays some of
     /// them in one.
     #[arg(long)]
@@ -349,10 +350,16 @@ struct RenderArgs {
     /// takes.
     #[arg(long, value_enum, default_value = "whole")]
     values: render::Values,
-    /// Device pixels a CSS px, at least 0.25. A trace is read and drawn a column a device
-    /// pixel, and a PNG has a pixel for each.
-    #[arg(long, default_value_t = 2.0)]
-    scale: f64,
+    /// Device pixels a CSS px, at least 0.25, 2 unless given: how finely a --width in CSS px
+    /// is drawn. A trace is read and drawn a column a device pixel, and a PNG has a pixel for
+    /// each.
+    #[arg(long)]
+    scale: Option<f64>,
+    /// Device pixels an inch, at least 24, 300 unless given: how finely a --width in
+    /// millimetres is drawn, as --scale says it of one in CSS px. The PNG carries it, so a
+    /// program that places the image takes its size, and an SVG gives its size in mm.
+    #[arg(long)]
+    dpi: Option<f64>,
     /// How finely a channel is read. One whose window holds at most 64 × K edges or samples a
     /// device pixel is read from every one of them, and a busier one from the coarsest
     /// overview level with at least K buckets a device pixel. A K of 1 reads as a viewer does.

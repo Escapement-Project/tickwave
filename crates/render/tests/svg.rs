@@ -6,7 +6,7 @@
 //! data left out (`without_fonts`): a subset's bytes are skera's, and a test of their own holds
 //! them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -639,6 +639,39 @@ fn each_colour_is_the_pages_token_with_the_design_systems_value_after_it() {
             );
         }
     }
+}
+
+#[test]
+fn a_figure_on_paper_states_its_size_in_mm_and_sets_its_text_by_the_inch() {
+    let rec = open("web/fixtures/middle-gap.tickwave");
+    let ask = Ask::new(0..rec.length(), channels(&rec, &["A", "B"]));
+    let read = |ask: Ask| {
+        let out = svg(&rec, &ask);
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        let of = |a: &str| doc.root_element().attribute(a).unwrap().to_owned();
+        let sizes: BTreeSet<String> = (doc.descendants())
+            .filter_map(|n| n.attribute("font-size").map(str::to_owned))
+            .collect();
+        let view_box = of("viewBox");
+        let ends: Vec<f64> = (view_box.split(' ').skip(2))
+            .map(|n| n.parse().unwrap())
+            .collect();
+        (of("width"), of("height"), (ends[0], ends[1]), sizes)
+    };
+    for dpi in [300.0, 600.0] {
+        let (width, height, (w, h), sizes) = read(ask.clone().paper(85.0, dpi));
+        assert_eq!(width, "85mm");
+        // As tall as its coordinates are, at the same mm a device px as across.
+        let tall: f64 = height.strip_suffix("mm").unwrap().parse().unwrap();
+        assert!((tall - 85.0 * h / w).abs() < 1e-3, "{tall} mm, {w} by {h}");
+        assert!((w - 85.0 / 25.4 * dpi).abs() < 1e-3, "{w}");
+        // 9 pt names and labels and 8.25 pt axis labels, 72 points an inch.
+        let points = |pt: f64| format!("{}", pt / 72.0 * dpi);
+        assert_eq!(sizes, [points(9.0), points(8.25)].into());
+    }
+    // One for a screen: CSS px, under no unit.
+    let (width, ..) = read(ask.width(480.0));
+    assert_eq!(width, "480");
 }
 
 #[test]

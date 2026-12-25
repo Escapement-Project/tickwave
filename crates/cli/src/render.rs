@@ -64,6 +64,76 @@ pub fn parse_oversample(s: &str) -> Result<Oversample, String> {
     }
 }
 
+/// `--width`'s value: CSS px on a screen, or millimetres on paper.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Width {
+    Px(f64),
+    Mm(f64),
+}
+
+/// `--width`'s value: a number of CSS px, or one with `mm` after it.
+pub fn parse_width(s: &str) -> Result<Width, String> {
+    let (number, of): (&str, fn(f64) -> Width) = match s.strip_suffix("mm") {
+        Some(n) => (n.trim_end(), Width::Mm),
+        None => (s, Width::Px),
+    };
+    match number.parse::<f64>() {
+        Ok(n) => Ok(of(n)),
+        Err(_) => Err("give CSS px as a number, such as 720, or millimetres, such as 85mm".into()),
+    }
+}
+
+/// How large a render is, and how finely it is drawn: a width in CSS px goes with a scale, and one
+/// in mm with a resolution, so no two of the three can disagree.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Size {
+    Screen { px: f64, scale: f64 },
+    Paper { mm: f64, dpi: f64 },
+}
+
+impl Size {
+    fn of(width: Width, scale: Option<f64>, dpi: Option<f64>) -> Result<Self> {
+        let above_0 = |n: f64| n.is_finite() && n > 0.0;
+        match (width, scale, dpi) {
+            (Width::Px(px), ..) if !above_0(px) => {
+                bail!("--width {px}: a width in CSS px above 0")
+            }
+            (Width::Mm(mm), ..) if !above_0(mm) => {
+                bail!("--width {mm}mm: a width in millimetres above 0")
+            }
+            (Width::Px(px), scale, None) => {
+                let scale = scale.unwrap_or(2.0);
+                if !(scale.is_finite() && scale >= 0.25) {
+                    bail!("--scale {scale}: device px a CSS px, at least 0.25");
+                }
+                Ok(Size::Screen { px, scale })
+            }
+            (Width::Mm(mm), None, dpi) => {
+                let dpi = dpi.unwrap_or(300.0);
+                if !(dpi.is_finite() && dpi >= 24.0) {
+                    bail!("--dpi {dpi}: device pixels an inch, at least 24");
+                }
+                Ok(Size::Paper { mm, dpi })
+            }
+            (Width::Px(px), _, Some(dpi)) => bail!(
+                "--dpi {dpi} is for a width on paper, and this one is {px} CSS px: give --width in \
+                 millimetres, such as --width 85mm, or --scale in place of --dpi"
+            ),
+            (Width::Mm(mm), Some(scale), _) => bail!(
+                "--scale {scale} is for a width in CSS px, and this one is {mm} mm: give --dpi in \
+                 place of --scale, such as --dpi 300"
+            ),
+        }
+    }
+
+    fn apply(self, ask: Ask) -> Ask {
+        match self {
+            Size::Screen { px, scale } => ask.width(px).scale(scale),
+            Size::Paper { mm, dpi } => ask.paper(mm, dpi),
+        }
+    }
+}
+
 /// The format to write: as asked, else `output`'s extension, else SVG.
 fn format_of(asked: Option<Format>, output: Option<&Path>) -> Result<Format> {
     if let Some(f) = asked {
@@ -253,6 +323,7 @@ fn fold(
     asked: &RenderArgs,
     rec: &Arc<Recording>,
     table: Persistence,
+    size: Size,
     format: Format,
     colours: Colours,
 ) -> Result<()> {
@@ -275,7 +346,7 @@ fn fold(
         .map(|a| a.text(rec.channels()))
         .collect();
     let id = table.id().to_owned();
-    let ask = Ask::fold(table).width(asked.width).scale(asked.scale);
+    let ask = size.apply(Ask::fold(table));
     let cancel = AtomicBool::new(false);
     let folds = Folds::default();
     let scene = render_with(rec, &ask, decode, &cancel, &|a, folded, total| {
@@ -322,12 +393,7 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
         (_, Some(Face::Night)) => Colours::Night,
         _ => Colours::Day,
     };
-    if !(asked.width.is_finite() && asked.width > 0.0) {
-        bail!("--width {}: a width in CSS px above 0", asked.width);
-    }
-    if !(asked.scale.is_finite() && asked.scale >= 0.25) {
-        bail!("--scale {}: device px a CSS px, at least 0.25", asked.scale);
-    }
+    let size = Size::of(asked.width, asked.scale, asked.dpi)?;
     let path = &asked.recording;
     if let Some(output) = &asked.output {
         check_output(output, [Some(path), asked.sidecar.as_ref()])?;
@@ -360,7 +426,7 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     if let Some(id) = &asked.persistence {
         let sidecar = sidecar.as_ref().map(|(s, files)| (*s, files));
         let table = table_of(path, &mut file, &footer, sidecar, &rec, id)?;
-        return fold(registry, &asked, &rec, table, format, colours);
+        return fold(registry, &asked, &rec, table, size, format, colours);
     }
     let tb = rec.timebase();
     // A sidecar that doesn't read stores no view: the whole recording and every channel.
@@ -448,9 +514,8 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     for stop in decode.iter().flat_map(|d| d.stops(window.end)) {
         warn!("{}: {stop}", path.display());
     }
-    let ask = Ask::new(window.clone(), channels)
-        .width(asked.width)
-        .scale(asked.scale)
+    let ask = size
+        .apply(Ask::new(window.clone(), channels))
         .oversample(asked.oversample)
         .overlays(asked.no_overlays.then(Vec::new))
         .values(match asked.values {

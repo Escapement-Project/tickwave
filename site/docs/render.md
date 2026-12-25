@@ -83,7 +83,22 @@ shows on that face.
 and how crowded a channel reads are all decided at it, so give the width the figure will show at.
 The figures here are 720 px wide, this page's column.
 
-A trace is read and drawn a column for each device pixel, `--scale` of them a CSS px. Where a digital channel's edges come closer together than a device pixel, its lane
+For paper, give the width in millimetres, such as a journal's column:
+
+```sh
+tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml \
+    --channel V5 --channel V3 --channel V1 --channel EN \
+    --width 85mm -o rails.png
+```
+
+Names and annotations then print at 9 pt and axis labels at 8.25 pt, whatever the width, as long as
+the figure is placed at the size it was drawn for. The file says that size: an SVG gives it in mm,
+and a PNG gives its pixels an inch. `--dpi` sets how many of those there are, 300 unless you give
+it, so the PNG above is 1,004 pixels wide. `--dpi` goes with a width in millimetres and `--scale`
+with one in CSS px, and render refuses either with the other.
+
+A trace is read and drawn a column for each device pixel, `--scale` of them a CSS px or `--dpi` of
+them an inch. Where a digital channel's edges come closer together than a device pixel, its lane
 shades the band between its levels instead, as the viewer's does
 ([Where edges crowd](viewer.md#where-edges-crowd)).
 

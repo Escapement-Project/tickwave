@@ -10,7 +10,7 @@ use tiny_skia::{
     PixmapPaint, PremultipliedColorU8, Rect, Stroke, StrokeDash, Transform,
 };
 
-use crate::scene::{Item, Paint, Scene, strip_runs};
+use crate::scene::{Item, PX_PER_INCH, Paint, Scene, strip_runs, whole};
 use crate::svg::value;
 use crate::text::{Face, shaped, units_per_em};
 use crate::{Colours, Error};
@@ -299,22 +299,31 @@ fn draw(
 /// which masks alike by luminance or by alpha.
 pub(crate) fn mask(width: u32, height: u32, alpha: &[u8]) -> Result<Vec<u8>, Error> {
     let bytes: Vec<u8> = alpha.iter().flat_map(|&a| [255, a]).collect();
-    write(width, height, ::png::ColorType::GrayscaleAlpha, &bytes)
+    write(
+        width,
+        height,
+        ::png::ColorType::GrayscaleAlpha,
+        None,
+        &bytes,
+    )
 }
 
 impl Scene {
     /// The scene as a PNG, a pixel each of its device pixels, in the colours of `colours`' face:
-    /// what the SVG shows a reader on that face where its page sets none of the tokens.
+    /// what the SVG shows a reader on that face where its page sets none of the tokens. One on
+    /// paper carries how many pixels it takes an inch, to the nearest a metre, as PNG counts them.
     pub fn png(&self, colours: Colours) -> Result<Vec<u8>, Error> {
-        encode(&self.pixmap(colours)?)
+        let a_metre = PX_PER_INCH * self.scale / 0.0254;
+        let a_metre = self.paper.then_some(a_metre.round() as u32);
+        encode(&self.pixmap(colours)?, a_metre)
     }
 
     /// The scene drawn, a pixel each of its device pixels, on `colours`' face.
     fn pixmap(&self, colours: Colours) -> Result<Pixmap, Error> {
         let night = colours == Colours::Night;
         let (w, h) = (
-            (self.width * self.scale).ceil(),
-            (self.height * self.scale).ceil(),
+            whole(self.width * self.scale),
+            whole(self.height * self.scale),
         );
         let mut pixmap = Pixmap::new(w as u32, h as u32)
             .ok_or_else(|| Error::Png(format!("a {w} by {h} px image")))?;
@@ -324,11 +333,11 @@ impl Scene {
 }
 
 /// `pixmap` as a PNG: three bytes a pixel where every pixel is opaque, their premultiplied colours
-/// their colours, as the surface drawn first leaves an image a whole number of device pixels each
-/// way; else four, demultiplied, as tiny-skia writes them.
+/// their colours, as the surface drawn first leaves them; else four, demultiplied, as tiny-skia
+/// writes them.
 // Inline in Scene::png, its one caller: compiled apart, its loop over the pixels runs slower.
 #[inline]
-fn encode(pixmap: &Pixmap) -> Result<Vec<u8>, Error> {
+fn encode(pixmap: &Pixmap, a_metre: Option<u32>) -> Result<Vec<u8>, Error> {
     let (pixels, _) = pixmap.data().as_chunks::<4>();
     let mut rgb = Vec::with_capacity(pixels.len() * 3);
     for p in pixels {
@@ -338,20 +347,28 @@ fn encode(pixmap: &Pixmap) -> Result<Vec<u8>, Error> {
                 pixmap.width(),
                 pixmap.height(),
                 ::png::ColorType::Rgba,
+                a_metre,
                 &rgba,
             );
         }
         rgb.extend_from_slice(&p[..3]);
     }
-    write(pixmap.width(), pixmap.height(), ::png::ColorType::Rgb, &rgb)
+    write(
+        pixmap.width(),
+        pixmap.height(),
+        ::png::ColorType::Rgb,
+        a_metre,
+        &rgb,
+    )
 }
 
 /// `bytes`, pixels `width` by `height` as `colour` lays them out, as a PNG deflated at level 6,
-/// each row filtered as suits it.
+/// each row filtered as suits it; `a_metre`, the pixels it takes a metre, where it says.
 fn write(
     width: u32,
     height: u32,
     colour: ::png::ColorType,
+    a_metre: Option<u32>,
     bytes: &[u8],
 ) -> Result<Vec<u8>, Error> {
     let failed = |e: ::png::EncodingError| Error::Png(e.to_string());
@@ -361,6 +378,11 @@ fn write(
     png.set_depth(::png::BitDepth::Eight);
     png.set_deflate_compression(::png::DeflateCompression::Level(6));
     png.set_filter(::png::Filter::Adaptive);
+    png.set_pixel_dims(a_metre.map(|n| ::png::PixelDimensions {
+        xppu: n,
+        yppu: n,
+        unit: ::png::Unit::Meter,
+    }));
     let mut writer = png.write_header().map_err(failed)?;
     writer.write_image_data(bytes).map_err(failed)?;
     writer.finish().map_err(failed)?;
