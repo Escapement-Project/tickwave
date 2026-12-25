@@ -35,18 +35,6 @@ async function point(page: Page): Promise<void> {
   await expect(page.locator("#i .line.reads")).toHaveCount(1);
 }
 
-test("an inset with a measure keeps its boxes as the pointer reads a row and leaves it", async ({ page }) => {
-  await open(page, "dpidr-read", /debug port's ID register/);
-  await expect(page.locator("#i .measure")).toContainText("SWCLK");
-  await expect(page.locator("#i .key > span")).toHaveCount(2);
-  const measured = await boxes(page);
-  await point(page);
-  const read = await boxes(page);
-  await page.mouse.move(0, 0);
-  await expect(page.locator("#i .line.reads")).toHaveCount(0);
-  expect([read, await boxes(page)]).toEqual([measured, measured]);
-});
-
 test("an inset without a measure keeps its boxes as a reading brings figures in, and its foot is the same height as one with a measure", async ({ page }) => {
   await open(page, "dpidr-read", /debug port's ID register/);
   const withMeasure = (await boxes(page)).foot[1];
@@ -58,7 +46,7 @@ test("an inset without a measure keeps its boxes as a reading brings figures in,
   expect(nothing.foot[1]).toBe(withMeasure);
 });
 
-test("in a 288 px panel, as on a 320 px phone, Open shares the foot's first line: the inset is as tall as one that opens nothing, and stays so as the pointer reads a row", async ({ page }) => {
+test("in a 288 px panel, as on a 320 px phone, Open shares the foot's first line: the inset is as tall as one that opens nothing, and stays so as the pointer reads a row and leaves it", async ({ page }) => {
   const narrow = async (query: string) => {
     await page.goto(INSET("dpidr-read") + query);
     await page.locator("#i").evaluate((i, fonts) => i.setAttribute("style", `max-width: 288px; ${fonts}`), FONTS);
@@ -74,6 +62,9 @@ test("in a 288 px panel, as on a 320 px phone, Open shares the foot's first line
   await expect(page.locator("#i .open")).toBeVisible();
   expect(await boxes(page)).toEqual(plain);
   await point(page);
+  expect(await boxes(page)).toEqual(plain);
+  await page.mouse.move(0, 0);
+  await expect(page.locator("#i .line.reads")).toHaveCount(0);
   expect(await boxes(page)).toEqual(plain);
 });
 

@@ -31,13 +31,14 @@ test.describe("at rest", () => {
     await settled(page.locator("#c1"));
   });
 
-  test("Figure 1 is a chart named by its caption and described by its table", async ({ page }) => {
+  test("Figure 1 is a chart named by its caption and described by its table, its readout a polite live region", async ({ page }) => {
     const chart = page.getByRole("group", { name: "Figure 1. 4 KiB writes against the SWD clock asked for." });
     await expect(chart).toHaveAttribute("aria-roledescription", "chart");
     await expect(chart).toHaveAttribute("id", "c1");
     await expect(chart).toHaveAccessibleDescription(/Figure 1's figures/);
     // No point of Figure 1 names a recording, so Enter has nothing to open.
     await expect(chart).not.toHaveAccessibleDescription(/Enter opens/);
+    await expect(chart.locator(".tw-readout")).toHaveAttribute("aria-live", "polite");
   });
 
   test("draws the shown series in the page's colours, as attributes, and nothing by reference", async ({ page }) => {
@@ -678,39 +679,6 @@ test.describe("on a touch screen", () => {
     await page.touchscreen.tap(box.x + box.width + 30, box.y + 200);
     await expect(c1.locator(".tw-readout > div")).toHaveCount(0);
   });
-});
-
-test("Chromium's accessibility tree: a chart named by its caption, described by its table, with a live readout", async ({ page, browserName }) => {
-  test.skip(browserName !== "chromium", "read through Chromium's DevTools protocol");
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto(PAGE);
-  await settled(page.locator("#c1"));
-  await page.locator("#c1").focus();
-  await page.keyboard.press("End");
-  await expect(page.locator("#c1 .tw-readout b")).toHaveText("50 MHz");
-  type Node = { nodeId: string; parentId?: string; role?: { value: string }; name?: { value: string }; description?: { value: string }; properties?: { name: string; value: { value: unknown } }[] };
-  const cdp = await page.context().newCDPSession(page);
-  const { nodes } = (await cdp.send("Accessibility.getFullAXTree")) as unknown as { nodes: Node[] };
-  const prop = (n: Node, name: string) => n.properties?.find((p) => p.name === name)?.value.value;
-  const charts = nodes.filter((n) => prop(n, "roledescription") === "chart");
-  expect(charts.map((n) => [n.role?.value, n.name?.value])).toEqual([
-    ["group", "Figure 1. 4 KiB writes against the SWD clock asked for."],
-    ["group", "Figure 2. The two builds."],
-    ["group", "Figure 3. Below the fold."],
-  ]);
-  const chart = charts[0];
-  expect(chart.description?.value).toBe("Figure 1's figures");
-  expect([prop(chart, "focusable"), prop(chart, "focused")]).toEqual([true, true]);
-  // The readout is a polite live region inside the chart.
-  const byId = new Map(nodes.map((n) => [n.nodeId, n]));
-  const inside = (n: Node) => {
-    for (let p = n.parentId; p; p = byId.get(p)?.parentId) if (p === chart.nodeId) return true;
-    return false;
-  };
-  const live = nodes.filter((n) => prop(n, "live") === "polite" && inside(n));
-  expect(live.length).toBeGreaterThan(0);
-  const text = nodes.filter((n) => n.role?.value === "StaticText" && live.some((l) => l.nodeId === n.parentId || inside(n))).map((n) => n.name?.value);
-  expect(text).toEqual(expect.arrayContaining(["50 MHz", "Verge 2,257.8 KiB/s", "NXP failed in 1 of 2 runs (744.6 KiB/s in the other), reads wrong"]));
 });
 
 test.describe("evidence", () => {

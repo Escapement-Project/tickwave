@@ -367,20 +367,7 @@ test("a local file reads through slice", async ({ page }) => {
   expect(w).toEqual({ start: 0, end: 523583100 });
 });
 
-test("a bundled sidecar serves when the view names none", async ({ page }) => {
-  test.skip(!existsSync("fixtures/identify-swd.bundle.tickwave"), "needs target/release/tickwave: scripts/generate.ts bundles with it");
-  await recordReady(page);
-  await page.goto("/e2e/pages/view.html?open&src=fixtures/identify-swd.bundle.tickwave");
-  const view = page.locator("#v");
-  await waitReady(page, ["v"]);
-  await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("first-wait"));
-  // first-wait names swd/wait/379065159, a 3000-tick acknowledge: shown with a quarter either side.
-  expect(await view.evaluate((v) => (v as unknown as { window: unknown }).window)).toEqual({ start: 379064409, end: 379068909 });
-  await expect(view.locator(".steps .count")).toHaveText("1 of 16");
-  await expect(view.locator(".notice")).toBeHidden();
-});
-
-test("a bundled recording opened at a window draws from its footer while its sidecar is read, and keeps its lane's room", async ({ page }, info) => {
+test("a bundled recording opened at a window draws from its footer while its sidecar is read, keeps its lane's room, and shows the sidecar's annotations", async ({ page }, info) => {
   const BUNDLE = "fixtures/identify-swd.bundle.tickwave";
   test.skip(!existsSync(BUNDLE), "needs target/release/tickwave: scripts/generate.ts bundles with it");
   const file = new Uint8Array(readFileSync(BUNDLE));
@@ -411,7 +398,10 @@ test("a bundled recording opened at a window draws from its footer while its sid
   // The stall held the bundle's read, so the test is not vacuous.
   expect(bundleRead).toBe(true);
   await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("first-wait"));
+  // first-wait names swd/wait/379065159, a 3000-tick acknowledge: shown with a quarter either side.
+  expect(await view.evaluate((v) => (v as unknown as { window: unknown }).window)).toEqual({ start: 379064409, end: 379068909 });
   await expect(view.locator(".steps .count")).toHaveText("1 of 16");
+  await expect(view.locator(".notice")).toBeHidden();
   expect(await height()).toBe(first);
 });
 
@@ -580,7 +570,7 @@ test.describe("the identify view", () => {
     await view.scrollIntoViewIfNeeded();
   });
 
-  test("with both cursors placed, the readout gives each digital channel's periods between them, as a selection's readout gives one's", async ({ page }) => {
+  test("two clicks place cursors A and B, whose readout gives the interval and each digital channel's periods in it, as a selection's readout gives one's; Escape clears them", async ({ page }) => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
     const readout = view.locator(".readout");
@@ -589,6 +579,7 @@ test.describe("the identify view", () => {
     const [left, right] = [box.x + 70, box.x + box.width - 12];
     await page.mouse.click(left, row);
     await page.mouse.click(right, row);
+    for (const word of ["A ", "B ", "Δt "]) await expect(readout).toContainText(word);
     const between = (name: string) => readout.locator(".line", { hasText: `${name} from A to B` });
     // 7643 rising SWCLK edges, so 7642 periods; SWDIO's too.
     await expect(between("SWCLK")).toContainText("count 7,642");
@@ -608,6 +599,9 @@ test.describe("the identify view", () => {
       return t.slice(t.indexOf("count"));
     };
     expect(await figures(between("SWCLK"))).toBe(await figures(periods));
+    await plotOf(view).focus();
+    await page.keyboard.press("Escape");
+    await expect(readout).toBeEmpty();
   });
 
   test("coming onto the time axis, the plot says a drag there selects, until the reader has selected there", async ({ page }) => {
@@ -709,22 +703,6 @@ test.describe("the identify view", () => {
     // as it does among them, and no channel's edges over it.
     expect(over).toContainEqual({ op: "periods", channel: 0, start: detail.start, end: detail.end + 1 });
     expect(over.filter((r) => r.op === "edges")).toEqual([]);
-  });
-
-  test("two clicks place cursors A and B and read the interval", async ({ page }) => {
-    const view = page.locator("#identify");
-    const box = (await plotOf(view).boundingBox())!;
-    // The last row's middle: above the 24 px axis, half a 28 px row up.
-    const row = box.y + box.height - 26 - 14;
-    await page.mouse.click(box.x + 300, row);
-    await page.mouse.click(box.x + 500, row);
-    const readout = view.locator(".readout");
-    await expect(readout).toContainText("A ");
-    await expect(readout).toContainText("B ");
-    await expect(readout).toContainText("Δt ");
-    await plotOf(view).focus();
-    await page.keyboard.press("Escape");
-    await expect(readout).toBeEmpty();
   });
 
   test("Ctrl and the wheel zoom about the pointer; Shift pans; the plain wheel scrolls the page", async ({ page }) => {

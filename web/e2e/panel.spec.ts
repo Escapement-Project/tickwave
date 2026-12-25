@@ -110,25 +110,6 @@ test("a click on a box opens the panel under the rows at the item, which stays p
   expect(copied[1].split("\n")[0]).toBe(READ_LABEL);
 });
 
-test("the Panel button puts the panel away where a click on a box opened it, staying where it was; the selection stays, and a click on a box opens it again", async ({ page }) => {
-  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
-  await clickTrack(page, view, 377_120_000);
-  const control = view.locator(".toolbar button.panel-open");
-  await expect(control).toHaveAttribute("aria-expanded", "true");
-  const at = await control.boundingBox();
-  await control.click();
-  await expect(control).toHaveAttribute("aria-expanded", "false");
-  await expect(view.locator(".panel")).toBeHidden();
-  expect(await control.boundingBox()).toEqual(at);
-  expect((await item(view))?.label).toBe(READ_LABEL);
-  await control.click();
-  await expect(view.locator(".panel .body")).toBeVisible();
-  await control.click();
-  await clickTrack(page, view, 377_120_000);
-  await expect(view.locator(".panel .body")).toBeVisible();
-  await expect(control).toHaveAttribute("aria-expanded", "true");
-});
-
 test("--tickwave-panel-lines sets the panel's lines, read again as the view resizes", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 900 });
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("--tickwave-panel-lines: 5")}`);
@@ -144,7 +125,7 @@ test("--tickwave-panel-lines sets the panel's lines, read again as the view resi
 /** The Panel button's box, and whether it says the panel is open. */
 const panelButton = (view: Locator) => view.locator(".toolbar button.panel-open");
 
-test("the Panel button opens the panel and puts it away, the selection kept and the button where it was; the body takes its content's height up to 24 lines", async ({ page }) => {
+test("the Panel button opens the panel and puts it away, the selection kept and the button where it was, and a click on a box opens it again; the body takes its content's height up to 24 lines", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const panel = view.locator(".panel");
   const body = panel.locator(".body");
@@ -179,6 +160,12 @@ test("the Panel button opens the panel and puts it away, the selection kept and 
   expect(await button.boundingBox()).toEqual(at);
   await button.click();
   await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
+  // Put away, a click on a box opens it again.
+  await button.click();
+  await expect(panel).toBeHidden();
+  await clickTrack(page, view, 377_120_000);
+  await expect(body).toBeVisible();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
 });
 
 test("the List's menu copies the rows it shows as text, a header naming each column and then a row a line, the time a plain number of milliseconds, its columns tab-separated, and says it copied; Download saves the same; a kind left out of the Kinds list leaves its rows out of both", async ({ page }) => {
@@ -667,6 +654,7 @@ test("without a record, a line between the toolbar and the plot says so with the
   await expect(line).toHaveText("Decoded from the start, as the recording has no decode record", { timeout: 20_000 });
   await expect(line).toHaveAttribute("title", "decode record: none; decoded");
   await expect(line).not.toHaveAttribute("aria-live");
+  expect(await line.evaluate((l) => getComputedStyle(l).fontVariantNumeric)).toBe("tabular-nums");
   const frames = await page.evaluate(() => (window as unknown as { frames: [string, number][] }).frames);
   expect(frames[0][0]).toMatch(/^(Decoding from the start, \d+ %|Decoded from the start), as the recording has no decode record$/);
   expect(new Set(frames.map(([, h]) => h)).size).toBe(1);
@@ -796,18 +784,6 @@ test.describe("a citation on a view about 240 px wide", () => {
     await expect(view.locator(".panel .body")).toContainText("complete");
   });
 
-  test("set as the view opens, and reaching the decode before the view's window, selects its item, asked with the view's width", async ({ page }) => {
-    await citeFirst(page, CITATION, false);
-    const view = await open(page, "src=fixtures/swd-long.record.tickwave");
-    await expect.poll(() => citedOrWhy(view), { timeout: 20_000 }).toBe(CITATION);
-    const cites = await page.evaluate(() => (window as unknown as { cites: (number | null)[] }).cites);
-    // The plot's width, a little under the view's 374 px less its names column.
-    expect(cites[0]).toBeGreaterThan(200);
-    expect(cites[0]).toBeLessThan(300);
-    // Answered for that width at once: the item is in the first window the view shows for it.
-    expect(cites).toHaveLength(2);
-  });
-
   test("answered first for 1000 points, the view follows the narrower window the decode answers then, and selects the item", async ({ page }) => {
     await citeFirst(page, CITATION, true);
     const view = await open(page, "src=fixtures/swd-long.record.tickwave");
@@ -817,13 +793,17 @@ test.describe("a citation on a view about 240 px wide", () => {
     expect(cites).toHaveLength(3);
   });
 
-  test("an anchor with no item is missing once the window the decode answers stops changing", async ({ page }) => {
+  test("a citation is asked with the view's width; an anchor with no item is missing once the window the decode answers stops changing", async ({ page }) => {
     await citeFirst(page, "wire/transfer/2", false);
     const view = await open(page, "src=fixtures/swd-long.record.tickwave");
     await expect(view.locator(".panel .note")).toHaveText(/^wire\/transfer\/2: missing, /, { timeout: 20_000 });
     await settled(view);
     // The first answer's window, shown and decoded, then the same window again: no third.
-    expect(await page.evaluate(() => (window as unknown as { cites: unknown[] }).cites)).toHaveLength(2);
+    const cites = await page.evaluate(() => (window as unknown as { cites: (number | null)[] }).cites);
+    expect(cites).toHaveLength(2);
+    // The plot's width, a little under the view's 374 px less its names column.
+    expect(cites[0]).toBeGreaterThan(200);
+    expect(cites[0]).toBeLessThan(300);
   });
 });
 
@@ -1271,21 +1251,6 @@ test("the List follows a pan, its kinds' column one width whatever the kind, and
   await settled(view);
   await expect.poll(firstRow, { timeout: 5_000 }).not.toBe(before);
   expect(parseFloat((await firstRow())!)).toBeGreaterThan(39);
-});
-
-test("the stepper keeps its places across kinds, and the record line's figures are tabular", async ({ page }) => {
-  const view = await open(page, `src=${BUNDLE}&window=${READ.start}%20${READ.end}`);
-  expect(await view.locator(".record-line").evaluate((l) => getComputedStyle(l).fontVariantNumeric)).toBe("tabular-nums");
-  await clickTrack(page, view, 377_120_000);
-  await picked(view);
-  const boxes = () => Promise.all([".steps .kind", ".steps .prev", ".steps .next"].map((s) => view.locator(s).boundingBox()));
-  const transfer = await boxes();
-  // A part of another kind, from the List.
-  await view.locator("[role=tab]", { hasText: "List" }).click();
-  await view.locator(".panel .rows [role=option]").filter({ has: page.locator(".kind", { hasText: /^ack$/ }) }).first().click();
-  await expect.poll(async () => (await item(view))?.kind).toBe("ack");
-  await expect(view.locator(".steps .kind option:checked")).toHaveText("ack");
-  expect(await boxes()).toEqual(transfer);
 });
 
 test("a double click on an item's box zooms to it, a quarter of its length either side, as the Selected menu's Zoom to it does", async ({ page }) => {

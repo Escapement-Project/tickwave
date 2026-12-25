@@ -676,7 +676,7 @@ test.describe("a decoded item cited directly", () => {
       return { captions: w.captions, heights: w.heights };
     });
 
-  test("in an inset: current from the record, its item's span, and its label for its caption from the first frame", async ({ page }) => {
+  test("in an inset: current from the record, its item's span, and its label for its caption from the first frame; missing, the decode's words in its note and the citation for its caption", async ({ page }) => {
     await watchFrames(page);
     await open(page, `inset=${CITED}`);
     const inset = page.locator("#i0");
@@ -685,6 +685,10 @@ test.describe("a decoded item cited directly", () => {
     await expect(inset.locator("figcaption")).toHaveText(ITEM);
     expect(await note(inset)).toBeNull();
     expect((await frames(page)).captions).toEqual([ITEM]);
+    await open(page, `inset=${NONE}`);
+    await settled(inset);
+    expect(await note(inset)).toMatch(/^missing, /);
+    await expect(inset.locator("figcaption")).toHaveText(NONE);
   });
 
   test("in an inset: without the record, pending while the pass is behind it, then current, its caption and height held", async ({ page }) => {
@@ -765,14 +769,6 @@ test.describe("a decoded item cited directly", () => {
     if (captions[0] === cited) expect(first - answered.at(-1)!, "the first frame's wait for the pass").toBeGreaterThanOrEqual(495);
     else expect(captions, "the captions from the first frame on").toEqual([label]);
     await expect.poll(async () => (await annotation(inset))?.label ?? "", { timeout: 20_000 }).toMatch(new RegExp(`^${label}`));
-  });
-
-  test("in an inset: missing, the decode's words in its note, the citation for its caption", async ({ page }) => {
-    await open(page, `inset=${NONE}`);
-    const inset = page.locator("#i0");
-    await settled(inset);
-    expect(await note(inset)).toMatch(/^missing, /);
-    await expect(inset.locator("figcaption")).toHaveText(NONE);
   });
 
   test("in a reference with a view: the view describes it by its item's label, and where the view's settings lose it, the line and its control", async ({ page }) => {

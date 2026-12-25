@@ -636,28 +636,7 @@ test("an inset that opens somewhere has an Open at the end of its foot's first l
   await expect(open).not.toBeFocused();
 });
 
-test("on a touch screen, Open opens the view at the note a tap lit", async ({ browser }) => {
-  const context = await browser.newContext({ hasTouch: true });
-  const page = await context.newPage();
-  const inset = await drawn(page, "&for");
-  let ack: { x: number; y: number } | null = null;
-  for (let fx = 0.15; fx < 0.98 && !ack; fx += 0.01) {
-    const p = await at(inset, fx, 10);
-    await page.mouse.move(p.x, p.y);
-    if ((await reading(inset))?.[0] === "ack OK") ack = p;
-  }
-  await page.mouse.move(0, 0);
-  await page.touchscreen.tap(ack!.x, ack!.y);
-  expect(await reading(inset)).toEqual(ACK);
-  const view = page.locator("#v");
-  await expect(view).not.toHaveAttribute("open", "");
-  await inset.locator(".open").tap();
-  await expect(view).toHaveAttribute("open", "");
-  await expect.poll(() => view.evaluate((v) => (v as HTMLElement & { window: { start: number } | null }).window?.start ?? null), { timeout: 20_000 }).toBe(377102308);
-  await context.close();
-});
-
-test("on a touch screen, a tap where no note is opens nothing, and Open then opens the view over the inset's annotation", async ({ browser }) => {
+test("on a touch screen, a tap where no note is opens nothing, and Open then opens the view over the inset's annotation, or at the note a tap lit", async ({ browser }) => {
   const context = await browser.newContext({ hasTouch: true });
   const page = await context.newPage();
   const inset = await drawn(page, "&for");
@@ -675,6 +654,19 @@ test("on a touch screen, a tap where no note is opens nothing, and Open then ope
       return w !== null && w.start <= 377094557 && w.end >= 377140560;
     }), { timeout: 20_000 })
     .toBe(true);
+  // A tap on the acknowledge's note, and Open again.
+  await inset.scrollIntoViewIfNeeded();
+  let ack: { x: number; y: number } | null = null;
+  for (let fx = 0.15; fx < 0.98 && !ack; fx += 0.01) {
+    const p = await at(inset, fx, 10);
+    await page.mouse.move(p.x, p.y);
+    if ((await reading(inset))?.[0] === "ack OK") ack = p;
+  }
+  await page.mouse.move(0, 0);
+  await page.touchscreen.tap(ack!.x, ack!.y);
+  expect(await reading(inset)).toEqual(ACK);
+  await inset.locator(".open").tap();
+  await expect.poll(() => view.evaluate((v) => (v as HTMLElement & { window: { start: number } | null }).window?.start ?? null), { timeout: 20_000 }).toBe(377102308);
   await context.close();
 });
 

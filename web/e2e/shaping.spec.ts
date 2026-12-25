@@ -285,7 +285,7 @@ test("a grip dragged slowly over seven rows takes its row to the last place, and
   expect((await shape(view))["libsigrok.D0"].offset).toBe(0);
 });
 
-test("a shape's kept span is held inside its channel and a tick long at least, and one that keeps all of it is none", async ({ page }) => {
+test("a shape's kept span is held to whole ticks, inside its channel and a tick long at least, and one that keeps all of it is none", async ({ page }) => {
   const view = await ready(page);
   await settled(view);
   const keep = async (from: number, to: number) => {
@@ -299,6 +299,7 @@ test("a shape's kept span is held inside its channel and a tick long at least, a
   expect(await keep(376_800_000, 376_800_000)).toEqual({ from: 376_800_000, to: 376_800_001 });
   // Starting past its end: its last tick.
   expect(await keep(1e15, 1e15 + 5)).toEqual({ from: end - 1, to: end });
+  expect(await keep(376_800_000.6, 376_850_000.3)).toEqual({ from: 376_800_001, to: 376_850_000 });
 });
 
 /** The view's tick at viewport x `x`. */
@@ -329,13 +330,6 @@ test("a trim handle dropped away from any edge keeps the whole tick nearest the 
   await page.mouse.move(x, y, { steps: 8 });
   await page.mouse.up();
   expect((await shape(view)).SWCLK.keep).toEqual({ from: Math.round(at), to: 376_724_000 });
-});
-
-test("a kept span set through the shape in parts of ticks is kept to the nearest whole ticks", async ({ page }) => {
-  const view = await ready(page);
-  await settled(view);
-  await setShape(view, { SWDIO: { offset: 0, keep: { from: 376_800_000.6, to: 376_850_000.3 } } });
-  expect((await shape(view)).SWDIO.keep).toEqual({ from: 376_800_001, to: 376_850_000 });
 });
 
 test("a grip's drag snaps an edge it brings onto the view's last whole tick", async ({ page }) => {

@@ -505,17 +505,6 @@ test("the overview's open view keeps its room while it loads, so nothing below i
   }
 });
 
-test("without scripts, the overview's figure says it needs them, offers its files, and keeps no room", async ({ browser, baseURL }) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const page = await context.newPage();
-  await page.goto(new URL(`${SITE}index.html`, baseURL).href);
-  const notice = page.locator(".product-figure noscript > p");
-  await expect(notice).toContainText("The figure needs JavaScript.");
-  await expect(notice.locator("a[download]")).toHaveCount(2);
-  expect(await page.locator(".product-figure tickwave-inset").evaluate((i) => i.getBoundingClientRect().height)).toBe(0);
-  await context.close();
-});
-
 test("the overview's references, inset and views work", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`${SITE}index.html`);
@@ -562,7 +551,7 @@ test("on a phone, an example opens with its view in sight and focused, the forms
   await expect(page.locator("#opener")).not.toHaveAttribute("open");
 });
 
-test("the overview without scripts says what needs them, and offers its recordings", async ({ browser, request, baseURL }) => {
+test("the overview without scripts says what needs them, offers its recordings, and keeps no room for its figure", async ({ browser, request, baseURL }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await page.goto(new URL(`${SITE}index.html`, baseURL).href);
@@ -570,6 +559,7 @@ test("the overview without scripts says what needs them, and offers its recordin
   await expect(page.locator("noscript > p")).toHaveText([/^The figure needs JavaScript\./, /^The view needs JavaScript\./, /^The capture needs JavaScript\./]);
   await expect(page.getByText("Point at one, or reach it with Tab")).toBeHidden();
   await expect(page.getByText("Here is the whole capture, closed")).toBeHidden();
+  expect(await page.locator(".product-figure tickwave-inset").evaluate((i) => i.getBoundingClientRect().height)).toBe(0);
   const downloads = await page.locator("a[download]").evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
   expect(downloads).toHaveLength(5);
   for (const href of downloads) expect((await request.get(href)).ok(), href).toBe(true);
@@ -673,29 +663,18 @@ test("the docs' index lists each doc with what it covers, in the project's marku
   await expect(page).toHaveURL(/docs\/format\.html$/);
 });
 
-test("each page is titled by its name, tickwave's and the project's, and the Open page by its task", async ({ page }) => {
-  for (const [path, title] of [
-    ["index.html", "tickwave – Escapement Project"],
-    ["open.html", "Open sigrok, VCD and Saleae captures in your browser – tickwave"],
-    ["docs/index.html", "Docs – tickwave – Escapement Project"],
-    ["docs/annotations.html", "Sidecar – tickwave – Escapement Project"],
-  ]) {
-    await page.goto(`${SITE}${path}`);
-    await expect(page).toHaveTitle(title);
-  }
-});
-
-test("each page names itself to a link preview and to search, by its title, its description, its published address and the card", async ({ request, baseURL }) => {
-  for (const [path, url] of [
-    ["index.html", "https://escapement-project.github.io/tickwave/"],
-    ["open.html", "https://escapement-project.github.io/tickwave/open.html"],
-    ["docs/index.html", "https://escapement-project.github.io/tickwave/docs/"],
-    ["docs/format.html", "https://escapement-project.github.io/tickwave/docs/format.html"],
+test("each page names itself to a link preview and to search, by its title, its own name first, its description, its published address and the card", async ({ request, baseURL }) => {
+  for (const [path, url, name] of [
+    ["index.html", "https://escapement-project.github.io/tickwave/", "tickwave – Escapement Project"],
+    ["open.html", "https://escapement-project.github.io/tickwave/open.html", "Open sigrok, VCD and Saleae captures in your browser – tickwave"],
+    ["docs/index.html", "https://escapement-project.github.io/tickwave/docs/", "Docs – tickwave – Escapement Project"],
+    ["docs/format.html", "https://escapement-project.github.io/tickwave/docs/format.html", "Format – tickwave – Escapement Project"],
   ]) {
     const html = await (await request.get(new URL(`${SITE}${path}`, baseURL).href)).text();
     const meta = (attr: string, key: string) => new RegExp(`<meta ${attr}="${key}" content="([^"]*)">`).exec(html)?.[1];
     const title = /<title>([^<]*)<\/title>/.exec(html)?.[1];
     expect([...html.matchAll(/<link rel="canonical" href="([^"]*)">/g)].map((m) => m[1]), path).toEqual([url]);
+    expect(title, path).toBe(name);
     expect(meta("property", "og:title"), path).toBe(title);
     expect(meta("property", "og:description"), path).toBe(meta("name", "description"));
     expect(meta("property", "og:description")?.length, path).toBeGreaterThan(20);

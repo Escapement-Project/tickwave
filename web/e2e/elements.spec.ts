@@ -676,25 +676,6 @@ test("a lane with no annotation on the channels shown says so once they have lan
   expect(live.some((t) => t.includes("No annotations"))).toBe(false);
 });
 
-test("a lane with annotations on a shown channel says nothing, zoomed out or into a stretch with none", async ({ page }) => {
-  const release = await heldSidecar(page);
-  release();
-  const view = await openWith(page, "SWCLK SWDIO");
-  await drawn(view);
-  await settled(view);
-  await frames(page);
-  // The note sits at 72 % of the width; left of it, nothing.
-  expect((await laneInk(view, 0, 0.6)).ink).toBeNull();
-  expect((await laneInk(view, 0.6, 1)).ink).not.toBeNull();
-  await expect(plotGroup(view)).toHaveAccessibleDescription("");
-  // From 100 to 200 ms no annotation lies in view; the recording still has one on SWDIO.
-  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(100_000_000, 200_000_000));
-  await settled(view);
-  await frames(page);
-  expect((await laneInk(view)).ink).toBeNull();
-  await expect(plotGroup(view)).toHaveAccessibleDescription("");
-});
-
 test("the lane tests the channels shown again when they change, and a failed sidecar keeps its notice and no words", async ({ page }) => {
   const release = await heldSidecar(page);
   release();
@@ -707,9 +688,16 @@ test("the lane tests the channels shown again when they change, and a failed sid
   await view.evaluate((v) => v.setAttribute("channels", "SWCLK SWDIO"));
   await settled(view);
   await frames(page);
+  // The note sits at 72 % of the width; left of it, nothing.
   expect((await laneInk(view, 0, 0.6)).ink).toBeNull();
   await expect(plotGroup(view)).toHaveAccessibleDescription("");
   expect(await describedBy(view)).toBeNull();
+  // From 100 to 200 ms no annotation lies in view; the recording still has one on SWDIO.
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(100_000_000, 200_000_000));
+  await settled(view);
+  await frames(page);
+  expect((await laneInk(view)).ink).toBeNull();
+  await expect(plotGroup(view)).toHaveAccessibleDescription("");
   await view.evaluate((v) => v.setAttribute("channels", "SWCLK"));
   await settled(view);
   await frames(page);
