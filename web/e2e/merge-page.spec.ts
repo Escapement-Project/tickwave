@@ -182,6 +182,35 @@ test("a capture added converts whole first, and a capture being shaped takes a r
   await expect(page.locator("#channels tr.input th").nth(2)).toContainText("marker.vcd");
 });
 
+test("a capture left alone by Remove doesn't take the notes of the one removed", async ({ page }) => {
+  await page.goto("/dist/site/open.html");
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  const [save, view] = [page.locator("#save"), page.locator("#stage tickwave-view")];
+  await expect(save).toBeFocused({ timeout: 30_000 });
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Enter");
+  await page.locator("#edit").click();
+  await page.getByRole("button", { name: "New annotation" }).click();
+  await page.locator("#note-label").fill("Of the VCD");
+  await page.locator("#note-apply").click();
+  await expect(page.locator("#note-apply")).toHaveAccessibleName("Apply");
+  // Saved, so that the page keeps the note for when the capture is shaped again.
+  await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), save.click()]);
+  await expect(view).not.toHaveAttribute("shaping");
+  page.on("dialog", (d) => void d.accept());
+  await fromPageMenu(page, "stage", "Shape again");
+  await expect(view).toHaveAttribute("shaping", "");
+  await page.locator("#add-files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
+  await expect(page.locator("#channels tr.input")).toHaveCount(2, { timeout: 30_000 });
+  await page.getByRole("button", { name: "Remove demo-logic" }).click();
+  await expect(page.locator("#source")).toHaveText("demo-mixed.sr");
+  await expect(save).toBeFocused({ timeout: 30_000 });
+  await page.locator("#edit").click();
+  await expect(page.locator("#editor")).toBeVisible();
+  await expect(page.locator("#notes .pick")).toHaveCount(0);
+  await expect(page.locator("#problem")).toBeHidden();
+});
+
 /** The pointer's reading over `grip`'s row at merged tick `t`, its lines joined by newlines. */
 async function readingAt(page: Page, view: Locator, grip: Locator, t: number): Promise<string> {
   // In the window's middle: at its edge the row can lie under the header and the stuck toolbar.

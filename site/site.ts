@@ -1371,6 +1371,8 @@ function openPage(): void {
     inputs = [];
     merged = null;
     if (last.from) {
+      // The notes kept are the first capture's, whichever stays.
+      if (last.from.converted !== capture) captureNotes = null;
       ({ kind, files, described: lastDescribed, converted: capture } = last.from);
       stem = last.stem;
       show(last.from.described);
