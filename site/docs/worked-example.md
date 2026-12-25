@@ -289,7 +289,7 @@ back.
 
 ## Where next
 
-- [The viewer: Decoding](viewer.md#decoding): the tracks, the panel and the decoder dialog.
+- [The viewer: Reading a bus](viewer.md#reading-a-bus): the tracks, the panel and the decoder dialog.
 - [The converter: Decoding a recording](converter.md#decoding-a-recording): `decode` and its
   options.
 - [Sidecar: Decoded items](../../ANNOTATIONS.md#decoded-items): citations and aliases, exactly.

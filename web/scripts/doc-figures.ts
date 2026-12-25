@@ -554,16 +554,23 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await page.waitForTimeout(500);
   await still(page, view.locator('[part~="panel"]'), f("list"));
 
-  await uart(page, f);
-  await i2c(page, f);
-  await spi(page, f);
   await persistenceViews(page, f);
 }
 
-/** Stops unless a quote in the viewer's doc begins with `words`. */
+/** The decoders (site/docs/decoders.md): a UART, an I2C bus and an SPI flash, decoded. */
+async function decoders(page: Page, face: Face): Promise<void> {
+  const dir = join(imgRoot, "decoders");
+  mkdirSync(dir, { recursive: true });
+  const f = (name: string) => join(dir, `${name}-${face}.webp`);
+  await uart(page, f);
+  await i2c(page, f);
+  await spi(page, f);
+}
+
+/** Stops unless a quote in the decoders' doc begins with `words`. */
 function quoted(words: string): void {
-  const doc = readFileSync(join(web, "..", "site", "docs", "viewer.md"), "utf8").replace(/\s+/g, " ");
-  if (!doc.includes(`"${words}`)) fail(`the viewer's doc doesn't quote "${words}"`);
+  const doc = readFileSync(join(web, "..", "site", "docs", "decoders.md"), "utf8").replace(/\s+/g, " ");
+  if (!doc.includes(`"${words}`)) fail(`the decoders' doc doesn't quote "${words}"`);
 }
 
 /** Selects the item `citation` names, and gives the panel's Selected tab as it reads it. */
@@ -585,7 +592,7 @@ async function says(view: Locator, citation: string, ...words: string[]): Promis
   }
 }
 
-/** A UART in the viewer (site/docs/viewer.md, "Reading a UART"): both directions from their preset,
+/** A UART (site/docs/decoders.md, "UART"): both directions from their preset,
  * the messages the doc quotes, and the start of a capture that begins inside a byte. */
 async function uart(page: Page, f: (name: string) => string): Promise<void> {
   writeFileSync(join(scratch, "uart.tickwave"), readFileSync(join(web, "fixtures", "uart.tickwave")));
@@ -664,7 +671,7 @@ inputs = { line = "TX" }
   await still(page, page.locator("#view"), f("uart-marked"));
 }
 
-/** An I2C bus in the viewer (site/docs/viewer.md, "Reading an I2C bus"): a register's read as its two
+/** An I2C bus (site/docs/decoders.md, "I2C"): a register's read as its two
  * transfers, the clock held in the second, then the notes on an address and on a byte. */
 async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   writeFileSync(join(scratch, "i2c.tickwave"), readFileSync(join(web, "fixtures", "i2c.tickwave")));
@@ -716,7 +723,7 @@ async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   }
 }
 
-/** An SPI flash in the viewer (site/docs/viewer.md, "Reading an SPI bus"): the form on its four data
+/** An SPI flash (site/docs/decoders.md, "SPI"): the form on its four data
  * lines, its ID read, and a read on all four. */
 async function spi(page: Page, f: (name: string) => string): Promise<void> {
   writeFileSync(join(scratch, "spi.tickwave"), readFileSync(join(web, "fixtures", "spi.tickwave")));
@@ -1355,10 +1362,10 @@ async function howItWorks(page: Page, face: Face): Promise<void> {
 
 /** Each page's figures, by its name under site/docs/img. Name pages after the script's arguments to
  * take only theirs. */
-const PAGES: Record<string, (page: Page, face: Face) => Promise<void>> = { "getting-started": gettingStarted, viewer, converter, "worked-example": workedExample, render: renderFigures, elements, charts, readme, "how-it-works": howItWorks };
+const PAGES: Record<string, (page: Page, face: Face) => Promise<void>> = { "getting-started": gettingStarted, viewer, decoders, converter, "worked-example": workedExample, render: renderFigures, elements, charts, readme, "how-it-works": howItWorks };
 /** Pages whose figures are all stills, which the clips' pass skips: its recorder holds the window
  * at VIEWPORT, so a page laid out for a taller one opens its popovers elsewhere. */
-const STILLS_ONLY = new Set(["render", "elements", "charts", "readme", "how-it-works"]);
+const STILLS_ONLY = new Set(["decoders", "render", "elements", "charts", "readme", "how-it-works"]);
 const only = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 for (const name of only) if (!(name in PAGES)) fail(`no page ${name}: the pages are ${Object.keys(PAGES).join(", ")}`);
 

@@ -232,8 +232,16 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Viewer",
     markdown: readFileSync(join(site, "docs/viewer.md"), "utf8"),
-    description: "Opening and sharing a recording, moving and zooming, reading its channels, channels in one row, cursors and spans, annotations and decoded items, persistence views, the keys, and what to do when a recording won't open.",
+    description: "Finding your way around a recording: moving, measuring, reading a bus and leaving notes. Then the keys, and what to do when a file won't open.",
     source: "site/docs/viewer.md",
+  },
+  {
+    href: "docs/decoders.html",
+    group: "using-it",
+    name: "Decoders",
+    markdown: readFileSync(join(site, "docs/decoders.md"), "utf8"),
+    description: "Which buses tickwave reads, what to connect and set for each one, what its notes mean, and what to do when a decoder shows nothing.",
+    source: "site/docs/decoders.md",
   },
   {
     href: "docs/native-viewer.html",

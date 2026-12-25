@@ -50,7 +50,7 @@ stack, and check that each input is on the right channel:
 
 Each channel has its number of edges beside it, so you'd notice a clock that's on the wrong one. The
 example's settings are right as they are. A UART needs its baud rate, or you can [have it
-measured](viewer.md#measuring-the-baud-rate). Press Save, and each decoder gets a track under the
+measured](decoders.md#measuring-the-baud-rate). Press Save, and each decoder gets a track under the
 channels:
 
 ![The view with three tracks under the channels: SWD with its rows (transfers, parts, after ack, errors, WAIT runs and bits), then ADIv5 and MEM-AP, each shaded where the burst is](img/getting-started/decoded-day.webp)

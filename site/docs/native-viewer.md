@@ -299,9 +299,8 @@ give an analysis, a line above the plot says which one decodes from the start, h
 and why; point at it for the record's own words.
 
 The list, the forms and the tracks work as they do in the browser, so [the viewer's
-page](viewer.md#decoding) covers them. [Reading a UART](viewer.md#reading-a-uart) takes you through a
-serial line, [Reading an I2C bus](viewer.md#reading-an-i2c-bus) through a bus,
-and [Reading an SPI bus](viewer.md#reading-an-spi-bus) through a flash's.
+page](viewer.md#reading-a-bus) covers them. [The decoders](decoders.md) says what each one needs, and
+what it shows.
 
 Select a decoded item in its track to inspect it in the Selected, List and Text panel, and
 double-click it to zoom to it. Choose A to B in List to see decoded items between the cursors. Each
