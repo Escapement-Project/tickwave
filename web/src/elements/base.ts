@@ -408,8 +408,9 @@ export abstract class TickwaveElement extends HTMLElement {
           : `${shown[0]} (and ${shown.length - 1} more ${shown.length === 2 ? word : `${word}s`}; see the console)`;
   }
 
-  protected emit(name: string, detail: unknown): void {
-    this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }));
+  /** False where the page cancelled it, for an event it can. */
+  protected emit(name: string, detail: unknown, cancelable = false): boolean {
+    return this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true, cancelable }));
   }
 
   /** The persistence views last told, as JSON; null before the first since `forgetPersistences`. */

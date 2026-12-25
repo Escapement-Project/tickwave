@@ -382,7 +382,9 @@ channels.
 
 ![identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from "Attaching: line reset, select, line reset, then the first read" down to "request 0xA5" and "data", and on the toolbar the key, "probe drives" and "target drives", and the stepper on wait, "of 16"](img/viewer/annotations-day.webp)
 
-- **Show one.** Click an annotation's label to show its span.
+- **Read one.** Point at an annotation for its time, its label and its text.
+- **Show one.** Click its label to show its span. Where it has a text, the panel opens on it, under
+  Selected, and follows as you step through the others.
 - **Step through them.** The stepper at the toolbar's end steps through one kind of annotation,
   such as every WAIT a target answered. › goes to the next and ‹ to the one before, and its
   dropdown chooses the kind.
@@ -495,12 +497,14 @@ it at any time and puts it away again, keeping the selection. It opens under the
 in a view at least 1200 px wide. Beside it, the plot keeps its scale, and its right end comes in.
 Each tab's own actions are in its ⋯ menu.
 
-Selected shows the selected item in full: its heading, its time and length, its status and its
-citation. Then come its fields, and its parts, each of which opens to its bits. After those come
-the values it couldn't know and why, its links to other items, each named by its analysis, kind and
-label, and the items that read it, such as ADIv5's register access for an SWD transfer. A link
-selects its item. For an item its track marks, Selected says why, in the ink the track marks it
-with. Its ⋯ menu has Copy the citation, Copy as text, which copies the whole tab, and Zoom to it.
+Selected shows the selected item, or the annotation you last showed. An annotation has its label,
+its time, its text and its id. An item is there in full: its heading, its time and length, its
+status and its citation. Then come its fields, and its parts, each of which opens to its bits. After
+those come the values it couldn't know and why, its links to other items, each named by its
+analysis, kind and label, and the items that read it, such as ADIv5's register access for an SWD
+transfer. A link selects its item. For an item its track marks, Selected says why, in the ink the
+track marks it with. Its ⋯ menu has Copy the citation, Copy as text, which copies the whole tab, and
+Zoom to it.
 
 List shows an analysis's items as rows in time order: each item's start, its kind and its label,
 with ! where its track marks it. Where the view runs more than one analysis, the first dropdown
@@ -894,9 +898,10 @@ beside the recording, or the one the recording carries in it. A recording withou
 one. On a capture you've just converted, the notes go into the recording that Save writes
 ([Converting in a browser](converter.md#converting-in-a-browser)).
 
-To add an annotation, drag along the time axis to select a span, or click to place cursor A, and
-press New annotation. It covers the selection, or it's a point at cursor A. Give it a label, and
-its id follows the label until you type one of your own. A page cites it by its id.
+To add an annotation, drag along the time axis to select a span, or place cursors A and B at its
+ends, and press New annotation. It covers the selection, or the span between the cursors. With
+cursor A alone it's a point there. Give it a label, and its id follows the label until you type one
+of your own. A page cites it by its id.
 
 ![The editor's head, Download the sidecar and New annotation, over the form of a new annotation: the label "The first read" and the id "the-first-read" that follows it, the start and end of the span selected, Channels, Text, Paint and Measure, and Add](img/viewer/editor-day.webp)
 

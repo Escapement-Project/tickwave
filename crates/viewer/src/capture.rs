@@ -469,7 +469,7 @@ impl Capture {
         }
         let plot = annotation_edit::Plot {
             selection: self.state.selection.clone(),
-            a: self.cursors.resolved_ticks()[0],
+            cursors: self.cursors.resolved_ticks(),
         };
         egui::Panel::right("annotation editor")
             .resizable(false)
@@ -659,10 +659,10 @@ impl Capture {
         self.viewer.answer().is_some()
     }
 
-    /// Whether cursor A is placed, its search for an edge to snap to done.
+    /// Where cursors A and B lie, each once its search for an edge to snap to is done.
     #[cfg(test)]
-    pub fn placed_a(&self) -> bool {
-        self.cursors.resolved_ticks()[0].is_some()
+    pub fn placed(&self) -> [Option<i64>; 2] {
+        self.cursors.resolved_ticks()
     }
 
     /// Whether the plot's data has been on its way for `crate::STALL` seconds of input time at

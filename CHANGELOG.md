@@ -25,6 +25,11 @@ cursor's flag moves the cursor, where it selected a span. For Rust hosts, `Graph
 the drags and the keys, `Cursors` has `place_a_at`, `place_b_at`, `bring_into_view` and `moving`,
 and `Graph::say` shows a line over the plot.
 
+A note's text shows to whoever opens the recording. In both viewers it's there when you point at the
+note, and on a page a click also opens the panel on it. New annotation covers the span between
+cursors A and B where nothing is selected, and in the native viewer it writes times, not ticks. A
+page that shows notes itself can cancel `tickwave-annotation`, and the panel stays closed.
+
 Both viewers measure from one channel's edge to another's over a whole recording. Put cursor A on
 one edge and B on the other, and press "Every pair like this". You get how many such pairs there are,
 the shortest, median and longest time between them, how many are under and over a limit you type, and

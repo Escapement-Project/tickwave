@@ -87,6 +87,26 @@ test("a recording comes into sight in one step as it arrives, so a press after i
   expect(await page.evaluate(() => scrollY)).toBe(at);
 });
 
+test("a new annotation covers the span between the cursors, whichever is first", async ({ page }) => {
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await page.locator("#edit").click();
+  await expect(page.locator("#notes .pick").first()).toBeVisible();
+  const cursors = () => view.evaluate((v) => (v as unknown as { cursors: { a: number | null; b: number | null } }).cursors);
+  const box = (await view.locator(".plot").boundingBox())!;
+  const y = box.y + box.height * 0.6;
+  await page.mouse.click(box.x + box.width * 0.7, y);
+  await expect.poll(async () => (await cursors()).a).not.toBeNull();
+  await page.mouse.click(box.x + box.width * 0.5, y);
+  await expect.poll(async () => (await cursors()).b).not.toBeNull();
+  const { a, b } = await cursors();
+  expect(b!).toBeLessThan(a!);
+  await page.getByRole("button", { name: "New annotation" }).click();
+  const ms = (t: number) => `${(t / 1e6).toFixed(6)} ms`;
+  await expect(page.locator("#note-start")).toHaveValue(ms(b!));
+  await expect(page.locator("#note-end")).toHaveValue(ms(a!));
+});
+
 test("a new annotation over the selection goes at the end of the sidecar, which keeps every byte it had", async ({ page }) => {
   await page.goto(IDENTIFY);
   const view = await viewReady(page);
