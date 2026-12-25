@@ -6433,6 +6433,59 @@ fn a_cursor_is_drawn_and_dragged_across_the_decodes_tracks() {
     assert_eq!(over(line + 1.0), egui::CursorIcon::ResizeHorizontal);
 }
 
+/// SPI's form starts on as many data lines as the recording has, shows the ports of as many as are
+/// chosen, and holds Save while one of them has no channel.
+#[test]
+fn spis_form_shows_the_data_lines_chosen_and_waits_for_each() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/decoders/spi.tickwave");
+    let options = DecodeOptions::default();
+    let mut h = configured_on(path, (0..6).collect(), "", 0..60_000, options, 1.0 / 4.0);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    super::take_from_list(&mut h, "SPI");
+    let holds = |h: &Harness<'_, Configuring>, name: &str| {
+        let node = h.query(by().label(name).role(Role::ComboBox))?;
+        node.accesskit_node().value()
+    };
+    let choose = |h: &mut Harness<'_, Configuring>, name: &str, of: &str| {
+        h.get(by().label(name).role(Role::ComboBox)).click();
+        h.run_steps(4);
+        h.get(by().label(of).role(Role::Button)).click();
+        h.run_steps(4);
+    };
+    let disabled =
+        |h: &Harness<'_, Configuring>| h.get_by_label("Save").accesskit_node().is_disabled();
+    for (port, on) in [
+        ("Data lines", "4"),
+        ("MOSI, IO0", "MOSI"),
+        ("MISO, IO1", "MISO"),
+        ("IO2", "IO2"),
+        ("IO3", "IO3"),
+    ] {
+        assert_eq!(holds(&h, port).as_deref(), Some(on), "{port}");
+    }
+    assert_eq!(holds(&h, "IO4"), None);
+    assert!(!disabled(&h));
+
+    choose(&mut h, "Data lines", "2");
+    assert_eq!(holds(&h, "IO2"), None);
+    assert!(!disabled(&h));
+    choose(&mut h, "Data lines", "4");
+    assert_eq!(holds(&h, "IO3").as_deref(), Some("none"));
+    let lacks = "Data lines takes 2, 4 or 8 lines: for 4, IO2 and IO3 need a channel each";
+    assert!(h.query_by_label(lacks).is_some());
+    assert!(disabled(&h));
+    choose(&mut h, "Data lines", "2");
+    assert!(!disabled(&h));
+    h.get_by_label("Save").click();
+    stepped(&mut h, "decoded", finished);
+}
+
 /// I2C's form starts on the channels named SCL and SDA with each setting at its default, and once it's
 /// saved the Text tab reads what the bus carried.
 #[test]
