@@ -173,8 +173,8 @@ it the bus's bit rate, and the data rate for CAN FD. It gives each frame with it
 data, CRC and acknowledge, and the errors, error flags and overload flags between them.
 
 A decoder can ignore glitches. Each one that reads the wire has the setting "Ignore pulses under",
-`pulse_at_least` in a recipe. At "50 ns", a pulse of less than 50 ns on any of its lines doesn't
-reach it. It's off until you set it, and the trace shows every pulse as before.
+`pulse_at_least` in a recipe, and I2C has its own. At "50 ns", a pulse of less than 50 ns on any of
+its lines doesn't reach it. It's off until you set it, and the trace shows every pulse as before.
 
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.

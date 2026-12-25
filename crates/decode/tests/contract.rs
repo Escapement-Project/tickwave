@@ -2182,9 +2182,11 @@ fn a_time_is_held_as_the_fewest_ticks_that_last_as_long() {
 }
 
 #[test]
-fn only_a_decoder_of_the_wire_ignores_short_pulses() {
+fn only_a_decoder_of_the_wire_that_leaves_short_pulses_to_the_host_has_its_setting() {
     let has = |f: &Factory| (f.definition().settings.iter()).any(|s| s.name == PULSE_AT_LEAST);
     assert!(has(&Factory::edges::<Tells>()) && has(&Factory::frames::<TellsFrames>()));
+    let itself = Tells::definition().judging_pulses();
+    assert!(!has(&defined(itself, Factory::edges::<Tells>())));
     let mut h = Host::default();
     let two = |n| common::on_wire(common::Nothing(vec![true; 2], n));
     let a = h.add(

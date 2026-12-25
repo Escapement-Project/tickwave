@@ -232,11 +232,14 @@ change while a decode record's checkpoints still apply (FORMAT.md, "Using a reco
 
 ### Short pulses
 
-The host adds a setting of its own to each decoder of the wire, after the decoder's:
+The host adds a setting of its own to a decoder of the wire, after the decoder's:
 `pulse_at_least`, a time, 0 where a recipe leaves it out. A pulse shorter than that on one of the
 analysis's lines never reaches the decoder, so a decoder has nothing to do for it, and what's
 stacked on it reads what it decoded. The setting belongs to the analysis, so another analysis may
 read the same channels with another, and the recording and its traces stay as they are.
+
+A decoder can judge short pulses itself, as I2C does to note those it passes over. Its definition
+says so (`Definition::judging_pulses`), and it's then given every pulse and has no such setting.
 
 A line changes level where it then holds the new one at least so long. So:
 

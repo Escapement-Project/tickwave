@@ -399,6 +399,7 @@ impl WireDecoder for I2c {
                     )
                     .shared(),
             ])
+            .judging_pulses()
             .with_settings(vec![
                 SettingDecl::time("pulse", Time::ns(50))
                     .at_least()

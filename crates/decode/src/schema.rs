@@ -43,6 +43,9 @@ pub struct Definition {
     /// What a binding may set, each with its default. The host hands a run's decoder the values
     /// it bound, and keys checkpoints on them.
     pub settings: Vec<SettingDecl>,
+    /// It tells short pulses from edges itself, so the host adds no setting for that
+    /// ([`PULSE_AT_LEAST`]).
+    pub judges_pulses: bool,
     pub schema: Schema,
 }
 
@@ -352,8 +355,9 @@ impl fmt::Display for WrongLines {
     }
 }
 
-/// The setting that the host adds to each decoder of the wire: how long a pulse on one of its lines
-/// lasts at least, for the decoder to be given it.
+/// The setting that the host adds to each decoder of the wire, but for one that judges pulses itself
+/// ([`Definition::judges_pulses`]): how long a pulse on one of its lines lasts at least, for the
+/// decoder to be given it.
 ///
 /// A line changes level where it then holds the new one at least so long, and a change the decoder
 /// is given is at the tick the line made it. A line that goes to and fro, each time for less, keeps
@@ -961,6 +965,7 @@ impl Definition {
             ports: vec![],
             lines: vec![],
             settings: vec![],
+            judges_pulses: false,
             schema,
         }
     }
@@ -1014,6 +1019,12 @@ impl Definition {
         (self.lines.iter()).find_map(|l| l.count(|k| has(l.first + k)).err())
     }
 
+    /// Reads every pulse on its lines, and judges itself which are too short to be edges.
+    pub fn judging_pulses(mut self) -> Self {
+        self.judges_pulses = true;
+        self
+    }
+
     pub fn with_settings(mut self, settings: Vec<SettingDecl>) -> Self {
         self.settings = settings;
         self
@@ -1044,9 +1055,10 @@ impl Definition {
         Some(InputId(u16::try_from(k).ok()?))
     }
 
-    /// Whether it reads the wire and is without the host's setting for that.
+    /// Whether it reads the wire, leaves short pulses to the host, and is without its setting for them.
     pub(crate) fn wants_pulse_at_least(&self) -> bool {
-        self.wire_input().is_some() && self.settings.iter().all(|s| s.name != PULSE_AT_LEAST)
+        let has = self.settings.iter().any(|s| s.name == PULSE_AT_LEAST);
+        self.wire_input().is_some() && !self.judges_pulses && !has
     }
 
     /// Adds the host's setting for its wire input, after its own, which keep their places.

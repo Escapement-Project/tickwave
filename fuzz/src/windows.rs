@@ -213,9 +213,11 @@ pub fn reach(data: &[u8]) -> usize {
         }
     };
     let mut chain = chain;
-    // Half of the time none is too short.
+    // Half of the time none is too short. I2C judges them itself, by its own setting.
     let pulse = head[1].saturating_sub(128) / 8;
-    chain.root.1.push(("pulse_at_least", ns(pulse)));
+    if !chain.root.0.definition().judges_pulses {
+        chain.root.1.push(("pulse_at_least", ns(pulse)));
+    }
     let mut whole = case;
     let few = whole.window;
     whole.window = 0;

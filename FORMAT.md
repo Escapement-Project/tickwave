@@ -1066,7 +1066,7 @@ In order:
      list, which is earlier.
    - Its settings: a list of each setting its decoder declares, in the order it declares them, as
      the analysis was bound with it. After them comes `pulse_at_least`, a time that the host adds to
-     each decoder of the wire (DECODING.md, "Short pulses"), left out where it's 0. Each is string,
+     a decoder of the wire (DECODING.md, "Short pulses"), left out where it's 0. Each is string,
      its name, then a choice: 0, a flag, then bool; 1, a whole number, then i64; 2, a choice of
      names, then string, the name chosen; 3, a list of whole numbers, then a list of i64; 4, a time,
      then i64, the time in the analysis's ticks; 5, a decimal, then u8, its places, then i64, its

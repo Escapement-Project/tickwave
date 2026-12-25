@@ -44,7 +44,8 @@ impl Hand {
 }
 
 /// A decoder as a host adds it: its definition, and what makes its runs. The definition of one that
-/// reads the wire has the host's own setting after the decoder's ([`PULSE_AT_LEAST`]).
+/// reads the wire and leaves short pulses to the host has the host's own setting after the decoder's
+/// ([`PULSE_AT_LEAST`]).
 ///
 /// [`PULSE_AT_LEAST`]: crate::PULSE_AT_LEAST
 #[derive(Clone)]

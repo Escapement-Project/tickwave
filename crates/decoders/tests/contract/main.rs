@@ -160,7 +160,10 @@ fn holds_each(
         let settings = r.u64(..);
         let stack = || {
             let mut stack = stack(&mut fastrand::Rng::with_seed(settings));
-            stack[0].settings.extend(ignored.clone());
+            // One that judges its pulses itself has the setting its stack gives it.
+            if !stack[0].factory.definition().judges_pulses {
+                stack[0].settings.extend(ignored.clone());
+            }
             stack
         };
 
