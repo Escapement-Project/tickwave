@@ -111,6 +111,10 @@ share captures in a public one.
 - **The menu.** The ⋯ menu beside the Panel button does these too, with Fit the whole capture, Zoom
   in and Zoom out, each with its key beside it.
 
+A recording can open with some of its channels hidden. The ⋯ menu then has Show 2 hidden channels,
+with however many there are, which puts them under the others, and Hide them again. The next time,
+it opens with them hidden as before.
+
 Tab to the view and it shows its keys for a few seconds. [Keys](#keys) lists every key the view
 takes.
 
@@ -834,7 +838,8 @@ On this site, Download the sidecar saves the file to your downloads. When
 it back beside the recording instead. Either one says it's done beside Edit annotations, as "Saved"
 and the file's name, until the next change. For a recording you opened from this computer, the menu
 beside Download the sidecar has Save with its sidecar, which saves one file holding the recording
-and its sidecar. For a capture you converted here, Save does that.
+and its sidecar, to open on the stretch of time the view shows. For a capture you converted here,
+Save does that.
 
 ## Keys
 

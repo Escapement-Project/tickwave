@@ -99,6 +99,25 @@ test("a recording added merges with the one shown, each under its head, lined up
   expect((await page.locator("tickwave-view").evaluate((v) => (v as unknown as Grouped).aligns))["energy.tickwave"]).toBe(12_000_000);
 });
 
+test("a merge opens on the window its view showed, its first recording aligned, and keeps the notes it brought with it", async ({ page }) => {
+  const view = await merging(page);
+  const align = page.getByLabel("Align identify-swd.tickwave by");
+  await align.fill("1 ms");
+  await align.press("Tab");
+  const [start, end] = [240_000_000, 252_000_000];
+  await view.evaluate((v, [a, b]) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(a, b), [start, end]);
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
+  await expect(page.locator("#found")).toContainText("It opens on the window shown.");
+  await expect(view).not.toHaveAttribute("shaping");
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window)).toEqual({ start, end });
+  const saved = (await download.path())!;
+  const bundled = (...name: string[]) => execFileSync(process.execPath, ["scripts/bundled.ts", saved, ...name], { encoding: "utf8" });
+  expect(JSON.parse(bundled())).toEqual(["identify-swd+energy.annotations.toml", "identify-swd+energy.swd.jsonl", "identify-swd+energy.verge.jsonl"]);
+  const hand = bundled("identify-swd+energy.annotations.toml");
+  expect(hand).toMatch(/^include = \[.*swd\.jsonl.*verge\.jsonl/m);
+  expect(hand).toMatch(/\n\[view\]\nstart = "20\.0+ ms"\nend = "21\.0+ ms"\n/);
+});
+
 test("Save takes an alignment and a move that are no round time: 7 merged ticks, 583.3 ps, and one of the energy fixture's 96 MHz ticks, 10.417 ns", async ({ page }) => {
   const view = await merging(page);
   const align = page.getByLabel("Align energy.tickwave by");

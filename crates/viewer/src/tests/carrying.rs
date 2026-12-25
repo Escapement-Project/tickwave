@@ -12,7 +12,7 @@ use super::*;
 use crate::annotation_edit::HELD;
 
 /// `capture` dropped on the window and converted, Save writing to `to`.
-fn shaped(capture: &Path, to: &Path) -> (Context, App) {
+pub(super) fn shaped(capture: &Path, to: &Path) -> (Context, App) {
     let ctx = desktop_context();
     let mut app = app(None);
     crate::testing::set_save_to(&ctx, to.to_owned());
@@ -21,13 +21,13 @@ fn shaped(capture: &Path, to: &Path) -> (Context, App) {
     (ctx, app)
 }
 
-fn capture(app: &mut App) -> &mut Capture {
+pub(super) fn capture(app: &mut App) -> &mut Capture {
     app.capture.as_mut().unwrap()
 }
 
 /// `op` applied to the shown capture's annotation document, read first where it isn't, and
 /// landed.
-fn edit(app: &mut App, ctx: &Context, op: Op) {
+pub(super) fn edit(app: &mut App, ctx: &Context, op: Op) {
     let idle = |app: &App| (app.capture.as_ref().unwrap().document()).is_some_and(|d| d.idle());
     if !capture(app).edit(ctx, op.clone()) {
         run_until(app, ctx, SIZE, "the document", idle);
@@ -52,7 +52,7 @@ fn note(at: usize, id: &str, (start, end): (i64, i64), channels: &[&str]) -> Op 
 }
 
 /// Frames until the Save under way has landed.
-fn saved(app: &mut App, ctx: &Context) {
+pub(super) fn saved(app: &mut App, ctx: &Context) {
     run_until(app, ctx, SIZE, "the save", |app| {
         let capture = app.capture.as_ref().unwrap();
         capture.stage.saved().is_some()
@@ -63,12 +63,12 @@ fn saved(app: &mut App, ctx: &Context) {
     settled(app, ctx, "the saved recording");
 }
 
-fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
+pub(super) fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
     quiet(app, ctx).iter().any(|(l, _)| l == said)
 }
 
 /// The files of the sidecar in the recording shown, by name.
-fn bundled(app: &mut App) -> std::collections::BTreeMap<String, String> {
+pub(super) fn bundled(app: &mut App) -> std::collections::BTreeMap<String, String> {
     (capture(app).viewer())
         .recording(|r| r.bundled_sidecar(1 << 20).unwrap().map(|b| b.files))
         .expect("a sidecar in the recording")
@@ -286,6 +286,122 @@ fn save_without_the_channel_that_began_first_cuts_where_the_view_shows() {
     });
     let at = |id: &str| (id.to_owned(), 0, Some(9_001));
     assert_eq!(marked, [at("on-d"), at("every")]);
+}
+
+/// What the view in `app` shows: its channels, top to bottom, and its window.
+pub(super) fn view(app: &mut App) -> (Vec<String>, Option<std::ops::Range<i64>>) {
+    let capture = capture(app);
+    let names: Vec<String> =
+        (capture.viewer()).recording(|r| r.channels().iter().map(|c| c.name.clone()).collect());
+    let shown = capture.rows().into_iter().map(|c| names[c].clone());
+    (shown.collect(), capture.window())
+}
+
+/// Save keeps how the capture's view stands: its recording opens on the window it was on, though it
+/// starts later than the capture did, with the channels hidden there hidden, and says so. With no
+/// notes on it, its sidecar holds that alone. Shape again, the whole capture shown and every
+/// channel: the next Save stores nothing.
+#[test]
+fn a_saved_capture_opens_as_the_view_stood() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("opens.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+    let list = capture(&mut app).stage.shaping_mut().unwrap();
+    let names = [
+        ("analog_0", "VTREF"),
+        ("analog_1", "I"),
+        ("digital_4_0", "CLK"),
+    ];
+    list.take_as(&names.map(|(c, n)| (c.to_owned(), n.to_owned())));
+    let (clk, clk_span) = list.channel_named("CLK").unwrap();
+    // The recording Save writes starts where the first of its channels does.
+    for c in ["VTREF", "I"] {
+        let (c, span) = list.channel_named(c).unwrap();
+        list.shape.set_keep(c, Some(20_000..span.end));
+    }
+    list.shape
+        .set_keep(clk, Some(clk_span.start.max(10_000)..clk_span.end));
+    quiet(&mut app, &ctx);
+    super::shaping::tick(&mut app, &ctx, &["VTREF"]);
+    let window = 30_000..42_000;
+    capture(&mut app).set_window(window.clone());
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    let said = "It opens on the window shown, with 1 channel hidden.";
+    assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
+    let (shown, on) = view(&mut app);
+    assert_eq!(shown, ["I", "CLK"]);
+    let start = (capture(&mut app).viewer())
+        .recording(|r| r.known(r.channel("CLK").unwrap()).unwrap().start());
+    let moved = start - clk_span.start.max(10_000);
+    assert_ne!(moved, 0, "the recording starts later");
+    assert_eq!(on, Some(window.start + moved..window.end + moved));
+    let files = bundled(&mut app);
+    let text = &files["opens.annotations.toml"];
+    assert!(
+        text.contains("[view]\nchannels = [\"I\", \"CLK\"]\n"),
+        "{text}"
+    );
+    assert!(!text.contains("[["), "{text}");
+
+    press(&mut app, &ctx, "Shape again");
+    super::shaping::tick(&mut app, &ctx, &["VTREF"]);
+    // Zoomed out past both ends.
+    capture(&mut app).set_window(-1_000..1 << 40);
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    let none =
+        (capture(&mut app).viewer()).recording(|r| r.bundled_sidecar(1 << 20).unwrap().is_none());
+    assert!(none, "nothing to store");
+    assert_eq!(view(&mut app).0, ["VTREF", "I", "CLK"]);
+}
+
+/// A window over all of the capture is no window, though a channel moved later ends past it: the
+/// recording opens on all of it, with nothing stored.
+#[test]
+fn a_channel_moved_past_the_end_makes_no_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("moved.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+    let length = capture(&mut app).viewer().recording(|r| r.length());
+    let list = capture(&mut app).stage.shaping_mut().unwrap();
+    let (last, _) = (["analog_0", "analog_1", "digital_4_0"].iter())
+        .map(|c| list.channel_named(c).unwrap())
+        .max_by_key(|(_, span)| span.end)
+        .unwrap();
+    list.shape.set_offset(last, 500);
+    capture(&mut app).set_window(0..length);
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    let (longer, none) = (capture(&mut app).viewer())
+        .recording(|r| (r.length(), r.bundled_sidecar(1 << 20).unwrap().is_none()));
+    assert!(longer > length, "{longer} over {length}");
+    assert!(none, "nothing to store");
+}
+
+/// A channel the list leaves out, ticked in the Channels menu, has no part in how the recording
+/// opens, though one Save writes has its name.
+#[test]
+fn a_channel_left_out_is_none_of_those_a_recording_opens_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(
+        &data().join("saleae/swd50-cut"),
+        &dir.path().join("out.tickwave"),
+    );
+    let list = capture(&mut app).stage.shaping_mut().unwrap();
+    let names = [("analog_1", "I"), ("digital_4_0", "analog_0")];
+    list.take_as(&names.map(|(c, n)| (c.to_owned(), n.to_owned())));
+    super::shaping::tick(&mut app, &ctx, &["I"]);
+    assert_eq!(view(&mut app).0, ["analog_0", "digital_4_0"]);
+    assert!(
+        says(&mut app, &ctx, "1 channel hidden"),
+        "of those Save writes"
+    );
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    assert_eq!(view(&mut app).0, ["analog_0"]);
+    let said = "It opens with 1 channel hidden.";
+    assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
 }
 
 /// Save over a file through a link, once as the conversion wrote the recording and once with a note

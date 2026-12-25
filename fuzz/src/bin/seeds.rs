@@ -844,6 +844,11 @@ fn main() {
             r#"{"op":"decode","recipe":"[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\ninputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\nsettings = { turnaround = 2 }\n"}"#,
         ),
         ("decode-none", r#"{"op":"decode","recipe":""}"#),
+        (
+            "view",
+            r#"{"op":"view","channels":["SWDIO"],"start":"1 ms","end":5}"#,
+        ),
+        ("view-none", r#"{"op":"view","channels":[]}"#),
     ] {
         c.put("edit", name, &[&toml[..], b"\0", op.as_bytes()].concat());
     }
