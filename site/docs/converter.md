@@ -653,6 +653,19 @@ settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true
 
 An I2C bus takes one table for both its lines, with `inputs = { SCL = "SCL", SDA = "SDA" }`, and decodes without settings. `pulse` is how long a level has to last to count, 50 ns by default, and `held` how long SCL stays low before a note says so, 50 µs by default ([Reading an I2C bus](viewer.md#reading-an-i2c-bus)). Both are times, so they go in quotes with a unit, a pulse of 0 too: `settings = { pulse = "0 ns", held = "1 ms" }`.
 
+SMBus takes a table of its own, on I2C's. `pec` says which messages end in a packet error code and `blocks` which commands move a block after its count, where the wire leaves that open ([Reading an SMBus](viewer.md#reading-an-smbus)). Each lists its devices or commands in a setting beside it:
+
+```toml
+[[decode]]
+id = "smbus"
+decoder = "smbus"
+version = 1
+inputs = { transfers = { analysis = "i2c" } }
+settings = { pec = "listed", pec_devices = [0x0B], blocks = "listed", block_commands = [0x0B20] }
+```
+
+A recording with ticks longer than 50 µs is too coarse for SMBus, so the decoder stops at its start and says so.
+
 An SPI bus takes one table as well. `inputs` names a channel for `SCK`, for `MOSI` or `MISO` or both, and for `CS` where you have it. A bus of 4 data lines adds `IO2` and `IO3`, and one of 8 all up to `IO7`; IO0 is `MOSI` and IO1 `MISO`. Any other number of them is refused, naming what lacks a channel. Its settings are `mode`, `"measured"` or `"0"` to `"3"`; `together`, `"measured"`, `"flash commands"` or `"always"`; `bits`, from 4 to 32; and `lsb_first` and `active_high` ([Reading an SPI bus](viewer.md#reading-an-spi-bus)). So `settings = { mode = "3", bits = 16 }` reads words of 16 bits in mode 3.
 
 If a decoder breaks a rule of how decoders work, tickwave stops it there. `decode` writes the items that came before, says which decoder stopped, when and why, and exits with status 1. Decoders that read other channels, or other items, go on to the end. With `--json`, the last lines say it too: each is an object whose one key is `stopped`. A decoder also stops where the recording begins if it can't read the recording as you set it up, such as a UART at a rate too fast for the recording's ticks, and says why. The decoders that come with tickwave shouldn't stop for any other reason, so if one does, [report it](https://github.com/Escapement-Project/tickwave/issues) with the recording. If it's a decoder you're writing, [What the host checks](../../DECODING.md#what-the-host-checks) lists the rules.

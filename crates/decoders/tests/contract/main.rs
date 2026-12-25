@@ -22,7 +22,7 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{
-    adiv5, can, cjtag, clock, i2c, jtag, jtagdp, sessions, spi, swd, uart,
+    adiv5, can, cjtag, clock, i2c, jtag, jtagdp, sessions, smbus, spi, swd, uart,
 };
 use escapement_tickwave_format::decode_record;
 use escapement_tickwave_view::{Cache, Recording};
@@ -605,6 +605,35 @@ fn spis_windows_and_checkpoints_give_what_its_pass_does() {
         vec![layer(spi::factory(), settings, None)]
     });
     assert!(n[0] > 2_000, "{n:?}");
+}
+
+/// SMBus messages, a third of them with edges dropped and added.
+fn smbus_wire(r: &mut fastrand::Rng) -> Wires {
+    let w = sent::smbus(r);
+    match r.u8(..3) {
+        0 => perturb(r, w),
+        _ => w,
+    }
+}
+
+#[test]
+fn smbuss_windows_and_checkpoints_give_what_its_pass_does() {
+    let n = holds("SMBus", 120, smbus_wire, |r| {
+        let name = |of: &[&'static str], k: usize| Setting::Name(of[k].into());
+        let pec = name(&["not said", "none", "listed", "all"], r.usize(..4));
+        let blocks = name(&["not said", "none", "listed"], r.usize(..3));
+        let settings = vec![
+            ("pec", pec),
+            ("pec_devices", Setting::List(vec![0x0B])),
+            ("blocks", blocks),
+            ("block_commands", Setting::List((0x0B00..0x0B80).collect())),
+        ];
+        vec![
+            layer(i2c::factory(), vec![], None),
+            layer(smbus::factory(), settings, Some(0)),
+        ]
+    });
+    assert!(n[1] > 800, "{n:?}");
 }
 
 /// ADIv5 on the decoder at `on`, whose transfers it reads, and MEM-AP on it.

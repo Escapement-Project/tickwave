@@ -8,7 +8,7 @@ use escapement_tickwave_decode::{
     Time, Window,
 };
 use escapement_tickwave_decoders::{
-    adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, spi, swd, uart,
+    adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, smbus, spi, swd, uart,
 };
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -477,20 +477,30 @@ pub fn uart_with(c: &Case, mode: &Mode) {
     stack.run();
 }
 
-/// The analyses `i2c_with` adds.
-pub const I2C_STACK: usize = 1;
+/// The analyses `i2c_with` adds, in order.
+pub const I2C_STACK: usize = 2;
 
 pub fn i2c(c: &Case) {
     i2c_with(c, &Mode::Plain)
 }
 
-/// I2C, passing over pulses as short as a case's steps, or none.
+/// I2C, passing over pulses as short as a case's steps, or none, and SMBus on it. Its bus is free at
+/// ticks a case can wait, and its time-outs are longer than any.
 pub fn i2c_with(c: &Case, mode: &Mode) {
     let ns = |n: u8| Setting::Time(Time::ns(n.into()));
     let settings = [("pulse", ns(c.setting % 16)), ("held", ns(c.setting))];
     let mut stack = Stack::new(mode);
     let (factory, on) = (i2c::factory(), wires(c, 2, vec![]));
-    stack.add(factory, on, &settings);
+    let i = stack.add(factory, on, &settings);
+    let pec = ["not said", "none", "listed", "all"][usize::from(c.setting >> 6)];
+    let blocks = ["not said", "none", "listed"][usize::from(c.setting >> 4) % 3];
+    let settings = [
+        ("pec", Setting::Name(pec.into())),
+        ("pec_devices", Setting::List((0..0x40).collect())),
+        ("blocks", Setting::Name(blocks.into())),
+        ("block_commands", Setting::List((0x2000..0x2100).collect())),
+    ];
+    stack.add(smbus::factory(), InputSpec::Upstream(i), &settings);
     stack.run();
 }
 

@@ -12,9 +12,9 @@ page](https://escapement-project.github.io/tickwave/open.html). It runs in your 
 is uploaded.
 
 - **It opens** a raw data export from Saleae's Logic 2, in the binary format, a sigrok `.sr` session,
-  a VCD file, and a CSV file with a column of times. Logic 2's own `.sal` files don't open.
+  a VCD file's digital channels, and a CSV file with a column of times. Logic 2's own `.sal` files don't open.
 - **It decodes** SWD, JTAG and cJTAG, down to the memory accesses a debug probe makes over them, and
-  UART, I2C, SPI and CAN. Those for I2C, SPI and CAN are written from the documents, and haven't been
+  UART, I2C, SMBus, SPI and CAN. The last four are written from the documents, and haven't been
   tried on a real bus yet.
 - **It's tested** in Firefox and in Chromium, which Chrome and Edge are built on. The same viewer
   comes as an app, and there's a `tickwave` command for scripts. Both are for Linux and Windows on

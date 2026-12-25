@@ -171,6 +171,13 @@ channel.
 For Rust hosts, `LinesDecl::covering` and `check` say how many of a run of lines a form starts with
 and what the count chosen lacks, and `PortDecl::called` gives both of a port's names.
 
+tickwave decodes SMBus on an I2C bus. It names each message's protocol, such as Read Word, with its
+command and what it moves, and checks its packet error code. Notes mark a wrong code, a clock held
+low past the 25 ms time-out and a clock stretched for too long. The wire doesn't always say whether
+a last byte is a code or data, or a first one a block's count. A message says each thing it could be
+until you say which devices send codes and which commands move blocks. The preset "I2C, SMBus" adds
+both decoders. No recording of a real SMBus has tested it yet.
+
 In a decoder's form, a time left at its default reads as that default. It could read as the ticks it
 rounds to, such as "52083 ps" for 50 ns.
 

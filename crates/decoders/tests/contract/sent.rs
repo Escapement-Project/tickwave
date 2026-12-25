@@ -1,7 +1,8 @@
-//! Random JTAG, cJTAG and clock lines that hold what a probe sends, so that a decoder gets far into
-//! its protocol.
+//! Random JTAG, cJTAG, clock and SMBus lines that hold what a probe or a controller sends, so that a
+//! decoder gets far into its protocol.
 
 use crate::common::cjtag_wire::{Gen, ZBS, command, dr_scan, enter_command_level};
+use crate::common::i2c_wire::{Bus, SCL, SDA};
 use crate::common::jtag_wire::{self, IDCODE, Session, bits};
 use crate::common::{Line, Wires};
 use escapement_tickwave_decode::Tick;
@@ -200,4 +201,52 @@ pub fn clock(r: &mut fastrand::Rng) -> Wires {
         end: t,
         reversed: false,
     }
+}
+
+/// SMBus messages of every kind to a few devices, with and without a PEC, some refused, stretched,
+/// timed out or left with no STOP.
+pub fn smbus(r: &mut fastrand::Rng) -> Wires {
+    let mut b = Bus::new(100, r.i64(100..4_000));
+    for _ in 0..r.usize(1..7) {
+        let address = [0x08, 0x0C, 0x0B, 0x0B, 0x0B, 0x61][r.usize(..6)];
+        let reads = [(false, false), (true, true), (false, true)][r.usize(..3)];
+        for read in if reads.0 == reads.1 {
+            vec![reads.0]
+        } else {
+            vec![false, true]
+        } {
+            b.start();
+            b.byte(address << 1 | u8::from(read), r.u8(..) > 20);
+            let n = [0, 1, 2, 3, 3, 4, 5, 9, 40][r.usize(..9)];
+            for k in 0..n {
+                if r.u8(..) < 20 {
+                    b.hold = [60_000, 6_000_000, 11_000_000, 26_000_000][r.usize(..4)];
+                }
+                // A count, where one would be.
+                let v = match k == usize::from(!read) && r.bool() {
+                    true => (n - k - 1) as u8,
+                    false => r.u8(..),
+                };
+                let acks = if read { k + 1 < n } else { true };
+                b.byte(v, acks ^ (r.u8(..) < 10));
+            }
+            if r.u8(..) < 30 {
+                b.hold = [60_000, 26_000_000][r.usize(..2)];
+            }
+        }
+        match r.u8(..8) {
+            0 => {}
+            // The bus left free: the next START comes long after SCL's rise.
+            1 => {
+                b.put(SDA, true, b.quarter);
+                b.at += 60_000;
+                b.put(SCL, true, 0);
+                b.at += 70_000;
+            }
+            _ => {
+                b.stop();
+            }
+        }
+    }
+    b.wires(r.i64(1..100_000))
 }
