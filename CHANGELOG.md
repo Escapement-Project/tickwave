@@ -255,11 +255,19 @@ under it. The names ran one letter to a line.
 
 Pages built with React, Vue or Solid can write every attribute the documentation lists. In React, a
 page with an inset came out blank. A script can set a view's properties before `tickwave.js` has
-loaded, and they hold.
+loaded, and they hold. It can give a view another recording with its `shape`, `recipe` or
+`selectedItem`, in any order.
+
+On a page that LiveView, Turbo or htmx updates in place, the Tab key still reaches every reference and
+chart after an update, and a screen reader still says what they are.
 
 A view stays where the page or the reader has put it. It went back to the sidecar's span as a slow
 sidecar arrived, and to the whole recording when the page showed other channels. A view that shows
-another recording and comes back opens at the sidecar's span again.
+another recording and comes back opens at the sidecar's span again. A window asked of one recording is
+never shown on the next.
+
+In a view that shapes its recording, a note on a moved channel stays with it when the sidecar arrives
+later, and when the view goes elsewhere and comes back.
 
 A reference, an inset and a chart work in a shadow root. A chart on a page that the server rendered
 draws again if the page's framework takes the drawing out, and an inset's `settled()` waits for the
