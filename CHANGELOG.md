@@ -241,6 +241,23 @@ the names have more room, up to two fifths of the width, so an overlaid row's ke
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
 
+On a phone, a note's name in the Open page's list of notes keeps room for its words, and its times go
+under it. The names ran one letter to a line.
+
+A page with a view on it starts a little sooner. A chart whose file can't be read names the file, as a
+view does, and on a page that sets no `--font-text` its axes take the page's font.
+
+On the command line, `-d cjtag -d jtag` decodes JTAG over cJTAG. It was refused, as JTAG was given a
+clock channel of its own.
+
+`tickwave merge` and both viewers say how many decoders, overlays and persistence views of each
+recording a merge leaves out.
+
+`tickwave render` refuses a `--window` that holds none of the recording, where it drew an empty
+picture. A channel name that a VCD or CSV file doesn't have is refused with the names it has. Give a
+command a Logic 2 `.sal` file, and it says how to export one that tickwave reads. `--level` takes 1
+to 22.
+
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.
 
