@@ -2,7 +2,7 @@
 //! the row's label and a key of a swatch and a name a trace at its left, and its marks at its
 //! right, apart. Under a shared scale the marks are one pair at their values, as a channel's row
 //! has them; each its own, each trace's two stack in the traces' order at the row's top and
-//! bottom, the first outermost, its swatch before each.
+//! bottom, the first outermost, its swatch before each where the names leave it room.
 
 use crate::analog::{self, Look, Values};
 use crate::plot::{AXIS_PX, LABEL_PX, LINE_WEIGHT, Layout};
@@ -58,6 +58,15 @@ pub(crate) fn gutter(
     left + MARKS_GAP + right
 }
 
+/// Whether `room` holds each key's name at its full width, and the label uncut: most often the
+/// names again, it may be squeezed.
+fn fits(text: &Text, label: &str, keys: &[Key], room: f64) -> bool {
+    let measure = |t: &str| text.width(Face::Text500, LABEL_PX as f32, t);
+    fit_name(label, room as f32, measure).as_deref() == Some(label)
+        && (keys.iter())
+            .all(|k| k.swatch + KEY_GAP + width(text, Face::Text400, LABEL_PX, k.name) <= room)
+}
+
 /// A key's swatch from (x, y) along `length` CSS px, in its trace's look at the trace's line
 /// weight, unrounded as the names column draws it.
 fn swatch(look: &Look, x: f64, y: f64, length: f64, s: f64, out: &mut Vec<Item>) {
@@ -96,6 +105,11 @@ pub(crate) fn names(
         })
         .collect();
     let axis = |t: &str| width(text, Face::Text400, AXIS_PX, t);
+    // What marks so wide leave the label and the key, at the left.
+    let room = |marks: f64| {
+        let gap = if marks > 0.0 { MARKS_GAP } else { 0.0 };
+        l.left - 10.0 - marks - gap
+    };
     let mut marks_width = 0.0;
     if shared && let Some((k, _)) = marked.first() {
         let (r, unit) = k.range.expect("marked");
@@ -105,18 +119,23 @@ pub(crate) fn names(
         let widest = (marked.iter())
             .flat_map(|(_, (t, b))| [axis(t), axis(b)])
             .fold(0.0, f64::max);
+        let longest = marked.iter().map(|(k, _)| k.swatch).fold(0.0, f64::max);
+        let sampled = widest + KEY_GAP + longest;
+        // A name is worth more than a second sample of a trace's line.
+        let samples = fits(text, label, keys, room(sampled));
+        marks_width = if samples { sampled } else { widest };
         let step = AXIS_PX + 2.0;
         for (line, (k, (top_label, bottom_label))) in marked.iter().enumerate() {
             let yt = top + 13.0 + line as f64 * step;
             let yb = top + height - 4.0 - line as f64 * step;
             analog::right_aligned(text, right, yt, top_label, s, out);
             analog::right_aligned(text, right, yb, bottom_label, s, out);
-            let x = right - widest - KEY_GAP - k.swatch;
-            swatch(k.look, x, yt - 4.0, k.swatch, s, out);
-            swatch(k.look, x, yb - 4.0, k.swatch, s, out);
+            if samples {
+                let x = right - widest - KEY_GAP - k.swatch;
+                swatch(k.look, x, yt - 4.0, k.swatch, s, out);
+                swatch(k.look, x, yb - 4.0, k.swatch, s, out);
+            }
         }
-        let longest = marked.iter().map(|(k, _)| k.swatch).fold(0.0, f64::max);
-        marks_width = widest + KEY_GAP + longest;
         analog::rules(
             l,
             &[
@@ -128,12 +147,7 @@ pub(crate) fn names(
         );
     }
     // The label and the key, at the left, in the middle of the row.
-    let marks = if marks_width > 0.0 {
-        marks_width + MARKS_GAP
-    } else {
-        0.0
-    };
-    let room = l.left - 10.0 - marks;
+    let room = room(marks_width);
     let line = LABEL_PX + 3.0;
     let y0 = top + (height - (keys.len() + 1) as f64 * line) / 2.0;
     let x = 6.0;

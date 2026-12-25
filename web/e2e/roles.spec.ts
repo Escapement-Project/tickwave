@@ -7,6 +7,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { layout, partRows } from "../test/layout.ts";
+import { fromMenu, menuButton, menuItems } from "./menus.ts";
 
 const ROLES = "fixtures/roles.annotations.toml";
 const BUNDLE = "fixtures/roles.bundle.tickwave";
@@ -43,6 +44,29 @@ test("a sidecar's stored view sets the channels, the span and the trace's colour
     { label: "target drives", stroke: "#000000", width: "2.5", dash: null },
     { label: "neither drives", stroke: "#8a8a8a", width: "1.5", dash: "3 1.5" },
   ]);
+});
+
+test("the channels a stored view hides show from the menu, under its own, and hide again, the window staying where it is", async ({ page }) => {
+  const toml = `${readFileSync("fixtures/identify-swd.annotations.toml", "utf8")}\n[view]\nchannels = ["SWDIO"]\nstart = "377.09 ms"\nend = "377.25 ms"\n`;
+  await page.route("**/fixtures/stored.annotations.toml", (route) => route.fulfill({ contentType: "text/plain", body: toml }));
+  await page.goto("/e2e/pages/view.html?open&annotations=fixtures/stored.annotations.toml");
+  const view = page.locator("#v");
+  await ready(view);
+  await expect.poll(() => window_(view)).toEqual({ start: 377_090_000, end: 377_250_000 });
+  const height = () => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect().height);
+  const one = await height();
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_100_000, 377_200_000));
+  await fromMenu(view, "toolbar", "Show 1 hidden channel");
+  await expect.poll(height).toBeGreaterThan(one);
+  expect(await window_(view)).toEqual({ start: 377_100_000, end: 377_200_000 });
+  await fromMenu(view, "toolbar", "Hide it again");
+  await expect.poll(height).toBe(one);
+  expect(await window_(view)).toEqual({ start: 377_100_000, end: 377_200_000 });
+  // Those the page's own attribute leaves out aren't the recording's to show.
+  await view.evaluate((v) => v.setAttribute("channels", "SWDIO"));
+  await menuButton(view, "toolbar").click();
+  await expect(menuItems(view, "toolbar").filter({ hasText: "Add decoder" })).toBeVisible();
+  await expect(menuItems(view, "toolbar").filter({ hasText: "hidden" })).toHaveCount(0);
 });
 
 /** The key's entries shown: their labels, whether they are its first ones, each whole within the

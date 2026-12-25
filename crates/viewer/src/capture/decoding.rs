@@ -203,22 +203,33 @@ impl Decoding {
 
     /// The decode record line, as the web view's: why the decode record doesn't give every
     /// analysis and how far the pass has come, in plain words, with the record's own words as its
-    /// hover text.
-    pub(super) fn record_line(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+    /// hover text. At its other end, how many channels are `hidden`, where any are.
+    pub(super) fn record_line(&mut self, ui: &mut egui::Ui, palette: &Palette, hidden: usize) {
         let line = self.decode.as_ref().and_then(|(d, _)| d.record_line());
-        self.record_shown |= line.is_some();
+        self.record_shown |= line.is_some() || hidden > 0;
         if !self.record_shown {
             return;
         }
         let height = measurements::row_height(ui, palette);
-        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), layout, |ui| {
             ui.set_min_size(egui::vec2(ui.available_width(), height));
-            if let Some(line) = line {
-                let job = record_job(&line.said, ui, palette);
-                ui.add(egui::Label::new(job).truncate())
-                    .on_hover_text(line.worker);
+            if hidden > 0 {
+                let said = format!(
+                    "{hidden} channel{} hidden",
+                    if hidden == 1 { "" } else { "s" }
+                );
+                ui.weak(said)
+                    .on_hover_text("Channels, in the toolbar, shows them");
             }
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            ui.with_layout(layout, |ui| {
+                if let Some(line) = line {
+                    let job = record_job(&line.said, ui, palette);
+                    ui.add(egui::Label::new(job).truncate())
+                        .on_hover_text(line.worker);
+                }
+            });
         });
     }
 }

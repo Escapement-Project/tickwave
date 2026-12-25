@@ -817,8 +817,8 @@ The side panel holds the decode's results, in three tabs:
   the window to the item with a quarter of its length either side, no closer than the closest zoom
   and inside the recording, eased as a zoom step is.
 - **List**: an analysis's items as rows in time order, the analysis chosen from a dropdown where
-  there are several: those the decode holds where the window is, the window's own decode zoomed in,
-  and zoomed out, the summaries the decode record holds or the pass keeps. A second dropdown, Items
+  there are several: those that meet the window, from the window's own decode zoomed in, and zoomed
+  out, the summaries the decode record holds or the pass keeps. A second dropdown, Items
   over, says what it lists: the window, or the graph's selection, the span from the host's cursor A
   to its B (`DecodedGraph::cursors`), or the selected session or other item of a summary kind, each
   offered while it exists. A span is decoded for the List alone, exactly, wherever the window is, on
@@ -836,8 +836,12 @@ The side panel holds the decode's results, in three tabs:
   its label, and "!" where its track marks it, tab-separated, as the web viewer's List copies them.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
   analysis chosen from a dropdown where there are several: MEM-AP's reads give theirs, each read's
-  bytes in memory order, and so do a UART's bytes, in the order its line sent them. Its ⋯ menu
-  copies the lines, each after its start.
+  bytes in memory order, and so do a UART's bytes, in the order its line sent them. The
+  characters of an item whose track marks it, or with a field at the name its declaration calls
+  wrong (`FieldDecl::with_wrong`), are underlined in the attention ink, and their row marked with
+  "!". Where the tracks count the window's items, the window is decoded for the Text alone once it
+  has stood still for a frame, as a span is for the List and within the same bound. The two take
+  turns: the List's span is decoded again when its tab comes back. Its ⋯ menu copies the lines, each after its start, with "!" after one that is marked.
 
 With nothing decoded, Selected says to add a decoder with "Add decoder…".
 

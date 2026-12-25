@@ -1,5 +1,5 @@
 {
-  "about": "The notes made on a capture and its decoders, carried into the sidecar of the recording Save writes from it, as site/carry.ts carries them and the native viewer with it. Each case gives the capture's hand-written `notes`, each with its `fields` as the file holds them and its ticks (`start`, `end`, null for a point) and `channels` (null for every channel); its `[[decode]]` `tables`; and what Save keeps: each kept `channels` entry `[its name in the capture, {name, moved, from, to}]`, its new name, its move and the part of its data kept, all in the capture's ticks; the capture's axis `from` and the saved recording's `to`, each a timebase (ticks a second, `num` over `den`), the tick where the source's tick 0 lies (`origin`) and the source's own time there in seconds (`beginS`), `to` with its length. `expect` holds the carried notes' `fields`, in order, whole: a time is a decimal with a unit where one reads back as the same tick, else ticks; the decoders kept, reading the channels' new names; the counts of notes `outside` what was kept and of what was left out; and `said`, what Save says of them, null for nothing. A case with `bundled` true is Save with its sidecar, which saves the sidecar in the recording. `rescale` rows hold a tick at one timebase as the nearest tick at another, halves away from zero.",
+  "about": "The notes made on a capture and its decoders, carried into the sidecar of the recording Save writes from it, as site/carry.ts carries them and the native viewer with it. Each case gives the capture's hand-written `notes`, each with its `fields` as the file holds them and its ticks (`start`, `end`, null for a point) and `channels` (null for every channel); its `[[decode]]` `tables`; and what Save keeps: each kept `channels` entry `[its name in the capture, {name, moved, from, to}]`, its new name, its move and the part of its data kept, all in the capture's ticks; the capture's axis `from` and the saved recording's `to`, each a timebase (ticks a second, `num` over `den`), the tick where the source's tick 0 lies (`origin`) and the source's own time there in seconds (`beginS`), `to` with its length. `expect` holds the carried notes' `fields`, in order, whole: a time is a decimal with a unit where one reads back as the same tick, else ticks; the decoders kept, reading the channels' new names; the counts of notes `outside` what was kept and of what was left out; and `said`, what Save says of them, null for nothing. A case with `bundled` true is Save with its sidecar, which saves the sidecar in the recording. `opens` rows are how the view stands as Save starts: the channels `shown`, by their names in the saved recording, and the `window` in the capture's ticks, null for all of it, `from` and `to` as above, and the channels the saved recording `holds`. `expect` is what its `[view]` table stores, its `channels` empty where it shows every one, null for no table, and `said` what Save adds. `rescale` rows hold a tick at one timebase as the nearest tick at another, halves away from zero.",
   "source": "site/carry.ts",
   "cases": [
     {
@@ -191,6 +191,24 @@
         "said": null
       }
     }
+  ],
+  "opens": [
+    {"name": "a window inside the recording, every channel shown", "shown": ["CLK", "SDA"], "window": [2000, 3000], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0, "length": 10000}, "holds": ["CLK", "SDA"],
+      "expect": {"channels": [], "start": "2.000 ms", "end": "3.000 ms"}, "said": "It opens on the window shown."},
+    {"name": "a window on a recording that starts elsewhere and ticks faster", "shown": ["CLK"], "window": [2000, 3000], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 500, "beginS": 0.001}, "to": {"timebase": {"num": 1000000000, "den": 1}, "origin": 250, "beginS": 0.002, "length": 10000000}, "holds": ["CLK"],
+      "expect": {"channels": [], "start": "500.250 µs", "end": "1.500250 ms"}, "said": "It opens on the window shown."},
+    {"name": "a window past both ends is the whole recording", "shown": ["CLK"], "window": [-50, 10001], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0, "length": 10000}, "holds": ["CLK"],
+      "expect": null, "said": null},
+    {"name": "a window past one end ends there", "shown": ["CLK"], "window": [-50, 4000], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0, "length": 10000}, "holds": ["CLK"],
+      "expect": {"channels": [], "start": "0 µs", "end": "4.000 ms"}, "said": "It opens on the window shown."},
+    {"name": "a window over nothing the recording holds isn't stored", "shown": ["CLK"], "window": [20000, 30000], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0, "length": 10000}, "holds": ["CLK"],
+      "expect": null, "said": null},
+    {"name": "channels hidden, the whole recording shown", "shown": ["SDA", "CLK"], "window": null, "from": null, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0, "length": 10000}, "holds": ["CLK", "NOISE", "SDA"],
+      "expect": {"channels": ["SDA", "CLK"]}, "said": "It opens with 1 channel hidden."},
+    {"name": "both, a channel shown that the recording doesn't hold", "shown": ["SDA", "P"], "window": [2000, 3000], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0, "length": 10000}, "holds": ["CLK", "NOISE", "SDA"],
+      "expect": {"channels": ["SDA"], "start": "2.000 ms", "end": "3.000 ms"}, "said": "It opens on the window shown, with 2 channels hidden."},
+    {"name": "with every channel hidden, none can be stored", "shown": [], "window": null, "from": null, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0, "length": 10000}, "holds": ["CLK", "SDA"],
+      "expect": null, "said": null}
   ],
   "rescale": [
     {"tick": -3, "from": {"num": 1000000, "den": 1}, "to": {"num": 2500000, "den": 1}, "expect": -8, "note": "-7.5, away from zero"},

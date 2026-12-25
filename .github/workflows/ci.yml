@@ -113,6 +113,14 @@ jobs:
       - working-directory: web
         run: npm run build
 
+      # What a release's zip for a web page holds: every file a script names, and the licence of each
+      # crate and package they're built from.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      - run: .github/scripts/web-zip.sh 0.0.0 web/dist target/web-zip
+
       # The bundled fixtures are written with the converter; without it their tests skip.
       - run: cargo build --release -p escapement-tickwave-cli --features viewer
 

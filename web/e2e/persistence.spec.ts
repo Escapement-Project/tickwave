@@ -859,7 +859,7 @@ test.describe("a touch screen", () => {
 
 for (const when of ["folding", "folded"]) {
   test(`a change of the decode's settings while a table on decoded items is ${when} folds it again from the new decode, saying nothing failed`, async ({ page }) => {
-    // SWD's transfers with a turnaround of 2, which this capture doesn't have: 5,320 of them, where
+    // SWD's transfers with a turnaround of 2, which this capture doesn't have: 5,319 of them, where
     // the capture's own 1 gives 4,003 (`tickwave decode` of swd-long).
     const view = await open(page);
     await view.evaluate((v) => v.setAttribute("persistence", "transfers"));
@@ -872,7 +872,7 @@ for (const when of ["folding", "folded"]) {
     expect(recipe).toContain("[decode.settings]\n");
     const changed = recipe.replace("[decode.settings]\n", "[decode.settings]\nturnaround = 2\n");
     await view.evaluate((v, t) => void ((v as unknown as { recipe: string }).recipe = t), changed);
-    await expect.poll(key, { timeout: 30_000 }).toBe("share of 5,320 occurrences");
+    await expect.poll(key, { timeout: 30_000 }).toBe("share of 5,319 occurrences");
     expect((await seen(page)).errors).toEqual([]);
   });
 }

@@ -213,7 +213,7 @@ test("the panel's queries: an item selected, its analysis's List, and its Text",
   expect(list.rows.length).toBe(Math.min(10, list.total));
   for (const r of list.rows) expect(r.line).toContain(r.label);
   // No reference decoder declares a text.
-  expect(await ask<TextPage>(page, "a", "text", 0, [0, 10])).toEqual({ reading: false, total: 0, lines: [], says: "No text decoded here yet." });
+  expect(await ask<TextPage>(page, "a", "text", 0, [0, 10])).toEqual({ reading: false, total: 0, lines: [], says: "No text here.", counted: false });
 });
 
 const REPO = new URL("../..", import.meta.url).pathname;

@@ -32,6 +32,8 @@
 //   fixtures/cjtag.record.tickwave: decode records written in by `tickwave decode --record`, of
 //   the bundles' own tables, and of the decoders' synthetic JTAG and cJTAG fixtures with the recipes
 //   beside them (fixtures/<name>.recipe.toml), where the converter has been built.
+// - fixtures/swd-longer.record.tickwave: 384 ms as swd-long has them, 16,000 pairs, with a decode
+//   record: 2.9 MB, which a find in the List fetches in several pieces.
 // - fixtures/render-energy.svg, fixtures/render-swd.svg and fixtures/render-persistence.svg,
 //   `tickwave render`'s SVGs of the synthetic energy capture, of the decoders' SWD fixture decoded
 //   and of a persistence view of the committed SWD recording, and beside each its PNG by day and by
@@ -51,7 +53,7 @@ console.log("fixtures/identify-swd.swd.jsonl");
 
 const cli = resolve(web, "../target/release/tickwave");
 for (const f of ["identify-swd", "roles", "overlaid", "later", "later-lines", "decoding", "swd-long", "swd-long-aliases", "sessions", "persistence", "persistence-analog"]) rmSync(resolve(web, `fixtures/${f}.bundle.tickwave`), { force: true });
-for (const f of ["decoding", "swd-long", "swd-long-aliases", "sessions", "jtag-dap", "cjtag"]) rmSync(resolve(web, `fixtures/${f}.record.tickwave`), { force: true });
+for (const f of ["decoding", "swd-long", "swd-long-aliases", "swd-longer", "sessions", "jtag-dap", "cjtag"]) rmSync(resolve(web, `fixtures/${f}.record.tickwave`), { force: true });
 for (const f of ["swd-long", "uart"]) rmSync(resolve(web, `fixtures/${f}.tickwave`), { force: true });
 for (const f of ["render-energy", "render-swd", "render-persistence"]) for (const end of [".svg", "-day.png", "-night.png"]) rmSync(resolve(web, `fixtures/${f}${end}`), { force: true });
 if (!existsSync(cli)) console.log(`no ${cli}: the bundle test will skip`);
@@ -157,6 +159,13 @@ else {
       );
       run(cli, ["bundle", "fixtures/swd-long.tickwave", vcd + ".toml", "-o", "fixtures/persistence.bundle.tickwave"]);
       console.log("fixtures/persistence.bundle.tickwave");
+      writeFileSync(resolve(vcd, "longer.vcd"), swdVcd(16_000));
+      run(cli, ["convert", "vcd", resolve(vcd, "longer.vcd"), "-o", resolve(vcd, "swd-longer.tickwave"), "--channel", "top.SWCLK=SWCLK", "--channel", "top.SWDIO=SWDIO", "--block-kib", "16", "--level", "3"]);
+      const longer = /blake3:[0-9a-f]{64}/.exec(execFileSync(cli, ["info", resolve(vcd, "swd-longer.tickwave")], { encoding: "utf8" }))![0];
+      writeFileSync(resolve(vcd + ".toml"), `format = "tickwave-annotations/1.1"\nrecording = "swd-longer.tickwave"\nrecording_id = "${longer}"\n\n${wire}`);
+      run(cli, ["bundle", resolve(vcd, "swd-longer.tickwave"), vcd + ".toml", "-o", resolve(vcd, "swd-longer.bundle.tickwave")]);
+      run(cli, ["decode", resolve(vcd, "swd-longer.bundle.tickwave"), "--record", "-o", "fixtures/swd-longer.record.tickwave"]);
+      console.log("fixtures/swd-longer.record.tickwave");
       run(cli, ["decode", "fixtures/decoding.bundle.tickwave", "--record", "-o", "fixtures/decoding.record.tickwave"]);
       console.log("fixtures/decoding.record.tickwave");
       // SWD and its sessions, one chain the record holds whole, and a transfer of the session.
