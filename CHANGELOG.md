@@ -133,6 +133,10 @@ as it opened, which over http fetched the whole file. It reads what it draws. Fo
 `Graph::window_statistics(false)` does the same for a host whose panel doesn't show the window's
 statistics.
 
+For Rust hosts, each trace of a `Graph` can have a flag of its own: `Graph::flags` takes a `Flag` a
+trace, with the digital channel that marks its samples and the word the pointer gives over them. It
+takes the place of `Graph::flag` and `Graph::flag_word`, which marked every trace alike.
+
 In both viewers, the List finds decoded items. Type what they say in its Find box, and it shows each
 place that says so in the whole capture, or in the span it lists, while the decoder reads on.
 `0x1A 0x20` finds a 0x1A with a 0x20 right after it on the same row, and `"login"` the five bytes

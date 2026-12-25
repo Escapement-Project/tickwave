@@ -539,7 +539,7 @@ fn a_float_channel_is_read_whole_only_for_the_windows_statistics() {
         // What opening it takes is the same either way.
         reads.clear();
         let host = h.state_mut();
-        (host.trace, host.flag, host.lanes) = (Some(0), None, vec![]);
+        (host.trace, host.flags, host.lanes) = (Some(0), vec![], vec![]);
         (host.viewer, host.window_statistics) = (Some(viewer), window_statistics);
         wait(&mut h);
         (h, reads)
