@@ -286,6 +286,8 @@ enum Next {
     },
 }
 
+const REPAIR: &str = "Repair a copy…";
+
 /// The asks' words: the web's before another recording opens (site/site.ts `leaveEdits`), and the
 /// same for the window's close.
 const LOSE_ON_CLOSE: &str =
@@ -295,9 +297,9 @@ const LOSE_ON_OPEN: &str =
 /// The same before Shape again puts away the recording Save wrote, and its notes with it.
 const LOSE_ON_SHAPE_AGAIN: &str =
     "The annotations have changes that aren't saved. Shape again and lose them?";
-/// The same where they were saved, in a sidecar: the capture still has them as they were.
+/// The same where they were saved: the capture still has them as they were.
 const LEAVE_ON_SHAPE_AGAIN: &str =
-    "The annotations saved in the sidecar since aren't on the capture. Shape again without them?";
+    "The annotations saved since aren't on the capture. Shape again without them?";
 /// The asks' words where a capture shaped isn't saved as it stands.
 const LOSE_CAPTURE_ON_CLOSE: &str = "The capture isn't saved: its channels' settings, moves, trims, \
                                      notes and decoders go with it. Close the window and lose them?";
@@ -913,7 +915,7 @@ impl App {
     }
 
     /// The pick list under the toolbar while a set of several recordings is taken: the web's
-    /// lead, a row a recording, ", with its annotations" where it has its own sidecar, and Close.
+    /// lead, a row a recording, "with its annotations" where it has its own sidecar, and Close.
     /// It stays while recordings open from it. The place of the recording chosen this frame.
     fn pick_list(&mut self, ui: &mut Ui, idle: bool) -> Option<usize> {
         let set = self.set.as_ref()?;
@@ -952,7 +954,7 @@ impl App {
                                     chosen = Some(place);
                                 }
                                 if member.hand.is_some() {
-                                    ui.weak(", with its annotations");
+                                    ui.weak("with its annotations");
                                 }
                             });
                         }
@@ -1407,7 +1409,8 @@ impl App {
     fn toolbar(&mut self, ui: &mut Ui, idle: bool, now: f64, theme: usize) -> Pressed {
         let mut pressed = Pressed::default();
         let ctx = ui.ctx().clone();
-        egui::Panel::top("capture controls")
+        let mut cut = false;
+        let bar = egui::Panel::top("capture controls")
             .frame(
                 egui::Frame::new()
                     .fill(ui.visuals().panel_fill)
@@ -1478,13 +1481,20 @@ impl App {
                         capture.picker(ui);
                     }
                     rest_of_row(ui, |ui| {
-                        (pressed.repair, pressed.stop) = self.toolbar_buttons(ui, idle);
-                        if let Some(said) = self.toolbar_says(now) {
+                        let said = self.toolbar_says(now);
+                        cut = matches!(&said, Some(Said::Problem(text)) if self.cuts(ui, text));
+                        if !cut {
+                            (pressed.repair, pressed.stop) = self.toolbar_buttons(ui, idle);
+                        }
+                        if let Some(said) = said {
                             said.draw(ui);
                         }
                     });
                 });
             });
+        if cut && self.whole_problem(&ctx, bar.response.rect, idle, &mut pressed) {
+            self.error = None;
+        }
         pressed
     }
 
@@ -1558,6 +1568,51 @@ impl App {
         addressed
     }
 
+    /// Whether the room left on the toolbar's row cuts `problem` short, or the button to its left.
+    fn cuts(&self, ui: &Ui, problem: &str) -> bool {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let wide = |words: &str| {
+            let laid =
+                ui.painter()
+                    .layout_no_wrap(words.to_owned(), font.clone(), egui::Color32::BLACK);
+            laid.size().x
+        };
+        let room = &ui.spacing().button_padding.x;
+        let button = (self.repairable.as_ref()).map_or(0.0, |_| wide(REPAIR) + 2.0 * room);
+        self.error.is_some() && wide(problem) + button + 8.0 > ui.available_width()
+    }
+
+    /// The problem the toolbar's row cuts short, whole, in a box under `bar` over what is there, so
+    /// nothing moves for it, with the row's buttons. Whether Dismiss was pressed.
+    fn whole_problem(
+        &self,
+        ctx: &Context,
+        bar: egui::Rect,
+        idle: bool,
+        pressed: &mut Pressed,
+    ) -> bool {
+        let Some(problem) = &self.error else {
+            return false;
+        };
+        let area = egui::Area::new(egui::Id::unique("the whole problem"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(bar.left_bottom() + egui::vec2(16.0, 4.0));
+        let shown = area.show(ctx, |ui| {
+            let frame = egui::Frame::popup(ui.style()).inner_margin(10.0);
+            let shown = frame.show(ui, |ui| {
+                ui.set_max_width(bar.width() - 60.0);
+                ui.label(egui::RichText::new(problem).color(ui.visuals().error_fg_color));
+                let row = ui.horizontal(|ui| {
+                    (pressed.repair, pressed.stop) = self.toolbar_buttons(ui, idle);
+                    ui.button("Dismiss").clicked()
+                });
+                row.inner
+            });
+            shown.inner
+        });
+        shown.inner
+    }
+
     /// The toolbar's buttons for what is under way, in one place on its row: Stop repair while a
     /// copy is written, else Repair a copy… after an open finds a local file cut off; and Stop
     /// while an address opens, Cancel while a capture converts. Whether Repair a copy… and Stop or
@@ -1570,7 +1625,7 @@ impl App {
             }
         } else if self.repairable.is_some() {
             repair = ui
-                .add_enabled(idle, egui::Button::new("Repair a copy…"))
+                .add_enabled(idle, egui::Button::new(REPAIR))
                 .on_hover_text("Writes a repaired copy where you choose, then opens it")
                 .clicked();
         }
@@ -1791,8 +1846,8 @@ fn takes_place(shown: Option<&mut Capture>, opened: &mut Capture, over: bool) ->
 }
 
 /// What `add` lays out, in the room left on the toolbar's row, left to right: a line and what
-/// comes and goes with it never start a row of their own, so the toolbar keeps its height. A
-/// line in it is cut to what is left (`line`).
+/// comes and goes with it never start a row of their own, so the toolbar keeps its height. A line
+/// in it is cut to what is left (`line`).
 fn rest_of_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     // As tall as the row's controls so far, so what comes in it lines up with them: the row the
     // cursor is on, not every row the toolbar has wrapped to, which the toolbar would grow by.
@@ -2499,7 +2554,7 @@ mod tests {
     }
 
     /// Two recordings dropped with one's sidecar make the pick list: the web's lead, the
-    /// recordings in order, ", with its annotations" by the one that has its sidecar. Choosing one
+    /// recordings in order, "with its annotations" by the one that has its sidecar. Choosing one
     /// opens it with that sidecar, and the list stays, marking it; Close puts the list away.
     #[test]
     fn several_recordings_dropped_make_a_list_each_opens_from() {
@@ -2540,13 +2595,11 @@ mod tests {
         );
         assert_eq!(
             said.iter()
-                .filter(|s| **s == ", with its annotations")
+                .filter(|s| **s == "with its annotations")
                 .count(),
             1
         );
-        assert!(
-            row(", with its annotations").center().y == row("identify-swd.tickwave").center().y
-        );
+        assert!(row("with its annotations").center().y == row("identify-swd.tickwave").center().y);
         press(&mut app, &ctx, "identify-swd.tickwave");
         run_until(&mut app, &ctx, SIZE, "the open", |app| {
             app.opening.is_none() && app.capture.is_some()
@@ -2832,6 +2885,37 @@ mod tests {
     /// The toolbar's line, by the labels of the last frame drawn.
     fn toolbar_says(app: &mut App, ctx: &Context, words: &str) -> bool {
         quiet(app, ctx).iter().any(|(l, _)| l == words)
+    }
+
+    /// A problem too long for the toolbar's row shows whole over the plot, which stays, until
+    /// Dismiss. What fits the row has no box.
+    #[test]
+    fn a_problem_cut_short_shows_whole_until_dismissed() {
+        let ctx = desktop_context();
+        let path = crate::testing::fixtures().join("energy.tickwave");
+        let mut app = app(Some(Capture::open(&ctx, path, None).unwrap()));
+        let plot = |nodes: &[(String, egui::Rect)]| {
+            let mut plots = nodes.iter().filter(|(l, _)| l.starts_with("Plot."));
+            plots.next().expect("the plot").1
+        };
+        let shown = |nodes: &[(String, egui::Rect)], words: &str| {
+            nodes.iter().filter(|(l, _)| l == words).count()
+        };
+        let before = plot(&quiet(&mut app, &ctx));
+        let long = "Could not open broken.tickwave: no trailer at the end: a tickwave recording cut \
+                    off or still being written, or not one at all";
+        app.error = Some(long.into());
+        // The box is measured in its first frame.
+        quiet(&mut app, &ctx);
+        let nodes = quiet(&mut app, &ctx);
+        assert_eq!(shown(&nodes, long), 2, "in the row, and whole: {nodes:?}");
+        assert_eq!(plot(&nodes), before, "the plot stays");
+        press(&mut app, &ctx, "Dismiss");
+        let nodes = quiet(&mut app, &ctx);
+        assert_eq!((shown(&nodes, long), app.error.as_deref()), (0, None));
+        app.error = Some("No".into());
+        let nodes = quiet(&mut app, &ctx);
+        assert_eq!((shown(&nodes, "No"), shown(&nodes, "Dismiss")), (1, 0));
     }
 
     /// Open an address… opens the recording at the address given with the sidecar at the one
@@ -3687,7 +3771,7 @@ mod tests {
         }
     }
 
-    /// An open that finds a local file cut off offers Repair a copy… on the toolbar's row,
+    /// An open that finds a local file cut off offers Repair a copy… with what it says,
     /// leaving the toolbar and the plot where they were; another failure offers nothing. The copy
     /// written opens, and the file repaired keeps its bytes.
     #[test]
@@ -3717,7 +3801,7 @@ mod tests {
         });
         let offered = run_until(&mut app, &ctx, size, "drawn", |_| true);
         let button = at(&offered, "Repair a copy…").expect("offered");
-        assert_eq!(button.center().y, at(&offered, "Open…").unwrap().center().y);
+        assert!(button.right() <= size.x, "whole in the window: {button:?}");
         assert_eq!(
             at(&offered, "Plot."),
             at(&before, "Plot."),

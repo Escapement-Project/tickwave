@@ -241,6 +241,10 @@ the names have more room, up to two fifths of the width, so an overlaid row's ke
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
 
+In the native viewer, a problem that doesn't fit the toolbar shows whole in a box under it, with
+Repair a copy… where that helps, until you press Dismiss. It was cut to "…", and the button could lie
+past the window's edge. The count of notes that have no room keeps all its digits.
+
 In the native viewer, the decoders you add to a merge before you save it go into the recording Save
 writes. They were lost, and nothing said so.
 
