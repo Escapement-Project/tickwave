@@ -10,6 +10,7 @@ mod pairs;
 mod persistence;
 mod picture;
 mod readout;
+mod showing;
 mod viewing;
 
 use std::collections::BTreeMap;
@@ -172,7 +173,7 @@ impl Scene {
                 capture.sidecar_problems(ui);
                 capture.editor_panel(ui, None, &palette);
                 capture.annotation_panel(ui, &palette);
-                capture.details_panel(ui, &palette);
+                capture.details_panel(ui, &palette, "");
                 capture.show(ui, &palette);
             })
         })

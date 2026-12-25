@@ -2,6 +2,7 @@
 
 mod annotation_bundle;
 mod annotation_edit;
+mod asked;
 mod capture;
 mod capture_list;
 mod capture_words;
@@ -41,6 +42,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
+use asked::Asking;
 use capture::{Capture, MERGE_UNEDITED, Stage};
 use capture_list::Pressed as BarPressed;
 use clap::Parser;
@@ -54,6 +56,7 @@ use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
+use escapement_tickwave_viewing::Places;
 use explain::Failure;
 use files::{Added, CAPTURE_SIDECAR, Set, Shown, Taken};
 use http::Http;
@@ -348,6 +351,8 @@ struct App {
     leaving: Option<Leave>,
     /// The reader chose to close without saving: the next close goes through.
     closing: bool,
+    /// What a program asking what the viewer shows is told, and the reader of it.
+    asking: Asking,
     #[cfg(feature = "figures")]
     figures: Option<figures::Figures>,
 }
@@ -388,9 +393,12 @@ impl App {
             address: None,
             leaving: None,
             closing: false,
+            asking: Asking::default(),
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
+        // Without it the viewer is whole but for `tickwave viewing`, which then finds none.
+        let _ = app.asking.start(ctx, Places::of_user());
         let target = args.target();
         if let Some(capture) = args.capture {
             app.open_given(ctx, capture, args.sidecar, target);
@@ -1472,6 +1480,7 @@ impl App {
                     }
                     ui.separator();
                     self.face_choice(ui);
+                    self.asking.mark(ui);
                     // Last, after the face chooser: as it comes and goes with the sidecar's
                     // tables, no control moves.
                     if let Some(capture) = &mut self.capture {
@@ -1884,6 +1893,8 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.asking.hear(ctx);
+        self.asking.answer(self.capture.as_ref());
         self.face.wear(ctx);
         self.poll_export();
         self.poll_dialog(ctx);
@@ -2027,7 +2038,7 @@ impl eframe::App for App {
             listed = capture.capture_list(ui, &self.palettes[theme], converting);
             capture.editor_panel(ui, Some(frame), &self.palettes[theme]);
             capture.annotation_panel(ui, &self.palettes[theme]);
-            capture.details_panel(ui, &self.palettes[theme]);
+            capture.details_panel(ui, &self.palettes[theme], &self.asking.line());
         }
         let listed = listed.unwrap_or_default();
         if let Some(k) = listed.removed {
@@ -2188,6 +2199,7 @@ mod tests {
             address: None,
             leaving: None,
             closing: false,
+            asking: Asking::default(),
             #[cfg(feature = "figures")]
             figures: None,
         }
@@ -4082,6 +4094,7 @@ mod tests {
     }
 
     mod adding;
+    mod asked;
     mod carrying;
     mod converting;
     mod deriving;
