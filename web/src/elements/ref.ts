@@ -264,7 +264,7 @@ export class TickwaveRef extends TickwaveElement {
     return this.getAttribute(name) ?? this.#view?.getAttribute(name) ?? null;
   }
 
-  protected override get series(): string | null {
+  protected override get seriesNamed(): string | null {
     return this.#borrowed("series");
   }
 

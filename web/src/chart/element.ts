@@ -5,6 +5,7 @@ import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/d
 import { escapeHtml } from "../escape.ts";
 import { browserKey } from "../keys.ts";
 import { onFaceChange, onFontsLoaded, reducedMotion } from "../face.ts";
+import { takeEarly } from "../host.ts";
 import { normalise } from "../palette.ts";
 import { CITE, pointTokens, type CitedPoint, type CitedSetting, type Citing } from "./cite.ts";
 import { parseChart, type ChartData, type Evidence, type Pattern, type Series } from "./data.ts";
@@ -220,13 +221,7 @@ export class TickwaveChart extends HTMLElement {
     this.setAttribute("aria-roledescription", "chart");
     this.#name();
     this.#build();
-    // `data` set on the element before this class defined it is an own property that hides the
-    // setter: take it through the setter.
-    if (Object.hasOwn(this, "data")) {
-      const value = (this as { data?: unknown }).data;
-      delete (this as { data?: unknown }).data;
-      this.data = value;
-    }
+    takeEarly(this, (e) => this.#fail(e));
     const resize = new ResizeObserver(() => this.#draw());
     resize.observe(this);
     // Shown once 60 % of it is, or, for a chart taller than the window, once it fills 60 % of the

@@ -582,8 +582,7 @@ export class TickwaveInset extends TickwaveElement {
   }
 
   set persistence(v: string | null) {
-    if (v === null) this.removeAttribute("persistence");
-    else this.setAttribute("persistence", v);
+    this.reflect("persistence", v);
   }
 
   /** The persistence views the sidecar declares that hold to the rules, in file order, each its id
@@ -638,9 +637,14 @@ export class TickwaveInset extends TickwaveElement {
     return this.#zoomed && { ...this.#zoomed };
   }
 
-  /** The annotation shown, once the recording is here. */
+  /** The annotation shown, once the recording is here. Setting it, to an id or an annotation, sets
+   * the `annotation` attribute. */
   get annotation(): Annotation | null {
     return this.#annotation;
+  }
+
+  set annotation(v: string | { readonly id: string } | null) {
+    this.reflect("annotation", typeof v === "object" ? v?.id : v);
   }
 
   #show(): void {

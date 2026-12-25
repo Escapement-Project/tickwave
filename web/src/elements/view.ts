@@ -722,7 +722,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set open(v: boolean) {
-    this.toggleAttribute("open", v);
+    this.toggleAttribute("open", !!v);
   }
 
   /** The `values` attribute: `"fit"` keeps each analog row's values fitted. Null removes it. */
@@ -731,8 +731,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set values(v: string | null) {
-    if (v === null) this.removeAttribute("values");
-    else this.setAttribute("values", v);
+    this.reflect("values", v);
   }
 
   /**
@@ -752,8 +751,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set persistence(v: string | null) {
-    if (v === null) this.removeAttribute("persistence");
-    else this.setAttribute("persistence", v);
+    this.reflect("persistence", v);
   }
 
   /** The persistence views the sidecar declares that hold to the rules, in file order, each its id
@@ -763,9 +761,14 @@ export class TickwaveView extends TickwaveElement {
     return tables.map((t) => ({ id: t.id, label: tableLabel(t, (name) => this.#plot.shownName({ name })) }));
   }
 
-  /** The visible span in ticks. */
+  /** The visible span in ticks. Setting it, to a span or as the attribute gives one, sets the
+   * `window` attribute. */
   get window(): { start: number; end: number } {
     return { ...this.#plot.target };
+  }
+
+  set window(v: string | { readonly start: number; readonly end: number } | null) {
+    this.reflect("window", typeof v === "object" ? v && `${Math.round(v.start)} ${Math.round(v.end)}` : v);
   }
 
   /** Cursors A and B in ticks; null where one is not placed. */
@@ -789,7 +792,8 @@ export class TickwaveView extends TickwaveElement {
     return this.#annotationsText;
   }
 
-  set annotationsText(text: string | null) {
+  set annotationsText(v: string | null) {
+    const text = v ?? null;
     if (text === this.#annotationsText) return;
     this.#annotationsText = text;
     this.#plot.keepLane = text !== null || this.#laneKept;
@@ -807,7 +811,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set shaping(v: boolean) {
-    this.toggleAttribute("shaping", v);
+    this.toggleAttribute("shaping", !!v);
   }
 
   /**
@@ -821,7 +825,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set shape(v: Record<string, ChannelShape>) {
-    this.#editor.shape = v;
+    this.#editor.shape = v ?? {};
   }
 
   /**
@@ -863,7 +867,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set groups(v: readonly ChannelGroup[]) {
-    this.#editor.groups = v;
+    this.#editor.groups = v ?? [];
   }
 
   /** Each group's alignment, by its name: the ticks every channel in it is moved by, positive later,
@@ -873,7 +877,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set aligns(v: Record<string, number>) {
-    this.#editor.aligns = v;
+    this.#editor.aligns = v ?? {};
   }
 
   /** The annotations again, from the text or the file, over the recording already shown. */
@@ -1293,8 +1297,8 @@ export class TickwaveView extends TickwaveElement {
     return this.#decoding.recipe;
   }
 
-  set recipe(text: string) {
-    this.#decoding.recipe = text;
+  set recipe(text: string | null) {
+    if (text !== null && text !== undefined) this.#decoding.recipe = text;
   }
 
   [ALIAS](id: string): Promise<AliasState | null> {
@@ -1330,7 +1334,7 @@ export class TickwaveView extends TickwaveElement {
    * or null, with why in the panel, where the citation names none. Set before the decode binds, it
    * applies once it has. */
   set selectedItem(item: string | { readonly citation: string } | null) {
-    this.#decoding.selectedItem = item;
+    this.#decoding.selectedItem = item ?? null;
   }
 
   /**
