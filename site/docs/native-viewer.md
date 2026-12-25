@@ -239,8 +239,7 @@ nothing else shows there, as "3 left out of the annotations".
 
 Choose Edit to open the editor beside the plot, where you add, change, move or delete
 hand-written notes; Edit again closes it, and the plot stays in use meanwhile. Its head names the
-sidecar's file and says whether it is saved: "New sidecar, not saved yet", "Changes not saved", or
-"Saved" and the file's name. Under the form, a list holds every annotation in the sidecar's order,
+file the notes are kept in and says "Changes not saved", or "Saved" and the file's name. Under the form, a list holds every annotation in the sidecar's order,
 the hand-written ones first. Each row gives what an alias names, and the annotation's times unless
 it is an alias of a decoded item; a generated annotation's says where it comes from and the alias
 that names it. Click a row, or a note in the lane, to show it in the form; a row's click shows it in
@@ -261,18 +260,22 @@ Annotations panel, before any save. While the editor is open the lane stays over
 where no annotation lies on the channels shown anywhere in the recording it says "No annotations on
 the channels shown".
 
-### Saving the sidecar
+### Saving the notes
 
-Save sidecar writes the active TOML, or creates one beside the recording, and the view stays where
-it is. Where it would write over a file other than the sidecar the editor read, it asks first,
-unless you chose that file in the save dialog, which has asked already. A sidecar read by its
-address or from a zip has no file on disk to write to, and nor has a new one for a recording read
-either way, so the first Save sidecar asks where, offering `<name>.annotations.toml` in your
-Downloads folder. Discard changes… puts the sidecar back as it was last saved, its decoders too.
-With the editor closed, the toolbar gives the editor's words while there are changes not saved.
-Closing the window, or opening anything else, asks first while there are changes not saved. Save a
-copy can write the sidecar with its included files or make a new `.tickwave` recording with the
-sidecar built in.
+Save puts the notes in the recording's own file, so whoever you send it to has them. What was
+recorded stays as it was, and so does the file until the new one is whole. If you opened the notes
+from a sidecar's file, or one stands beside the recording, Save writes that file instead. A recording
+read by its address has no file on disk, so its first Save asks where, and offers your Downloads
+folder. If another program has changed the notes on disk since you opened them, Save leaves them as
+they are and says so.
+
+The menu beside Save has Sidecar on its own, which writes `<name>.annotations.toml` and any files it
+includes, for a page that keeps them beside the recording. Save goes on in that file from then on. It
+also has Copy of the recording with the notes, which leaves the recording you opened as it is.
+
+Discard changes… puts the notes back as they were last saved, their decoders too. With the editor
+closed, the toolbar gives the editor's words while there are changes not saved. Closing the window,
+or opening anything else, asks first while there are changes not saved.
 
 ## Decoding
 

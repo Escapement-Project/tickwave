@@ -506,7 +506,7 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
   await expect(page.locator("#notes li")).toHaveCount(3);
   await expect(page.locator("#edit-state")).toHaveText("");
   const contentId = await page.locator("#facts dd").last().textContent();
-  const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
+  const [d] = await Promise.all([page.waitForEvent("download"), fromPageMenu(page, "stage", "Download the sidecar")]);
   expect(d.suggestedFilename()).toBe("demo-logic.annotations.toml");
   // Everything 1 µs later where the recording now starts; D1's note moved back with D1; the clock
   // on D1 by its new name, in a file of the version that holds decoders.
@@ -538,9 +538,9 @@ function cliBundle(recording: Buffer, name: string, text: string): Buffer {
   return readFileSync(out);
 }
 
-/** The sidecar as the open editor's Download the sidecar gives it. */
+/** The sidecar alone, as the menu beside Save gives it. */
 async function downloadedSidecar(page: Page): Promise<string> {
-  const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
+  const [d] = await Promise.all([page.waitForEvent("download"), fromPageMenu(page, "stage", "Download the sidecar")]);
   return readFileSync((await d.path())!, "utf8");
 }
 
@@ -634,10 +634,10 @@ test("the Open page's split controls: Choose files offers a folder in its menu, 
   await converted(page);
   await menuButton(body, "stage").focus();
   await page.keyboard.press("ArrowDown");
-  await expect(menuItems(body, "stage")).toHaveText(["Shape again", "Trim every channel to the selection"]);
+  await expect(menuItems(body, "stage")).toHaveText(["Shape again", "Trim every channel to the selection", "Download the sidecar"]);
   // Shaping: Trim is the one that applies, and the arrows reach only it.
   await expect(menuItems(body, "stage").first()).toHaveAttribute("aria-disabled", "true");
-  await expect(menuItems(body, "stage").last()).toBeFocused();
+  await expect(menuItems(body, "stage").nth(1)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menuButton(body, "stage")).toBeFocused();
   // Save's line and the view under it keep their places on the page as a note comes.
@@ -743,7 +743,7 @@ test("a decoder alone on a capture is asked about before another is opened or ad
   await expect.poll(decoders).toEqual(["clock"]);
 });
 
-test("a recording from this computer with a sidecar beside it, as it came: the editor's own button saves the sidecar, and its ▾ puts it in the recording", async ({ page }) => {
+test("a recording from this computer with a sidecar beside it, as it came: Save puts the sidecar in the recording, and its ▾ downloads the sidecar alone", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
   const recording = await saveConverted(page);
@@ -756,15 +756,17 @@ test("a recording from this computer with a sidecar beside it, as it came: the e
   await page.locator("#files").setInputFiles([join(dir, "plain.tickwave"), join(dir, "plain.annotations.toml")]);
   await expect(page.locator("#saving")).toBeHidden();
   await page.locator("#edit").click();
-  await expect(page.getByRole("button", { name: "Download the sidecar", exact: true })).toBeVisible();
-  const [bundled] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), fromPageMenu(page, "sidecar", "Save with its sidecar")]);
+  const [alone] = await Promise.all([page.waitForEvent("download"), fromPageMenu(page, "sidecar", "Download the sidecar")]);
+  expect(alone.suggestedFilename()).toBe("plain.annotations.toml");
+  expect(readFileSync((await alone.path())!, "utf8")).toBe(text);
+  const [bundled] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), page.getByRole("button", { name: "Save plain.tickwave", exact: true }).click()]);
   expect(bundled.suggestedFilename()).toBe("plain.tickwave");
   const one = readFileSync((await bundled.path())!);
   expect(one.equals(cliBundle(recording, "plain.tickwave", text)), "the page's bundle is the CLI's").toBe(true);
   await expect(page.locator("#edit-state")).toHaveText("Saved in plain.tickwave");
 });
 
-test("Save with its sidecar, for a recorder's file, its annotation parts among its data, writes the copy again as tickwave bundle does", async ({ page }) => {
+test("Save, for a recorder's file, its annotation parts among its data, writes the copy again as tickwave bundle does", async ({ page }) => {
   // fixtures/energy.tickwave is written through the writer a live recorder uses (crates/format/examples/energy.rs):
   // its annotation part lies before its data's last index pages, so bundling can't keep its bytes and append.
   const recording = readFileSync(join(REPO, "web/fixtures/energy.tickwave"));
@@ -777,7 +779,7 @@ test("Save with its sidecar, for a recorder's file, its annotation parts among i
   await page.locator("#files").setInputFiles([join(dir, "energy.tickwave"), join(dir, "energy.annotations.toml")]);
   await page.locator("#edit").click();
   await expect(page.locator("#notes .pick .what")).toHaveText([/^kept · Kept$/]);
-  const [bundled] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), fromPageMenu(page, "sidecar", "Save with its sidecar")]);
+  const [bundled] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), page.getByRole("button", { name: "Save energy.tickwave", exact: true }).click()]);
   expect(bundled.suggestedFilename()).toBe("energy.tickwave");
   const bytes = readFileSync((await bundled.path())!);
   expect(bytes.equals(cliBundle(recording, "energy.tickwave", text)), "the page's bundle is the CLI's").toBe(true);

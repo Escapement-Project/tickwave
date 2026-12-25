@@ -27,6 +27,7 @@ use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::record::MAX_BUNDLE;
 use escapement_tickwave_present::rank;
 
+use crate::annotation_bundle;
 use crate::capture_words::time_of;
 use crate::lines::live;
 use crate::navigation::Destination;
@@ -75,7 +76,7 @@ pub enum Editing {
 /// How the document opens, beside the sidecar it reads.
 #[derive(Clone, Debug, Default)]
 pub struct Mode {
-    /// The baseline's path is where Save writes (`Document::placed`).
+    /// A sidecar of its own is on disk where it says (`Home::File`).
     pub placed: bool,
     /// The capture is shaped (`Document::held`).
     pub held: bool,
@@ -92,8 +93,34 @@ pub enum Landed {
         aliases: bool,
         tables: Vec<Analysis>,
     },
-    /// The sidecar saved, which the capture reads from now on.
-    Saved(Arc<Sidecar>),
+    /// The sidecar saved, which the capture reads from now on: a file of its own where `placed`,
+    /// else in the recording.
+    Saved { sidecar: Arc<Sidecar>, placed: bool },
+}
+
+/// The save state of notes kept in the recording, in the web's words.
+const IN_RECORDING: &str = "Changes not saved: Save puts them in the recording";
+
+/// Where a document's notes are kept, and Save writes them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Home {
+    /// A sidecar of its own at the baseline's path, on disk there where `placed`. One read by its
+    /// address or from a zip isn't, and the first Save asks where.
+    File { placed: bool },
+    /// The recording's file `at`; None for a recording read by its address or from a zip, whose
+    /// first Save asks where.
+    Recording { at: Option<PathBuf>, has: Has },
+}
+
+/// What of a document's notes the recording's file has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Has {
+    /// None: they were started here.
+    Nothing,
+    /// Those it opened with, as the viewer has them.
+    Opened,
+    /// Those Save has put there since, which the viewer's own reading of the file doesn't have.
+    Saved,
 }
 
 /// Where a new annotation can lie, as the plot has it when New annotation or Take the selection
@@ -119,14 +146,7 @@ pub struct Document {
     header: Arc<Header>,
     /// The sidecar as last saved, or as the capture read it: what discarding puts back.
     baseline: Arc<Sidecar>,
-    /// The baseline is a file of its own, not the recording's bundle or a new sidecar.
-    external: bool,
-    /// The baseline's path is where Save writes: a sidecar read from disk, or the place beside a
-    /// local recording. Otherwise, as for a recording read by its address or from a zip, the
-    /// first Save asks where.
-    placed: bool,
-    /// A sidecar started here, saved nowhere yet.
-    fresh: bool,
+    home: Home,
     /// The capture is shaped: its notes go into the recording Save writes, so the editor saves no
     /// file of its own, and the form and the list show each note where it is
     /// drawn, moved with its one channel, while the file holds it unmoved.
@@ -144,16 +164,14 @@ pub struct Document {
     done: Option<String>,
     /// Why the decoders' last change didn't go into the sidecar, until the next change.
     unwritten: Option<String>,
-    /// Where Save a copy wrote.
+    /// Where a copy went.
     notice: Option<String>,
     pending: Option<(Pending<Result<Outcome, String>>, After)>,
     /// The decoders' change that came while another change was under way, taken once it lands.
     queued: Option<Result<String, String>>,
-    /// A Save a copy dialog that is open, and what to write where it says.
+    /// A save dialog that is open, and what to write where it says.
     dialog: Option<(Pending<Option<PathBuf>>, Output)>,
     confirm_discard: bool,
-    /// A file where Save writes that isn't the sidecar read, while the ask to replace it waits.
-    replacing: Option<PathBuf>,
     confirm_remove: bool,
     /// Another annotation picked while the form differs from the one it shows: the ask waits.
     asking: Option<Picked>,
@@ -163,10 +181,17 @@ pub struct Document {
     show: Option<Show>,
 }
 
+/// What a write leaves, and where Save then writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Output {
-    Save,
-    Export,
-    Bundle,
+    /// The sidecar as a file of its own, which Save writes from then on.
+    Sidecar,
+    /// The recording with the notes in it, which Save writes from then on.
+    Recording,
+    /// A copy of the sidecar and its includes.
+    SidecarCopy,
+    /// A copy of the recording with the notes in it.
+    RecordingCopy,
 }
 
 enum Outcome {
@@ -183,9 +208,8 @@ enum Outcome {
     },
     /// The edit left the text as it was: nothing for the viewer to read again.
     Unchanged,
-    Saved(Sidecar),
-    /// Save found a file where it writes that isn't the sidecar read, and wrote nothing.
-    Exists(PathBuf),
+    /// The sidecar saved, and where it is kept from now on.
+    Saved(Sidecar, Home),
     Copied(PathBuf),
 }
 
@@ -351,13 +375,9 @@ impl Document {
         let Mode { placed, held } = mode;
         let capture = capture.into();
         let bytes = capture.bytes().map_err(message)?;
-        let header = Arc::new(
-            crate::annotation_bundle::footer(&*bytes)
-                .map_err(message)?
-                .header,
-        );
-        let external = sidecar.is_some();
-        let mut fresh = false;
+        let header = Arc::new(annotation_bundle::footer(&*bytes).map_err(message)?.header);
+        let mut has = Has::Opened;
+        let own = sidecar.is_some();
         let baseline = match sidecar {
             Some(sidecar) => sidecar,
             None => Arc::new(viewer.recording(|r| {
@@ -365,7 +385,7 @@ impl Document {
                 if let Some(bundled) = r.bundled_sidecar(MAX_BUNDLE).map_err(message)? {
                     return Sidecar::from_bundle(path, bundled.files);
                 }
-                fresh = true;
+                has = Has::Nothing;
                 let hand = edit::edit(
                     "",
                     &Op::Start {
@@ -384,6 +404,13 @@ impl Document {
                 })
             })?),
         };
+        let home = match own {
+            true => Home::File { placed },
+            false => {
+                let at = capture.file().map(Path::to_owned);
+                Home::Recording { at, has }
+            }
+        };
         let hand = baseline.hand.clone();
         let entries = edit::fields(&hand).map_err(message)?;
         let included = baseline.included();
@@ -394,9 +421,7 @@ impl Document {
             viewer,
             header,
             baseline: Arc::clone(&baseline),
-            external,
-            placed,
-            fresh,
+            home,
             held,
             moves: Vec::new(),
             hand,
@@ -413,7 +438,6 @@ impl Document {
             queued: None,
             dialog: None,
             confirm_discard: false,
-            replacing: None,
             confirm_remove: false,
             asking: None,
             then: None,
@@ -473,19 +497,19 @@ impl Document {
         }
     }
 
-    /// The save state, in the web's words (`showState`): a sidecar started here reads as one not
-    /// saved yet until its first save, not as one with changes. Where the decoders' last change
-    /// didn't go into the sidecar, why, until the next change.
+    /// The save state, in the web's words (`showState`). Where the decoders' last change didn't go
+    /// into the sidecar, why, until the next change.
     pub fn state(&self) -> String {
         if self.held && self.unwritten.is_none() {
             return String::new();
         }
         if let Some(why) = &self.unwritten {
             why.clone()
-        } else if self.fresh {
-            "New sidecar, not saved yet".into()
         } else if self.changed() {
-            "Changes not saved".into()
+            match self.home {
+                Home::File { .. } => "Changes not saved".into(),
+                Home::Recording { .. } => IN_RECORDING.into(),
+            }
         } else {
             self.done.clone().unwrap_or_default()
         }
@@ -563,11 +587,20 @@ impl Document {
         palette: &Palette,
     ) {
         self.poll_dialog(ui.ctx());
-        let head = match self.held {
-            true => HELD.to_owned(),
-            false => self.baseline.path.display().to_string(),
-        };
-        ui.add(egui::Label::new(head).truncate());
+        // The file's name, which a long path would push out of the panel.
+        match &self.home {
+            _ if self.held => {
+                ui.add(egui::Label::new(HELD).truncate());
+            }
+            home => {
+                let path = match home {
+                    Home::File { .. } => self.baseline.path.clone(),
+                    Home::Recording { at, .. } => at.clone().unwrap_or_else(|| self.capture.path()),
+                };
+                ui.add(egui::Label::new(filename(&path)).truncate())
+                    .on_hover_text(path.display().to_string());
+            }
+        }
         let state = ui.add(egui::Label::new(self.state()).truncate());
         live(ui, state.id);
         // Under the head the body scrolls: in a short window the form runs past the panel's foot.
@@ -604,22 +637,11 @@ impl Document {
                 if self.held {
                     return;
                 }
-                if ui
-                    .add_enabled(
-                        !dirty && (!self.external || self.changed()),
-                        egui::Button::new("Save sidecar"),
-                    )
-                    .clicked()
-                {
-                    match self.placed {
-                        true => {
-                            let path = self.baseline.path.clone();
-                            self.write(ui.ctx(), path, Output::Save, false);
-                        }
-                        false => self.save_where(ui.ctx(), frame),
-                    }
+                let save = ui.add_enabled(!dirty && self.changed(), egui::Button::new("Save"));
+                if save.clicked() {
+                    self.save(ui.ctx(), frame);
                 }
-                ui.add_enabled_ui(!dirty, |ui| self.save_a_copy(ui, frame));
+                ui.add_enabled_ui(!dirty, |ui| self.save_elsewhere(ui, frame));
                 if ui
                     .add_enabled(self.changed(), egui::Button::new("Discard changes…"))
                     .clicked()
@@ -635,17 +657,6 @@ impl Document {
                     }
                     if ui.button("Keep editing").clicked() {
                         self.confirm_discard = false;
-                    }
-                });
-            }
-            if let Some(path) = self.replacing.clone() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(replace_words(&path));
-                    if ui.button("Replace").clicked() {
-                        self.write(ui.ctx(), path, Output::Save, true);
-                    }
-                    if ui.button("Cancel").clicked() {
-                        self.replacing = None;
                     }
                 });
             }
@@ -891,71 +902,72 @@ impl Document {
         }
     }
 
-    /// The Save a copy menu: the sidecar and its includes, or the capture with the sidecar in it,
-    /// each where a file dialog says.
-    fn save_a_copy(&mut self, ui: &mut egui::Ui, frame: Option<&eframe::Frame>) {
-        ui.menu_button("Save a copy", |ui| {
-            for (label, output, source, extension) in [
-                (
-                    "Sidecar and includes…",
-                    Output::Export,
-                    self.baseline.path.clone(),
-                    "toml",
-                ),
-                (
-                    "Capture with sidecar…",
-                    Output::Bundle,
-                    self.capture.path(),
-                    "tickwave",
-                ),
-            ] {
-                if ui.button(label).clicked() {
-                    ui.close();
-                    let mut dialog = AsyncFileDialog::new()
-                        .set_title(label.trim_end_matches('…'))
-                        .set_file_name(match output {
-                            Output::Bundle => format!(
-                                "{}-annotated.tickwave",
-                                source.file_stem().unwrap_or_default().to_string_lossy()
-                            ),
-                            _ => filename(&source),
-                        })
-                        .add_filter(label.trim_end_matches('…'), &[extension]);
-                    if let Some(frame) = frame {
-                        dialog = dialog.set_parent(frame);
-                    }
-                    // An address's recording stands nowhere: the dialog starts where it does.
-                    if let Some(parent) = source.parent().filter(|p| p.is_absolute()) {
-                        dialog = dialog.set_directory(parent);
-                    }
-                    match picker::save_file(ui.ctx(), dialog) {
-                        Ok(picked) => self.dialog = Some((picked, output)),
-                        Err(error) => {
-                            self.problem = Some(format!("Could not show the file dialog: {error}"))
-                        }
-                    }
-                    break;
-                }
-            }
-        });
+    /// Save: the notes where they are kept, or, for what is on no disk, where a file dialog says.
+    fn save(&mut self, ctx: &egui::Context, frame: Option<&eframe::Frame>) {
+        let (output, to) = match &self.home {
+            Home::File { placed } => (Output::Sidecar, placed.then(|| self.baseline.path.clone())),
+            Home::Recording { at, .. } => (Output::Recording, at.clone()),
+        };
+        match to {
+            Some(path) => self.write(ctx, path, output, false),
+            None => self.save_where(ctx, frame, output),
+        }
     }
 
-    /// Asks where Save writes the sidecar the first time, where it has no place of its own: a
-    /// file dialog offering `<stem>.annotations.toml` in the Downloads folder.
-    fn save_where(&mut self, ctx: &egui::Context, frame: Option<&eframe::Frame>) {
-        let name = Sidecar::adjacent(Path::new(&self.capture.name()));
+    /// The menu beside Save: the sidecar as a file of its own, where Save writes from then on if the
+    /// notes were in the recording, or a copy of the recording with the notes in it.
+    fn save_elsewhere(&mut self, ui: &mut egui::Ui, frame: Option<&eframe::Frame>) {
+        let sidecar = match self.home {
+            Home::File { placed: true } => Output::SidecarCopy,
+            _ => Output::Sidecar,
+        };
+        let menu = ui.menu_button("▾", |ui| {
+            let mut item = |says| menu_item(ui, true, egui::Button::new(says));
+            let sidecar = item("Sidecar on its own…").then_some(sidecar);
+            let copy = item("Copy of the recording with the notes…");
+            sidecar.or(copy.then_some(Output::RecordingCopy))
+        });
+        menu.response.on_hover_text("More ways to save the notes");
+        if let Some(output) = menu.inner.flatten() {
+            self.save_where(ui.ctx(), frame, output);
+        }
+    }
+
+    /// Asks where `output` goes: a file dialog that starts beside the recording, or the sidecar it
+    /// copies, and in the Downloads folder for one read by its address.
+    fn save_where(&mut self, ctx: &egui::Context, frame: Option<&eframe::Frame>, output: Output) {
+        let (title, kind, extension) = match output {
+            Output::Sidecar | Output::SidecarCopy => ("Save sidecar", "Annotation sidecar", "toml"),
+            Output::Recording | Output::RecordingCopy => {
+                ("Save recording", "Recording", "tickwave")
+            }
+        };
+        let recording = self.capture.path();
+        let offered = match output {
+            Output::Sidecar => Sidecar::adjacent(&recording),
+            Output::SidecarCopy => self.baseline.path.clone(),
+            Output::Recording => recording,
+            Output::RecordingCopy => {
+                let stem = recording.file_stem().unwrap_or_default().to_string_lossy();
+                recording.with_file_name(format!("{stem}-annotated.tickwave"))
+            }
+        };
         let mut dialog = AsyncFileDialog::new()
-            .set_title("Save sidecar")
-            .set_file_name(filename(&name))
-            .add_filter("Annotation sidecar", &["toml"]);
+            .set_title(title)
+            .set_file_name(filename(&offered))
+            .add_filter(kind, &[extension]);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
-        if let Some(downloads) = crate::folders::downloads() {
-            dialog = dialog.set_directory(downloads);
+        let beside = offered.parent().filter(|p| p.is_absolute());
+        if let Some(folder) = beside
+            .map(Path::to_owned)
+            .or_else(crate::folders::downloads)
+        {
+            dialog = dialog.set_directory(folder);
         }
         match picker::save_file(ctx, dialog) {
-            Ok(picked) => self.dialog = Some((picked, Output::Save)),
+            Ok(picked) => self.dialog = Some((picked, output)),
             Err(error) => self.problem = Some(format!("Could not show the file dialog: {error}")),
         }
     }
@@ -1186,13 +1198,13 @@ impl Document {
         });
     }
 
-    /// Puts the baseline back, in the document and, on a worker, in the viewer: a sidecar of
-    /// its own as it was saved, else the recording's bundled annotations.
+    /// Puts the baseline back, in the document and, on a worker, in the viewer: the notes as last
+    /// saved, else those the recording opened with.
     fn discard(&mut self, ctx: &egui::Context) {
         let baseline = Arc::clone(&self.baseline);
         let viewer = Arc::clone(&self.viewer);
         let header = Arc::clone(&self.header);
-        let external = self.external;
+        let own = !matches!(self.home, Home::Recording { has, .. } if has != Has::Saved);
         self.confirm_discard = false;
         self.draft = None;
         self.run(ctx, "discard annotations", After::Removed, move || {
@@ -1200,7 +1212,7 @@ impl Document {
             let entries = edit::fields(&baseline.hand).map_err(message)?;
             let list = List::read(&entries, &baseline.hand, &included, &header);
             let (tables, _) = annotations::analyses(&baseline.hand, &included, &header);
-            let sidecar = external.then(|| (baseline.hand.as_str(), &included[..]));
+            let sidecar = own.then(|| (baseline.hand.as_str(), &included[..]));
             let aliases = preview(&viewer, sidecar)?;
             Ok(Outcome::Discarded {
                 list,
@@ -1218,14 +1230,14 @@ impl Document {
         let viewer = Arc::clone(&self.viewer);
         let header = Arc::clone(&self.header);
         let hand = self.hand.clone();
-        let replace = self.external && self.placed;
+        let home = self.home.clone();
         self.run(ctx, "write annotations", After::Other, move || {
             baseline.check_size(&hand)?;
             check(&hand, &baseline.included(), &header, false)?;
             match output {
-                Output::Save => {
+                Output::Sidecar => {
                     let source = capture.bytes().map_err(message)?;
-                    let id = crate::annotation_bundle::footer(&*source)
+                    let id = annotation_bundle::footer(&*source)
                         .map_err(message)?
                         .header
                         .content_id;
@@ -1234,35 +1246,44 @@ impl Document {
                     }
                     // A sidecar of its own on disk is replaced; anything else is written new, with
                     // its includes, where it is to go, and over a file there once the reader says.
-                    if replace {
+                    if home == (Home::File { placed: true }) {
                         baseline.replace(&hand)?;
-                    } else if !over && std::fs::symlink_metadata(&path).is_ok() {
-                        return Ok(Outcome::Exists(path));
                     } else {
                         baseline.copy_to(&path, &hand, over)?;
                     }
                     // As the next save reads the disk to check it: its includes in the file's
                     // order, which a bundle's need not be. The file itself isn't read back, as what
                     // an editor has saved there since isn't what this wrote.
-                    Ok(Outcome::Saved(Sidecar::including(path, hand)?))
+                    let saved = Sidecar::including(path, hand)?;
+                    Ok(Outcome::Saved(saved, Home::File { placed: true }))
                 }
-                Output::Export => {
+                Output::SidecarCopy => {
                     baseline.copy_to(&path, &hand, over)?;
                     Ok(Outcome::Copied(path))
                 }
-                Output::Bundle => {
+                Output::Recording | Output::RecordingCopy => {
                     let expected = viewer
                         .recording(|r| r.content_id())
                         .ok_or("Recording has no content ID.")?;
-                    crate::annotation_bundle::write(
-                        &capture,
-                        &path,
-                        expected,
-                        baseline.bundle_files(hand),
-                        over,
-                    )
+                    let files = baseline.bundle_files(hand.clone());
+                    let written = match &home {
+                        Home::Recording { at: Some(at), has } if output == Output::Recording => {
+                            let held = (*has != Has::Nothing).then_some(&*baseline);
+                            annotation_bundle::put_in(at, expected, held, files)
+                        }
+                        _ => annotation_bundle::write(&capture, &path, expected, files, over),
+                    }
                     .map_err(message)?;
-                    Ok(Outcome::Copied(path))
+                    if output == Output::RecordingCopy {
+                        return Ok(Outcome::Copied(path));
+                    }
+                    // As the next save reads the file to check it, under the name it would have.
+                    let saved = Sidecar {
+                        path: baseline.path.clone(),
+                        ..written
+                    };
+                    let (at, has) = (Some(path), Has::Saved);
+                    Ok(Outcome::Saved(saved, Home::Recording { at, has }))
                 }
             }
         });
@@ -1279,7 +1300,6 @@ impl Document {
     ) {
         self.problem = None;
         self.notice = None;
-        self.replacing = None;
         match Pending::spawn(ctx, name, job) {
             Ok(pending) => self.pending = Some((pending, after)),
             Err(error) => self.problem = Some(error.to_string()),
@@ -1328,17 +1348,18 @@ impl Document {
         let decoders = matches!(after, After::Decoders);
         let then = self.then.take();
         match outcome {
-            Ok(Ok(Outcome::Saved(sidecar))) => {
+            Ok(Ok(Outcome::Saved(sidecar, home))) => {
                 let sidecar = Arc::new(sidecar);
-                self.done = Some(format!("Saved {}", filename(&sidecar.path)));
+                let (file, placed) = match &home {
+                    Home::Recording { at: Some(at), .. } => (at.as_path(), false),
+                    _ => (sidecar.path.as_path(), true),
+                };
+                self.done = Some(format!("Saved {}", filename(file)));
                 self.unwritten = None;
                 self.baseline = Arc::clone(&sidecar);
-                self.external = true;
-                self.placed = true;
-                self.fresh = false;
-                return Some(Landed::Saved(sidecar));
+                self.home = home;
+                return Some(Landed::Saved { sidecar, placed });
             }
-            Ok(Ok(Outcome::Exists(path))) => self.replacing = Some(path),
             Ok(Ok(Outcome::Copied(path))) => {
                 self.notice = Some(format!("Saved {}", path.display()))
             }
@@ -1399,15 +1420,6 @@ enum Answer {
     Apply,
     Discard,
     Keep,
-}
-
-/// The ask before Save writes over a file that isn't the sidecar read, in the words the portal's
-/// file dialog asks before it replaces one.
-fn replace_words(path: &Path) -> String {
-    format!(
-        "A file named “{}” already exists. Do you want to replace it?",
-        filename(path)
-    )
 }
 
 /// The viewer reads `sidecar`, or the recording's bundled annotations with None. It waits for the
@@ -2433,18 +2445,18 @@ values = {{ evidence = "17" }}
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), hand, "not saved yet");
         let dest = dir.path().join("share.tickwave");
-        document.write(&ctx, dest.clone(), Output::Bundle, false);
+        document.write(&ctx, dest.clone(), Output::RecordingCopy, false);
         assert!(finish(&mut document).is_none());
         assert_eq!(fs::read(&capture).unwrap(), before);
         let bundled = Viewer::open(&ctx, &dest).unwrap();
         bundled.recording(|r| {
             assert_eq!(r.content_id(), Some(id));
             let files = r.bundled_sidecar(MAX_BUNDLE).unwrap().unwrap().files;
-            assert_eq!(files["annotations.toml"], updated);
+            assert_eq!(files["capture.annotations.toml"], updated);
             assert_eq!(files["events.jsonl"], generated);
         });
-        document.write(&ctx, path.clone(), Output::Save, false);
-        let Some(Landed::Saved(saved)) = finish(&mut document) else {
+        document.write(&ctx, path.clone(), Output::Sidecar, false);
+        let Some(Landed::Saved { sidecar: saved, .. }) = finish(&mut document) else {
             panic!("saved");
         };
         assert_eq!(saved.hand, updated);
@@ -2470,8 +2482,8 @@ values = {{ evidence = "17" }}
         );
         finish(&mut document);
         assert_eq!(document.state(), "Changes not saved");
-        document.write(&ctx, path.clone(), Output::Save, false);
-        assert!(matches!(finish(&mut document), Some(Landed::Saved(_))));
+        document.write(&ctx, path.clone(), Output::Sidecar, false);
+        assert!(matches!(finish(&mut document), Some(Landed::Saved { .. })));
         assert!(fs::read_to_string(&path).unwrap().contains("Ready again"));
     }
 
@@ -2511,7 +2523,7 @@ values = {{ evidence = "17" }}
         let folder = dir.path().join("bundled");
         fs::create_dir(&folder).unwrap();
         let capture = folder.join("capture.tickwave");
-        crate::annotation_bundle::write(&plain.clone().into(), &capture, id, files, false).unwrap();
+        annotation_bundle::write(&plain.clone().into(), &capture, id, files, false).unwrap();
         let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
         let mut document = Document::open(
             capture.clone(),
@@ -2531,8 +2543,11 @@ values = {{ evidence = "17" }}
             document.apply(&ctx, Op::Insert { index: 0, fields });
             finish(document);
             let path = document.baseline.path.clone();
-            document.write(&ctx, path, Output::Save, false);
-            assert!(matches!(finish(document), Some(Landed::Saved(_))), "{name}");
+            document.write(&ctx, path, Output::Sidecar, false);
+            assert!(
+                matches!(finish(document), Some(Landed::Saved { .. })),
+                "{name}"
+            );
         };
         add(&mut document, "first");
         add(&mut document, "second");
@@ -2585,15 +2600,15 @@ values = {{ evidence = "17" }}
         document.apply(&ctx, Op::Insert { index: 1, fields });
         finish(&mut document);
         let dest = dir.path().join("share.tickwave");
-        document.write(&ctx, dest.clone(), Output::Bundle, false);
+        document.write(&ctx, dest.clone(), Output::RecordingCopy, false);
         assert!(finish(&mut document).is_none());
         Viewer::open(&ctx, &dest).unwrap().recording(|r| {
             assert_eq!(r.content_id(), Some(id));
             let files = r.bundled_sidecar(MAX_BUNDLE).unwrap().unwrap().files;
-            assert_eq!(files["annotations.toml"], document.hand);
+            assert_eq!(files["identify-swd.annotations.toml"], document.hand);
         });
-        document.write(&ctx, path.clone(), Output::Save, false);
-        let Some(Landed::Saved(_)) = finish(&mut document) else {
+        document.write(&ctx, path.clone(), Output::Sidecar, false);
+        let Some(Landed::Saved { .. }) = finish(&mut document) else {
             panic!("saved");
         };
         let saved = fs::read_to_string(&path).unwrap();
@@ -2637,7 +2652,7 @@ values = {{ evidence = "17" }}
             placed(false),
         )
         .unwrap();
-        assert!(!document.placed);
+        assert_eq!(document.home, Home::File { placed: false });
         let fields = Fields {
             id: Some("added".into()),
             start: Some(Time::Ticks(377_100_000)),
@@ -2647,12 +2662,12 @@ values = {{ evidence = "17" }}
         finish(&mut document);
         let chosen = dir.path().join("chosen").join("mine.annotations.toml");
         fs::create_dir(chosen.parent().unwrap()).unwrap();
-        document.write(&ctx, chosen.clone(), Output::Save, false);
-        let Some(Landed::Saved(saved)) = finish(&mut document) else {
+        document.write(&ctx, chosen.clone(), Output::Sidecar, false);
+        let Some(Landed::Saved { sidecar: saved, .. }) = finish(&mut document) else {
             panic!("saved");
         };
         assert_eq!(saved.path, chosen);
-        assert!(document.placed);
+        assert_eq!(document.home, Home::File { placed: true });
         assert_eq!(fs::read_to_string(&chosen).unwrap(), document.hand);
         assert_eq!(
             fs::read_to_string(chosen.with_file_name("more.jsonl")).unwrap(),
@@ -2668,8 +2683,8 @@ values = {{ evidence = "17" }}
         fields.label = Some("again".into());
         document.apply(&ctx, Op::Replace { index: 0, fields });
         finish(&mut document);
-        document.write(&ctx, document.baseline.path.clone(), Output::Save, false);
-        assert!(matches!(finish(&mut document), Some(Landed::Saved(_))));
+        document.write(&ctx, document.baseline.path.clone(), Output::Sidecar, false);
+        assert!(matches!(finish(&mut document), Some(Landed::Saved { .. })));
         assert!(
             fs::read_to_string(&chosen)
                 .unwrap()
@@ -2678,8 +2693,8 @@ values = {{ evidence = "17" }}
     }
 
     /// A file the save dialog gave has been asked about there: the first Save of a sidecar with
-    /// no place of its own writes over one, and so do Save a copy's sidecar and capture with
-    /// sidecar; but a copy can't take the place of the recording it copies.
+    /// no place of its own writes over one, and so do the menu's sidecar and copy of the recording;
+    /// but a copy can't take the place of the recording it copies.
     #[test]
     fn a_file_picked_in_the_save_dialog_is_written_over() {
         let dir = tempfile::tempdir().unwrap();
@@ -2727,25 +2742,25 @@ values = {{ evidence = "17" }}
         let stale = "# another file\n";
         let chosen = dir.path().join("chosen.annotations.toml");
         fs::write(&chosen, stale).unwrap();
-        let landed = picked(&mut document, &chosen, Output::Save);
+        let landed = picked(&mut document, &chosen, Output::Sidecar);
         assert!(
-            matches!(landed, Some(Landed::Saved(_))),
+            matches!(landed, Some(Landed::Saved { .. })),
             "{:?}",
             document.problem
         );
         assert_eq!(fs::read_to_string(&chosen).unwrap(), document.hand);
         let copy = dir.path().join("copy.toml");
         fs::write(&copy, stale).unwrap();
-        picked(&mut document, &copy, Output::Export);
+        picked(&mut document, &copy, Output::SidecarCopy);
         assert_eq!(fs::read_to_string(&copy).unwrap(), document.hand);
         let bundled = dir.path().join("bundled.tickwave");
         fs::write(&bundled, stale).unwrap();
-        picked(&mut document, &bundled, Output::Bundle);
+        picked(&mut document, &bundled, Output::RecordingCopy);
         let files = Viewer::open(&ctx, &bundled)
             .unwrap()
             .recording(|r| r.bundled_sidecar(MAX_BUNDLE).unwrap().unwrap().files);
-        assert_eq!(files["annotations.toml"], document.hand);
-        picked(&mut document, &capture, Output::Bundle);
+        assert_eq!(files["chosen.annotations.toml"], document.hand);
+        picked(&mut document, &capture, Output::RecordingCopy);
         let problem = document.problem.clone().unwrap_or_default();
         assert!(problem.contains("can't take the place"), "{problem}");
         assert_eq!(
@@ -2811,7 +2826,7 @@ end = 376700000
             "the decoders'"
         );
         assert_eq!(document.hand, hand, "the text as it was");
-        document.write(&ctx, path.clone(), Output::Save, false);
+        document.write(&ctx, path.clone(), Output::Sidecar, false);
         settle(&mut document);
         assert_eq!(document.problem(), Some(refused.as_str()), "the save");
         assert_eq!(
@@ -2849,7 +2864,12 @@ end = 376700000
         document.apply(&ctx, Op::Insert { index: 0, fields });
         settle(&mut document);
         assert_eq!(document.problem(), None, "the problem cleared");
-        document.write(&ctx, dir.path().join("copy.toml"), Output::Export, false);
+        document.write(
+            &ctx,
+            dir.path().join("copy.toml"),
+            Output::SidecarCopy,
+            false,
+        );
         settle(&mut document);
         assert!(document.notice.is_some(), "exported");
         document.apply(&ctx, Op::Remove { index: 0 });
@@ -2882,11 +2902,113 @@ end = 376700000
         settle(&mut document);
         assert_eq!(document.problem(), None);
         let path = dir.path().join("energy.annotations.toml");
-        document.write(&ctx, path.clone(), Output::Save, false);
+        document.write(&ctx, path.clone(), Output::Sidecar, false);
         settle(&mut document);
         assert_eq!(document.problem(), None);
         let saved = fs::read_to_string(&path).unwrap();
         assert!(saved.contains("channels = [\"P\"]"), "{saved}");
+    }
+
+    /// Save puts the notes in the recording's own file, its content as it was, and writes no file
+    /// beside it. It saves there again, a generator's lines out of order in what the recording held;
+    /// discarding goes back to what was saved last; and notes another program has put in the
+    /// recording since are left there.
+    #[test]
+    fn save_puts_the_notes_in_the_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("capture.tickwave");
+        let plain = dir.path().join("plain.tickwave");
+        let recorded = include_bytes!("../../../web/fixtures/identify-swd.tickwave");
+        fs::write(&plain, recorded).unwrap();
+        let ctx = egui::Context::default();
+        let id = Viewer::open(&ctx, &plain)
+            .unwrap()
+            .recording(|r| r.content_id())
+            .unwrap();
+        let hand = format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\ninclude = [\"more.jsonl\"]\n"
+        );
+        let generated = format!(
+            "{{\"format\":\"tickwave-annotations/1\",\"source\":\"more\",\"recording_id\":\"{id}\"}}\n\
+             {{\"id\":\"late\",\"start\":377200000}}\n{{\"id\":\"early\",\"start\":377100000}}\n"
+        );
+        let files = |hand: &str| {
+            let hand = ("capture.annotations.toml".to_owned(), hand.to_owned());
+            std::collections::BTreeMap::from([hand, ("more.jsonl".to_owned(), generated.clone())])
+        };
+        annotation_bundle::write(&plain.into(), &capture, id, files(&hand), false).unwrap();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let mut document = Document::open(
+            capture.clone(),
+            Arc::clone(&viewer),
+            None,
+            Vec::new(),
+            None,
+            placed(true),
+        )
+        .unwrap();
+        let held = || {
+            let viewer = Viewer::open(&ctx, &capture).unwrap();
+            viewer.recording(|r| {
+                assert_eq!(r.content_id(), Some(id));
+                r.bundled_sidecar(MAX_BUNDLE).unwrap().unwrap().files
+            })
+        };
+        let insert = |document: &mut Document, id: &str| {
+            let fields = Fields {
+                id: Some(id.into()),
+                start: Some(Time::Ticks(377_100_000)),
+                ..Fields::default()
+            };
+            document.apply(&ctx, Op::Insert { index: 0, fields });
+            finish(document);
+            assert_eq!(document.state(), IN_RECORDING);
+        };
+        for note in ["first", "second"] {
+            insert(&mut document, note);
+            document.save(&ctx, None);
+            let landed = finish(&mut document);
+            assert!(
+                matches!(landed, Some(Landed::Saved { placed: false, .. })),
+                "{:?}",
+                document.problem
+            );
+            assert_eq!(document.state(), "Saved capture.tickwave");
+            assert_eq!(held()["capture.annotations.toml"], document.hand);
+            assert!(document.hand.contains(&format!("id = \"{note}\"")));
+        }
+        assert!(!Sidecar::adjacent(&capture).exists());
+
+        insert(&mut document, "third");
+        document.discard(&ctx);
+        finish(&mut document);
+        let shown = viewer.recording(|r| {
+            let page = r.markers(i64::MIN..i64::MAX, None, 100);
+            let mut ids: Vec<_> = page
+                .entries
+                .iter()
+                .map(|m| m.annotation.id.clone())
+                .collect();
+            ids.sort();
+            ids
+        });
+        assert_eq!(shown, ["first", "more/early", "more/late", "second"]);
+
+        insert(&mut document, "fourth");
+        let other = fs::read(&capture).unwrap();
+        let source = dir.path().join("other.tickwave");
+        fs::write(&source, other).unwrap();
+        annotation_bundle::write(&source.into(), &capture, id, files(&hand), true).unwrap();
+        document.save(&ctx, None);
+        assert!(settle(&mut document).is_none());
+        let problem = document.problem.clone().unwrap_or_default();
+        assert!(problem.contains("changed on disk"), "{problem}");
+        assert_eq!(
+            held()["capture.annotations.toml"],
+            hand,
+            "left as they were"
+        );
+        assert!(document.changed(), "still to save");
     }
 
     /// Discarding puts the baseline back in the document and in the viewer.
@@ -2910,7 +3032,7 @@ end = 376700000
             placed(true),
         )
         .unwrap();
-        assert_eq!(document.state(), "New sidecar, not saved yet");
+        assert_eq!(document.state(), "");
         let ids = |viewer: &Viewer| {
             viewer.recording(|r| {
                 let page = r.markers(i64::MIN..i64::MAX, None, 100);
@@ -2928,7 +3050,7 @@ end = 376700000
         document.apply(&ctx, Op::Insert { index: 0, fields });
         finish(&mut document);
         assert!(ids(&viewer).contains(&"here".to_owned()));
-        assert_eq!(document.state(), "New sidecar, not saved yet");
+        assert_eq!(document.state(), IN_RECORDING);
         assert!(document.changed());
         document.discard(&ctx);
         assert!(matches!(

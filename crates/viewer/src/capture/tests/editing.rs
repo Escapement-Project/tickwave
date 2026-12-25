@@ -703,7 +703,7 @@ fn save_keeps_the_view_and_reopens_nothing() {
     capture.cursors.place_at(377_020_000);
     capture.state.selection = Some(377_030_000..377_040_000);
     let viewer = Arc::clone(&capture.viewer);
-    capture.press("Save sidecar");
+    capture.press("Save");
     capture.landed();
     assert!(!capture.unsaved());
     let saved = fs::read_to_string(&sidecar).unwrap();
@@ -765,12 +765,12 @@ fn new_annotation_takes_the_selection_else_cursor_a_else_says_so() {
     );
 }
 
-/// The save state line, a polite live region under the editor's head, in the web's words: a
-/// sidecar started here reads as not saved yet through its changes until its first save, then
-/// "Saved" and the file until the next change, then "Changes not saved". With the editor
-/// closed, the capture gives the same words for the toolbar.
+/// The save state line, a polite live region under the editor's head, in the web's words: nothing
+/// until there is a note, then that it's not saved and where Save puts it, then "Saved" and the
+/// recording's file until the next change. With the editor closed, the capture gives the same words
+/// for the toolbar.
 #[test]
-fn the_save_state_reads_new_then_saved_then_changed() {
+fn the_save_state_reads_changed_then_saved() {
     let (_dir, recording) = identify_copy(false);
     let mut capture = Scene::desktop(recording.clone(), None, egui::vec2(1600.0, 900.0));
     capture.edit();
@@ -784,9 +784,7 @@ fn the_save_state_reads_new_then_saved_then_changed() {
             .filter(|(_, n)| n.role() == egui::accesskit::Role::Label)
             .find(|(_, n)| {
                 let words = n.label().or(n.value()).unwrap_or_default();
-                words.starts_with("New sidecar")
-                    || words.starts_with("Saved ")
-                    || words == "Changes not saved"
+                words.starts_with("Saved ") || words.starts_with("Changes not saved")
             })
             .map(|(_, n)| {
                 let words = n.label().or(n.value()).unwrap_or_default().to_owned();
@@ -798,36 +796,30 @@ fn the_save_state_reads_new_then_saved_then_changed() {
             words
         })
     };
-    assert_eq!(
-        state(&mut capture).as_deref(),
-        Some("New sidecar, not saved yet")
-    );
+    assert_eq!(state(&mut capture), None);
+    let changed = Some("Changes not saved: Save puts them in the recording");
     capture.state.selection = Some(377_000_000..377_100_000);
     capture.press("New annotation");
     capture.press("Add");
     capture.landed();
-    assert_eq!(
-        state(&mut capture).as_deref(),
-        Some("New sidecar, not saved yet")
-    );
-    capture.press("Save sidecar");
+    assert_eq!(state(&mut capture).as_deref(), changed);
+    capture.press("Save");
     capture.landed();
     assert_eq!(
         state(&mut capture).as_deref(),
-        Some("Saved identify-swd.annotations.toml")
+        Some("Saved identify-swd.tickwave")
     );
-    let saved = recording.with_file_name("identify-swd.annotations.toml");
-    assert_eq!(
-        capture.sidecar_path(),
-        Some(saved.as_path()),
-        "read from now on"
-    );
+    assert!(!capture.unsaved());
     capture.press("New annotation");
     capture.press("Add");
     capture.landed();
-    assert_eq!(state(&mut capture).as_deref(), Some("Changes not saved"));
+    assert_eq!(state(&mut capture).as_deref(), changed);
     capture.press("Edit");
-    assert_eq!(capture.save_state().as_deref(), Some("Changes not saved"));
+    assert_eq!(capture.save_state().as_deref(), changed);
+    // The recording on its own has the notes saved, and not the one since.
+    let mut again = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    again.edit();
+    assert_eq!(again.annotating.editing.document().unwrap().notes(), 1);
 }
 
 /// While the editor is open the lane of notes stays, though the capture has no annotation,
@@ -1006,7 +998,7 @@ fn the_toolbar_says_the_state_only_while_unsaved() {
     );
     capture.navigating.target = None;
     capture.press("Edit");
-    capture.press("Save sidecar");
+    capture.press("Save");
     capture.landed();
     capture.press("Edit");
     assert!(!capture.unsaved());

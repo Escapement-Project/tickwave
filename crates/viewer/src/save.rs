@@ -208,7 +208,7 @@ pub fn save(
             if cancelled.load(Ordering::Relaxed) {
                 return Err(Error::Stopped.to_string());
             }
-            bundled.place().map_err(|e| could_not(&e))?;
+            bundled.0.place().map_err(|e| could_not(&e))?;
         }
         None => out.place().map_err(|e| could_not(&e))?,
     }

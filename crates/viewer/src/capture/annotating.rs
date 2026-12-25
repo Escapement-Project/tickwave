@@ -77,8 +77,8 @@ pub(super) type Viewed = Arc<Mutex<Option<Arc<Sidecar>>>>;
 /// The capture's annotations: the sidecar they are read from, and the editor's document of it.
 pub(super) struct Annotating {
     pub(super) sidecar: Option<Arc<Sidecar>>,
-    /// Save writes the sidecar where it stands: one read from disk, or beside a local recording.
-    /// Otherwise the editor's first Save asks where.
+    /// The sidecar is a file on disk, or would be beside a local recording. Otherwise the editor's
+    /// first Save asks where.
     pub(super) placed: bool,
     /// The sidecar that didn't resolve, the capture shown without it.
     pub(super) problems: Option<SidecarProblems>,

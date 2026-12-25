@@ -475,9 +475,9 @@ impl Capture {
                     &tables,
                 );
             }
-            Some(Landed::Saved(sidecar)) => {
+            Some(Landed::Saved { sidecar, placed }) => {
                 self.annotating.sidecar = Some(sidecar);
-                self.annotating.placed = true;
+                self.annotating.placed = placed;
                 *self.annotating.viewed() = self.annotating.read_sidecar();
             }
             None => {}

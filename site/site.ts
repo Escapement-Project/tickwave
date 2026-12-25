@@ -319,8 +319,8 @@ function openPage(): void {
       tables.hidden = listed.length === 0;
     });
     const recording = link ? fileNameOf(new URL(src, location.href)) || "recording.tickwave" : name;
-    // A recording the page converts or merges has its sidecar saved by Save's control; one from this
-    // computer as it came, by the editor's, which can put it in the recording too.
+    // Save puts the notes in a recording the page converts or merges, and in one from this computer
+    // as it came, the editor's Save.
     const own = !link && !converted && onStage !== null;
     editor = attachEditor(view as TickwaveView, info, { src, recording, annotations, file: hand, save: saveTo, pageSaves: !!converted, bundle: own ? () => void saveWithSidecar(onStage!.file) : undefined, ...extra });
     const spec = parseWindow(span);
@@ -1512,6 +1512,7 @@ function openPage(): void {
     () => [
       { label: "Shape again", disabled: result === null || (capture === null && inputs.length < 2), run: shapeAgain },
       { label: "Trim every channel to the selection", disabled: !making(), run: trimAll },
+      { label: "Download the sidecar", disabled: result === null || !editor, run: () => editor?.download() },
     ],
     () => null,
   );

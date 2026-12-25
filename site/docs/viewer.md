@@ -824,12 +824,13 @@ in the sidecar's file first.
 A change that would break one of the sidecar's checks is refused, and the form says why. The
 editor changes only what you change, so the file keeps its comments, its order and its layout.
 
-On this site, Download the sidecar saves the file to your downloads. When
-[`tickwave open`](converter.md#opening-a-recording) shows the recording, Save the sidecar writes
-it back beside the recording instead. Either one says it's done beside Edit annotations, as "Saved"
-and the file's name, until the next change. For a recording you opened from this computer, the menu
-beside Download the sidecar has Save with its sidecar, which saves one file holding the recording
-and its sidecar. For a capture you converted here, Save does that.
+For a recording you opened from this computer, or a capture you converted here, Save gives you the
+recording with your notes in it, one file that opens with them anywhere. The menu beside it has
+Download the sidecar, for a page that keeps the sidecar beside the recording. For a recording the
+page opened by its link, Download the sidecar is the button. When
+[`tickwave open`](converter.md#opening-a-recording) shows the recording, Save the sidecar writes the
+sidecar back beside the recording instead. Each says it's done beside Edit annotations, with the
+file's name, until the next change.
 
 ## Keys
 

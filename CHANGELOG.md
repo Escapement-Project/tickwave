@@ -25,6 +25,11 @@ page that shows notes itself can cancel `tickwave-annotation`, and the panel sta
 The Open page asks before you leave a capture whose names, moves or other settings aren't saved. It
 used to ask only about notes.
 
+Save puts your notes in the recording, in both viewers, so the file you send has them. The page's
+button beside "Edit annotations" used to give the sidecar alone, and the native viewer wrote it
+beside the recording. The sidecar on its own is in the menu beside Save. In the native viewer, notes
+you opened from a sidecar's file still go back to that file.
+
 On the Open page, the wheel over the plot zooms without a click first, and over a channel's value
 scale it zooms the values. Over a digital channel's name it scrolls the page. For page authors,
 `wheel="zoom"` on a view does the same. Without it, a view in an article leaves the wheel to the

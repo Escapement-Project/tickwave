@@ -37,8 +37,8 @@ export interface Sidecar {
   written?: boolean;
   /** The page's Save puts the file in the recording it saves. */
   pageSaves?: boolean;
-  /** Where the page holds the recording as it came: Save with its sidecar, which the editor's own
-   * button offers in its menu. */
+  /** Where the page holds the recording as it came: saves it with the file in it, which the editor's
+   * button does, the file alone in its menu. */
   bundle?: () => void;
 }
 
@@ -57,6 +57,8 @@ export interface Editor {
   readonly name: string;
   /** The page saved `text`, the file as `read` gave it, in the recording it names `recording`. */
   bundled(text: string, recording: string): void;
+  /** Downloads the hand-written file alone. */
+  download(): void;
   /** The hand-written file's text, reading it first where the editor hasn't; null where it can't. */
   read(): Promise<string | null>;
   /** Puts the editor away for another recording. */
@@ -204,15 +206,17 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   const unwritten = (why: readonly string[]) => `The decoders' change can't go into the sidecar: ${why.join("; ")}`;
   /** What the last save said it did, until the next change. */
   let done: string | null = null;
+  /** Save puts the file in the recording, whichever Save it is. */
+  const bundling = sidecar.bundle;
+  const inRecording = sidecar.pageSaves === true || bundling !== undefined;
   // A new file reads as one not saved yet until its first save, not as one with changes.
   const showState = () => {
-    const fresh = sidecar.bundle ? "New sidecar, not saved yet: Save with its sidecar puts it in the recording" : "New sidecar, not saved yet";
-    const changed = sidecar.pageSaves ? "Changes not saved: Save puts them in the recording" : "Changes not saved";
-    state.textContent = text === null || sidecar.held ? "" : !unsaved() ? (done ?? "") : saved === null && !sidecar.pageSaves ? fresh : changed;
+    const changed = inRecording ? "Changes not saved: Save puts them in the recording" : saved === null ? "New sidecar, not saved yet" : "Changes not saved";
+    state.textContent = text === null || sidecar.held ? "" : !unsaved() ? (done ?? "") : changed;
   };
   /** A new file that holds nothing yet. */
   const blank = () => saved === null && hand.length === 0 && decodeTables.length === 0;
-  const unsaved = () => text !== null && (sidecar.held ? hand.length > 0 || decodeTables.length > 0 : text !== saved && !(sidecar.pageSaves && blank()));
+  const unsaved = () => text !== null && (sidecar.held ? hand.length > 0 || decodeTables.length > 0 : text !== saved && !(inRecording && blank()));
   const warnOnLeave = (e: BeforeUnloadEvent) => {
     if (unsaved()) e.preventDefault();
   };
@@ -223,17 +227,17 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   let formMoved = 0;
   on(window, "beforeunload" as keyof HTMLElementEventMap, warnOnLeave as (e: Event) => void);
 
-  saveButton.textContent = sidecar.save ? "Save the sidecar" : "Download the sidecar";
-  saveButton.hidden = sidecar.held === true;
-  // The recording as it came, with its sidecar in it: the button's other choice.
-  const bundling = sidecar.bundle;
-  const others = bundling ? new Menu("sidecar", "More ways to save the sidecar", () => [{ label: "Save with its sidecar", run: bundling }], () => null) : null;
+  saveButton.textContent = bundling ? `Save ${sidecar.recording}` : sidecar.save ? "Save the sidecar" : "Download the sidecar";
+  // The page's own Save, over the view, puts the notes in the recording it writes.
+  const pages = sidecar.held === true || sidecar.pageSaves === true;
+  saveButton.hidden = pages;
+  const others = bundling ? new Menu("sidecar", "More ways to save the notes", () => [{ label: "Download the sidecar", run: () => void save() }], () => null) : null;
   if (others) {
     others.button.textContent = "▾";
     others.button.classList.add("button");
   }
   byId("sidecar-more").replaceChildren(...(others ? [others.button, others.list] : []));
-  nameLine.textContent = sidecar.held ? "Save puts the notes in the recording it writes." : sidecar.save ? `to ${ownName}, beside the recording` : `as ${ownName}`;
+  nameLine.textContent = pages ? "Save puts the notes in the recording it writes." : bundling ? "with the notes in it" : sidecar.save ? `to ${ownName}, beside the recording` : `as ${ownName}`;
 
   /** Reads the file to edit, or starts one. */
   async function start(): Promise<boolean> {
@@ -703,7 +707,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     else say(problem, `${ownName} wasn't saved: the server answered ${r.status}${why ? `: ${why}` : ""}.`);
   }
 
-  on(saveButton, "click", () => void save());
+  on(saveButton, "click", () => (bundling ? bundling() : void save()));
 
   on(toggle, "click", async () => {
     const opening = panel.hidden === true;
@@ -742,6 +746,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       saved = kept;
       done = text === kept ? `Saved in ${recording}` : null;
       showState();
+    },
+    download() {
+      void save();
     },
     async read() {
       if (text === null) {
