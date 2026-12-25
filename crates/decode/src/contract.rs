@@ -9,6 +9,12 @@ use std::sync::Arc;
 
 mod decoder;
 mod feed;
+#[cfg(feature = "external")]
+#[expect(
+    dead_code,
+    reason = "the run in a module reads and writes these, and is a change to come"
+)]
+pub(crate) mod flat;
 mod out;
 pub mod run;
 mod state;

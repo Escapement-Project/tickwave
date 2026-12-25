@@ -29,8 +29,10 @@ recipe = ["wire"]
 record = ["recipe"]
 # For a decoder's own tests: input written in memory, and checks that need no expected answers.
 testing = []
-# A definition as data, for decoders loaded at run time from WASM modules.
+# Decoders loaded at run time from WASM modules, through a runtime that the program gives.
 external = ["dep:serde_json"]
+# The other side of `external`: what a decoder's own crate exports to become such a module.
+guest = ["external"]
 
 [dev-dependencies]
 fastrand = "2.5.0"

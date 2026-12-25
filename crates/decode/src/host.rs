@@ -18,6 +18,12 @@ use std::sync::Arc;
 mod carried;
 #[cfg(feature = "record")]
 mod data;
+#[cfg(feature = "external")]
+#[expect(
+    dead_code,
+    reason = "the run in a module reads and writes these, and is a change to come"
+)]
+mod flat;
 mod lines;
 mod steady;
 mod window;
