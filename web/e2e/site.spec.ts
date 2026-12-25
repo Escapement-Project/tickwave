@@ -122,6 +122,36 @@ test.describe("the viewer", () => {
     await expect(page.locator("#problem")).toBeHidden();
   });
 
+  test("the plain wheel zooms the plot and an analog scale with no click first, and over the other channels' names it scrolls the page", async ({ page }) => {
+    await page.setViewportSize({ width: 1000, height: 500 });
+    await page.goto(`${SITE}open.html?src=fixtures/session50-cut.tickwave`);
+    await viewReady(page);
+    const view = page.locator("tickwave-view");
+    const span = () => view.evaluate((v) => { const w = (v as unknown as { window: { start: number; end: number } }).window; return w.end - w.start; });
+    const label = () => view.locator(".plot > .scale").first().getAttribute("aria-label");
+    await view.locator(".plot").scrollIntoViewIfNeeded();
+    const box = (await view.locator(".plot").boundingBox())!;
+    const at = await page.evaluate(() => scrollY);
+    const [whole, range] = [await span(), await label()];
+    await page.mouse.move(box.x + box.width * 0.7, box.y + 40);
+    await page.mouse.wheel(0, -300);
+    await expect.poll(span).toBeLessThan(whole);
+    expect(await label()).toBe(range);
+    const zoomed = await span();
+    const scale = (await view.locator(".plot > .scale").first().boundingBox())!;
+    await page.mouse.move(scale.x + scale.width / 2, scale.y + scale.height / 2);
+    await page.mouse.wheel(0, -300);
+    await expect.poll(label).not.toBe(range);
+    expect(await span()).toBe(zoomed);
+    expect(await page.evaluate(() => scrollY)).toBe(at);
+    const last = (await view.locator(".plot > .scale").last().boundingBox())!;
+    await page.mouse.move(box.x + 6, last.y + last.height + 12);
+    await page.mouse.wheel(0, 200);
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(at);
+    expect(await span()).toBe(zoomed);
+    await expect(view.locator(".hint")).not.toHaveClass(/shown/);
+  });
+
   test("picks one of the recording's persistence views from one dropdown, changes it, and goes back to the timeline", async ({ page }) => {
     // The stage's controls, the view's own aside.
     const controls = () => page.locator("#stage").evaluate((s) => [...s.querySelectorAll("button, input, select, textarea, a[href], summary")].filter((e) => (e as HTMLElement).checkVisibility()).length);

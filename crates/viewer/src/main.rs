@@ -293,6 +293,9 @@ const LOSE_ON_OPEN: &str =
 /// The same before Shape again puts away the recording Save wrote, and its notes with it.
 const LOSE_ON_SHAPE_AGAIN: &str =
     "The annotations have changes that aren't saved. Shape again and lose them?";
+/// The same where they were saved, in a sidecar: the capture still has them as they were.
+const LEAVE_ON_SHAPE_AGAIN: &str =
+    "The annotations saved in the sidecar since aren't on the capture. Shape again without them?";
 /// The asks' words where a capture shaped isn't saved as it stands.
 const LOSE_CAPTURE_ON_CLOSE: &str = "The capture isn't saved: its channels' settings, moves, trims, \
                                      notes and decoders go with it. Close the window and lose them?";
@@ -1179,7 +1182,10 @@ impl App {
             }
             (Leave::Close, false) => (LOSE_ON_CLOSE, "Close without saving"),
             (Leave::Open(Next::ShapeAgain), false) => {
-                (LOSE_ON_SHAPE_AGAIN, "Shape again without saving")
+                match (self.capture.as_ref()).is_some_and(Capture::unsaved) {
+                    true => (LOSE_ON_SHAPE_AGAIN, "Shape again without saving"),
+                    false => (LEAVE_ON_SHAPE_AGAIN, "Shape again without them"),
+                }
             }
             (Leave::Open(_) | Leave::Place { .. }, false) => (LOSE_ON_OPEN, "Open without saving"),
         };
@@ -1972,10 +1978,12 @@ impl eframe::App for App {
         }
         match bar {
             Some(BarPressed::Save) if self.dialog.is_none() => self.save_capture(&ctx, frame),
-            Some(BarPressed::ShapeAgain) => match unsaved {
-                true => self.leaving = Some(Leave::Open(Next::ShapeAgain)),
-                false => self.shape_again(&ctx),
-            },
+            Some(BarPressed::ShapeAgain) => {
+                match unsaved || (self.capture.as_ref()).is_some_and(Capture::sidecar_since) {
+                    true => self.leaving = Some(Leave::Open(Next::ShapeAgain)),
+                    false => self.shape_again(&ctx),
+                }
+            }
             _ => {}
         }
         let addressed = self.address_form(&ctx);

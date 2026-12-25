@@ -30,6 +30,11 @@ note, and on a page a click also opens the panel on it. New annotation covers th
 cursors A and B where nothing is selected, and in the native viewer it writes times, not ticks. A
 page that shows notes itself can cancel `tickwave-annotation`, and the panel stays closed.
 
+On the Open page, the wheel over the plot zooms without a click first, and over a channel's value
+scale it zooms the values. Over a digital channel's name it scrolls the page. For page authors,
+`wheel="zoom"` on a view does the same. Without it, a view in an article leaves the wheel to the
+page until the reader clicks in the plot, as before.
+
 Both viewers measure from one channel's edge to another's over a whole recording. Put cursor A on
 one edge and B on the other, and press "Every pair like this". You get how many such pairs there are,
 the shortest, median and longest time between them, how many are under and over a limit you type, and
@@ -451,6 +456,7 @@ The native viewer's Channels menu lists a capture's channels under the names you
 open as you tick, and shows as many as the window has room for. Measurements over a capture takes its
 room from the list under the view, so the rows stay where they are. A menu over the plot keeps the
 pointer from reading the row under it.
+Measurements calls a capture's channels by the names you've typed, before Save writes them too.
 
 While the Open page previews a merge, "Add decoder…" and the panel say to save the merge first. The
 menu's entry did nothing.

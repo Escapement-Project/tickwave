@@ -523,6 +523,44 @@ fn save_writes_one_file_with_the_notes_in_it() {
     assert!(capture(&mut app).stage.shaping().is_some(), "no ask");
 }
 
+/// A sidecar saved beside the recording Save wrote has notes the capture hasn't: Shape again asks
+/// before it leaves them. Saved again, the recording is another one than the sidecar's, which stays
+/// as it was, and the box over the plot says that the recording's own annotations show.
+#[test]
+fn a_sidecar_saved_since_is_asked_about_and_leaves_the_recordings_own_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("x.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+    edit(&mut app, &ctx, note(0, "first", (100, 200), &[]));
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    edit(&mut app, &ctx, note(1, "second", (5000, 6000), &[]));
+    press(&mut app, &ctx, "Edit");
+    press(&mut app, &ctx, "Save sidecar");
+    until_drawn(&mut app, &ctx, "Saved x.annotations.toml");
+    assert!(!capture(&mut app).unsaved());
+
+    press(&mut app, &ctx, "Shape again");
+    assert!(says(&mut app, &ctx, LEAVE_ON_SHAPE_AGAIN));
+    assert!(capture(&mut app).stage.shaping().is_none(), "asked first");
+    press(&mut app, &ctx, "Shape again without them");
+    quiet(&mut app, &ctx);
+    let list = capture(&mut app).stage.shaping_mut().expect("the capture");
+    let (moved, _) = list.channel_named("analog_0").unwrap();
+    list.shape.set_offset(moved, 1000);
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    drop(app);
+
+    let beside = std::fs::read_to_string(dir.path().join("x.annotations.toml")).unwrap();
+    assert!(beside.contains("id = \"second\""), "{beside}");
+    let mut app = super::adding::showing(&ctx, &to);
+    let said = "The sidecar has problems, so the recording shows the annotations it holds:";
+    assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
+    press(&mut app, &ctx, "Annotations");
+    assert!(says(&mut app, &ctx, "first"), "{:?}", quiet(&mut app, &ctx));
+}
+
 /// In a window narrow enough that the toolbar takes two rows, the line it says once a note is made
 /// on the recording Save wrote ("Changes not saved") comes on its last row and leaves it as tall as
 /// it was: Shape again stands where Save did. The editor is open on the capture, so the toolbar

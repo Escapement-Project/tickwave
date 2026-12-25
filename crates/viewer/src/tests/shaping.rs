@@ -365,6 +365,32 @@ fn measurements_take_their_room_from_the_list() {
     assert_eq!(height(), list);
 }
 
+/// Before Save, Measurements calls a channel by the name typed for it, as its row does: its own may
+/// be another row's new one.
+#[test]
+fn measurements_take_the_names_the_rows_show() {
+    let (ctx, mut app) = shaped();
+    let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+    let names = [("analog_0", "analog_1"), ("analog_1", "VDD")];
+    list.take_as(&names.map(|(c, n)| (c.to_owned(), n.to_owned())));
+    let plot = (quiet(&mut app, &ctx).into_iter())
+        .find(|(l, _)| l.starts_with("Plot."))
+        .unwrap()
+        .1;
+    click(&mut app, &ctx, plot.center());
+    press(&mut app, &ctx, "Measurements");
+    run_until(&mut app, &ctx, SIZE, "the reading", |app| {
+        app.capture.as_ref().unwrap().placed()[0].is_some()
+    });
+    // The table's rows, above the list's, which say each channel's own name too.
+    let mut table = nodes(&mut app, &ctx);
+    table.retain(|n| ["analog_0", "analog_1", "VDD"].contains(&n.value.as_str()));
+    table.sort_by(|m, n| m.rect.top().total_cmp(&n.rect.top()));
+    let mut said: Vec<&str> = table.iter().map(|n| n.value.as_str()).collect();
+    said.dedup();
+    assert_eq!(said[..2], ["analog_1", "VDD"], "{said:?}");
+}
+
 /// Trim to the selection with nothing selected says to select a span first; with a span
 /// selected, every channel keeps the span where the view draws it, a moved channel's moved with
 /// it, and the Time fields show it.

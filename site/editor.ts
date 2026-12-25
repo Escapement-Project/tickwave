@@ -225,7 +225,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   };
   /** A new file that holds nothing yet. */
   const blank = () => saved === null && hand.length === 0 && decodeTables.length === 0;
-  const unsaved = () => text !== null && (sidecar.held ? hand.length > 0 : text !== saved && !(sidecar.pageSaves && blank()));
+  const unsaved = () => text !== null && (sidecar.held ? hand.length > 0 || decodeTables.length > 0 : text !== saved && !(sidecar.pageSaves && blank()));
   const warnOnLeave = (e: BeforeUnloadEvent) => {
     if (unsaved()) e.preventDefault();
   };

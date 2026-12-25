@@ -5,6 +5,7 @@ mod folding;
 mod navigating;
 mod stage;
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,14 +17,15 @@ use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::format::annotations;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
+use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
 use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
-use escapement_tickwave_egui::view::{Answer, ChannelInfo, ChannelKind, Error};
+use escapement_tickwave_egui::view::{Answer, ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
     Cursors, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, TraceState, UNDER, ViewState,
     Viewer, ViewerOptions, Window, Y,
 };
 
-use self::annotating::{Annotating, PROBLEMS_LEAD, SidecarProblems};
+use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
 use self::cursor_time::{Typed, Typing};
 use self::decoding::Decoding;
 use self::folding::Folding;
@@ -110,6 +112,13 @@ pub struct Capture {
     /// many it shows, for the timing log.
     #[cfg(feature = "figures")]
     reads: Option<(usize, usize)>,
+}
+
+/// The hand-written file of the sidecar `r` has bundled, where it has one.
+fn bundled_hand(r: &Recording) -> Option<String> {
+    let bundle = r.bundled_sidecar(MAX_BUNDLE).ok()??;
+    let sidecar = Sidecar::from_bundle(PathBuf::new(), bundle.files).ok()?;
+    Some(sidecar.hand)
 }
 
 fn analog(kind: ChannelKind) -> bool {
@@ -209,11 +218,15 @@ impl Capture {
             sidecar: loaded,
             placed,
         } = Hand::load(hand, &source);
-        let problems = |path: PathBuf, lines| {
+        // Whether the recording's own annotations show, where the sidecar is refused whole.
+        let holds = |viewer: &Result<Viewer, Error>| {
+            (viewer.as_ref()).is_ok_and(|v| v.recording(bundled_hand).is_some())
+        };
+        let problems = |path: PathBuf, lines, own: bool| {
             Some(SidecarProblems {
                 path,
                 lines,
-                lead: PROBLEMS_LEAD,
+                lead: if own { OWN_LEAD } else { PROBLEMS_LEAD },
                 shown: true,
             })
         };
@@ -233,7 +246,7 @@ impl Capture {
                         let whole = viewer.recording(|r| r.markers_left_out().is_empty());
                         let lines = if whole { Vec::new() } else { check(&viewer) };
                         let said = (!lines.is_empty())
-                            .then(|| problems(sidecar.path.clone(), lines))
+                            .then(|| problems(sidecar.path.clone(), lines, false))
                             .flatten();
                         (Ok(viewer), Some(Arc::new(sidecar)), said)
                     }
@@ -243,13 +256,18 @@ impl Capture {
                         if lines.is_empty() {
                             lines.push(problem);
                         }
-                        (viewer, None, problems(sidecar.path.clone(), lines))
+                        let own = holds(&viewer);
+                        (viewer, None, problems(sidecar.path.clone(), lines, own))
                     }
                     Err(error) => (Err(error), None, None),
                 }
             }
             Ok(None) => (open(None), None, None),
-            Err(error) => (open(None), None, problems(problem_path, vec![error])),
+            Err(error) => {
+                let viewer = open(None);
+                let own = holds(&viewer);
+                (viewer, None, problems(problem_path, vec![error], own))
+            }
         };
         let viewer = viewer.map_err(|error| match Failure::of_open(&error, &name) {
             // Only a copy downloaded or unzipped can be repaired.
@@ -540,6 +558,14 @@ impl Capture {
             Some(d) => d.changed(),
             None => false,
         }
+    }
+
+    /// A sidecar saved for the recording since says otherwise than the one in it, which has the
+    /// notes the capture has.
+    pub fn sidecar_since(&self) -> bool {
+        (self.annotating.sidecar.as_ref()).is_some_and(|sidecar| {
+            self.viewer.recording(bundled_hand).as_ref() != Some(&sidecar.hand)
+        })
     }
 
     /// The document's save state, where it says anything: "Changes not saved" and the like.
@@ -1729,6 +1755,19 @@ impl Capture {
         self.cursor_readout(ui, palette, readout_height, most, Some(&plot.inner));
     }
 
+    /// The recording's channels under the names their rows show: a name typed for one counts before
+    /// Save writes it.
+    fn named(&self) -> Cow<'_, [ChannelInfo]> {
+        let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
+        let mut channels = Cow::Borrowed(&self.channels[..]);
+        for (c, name) in typed {
+            if channels[c].name != name {
+                channels.to_mut()[c].name = name;
+            }
+        }
+        channels
+    }
+
     /// What the measurements panel reads of the capture this frame.
     fn readout<'a>(&'a self, answer: Option<&'a Answer>) -> measurements::Shown<'a> {
         let selection = self.state.selection.clone();
@@ -1737,7 +1776,7 @@ impl Capture {
             .find(|s| Some(&s.interval) == selection.as_ref())
             .map(|s| &s.channels[..]);
         measurements::Shown {
-            channels: &self.channels,
+            channels: self.named(),
             steps: &self.steps,
             free: self.cursor_step,
             timebase: self.timebase,
@@ -1870,12 +1909,9 @@ impl Capture {
             None => (a.is_some(), self.state.selection.is_some()),
         };
         // The trim just made, which Clear takes back before the marks.
-        let trim = self.last_trim.map(|c| {
-            let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
-            let name = (typed.into_iter().find(|n| n.0 == c))
-                .map_or_else(|| self.channels[c].name.clone(), |n| n.1);
-            format!("Clear the trim of {name}")
-        });
+        let trim = self
+            .last_trim
+            .map(|c| format!("Clear the trim of {}", self.named()[c].name));
         // Whether `copied` will hold a line: the cursor line needs A, and with A unplaced the
         // panel's only line is the selection's.
         let copyable = cursor || (open && span);

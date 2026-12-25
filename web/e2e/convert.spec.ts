@@ -524,6 +524,16 @@ async function noteAtA(page: Page, label: string): Promise<void> {
   await expect(page.locator("#note-problem")).toBeHidden();
 }
 
+/** What each question the page asks says; `answer` is given to it. */
+function asked(page: Page, answer: { yes: boolean }): string[] {
+  const said: string[] = [];
+  page.on("dialog", (d) => {
+    said.push(d.message());
+    void (answer.yes ? d.accept() : d.dismiss());
+  });
+  return said;
+}
+
 /** A Logic MSO export of ten edges on digital_0, 1 µs apart from 100 µs on, and of analog_0, which
  * begins 5 µs before it. */
 function earlyAnalog(dir: string): string {
@@ -738,6 +748,55 @@ test("Save gives one file with the notes in it, as tickwave bundle writes it, on
   await page.locator("#files").setInputFiles(join(dir, "demo-logic.tickwave"));
   await page.locator("#edit").click();
   await expect(page.locator("#notes .pick .what")).toHaveText([/^kept · Kept$/]);
+});
+
+test("Shape again asks before it puts away a note on the recording saved", async ({ page }) => {
+  const answer = { yes: false };
+  const said = asked(page, answer);
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await saveConverted(page);
+  const view = page.locator("#stage tickwave-view");
+  await noteAtA(page, "Since");
+  await fromPageMenu(page, "stage", "Shape again");
+  await expect.poll(() => said).toEqual(["The annotations have changes that aren't saved. Shape again and lose them?"]);
+  await expect(view).not.toHaveAttribute("shaping");
+  await expect(page.locator("#notes .pick .what")).toHaveText([/Since$/]);
+  answer.yes = true;
+  await fromPageMenu(page, "stage", "Shape again");
+  await expect(view).toHaveAttribute("shaping", "");
+  // Nothing is left to lose: saved, it shapes again with no question.
+  await save(page);
+  await expect(view).not.toHaveAttribute("shaping");
+  await fromPageMenu(page, "stage", "Shape again");
+  await expect(view).toHaveAttribute("shaping", "");
+  expect(said).toHaveLength(2);
+});
+
+test("a decoder alone on a capture is asked about before another is opened or added, and stays through Save and Shape again", async ({ page }) => {
+  const said = asked(page, { yes: false });
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const view = page.locator("#stage tickwave-view");
+  const decoders = () => view.evaluate((v) => ((v as unknown as { decoders?: { decoder: string }[] }).decoders ?? []).map((d) => d.decoder));
+  const d = await addFrom(view, "clock", /^Clock$/);
+  await d.locator("select").first().selectOption({ index: 1 });
+  await d.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(decoders).toEqual(["clock"]);
+  await page.getByText("Open another recording").click();
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
+  await page.locator("#add-files").setInputFiles(join(REPO, "web/fixtures/energy.tickwave"));
+  await expect.poll(() => said).toEqual([
+    "The annotations have changes that aren't saved. Open another recording and lose them?",
+    "The annotations have changes that aren't saved. Add another recording and lose them?",
+  ]);
+  expect(await decoders()).toEqual(["clock"]);
+  await save(page);
+  await expect(view).not.toHaveAttribute("shaping");
+  await fromPageMenu(page, "stage", "Shape again");
+  await expect(view).toHaveAttribute("shaping", "");
+  await expect.poll(decoders).toEqual(["clock"]);
 });
 
 test("a recording from this computer with a sidecar beside it, as it came: the editor's own button saves the sidecar, and its ▾ puts it in the recording", async ({ page }) => {

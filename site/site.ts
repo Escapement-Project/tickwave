@@ -292,6 +292,7 @@ function openPage(): void {
     if (annotations) view.setAttribute("annotations", annotations);
     if (persistence) view.setAttribute("persistence", persistence);
     view.setAttribute("open", "");
+    view.setAttribute("wheel", "zoom");
     const sidecar: string[] = [];
     let saying = false;
     view.addEventListener("tickwave-error", (e) => {
@@ -363,8 +364,13 @@ function openPage(): void {
     }
   }
 
-  /** Whether to go on when another recording would put away unsaved annotations. */
-  const leaveEdits = () => !editor?.unsaved || confirm("The annotations have changes that aren't saved. Open another recording and lose them?");
+  /** Whether to go on where `what` puts away annotations or decoders that aren't saved. */
+  const leaveEdits = (what = "Open another recording") => !editor?.unsaved || confirm(`The annotations have changes that aren't saved. ${what} and lose them?`);
+  function shapeAgain(): void {
+    if (!leaveEdits("Shape again")) return;
+    if (inputs.length >= 2) void showMerge();
+    else shapeCapture();
+  }
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -1063,7 +1069,7 @@ function openPage(): void {
     const tables = editor?.tables() ?? [];
     const text = editor?.text ?? null;
     // Not read yet, as just after Shape again: the notes kept from the last Save stay.
-    if (text !== null) captureNotes = notes.length > 0 ? new File([text], `${stem}.annotations.toml`) : null;
+    if (text !== null) captureNotes = notes.length > 0 || tables.length > 0 ? new File([text], `${stem}.annotations.toml`) : null;
     const info = captureInfo;
     if ((notes.length === 0 && tables.length === 0) || !info || !shapedView) return null;
     const shape = shapedView.shape;
@@ -1318,7 +1324,7 @@ function openPage(): void {
   /** Files added to merge with what the stage shows: a recording joins as it is, with its
    * sidecar's files, and a capture converts whole first. */
   async function add(list: File[], folder: string | null): Promise<void> {
-    if (!leaveEdits()) return;
+    if (!leaveEdits("Add another recording")) return;
     clear();
     const a = added(list.map((f) => f.name), folder);
     if (a.add === "unzip") {
@@ -1521,6 +1527,8 @@ function openPage(): void {
     inputs = [];
     merged = null;
     if (last.from) {
+      // The notes kept are the first capture's, whichever stays.
+      if (last.from.converted !== capture) captureNotes = null;
       ({ kind, files, described: lastDescribed, converted: capture } = last.from);
       stem = last.stem;
       show(last.from.described);
@@ -1600,7 +1608,7 @@ function openPage(): void {
     "stage",
     "More for the recording",
     () => [
-      { label: "Shape again", disabled: result === null || (capture === null && inputs.length < 2), run: () => (inputs.length >= 2 ? void showMerge() : shapeCapture()) },
+      { label: "Shape again", disabled: result === null || (capture === null && inputs.length < 2), run: shapeAgain },
       { label: "Trim every channel to the selection", disabled: !making(), run: trimAll },
       { label: "Use the setup of a recording…", disabled: !making() || inputs.length >= 2, run: () => setupFiles.click() },
     ],

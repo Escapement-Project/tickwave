@@ -79,6 +79,8 @@ export interface PersistenceHost {
   timelineKey(): void;
   /** What the plot is, for its accessible name; null gives it back to the timeline. */
   label(said: string | null): void;
+  /** Whether the plain wheel zooms with no press first. */
+  wheelAtOnce(): boolean;
   /** Says how the wheel zooms, as the timeline does. */
   hint(): void;
   emit(name: string, detail: unknown): void;
@@ -1045,7 +1047,7 @@ export class PersistenceView {
       inset: INSET,
       traces: () => this.#rowTraces(),
       boxTop: () => this.#overlay.getBoundingClientRect().top,
-      wheelZooms: () => this.#wheelZooms,
+      wheelZooms: () => this.#wheelZooms || this.#host.wheelAtOnce(),
       frozen: () => false,
       pressed: () => (this.#reading.hidden = true),
       set: (ranges, step) => this.#setRanges(ranges, step === "gesture" ? null : step === "step" ? SETTLE_MS : 0),
@@ -1161,7 +1163,8 @@ export class PersistenceView {
         if (!l) return;
         const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? l.width : 1;
         const [dx, dy] = [e.deltaX * unit, e.deltaY * unit];
-        if (e.ctrlKey || e.metaKey || (this.#wheelZooms && !e.shiftKey && Math.abs(dy) >= Math.abs(dx))) {
+        const plain = this.#wheelZooms || (this.#host.wheelAtOnce() && this.#local(e).x >= l.plotLeft);
+        if (e.ctrlKey || e.metaKey || (plain && !e.shiftKey && Math.abs(dy) >= Math.abs(dx))) {
           e.preventDefault();
           this.#zoomBy(Math.exp(dy * 0.004), this.#local(e).x, SETTLE_MS);
           return;

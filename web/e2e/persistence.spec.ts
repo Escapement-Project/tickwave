@@ -300,6 +300,21 @@ async function shownAt(page: Page, view: Locator): Promise<[number, number]> {
   return [ns(m[1]), ns(m[2])];
 }
 
+test('under wheel="zoom" the plain wheel zooms a persistence view with no click first', async ({ page }) => {
+  const view = await open(page);
+  await view.evaluate((v) => v.setAttribute("persistence", "data"));
+  await view.evaluate((v) => (v as View).settled());
+  const whole = await drawn(view);
+  const middle = await at(view, 0.5, "row");
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.wheel(0, -300);
+  await expect(view.locator(".hint")).toHaveClass(/shown/);
+  expect(await drawn(view)).toBe(whole);
+  await view.evaluate((v) => v.setAttribute("wheel", "zoom"));
+  await page.mouse.wheel(0, -300);
+  await expect.poll(() => drawn(view)).not.toBe(whole);
+});
+
 test("a persistence view's mouse: the wheel zooms and pans, a drag pans, a drag on the axis or a Shift-drag selects, a click places a cursor and Shift+Enter places B", async ({ page }) => {
   const view = await open(page);
   const timeline = await view.evaluate((v) => [(v as View).window, (v as View).cursors, (v as View).selection]);
