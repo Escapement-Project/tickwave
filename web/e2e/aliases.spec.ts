@@ -25,6 +25,12 @@ const LATE = { start: 48_015_637, end: 48_027_114, label: "A late read: Read AP 
 /** late-read's anchor, and late-none's. */
 const LATE_ANCHOR = 48_015_758;
 const LATE_NONE = 48_015_759;
+/** late-read's item, cited without an alias, and a citation a tick past its anchor, which no
+ * item holds. */
+const CITED = `wire/transfer/${LATE_ANCHOR}`;
+const NONE = `wire/transfer/${LATE_NONE}`;
+/** The item's own label: late-read's, without the alias's. */
+const ITEM = LATE.label.replace("A late read: ", "");
 /** 60 µs around late-read. */
 const AROUND = encodeURIComponent("47990000 48050000");
 /** ink-2, which an alias's note takes, blue; the attention ink, a missing one's, red. */
@@ -158,9 +164,10 @@ test.describe("a view", () => {
     await expect.poll(async () => (await band(view, ERRORS)).inked).toBeGreaterThan(0);
     await expect
       .poll(async () => {
+        // The pass reaches late-read near the recording's end.
         const b = await band(view, "lane");
         return [b.blue, b.red > red];
-      })
+      }, { timeout: 30_000 })
       .toEqual([0, true]);
     // Set back: the record's again, current, the window as it was.
     await setRecipe(view, text);
@@ -219,14 +226,29 @@ test.describe("a view", () => {
 });
 
 test("settled waits for an alias the decode record is still deriving", async ({ page }) => {
-  // The first 60 reads wait 80 ms each, while the record's chain derives the items cited from its
-  // start.
-  await open(page, `view&window=${AROUND}&style=${STYLE}&inset=late-none&tag=${tag()}&after=0&until=60&stall=80`);
-  const [view, inset] = [page.locator("#v"), page.locator("#i0")];
-  await settled(view);
-  // late-read current, and late-none missing.
-  const b = await band(view, "lane");
-  expect([b.blue > 20, b.red > 0]).toEqual([true, true]);
+  // The view shows the recording's start, whose chain reads the first blocks alone. The record's
+  // chain derives the cited read and late-none from blocks past the first half, each held 50 ms, so it
+  // outlasts everything else settled() waits for.
+  const half = statSync(RECORD).size / 2;
+  let held = 0;
+  await page.route("**/swd-long-aliases.record.tickwave*", async (route) => {
+    const from = Number(/^bytes=(\d+)-/.exec(route.request().headers()["range"] ?? "")?.[1] ?? 0);
+    if (from > half) {
+      held++;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await route.continue();
+  });
+  await open(page, `view&window=${encodeURIComponent("0 60000")}&ref=${CITED}&inset=late-none`);
+  const [view, ref, inset] = [page.locator("#v"), page.locator("#r"), page.locator("#i0")];
+  // Read in the task settled() resolves in: the view describes a reference by its item's label.
+  const described = await view.evaluate(async (v) => {
+    await (v as unknown as { settled(): Promise<void> }).settled();
+    return document.getElementById("r")!.getAttribute("aria-description");
+  });
+  await expect(ref).toHaveAttribute("aria-description", ITEM);
+  expect(described).toBe(ITEM);
+  expect(held, "blocks held").toBeGreaterThan(20);
   await settled(inset);
   expect(await inset.evaluate((i) => i.shadowRoot!.querySelector(".decoded-note")!.textContent)).toMatch(/^missing, /);
 });
@@ -456,16 +478,18 @@ test("an alias's inset lays out only the rows and lanes its span holds, and keep
     return n;
   });
   expect(inked, "the transfer's box in the last lane").toBeGreaterThan(0);
-  // Zoomed in within its span, the write's inset keeps its rows.
+  // Zoomed in on its request, where nothing is on the acknowledge check's row, the write's inset
+  // keeps its rows.
   await page.goto("/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/c11-rows.annotations.toml&annotation=write");
   const inset = page.locator("#i");
   await settled(inset);
   const b = (await inset.locator("canvas").boundingBox())!;
-  await page.mouse.move(b.x + b.width * 0.6, b.y + 40);
+  await page.mouse.move(b.x + b.width * 0.15, b.y + 40);
   await page.keyboard.down("Control");
-  await page.mouse.wheel(0, -300);
+  await page.mouse.wheel(0, -900);
   await page.keyboard.up("Control");
-  await expect.poll(() => inset.evaluate((i) => (i as unknown as { zoomed: unknown }).zoomed)).not.toBeNull();
+  // The request is its first 8 µs, its acknowledge's turnaround after it.
+  await expect.poll(() => inset.evaluate((i) => (i as unknown as { zoomed: { end: number } | null }).zoomed?.end ?? Infinity)).toBeLessThan(377_230_978 + 8000);
   await settled(inset);
   expect(await height(inset)).toBe(heights.write);
 });
@@ -641,12 +665,6 @@ test("a chart's point citing an alias opens its inset, which loads decoding as i
 });
 
 test.describe("a decoded item cited directly", () => {
-  /** late-read's item, cited without an alias, and a citation a tick past its anchor, which no
-   * item holds. */
-  const CITED = `wire/transfer/${LATE_ANCHOR}`;
-  const NONE = `wire/transfer/${LATE_NONE}`;
-  /** The item's own label: late-read's, without the alias's. */
-  const ITEM = LATE.label.replace("A late read: ", "");
   const note = (inset: Locator) =>
     inset.evaluate((i) => {
       const n = i.shadowRoot!.querySelector<HTMLElement>(".decoded-note")!;

@@ -252,17 +252,29 @@ test.describe("at rest", () => {
       await route.fulfill({ status: 500 });
     });
     const c3 = page.locator("#c3");
+    // Each fetch the page makes, as the page has it answered.
+    await page.evaluate(() => {
+      const w = window as unknown as { answered: string[] };
+      w.answered = [];
+      const real = window.fetch;
+      window.fetch = async (...a) => {
+        const r = await real(...a);
+        setTimeout(() => w.answered.push(new URL(r.url).pathname));
+        return r;
+      };
+    });
     await c3.evaluate((c) => {
       c.setAttribute("src", "/fixtures/slow.chart.json");
       c.setAttribute("src", "/fixtures/figure1.chart.json");
     });
-    await page.waitForTimeout(900);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { answered: string[] }).answered)).toContain("/fixtures/slow.chart.json");
     await expect(c3.locator(".tw-notice")).toBeHidden();
-    // Asked for again after it failed, it is fetched again.
+    // Asked for again, it says why it failed; named again after that, it is fetched again.
     await c3.evaluate((c) => c.setAttribute("src", "/fixtures/slow.chart.json"));
+    await expect(c3.locator(".tw-notice")).toBeVisible();
     await expect(c3.locator(".tw-notice")).toContainText("HTTP 500");
     await c3.evaluate((c) => {
-      c.setAttribute("src", "/fixtures/figure1.chart.json");
+      c.removeAttribute("src");
       c.setAttribute("src", "/fixtures/slow.chart.json");
     });
     await expect.poll(() => calls).toBe(3);
@@ -337,7 +349,7 @@ test.describe("at rest", () => {
       await document.fonts.ready;
       const w = window as unknown as { redraws: number };
       w.redraws = 0;
-      new MutationObserver(() => w.redraws++).observe(document.querySelector("#c1 svg.tw-plot")!, { childList: true });
+      new MutationObserver(() => w.redraws++).observe(document.querySelector("#c1 svg.tw-plot")!, { childList: true, subtree: true });
     });
     await page.evaluate(() => (document.documentElement.dataset.face = "night"));
     await expect.poll(() => line.evaluate((p) => getComputedStyle(p).stroke)).toBe("rgb(26, 163, 132)");
@@ -354,7 +366,7 @@ test.describe("at rest", () => {
       await document.fonts.ready;
       const w = window as unknown as { redraws: number };
       w.redraws = 0;
-      new MutationObserver(() => w.redraws++).observe(document.querySelector("#c1 svg.tw-plot")!, { childList: true });
+      new MutationObserver(() => w.redraws++).observe(document.querySelector("#c1 svg.tw-plot")!, { childList: true, subtree: true });
     });
     const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     // What the project's header does as the page scrolls and as it wraps.
@@ -392,7 +404,9 @@ test.describe("at rest", () => {
     });
     expect(errors[0]).toBe("/fixtures/missing.chart.json: HTTP 404");
     expect(errors[1].split("\n")[0]).toBe('format: "tickwave-chart/2", not "tickwave-chart/1"');
-    await expect(page.locator("body > tickwave-chart .tw-notice")).toHaveText(["/fixtures/missing.chart.json: HTTP 404", 'format: "tickwave-chart/2", not "tickwave-chart/1"']);
+    const notices = page.locator("body > tickwave-chart .tw-notice");
+    for (const k of [0, 1]) await expect(notices.nth(k)).toBeVisible();
+    await expect(notices).toHaveText(["/fixtures/missing.chart.json: HTTP 404", 'format: "tickwave-chart/2", not "tickwave-chart/1"']);
   });
 });
 
@@ -462,11 +476,19 @@ test("a highlight set while the sweep plays ends it at once", async ({ page }) =
 });
 
 test("data set on the element before the module defines it still draws", async ({ page }) => {
-  await page.goto(PAGE);
-  const data = await page.evaluate(async () => (await fetch("/fixtures/figure1.chart.json")).json());
-  await page.setContent(`<link rel="stylesheet" href="/dist/site/tokens.css"><tickwave-chart id="early" sweep="off"></tickwave-chart>`);
-  await page.evaluate((data) => ((document.getElementById("early") as HTMLElement & { data: unknown }).data = data), data);
-  await page.addScriptTag({ url: "/dist/tickwave-chart.js", type: "module" });
+  // A page without the module until its define().
+  await page.goto("/e2e/pages/chart-reserve.html");
+  const defined = await page.evaluate(async () => {
+    const data: unknown = await (await fetch("/fixtures/figure1.chart.json")).json();
+    const chart = document.createElement("tickwave-chart") as HTMLElement & { data: unknown };
+    chart.id = "early";
+    chart.setAttribute("sweep", "off");
+    chart.data = data;
+    document.body.append(chart);
+    return customElements.get("tickwave-chart") !== undefined;
+  });
+  expect(defined).toBe(false);
+  await page.evaluate(() => (window as unknown as { define(): Promise<unknown> }).define());
   await expect(page.locator('#early g.tw-series[data-series="clang"] circle.tw-pt')).toHaveCount(7);
 });
 
@@ -802,6 +824,8 @@ test.describe("evidence", () => {
     await page.evaluate(() => document.addEventListener("tickwave-evidence", (e) => e.preventDefault(), { once: true }));
     const last = await point(page, 2);
     await page.mouse.move(last.x, last.y);
+    // Its inset there, the elements that open the view are.
+    await expect(page.locator("#c .tw-pop tickwave-inset")).toHaveAttribute("annotation", "dpidr-read");
     await page.mouse.click(last.x, last.y);
     expect(await evidence(page)).toHaveLength(1);
     await expect(page.locator("#c .tw-pop")).toBeHidden();

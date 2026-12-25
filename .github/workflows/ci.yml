@@ -1,8 +1,8 @@
 # The test suites, on every push to main, every pull request and every group the merge queue tests:
 # the Rust workspace, the browser build with its unit and browser tests and the converter with its
 # viewer, each fuzz target over its seeds, and the copies of the design system's files. A release
-# runs it first (release.yml). The tests that need web/fixtures-local or web/dev/vendor skip here,
-# and the fuzz targets only replay their seeds.
+# runs it first (release.yml). The unit test that needs web/fixtures-local skips here, and the fuzz
+# targets only replay their seeds.
 name: ci
 
 on:

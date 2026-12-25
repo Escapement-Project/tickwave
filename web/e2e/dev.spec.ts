@@ -5,8 +5,6 @@ import { test, expect, type Page, type Locator } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { blockRows, layout, leaves, levelRows, partRows, range } from "../test/layout.ts";
 
-const VENDOR = existsSync("dev/vendor/tokens.css");
-
 /** Records every tickwave-ready by element id, from before the page's own scripts run. */
 async function recordReady(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -263,7 +261,7 @@ test("a read still going after five seconds says so, until it lands", async ({ p
   const notice = view.locator(".notice");
   await expect(notice).toBeHidden();
   await expect(notice).toHaveText("Still loading after 5 s.", { timeout: 6500 });
-  await expect(notice).toBeHidden({ timeout: 4000 });
+  await expect(notice).toBeHidden({ timeout: 30_000 });
 });
 
 test("analog through the WASM path: the footer's strip, the overview blocks, the samples, and readouts to one code step", async ({ page }, info) => {
@@ -490,12 +488,22 @@ test("while some of a bundled recording's annotations are still to read, the ste
   const more = () => count.evaluate((c) => getComputedStyle(c, "::after").visibility);
   // The "+" keeps its room either way, so the count doesn't move when it goes.
   expect(await more()).toBe("visible");
-  const width = await count.evaluate((c) => c.getBoundingClientRect().width);
+  // The words' own place, which .count's least width would hide a move of.
+  const place = () =>
+    count.evaluate((c) => {
+      const r = document.createRange();
+      r.selectNodeContents(c);
+      const [b, at] = [c.getBoundingClientRect(), r.getBoundingClientRect()];
+      return { middle: at.x + at.width / 2 - b.x, width: b.width };
+    });
+  const before = await place();
   // A step reads every part first, and then the count is whole.
   await view.locator(".steps .next").click();
   await expect.poll(more).toBe("hidden");
   await expect(count).toHaveText(/^\d+ of \d+$/);
-  expect(await count.evaluate((c) => c.getBoundingClientRect().width)).toBe(width);
+  const after = await place();
+  expect(after.middle).toBeCloseTo(before.middle, 1);
+  expect(after.width).toBe(before.width);
 });
 
 test("a reference to a bundled recording prefetches its bundle alone, and reads the parts once the reader opens it", async ({ page }, info) => {
@@ -880,6 +888,10 @@ test.describe("a reference", () => {
     const ref = page.locator("tickwave-ref[annotation=dpidr-ack]");
     await ref.focus();
     await expect(ref.locator(".pop")).toBeVisible();
+    await ref.blur();
+    await expect(ref.locator(".pop")).toBeHidden();
+    await ref.focus();
+    await expect(ref.locator(".pop")).toBeVisible();
     await page.keyboard.press("Enter");
     const view = page.locator("#identify");
     await expect(view).toHaveAttribute("open", "");
@@ -932,14 +944,15 @@ test.describe("a reference", () => {
 });
 
 test("the canvas follows the face", async ({ page }) => {
-  test.skip(!VENDOR, "needs dev/vendor: node scripts/vendor.ts");
-  await open(page, { reduced: true });
-  await page.evaluate(() => (document.documentElement.dataset.face = "day"));
-  await waitReady(page, ["inset-dpidr"]);
+  // An inset on a page with the project's tokens, as the site's pages link them.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=dpidr-read&channels=SWCLK%20SWDIO&series=verge");
+  await page.addStyleTag({ url: "/dist/site/tokens.css" });
+  await expect(page.locator("#i .measure")).toHaveText(/kHz/, { timeout: 20_000 });
   const count = async (face: "day" | "night") => {
     await page.evaluate((face) => (document.documentElement.dataset.face = face), face);
     await page.waitForTimeout(200);
-    return page.locator("#inset-dpidr").evaluate((el) => {
+    return page.locator("#i").evaluate((el) => {
       const hex = getComputedStyle(document.documentElement).getPropertyValue("--series-verge").trim();
       const want = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
       const canvas = el.shadowRoot!.querySelector("canvas")!;

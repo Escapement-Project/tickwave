@@ -8,8 +8,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fours, saleaeAnalog } from "../test/saleae.ts";
-
-const FONTS = "--font-text: 'DejaVu Sans', sans-serif; --font-figures: 'C059', serif";
+import { FONTS, addTall } from "./fonts.ts";
 
 /** Holds each count, period and analog statistic read back by `ms`, so the readout waits for them. */
 async function holdCounts(page: Page, ms: number): Promise<void> {
@@ -69,6 +68,7 @@ async function holdFirst(page: Page, ops: string[], ms: number): Promise<void> {
 }
 
 async function ready(page: Page, src?: string): Promise<Locator> {
+  await addTall(page);
   await page.goto(`/e2e/pages/view.html?open&style=${encodeURIComponent(FONTS)}${src ? `&src=${src}` : ""}`);
   const view = page.locator("#v");
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
@@ -229,38 +229,35 @@ test("Clear makes the readout's first line no taller", async ({ page }) => {
 });
 
 /** A readout overtaken while it waits for a cursor's reading says nothing once its reading comes:
- * a selection's readout waits, cursor A is placed, then B with the reading B's line waits for
- * held, then A again, which clears B. The readout stays A's alone. */
-async function overtaken(page: Page, src: string | undefined, ops: string[]): Promise<void> {
+ * cursor A's waits for one of `ops`, held, as cursor B is placed, whose readout, the last line of
+ * which holds `last`, stays as it is. */
+async function overtaken(page: Page, src: string | undefined, ops: string[], last: string): Promise<void> {
   const view = await ready(page, src);
   const readout = view.locator(".readout");
-  await select(page, view, 0.45, 0.8);
-  await expect(readout).toContainText("Selection", { timeout: 10_000 });
   const box = (await view.locator(".plot").boundingBox())!;
   // The first row's middle, from the handle at its lower edge.
   const handle = (await view.locator('[part="row-handle"]').first().boundingBox())!;
   const y = (box.y + handle.y + handle.height / 2) / 2;
   const click = (share: number) => page.mouse.click(box.x + box.width * share, y);
+  await holdFirst(page, ops, 2000);
   await click(0.5);
-  await expect(readout).toContainText("A ");
-  await holdFirst(page, ops, 1500);
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { cursors: { a: number | null } }).cursors.a)).not.toBeNull();
   await click(0.6);
-  await click(0.55);
-  await expect.poll(() => readout.textContent(), { timeout: 10_000 }).not.toContain("B ");
-  await page.waitForTimeout(300);
+  await expect(readout.locator(":scope > .line").last()).toContainText(last, { timeout: 10_000 });
   const shown = await readout.textContent();
-  // Past the hold: B's readout has its reading, and goes no further.
-  await page.waitForTimeout(2000);
+  expect(shown).toContain("B ");
+  // Past the hold: A's readout has its reading, and goes no further.
+  await page.waitForTimeout(2500);
   expect(await readout.textContent()).toBe(shown);
 }
 
 test("a readout overtaken while an analog channel's value at a cursor is read leaves the next one's lines", async ({ page }) => {
   // Its analog rows alone: no digital row's read after the value's would stop it.
-  await overtaken(page, "fixtures/energy.tickwave&channels=V%20I", ["samples"]);
+  await overtaken(page, "fixtures/energy.tickwave&channels=V%20I", ["samples"], "I");
 });
 
 test("a readout overtaken while a digital channel's pulse at a cursor is read leaves the next one's lines", async ({ page }) => {
-  await overtaken(page, undefined, ["edges"]);
+  await overtaken(page, undefined, ["edges"], "from A to B");
 });
 
 test("a readout overtaken while a selection's edges are counted leaves the next one's lines", async ({ page }) => {

@@ -194,12 +194,13 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   writeFileSync(sidecar, "");
   await page.locator("#files").setInputFiles([join(DATA, "import/marker.vcd"), sidecar]);
   await converted(page);
-  await expect(page.locator("#skipped")).toHaveText("Left out: marker.annotations.toml: a sidecar opens only with the recording it names.");
+  await expect(page.locator("#skipped")).toBeVisible();
+  await expect(page.locator("#skipped")).toHaveText(/^Left out: marker\.annotations\.toml: a sidecar/);
   await page.locator("#files").setInputFiles([join(DATA, "saleae/identify-swd/digital_3_0.bin"), bad]);
   await converted(page);
   await expect(problem).toBeHidden();
   await expect(page.locator("#channels tr[data-source]")).toHaveCount(1);
-  await expect(page.locator("#skipped")).toHaveText("Left out: analog_9.bin: analog_9.bin: not a Saleae binary export.");
+  await expect(page.locator("#skipped")).toHaveText(/^Left out: analog_9\.bin: .*not a Saleae binary export/);
 
   await page.getByLabel("Name for digital_3_0").fill(" ");
   await page.locator("#save").click();

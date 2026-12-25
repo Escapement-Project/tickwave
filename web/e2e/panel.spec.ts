@@ -1805,8 +1805,10 @@ test("an open selection ignores a late reply after it is cleared", async ({ page
   await page.evaluate(() => document.body.setAttribute("data-hold", ""));
   await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end + 100), READ);
   await expect(page.locator("body")).toHaveAttribute("data-held", "");
+  // A reply that says other than the last did, which would show were it taken.
   await view.evaluate((v) => {
     (v as unknown as { selectedItem: null }).selectedItem = null;
+    document.body.setAttribute("data-status", "a late reply");
     document.dispatchEvent(new Event("release"));
   });
   await settled(view);

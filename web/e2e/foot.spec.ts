@@ -4,8 +4,8 @@
 // the text's, as a host page's may be, so a line that held only the text's font would grow.
 
 import { test, expect, type Page } from "@playwright/test";
+import { FONTS, addTall } from "./fonts.ts";
 
-const FONTS = "--font-text: 'DejaVu Sans', sans-serif; --font-figures: 'C059', serif";
 const INSET = (annotation: string) =>
   `/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=${annotation}`;
 
@@ -22,6 +22,7 @@ function boxes(page: Page) {
 }
 
 async function open(page: Page, annotation: string, caption: RegExp): Promise<void> {
+  await addTall(page);
   await page.goto(INSET(annotation));
   await page.locator("#i").evaluate((i, fonts) => i.setAttribute("style", `${i.getAttribute("style") ?? ""}; ${fonts}`), FONTS);
   await expect(page.locator("#i figcaption")).toHaveText(caption);

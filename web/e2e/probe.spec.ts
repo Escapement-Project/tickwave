@@ -98,22 +98,29 @@ test("where the plot is too short for the label's lines, it goes over the time a
 });
 
 test("a pulse whose edges lie past the data drawn is measured once the pointer rests", async ({ page }) => {
-  await page.goto(`${VIEW}?open`);
-  const view = page.locator("#v");
-  // 100 ns of SWDIO's 4.494 µs high pulse: its edges are far outside what the row reads.
-  await settle(view, 376_848_000, 376_848_100);
-  const seen = await labels(page, view, await xOf(view, 376_848_050), 400);
-  expect(seen.some((s) => s.startsWith("high 4.494 µs\nperiod "))).toBe(true);
+  // Opened on the span, so that a row holds no edge outside it, as the whole capture's draw would
+  // leave it holding them all.
+  const at = async (start: number, end: number, row: number) => {
+    await page.goto(`${VIEW}?open&window=${start}%20${end}`);
+    const view = page.locator("#v");
+    await settle(view);
+    const [top, bottom] = await rowSpan(view, row);
+    await page.mouse.move(await xOf(view, (start + end) / 2), (top + bottom) / 2);
+    await expect(probe(view)).toHaveText(/measuring…/);
+    await expect(probe(view)).not.toHaveText(/measuring…/, { timeout: 10_000 });
+    return read(view);
+  };
+  // 100 ns of SWDIO's 4.494 µs high pulse.
+  expect(await at(376_848_000, 376_848_100, 1)).toMatch(/^high 4\.494 µs\nperiod /);
   // Before SWCLK's first edge the pulse runs from the capture's start: no period to give.
-  await settle(view, 100_000_000, 100_001_000);
-  expect(await labels(page, view, await xOf(view, 100_000_500), 400)).toContain("high at least 376.719436 ms");
+  expect(await at(100_000_000, 100_001_000, 0)).toBe("high at least 376.719436 ms");
 });
 
 test("a pulse being measured goes on measuring as the pointer moves within it, and once measured reads at once anywhere in it", async ({ page }) => {
-  await page.goto(`${VIEW}?open`);
+  // 100 ns of SWDIO's 4.494 µs high pulse, opened on as above; SWDIO is the lower row.
+  await page.goto(`${VIEW}?open&window=376848000%20376848100`);
   const view = page.locator("#v");
-  // 100 ns of SWDIO's 4.494 µs high pulse, as above; SWDIO is the lower row.
-  await settle(view, 376_848_000, 376_848_100);
+  await settle(view);
   const [a, b] = await Promise.all([0, 1].map(async (i) => {
     const h = (await view.locator('[part="row-handle"]').nth(i).boundingBox())!;
     return h.y + h.height / 2;
@@ -122,6 +129,8 @@ test("a pulse being measured goes on measuring as the pointer moves within it, a
   const text = async () => ((await probe(view).isVisible()) ? await read(view) : "");
   // The pointer never rests: a step every 40 ms, under the 150 ms the view waits for a rest.
   const x0 = await xOf(view, 376_848_020);
+  await page.mouse.move(x0, y);
+  expect(await text()).toBe("high\nmeasuring…");
   let seen = "";
   for (let i = 0; i < 50 && !seen.startsWith("high 4.494 µs"); i++) {
     await page.mouse.move(x0 + (i % 20) * 2, y);
@@ -433,8 +442,8 @@ const INKED = (style = "") =>
   `${VIEW}?open&src=fixtures/energy.tickwave&series=t&style=${encodeURIComponent(`${style}; --ink: rgb(220, 0, 0); --series-t: rgb(0, 0, 230)`)}`;
 
 /** Over a viewport rect of the plot's canvas, once a frame has drawn what the pointer did: its ink
- * pixels, red and all but opaque, and the box they fill; its trace's, blue, and theirs; and the sum
- * of its pixels' alpha, which a wash, ink at a low alpha, raises. */
+ * pixels, red and all but opaque, and the box they fill; its trace's, blue, and theirs; the sum of
+ * its pixels' alpha, which a wash, ink at a low alpha, raises; and the share of them with any. */
 async function canvasIn(view: Locator, r: { x: number; y: number; width: number; height: number }) {
   return view.evaluate(async (v, r) => {
     await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
@@ -444,7 +453,7 @@ async function canvasIn(view: Locator, r: { x: number; y: number; width: number;
     const [x0, y0] = [Math.max(0, Math.round((r.x - b.x) * s)), Math.max(0, Math.round((r.y - b.y) * s))];
     const [w, h] = [Math.max(1, Math.min(c.width - x0, Math.round(r.width * s))), Math.max(1, Math.min(c.height - y0, Math.round(r.height * s)))];
     const d = c.getContext("2d")!.getImageData(x0, y0, w, h).data;
-    let [ink, trace, alphas] = [0, 0, 0];
+    let [ink, trace, alphas, any] = [0, 0, 0, 0];
     type Box = { x0: number; y0: number; x1: number; y1: number };
     let [box, traced]: (Box | null)[] = [null, null];
     const grow = (o: Box | null, x: number, y: number): Box =>
@@ -452,6 +461,7 @@ async function canvasIn(view: Locator, r: { x: number; y: number; width: number;
     for (let i = 0; i < d.length; i += 4) {
       const [red, g, blue, alpha] = [d[i], d[i + 1], d[i + 2], d[i + 3]];
       alphas += alpha;
+      if (alpha > 0) any++;
       if (alpha < 200) continue;
       const [x, y] = [b.x + (x0 + ((i / 4) % w)) / s, b.y + (y0 + Math.floor(i / 4 / w)) / s];
       if (red > blue + 80 && red > g + 80) {
@@ -462,7 +472,7 @@ async function canvasIn(view: Locator, r: { x: number; y: number; width: number;
         traced = grow(traced, x, y);
       }
     }
-    return { ink, trace, box, traced, alphas };
+    return { ink, trace, box, traced, alphas, covered: any / (w * h) };
   }, r);
 }
 
@@ -486,7 +496,7 @@ test("a row tall enough for the label inside it isn't washed while it is read, i
   // place.
   const edge = async (i: number) => {
     const [top] = await rowSpan(view, i);
-    return (await canvasIn(view, { x: p.x + 100, y: top + 5, width: 200, height: 4 })).alphas;
+    return canvasIn(view, { x: p.x + 100, y: top + 5, width: 200, height: 4 });
   };
   const named = async (i: number) => {
     const [top, end] = await rowSpan(view, i);
@@ -497,13 +507,14 @@ test("a row tall enough for the label inside it isn't washed while it is read, i
   const [top, end] = await rowSpan(view, 1);
   await page.mouse.move(p.x + p.width / 3, (top + end) / 2);
   await expect(probe(view)).toContainText("mA");
-  expect(await edge(1)).toBe(iEdge);
+  expect((await edge(1)).alphas).toBe(iEdge.alphas);
   expect(await named(1)).toBeGreaterThan(0);
-  // DIO0, 28 px: washed while read.
+  // DIO0, 28 px: washed while read, all across, not only where the pulse's marks draw.
   const [dTop, dEnd] = await rowSpan(view, 4);
   await page.mouse.move(p.x + p.width / 3, (dTop + dEnd) / 2);
   await expect(probe(view)).toBeVisible();
-  expect(await edge(4)).toBeGreaterThan(dioEdge);
+  expect(dioEdge.covered).toBeLessThan(0.3);
+  expect((await edge(4)).covered).toBeGreaterThan(0.8);
 });
 
 test("an analog reading marks its point over the trace in ink: a dot on a value, a bar over a range, nothing over lost samples", async ({ page }) => {

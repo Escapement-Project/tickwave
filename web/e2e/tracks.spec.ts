@@ -172,6 +172,9 @@ test("panned by half a window at a time, each of cJTAG's frames keeps the lane i
   });
   const view = await open(page, "src=fixtures/cjtag.record.tickwave&window=12000%2014000");
   await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), readFileSync("fixtures/cjtag.recipe.toml", "utf8"));
+  // The recording has no tables of its own: until the recipe's are bound, there is nothing for
+  // settled() to wait for, and the steps would pass before a decode answers for any of them.
+  await expect.poll(() => page.evaluate(() => Object.keys((window as unknown as { laid: object }).laid).length), { timeout: 20_000 }).toBeGreaterThan(0);
   await settled(view);
   await view.locator(".plot").focus();
   for (let k = 0; k < 6; k++) {
@@ -463,16 +466,24 @@ test("over a column of counts the tip says a click zooms in; once the window mov
   await page.keyboard.up("Control");
   await settled(view);
   await expect.poll(fits).toBe("fits");
-  // A click zooms in on the column: the wash keeps to a column of counts under the pointer, or
-  // goes where the track draws boxes there now.
+  // Moved until nothing is counted under the pointer, the wash goes; moved back, it comes back.
+  const { start, end } = await windowOf(view);
+  const move = (by: number) => view.evaluate((v, [a, b]) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(a, b), [start + by, end + by] as const);
+  await move(-200_000_000);
+  await settled(view);
+  await expect(wash).toBeHidden();
+  await move(0);
+  await settled(view);
+  await expect(wash).toBeVisible();
+  expect(await fits()).toBe("fits");
+  // A click zooms in on the column until the track draws its items as boxes: the wash goes.
   const before = await windowOf(view);
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.up();
   await expect.poll(async () => (await windowOf(view)).end - (await windowOf(view)).start, { timeout: 20_000 }).toBeLessThan(before.end - before.start);
   await settled(view);
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-  await expect.poll(fits).toBe("fits");
+  await expect(wash).toBeHidden();
 });
 
 test.describe("at 390 on a touch screen", () => {

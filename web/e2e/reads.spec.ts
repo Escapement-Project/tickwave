@@ -67,9 +67,27 @@ test("a reference scrolled into view asks for its recording's sidecar beside the
   const tag = tagOf("sidecar-ref", info);
   // The view and the reference below the fold, the view collapsed: the reference reads ahead.
   await page.goto(`/e2e/pages/view.html?below&tag=${tag}&after=0&stall=1500&annotations=${sidecar(tag)}`);
-  await page.waitForTimeout(200);
+  // A reference in sight, added after it, to another view of the recording: once its reads are out,
+  // any that the one below the fold had made would be too.
+  const near = tagOf("sidecar-near", info);
+  await page.evaluate(
+    ([near, annotations]) => {
+      const view = document.createElement("tickwave-view");
+      view.id = "w";
+      view.setAttribute("src", `../../fixtures/identify-swd.tickwave?tag=${near}`);
+      view.setAttribute("annotations", `../../${annotations}`);
+      document.getElementById("after")!.append(view);
+      const ref = document.createElement("tickwave-ref");
+      ref.setAttribute("for", "w");
+      ref.setAttribute("annotation", "dpidr-read");
+      ref.textContent = "the first read";
+      document.body.prepend(ref);
+    },
+    [near, decodeURIComponent(sidecar(near))],
+  );
+  await expect.poll(async () => (await log(near)).filter((e) => e.status !== 0).length, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
   expect(await log(tag)).toEqual([]);
-  await page.locator("tickwave-ref").scrollIntoViewIfNeeded();
+  await page.locator("tickwave-ref[for=v]").scrollIntoViewIfNeeded();
   expect(await footerHeldAtSidecar(tag)).toBe(true);
 });
 

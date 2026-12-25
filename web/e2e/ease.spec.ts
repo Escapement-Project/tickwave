@@ -137,13 +137,24 @@ test("a step during an ease goes on from where the last one was going, and an ar
   const view = await ready(page);
   const before = await win(view);
   const recorded = await record(view, 700);
-  await page.keyboard.press("+");
-  await page.waitForTimeout(50);
-  await page.keyboard.press("+");
-  const to = await win(view);
+  // The second and third keys from inside the page, on the first frame drawn on the way, so that the
+  // ease is under way at both, whatever the machine's load.
+  const { to, panned, drawn } = await view.evaluate(async (v, before) => {
+    const e = v as unknown as { e2eFactor: number; window: Span; tickAt(x: number): number };
+    const plot = v.shadowRoot!.querySelector(".plot")!;
+    const box = plot.getBoundingClientRect();
+    const now = () => (e.tickAt(box.left + box.width * 0.9) - e.tickAt(box.left + box.width * 0.4)) / 0.5 / e.e2eFactor;
+    const press = (key: string) => plot.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, composed: true }));
+    press("+");
+    while (now() > before * (1 - 1e-6)) await new Promise((r) => requestAnimationFrame(r));
+    const drawn = now();
+    press("+");
+    const to = e.window;
+    press("ArrowRight");
+    return { to, panned: e.window, drawn };
+  }, span(before));
+  expect(drawn, "the ease under way at the second key").toBeGreaterThan((span(before) / 1.6) * 1.001);
   expect(span(to)).toBeCloseTo(span(before) / 1.6 / 1.6, 0);
-  await page.keyboard.press("ArrowRight");
-  const panned = await win(view);
   expect(panned.start).toBeCloseTo(to.start + span(to) / 8, 0);
   expect(span(panned)).toBeCloseTo(span(to), 0);
   const spans = (await recorded()).drawn.map(([, s]) => s);
@@ -393,13 +404,25 @@ test("under reduced motion a zoom step jumps; the setting is read at each step",
 
 test("a step after three draws longer than a frame at 60 Hz jumps, an ease whose frames overrun ends there, and a step after a draw inside such a frame eases, as after draws longer than a frame at 240 Hz", async ({ page }) => {
   const view = await ready(page);
-  // Every draw clears the canvas first: a wait there of `ms` makes each draw take that long, 20 ms
-  // past a frame at 60 Hz, 8 ms past one at 240 Hz but inside one at 60. `e2eSlow` counts the
-  // draws made slow.
+  // The page's clock goes 16 ms a frame, and a draw takes no time by it but what `slow` adds: how
+  // long the draws take and how many frames an ease has are the test's alone, not the machine's.
+  await page.evaluate(() => {
+    const w = window as unknown as { e2eNow: number };
+    w.e2eNow = performance.now();
+    performance.now = () => w.e2eNow;
+    const frame = () => {
+      w.e2eNow += 16;
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  // Every draw clears the canvas first: `ms` added to the clock there makes each draw take that
+  // long, 20 ms past a frame at 60 Hz, 8 ms past one at 240 Hz but inside one at 60. `e2eSlow`
+  // counts the draws made slow.
   const slow = (ms: number) =>
     page.evaluate((ms) => {
       const c = CanvasRenderingContext2D.prototype as unknown as { clearRect: (...a: number[]) => void; e2eClear?: (...a: number[]) => void };
-      const w = window as unknown as { e2eSlow: number };
+      const w = window as unknown as { e2eSlow: number; e2eNow: number };
       c.e2eClear ??= c.clearRect;
       const clear = c.e2eClear;
       w.e2eSlow = 0;
@@ -407,8 +430,7 @@ test("a step after three draws longer than a frame at 60 Hz jumps, an ease whose
         ms > 0
           ? function (this: CanvasRenderingContext2D, ...a: number[]) {
               w.e2eSlow++;
-              const t = performance.now();
-              while (performance.now() - t < ms);
+              w.e2eNow += ms;
               clear.apply(this, a);
             }
           : clear;

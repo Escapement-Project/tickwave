@@ -171,11 +171,25 @@ test("a shared scale moves its traces as one and an own scale each by the same s
   const [railsWhole, loadWhole] = [await says(rails), await says(load)];
   expect(railsWhole).toBe("Scale of Rails, 1 V to 6 V");
   expect(loadWhole).toMatch(/^Scale of I \/ P, I .+ to .+, P .+ to .+$/);
+  // Where each rail is drawn at one place along the plot: the marks the pointer puts on its traces.
+  const canvas = (await view.locator("canvas").boundingBox())!;
+  const [row] = await rows(view);
+  const places = async () => {
+    await page.mouse.move(0, 0);
+    await expect(view.locator(".point:visible")).toHaveCount(0);
+    await page.mouse.move(canvas.x + canvas.width * 0.6, canvas.y + (row.top + row.bottom) / 2);
+    await expect(view.locator(".point:visible")).toHaveCount(3);
+    return view.locator(".point:visible").evaluateAll((ps) => ps.map((p) => p.getBoundingClientRect().y));
+  };
+  const whole = await places();
   // Down an eighth of each span: Rails 1.625 V to 6.625 V, labelled at its half volts inside, to
   // the tenth.
   await rails.focus();
   await page.keyboard.press("ArrowDown");
   await expect.poll(() => says(rails)).toBe("Scale of Rails, 2.0 V to 6.5 V");
+  const moved = (await places()).map((y, i) => y - whole[i]);
+  expect(moved[0]).toBeGreaterThan(3);
+  for (const by of moved) expect(by).toBeCloseTo(moved[0], 0);
   // Each trace of the other moves, both of its labels.
   await load.focus();
   await page.keyboard.press("ArrowDown");
@@ -223,10 +237,14 @@ test("values=\"fit\" fits each trace of an overlaid row to what it draws", async
   await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}&values=fit`);
   const view = page.locator("#v");
   await ready(view);
-  // The rails fitted together, about 1.8 V to 5 V, not the whole range's 1 V to 6 V; the load's
-  // each to its own.
+  // The rails fitted together, about 1.8 V to 5 V, not the whole range's 1 V to 6 V.
   await expect.poll(() => says(scaleOf(view, "Rails"))).not.toBe("Scale of Rails, 1 V to 6 V");
   await expect.poll(() => says(scaleOf(view, "Rails"))).toMatch(/^Scale of Rails, [12]\.\d+ V to [45]\.\d+ V$/);
+  // The load's each to its own: from 11 ms to 14 ms it draws about 120 mA and 394 mW, a small part
+  // of each trace's range, 0 mA to 150 mA and 0 mW to 400 mW.
+  await view.evaluate((v) => (v as unknown as { setWindow(a: string, b: string): void }).setWindow("11ms", "14ms"));
+  await ready(view);
+  await expect.poll(() => says(scaleOf(view, "I / P"))).toMatch(/^Scale of I \/ P, I 1[12]\d\.\d+ mA to 12\d\.\d+ mA, P 39\d\.\d+ mW to 39\d\.\d+ mW$/);
 });
 
 test("a reading of one line is written only when its words change, though placement measures its one-line form at every move", async ({ page }) => {
