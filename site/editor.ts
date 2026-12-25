@@ -55,6 +55,9 @@ export interface Editor {
   /** Puts `tables` in place of the file's decoders, which the view then runs. Where they can't go
    * in, the line beside Edit annotations says why. */
   decode(tables: readonly Analysis[]): Promise<void>;
+  /** The file's notes, and its notes and `[[decode]]` tables as last saved, none of either where it
+   * never was; null until the editor has read it. */
+  readonly standing: { readonly notes: readonly HandAnnotation[]; readonly saved: { readonly notes: readonly HandAnnotation[]; readonly tables: readonly Analysis[] } } | null;
   /** The view's shape changed: the list and the form show the notes where they are now drawn. */
   shaped(): void;
   /** The file's name. */
@@ -181,6 +184,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** The hand-written file as edited, and as last saved, downloaded or read. */
   let text: string | null = null;
   let saved: string | null = null;
+  /** What `saved` holds. */
+  const nothing = { notes: [] as readonly HandAnnotation[], tables: [] as readonly Analysis[] };
+  let savedHolds = nothing;
+  /** What the text `read` last gave holds, which the reader can have changed by the time it's saved. */
+  let readHolds = nothing;
+  const holds = () => ({ notes: hand, tables: decodeTables });
   let etag: string | null = null;
   let hand: HandAnnotation[] = [];
   /** A key for each of `hand`, which the note keeps as others are added, moved and deleted: a change
@@ -308,6 +317,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       saved = (sidecar.annotations || sidecar.file || bundled) && !sidecar.written ? read.text : null;
       hand = read.hand;
       keys = hand.map(() => ++lastKey);
+      savedHolds = saved === null ? nothing : holds();
     } catch (e) {
       // Said beside the button: the panel stays closed.
       state.textContent = `The sidecar can't be edited here: ${message(e)}`;
@@ -734,11 +744,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (text === null) return;
     say(problem, null);
     const body = text;
+    const held = holds();
     if (!sidecar.save) {
       const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([body], { type: "application/toml" })), download: ownName });
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 0);
-      saved = body;
+      [saved, savedHolds] = [body, held];
       done = `Downloaded ${ownName}`;
       showState();
       return;
@@ -756,7 +767,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     }
     if (r.ok) {
       etag = r.headers.get("ETag");
-      saved = body;
+      [saved, savedHolds] = [body, held];
       done = `Saved ${ownName}`;
       showState();
       if (!sidecar.annotations) {
@@ -809,8 +820,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     get name() {
       return ownName;
     },
+    get standing() {
+      return text === null ? null : { notes: hand, saved: savedHolds };
+    },
     bundled(kept, recording) {
-      saved = kept;
+      [saved, savedHolds] = [kept, readHolds];
       done = text === kept ? `Saved in ${recording}` : null;
       showState();
     },
@@ -824,6 +838,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         if (!(await starting)) starting = null;
       }
       await settled();
+      readHolds = holds();
       return text;
     },
     async decode(tables) {

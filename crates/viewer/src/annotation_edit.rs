@@ -470,6 +470,12 @@ impl Document {
         self.held
     }
 
+    /// The sidecar as last saved, which holds nothing where it never was, and the header it's
+    /// resolved against.
+    pub fn saved(&self) -> (Arc<Sidecar>, Arc<Header>) {
+        (Arc::clone(&self.baseline), Arc::clone(&self.header))
+    }
+
     /// How many notes the hand-written file holds.
     pub fn notes(&self) -> usize {
         self.entries.len()

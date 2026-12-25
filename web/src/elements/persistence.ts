@@ -31,6 +31,7 @@ import { browserKey } from "../keys.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { held, lineOf } from "./dom.ts";
 import { item, TAP_AGAIN } from "./readout.ts";
+import { wholeMarks, wholeTicks, type Showing } from "./showing.ts";
 import { valueScale } from "./value-scale.ts";
 
 export const PERSISTENCE_CSS = `
@@ -201,6 +202,14 @@ export class PersistenceView {
   /** The table shown; null while the timeline is. */
   get id(): string | null {
     return this.#id;
+  }
+
+  /** What the table shown shows, its times in ticks from each occurrence; null while the timeline
+   * is. */
+  get showing(): Showing["persistence"] {
+    if (this.#id === null) return null;
+    const { view, selection, cursors } = this.#plot;
+    return { id: this.#id, label: this.#table?.label ?? null, window: wholeTicks(view), selection: selection && wholeTicks(selection), cursors: wholeMarks(cursors) };
   }
 
   /** Shows the table `id` names, or with null the timeline as it was. An id the sidecar doesn't

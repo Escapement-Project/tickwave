@@ -71,6 +71,11 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 16px 10px; }
 .bar > span { display: inline-flex; }
 .bar [hidden], .bar > :empty { display: none; }
+/* Served by `tickwave open`: that a program read the page. Its room is kept, so nothing moves as it
+   comes. */
+.bar .read-mark { visibility: hidden; color: var(--ink-2); }
+.bar .read-mark.on { visibility: visible; }
+:root:not(.local) .read-mark { display: none; }
 .bar .shown { flex: 1 1 8em; min-width: 0; max-width: none; margin: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar .shown b { font-weight: 600; }
 .bar .button[aria-expanded="true"], .drop-down[open] > summary.button { background: var(--wash); border-color: var(--ink); }
@@ -80,6 +85,12 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .opened .drop-down > .sheet { position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; box-sizing: border-box; width: min(34em, 100vw - 32px); max-height: calc(100dvh - var(--header) - 80px); overflow: auto;
   background: var(--page); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; }
 .opened .opener > .sheet { left: 0; right: auto; width: min(46em, 100vw - 32px); }
+/* On a narrow screen a button can stand anywhere on its row: what it drops down keeps to the bar. */
+@media (max-width: 900px) {
+  .bar { position: relative; }
+  .opened .drop-down { position: static; }
+  .opened .drop-down > .sheet { left: 16px; right: 16px; width: auto; }
+}
 .opened .opener .open { margin-top: 0; }
 .drop-down .facts, .drop-down .share { margin: 0; }
 /* What the page says between the bar and the recording keeps the bar's edges. */

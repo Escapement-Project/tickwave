@@ -19,6 +19,7 @@ import { timeText } from "./editor-fields.ts";
 import { takeSetup, type Setup } from "./setup.ts";
 import { deriveForm, derivedAbout, operands, renamed } from "./derive.ts";
 import { attachEditor, edited, newSidecar, type Editor, type Sidecar } from "./editor.ts";
+import { answerAt, told } from "./viewing.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
 import { DEFAULTS, type ChannelInfo, type Derive, type Described, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
@@ -53,6 +54,29 @@ function problems(box: HTMLElement): { say: (lead: string, items?: string[]) => 
 /** A recording's facts as a definition list. */
 function showFacts(facts: HTMLElement, info: RecordingInfo, name: string): void {
   facts.replaceChildren(...recordingFacts(info, name).flatMap(([k, v]) => [Object.assign(document.createElement("dt"), { textContent: k }), Object.assign(document.createElement("dd"), { textContent: v })]));
+}
+
+/** Tells the reader that a program read what the page shows (`tickwave viewing`): the mark by Edit
+ * annotations, from the first time until the page closes, and a line of the details. */
+function readBy(facts: HTMLElement): { line(): void; read(): void } {
+  let last: string | null = null;
+  const line = () => {
+    const dd = facts.querySelector("dd.read-by") ?? Object.assign(document.createElement("dd"), { className: "read-by" });
+    if (!dd.parentElement) facts.append(Object.assign(document.createElement("dt"), { textContent: "Read by programs" }), dd);
+    dd.textContent = last === null ? "Not since the page opened" : `Last at ${last}, by tickwave viewing`;
+  };
+  return {
+    line,
+    read() {
+      last = new Date().toTimeString().slice(0, 8);
+      const said = `A program on this computer has read what this page shows. Last at ${last}.`;
+      const mark = byId("read-mark");
+      mark.classList.add("on");
+      mark.setAttribute("aria-label", said);
+      mark.title = said;
+      line();
+    },
+  };
 }
 
 /** The files of a dropped folder, read from its entries; or the dropped files themselves. */
@@ -126,6 +150,7 @@ function openPage(): void {
   /** Where `tickwave open` takes the sidecar's hand-written file back. */
   const saveTo = local ? new URLSearchParams(location.search).get("save") : null;
   let editor: Editor | null = null;
+  const programs = local ? readBy(facts) : null;
 
   // The menus of the page's split controls, as the view's are.
   document.head.append(Object.assign(document.createElement("style"), { textContent: MENU_CSS }));
@@ -330,6 +355,7 @@ function openPage(): void {
     }
     if (token !== opened) return;
     showFacts(facts, info, name);
+    programs?.line();
     const view = document.createElement("tickwave-view");
     view.setAttribute("src", src);
     if (annotations) view.setAttribute("annotations", annotations);
@@ -1884,6 +1910,12 @@ function openPage(): void {
     // A local recording goes by its file's name, not by the address it is served at.
     const name = local ? fileNameOf(new URL(src, location.href)) : src;
     void open(src, q.get("annotations"), name, true, undefined, q.get("annotation"), q.get("window"), null, {}, q.get("persistence"));
+    if (programs) {
+      // Beside the recording, under the address only this run's page has.
+      const at = new URL(".", new URL(src, location.href));
+      at.protocol = "ws:";
+      answerAt(at, (used) => told(here.querySelector("tickwave-view"), editor, used), programs.read);
+    }
   }
 }
 

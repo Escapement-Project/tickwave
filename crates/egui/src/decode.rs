@@ -29,10 +29,10 @@ use egui::{
 };
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, citation};
-use escapement_tickwave_present::Kept;
 use escapement_tickwave_present::decoding::cite::Marker;
 use escapement_tickwave_present::decoding::persist::Feed;
 use escapement_tickwave_present::decoding::{Open, Read, ReadOf};
+use escapement_tickwave_present::{self as present, Kept};
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::{self as view, Recording};
@@ -376,6 +376,17 @@ impl Decode {
         (!why.is_empty()).then(|| why.join("; "))
     }
 
+    /// As `left_out`, each by its analysis's id.
+    pub fn left_out_each(&self) -> Vec<(String, String)> {
+        let inner = self.lock();
+        let Phase::Running(r) = &inner.phase else {
+            return Vec::new();
+        };
+        let each = r.left_out_each();
+        each.map(|(id, why)| (id.to_owned(), why.to_owned()))
+            .collect()
+    }
+
     /// Annotation aliases that changed since the host last read them. Returns `None` while
     /// there is no bound decode. The first call after each bind includes every alias.
     pub fn take_alias_changes(&self) -> Option<Vec<Aliased>> {
@@ -435,11 +446,24 @@ impl Decode {
         Some(SelectedItem {
             citation: citation(r.host.name(lane.id), &lane.schema, &id),
             kind: lane.schema.kind(id.kind)?.name.to_string(),
+            label: present::label(&lane.schema, &lane.labels, r.source(k, window).items, item),
             start: lane.map.axis_saturating(item.start),
             end: item
                 .recorded_end()
                 .map(|tick| lane.map.axis_saturating(tick)),
         })
+    }
+
+    /// The selected item's citation, whether or not the window's decode holds it: where `selected`
+    /// gives none, one is selected still. None with none selected, and while the decoders bind.
+    pub fn cited(&self, state: &DecodeState) -> Option<String> {
+        let (k, id) = state.panel.selected?;
+        let g = self.lock();
+        let Phase::Running(r) = &g.phase else {
+            return None;
+        };
+        let lane = r.lanes.get(k)?;
+        Some(citation(r.host.name(lane.id), &lane.schema, &id))
     }
 
     /// Selects the item before or after the selected one, of its kind, as the decode view next
@@ -1060,12 +1084,14 @@ impl Step {
     }
 }
 
-/// The decoded item selected: its citation, its kind's name, and its ticks on the axis.
+/// The decoded item selected: its citation, its kind's name, its words, and its ticks on the axis.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SelectedItem {
     pub citation: String,
     pub kind: String,
+    /// What the pointer resting on its box shows first.
+    pub label: String,
     pub start: i64,
     /// None for an open item or one the recording cuts short.
     pub end: Option<i64>,

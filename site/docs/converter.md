@@ -6,6 +6,7 @@
 - `merge` puts several recordings on one time axis.
 - `info` describes a recording, and with `--drift` measures how far two instruments' clocks drift apart.
 - `open` shows a recording in your browser, served from your computer.
+- `viewing` says what the viewers you have open show, for a program that works beside you.
 - `verify` checks a recording against the capture it came from, or on its own.
 - `annotations check` checks a recording's sidecar of annotations, the decoded items it and a page cite, and the persistence views a page shows.
 - `bundle` writes a copy of a recording with its sidecar inside.
@@ -347,6 +348,58 @@ page, and the recording and its sidecar can each be a file or an address, such a
 decoder settings bundled in the capture or, for a file, in the sidecar beside it. It looks for no
 sidecar beside an address: name one with `--sidecar`. `--port` and `--no-browser` are the
 browser's alone.
+
+## Reading what a viewer shows
+
+```sh
+tickwave viewing
+```
+
+```text
+uart.tickwave, in tickwave open (process 11021)
+  Asked       2026-12-25T04:49:41.246+00:00
+  Last used   2026-12-25T04:49:41.142+00:00
+  Path        /home/sam/captures/uart.tickwave
+  Content id  blake3:3c5eabd275573da6dcbef563a0bca6b27646466225b3f4127ee1a70193ae4c6c
+  Window      0 ns to 2.643751 ms, 2.643751 ms long (ticks 0 to 2643751)
+  Selection   623.272 µs to 1.208736 ms, 585.464 µs long (ticks 623272 to 1208736)
+  Cursors     A not placed, B not placed
+  Channels    TX, RX
+  Decoders    tx (uart), changed and not saved: settings.baud 57600, saved 115200
+  Notes       all saved
+
+  To decode what it shows:
+    tickwave viewing --recipe /home/sam/captures/uart.tickwave > shown.toml
+    tickwave decode --json --recipe shown.toml --from=623272 --to=1208736 /home/sam/captures/uart.tickwave
+```
+
+`viewing` lets a program, such as a coding agent, work from what you're looking at: "decode what I selected", with the baud rate you just tried. It asks each viewer you have open on this computer, the native viewer and the pages of [`tickwave open`](#opening-a-recording), and each answers with how things are at that moment. It only reads. It moves no view, changes no setting and writes no file. A page on a website, such as the project's own Open page, tells it nothing.
+
+An answer has the recording by its path and content id and whether it's saved, the window, the span or the decoded item selected, the cursors, the channels shown in their order, the decoders, the persistence view if one shows, and how many notes aren't saved. The decoders are as they run in the viewer, with the settings you changed and haven't saved.
+
+`--recipe` prints only the decoders, as the `[[decode]]` tables that `tickwave decode --recipe` takes. `--json` prints one object: `viewers`, with each time in ticks and with a unit, and `unanswered`, the viewers with nothing to say, each with why.
+
+With several viewers open, name the recording: `tickwave viewing capture.tickwave` asks only those on that file or a copy of it, and a content id works too. The exit status says how it went:
+
+| Status | Means |
+|---|---|
+| 0 | one viewer answered, with something selected |
+| 1 | any other problem, such as a RECORDING that isn't there |
+| 3 | no viewer is open, or none on the recording you named |
+| 4 | the command may not look |
+| 5 | one viewer answered, with nothing selected |
+| 6 | several viewers answered, the one you used last first |
+| 7 | a viewer is open with nothing to say, such as one with no recording open |
+
+With `--recipe`, a selection makes no difference: the status is 0 where one viewer answered, and where several did it's 6 and only their names print.
+
+Once a program has read a viewer, it shows an eye until you close it, on the native viewer's toolbar or beside Edit annotations on a page, and the recording's details say when it was last read.
+
+### Where the viewers listen
+
+Each viewer listens on a socket that only you can open. It's in `/run/user/<your user id>/tickwave/viewing` on Linux, or in `~/.local/state/tickwave/viewing` on a system without the first, and in `~/Library/Application Support/tickwave/viewing` on macOS. On Windows it's a named pipe. No other user of the computer can ask, and nothing listens on the network.
+
+An agent's sandbox often refuses sockets. `viewing` then exits with status 4 and says that it couldn't look, which doesn't mean that no viewer is open. Allow the sandbox Unix sockets, or that folder where it takes paths, or run the command outside it.
 
 ## Checking a recording against its capture
 
@@ -756,6 +809,8 @@ A command that fails says why on its last line, after `Error:`, and exits with a
 | 4 | the decode record is broken, or gives other items than a pass from the start does | a fault in tickwave: [report it](https://github.com/Escapement-Project/tickwave/issues), with the recording and its sidecar |
 
 A page's build can accept status 3 and still stop on the rest.
+
+`viewing` has statuses of its own ([Reading what a viewer shows](#reading-what-a-viewer-shows)).
 
 ## Where next
 

@@ -95,6 +95,15 @@ was converted from and by what, whether its sample rate was inferred or given, t
 states, and its content id. The panel stays shown as you open other recordings. The window takes the
 recording's title, or its file's name where it has none.
 
+### A program that reads the viewer
+
+`tickwave viewing` tells a program on your computer, such as a coding agent, what the viewer shows:
+the recording, the window, what's selected, the cursors, the channels, and the decoders with their
+settings, saved or not ([Reading what a viewer
+shows](converter.md#reading-what-a-viewer-shows)). It can't change anything here. From the first
+time a program asks, an eye stays on the toolbar until you close the viewer, and Recording details
+says when it was last read. Only programs you run yourself can ask, not another user's.
+
 ## Moving and reading
 
 Use Channels to show or hide analog traces, derived traces and digital lanes. While any are hidden,

@@ -237,6 +237,7 @@ test("Add pressed twice adds one annotation, and refuses nothing", async ({ page
   const view = await viewReady(page);
   await page.locator("#edit").click();
   await select(page, view, 0.3, 0.6);
+  await expect(page.locator("#notes li")).not.toHaveCount(0);
   const notes = await page.locator("#notes li").count();
   await page.getByRole("button", { name: "New annotation" }).click();
   await page.locator("#note-label").fill("Pressed twice");
