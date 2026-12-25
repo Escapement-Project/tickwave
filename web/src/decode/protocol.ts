@@ -134,7 +134,8 @@ export type DecodeRequest =
    * its finest level alone, without the ladder of coarser levels: for a view that shows a few
    * items, as an inset does. `generators`, the sidecar's generators' names, are names an analysis
    * a reader adds doesn't take. `shape` reads the recording with channels moved and trimmed, as
-   * the `shape` request sets them. Answers `Bound`. */
+   * the `shape` request sets them. `decoders`, the bytes of WASM modules, hold decoders the tables
+   * may name beside those built in. Answers `Bound`. */
   | {
       id: number;
       op: "bind";
@@ -149,6 +150,7 @@ export type DecodeRequest =
       ladders?: boolean;
       generators?: readonly string[];
       shape?: Shape;
+      decoders?: readonly Uint8Array[];
     }
   /** The window a view shows, numbered `gen`: a higher one replaces it. Answers `LaneAnswer[]`
    * once its chains have derived it, or an AbortError where a higher one came first. */

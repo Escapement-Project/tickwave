@@ -103,6 +103,8 @@ export interface BindOptions {
   readonly generators?: readonly string[];
   /** The channels the recording is read moved or trimmed: none unless given. */
   readonly shape?: Shape;
+  /** WASM modules whose decoders the tables may name, beside those built in: none unless given. */
+  readonly decoders?: readonly Uint8Array[];
   readonly signal?: AbortSignal;
 }
 

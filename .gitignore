@@ -5,3 +5,4 @@
 /web/fixtures-local/
 /crates/convert-wasm/pkg
 /crates/decode-wasm/pkg
+/crates/external/decoders/*/target

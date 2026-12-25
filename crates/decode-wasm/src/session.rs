@@ -76,6 +76,8 @@ pub struct BindWith {
     /// Each channel moved or trimmed: the recording is read shaped (`Recording::shaped`), as Save
     /// would write the capture the view shapes.
     pub shape: Vec<Shaped>,
+    /// The decoders its tables may name.
+    pub registry: Registry,
 }
 
 impl Default for BindWith {
@@ -87,6 +89,7 @@ impl Default for BindWith {
             find_bytes: FIND_BYTES,
             generators: vec![],
             shape: vec![],
+            registry: registry(),
         }
     }
 }
@@ -94,7 +97,6 @@ impl Default for BindWith {
 pub struct Session {
     held: Arc<Held>,
     with: BindWith,
-    registry: Registry,
     /// The analyses as the reader has them: the tables bound, as the reader changed them.
     recipe: Recipe,
     /// The analyses as the sidecar's tables bound them, and the reader's, kept while a chain
@@ -222,23 +224,12 @@ impl Session {
         aliases: Vec<(usize, Pending)>,
         with: BindWith,
     ) -> Result<Self, String> {
-        Self::bind_through(registry(), held, tables, aliases, with)
-    }
-
-    fn bind_through(
-        registry: Registry,
-        held: Arc<Held>,
-        tables: &[Table],
-        aliases: Vec<(usize, Pending)>,
-        with: BindWith,
-    ) -> Result<Self, String> {
         let recipe = Recipe::from_tables(tables).map_err(|e| e.to_string())?;
         // The aliases' derives start at the first step, once the worker has fetched `plan_cites`.
-        let running = bound(&held, &with, &registry, &recipe, &aliases, false)?;
+        let running = bound(&held, &with, &with.registry, &recipe, &aliases, false)?;
         let mut s = Self {
             held,
             with,
-            registry,
             bound_recipe: recipe.clone(),
             mine: None,
             recipe,
@@ -286,7 +277,7 @@ impl Session {
     pub fn analyses(&self) -> Json {
         let r = &self.running;
         let analyses: Vec<Json> = (0..r.lanes.len()).map(|k| self.analysis(k)).collect();
-        let decoders: Vec<Json> = (self.registry.decoders.iter())
+        let decoders: Vec<Json> = (self.with.registry.decoders.iter())
             .map(|e| {
                 let d = e.definition();
                 let ports: Vec<Json> = (d.ports.iter())
@@ -298,7 +289,7 @@ impl Session {
                 json!({"name": d.name.as_ref(), "version": d.version, "label": e.label, "wire": d.wire_input().is_some(), "ports": ports, "lines": lines})
             })
             .collect();
-        let presets: Vec<&str> = (self.registry.presets.iter())
+        let presets: Vec<&str> = (self.with.registry.presets.iter())
             .map(|p| p.name.as_str())
             .collect();
         // A form starts a wire decoder's clock on the channel with clearly the most edges.
@@ -306,7 +297,7 @@ impl Session {
         // What the decoder dialog can add: a wire decoder or a preset, each its tables on the
         // recording's channels as a form starts them, and each decoder that reads an analysis
         // here, at once.
-        let wire: Vec<Json> = (self.registry.decoders.iter().enumerate())
+        let wire: Vec<Json> = (self.with.registry.decoders.iter().enumerate())
             .filter(|(_, e)| e.definition().wire_input().is_some())
             .map(|(k, e)| {
                 let d = e.definition();
@@ -330,8 +321,8 @@ impl Session {
             })
             .collect();
         // A preset while it holds a decoder not here already, on the channels a form starts it on.
-        let addable: Vec<Json> = (self.registry.presets.iter())
-            .filter(|p| not_bound(&self.recipe, &started(&p.recipe), &self.registry).is_ok())
+        let addable: Vec<Json> = (self.with.registry.presets.iter())
+            .filter(|p| not_bound(&self.recipe, &started(&p.recipe), &self.with.registry).is_ok())
             .map(|p| {
                 let tables = started(&p.recipe);
                 json!({
@@ -342,9 +333,9 @@ impl Session {
                 })
             })
             .collect();
-        let fits: Vec<Json> = (r.fits(&self.registry, &self.recipe).into_iter())
+        let fits: Vec<Json> = (r.fits(&self.with.registry, &self.recipe).into_iter())
             .map(|(k, e, port)| {
-                let d = self.registry.decoders[e].definition();
+                let d = self.with.registry.decoders[e].definition();
                 let one = recipe::Analysis {
                     id: d.name.to_string(),
                     decoder: d.name.to_string(),
@@ -393,7 +384,7 @@ impl Session {
     fn started(&self, recipe: &Recipe) -> Recipe {
         let r = &self.running;
         let shown = |c| self.names.get(c).map_or(c, String::as_str);
-        on_channels(recipe, &self.registry, &r.channels, shown, |c| {
+        on_channels(recipe, &self.with.registry, &r.channels, shown, |c| {
             r.edges_of(c)
         })
     }
@@ -410,7 +401,7 @@ impl Session {
         };
         (tables.iter())
             .map(|t| {
-                let Some(e) = self.registry.find(&t.decoder, t.version) else {
+                let Some(e) = self.with.registry.find(&t.decoder, t.version) else {
                     return json!([]);
                 };
                 let def = e.definition();
@@ -612,8 +603,12 @@ impl Session {
     /// that differ and the analyses added a change at a time, as the decoder dialog makes them, or
     /// where `to` leaves one out, `to` bound afresh.
     fn take(&mut self, to: &Recipe) -> Result<(), String> {
-        let afresh =
-            (self.running).take_recipe(&mut self.recipe, to, &mut self.refused, &self.registry);
+        let afresh = (self.running).take_recipe(
+            &mut self.recipe,
+            to,
+            &mut self.refused,
+            &self.with.registry,
+        );
         if let Some(why) = &self.refused {
             return Err(why.clone());
         }
@@ -634,7 +629,7 @@ impl Session {
         self.running = bound(
             &self.held,
             &self.with,
-            &self.registry,
+            &self.with.registry,
             &recipe,
             &self.aliases,
             true,
@@ -1692,7 +1687,7 @@ impl Session {
     fn given_tables(&self, tables: Vec<Table>) -> Result<Vec<Table>, Refused> {
         (tables.into_iter().enumerate())
             .map(|(k, mut t)| {
-                let Some(e) = self.registry.find(&t.decoder, t.version) else {
+                let Some(e) = self.with.registry.find(&t.decoder, t.version) else {
                     return Ok(t);
                 };
                 for (name, v) in t.settings.iter_mut() {
@@ -1747,7 +1742,7 @@ impl Session {
                     &self.recipe,
                     self.running.generators(),
                     &added,
-                    &self.registry,
+                    &self.with.registry,
                 ) {
                     Ok(rest) => rest,
                     Err(why) => {
@@ -1838,7 +1833,7 @@ impl Session {
             let channel = i.get("channel").and_then(Json::as_str).map(str::to_owned);
             Change::Input(k?, port.to_owned(), channel)
         } else if let Some(p) = change.get("preset").and_then(Json::as_str) {
-            let preset = (self.registry.presets.iter())
+            let preset = (self.with.registry.presets.iter())
                 .find(|x| x.name == p)
                 .ok_or_else(|| format!("no preset {p:?}"))?;
             Change::Add(self.started(&preset.recipe))
@@ -1857,8 +1852,12 @@ impl Session {
     /// Makes `change`: why not where the running analyses refuse it. The window asked last is
     /// asked again, so `answer` gives it as the change leaves it.
     fn change_to(&mut self, change: Change) -> Result<(), String> {
-        let removed =
-            (self.running).apply(change, &mut self.recipe, &mut self.refused, &self.registry);
+        let removed = (self.running).apply(
+            change,
+            &mut self.recipe,
+            &mut self.refused,
+            &self.with.registry,
+        );
         if let Some(without) = removed {
             return self.afresh(without);
         }

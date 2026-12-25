@@ -8,8 +8,9 @@
 // persistence view's fold runs beside them over the same bytes, in slices of its own, fed by its
 // view's decode session where it needs decoded items.
 
-import init, { DecodeFile, DecodeSession, PersistSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
+import init, { DecodeFile, Decoders, DecodeSession, PersistSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { aborted, named, RETRY_MS } from "../source.ts";
+import "./external.ts";
 import { FileBytes, followed, HttpBytes, openFresh, pastEnd, type Bytes, type Fetch } from "../wasm/bytes.ts";
 import type { FileTail } from "../wasm/client.ts";
 import { FIRST_READ } from "../wasm/protocol.ts";
@@ -634,7 +635,15 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
   const late: Lost[] = [];
   const o = await over(r, m, signal, async (store, shared) => {
     late.length = 0;
-    const make = () => DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []));
+    const make = () => {
+      const decoders = new Decoders();
+      try {
+        for (const module of m.decoders ?? []) decoders.add(module);
+        return DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []), decoders);
+      } finally {
+        decoders.free();
+      }
+    };
     const session = await called(r, store, make, signal);
     try {
       // The aliases' derives start at the first step: their plan comes first, a round for each

@@ -1,0 +1,33 @@
+[package]
+name = "escapement-tickwave-external"
+version = "0.3.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+blake3 = "1.8.7"
+escapement-tickwave-decode = { version = "0.3.0", path = "../decode", default-features = false, features = ["external", "recipe"] }
+thiserror = "2.0.21"
+# Its compiler and its runtime alone: no cache, no async, no component model.
+wasmtime = { version = "51.0.2", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"], optional = true }
+
+[features]
+default = ["native"]
+# Wasmtime, to run modules natively. A page's own runtime runs them there.
+native = ["dep:wasmtime"]
+
+[dev-dependencies]
+wasmparser = { version = "0.263.0", default-features = false, features = ["features", "simd", "std", "validate"] }
+wat = "1"
+clap = { version = "4.6.10", features = ["derive"] }
+escapement-tickwave-decode = { path = "../decode", features = ["record", "testing"] }
+escapement-tickwave-decoders = { path = "../decoders", features = ["recipe"] }
+escapement-tickwave-format = { path = "../format" }
+escapement-tickwave-view = { path = "../view" }
+escapement-tickwave-import = { path = "../import" }
+fastrand = "2.5.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.1"

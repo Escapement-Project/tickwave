@@ -31,6 +31,7 @@ blake3 = "1.8.7"
 http-body-util = "0.1.5"
 escapement-tickwave-decode = { version = "0.3.0", path = "../decode", features = ["record"] }
 escapement-tickwave-decoders = { version = "0.3.0", path = "../decoders", features = ["recipe"] }
+escapement-tickwave-external = { version = "0.3.0", path = "../external" }
 escapement-tickwave-view = { version = "0.3.0", path = "../view" }
 escapement-tickwave-viewing = { version = "0.3.0", path = "../viewing" }
 escapement-tickwave-render = { version = "0.3.0", path = "../render" }

@@ -814,6 +814,49 @@ problem exits with 1. These take no `--kinds`, `--from`, `--to` or `--json`. `an
 `--record` writes no record where a decoder stops, and exits with 1, because the record would hold
 only what came before. So `--check` alone finds no record there, and exits with 3.
 
+`--module FILE` lets the tables name the decoders of a WASM module too ("Decoders from WASM
+modules"). Give it again for another. A record they made needs the same modules to be checked.
+
+## Decoders from WASM modules
+
+A program can load decoders it wasn't built with, from a WASM module (`crates/external`). They're
+written against the same traits as those built in, and checked as they are, in a pass, in a window
+and in a decode record. `tickwave decode` takes a module with `--module`, and a page gives the
+decode worker one's bytes when it binds (`BindOptions.decoders`).
+
+A module is a crate of its own, a `cdylib` that depends on `escapement-tickwave-decode` with its
+`guest` feature alone, and names the decoders it holds:
+
+```rust
+export_decoders!(Factory::frames::<OneWire>());
+```
+
+```sh
+cargo build --release --target wasm32-unknown-unknown
+tickwave decode capture.tickwave --recipe one-wire.toml --module one_wire.wasm
+```
+
+`crates/external/decoders/one-wire` is one whole. A module's decoder is named `<whose>/<decoder>`,
+as `example/one-wire` is, so it's never taken for one built in, and a recipe names it so. It may
+stack on any decoder whose name it gives. The reference decoders read only each other.
+
+**What a module can do.** It's given the edges or items a run would be, in batches of up to a few
+hundred edges, and answers with items. It imports nothing, so its code reaches no file, no clock, no
+network and no memory but its own, which is 64 MiB at most. Each run has an instance of its own.
+Before a runtime compiles a module, it's rewritten to count what each call spends, and a call that
+spends too much traps, mostly within a second. The count is the module's own code's, so a decoder that
+never comes back stops at the same place in a browser and natively. One that stops, for this or for
+a panic, stops as any that breaks a rule does. What it said last goes to the console, or to stderr.
+The items of the call it failed in are lost with it.
+
+**What names it in a record.** Nothing holds somebody else's decoder to its versions, as the gate
+holds the reference decoders to theirs. So a decode record names the build too: `example/one-wire@`
+and 16 digits of the module's BLAKE3 digest. A record that another build made is stale.
+
+**What a runtime sees.** `escapement_tickwave_decode::external` documents the exports, the calls and
+their version, which goes apart from the contract's. A module built for another version of either is
+refused. Natively the runtime is Wasmtime. In a page it's the browser's.
+
 ## Writing a decoder
 
 A decoder is a type that implements one of three traits of `escapement_tickwave_decode`:

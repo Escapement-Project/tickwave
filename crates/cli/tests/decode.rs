@@ -11,6 +11,8 @@ use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use serde_json::Value;
 
 mod common;
+#[path = "../../external/tests/common/build.rs"]
+mod modules;
 
 use common::tickwave;
 
@@ -332,4 +334,41 @@ fn a_span_gives_the_items_of_the_whole_pass_that_meet_it() {
         f.decode(&["--json", "--from", "150000", "--to", "310000"]),
         "a time with a unit"
     );
+}
+
+/// Tickwave's own SWD and ADIv5 decoders, loaded from a WASM module, give what those built in do,
+/// and a record they write is theirs alone: neither another build's nor the built-in decoders'.
+#[test]
+fn a_decoder_from_a_module_decodes_and_records_as_one_built_in_does() {
+    let f = fixture();
+    let built_in = f.decode(&["--json"]);
+    let recipe = RECIPE.replace("decoder = \"", "decoder = \"ref/");
+    std::fs::write(&f.recipe, recipe).unwrap();
+    let mut bytes = modules::module("reference", "reference.wasm");
+    let of = |name: &str, bytes: &[u8]| {
+        let path = f.rec.with_file_name(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let module = of("ours.wasm", &bytes);
+    assert_eq!(f.decode(&["--json", "--module", &module]), built_in);
+    f.decode(&["--record", "--module", &module]);
+    f.decode(&["--check", "--full", "--module", &module]);
+
+    let check = |args: &[&str]| {
+        let mut all = vec!["decode", f.rec.to_str().unwrap(), "--check", "--recipe"];
+        all.push(f.recipe.to_str().unwrap());
+        all.extend(args);
+        let (ok, _, err) = tickwave(&all);
+        assert!(!ok, "{err}");
+        err
+    };
+    // An empty custom section, which changes nothing it does.
+    bytes.extend([0, 2, 1, b'x']);
+    let rebuilt = check(&["--module", &of("rebuilt.wasm", &bytes)]);
+    assert!(rebuilt.contains("stale"), "{rebuilt}");
+    let without = check(&[]);
+    assert!(without.contains("ref/swd"), "{without}");
+    let none = check(&["--module", &of("none.wasm", b"text")]);
+    assert!(none.contains("no decoders to load"), "{none}");
 }

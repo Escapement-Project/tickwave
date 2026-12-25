@@ -1,10 +1,10 @@
 //! Random JTAG, cJTAG, clock and SMBus lines that hold what a probe or a controller sends, so that a
 //! decoder gets far into its protocol.
 
-use crate::common::cjtag_wire::{Gen, ZBS, command, dr_scan, enter_command_level};
-use crate::common::i2c_wire::{Bus, SCL, SDA};
-use crate::common::jtag_wire::{self, IDCODE, Session, bits};
-use crate::common::{Line, Wires};
+use super::common::cjtag_wire::{Gen, ZBS, command, dr_scan, enter_command_level};
+use super::common::i2c_wire::{Bus, SCL, SDA};
+use super::common::jtag_wire::{self, IDCODE, Session, bits};
+use super::common::{Line, Wires};
 use escapement_tickwave_decode::Tick;
 
 /// JTAG's clocks from Run-Test/Idle back to it: scans of a few lengths, and a DAP's accesses beside
