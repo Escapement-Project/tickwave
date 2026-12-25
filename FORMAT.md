@@ -118,6 +118,23 @@ analog channel's last one.
 
 A tool that writes a recording again is one that re-cuts, repairs, merges or bundles it.
 
+## What a reader doesn't know
+
+A later version can add to a recording. What a reader does with something it doesn't know follows
+from what it would get wrong without it:
+
+| It doesn't know | A reader | A tool that writes the recording again |
+| --- | --- | --- |
+| the major version, a record of a kind from 1 to 127, or a feature in the recording's `requires` | refuses the recording, since anything in it may mean something else | refuses it |
+| a channel's `kind` or `codec`, a feature in a channel's `requires`, or a derived channel's `op` or `params` | shows that channel as unavailable, and reads the rest (see Unavailable channels) | refuses the recording, if it would have to read the channel |
+| a later minor version's header field, or a record of a kind from 128 to 191 | skips it, since nothing else depends on it | refuses the recording: it would leave out what that version adds, and the content id would stay the same |
+| an auxiliary record, of a kind from 192 to 255 | ignores it | drops it |
+| a source's `format`, an `offset_kind`, or a key of `meta` or `extra` | keeps it as it stands | keeps it |
+
+So a version puts what it adds where an older reader does the right thing with it. What that reader
+can leave out makes a minor version. A change to how existing data reads goes behind a feature name
+in `requires`, the recording's or one channel's. A change to the layout makes a major version.
+
 ## Layout
 
 All numbers are little-endian, and an f32 is an IEEE 754 binary32.
@@ -139,27 +156,19 @@ still being written (see Reading in order, and Repairing a cut-off file).
 | 8 | u16 | major version, 1 |
 | 10 | u16 | minor version, 0 or 1 |
 
-A minor version adds header fields that older readers ignore, optional records (see Records), which
-they skip, and channel kinds and derived channels' operations, which make a channel they show as
-unavailable (see Header). It adds only what an older reader can leave out and still read everything
-else as the writer meant: a field whose absence changes nothing else's meaning, a record nothing
-else depends on, a channel no stored channel needs. A field or record it adds is never content: a
-reader of an earlier minor version computes the content id without it (see Content id). A channel of
-a kind it adds is content that an earlier reader can't hash, as with a channel whose `codec` or
-`requires` it doesn't know: its full check refuses the recording, and so it does for a derived
-channel of an operation it adds. A change to how existing data reads goes behind a feature name in
-`requires` (see Header), which a reader that doesn't know the name refuses, for the recording or for
-one channel. Any other change is a major version: it changes the layout, and a reader refuses a
-major version it does not know.
+A minor version adds only what an older reader can leave out and still read everything else as the
+writer meant: a header field whose absence changes nothing else's meaning, an optional record
+nothing else depends on (see Records), and a channel kind or a derived channel's operation, whose
+channel no stored channel needs. A field or record it adds is never content: a reader of an earlier
+minor version computes the content id without it (see Content id). A channel of a kind it adds is
+content, which that reader can't hash.
 
 Version 1.1 adds two operations, `"scale"` and `"multiply-scaled"` (see Derived channels), and
 nothing else. A writer states the least minor version that defines what the recording holds, so one
 without either is a 1.0 recording, the same bytes as a writer of 1.0 gives.
 
 A tool that writes a recording again (see Facts and results) writes only what its own version
-defines. So it refuses an input of a later minor version than its own, and one holding an optional
-record of a kind it doesn't know, because it would leave out what that version adds while the
-content id stayed the same.
+defines, so it refuses an input of a later minor version than its own.
 
 ### Records
 
@@ -193,8 +202,7 @@ Kind 0 is never a record, so a tail of zeros, which a power cut can leave, stops
 refuses a record of a kind it does not know from 1 to 127, kind 9 included. Kinds from 128 up are
 for later versions, except the decode record's, and a reader skips one it doesn't know:
 
-- **128 to 191, optional records:** what a later minor version adds. A tool that writes the
-  recording again refuses one it doesn't know (see Preamble).
+- **128 to 191, optional records:** what a later minor version adds.
 - **192 to 255, auxiliary records** (see Facts and results): no content id covers one. A reader that
   knows its kind and finds it doesn't fit the file ignores it rather than refusing the file. A
   writer may add one without raising the minor version. The header's `auxiliary` says where
@@ -270,18 +278,14 @@ the level's overview blocks and `r` its index rows (see Overview and Index). An 
 state `significant`, an integer from 1 to 17: its readings carry at most that many significant
 figures, as an instrument whose step changes with its range does.
 
-`requires` names features a later version adds that change how data reads. This version defines
-none, so its writers state none. A reader refuses a recording whose `requires` names one it doesn't
-know. A channel entry, and a derived entry, can state `requires` too: a reader that doesn't know a
-name there reads the recording without that channel. It shows the channel as unavailable, by name,
-skips its blocks, overview and strip, shows every derived channel over it as unavailable too, and
-leaves out every annotation that names it, saying which (see Unavailable channels). A channel entry
-can state `codec`, how its blocks are stored. This version defines none, and a channel without one
-stores its blocks as Blocks says. A reader treats a channel with a `codec` it doesn't know as
-unavailable. No `requires`, `codec` or operation changes a channel's entries in the top index or
-the headers of its records, so a reader finds and skips an unavailable channel's tables and records
-by their layout alone. Nor does one change the JSON type of a field this version defines, so a
-reader that doesn't know it still parses the entry.
+`requires` names features a later version adds that change how data reads: the header's for the
+whole recording, and a channel entry's or a derived entry's for that channel alone. A channel entry
+can state `codec`, how its blocks are stored, and one without it stores them as Blocks says. This
+version defines no feature and no codec, so its writers state neither (see What a reader doesn't
+know). No `requires`, `codec` or operation changes a channel's entries in the top index or the
+headers of its records, so a reader finds and skips an unavailable channel's tables and records by
+their layout alone. Nor does one change the JSON type of a field this version defines, so a reader
+that doesn't know it still parses the entry.
 
 - `"digital"`: `initial` (the level at the channel's start before any edge there, a boolean), `end`
   (a source tick: the level is known from the channel's start to `end`; a source can stop knowing
@@ -297,10 +301,9 @@ reader that doesn't know it still parses the entry.
   `period` (source ticks from one sample to the next, `[num, den]`), `count`, its breaks where the
   samples stopped for a while and its losses at either end (see Gaps), and `coding` (see Codings).
 
-A channel's `kind` can be one a later version defines. A reader shows a channel of a kind it doesn't
-know as unavailable, as it does one whose `requires` it doesn't know. Such an entry has `name`,
-`source_name`, `source`, `kind`, `blocks` and `overview_blocks`, as every channel's does, its
-`offset`, `offset_kind` and `kept` where it states them (see Moved and trimmed channels), and the
+A channel's `kind` can be one a later version defines. Such an entry has `name`, `source_name`,
+`source`, `kind`, `blocks` and `overview_blocks`, as every channel's does, its `offset`,
+`offset_kind` and `kept` where it states them (see Moved and trimmed channels), and the
 `overview_shift` and `requires` its version gives it. A reader reads only those, and checks them,
 its source and its levels; it never parses the entry's other keys, whatever their type. Its tables
 in the top index are its blocks and its overview levels, in that order. Its block records keep the
@@ -1328,7 +1331,9 @@ version's rules all the same, its mapping into `0..length` included (see Header)
 changes how a source's ticks map to the axis goes in the `requires` of every channel of that source,
 and states an `origin` and a `stretch` that place each channel's kept span and `end` inside the axis
 by this version's rule too. A full check, which compares every item with what the file states, can't
-check a channel it can't read, so it refuses a recording that has one and says which.
+check a channel it can't read, so it refuses a recording that has one and says which. So do repair
+and re-cutting, which can't write it again. Bundling leaves the channel's records where they are, so
+it refuses only one of a `kind` it doesn't know, as it can't write that entry whole.
 
 ### In order
 
