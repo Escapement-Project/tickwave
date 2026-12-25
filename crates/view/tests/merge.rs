@@ -502,3 +502,68 @@ fn a_merge_cancelled_after_groups_went_out_takes_them_back() {
     assert_eq!(out, want);
     assert!(out.len() > 10_000);
 }
+
+/// A call that fails once an earlier one has left observations it gave in a port's queue, before
+/// those still to give, takes back what it took and no more.
+#[test]
+fn a_merge_that_fails_part_way_through_a_queue_goes_on_from_there() {
+    use std::sync::atomic::Ordering;
+    // Each port reads more of its edges at once than a call here takes, so the calls before the one
+    // that fails take from the front of a queue and leave most of it.
+    let edges = |from: i64| (0..10_000).map(|k| from + 3 * k).collect::<Vec<i64>>();
+    let file = encoded(
+        vec![
+            digital(0, edges(10), 30_100, vec![]),
+            Channel {
+                name: "E".into(),
+                source_name: "E".into(),
+                ..digital(0, edges(11), 30_100, vec![])
+            },
+        ],
+        vec![source()],
+        30_100,
+        1,
+    );
+    let cancel = Arc::new(AtomicBool::new(false));
+    let bytes = Arc::new(Cancelling {
+        bytes: file,
+        after: u64::MAX.into(),
+        cancel: cancel.clone(),
+    });
+    let all = |r: &Recording, m: &mut Merge, out: &mut Groups| {
+        while m
+            .next(r, 30_100, &budget(700), &cancel, out)
+            .unwrap()
+            .reached
+            < 30_100
+        {}
+    };
+    let r = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
+    let mut want = Groups::new();
+    all(&r, &mut Merge::new(cursors(&r)), &mut want);
+    // Where the lines begin, and each edge.
+    assert_eq!(want.len(), 20_001);
+    // After one call, few of those read are taken; after five, close to half.
+    for calls in [1, 2, 5] {
+        // With nothing cached, so that the call that fails has blocks to read.
+        let r = Recording::open(bytes.clone(), Cache::new(64 << 20)).unwrap();
+        let mut m = Merge::new(cursors(&r));
+        let mut out = Groups::new();
+        for _ in 0..calls {
+            m.next(&r, 30_100, &budget(700), &cancel, &mut out).unwrap();
+        }
+        let before = out.clone();
+        let levels = [m.level(0), m.level(1)];
+        bytes.after.store(5, Ordering::Relaxed);
+        assert!(matches!(
+            m.next(&r, 30_100, &Budget::LARGE, &cancel, &mut out),
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(out, before, "after {calls} calls");
+        assert_eq!([m.level(0), m.level(1)], levels, "after {calls} calls");
+        cancel.store(false, Ordering::Relaxed);
+        bytes.after.store(u64::MAX, Ordering::Relaxed);
+        all(&r, &mut m, &mut out);
+        assert_eq!(out, want, "after {calls} calls");
+    }
+}

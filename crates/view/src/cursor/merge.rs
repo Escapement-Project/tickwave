@@ -182,8 +182,9 @@ struct Saved {
 struct Port {
     cursor: PortCursor,
     /// Its observations read and in no group yet, each with its exact time: those before `taken`
-    /// went in a group during the call under way.
+    /// went in a group, and those before `kept` did in a call before the one under way.
     pending: Vec<(Exact, Seen)>,
+    kept: usize,
     taken: usize,
     /// Where its cursor reached, in the terms of the merge's last call.
     reached: i64,
@@ -199,6 +200,16 @@ struct Port {
 impl Port {
     fn waiting(&self) -> bool {
         self.taken >= self.pending.len()
+    }
+
+    /// Lets go of the observations that went in a group once they're at least half of those held,
+    /// so that a call moves no more of the rest than were taken since the last move.
+    fn let_go(&mut self) {
+        if 2 * self.taken >= self.pending.len() {
+            self.pending.drain(..self.taken);
+            self.taken = 0;
+        }
+        self.kept = self.taken;
     }
 }
 
@@ -239,6 +250,7 @@ impl Merge {
                     level: cursor.level(),
                     reached: i64::MIN,
                     pending: Vec::new(),
+                    kept: 0,
                     taken: 0,
                     stalled: false,
                     last: None,
@@ -386,7 +398,6 @@ impl Merge {
                 level: p.level,
                 last: p.last,
             };
-            p.taken = 0;
             p.stalled = false;
             if self.terms != Some(terms) {
                 p.reached = i64::MIN;
@@ -397,8 +408,7 @@ impl Merge {
 
     fn commit(&mut self) {
         for p in &mut self.ports {
-            p.pending.drain(..p.taken.min(p.pending.len()));
-            p.taken = 0;
+            p.let_go();
             p.saved.cursor = None;
         }
     }
@@ -409,7 +419,7 @@ impl Merge {
                 p.cursor = cursor;
             }
             p.pending.truncate(p.saved.pending);
-            p.taken = 0;
+            p.taken = p.kept;
             p.reached = p.saved.reached;
             p.level = p.saved.level;
             p.last = p.saved.last;
