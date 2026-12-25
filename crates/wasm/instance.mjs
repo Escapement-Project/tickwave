@@ -18,3 +18,5 @@ writeFileSync(
   new URL("instance.d.ts", pkg),
   `import * as glue from "./escapement_tickwave_wasm.js";\n/** The module's exports over an instance of their own, once \`initSync\` has made it. */\nexport function instance(): Pick<typeof glue, "initSync" | ${names.map((n) => `"${n}"`).join(" | ")}>;\n`,
 );
+// Node, which the tests run in, takes a .js file for a module only where a package.json says so.
+writeFileSync(new URL("package.json", pkg), '{ "type": "module" }\n');

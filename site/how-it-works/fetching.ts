@@ -202,7 +202,7 @@ export function fetching(root: HTMLElement, recording: Recording): void {
       s.text(from, s.width, named, c.ink2, "right");
     });
     flags(s, spots, (tick) => xOf(s, tick), FLAGS, c.ink);
-    for (const t of timeAxis(span.from, span.to, s.width, TIMEBASE, (l) => s.measure(l, FIGURES), 22).ticks) {
+    for (const t of timeAxis(span.from, span.to, s.width, TIMEBASE, (l) => s.measure(l, FIGURES), 22)) {
       ctx.fillStyle = c.rule;
       ctx.fillRect(Math.round(t.x), AXIS_AT - 4, 1, 5);
       s.text(t.label, t.x, AXIS_AT + 9, c.ink2, "center", FIGURES);

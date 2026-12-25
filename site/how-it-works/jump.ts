@@ -151,7 +151,7 @@ export function jump(root: HTMLElement, rec: Checkpoints): void {
       const right = x(front) < s.width * 0.7;
       s.label("the pass", x(front) + (right ? 6 : -6), FLAGS - 12, c.ink, c.surface, right ? "left" : "right");
     }
-    for (const t of timeAxis(0, rec.length, s.width, TIMEBASE, (l) => s.measure(l, FIGURES), 22).ticks) {
+    for (const t of timeAxis(0, rec.length, s.width, TIMEBASE, (l) => s.measure(l, FIGURES), 22)) {
       ctx.fillStyle = c.rule;
       ctx.fillRect(Math.round(t.x), FLAGS + LINE, 1, 4);
       s.text(t.label, t.x, FLAGS + LINE + 12, c.ink2, "center", FIGURES);

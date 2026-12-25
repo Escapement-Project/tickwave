@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { clockNote, ONE, periodStats, type GapEnd } from "../src/readouts.ts";
 import { sortedStats } from "./sorted-periods.ts";
-import { runTable, sourceEdgesOf, statsOf, statsRow } from "./tables.ts";
+import { runTable, statsOf } from "./tables.ts";
 
 /** The drawn cases' edges and gap ends, and the draw after them, as crates/view/tests/periods.rs
  * counts its own. */
@@ -30,23 +30,6 @@ function clock(periods: number, between: (k: number) => number): Float64Array {
     t += between(k);
   }
   return ticks;
-}
-
-interface Run {
-  readonly from: number;
-  readonly step?: number;
-  readonly count: number;
-  readonly times?: number;
-}
-
-/** A table row's `clock`: runs of periods, each `count` periods from `from` up by `step`, the run
- * `times` over. */
-function clockOf(runs: readonly Run[]): Float64Array {
-  const periods: number[] = [];
-  for (const { from, step = 0, count, times = 1 } of runs) {
-    for (let r = 0; r < times; r++) for (let k = 0; k < count; k++) periods.push(from + step * k);
-  }
-  return clock(periods.length, (k) => periods[k]);
 }
 
 test("a span's figures from its count of each distinct period are the sorted periods' figures, median and fences and all", () => {
@@ -75,6 +58,5 @@ test("a span's figures from its count of each distinct period are the sorted per
 });
 
 runTable("periods", {
-  period_counter: (a) => statsRow(periodStats(sourceEdgesOf(a.clock ? { ...a, ticks: clockOf(a.clock) } : a), a.distinct_at_most)),
   clock_note: (a, { before }) => clockNote(statsOf(a, before)),
 });

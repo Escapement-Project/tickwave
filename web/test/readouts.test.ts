@@ -21,9 +21,7 @@ import {
   formatTick,
   formatValue,
   measureReading,
-  niceStep,
   periodStats,
-  tickPlace,
 } from "../src/readouts.ts";
 import { ratio, runTable, sourceEdgesOf, statsOf, statsRow } from "./tables.ts";
 
@@ -34,12 +32,10 @@ const step = (a: { step?: [number, number] }) => (a.step ? ratio(a.step) : undef
 const m = (a: { m?: [number, number] }) => ratio(a.m ?? [1, 1]);
 
 runTable("readouts", {
-  tick_place: (a) => tickPlace(ratio(a.timebase), step(a)),
   format_interval: (a) => formatInterval(a.ticks, ratio(a.timebase), step(a)),
   format_brief: (a) => formatBrief(a.ticks, ratio(a.timebase), step(a)),
   format_source_interval: (a) => formatSourceInterval(a.ticks, ratio(a.timebase), m(a)),
   format_bytes: (a) => formatBytes(a.n),
-  nice_step: (a) => niceStep(a.x),
   format_rate: (a) => formatRate(a.periods, a.span, ratio(a.timebase), a.runs, step(a)),
   period_stats: (a) => statsRow(periodStats(sourceEdgesOf(a))),
   format_clock_rate: (a, { before }) => formatClockRate(statsOf(a, before), ratio(a.timebase), m(a)),

@@ -1038,25 +1038,24 @@ pub fn format_clock_period(s: &PeriodStats, timebase: Ratio, m: Ratio) -> Option
 /// "one period"; past `DISTINCT_AT_MOST` distinct periods, "mean of 3,000,000 periods: no median,
 /// and pauses not set aside, past 2,097,152 distinct periods".
 pub fn clock_note(s: &PeriodStats) -> String {
-    let count = |n: u64| format_count(n as i64);
-    if s.source_median.is_none() {
+    periods_note(s.count, s.used, s.source_median.is_some())
+}
+
+/// `clock_note` of a clock that keeps `used` of `count` periods, with a median or none.
+pub fn periods_note(count: u64, used: u64, median: bool) -> String {
+    let said = |n: u64| format_count(n as i64);
+    if !median {
         return format!(
             "mean of {} periods: no median, and pauses not set aside, past {} distinct periods",
-            count(s.count),
-            count(DISTINCT_AT_MOST as u64)
+            said(count),
+            said(DISTINCT_AT_MOST as u64)
         );
     }
-    if s.used == 1 {
-        return if s.count == 1 {
-            "one period".into()
-        } else {
-            format!("one of {} periods", count(s.count))
-        };
-    }
-    if s.used == s.count {
-        format!("mean of {} periods", count(s.count))
-    } else {
-        format!("mean of {} of {} periods", count(s.used), count(s.count))
+    match (used, count) {
+        (1, 1) => "one period".into(),
+        (1, _) => format!("one of {} periods", said(count)),
+        _ if used == count => format!("mean of {} periods", said(count)),
+        _ => format!("mean of {} of {} periods", said(used), said(count)),
     }
 }
 

@@ -154,7 +154,7 @@ export function stack(root: HTMLElement, passage: Passage): void {
     wire(s, clock, [from, to], camera, w, NAME, WIRE, [[from, now(), c.ink, 1], [now(), to, c.ink, 0.22]]);
     wire(s, data, [from, to], camera, w, 2 * NAME + WIRE, WIRE, spans);
     // The passage's own times, from its start.
-    for (const t of timeAxis(camera - from, camera - from + w, s.width, TIMEBASE, (l) => s.measure(l, FIGURES), 22).ticks) {
+    for (const t of timeAxis(camera - from, camera - from + w, s.width, TIMEBASE, (l) => s.measure(l, FIGURES), 22)) {
       if (t.tick >= 0 && t.tick <= to - from) s.text(t.label, t.x, WIRES + 8, c.ink2, "center", FIGURES);
     }
 

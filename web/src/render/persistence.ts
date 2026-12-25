@@ -430,7 +430,7 @@ export class PersistencePlot {
       }
     }
     const flags = this.#flags(l);
-    const ticks = axis.ticks.filter((t) => {
+    const ticks = axis.filter((t) => {
       const x = l.plotLeft + t.x;
       return !flags.some((f) => x + t.width / 2 + 4 > f.x && x - t.width / 2 - 4 < f.x + f.w);
     });

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { tickwaveCommand } from "../test/cli.ts";
 import { v0Copy } from "../test/saleae-v0.ts";
 import { timeText } from "../../site/editor-fields.ts";
+import "../test/with-rules.ts";
 import { SIDECAR_ALONE } from "../../site/files.ts";
 
 const PAGE = "/dist/site/open.html";

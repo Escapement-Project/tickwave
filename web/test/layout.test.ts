@@ -40,5 +40,5 @@ test("leastRoom: the least room in which fitName shows a name", () => {
 
 // The time axis, from testdata/view/axis.json, which the Rust view core's tests read too.
 runTable("axis", {
-  time_axis: (a) => timeAxis(a.start, a.end, a.width, ratio(a.timebase), (s) => s.length * a.measure_per_char, a.gap),
+  time_axis: (a) => ({ ticks: timeAxis(a.start, a.end, a.width, ratio(a.timebase), (s) => s.length * a.measure_per_char, a.gap) }),
 });

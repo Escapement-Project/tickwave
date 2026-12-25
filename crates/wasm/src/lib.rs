@@ -4,6 +4,7 @@
 
 mod pairs;
 mod reads;
+mod rules;
 
 #[cfg(feature = "annotations")]
 use std::borrow::Cow;

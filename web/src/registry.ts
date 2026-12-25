@@ -3,6 +3,7 @@
 // files; the dev page registers one for its fixtures.
 
 import { NONE_DECLARED, type Analysis, type Annotation, type Declared, type Sidecar, type Waiting } from "./annotations.ts";
+import { rulesReady } from "./rules.ts";
 import { joined, named, type RecordingInfo, type Source } from "./source.ts";
 
 /** Bundled annotations as far as they are read: a recording's parts are read a range at a time
@@ -145,7 +146,7 @@ export function infoFor(url: URL): Promise<RecordingInfo> {
   const key = url.href;
   let p = infos.get(key);
   if (!p) {
-    p = reading(url, () => sourceFor(url).then((s) => s.info()));
+    p = reading(url, () => sourceFor(url).then(async (s) => (await Promise.all([s.info(), rulesReady()]))[0]));
     infos.set(key, p);
     p.then(
       (info) => {

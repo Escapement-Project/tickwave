@@ -3,6 +3,7 @@
 
 import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type CoreAnnotation, type DeclaredOverlay, type DeclaredPersistence, type Sidecar, type StoredView, type Waiting } from "../annotations.ts";
 import { fileNameOf } from "../names.ts";
+import { rulesFrom, useRules } from "../rules.ts";
 import type { Role } from "../roles.ts";
 import type { PairsAsk, PairsPast, PairsRead, PairsReading } from "../pairs.ts";
 import type { PeriodStats } from "../readouts.ts";
@@ -28,8 +29,9 @@ const pending = new Map<number, { resolve(v: unknown): void; reject(e: unknown):
 function start(): Worker {
   if (worker) return worker;
   const w = startWorker("tickwave-worker.js", "tickwave");
-  w.onmessage = (e: MessageEvent<Reply>) => {
+  w.onmessage = (e: MessageEvent<Reply | { module: WebAssembly.Module }>) => {
     const r = e.data;
+    if ("module" in r) return useRules(r.module);
     const p = pending.get(r.id);
     if (!p) return;
     pending.delete(r.id);
@@ -93,6 +95,8 @@ function call<T>(body: Body, signal?: AbortSignal): Promise<T> {
     post(w, { ...body, id } as Request);
   });
 }
+
+rulesFrom(() => void call<void>({ op: "module" }).catch(() => {}));
 
 /** A file's last bytes, from `from` to its `size`, and the versions known to be that file. */
 export interface FileTail {

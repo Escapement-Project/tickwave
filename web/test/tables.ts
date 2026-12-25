@@ -66,6 +66,8 @@ const VIEWS: Record<string, (result: unknown, args: Row["args"]) => unknown> = {
   },
 };
 
+const RUSTS = new Set(["nice_step", "tick_place", "period_counter"]);
+
 /** One test a group of `name`'s table, each running its rows through `calls`: every group, or
  * those `only` names, where another reader takes a file's other groups. */
 export function runTable(name: string, calls: Record<string, Call>, only?: readonly string[]): void {
@@ -79,7 +81,8 @@ export function runTable(name: string, calls: Record<string, Call>, only?: reado
         return objects.get(key) as T;
       };
       for (const [i, row] of group.rows.entries()) {
-        if (row.only === "native") continue;
+        // What only Rust has now: its own tests run these rows.
+        if (row.only === "native" || RUSTS.has(row.fn)) continue;
         const at = `${group.name} [${i}] ${row.fn}`;
         const call = calls[row.fn];
         assert.ok(call, `${name} has no ${row.fn}`);

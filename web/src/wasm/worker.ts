@@ -4,14 +4,19 @@
 import { FileBytes, HttpBytes, openFresh, patient, type Bytes } from "./bytes.ts";
 import { beside, isFileName, unescaped } from "../names.ts";
 import { handJson } from "./hand.ts";
-import { load, type Module } from "./instances.ts";
+import { compiled, instances, type Module } from "./instances.ts";
 import { Opened, setCacheBytes } from "./opened.ts";
 import { FIRST_READ, type Request, type Reply } from "./protocol.ts";
 
 let module: Promise<Module> | null = null;
 // By import.meta.url, never self.location: a page on another origin runs this module from a blob
 // of its own (client.ts), so self.location is that blob.
-const loadModule = () => (module ??= load(new URL("./tickwave.wasm", import.meta.url)));
+const loadModule = () =>
+  (module ??= compiled(new URL("./tickwave.wasm", import.meta.url)).then((m) => {
+    // For the page's own instance (rules.ts), before the answer that has it draw.
+    self.postMessage({ module: m });
+    return instances(m);
+  }));
 
 const opened = new Map<string, Promise<Opened>>();
 const running = new Map<number, AbortController>();
@@ -53,6 +58,8 @@ async function sidecar(url: string, signal: AbortSignal): Promise<{ hand: string
 
 async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
   switch (m.op) {
+    case "module":
+      return void (await loadModule());
     case "open": {
       if (m.cacheBytes) setCacheBytes(m.cacheBytes);
       let r = opened.get(m.key);

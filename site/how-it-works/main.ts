@@ -6,8 +6,11 @@ import type { Checkpoints, Passage } from "./decoded.ts";
 import { jump } from "./jump.ts";
 import { stack } from "./stack.ts";
 import { inflated, Recording } from "./trace.ts";
+import { rulesFrom, rulesReady, useRules } from "../../web/src/rules.ts";
+import { compiled } from "../../web/src/wasm/instances.ts";
 
 const here = new URL(".", import.meta.url);
+rulesFrom(() => void compiled(new URL("tickwave.wasm", here)).then(useRules));
 let recording: Promise<Recording> | null = null;
 const oscan1 = () => (recording ??= inflated(new URL("how-it-works/oscan1.bin.gz", here)).then((b) => new Recording(b)));
 const json = async (name: string): Promise<unknown> => JSON.parse(new TextDecoder().decode(await inflated(new URL(`how-it-works/${name}.json.gz`, here))));
@@ -24,7 +27,7 @@ const coming = new IntersectionObserver((seen) => {
     if (!isIntersecting) continue;
     coming.unobserve(target);
     const root = target as HTMLElement;
-    FIGURES[root.dataset.figure!](root).then(
+    rulesReady().then(() => FIGURES[root.dataset.figure!](root)).then(
       () => root.setAttribute("data-ready", ""),
       (e: unknown) => {
         console.error(e);

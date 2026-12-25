@@ -4,7 +4,8 @@
 // recording couldn't be added. The native viewer says the same, both held to
 // testdata/view/capture.json.
 
-import { TIME_UNITS, formatBytes, formatScaled, formatSourceInterval, roundAt, tickPlace, unitFor } from "../web/src/readouts.ts";
+import { formatBytes, formatSourceInterval } from "../web/src/readouts.ts";
+import { rules } from "../web/src/rules.ts";
 import type { Ratio } from "../web/src/source.ts";
 import { parseTime, toTicks } from "../web/src/time.ts";
 import type { Pass, SourceKind } from "../web/src/convert/protocol.ts";
@@ -84,11 +85,11 @@ export function settingTime(ticks: number, tb: { num: number; den: number }): st
   try {
     const whole = BigInt(Math.abs(ticks));
     const [n, d] = [whole * BigInt(tb.den), BigInt(tb.num)];
-    const first = tickPlace(tb);
-    const unit = unitFor(roundAt(n, d, first), first, TIME_UNITS);
+    const first = rules().tickPlace(tb.num, tb.den, 1, 1);
+    const like = rules().roundAt(n, d, first)!;
     for (let p = first; p >= first - 2; p--) {
-      const scaled = roundAt(n, d, p);
-      if (within(scaled, p, whole, tb)) return `${ticks < 0 ? "-" : ""}${formatScaled(scaled, p, TIME_UNITS, unit).replace(/\u00a0/g, " ")}`;
+      const scaled = rules().roundAt(n, d, p)!;
+      if (within(scaled, p, whole, tb)) return `${ticks < 0 ? "-" : ""}${rules().formatTimeLike(scaled, p, like, first).replace(/\u00a0/g, " ")}`;
     }
   } catch {
     // A step past an i128, as the viewer's: the field's text.

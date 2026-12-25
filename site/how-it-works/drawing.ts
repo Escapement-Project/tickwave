@@ -197,7 +197,7 @@ export function drawing(root: HTMLElement, trace: Trace): void {
     ctx.globalAlpha = 1;
 
     const axis = timeAxis(from, from + width, s.width, TIMEBASE, (t) => s.measure(t, FIGURES), 22);
-    for (const t of axis.ticks) {
+    for (const t of axis) {
       ctx.fillStyle = c.rule;
       ctx.fillRect(Math.round(t.x), FLAGS + WAVE, 1, 5);
       s.text(t.label, t.x, FLAGS + WAVE + 13, c.ink2, "center", FIGURES);

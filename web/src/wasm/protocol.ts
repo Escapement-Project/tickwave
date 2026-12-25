@@ -10,6 +10,8 @@ export const FIRST_READ = 32 * 1024;
 export const MAX_DECODED = 64 << 20;
 
 export type Request =
+  /** Has the worker post its module, which it does anyway as a recording opens. */
+  | { id: number; op: "module" }
   | { id: number; op: "open"; key: string; url?: string; file?: File; firstRead?: number; maxDecoded?: number; cacheBytes?: number }
   | { id: number; op: "close"; key: string }
   | { id: number; op: "edges" | "samples" | "edgeCount" | "periods"; key: string; channel: number; start: number; end: number }

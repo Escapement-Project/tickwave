@@ -10,7 +10,7 @@
     "dev": "node scripts/generate.ts && node build.ts --serve",
     "typecheck": "tsc -p .",
     "lint": "oxlint --type-aware",
-    "test": "node --test --test-timeout=60000 \"test/**/*.test.ts\"",
+    "test": "node --import ./test/with-rules.ts --test --test-timeout=60000 \"test/**/*.test.ts\"",
     "e2e": "node scripts/generate.ts && playwright test",
     "fixtures": "node scripts/fixtures.ts",
     "vendor": "node scripts/vendor.ts",

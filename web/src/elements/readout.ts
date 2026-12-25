@@ -290,7 +290,7 @@ export class Readout {
   /** Cursor A's line as `#cursorLines` lays it out, with the tap hint's words and Clear: its time
    * as wide as the recording's length reads, or before the footer, a time of one figure. */
   #standIn(l: Loaded | null): HTMLElement {
-    const time = l ? formatInterval(l.info.length, l.info.timebase, readingStep(l.info)) : formatInterval(0, { num: 1, den: 1 });
+    const time = l ? formatInterval(l.info.length, l.info.timebase, readingStep(l.info)) : "0\u00a0s";
     const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear" });
     const line = lineOf([item("A", time), TAP_AGAIN]);
     line.append(" ", clear);
