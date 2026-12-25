@@ -13,6 +13,7 @@ use common::saleae_v0::v1_to_v0;
 use escapement_tickwave_format::header::{AnalogCoding, ChannelKind};
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{self, Keep, Pass, Progress, Settings, Step};
+use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::input::{self, Input};
 use escapement_tickwave_import::saleae::SampleRate;
 use serde::Deserialize;
@@ -76,6 +77,7 @@ struct Asked {
     rate: Option<SampleRate>,
     offsets: Vec<(String, String)>,
     keeps: Vec<Keep>,
+    derived: Vec<Derive>,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -199,6 +201,7 @@ fn settings(a: &Asked) -> Settings {
         offsets: a.offsets.clone(),
         keeps: a.keeps.clone(),
         keeps_begin_s: None,
+        derived: a.derived.clone(),
     }
 }
 

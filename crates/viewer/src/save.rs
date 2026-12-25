@@ -92,6 +92,7 @@ impl Chosen {
             offsets: self.offsets.clone(),
             keeps: self.keeps.clone(),
             keeps_begin_s: self.keeps_begin_s,
+            derived: Vec::new(),
         }
     }
 }
