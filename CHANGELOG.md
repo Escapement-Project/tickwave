@@ -24,6 +24,10 @@ it gives ten periods, as two cursors do.
 With both cursors placed, a channel in amps gives the charge between them, and one in watts the
 energy. For Rust hosts, the view crate's `total_name` says which units have such a total.
 
+In the native viewer, a right click on a row opens a menu for its channel: Rename…, Add a sensor's
+reading from it…, Fit its values and Hide. For Rust hosts, `Shown::menu_row` says which row was
+clicked.
+
 A note's text shows to whoever opens the recording. In both viewers it's there when you point at the
 note, and on a page a click also opens the panel on it. New annotation covers the span between
 cursors A and B where nothing is selected, and in the native viewer it writes times, not ticks. A

@@ -3,6 +3,7 @@ mod cursor_time;
 mod decoding;
 mod folding;
 mod navigating;
+mod row_menu;
 mod stage;
 
 use std::borrow::Cow;
@@ -77,6 +78,8 @@ pub struct Capture {
     /// The height the view took last frame beside the Measurements panel, with the plot's rows at
     /// their least.
     plot_least: f32,
+    /// The channels of the row the menu is open on, or was last.
+    menu_row: Vec<usize>,
     timebase: Ratio,
     cursor_step: Ratio,
     /// Each channel's reading step: the ticks one tick of its source spans.
@@ -352,6 +355,7 @@ impl Capture {
             typing: None,
             measurements: Measurements::default(),
             plot_least: 0.0,
+            menu_row: Vec::new(),
             timebase,
             cursor_step,
             steps,
@@ -1611,6 +1615,7 @@ impl Capture {
                     ui.add(graph)
                 };
                 let shown = Graph::shown(&response);
+                self.row_menu(&response, shown.as_ref().and_then(|s| s.menu_row.clone()));
                 self.folding.folded = shown.as_ref().and_then(|s| s.persistence.clone());
                 self.last_trim = shown.as_ref().and_then(|s| s.last_trim);
                 if let Some(shown) = shown {

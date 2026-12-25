@@ -331,6 +331,64 @@ fn the_channels_menu_lists_the_names_typed_and_stays_open() {
     assert_eq!(top(&seen, "Move digital_4_0"), None, "ticked off");
 }
 
+/// A right click on a row opens a menu of what the list does for its channel: Rename… puts the
+/// reader in its Name with the name there to type over, and the reading opens the form under the
+/// list with the channel chosen, its output to type. Hide takes the row away, and its Take stays.
+#[test]
+fn a_right_click_on_a_row_does_what_the_list_does() {
+    let (ctx, mut app) = shaped();
+    let menu = |app: &mut App, row: &str| -> Vec<String> {
+        let grip = nodes(app, &ctx);
+        let grip = grip.iter().find(|n| n.label.starts_with(row)).unwrap().rect;
+        let at = egui::pos2(SIZE.x / 2.0, grip.center().y);
+        for events in crate::testing::right_click(at) {
+            frame(app, &ctx, events, false, None).drop_without_applying_deltas();
+        }
+        let items = [
+            "Rename…",
+            "Add a sensor's reading from it…",
+            "Fit its values",
+            "Hide",
+        ];
+        let nodes = nodes(app, &ctx);
+        let offered = |i: &&str| nodes.iter().any(|n| n.label == *i && !n.off);
+        (items.into_iter().filter(offered))
+            .map(str::to_owned)
+            .collect()
+    };
+    let typed = |app: &mut App, text: &str| {
+        frame(app, &ctx, vec![egui::Event::Text(text.into())], false, None)
+            .drop_without_applying_deltas();
+    };
+
+    let offered = menu(&mut app, "Move analog_1,");
+    assert_eq!(
+        offered,
+        ["Rename…", "Add a sensor's reading from it…", "Hide"]
+    );
+    press(&mut app, &ctx, "Rename…");
+    quiet(&mut app, &ctx);
+    typed(&mut app, "VBUS");
+    let seen = quiet(&mut app, &ctx);
+    assert!(top(&seen, "Move VBUS,").is_some(), "{seen:?}");
+    assert_eq!(top(&seen, "Hide"), None, "the menu closed");
+
+    menu(&mut app, "Move VBUS,");
+    press(&mut app, &ctx, "Add a sensor's reading from it…");
+    quiet(&mut app, &ctx);
+    typed(&mut app, "50 mV");
+    let seen = nodes(&mut app, &ctx);
+    assert_eq!(node(&seen, "Its output").value, "50 mV");
+    assert_eq!(node(&seen, "From").value, "VBUS");
+
+    assert_eq!(menu(&mut app, "Move digital_4_0,"), ["Rename…", "Hide"]);
+    press(&mut app, &ctx, "Hide");
+    let seen = quiet(&mut app, &ctx);
+    assert_eq!(top(&seen, "Move digital_4_0,"), None);
+    let taken = app.capture.as_ref().unwrap().stage.shaping().unwrap();
+    assert_eq!(taken.taken(channel(&app, "digital_4_0")), Some(true));
+}
+
 /// Opening Measurements over a capture takes its room from the list under the view, and the rows
 /// stay where they were; closed, the list has it back.
 #[test]

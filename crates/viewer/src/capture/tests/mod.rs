@@ -12,6 +12,7 @@ mod picture;
 mod readout;
 mod viewing;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -321,6 +322,29 @@ impl Scene {
         for events in click(at) {
             self.drawn(events);
         }
+    }
+
+    /// Right clicks `at`, and what is labelled in the frame after: its place, and whether it's off.
+    fn right_click(&mut self, at: egui::Pos2) -> BTreeMap<String, (egui::Rect, bool)> {
+        for events in testing::right_click(at) {
+            self.drawn(events);
+        }
+        self.labels()
+    }
+
+    /// Clicks an item that opens a menu of its own, and what is labelled once it has.
+    fn open_item(&mut self, at: egui::Pos2) -> BTreeMap<String, (egui::Rect, bool)> {
+        self.click_drawn(at);
+        self.labels()
+    }
+
+    fn labels(&mut self) -> BTreeMap<String, (egui::Rect, bool)> {
+        // The first frame measures a menu, the next places it.
+        self.drawn(vec![]);
+        let output = self.frame(vec![]);
+        let nodes = nodes_of(&output);
+        output.drop_without_applying_deltas();
+        (nodes.into_iter().map(|n| (n.label, (n.rect, n.off)))).collect()
     }
 
     /// Clicks the node labelled `label`, a frame for each of the click's events.

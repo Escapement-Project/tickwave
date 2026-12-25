@@ -475,6 +475,62 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
     assert!(matches!(capture.traces[0].y, Y::Fixed { .. }));
 }
 
+/// A right click on a value scale fits its trace, which had a range of its own, and there's nothing
+/// to fit once it is, nor while the values are kept fitted.
+#[test]
+fn a_right_click_on_a_scale_fits_its_trace() {
+    let mut capture = Scene::energy(egui::vec2(1000.0, 700.0));
+    let range = Y::Fixed {
+        low: 3.29,
+        high: 3.30,
+    };
+    capture.traces[0].y = range;
+    let offered = |capture: &mut Scene| {
+        let scales = scales(capture.drawn(vec![]));
+        let (_, first) = (scales.iter())
+            .min_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+            .expect("a scale's node");
+        capture.right_click(first.center())
+    };
+    let (fit, off) = offered(&mut capture)["Fit its values"];
+    assert!(!off);
+    capture.click_drawn(fit.center());
+    assert_eq!(capture.traces[0].y, Y::Fit);
+    assert!(offered(&mut capture)["Fit its values"].1);
+    capture.drawn(vec![pressed(egui::Key::Escape)]);
+    capture.traces[0].y = range;
+    capture.fitted = true;
+    assert!(offered(&mut capture)["Fit its values"].1);
+}
+
+/// An overlaid row's menu has one for each of its channels, and hiding one leaves the others.
+#[test]
+fn an_overlaid_rows_menu_is_by_channel() {
+    let sidecar = fixture("overlaid.annotations.toml");
+    let mut capture = Scene::open(
+        fixture("overlaid.tickwave"),
+        Some(sidecar),
+        egui::vec2(1400.0, 900.0),
+    );
+    capture.settled();
+    let scales = scales(capture.drawn(vec![]));
+    let (_, rails) = (scales.iter())
+        .find(|(l, _)| l.starts_with("Scale of Rails"))
+        .expect("the rails' scale");
+    let menu = capture.right_click(rails.center());
+    let names = ["V5", "V3", "V1"].map(|n| menu.contains_key(n));
+    assert_eq!((names, menu.contains_key("Hide")), ([true; 3], false));
+    let menu = capture.open_item(menu["V3"].0.center());
+    capture.click_drawn(menu["Hide"].0.center());
+    let shown = |capture: &Scene| -> Vec<String> {
+        let name = |t: &TraceState| capture.channels[t.channel].name.clone();
+        capture.traces.iter().map(name).collect()
+    };
+    assert_eq!(shown(&capture), ["V5", "V1", "I", "P"]);
+    capture.drawn(vec![]);
+    assert!(!capture.drawn(vec![]).iter().any(|(l, _)| l == "Hide"));
+}
+
 /// A value scale the reader clicked has the focus, and Home shows its channel's whole range
 /// there: the toolbar's Home, drawn before the capture, leaves it the key.
 #[test]

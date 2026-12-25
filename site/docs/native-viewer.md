@@ -106,6 +106,10 @@ zoomed a trace's values in, dragging the trace moves them up and down too. A sca
 to takes ↑ and ↓ to move it, + and − to zoom it, Enter to fit it, and Home to show the channel's
 whole range. The first visible trace supplies the overview.
 
+Right-click a row for what you can do with its channel: hide it, or fit its values. In a capture you
+haven't saved yet, you can also rename it, which takes you to its name in the list under the plot, or
+add a sensor's reading worked out from it. A row that overlays several channels lists them first.
+
 ### The keys
 
 Click the plot, or Tab to it, and it takes keys: ← and → move along time, an eighth of the window
