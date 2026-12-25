@@ -939,17 +939,16 @@ impl Session {
         json!({"tab": tab, "state": state, "done": done, "items": items, "atMost": at_most, "says": says})
     }
 
-    /// Finds what `typed` spells among analysis `a`'s items, over `span` or the whole capture, in
-    /// place of what it looked for before; or nothing where it spells no word. Whether it looks for
-    /// anything. It reads what the worker has fetched for it (`find_plan`, `find_on`), a piece at a
-    /// time, and starts over with any change of its decode.
-    pub fn find(&mut self, a: usize, span: Option<Range<i64>>, typed: &str) -> bool {
-        self.looking = (self.running.lanes.get(a)).and_then(|lane| {
-            Some(Looking {
-                analysis: self.running.host.name(lane.id).to_owned(),
-                span,
-                query: Query::parse(typed)?,
-            })
+    /// Finds what `typed` spells among the items of the analysis `id`, over `span` or the whole
+    /// capture, in place of what it looked for before; or nothing where it spells no word, or the
+    /// decode no longer holds the analysis. Whether it looks for anything. It reads what the worker
+    /// has fetched for it (`find_plan`, `find_on`), a piece at a time, and starts over with any
+    /// change of its decode.
+    pub fn find(&mut self, id: &str, span: Option<Range<i64>>, typed: &str) -> bool {
+        self.looking = Query::parse(typed).map(|query| Looking {
+            analysis: id.to_owned(),
+            span,
+            query,
         });
         self.looked += 1;
         self.look();
@@ -960,9 +959,8 @@ impl Session {
     /// its own.
     fn look(&mut self) {
         self.running.drop_find();
+        let k = self.looking.as_ref().and_then(|l| self.place(&l.analysis));
         let r = &self.running;
-        let k = (self.looking.as_ref())
-            .and_then(|l| (r.lanes.iter()).position(|x| r.host.name(x.id) == l.analysis));
         let Some((l, k)) = self.looking.as_ref().zip(k) else {
             self.looking = None;
             return;
@@ -1442,9 +1440,11 @@ impl Session {
     }
 
     /// Whether the window last asked for, zoomed out, counts analysis `a`'s items rather than
-    /// holding them.
+    /// holding them. False for an analysis not held, which a request that crosses a change of
+    /// recipe may name.
     fn counted(&self, a: usize) -> bool {
-        (self.asked.as_ref()).is_some_and(|(asked, _)| {
+        let asked = self.asked.as_ref().filter(|_| a < self.running.lanes.len());
+        asked.is_some_and(|(asked, _)| {
             let w = &asked.window;
             self.running.source(a, w).counted(w, asked.width)
         })
@@ -1652,22 +1652,32 @@ impl Session {
             .collect()
     }
 
-    /// Makes a change the reader asked for: `{"settings": {"analysis", "values"}}`,
-    /// `{"edit": {"analysis", "inputs", "values"}}`, `{"add": tables}`, `{"remove": analysis}`,
-    /// `{"move": {"analysis", "to"}}`, its place among its siblings, or `{"preset": name}`. A
-    /// removal, or an edit that moves a port, binds the analyses afresh; a move decodes nothing.
-    /// Why a change was refused shows in `analyses`.
-    pub fn change(&mut self, change: &Json) -> Result<(), String> {
-        self.refused_setting = None;
-        let Some(change) = self.asked(change)? else {
-            return Ok(());
+    /// Makes a change the reader asked for, of an analysis by its id: `{"settings": {"analysis",
+    /// "values"}}`, `{"edit": {"analysis", "inputs", "values"}}`, `{"add": tables}`, `{"remove":
+    /// analysis}`, `{"move": {"analysis", "to"}}`, its place among its siblings, or `{"preset":
+    /// name}`. A removal, or an edit that moves a port, binds the analyses afresh; a move decodes
+    /// nothing. Why a change was refused shows in `analyses`.
+    ///
+    /// False where the decode no longer holds the analysis, as where Remove is pressed twice before
+    /// the page has heard of the first: nothing changes.
+    pub fn change(&mut self, change: &Json) -> Result<bool, String> {
+        let of = (["settings", "edit", "move", "input"].into_iter())
+            .find_map(|op| Some(&change.get(op)?["analysis"]))
+            .or_else(|| change.get("remove"));
+        let k = match of {
+            None => None,
+            Some(id) => {
+                let k = self.place(id.as_str().ok_or("no analysis")?);
+                if k.is_none() {
+                    return Ok(false);
+                }
+                k
+            }
         };
-        if change
-            .analysis()
-            .is_some_and(|k| k >= self.running.lanes.len())
-        {
-            return Err(NO_SUCH_ANALYSIS.into());
-        }
+        self.refused_setting = None;
+        let Some(change) = self.asked(change, k)? else {
+            return Ok(true);
+        };
         // Analyses added are checked whole before any binds, so a preset refused at its second
         // leaves nothing of its first.
         let change = match change {
@@ -1681,14 +1691,14 @@ impl Session {
                     Ok(rest) => rest,
                     Err(why) => {
                         self.refused = Some(why);
-                        return Ok(());
+                        return Ok(true);
                     }
                 };
                 let mut with = self.recipe.clone();
                 with.analyses.extend(added.analyses.iter().cloned());
                 if let Err(why) = self.running.check(&with) {
                     self.refused = Some(why);
-                    return Ok(());
+                    return Ok(true);
                 }
                 Change::Add(added)
             }
@@ -1700,14 +1710,22 @@ impl Session {
         if self.refused.is_none() && !unchanged {
             self.mine = None;
         }
-        Ok(())
+        Ok(true)
     }
 
-    /// The change `change` asks for, read from its JSON: none where it is refused, with why in
-    /// `refused`, as a setting's value its setting doesn't take or tables that don't check are.
-    fn asked(&mut self, change: &Json) -> Result<Option<Change>, String> {
+    /// The place of the analysis `id`, where the decode holds it.
+    fn place(&self, id: &str) -> Option<usize> {
+        let r = &self.running;
+        r.lanes.iter().position(|l| r.host.name(l.id) == id)
+    }
+
+    /// The change `change` asks for of the analysis at `k`, read from its JSON: none where it is
+    /// refused, with why in `refused`, as a setting's value its setting doesn't take or tables that
+    /// don't check are.
+    fn asked(&mut self, change: &Json, k: Option<usize>) -> Result<Option<Change>, String> {
+        let k = k.ok_or("no analysis");
         let change = if let Some(s) = change.get("settings") {
-            let k = (s.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
+            let k = k?;
             let values = (s.get("values").and_then(Json::as_object)).ok_or("no values")?;
             // A value the reader gave, typed or not: one its setting doesn't take is refused with
             // what it takes.
@@ -1719,7 +1737,7 @@ impl Session {
                 }
             }
         } else if let Some(e) = change.get("edit") {
-            let k = (e.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
+            let k = k?;
             let none = serde_json::Map::new();
             let values = e.get("values").and_then(Json::as_object).unwrap_or(&none);
             let inputs: Vec<(String, Option<String>)> = (e.get("inputs").and_then(Json::as_object))
@@ -1749,17 +1767,15 @@ impl Session {
                 }
             };
             Change::Add(Recipe::from_tables(&tables).map_err(|e| e.to_string())?)
-        } else if let Some(k) = change.get("remove").and_then(Json::as_u64) {
-            Change::Remove(k as usize)
+        } else if change.get("remove").is_some() {
+            Change::Remove(k?)
         } else if let Some(m) = change.get("move") {
-            let k = (m.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
             let to = (m.get("to").and_then(Json::as_u64)).ok_or("no place to move it to")?;
-            Change::Move(k, usize::try_from(to).unwrap_or(usize::MAX))
+            Change::Move(k?, usize::try_from(to).unwrap_or(usize::MAX))
         } else if let Some(i) = change.get("input") {
-            let k = (i.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
             let port = (i.get("port").and_then(Json::as_str)).ok_or("no port")?;
             let channel = i.get("channel").and_then(Json::as_str).map(str::to_owned);
-            Change::Input(k, port.to_owned(), channel)
+            Change::Input(k?, port.to_owned(), channel)
         } else if let Some(p) = change.get("preset").and_then(Json::as_str) {
             let preset = (self.registry.presets.iter())
                 .find(|x| x.name == p)

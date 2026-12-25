@@ -198,9 +198,9 @@ export class Decoding {
     return call({ op: "listSpan", key: this.key, text, analysis, span }, signal);
   }
 
-  /** Finds what `typed` spells among analysis `analysis`'s items, over `span` or the whole capture:
-   * whether it looks for anything. */
-  find(analysis: number, span: readonly [number, number] | null, typed: string, signal?: AbortSignal): Promise<boolean> {
+  /** Finds what `typed` spells among the items of analysis `analysis`, by its id, over `span` or the
+   * whole capture: whether it looks for anything. */
+  find(analysis: string, span: readonly [number, number] | null, typed: string, signal?: AbortSignal): Promise<boolean> {
     return call({ op: "find", key: this.key, analysis, span, typed }, signal);
   }
 
@@ -235,7 +235,8 @@ export class Decoding {
     return call({ op: "useRecordingAll", key: this.key, on });
   }
 
-  change(change: Change, signal?: AbortSignal): Promise<Analyses> {
+  /** A reader's change; null where the decode no longer holds the analysis it is of. */
+  change(change: Change, signal?: AbortSignal): Promise<Analyses | null> {
     return call({ op: "change", key: this.key, change }, signal);
   }
 

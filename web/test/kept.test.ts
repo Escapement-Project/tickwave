@@ -95,7 +95,7 @@ async function answered(d: Decode, w: { start: number; end: number }): Promise<M
 
 /** A change of a setting, answered. */
 async function changed(d: Decode): Promise<void> {
-  void d.change({ settings: { analysis: 0, values: { turnaround: 2 } } });
+  void d.change({ settings: { analysis: "wire", values: { turnaround: 2 } } });
   await settle();
   await reply("change", analyses);
 }
@@ -151,7 +151,7 @@ test("an answer asked for before a change is never kept, whether it comes before
     const { d } = await bound();
     await answered(d, at(0));
     ask(d, at(1));
-    void d.change({ settings: { analysis: 0, values: { turnaround: 2 } } });
+    void d.change({ settings: { analysis: "wire", values: { turnaround: 2 } } });
     await settle();
     if (order === "change first") {
       await reply("change", analyses);

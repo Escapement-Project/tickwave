@@ -436,15 +436,14 @@ export class ViewDecode {
 
   /** Every analysis on the recording's settings, as the tables bound it, or back on the
    * reader's. */
-  async useRecordingAll(on: boolean): Promise<void> {
-    if (!this.#decoding) return;
-    await this.#changed(this.#decoding.useRecordingAll(on));
+  async useRecordingAll(on: boolean): Promise<boolean> {
+    return !!this.#decoding && this.#changed(this.#decoding.useRecordingAll(on));
   }
 
-  /** A reader's change: made, or refused with why in the analyses' `refused`. */
-  async change(change: Change): Promise<void> {
-    if (!this.#decoding) return;
-    await this.#changed(this.#decoding.change(change));
+  /** A reader's change: made, or refused with why in the analyses' `refused`. False, and nothing
+   * changed, where the decode no longer holds the analysis it is of. */
+  async change(change: Change): Promise<boolean> {
+    return !!this.#decoding && this.#changed(this.#decoding.change(change));
   }
 
   /** The recording read with `shape`'s channels moved and trimmed, in place of the shape it had, the
@@ -463,14 +462,17 @@ export class ViewDecode {
     if (epoch === this.#epoch) this.#analyses = analyses;
   }
 
-  async #changed(reply: Promise<Analyses>): Promise<void> {
+  async #changed(reply: Promise<Analyses | null>): Promise<boolean> {
     this.#askedAgain = null;
     this.#changes++;
     try {
-      this.#setAnalyses(await reply);
+      const analyses = await reply;
+      if (!analyses) return false;
+      this.#setAnalyses(analyses);
       // The settings arrive before the worker pushes the window it decoded with them.
       this.#awaitingRedraw = true;
       this.#hooks.decoders?.();
+      return true;
     } finally {
       this.#changes--;
       this.#hooks.changed();
@@ -548,7 +550,8 @@ export class ViewDecode {
    * whole capture, in place of the last find: whether it looks for anything; false before the bind. */
   find(analysis: number, span: readonly [number, number] | null, typed: string): Promise<boolean> {
     const at = span && ([Math.floor(span[0]), Math.ceil(span[1])] as const);
-    return this.#decoding ? this.#decoding.find(analysis, at, typed) : Promise.resolve(false);
+    const id = this.#analyses?.analyses[analysis]?.id ?? "";
+    return this.#decoding ? this.#decoding.find(id, at, typed) : Promise.resolve(false);
   }
 
   /** Rows of what the find has found so far. */

@@ -279,18 +279,18 @@ test("a reader's changes: a setting changed and set back, a decoder and a preset
   await open(page);
   const bound = await bind(page, "a", SWD, WIRE);
   await ask(page, "a", "window", READ);
-  let a = await ask<Analyses>(page, "a", "change", { settings: { analysis: 0, values: { turnaround: 2 } } });
+  let a = await ask<Analyses>(page, "a", "change", { settings: { analysis: "wire", values: { turnaround: 2 } } });
   expect([a.analyses[0].held, a.tables[0].settings]).toEqual([false, { turnaround: 2 }]);
   expect(a.analyses[0].record).toContain("not used");
   expect((await ask<LaneAnswer[]>(page, "a", "window", READ))[0].items!.length).toBeGreaterThan(0);
-  a = await ask<Analyses>(page, "a", "change", { settings: { analysis: 0, values: { turnaround: 1 } } });
+  a = await ask<Analyses>(page, "a", "change", { settings: { analysis: "wire", values: { turnaround: 1 } } });
   expect(a.analyses[0].held).toBe(true);
   a = await ask<Analyses>(page, "a", "change", { add: [{ id: "adi", decoder: "adiv5", version: 1, label: null, inputs: { transfers: { analysis: "wire" } }, settings: {} }] });
   expect(a.analyses.map((x) => [x.id, x.reads])).toEqual([
     ["wire", null],
     ["adi", 0],
   ]);
-  a = await ask<Analyses>(page, "a", "change", { remove: 0 });
+  a = await ask<Analyses>(page, "a", "change", { remove: "wire" });
   expect(a.analyses).toEqual([]);
   expect(bound.analyses.presets).toContain("SWD, ADIv5, MEM-AP");
   a = await ask<Analyses>(page, "a", "change", { preset: "SWD, ADIv5, MEM-AP" });
@@ -301,7 +301,7 @@ test("a reader's changes: a setting changed and set back, a decoder and a preset
   ]);
   a = await ask<Analyses>(page, "a", "change", { add: [{ id: "bad", decoder: "swd", version: 1, label: null, inputs: { SWCLK: "NOPE", SWDIO: "SWDIO" }, settings: {} }] });
   expect(a.refused).toMatch(/NOPE/);
-  expect(await failing(page, "a", "change", { remove: 99 })).toBe("Error: no such analysis");
+  expect(await ask(page, "a", "change", { remove: "wire" })).toBeNull();
 });
 
 test("aliases of decoded items wait, then resolve current or missing, and say so as they change", async ({ page }) => {

@@ -496,10 +496,12 @@ export class Decoding {
   }
 
   /** A reader's change, from the decoder dialog or a track's name: fires `tickwave-recipe` once
-   * made. One refused changes nothing; the dialog says why of a change it sent. The panel keeps its
-   * place on screen: the record line takes its room at once, as the change may have the record
-   * give less, and the page scrolls by what grew above the panel, a track added or the line. */
-  async readerChange(make: (d: ViewDecode) => Promise<void>): Promise<void> {
+   * made. One refused changes nothing; the dialog says why of a change it sent. Nor does one of an
+   * analysis gone meanwhile, as where Remove is pressed again before the first press is answered.
+   * The panel keeps its place on screen: the record line takes its room at once, as the change may
+   * have the record give less, and the page scrolls by what grew above the panel, a track added or
+   * the line. */
+  async readerChange(make: (d: ViewDecode) => Promise<boolean>): Promise<void> {
     const decode = this.#decode;
     if (!decode?.bound) return;
     const top = this.#panel.el.getBoundingClientRect().top;
@@ -513,8 +515,9 @@ export class Decoding {
       const lined = this.#panel.el.getBoundingClientRect().top - top;
       if (lined !== 0) scroller(this.#host.element)?.scrollBy(0, lined);
     }
+    let made: boolean;
     try {
-      await make(decode);
+      made = await make(decode);
     } catch (e) {
       if (this.#decode === decode && !isAbort(e)) this.#host.fail(e);
       return;
@@ -522,7 +525,7 @@ export class Decoding {
       const grew = this.#panel.el.getBoundingClientRect().top - top;
       if (grew !== 0) scroller(this.#host.element)?.scrollBy(0, grew);
     }
-    if (this.#decode === decode && decode.analyses?.refused === null) this.#fireRecipe(decode.analyses);
+    if (made && this.#decode === decode && decode.analyses?.refused === null) this.#fireRecipe(decode.analyses);
   }
 
   /** The view's `[USE_RECORDING]`: a reader's change, from a reference's control. */
@@ -1254,7 +1257,7 @@ export class Decoding {
     const from = at.siblings.indexOf(at.k);
     const place = Math.max(0, Math.min(at.siblings.length - 1, to));
     if (place === from) return;
-    await this.readerChange((d) => d.change({ move: { analysis: at.k, to: place } }));
+    await this.readerChange((d) => d.change({ move: { analysis: id, to: place } }));
   }
 
   #trackName(id: string): { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu; top: number } {
@@ -1281,7 +1284,7 @@ export class Decoding {
             title: `Remove ${label}, and every decoder that reads it`,
             disabled: !at,
             run: () => {
-              if (at) void this.readerChange((d) => d.change({ remove: at.k }));
+              if (at) void this.readerChange((d) => d.change({ remove: id }));
             },
           },
         ];

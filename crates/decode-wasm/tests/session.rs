@@ -842,7 +842,7 @@ fn a_setting_changed_an_analysis_added_and_one_removed() {
     let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
     settled_answer(&mut s);
-    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 2}}}))
+    s.change(&json!({"settings": {"analysis": "wire", "values": {"turnaround": 2}}}))
         .unwrap();
     let a = s.analyses();
     assert_eq!(a["tables"][0]["settings"]["turnaround"], 2);
@@ -856,7 +856,7 @@ fn a_setting_changed_an_analysis_added_and_one_removed() {
             .unwrap()
             .contains("not used")
     );
-    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 1}}}))
+    s.change(&json!({"settings": {"analysis": "wire", "values": {"turnaround": 1}}}))
         .unwrap();
     assert_eq!(
         s.analyses()["analyses"][0]["held"],
@@ -865,44 +865,173 @@ fn a_setting_changed_an_analysis_added_and_one_removed() {
     );
     s.change(&json!({"add": [{"id": "mem", "decoder": "mem-ap", "version": 1, "label": null, "inputs": {"accesses": {"analysis": "adi"}}, "settings": {}}]})).unwrap();
     assert_eq!(s.analyses()["analyses"].as_array().unwrap().len(), 3);
-    s.change(&json!({"remove": 1})).unwrap();
+    s.change(&json!({"remove": "adi"})).unwrap();
     let ids: Vec<String> = (s.analyses()["analyses"].as_array().unwrap().iter())
         .map(|a| a["id"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(ids, ["wire"], "ADIv5 removed with what reads it");
     s.change(&json!({"add": [{"id": "bad", "decoder": "swd", "version": 1, "label": null, "inputs": {"SWCLK": "NOPE", "SWDIO": "SWDIO"}, "settings": {}}]})).unwrap();
     assert!(s.analyses()["refused"].is_string(), "refused, and says why");
-    assert!(s.change(&json!({"remove": 9})).is_err());
+    assert_eq!(
+        s.change(&json!({"remove": "adi"})),
+        Ok(false),
+        "gone already"
+    );
 }
 
-/// A change of an analysis the session doesn't hold is refused whatever it changes: a port alone, a
-/// port with values, values alone, nothing, a setting, an input, a removal or a move. The session
-/// stays as it was and takes a change of one it holds.
+/// A change of an analysis the session no longer holds changes nothing and says nothing, whatever it
+/// would change: a port alone, a port with values, values alone, nothing, a setting, an input, a
+/// removal or a move. The session takes a change of one it holds.
 #[test]
-fn a_change_of_an_analysis_not_held_is_refused_on_every_path() {
+fn a_change_of_an_analysis_no_longer_held_changes_nothing_on_every_path() {
     let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
     let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
     let before = s.analyses();
     for change in [
-        json!({"edit": {"analysis": 5, "inputs": {"SWCLK": "SWDIO"}, "values": {}}}),
-        json!({"edit": {"analysis": 5, "inputs": {"SWCLK": "SWDIO"}, "values": {"turnaround": 2}}}),
-        json!({"edit": {"analysis": 5, "inputs": {}, "values": {"turnaround": 2}}}),
-        json!({"edit": {"analysis": 5}}),
-        json!({"settings": {"analysis": 5, "values": {"turnaround": 2}}}),
-        json!({"input": {"analysis": 5, "port": "SWCLK", "channel": "SWDIO"}}),
-        json!({"remove": 5}),
-        json!({"move": {"analysis": 5, "to": 0}}),
+        json!({"edit": {"analysis": "adi", "inputs": {"SWCLK": "SWDIO"}, "values": {}}}),
+        json!({"edit": {"analysis": "adi", "inputs": {"SWCLK": "SWDIO"}, "values": {"turnaround": 2}}}),
+        json!({"edit": {"analysis": "adi", "inputs": {}, "values": {"turnaround": 2}}}),
+        json!({"edit": {"analysis": "adi"}}),
+        json!({"settings": {"analysis": "adi", "values": {"turnaround": 2}}}),
+        json!({"input": {"analysis": "adi", "port": "SWCLK", "channel": "SWDIO"}}),
+        json!({"remove": "adi"}),
+        json!({"move": {"analysis": "adi", "to": 0}}),
     ] {
-        assert_eq!(
-            s.change(&change),
-            Err("no such analysis".into()),
-            "{change}"
-        );
+        assert_eq!(s.change(&change), Ok(false), "{change}");
         assert_eq!(s.analyses(), before, "{change}");
     }
-    s.change(&json!({"edit": {"analysis": 0, "values": {"turnaround": 2}}}))
-        .unwrap();
+    let edit = json!({"edit": {"analysis": "wire", "values": {"turnaround": 2}}});
+    assert_eq!(s.change(&edit), Ok(true));
     assert_eq!(s.tables()[0]["settings"]["turnaround"], 2);
+}
+
+/// What the page sends before it has heard of a removal is still of the analysis it names, though
+/// another is at its place by then: removed again, moved, set, or looked in.
+#[test]
+fn what_crosses_a_removal_is_of_the_analysis_it_names() {
+    let (served, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(Arc::clone(&held), &tables(MOVING), vec![]).unwrap();
+    let ids = |s: &Session| -> Vec<String> {
+        (s.tables().iter())
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let remove = json!({"remove": "adi"});
+    assert_eq!(s.change(&remove), Ok(true));
+    assert_eq!(s.change(&remove), Ok(false));
+    assert_eq!(ids(&s), ["wire", "sessions", "clock"]);
+    let pause = json!({"settings": {"analysis": "sessions", "values": {"pause": "30 ms"}}});
+    assert_eq!(s.change(&pause), Ok(true));
+    assert_eq!(s.tables()[1]["settings"]["pause"], "30 ms");
+    let up = json!({"move": {"analysis": "clock", "to": 0}});
+    assert_eq!(s.change(&up), Ok(true));
+    assert_eq!(ids(&s), ["clock", "wire", "sessions"]);
+    assert!(s.find("sessions", None, "reads whose"));
+    find_over(&mut s, &held, &served.bytes);
+    assert_eq!(found_rows(&s, &[]).len(), 1);
+}
+
+/// A session as a message that crosses a change of recipe finds it: its window counts the items,
+/// and the analysis the page names, at place 1, has gone.
+fn without_its_second() -> Session {
+    let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    passed(&mut s);
+    s.window(&window(0, 1_600_000_000, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    assert_eq!(s.text(1, 0..10, 0)["counted"], true);
+    s.set_recipe(SYNTHETIC).unwrap();
+    assert_eq!(s.analyses()["analyses"].as_array().unwrap().len(), 1);
+    s
+}
+
+/// The places no analysis is at once the second has gone.
+const GONE: [usize; 2] = [1, usize::MAX];
+
+#[test]
+fn the_text_of_an_analysis_no_longer_held_reads_as_its_list_does() {
+    let s = without_its_second();
+    for a in GONE {
+        let (text, list) = (
+            s.text(a, 0..10, 0),
+            s.list(a, &[], false, 0..10, None, false),
+        );
+        let nothing = |v: &Value| (v["reading"].clone(), v["total"].clone(), v["says"].clone());
+        assert_eq!(nothing(&text), nothing(&list), "{a}");
+        assert_eq!(
+            (&text["reading"], &text["lines"]),
+            (&json!(true), &json!([]))
+        );
+        assert_eq!(text["counted"], false, "nothing asks for its window");
+    }
+}
+
+#[test]
+fn the_list_of_an_analysis_no_longer_held_is_still_read() {
+    let s = without_its_second();
+    for (a, span) in GONE.into_iter().flat_map(|a| [(a, false), (a, true)]) {
+        let list = s.list(a, &[0, 99], true, 0..10, None, span);
+        assert_eq!(
+            (&list["reading"], &list["rows"]),
+            (&json!(true), &json!([]))
+        );
+    }
+}
+
+#[test]
+fn an_item_of_an_analysis_no_longer_held_selects_nothing() {
+    let s = without_its_second();
+    let key: Key =
+        serde_json::from_value(json!({"kind": 99, "anchor": 377_000_000, "disc": 0})).unwrap();
+    for a in [0].into_iter().chain(GONE) {
+        assert_eq!(s.select(a, key), Value::Null, "{a}");
+    }
+}
+
+#[test]
+fn an_analysis_no_longer_held_has_no_window_apart_and_no_stretch() {
+    let s = without_its_second();
+    let shown = window(0, 1_600_000_000, 1200.0);
+    for a in GONE {
+        assert_eq!(s.apart(a, 377_000_000, &shown), Value::Null, "{a}");
+        assert_eq!(s.stretch(a, 0, 0, true)["stretch"], Value::Null, "{a}");
+    }
+    assert_eq!(
+        s.stretch(0, 99, 0, true)["stretch"],
+        Value::Null,
+        "no such kind"
+    );
+}
+
+#[test]
+fn a_span_of_an_analysis_no_longer_held_is_refused() {
+    let mut s = without_its_second();
+    let refused = Err("no such analysis".to_owned());
+    for a in GONE {
+        assert_eq!(s.list_plan(a, 0..100_000).map(|_| ()), refused, "{a}");
+        for tab in [SpanFor::List, SpanFor::Text] {
+            assert_eq!(s.list_span(tab, a, Some(0..100_000)), refused, "{a}");
+            assert_eq!(s.listing(), Value::Null, "{a}");
+        }
+        s.list_span(SpanFor::List, a, None).unwrap();
+    }
+}
+
+#[test]
+fn a_find_in_an_analysis_no_longer_held_looks_for_nothing() {
+    let mut s = without_its_second();
+    assert!(s.find("wire", None, "read"));
+    assert!(!s.find("adi", None, "read"));
+    assert_eq!(s.finding(), Value::Null);
+    assert_eq!(s.found(&[], false, 0..10, None), Value::Null);
+    assert_eq!(s.find_plan().unwrap()["to"], Value::Null);
+}
+
+#[test]
+fn an_answer_for_analyses_no_longer_held_leaves_them_out() {
+    let mut s = without_its_second();
+    assert_eq!(s.answer_of(&GONE), json!([]));
+    assert_eq!(s.answer_of(&[0, 1]).as_array().unwrap().len(), 1);
 }
 
 /// A change to the settings as bound is no change: nothing decodes again, and what "use the
@@ -913,7 +1042,7 @@ fn a_change_to_the_settings_as_bound_keeps_what_use_the_recordings_settings_kept
     let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
     let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
     let turnaround = |s: &mut Session, n: u32| {
-        let change = json!({"settings": {"analysis": 0, "values": {"turnaround": n}}});
+        let change = json!({"settings": {"analysis": "wire", "values": {"turnaround": n}}});
         s.change(&change).unwrap();
     };
     turnaround(&mut s, 2);
@@ -951,11 +1080,11 @@ fn a_setting_that_differs_from_the_recordings_gives_the_recordings_value() {
         .collect()
     };
     assert_eq!((recorded(&s, 0), recorded(&s, 1)), (vec![], vec![]));
-    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 2}}}))
+    s.change(&json!({"settings": {"analysis": "swd", "values": {"turnaround": 2}}}))
         .unwrap();
     assert_eq!(recorded(&s, 0), [("turnaround".to_owned(), json!("1"))]);
     // A flag in the words its toggles use.
-    s.change(&json!({"settings": {"analysis": 0, "values": {"orundetect": true}}}))
+    s.change(&json!({"settings": {"analysis": "swd", "values": {"orundetect": true}}}))
         .unwrap();
     assert_eq!(
         recorded(&s, 0),
@@ -964,7 +1093,7 @@ fn a_setting_that_differs_from_the_recordings_gives_the_recordings_value() {
             ("orundetect".to_owned(), json!("off"))
         ]
     );
-    s.change(&json!({"settings": {"analysis": 1, "values": {"pause": "30 ms"}}}))
+    s.change(&json!({"settings": {"analysis": "sessions", "values": {"pause": "30 ms"}}}))
         .unwrap();
     assert_eq!(recorded(&s, 1), [("pause".to_owned(), json!("20 ms"))]);
     s.change(&json!({"add": [{"id": "adi", "decoder": "adiv5", "version": 1, "label": null, "inputs": {"transfers": {"analysis": "swd"}}, "settings": {}}]})).unwrap();
@@ -985,7 +1114,7 @@ fn a_wire_port_moves_to_another_channel_in_place() {
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
     settled_answer(&mut s);
     let on = |s: &Session| s.analyses()["tables"][0]["inputs"].clone();
-    let input = |port: &str, channel: Option<&str>| json!({"input": {"analysis": 0, "port": port, "channel": channel}});
+    let input = |port: &str, channel: Option<&str>| json!({"input": {"analysis": "wire", "port": port, "channel": channel}});
     s.change(&input("SWCLK", Some("SWDIO"))).unwrap();
     let a = s.analyses();
     assert_eq!(a["refused"], Value::Null);
@@ -1006,10 +1135,6 @@ fn a_wire_port_moves_to_another_channel_in_place() {
         assert_eq!(s.analyses()["refused"], why);
         assert_eq!(on(&s), json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"}), "{why}");
     }
-    assert!(
-        s.change(&json!({"input": {"analysis": 9, "port": "SWCLK", "channel": "SWDIO"}}))
-            .is_err()
-    );
 }
 
 /// The Add list offers a decoder on an analysis, and a stack, only while it can be added; one
@@ -1061,7 +1186,7 @@ fn the_add_list_offers_what_can_be_added_and_the_order_follows_the_stack() {
     assert_eq!(s.analyses()["analyses"].as_array().unwrap().len(), 3);
     add(&mut s, "sessions", "swd-sessions", "transfers", "wire");
     assert_eq!(order(&s), json!([0, 1, 2, 3]));
-    s.change(&json!({"remove": 2})).unwrap();
+    s.change(&json!({"remove": "mem"})).unwrap();
     add(&mut s, "mem", "mem-ap", "accesses", "adi");
     let ids: Vec<String> = (s.analyses()["analyses"].as_array().unwrap().iter())
         .map(|a| a["id"].as_str().unwrap().to_owned())
@@ -1121,26 +1246,26 @@ fn a_move_reorders_the_tracks_and_tables_and_decodes_nothing_again() {
     assert!(done.iter().all(|f| !f.is_null()));
     assert_eq!(order(&s), json!([0, 1, 2, 3]));
     assert_eq!(s.analyses()["differs"], false);
-    let moved = |s: &mut Session, k: u64, to: u64| {
-        s.change(&json!({"move": {"analysis": k, "to": to}}))
+    let moved = |s: &mut Session, id: &str, to: u64| {
+        s.change(&json!({"move": {"analysis": id, "to": to}}))
             .unwrap();
         assert_eq!(s.analyses()["refused"], Value::Null);
     };
     // The sessions above ADIv5, both on SWD.
-    moved(&mut s, 2, 0);
+    moved(&mut s, "sessions", 0);
     assert_eq!(order(&s), json!([0, 2, 1, 3]));
     assert_eq!(ids(&s), ["wire", "sessions", "adi", "clock"]);
     assert_eq!(finished(&s), done, "nothing decoded again");
     assert_eq!(s.analyses()["differs"], true, "the order alone differs");
     // The clock above SWD, its chain whole: SWD's block of three after it.
-    moved(&mut s, 3, 0);
+    moved(&mut s, "clock", 0);
     assert_eq!(order(&s), json!([3, 0, 2, 1]));
     assert_eq!(ids(&s), ["clock", "wire", "sessions", "adi"]);
     assert!(s.recipe_text().find("id = \"clock\"") < s.recipe_text().find("id = \"wire\""));
     // Past the end, it goes last; at its own place, nothing moves.
-    moved(&mut s, 3, 9);
+    moved(&mut s, "clock", 9);
     assert_eq!(order(&s), json!([0, 2, 1, 3]));
-    moved(&mut s, 3, 1);
+    moved(&mut s, "clock", 1);
     assert_eq!(order(&s), json!([0, 2, 1, 3]));
     assert_eq!(finished(&s), done);
     // The recording's order back, as moves.
@@ -1152,9 +1277,6 @@ fn a_move_reorders_the_tracks_and_tables_and_decodes_nothing_again() {
     s.use_recording_all(false).unwrap();
     assert_eq!(ids(&s), ["wire", "sessions", "adi", "clock"]);
     assert_eq!(finished(&s), done);
-    // A move of no analysis is refused.
-    let moved = s.change(&json!({"move": {"analysis": 9, "to": 0}}));
-    assert_eq!(moved, Err("no such analysis".into()));
 }
 
 /// Without a record, over the whole recording, where the tracks draw their rows' density: an
@@ -2760,7 +2882,7 @@ fn the_record_lines_are_said_plainly_beside_the_workers_words() {
         "From the recording's decode record."
     );
     assert_eq!(s.record_line_said(), Value::Null);
-    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 2}}}))
+    s.change(&json!({"settings": {"analysis": "wire", "values": {"turnaround": 2}}}))
         .unwrap();
     let a = s.analyses();
     assert!(
@@ -3443,7 +3565,7 @@ fn another_change_lets_go_of_the_readers_settings_a_control_kept() {
     s.use_recording("cited-0", true).unwrap();
     assert!(mine(&s));
     // ADIv5's setting, from the tab.
-    let idr = json!({"settings": {"analysis": 1, "values": {"idr": ["0x24770011"]}}});
+    let idr = json!({"settings": {"analysis": "adi", "values": {"idr": ["0x24770011"]}}});
     s.change(&idr).unwrap();
     assert!(!mine(&s), "the tab's change lets it go");
     let now = s.recipe_text();
@@ -3500,7 +3622,8 @@ fn the_tab_is_told_whether_the_readers_analyses_differ_from_the_recordings() {
     let a = s.analyses();
     assert_eq!(setting(&a, 0, "turnaround")["bounds"], json!(["1", "4"]));
     assert_eq!(setting(&a, 1, "idr")["bounds"], json!(["-1", "0xFFFFFFFF"]));
-    let turnaround = |n: i64| json!({"settings": {"analysis": 0, "values": {"turnaround": n}}});
+    let turnaround =
+        |n: i64| json!({"settings": {"analysis": "wire", "values": {"turnaround": n}}});
     s.change(&turnaround(2)).unwrap();
     assert_eq!(state(&s), (true, false));
     s.change(&turnaround(1)).unwrap();
@@ -3517,9 +3640,9 @@ fn the_tab_is_told_whether_the_readers_analyses_differ_from_the_recordings() {
     );
     s.use_recording_all(false).unwrap();
     assert_eq!(state(&s), (true, false));
-    s.change(&json!({"remove": 2})).unwrap();
+    s.change(&json!({"remove": "clock"})).unwrap();
     assert_eq!(state(&s), (false, false), "the one added left out again");
-    s.change(&json!({"remove": 1})).unwrap();
+    s.change(&json!({"remove": "adi"})).unwrap();
     assert_eq!(state(&s), (true, false), "one of the tables' left out");
     s.set_recipe(SWD).unwrap();
     assert_eq!(state(&s), (false, false), "the tables again");
@@ -3571,14 +3694,14 @@ fn a_decimal_setting_is_shown_typed_and_written_in_as_few_places() {
         "the tables' 2 is the 2 it holds"
     );
     // 2 typed is the tables' 2: nothing differs from them.
-    s.change(&json!({"settings": {"analysis": 0, "values": {"share": "2"}}}))
+    s.change(&json!({"settings": {"analysis": "clock", "values": {"share": "2"}}}))
         .unwrap();
     let (a, _) = share(&s);
     assert_eq!(
         (&a["refused"], &a["differs"]),
         (&Value::Null, &json!(false))
     );
-    s.change(&json!({"settings": {"analysis": 0, "values": {"share": "0.5"}}}))
+    s.change(&json!({"settings": {"analysis": "clock", "values": {"share": "0.5"}}}))
         .unwrap();
     let (a, x) = share(&s);
     assert_eq!((&a["refused"], &x["text"]), (&Value::Null, &json!("0.5")));
@@ -3591,7 +3714,7 @@ fn a_decimal_setting_is_shown_typed_and_written_in_as_few_places() {
     // The tables' value, as the page sends a table back: 0.5 a JSON number.
     let table = a["tables"][0].clone();
     let text = s.recipe_text();
-    s.change(&json!({"settings": {"analysis": 0, "values": {"share": "0.125"}}}))
+    s.change(&json!({"settings": {"analysis": "clock", "values": {"share": "0.125"}}}))
         .unwrap();
     let (a, _) = share(&s);
     assert_eq!(
@@ -3605,7 +3728,7 @@ fn a_decimal_setting_is_shown_typed_and_written_in_as_few_places() {
         vec![],
     )
     .unwrap();
-    s.change(&json!({"remove": 0})).unwrap();
+    s.change(&json!({"remove": "clock"})).unwrap();
     s.change(&json!({"add": [table]})).unwrap();
     let (a, x) = share(&s);
     assert_eq!(
@@ -3621,12 +3744,12 @@ fn a_decimal_setting_is_shown_typed_and_written_in_as_few_places() {
 fn a_readers_values_are_taken_typed_or_refused() {
     let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
     let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
-    let set = |s: &mut Session, k: u64, name: &str, v: Value| {
-        s.change(&json!({"settings": {"analysis": k, "values": {name: v}}}))
+    let set = |s: &mut Session, id: &str, name: &str, v: Value| {
+        s.change(&json!({"settings": {"analysis": id, "values": {name: v}}}))
             .unwrap();
         s.analyses()
     };
-    let a = set(&mut s, 0, "turnaround", json!(" 0x3 "));
+    let a = set(&mut s, "wire", "turnaround", json!(" 0x3 "));
     assert_eq!(
         (
             a["refused"].clone(),
@@ -3634,7 +3757,7 @@ fn a_readers_values_are_taken_typed_or_refused() {
         ),
         (Value::Null, json!(3))
     );
-    let a = set(&mut s, 1, "idr", json!(["0x2477_0011", 5]));
+    let a = set(&mut s, "adi", "idr", json!(["0x2477_0011", 5]));
     assert_eq!(a["tables"][1]["settings"]["idr"], json!([0x2477_0011, 5]));
     let setting = |a: &Value, k: usize, name: &str| {
         (a["analyses"][k]["settings"].as_array().unwrap().iter())
@@ -3658,7 +3781,7 @@ fn a_readers_values_are_taken_typed_or_refused() {
         json!(null),
         json!([1]),
     ] {
-        let a = set(&mut s, 0, "turnaround", junk.clone());
+        let a = set(&mut s, "wire", "turnaround", junk.clone());
         assert_eq!(
             a["refused"], "Turnaround cycles: A whole number from 1 to 4.",
             "{junk}"
@@ -3667,7 +3790,7 @@ fn a_readers_values_are_taken_typed_or_refused() {
     }
     let rows = vec![json!(0); 300];
     for junk in [json!(["zz"]), json!([1.5]), json!("0x1"), json!(rows)] {
-        let a = set(&mut s, 1, "idr", junk.clone());
+        let a = set(&mut s, "adi", "idr", junk.clone());
         assert!(
             a["refused"]
                 .as_str()
@@ -4150,7 +4273,7 @@ fn many_blocks(with: BindWith) -> (Arc<Served>, Arc<Held>, Session) {
 fn a_find_reads_only_what_its_plans_fetched_and_finds_across_its_pieces() {
     let whole = {
         let (served, held, mut s) = many_blocks(BindWith::default());
-        assert!(s.find(0, None, "ap ok dp ok"));
+        assert!(s.find("wire", None, "ap ok dp ok"));
         let pieces = find_over(&mut s, &held, &served.bytes);
         assert_eq!(pieces.len(), 1, "{pieces:?}");
         found_rows(&s, &[])
@@ -4163,7 +4286,7 @@ fn a_find_reads_only_what_its_plans_fetched_and_finds_across_its_pieces() {
     };
     let (served, held, mut s) = many_blocks(with);
     let reads = served.count.load(Ordering::Relaxed);
-    assert!(s.find(0, None, "ap ok dp ok"));
+    assert!(s.find("wire", None, "ap ok dp ok"));
     let pieces = find_over(&mut s, &held, &served.bytes);
     assert!(pieces.len() > 4, "{pieces:?}");
     assert!(pieces.iter().all(|p| p.0 <= 16 << 10), "{pieces:?}");
@@ -4184,7 +4307,7 @@ fn a_find_lets_the_window_go_first() {
         ..BindWith::default()
     };
     let (served, held, mut s) = many_blocks(with);
-    assert!(s.find(0, None, "read"));
+    assert!(s.find("wire", None, "read"));
     settle(&mut s, |s| s.find_waits());
     let plan = s.find_plan().unwrap();
     for r in plan["ranges"].as_array().unwrap() {
@@ -4228,7 +4351,7 @@ fn the_last_text_typed_is_the_one_found() {
         ..BindWith::default()
     };
     let (served, held, mut s) = many_blocks(with);
-    assert!(s.find(0, None, "read"));
+    assert!(s.find("wire", None, "read"));
     settle(&mut s, |s| s.find_waits());
     let n = s.finding()["n"].clone();
     fetch_rounds(&held, &served.bytes, || s.find_plan().unwrap());
@@ -4236,14 +4359,14 @@ fn the_last_text_typed_is_the_one_found() {
     s.find_on(to as i64);
     settle(&mut s, |s| s.find_waits());
     assert!(!found_rows(&s, &[]).is_empty());
-    assert!(s.find(0, None, "0x23000012"));
+    assert!(s.find("wire", None, "0x23000012"));
     assert_ne!(s.finding()["n"], n);
     assert_eq!(found_rows(&s, &[]), []);
     find_over(&mut s, &held, &served.bytes);
     let rows = found_rows(&s, &[]);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].1.starts_with("Write"), "{rows:?}");
-    assert!(!s.find(0, None, "  "));
+    assert!(!s.find("wire", None, "  "));
     assert_eq!(s.finding(), Value::Null);
     assert_eq!(s.found(&[], false, 0..10, None), Value::Null);
     assert_eq!(s.find_plan().unwrap()["to"], Value::Null);
@@ -4254,7 +4377,7 @@ fn the_last_text_typed_is_the_one_found() {
 #[test]
 fn a_changed_decode_finds_again() {
     let (served, held, mut s) = many_blocks(BindWith::default());
-    s.find(0, None, "read");
+    s.find("wire", None, "read");
     find_over(&mut s, &held, &served.bytes);
     let before = found_rows(&s, &[]);
     assert_eq!(before.len(), 4000);
@@ -4272,7 +4395,7 @@ fn a_changed_decode_finds_again() {
     find_over(&mut s, &held, &served.bytes);
     let kept = found_rows(&s, &[]).len();
     assert!(kept > 1000 && kept < 3000, "{kept} in the half kept");
-    s.change(&json!({"remove": 0})).unwrap();
+    s.change(&json!({"remove": "wire"})).unwrap();
     assert_eq!(s.finding(), Value::Null);
 }
 
@@ -4281,7 +4404,7 @@ fn a_changed_decode_finds_again() {
 #[test]
 fn a_finds_rows_come_as_the_lists_do() {
     let (served, held, mut s) = many_blocks(BindWith::default());
-    s.find(0, None, "write");
+    s.find("wire", None, "write");
     let page = s.found(&[], false, 0..10, None);
     assert_eq!(page["total"], 0);
     assert_eq!(page["line"], "None found, 0 %");
@@ -4300,7 +4423,7 @@ fn a_finds_rows_come_as_the_lists_do() {
     assert_eq!(hidden["total"], 0);
     assert_eq!(hidden["line"], "None found in the whole capture");
     assert_eq!(s.found(&[], true, 0..10, None)["total"], 0, "none marked");
-    s.find(0, Some(MIDDLE), "read");
+    s.find("wire", Some(MIDDLE), "read");
     find_over(&mut s, &held, &served.bytes);
     let page = s.found(&[], false, 0..1000, None);
     let rows = page["rows"].as_array().unwrap();
@@ -4327,7 +4450,7 @@ fn a_find_behind_the_pass_fetches_nothing_of_its_own() {
             s.step(&mut || false).unwrap();
         }
         assert!(s.progress()[0]["items"].as_u64() > Some(100));
-        if s.find(0, None, typed) {
+        if s.find("wire", None, typed) {
             let plan = s.find_plan().unwrap();
             let to = plan["to"].as_f64().unwrap();
             assert_eq!(plan["ranges"], json!([]));
@@ -4354,7 +4477,7 @@ fn an_edit_moves_ports_and_sets_settings_as_one_change() {
     let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
     settled_answer(&mut s);
-    let edit = |inputs: Value, values: Value| json!({"edit": {"analysis": 0, "inputs": inputs, "values": values}});
+    let edit = |inputs: Value, values: Value| json!({"edit": {"analysis": "wire", "inputs": inputs, "values": values}});
     s.change(&edit(
         json!({"SWCLK": "SWDIO", "SWDIO": "SWCLK"}),
         json!({"turnaround": "2"}),
@@ -4838,7 +4961,7 @@ fn an_output_only_setting_changed_derives_the_window_from_the_record_at_once() {
     let mut s = Session::bind(held, &tables(CJTAG), vec![]).unwrap();
     s.window(&w).unwrap();
     let before = drawn(settled_answer(&mut s), &span);
-    s.change(&json!({"settings": {"analysis": 0, "values": {"tdo_at_least": "200 ns"}}}))
+    s.change(&json!({"settings": {"analysis": "cjtag", "values": {"tdo_at_least": "200 ns"}}}))
         .unwrap();
     let a = s.analyses();
     assert_eq!(
@@ -4879,7 +5002,7 @@ fn an_output_only_setting_changed_derives_the_window_from_the_record_at_once() {
     let mut s = Session::bind(held, &tables(CJTAG), vec![]).unwrap();
     s.window(&w).unwrap();
     settled_answer(&mut s);
-    s.change(&json!({"settings": {"analysis": 1, "values": {"chain": ["5"]}}}))
+    s.change(&json!({"settings": {"analysis": "jtag", "values": {"chain": ["5"]}}}))
         .unwrap();
     s.window(&w).unwrap();
     derived_ahead(&mut s);
@@ -4911,7 +5034,7 @@ fn a_shape_by_name_reads_the_recording_as_save_writes_it() {
     let clock = "\n[[decode]]\nid = \"clock\"\ndecoder = \"clock\"\nversion = 1\ninputs = { clock = \"SWCLK\" }\n";
     let both = format!("{SWD_ALONE}{clock}");
     let mut s = Session::bind(held, &tables(&both), vec![]).unwrap();
-    let change = json!({"settings": {"analysis": 0, "values": {"turnaround": 2}}});
+    let change = json!({"settings": {"analysis": "swd", "values": {"turnaround": 2}}});
     s.change(&change).unwrap();
     let at = |s: &mut Session, citation: &str| {
         s.window(&window(READ.start, READ.end, 1200.0)).unwrap();

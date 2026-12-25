@@ -930,7 +930,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         else if (m.op === "useRecording") o.session.useRecording(m.alias, m.on);
         else if (m.op === "useRecordingAll") o.session.useRecordingAll(m.on);
         else if (m.op === "shape") o.session.setShape(JSON.stringify(m.shape));
-        else o.session.change(JSON.stringify(m.change));
+        else if (!o.session.change(JSON.stringify(m.change))) return null;
         analyses = o.pushed.analyses = o.session.analyses();
         // The line on the decode record as the change leaves it, before the answer: the view lays
         // it out with the change, not a push later, so nothing moves after the view settles.

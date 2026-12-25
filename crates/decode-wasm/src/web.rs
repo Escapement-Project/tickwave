@@ -380,11 +380,12 @@ impl DecodeSession {
         self.s.listing().to_string()
     }
 
-    /// Finds what `typed` spells among analysis `analysis`'s items, over `span`, `[start, end]` on
-    /// the axis, or the whole capture (`Session::find`). Whether it looks for anything.
+    /// Finds what `typed` spells among the items of analysis `analysis`, by its id, over `span`,
+    /// `[start, end]` on the axis, or the whole capture (`Session::find`). Whether it looks for
+    /// anything.
     pub fn find(
         &mut self,
-        analysis: usize,
+        analysis: &str,
         span: Option<String>,
         typed: &str,
     ) -> Result<bool, JsError> {
@@ -435,7 +436,8 @@ impl DecodeSession {
         self.s.text(analysis, from..to, columns).to_string()
     }
 
-    pub fn change(&mut self, change: &str) -> Result<(), JsError> {
+    /// Makes a reader's change; false where its analysis is no longer held (`Session::change`).
+    pub fn change(&mut self, change: &str) -> Result<bool, JsError> {
         let change = serde_json::from_str(change).map_err(err)?;
         self.s.change(&change).map_err(err)
     }
