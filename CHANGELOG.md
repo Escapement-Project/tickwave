@@ -21,6 +21,9 @@ A span you drag starts and ends on the edges near where you press and let go, or
 period that ends just as the span does is counted, so a span from one rising edge to the tenth after
 it gives ten periods, as two cursors do.
 
+With both cursors placed, a channel in amps gives the charge between them, and one in watts the
+energy. For Rust hosts, the view crate's `total_name` says which units have such a total.
+
 A note's text shows to whoever opens the recording. In both viewers it's there when you point at the
 note, and on a page a click also opens the panel on it. New annotation covers the span between
 cursors A and B where nothing is selected, and in the native viewer it writes times, not ticks. A

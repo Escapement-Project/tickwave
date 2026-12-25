@@ -209,8 +209,9 @@ fn the_readouts_lines_on_energy() {
         // 3,297 and 3,291 mV. 1,250,950 and 1,500,900 nA read to four figures, 1 µA, and so does
         // what lies between them. P states no figures, so it reads to its step.
         analog(&v, a.0 as f64 * 1e-3, b.0 as f64 * 1e-3, "−6\u{a0}mV"),
-        analog(&i, a.1 as f64 * 1e-9, b.1 as f64 * 1e-9, "250\u{a0}µA"),
-        analog(&p, power(a), power(b), "815.079750\u{a0}µW"),
+        // From A to B: 1.2506 mA over 500 µs, and 4.122 mW.
+        analog(&i, a.1 as f64 * 1e-9, b.1 as f64 * 1e-9, "250\u{a0}µA") + " charge 625.3\u{a0}nC",
+        analog(&p, power(a), power(b), "815.079750\u{a0}µW") + " energy 2.061\u{a0}µJ",
         "range low at least 5.00000\u{a0}ms".into(),
         "under_range low at least 3.12500\u{a0}ms".into(),
         // From the second edge of its pulse at tick 0.

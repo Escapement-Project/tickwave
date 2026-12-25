@@ -245,7 +245,7 @@ test("a cursor where samples were lost or the instrument paused has no value, an
   // A sample's time is 960 ticks: the last before the loss ends at 960,000.
   await page.goto(`${VIEW}?open&src=fixtures/energy.tickwave`);
   const view = page.locator("#v");
-  const analog = async () => (await view.locator(".readout .line").allTextContents()).map((t) => /^[VIP] A (.+?)(?: B (.+?))?(?: Δ .+)?$/.exec(t.replace(/\u00a0/g, " "))).filter((m) => m !== null);
+  const analog = async () => (await view.locator(".readout .line").allTextContents()).map((t) => /^[VIP] A (.+?)(?: B (.+?))?(?: Δ .+)?(?: (?:charge|energy) .+)?$/.exec(t.replace(/\u00a0/g, " "))).filter((m) => m !== null);
   const place = async (tick: number) => {
     await settle(view, tick - 500, tick + 500);
     await view.locator(".plot").focus();

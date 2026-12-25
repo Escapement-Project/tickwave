@@ -314,18 +314,20 @@ The readout under the view gives each channel of the row as its own, as it does 
 [![The pointer coming onto the time axis, the plot saying "Drag along the time axis, or Shift-drag on the plot, to select a span", and a drag along the axis selecting 30 µs. The readout under the view gives the selection and its length, SWCLK's 60 edges and SWDIO's 14, then SWCLK's periods: count 29, min, median and max, and its clock, 999.97 kHz, the mean of 29 periods](img/viewer/span-day.webp)](img/viewer/span-day.mp4)
 
 The readout under the view gives both cursors' times and the interval between them. It gives each
-analog channel's value at each cursor, with "no unit" where the recording gives it none. Where
-samples were lost or the instrument paused, it gives a dash. It gives each digital channel's pulse
-at cursor A. With both cursors placed, it gives each digital channel's periods between them, the way
-a selection gives them for one channel. A period that ends on the later cursor counts, so two
-cursors on rising edges ten periods apart give ten.
+analog channel's value at each cursor, with "no unit" where the recording gives it none. A channel
+in amps also gets the charge between them, and one in watts the energy. Where samples were lost or
+the instrument paused, it gives a dash. It gives each digital channel's pulse at cursor A. With both
+cursors placed, it gives each digital channel's periods between them, the way a selection gives them
+for one channel. A period that ends on the later cursor counts, so two cursors on rising edges ten
+periods apart give ten.
 
-For a span, the readout gives its length and counts each channel's edges in it. For one channel it
-measures the clock: how many periods there are, their least, median and greatest, and the running
-clock, which is the clock's rate and period with the pauses left out. Each analog channel gets its
-least, mean and greatest value in the span, and its integral over time: the charge of a current, the
-energy of a power. Lost time counts in none of them. A channel converted from Logic 2 takes every
-sample of the span, so past 4,000,000 of them the readout asks you to select fewer.
+For a span, the readout gives its length and counts each channel's edges in it, without one right at
+its end. For one channel it measures the clock: how many periods there are, their least, median and
+greatest, and the running clock, which is the clock's rate and period with the pauses left out. Each
+analog channel gets its least, mean and greatest value in the span, and its integral over time: the
+charge of a current, the energy of a power. Lost time counts in none of them. A channel converted
+from Logic 2 takes every sample of the span, so past 4,000,000 of them the readout asks you to
+select fewer.
 
 The panel's List can list a decoder's items in the selection, or between cursors A and B
 ([The panel](#the-panel)).

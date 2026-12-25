@@ -382,7 +382,7 @@ test("cursors give a value's difference to its readings' last digit, and the fir
   const view = await ready(page, "fixtures/energy.tickwave");
   await cursorsAt(page, view, 48_000, 96_000);
   const line = (name: string) => view.locator(".readout .line", { hasText: new RegExp(`^${name} (A|low|high) `) });
-  await expect(line("I")).toHaveText(/^I A 1\.251\smA B 1\.501\smA Δ 250\sµA$/);
+  await expect.poll(() => words(line("I"))).toBe("I A 1.251 mA B 1.501 mA Δ 250 µA charge 625.3 nC");
   await expect(line("DIO0")).toHaveText(/^DIO0 low 1\.04167\sms 1\/width 960\.000\sHz period 2\.08333\sms 480\.000\sHz duty 50\.0000\s%$/);
 });
 
@@ -423,6 +423,35 @@ for (const width of [1280, 390]) {
     expect(new Set(filled.map((l) => JSON.stringify(l))).size, JSON.stringify(all.lines)).toBe(1);
   });
 }
+
+test("the cursors' line gives the charge and the energy between them, as a span from one to the other does, and waits in place", async ({ page }) => {
+  const view = await ready(page, "fixtures/energy.tickwave&channels=V%20I%20P");
+  const plot = view.locator(".plot");
+  const box = (await plot.boundingBox())!;
+  const line = (name: string) => view.locator(".readout .line", { hasText: new RegExp(`^${name} A `) });
+  await holdFirst(page, ["statistics"], 1500);
+  for (const f of [0.8, 0.3]) await plot.click({ position: { x: box.width * f, y: 60 } });
+  await expect.poll(() => words(line("I"))).toContain("charge …");
+  const waiting = (await line("I").locator(".held").boundingBox())!;
+  await expect.poll(() => words(line("I")), { timeout: 10_000 }).toMatch(/ charge \d+\.\d+ µC$/);
+  expect(await line("I").locator(".held").boundingBox()).toEqual(waiting);
+  await expect.poll(() => words(line("P")), { timeout: 10_000 }).toMatch(/ energy \d+\.\d+ µJ$/);
+  // Volts make no such figure.
+  expect(await words(line("V"))).not.toContain("integral");
+  const [charge, energy] = [(await words(line("I"))).match(/charge .*/)![0], (await words(line("P"))).match(/energy .*/)![0]];
+  // The span dragged from one to the other, a few pixels off each. Shift, as a drag by itself takes a
+  // cursor along.
+  const { x, y, width } = (await plot.boundingBox())!;
+  await page.keyboard.down("Shift");
+  await page.mouse.move(x + width * 0.3 + 3, y + 60);
+  await page.mouse.down();
+  await page.mouse.move(x + width * 0.8 - 3, y + 60, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  const spans = view.locator(".readout .line", { hasText: "samples" });
+  await expect.poll(() => words(spans.nth(1)), { timeout: 10_000 }).toContain(charge);
+  await expect.poll(() => words(spans.nth(2)), { timeout: 10_000 }).toContain(energy);
+});
 
 test("a selection overtaken while its statistics are read leaves the next one's figures, and tickwave-select gives those alone", async ({ page }) => {
   // Its analog rows alone: the first readout has nothing else to wait for.
