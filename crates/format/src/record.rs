@@ -532,16 +532,17 @@ pub fn footer_bytes(json: &[u8], top: &[u8], strips: &[u8]) -> Result<Vec<u8>, u
     Ok(out)
 }
 
-/// Appends the footer record and the trailer to `out`, whose first byte sits at `at` in the file.
-pub fn write_footer(out: &mut Vec<u8>, at: u64, footer: &[u8]) {
+/// Appends the footer record and the trailer to `out`, whose first byte sits at `at` in the file,
+/// which states `version` in its preamble.
+pub fn write_footer(out: &mut Vec<u8>, at: u64, footer: &[u8], version: Preamble) {
     let footer_offset = at + out.len() as u64;
     write(out, Kind::Footer, &[footer]);
     out.extend_from_slice(
         &Trailer {
             footer_offset,
             footer_len: (footer.len() + FRAMING) as u32,
-            major: Preamble::CURRENT.major,
-            minor: Preamble::CURRENT.minor,
+            major: version.major,
+            minor: version.minor,
         }
         .to_bytes(),
     );

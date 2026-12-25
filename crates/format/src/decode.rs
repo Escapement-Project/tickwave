@@ -573,17 +573,26 @@ fn check_derived(d: &Declaration, i: usize) -> Result<(), DecodeError> {
         };
         operands.push(c);
     }
-    // An operation this version doesn't know, or one given `params` or `requires`, makes
-    // the channel unavailable, and so does an operand that is.
+    // An operation this version doesn't know, or one given `requires` or `params` other than its
+    // own, makes the channel unavailable, and so does an operand that is.
     if !derived.known() || operands.iter().any(|c| !c.available()) {
         return Ok(());
     }
-    let [a, b] = operands[..] else {
-        return Err(corrupt(format!(
-            "derived channel {name}: {} takes two operands, not {}",
-            derived.op,
-            operands.len()
-        )));
+    let (a, b) = match (derived.op.takes(), &operands[..]) {
+        (Some(1), [a]) => (*a, *a),
+        (Some(2), [a, b]) => (*a, *b),
+        (takes, _) => {
+            return Err(corrupt(format!(
+                "derived channel {name}: {} takes {}, not {}",
+                derived.op,
+                if takes == Some(1) {
+                    "one operand"
+                } else {
+                    "two operands"
+                },
+                operands.len()
+            )));
+        }
     };
     if a.coding().is_none() || b.coding().is_none() {
         return Err(corrupt(format!(
@@ -976,10 +985,10 @@ pub(crate) fn check_header(h: &Header) -> Result<(), DecodeError> {
         if !h.available(h.channels.len() + i) {
             continue;
         }
-        let extent = |operand: &String| {
+        let extent = |operand: &str| {
             h.channels
                 .iter()
-                .find(|c| c.name == *operand)
+                .find(|c| c.name == operand)
                 .and_then(|c| match &c.data {
                     ChannelKind::Analog {
                         first,
@@ -1002,10 +1011,11 @@ pub(crate) fn check_header(h: &Header) -> Result<(), DecodeError> {
                     ChannelKind::Digital { .. } | ChannelKind::Other { .. } => None,
                 })
         };
-        if extent(&d.operands[0]) != extent(&d.operands[1]) {
+        let Some([a, b]) = d.pair() else { continue };
+        if extent(a) != extent(b) {
             return Err(corrupt(format!(
-                "derived channel {}: {} and {} differ in first, phase, count, breaks or losses",
-                d.name, d.operands[0], d.operands[1]
+                "derived channel {}: {a} and {b} differ in first, phase, count, breaks or losses",
+                d.name
             )));
         }
     }
@@ -1839,20 +1849,18 @@ impl Footer {
                     if self.products.get(i).is_none_or(Option::is_none) {
                         continue;
                     }
-                    let partner = if d.operands[0] == *name {
-                        &d.operands[1]
-                    } else if d.operands[1] == *name {
-                        &d.operands[0]
-                    } else {
-                        continue;
+                    let partner = match d.pair() {
+                        Some([a, b]) if a == name => b,
+                        Some([a, b]) if b == name => a,
+                        _ => continue,
                     };
-                    let p = h.channels.iter().position(|x| x.name == *partner);
+                    let p = h.channels.iter().position(|x| x.name == partner);
                     if let Some(theirs) = p.and_then(|p| self.breaks(p))
                         && theirs != breaks.as_slice()
                     {
                         return Err(corrupt(format!(
-                            "derived channel {}: {} and {} differ in breaks",
-                            d.name, d.operands[0], d.operands[1]
+                            "derived channel {}: {name} and {partner} differ in breaks",
+                            d.name
                         ))
                         .into());
                     }

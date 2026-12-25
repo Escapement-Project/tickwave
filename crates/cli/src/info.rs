@@ -570,7 +570,12 @@ mod tests {
         new.extend_from_slice(&json);
         new.extend_from_slice(&payload[8 + header_len..]);
         let mut edited = input.bytes[..at].to_vec();
-        escapement_tickwave_format::record::write_footer(&mut edited, 0, &new);
+        escapement_tickwave_format::record::write_footer(
+            &mut edited,
+            0,
+            &new,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
         let input = Counted {
             bytes: edited,
             reads: Default::default(),
@@ -769,7 +774,12 @@ mod tests {
         new.extend_from_slice(&json);
         new.extend_from_slice(&payload[8 + header_len..]);
         let mut edited = file[..at].to_vec();
-        escapement_tickwave_format::record::write_footer(&mut edited, 0, &new);
+        escapement_tickwave_format::record::write_footer(
+            &mut edited,
+            0,
+            &new,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
 
         let input = Counted {
             bytes: edited,
@@ -895,7 +905,12 @@ mod tests {
         new.extend_from_slice(&json);
         new.extend_from_slice(&payload[8 + header_len..]);
         let mut edited = file[..at].to_vec();
-        record::write_footer(&mut edited, 0, &new);
+        record::write_footer(
+            &mut edited,
+            0,
+            &new,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
         let input = Counted {
             bytes: edited,
             reads: Default::default(),

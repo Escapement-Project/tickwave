@@ -984,7 +984,12 @@ fn a_sample_count_the_blocks_do_not_back_is_not_allocated_before_they_decode() {
     new.extend_from_slice(&payload[8 + header_len..]);
     file.truncate(keep);
     let mut tail = Vec::new();
-    record::write_footer(&mut tail, keep as u64, &new);
+    record::write_footer(
+        &mut tail,
+        keep as u64,
+        &new,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     file.extend(tail);
     let rec = open(&file);
     let err = rec

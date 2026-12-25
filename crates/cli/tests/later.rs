@@ -15,7 +15,7 @@ use escapement_tickwave_format::bundle::bundle;
 use escapement_tickwave_format::decode::{Footer, Index, from_memory};
 use escapement_tickwave_format::encode::{Options, encode};
 use escapement_tickwave_format::header::{
-    Declaration, DeclaredChannel, DeclaredKind, SourceHeader,
+    Declaration, DeclaredChannel, DeclaredKind, MINOR, SourceHeader,
 };
 use escapement_tickwave_format::model::{
     Channel, ChannelData, Digital, Ratio, Recording, Shaping, Source, SourceFormat,
@@ -102,7 +102,12 @@ fn with_record(file: &[u8], kind: u8, auxiliary: bool) -> Vec<u8> {
     }
     let mut out = file[..at].to_vec();
     out.extend(extension(kind));
-    record::write_footer(&mut out, 0, &payload);
+    record::write_footer(
+        &mut out,
+        0,
+        &payload,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     out
 }
 
@@ -297,9 +302,15 @@ fn an_optional_record_is_read_past_and_refused_by_every_rewriting_tool() {
 
 #[test]
 fn a_later_minor_version_is_read_and_refused_by_every_rewriting_tool() {
-    let file = with_minor(&plain(), 1);
+    let file = with_minor(&plain(), MINOR + 1);
     assert_eq!(read_by_all(&file), Vec::<u8>::new());
-    let refusal = |doing| Rewrite::Newer { minor: 1, doing }.to_string();
+    let refusal = |doing| {
+        Rewrite::Newer {
+            minor: MINOR + 1,
+            doing,
+        }
+        .to_string()
+    };
     assert_eq!(recut(&file).unwrap_err().to_string(), refusal("re-cutting"));
     assert_eq!(
         repaired(&file).unwrap_err().to_string(),
@@ -312,7 +323,7 @@ fn a_later_minor_version_is_read_and_refused_by_every_rewriting_tool() {
     );
     assert_eq!(
         refusal("bundling"),
-        "the file is format 1.1, newer than this tool's 1.0: bundling would drop what it adds"
+        "the file is format 1.2, newer than this tool's 1.1: bundling would drop what it adds"
     );
     // Its own minor version and earlier are written again.
     recut(&with_minor(&plain(), 0)).unwrap();

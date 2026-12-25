@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use crate::compress::compress;
 use crate::decode::{DecodeError, Footer, corrupt};
-use crate::header::ChannelKind;
+use crate::header::{ChannelKind, Preamble, Trailer};
 use crate::index::{Table, TableWriter};
 use crate::parts::PartRow;
 use crate::record::{self, Kind, Rewrite};
@@ -190,7 +190,8 @@ pub fn bundled_tail<E: From<DecodeError>>(
             "the footer would be {n} bytes, past its u32 length"
         ))
     })?;
-    record::write_footer(&mut tail, keep, &new);
+    let Trailer { major, minor, .. } = footer.trailer;
+    record::write_footer(&mut tail, keep, &new, Preamble { major, minor });
     Ok(Tail::Append { keep, tail })
 }
 
