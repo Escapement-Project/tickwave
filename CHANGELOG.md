@@ -241,10 +241,6 @@ the names have more room, up to two fifths of the width, so an overlaid row's ke
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
 
-In the native viewer, a problem that doesn't fit the toolbar shows whole in a box under it, with
-Repair a copy… where that helps, until you press Dismiss. It was cut to "…", and the button could lie
-past the window's edge. The count of notes that have no room keeps all its digits.
-
 In the native viewer, the decoders you add to a merge before you save it go into the recording Save
 writes. They were lost, and nothing said so.
 
@@ -254,6 +250,10 @@ no empty strip over its rows, as on a page.
 A decode goes on by itself after a read fails, in both viewers. It tries again every three seconds
 and says why until then. Before, one failed read stopped it until you changed something. In the
 native viewer, a slow server no longer holds up the window while it decodes.
+
+In the native viewer, a problem that doesn't fit the toolbar shows whole in a box under it, with
+Repair a copy… where that helps, until you press Dismiss. It was cut to "…", and the button could lie
+past the window's edge. The count of notes that have no room keeps all its digits.
 
 In the native viewer, a channel that doesn't read no longer stops the decoders on other channels, and
 the message names the decoder. A read that fails as a recording opens no longer loses its decode
