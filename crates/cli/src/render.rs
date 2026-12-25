@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use anyhow::{Context, Result, anyhow, bail};
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_render::{Ask, Background, Colours, Decode, render_with};
+use escapement_tickwave_render::{Ask, Background, Colours, Decode, Scene, render_with};
 use escapement_tickwave_view::notes::{Pad, inset_window};
 use escapement_tickwave_view::persistence::Persistence;
 use escapement_tickwave_view::time;
@@ -98,6 +98,10 @@ pub fn parse_background(s: &str) -> Result<Background, String> {
 /// 600 dpi: past it, a width or a resolution is a typing mistake that would take the memory.
 const WIDEST: f64 = 65_536.0;
 
+/// The most device pixels a PNG takes, across by down. Drawing one holds about seven bytes for each,
+/// so 4 GB here; an SVG's memory grows with its width alone, which `WIDEST` holds.
+const MOST: u64 = 1 << 29;
+
 /// Refuses an image `across` device pixels wide past `WIDEST`: `asked` is the options that give
 /// it, the second of them `finely`.
 fn drawable(across: f64, asked: String, finely: &str) -> Result<()> {
@@ -163,6 +167,28 @@ impl Size {
             Size::Screen { px, scale } => ask.width(px).scale(scale),
             Size::Paper { mm, dpi } => ask.paper(mm, dpi),
         }
+    }
+
+    /// `scene`, laid out at this size, as a PNG, where it takes no more than `MOST` pixels.
+    fn png(self, scene: &Scene, colours: Colours) -> Result<Vec<u8>> {
+        self.held(scene.pixels())?;
+        Ok(scene.png(colours)?)
+    }
+
+    /// Refuses a PNG `w` by `h` device pixels past `MOST` of them.
+    fn held(self, (w, h): (u32, u32)) -> Result<()> {
+        let pixels = u64::from(w) * u64::from(h);
+        if pixels > MOST {
+            let (asked, finely) = match self {
+                Size::Screen { px, scale } => (format!("{px} at --scale {scale}"), "--scale"),
+                Size::Paper { mm, dpi } => (format!("{mm}mm at --dpi {dpi}"), "--dpi"),
+            };
+            bail!(
+                "--width {asked} is a PNG of {w} by {h} device pixels, {pixels} in all, and render \
+                 draws at most {MOST}: draw an SVG, or give a smaller --width or {finely}"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -388,7 +414,7 @@ fn fold(
     drop(folds);
     let bytes = match format {
         Format::Svg => scene.svg()?.into_bytes(),
-        Format::Png => scene.png(colours)?,
+        Format::Png => size.png(&scene, colours)?,
     };
     match &asked.output {
         Some(o) => {
@@ -572,7 +598,7 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     drop(bars);
     let bytes = match format {
         Format::Svg => scene.svg()?.into_bytes(),
-        Format::Png => scene.png(colours)?,
+        Format::Png => size.png(&scene, colours)?,
     };
     match &asked.output {
         Some(o) => {
@@ -633,6 +659,33 @@ mod tests {
             refusal(Width::Mm(85.0), None, Some(30_000.0)).unwrap(),
             "--width 85mm at --dpi 30000 is 100394 device pixels across, and render draws at most \
              65536: give a smaller --width or --dpi"
+        );
+    }
+
+    #[test]
+    fn a_png_takes_at_most_2_to_the_29_device_pixels() {
+        let screen = Size::Screen {
+            px: 32_768.0,
+            scale: 2.0,
+        };
+        let paper = Size::Paper {
+            mm: 1189.0,
+            dpi: 600.0,
+        };
+        let refusal = |size: Size, px| size.held(px).err().map(|e| e.to_string());
+        assert_eq!(refusal(screen, (65_536, 8192)), None);
+        assert_eq!(
+            refusal(screen, (65_536, 8193)).unwrap(),
+            "--width 32768 at --scale 2 is a PNG of 65536 by 8193 device pixels, 536936448 in all, \
+             and render draws at most 536870912: draw an SVG, or give a smaller --width or --scale"
+        );
+        assert!(refusal(screen, (65_537, 8192)).is_some());
+        // An A0 sheet at 600 dpi.
+        assert_eq!(
+            refusal(paper, (28_087, 19_867)).unwrap(),
+            "--width 1189mm at --dpi 600 is a PNG of 28087 by 19867 device pixels, 558004429 in \
+             all, and render draws at most 536870912: draw an SVG, or give a smaller --width or \
+             --dpi"
         );
     }
 

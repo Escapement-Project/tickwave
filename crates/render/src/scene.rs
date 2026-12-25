@@ -204,4 +204,10 @@ impl Scene {
     pub fn height(&self) -> f64 {
         self.height
     }
+
+    /// The whole device pixels it takes, across and down: its PNG's width and height.
+    pub fn pixels(&self) -> (u32, u32) {
+        let px = |css: f64| whole(css * self.scale) as u32;
+        (px(self.width), px(self.height))
+    }
 }

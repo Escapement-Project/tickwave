@@ -608,6 +608,34 @@ fn what_render_refuses_it_says() {
 }
 
 #[test]
+fn an_svg_is_drawn_at_a_size_whose_png_has_too_many_pixels() {
+    let f = fixture();
+    // So many that without the refusal the PNG's memory isn't given, rather than taken.
+    let drawn = |name: &str| {
+        let out = f.dir.path().join(name);
+        let (ok, _, err) = tickwave(&[
+            "render",
+            f.rec.to_str().unwrap(),
+            "--width",
+            "20",
+            "--scale",
+            "3276",
+            "-o",
+            out.to_str().unwrap(),
+        ]);
+        (ok, out.exists(), err)
+    };
+    let (ok, written, err) = drawn("a.png");
+    assert!(!ok && !written, "{err}");
+    assert!(
+        err.contains("--width 20 at --scale 3276 is a PNG of 65520 by "),
+        "{err}"
+    );
+    let (ok, written, err) = drawn("a.svg");
+    assert!(ok && written, "{err}");
+}
+
+#[test]
 fn a_time_render_cant_read_is_named_once_beside_its_flag() {
     let f = fixture();
     let (ok, _, err) = tickwave(&["render", f.rec.to_str().unwrap(), "--window", "1.5e3..2"]);

@@ -105,7 +105,8 @@ the figure is placed at the size it was drawn for. The file says that size: an S
 and a PNG gives its pixels an inch. `--dpi` sets how many of those there are, 300 unless you give
 it, so the PNG above is 1,004 pixels wide. `--dpi` goes with a width in millimetres and `--scale`
 with one in CSS px, and render refuses either with the other. It refuses an image more than 65,536
-pixels wide too.
+pixels wide too, and a PNG of more than 536,870,912 pixels in all. An A0 sheet at 600 dpi is just
+over that: draw one so large as an SVG, or give a smaller `--dpi`.
 
 A trace is read and drawn a column for each device pixel, `--scale` of them a CSS px or `--dpi` of
 them an inch. Where a digital channel's edges come closer together than a device pixel, its lane

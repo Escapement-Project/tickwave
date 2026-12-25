@@ -11,7 +11,7 @@ use tiny_skia::{
     PixmapPaint, PremultipliedColorU8, Rect, Stroke, StrokeDash, Transform,
 };
 
-use crate::scene::{Item, PX_PER_INCH, Paint, Scene, strip_runs, whole};
+use crate::scene::{Item, PX_PER_INCH, Paint, Scene, strip_runs};
 use crate::svg::value;
 use crate::text::{Face, shaped, units_per_em};
 use crate::{Background, Colours, Error};
@@ -320,12 +320,9 @@ impl Scene {
             Background::Surface | Background::Transparent => colours,
         };
         let night = face == Colours::Night;
-        let (w, h) = (
-            whole(self.width * self.scale),
-            whole(self.height * self.scale),
-        );
-        let mut pixmap = Pixmap::new(w as u32, h as u32)
-            .ok_or_else(|| Error::Png(format!("a {w} by {h} px image")))?;
+        let (w, h) = self.pixels();
+        let mut pixmap =
+            Pixmap::new(w, h).ok_or_else(|| Error::Png(format!("a {w} by {h} px image")))?;
         draw(&mut pixmap, self, &self.items, None, night)?;
         Ok(pixmap)
     }
