@@ -153,6 +153,9 @@ pub struct Shaping {
     /// Where Save lands each merged channel's trim, by channel. None for a capture's, whose ticks
     /// are its source's.
     landings: Vec<Option<Landing>>,
+    /// A merge's channels `Merging::added` says otherwise of than their own names, by channel. They
+    /// have no rows.
+    added: Vec<(usize, Option<String>)>,
     timebase: Ratio,
     /// The source's own time at a capture's tick 0, in seconds, where it states one.
     begin_s: Option<f64>,
@@ -219,6 +222,23 @@ pub struct TableFields {
     level: i32,
     block_kib: u32,
     meta: String,
+}
+
+impl TableFields {
+    /// A merge's fields with those of the channels worked out on a capture of it, which have no
+    /// rows in it: `added` as `Shaping::added_as` gave them.
+    pub fn add(&mut self, added: &[(String, Option<String>)]) {
+        for (own, to) in added {
+            self.rows.retain(|r| r.source != *own);
+            self.rows.push(RowFields {
+                source: own.clone(),
+                take: to.is_some(),
+                name: to.clone().unwrap_or_else(|| own.clone()),
+                unit: String::new(),
+                times: Default::default(),
+            });
+        }
+    }
 }
 
 /// A row's fields, kept by its name in the capture or the merge: Take, Name, Unit and its Time
@@ -384,6 +404,7 @@ impl Shaping {
             shape: ShapeState::default(),
             spans,
             landings: Vec::new(),
+            added: Vec::new(),
             timebase,
             begin_s,
             problem: None,
@@ -426,6 +447,12 @@ impl Shaping {
             })
         };
         let landings = channels.iter().zip(mappings).map(landing).collect();
+        let added = (merging.channels.iter())
+            .filter_map(|c| {
+                let channel = channels.iter().position(|i| i.name == c.name)?;
+                Some((channel, merging.added(c)?.clone()))
+            })
+            .collect();
         let facts: Vec<(&str, Ratio, Ratio)> = (inputs.iter())
             .map(|i| (i.name.as_str(), i.timebase, i.step))
             .collect();
@@ -479,6 +506,7 @@ impl Shaping {
             shape: ShapeState::default(),
             spans,
             landings,
+            added,
             timebase,
             begin_s: None,
             problem: None,
@@ -708,13 +736,17 @@ impl Shaping {
         let chosen = merge_settings(&inputs, tb, &rows)?;
         let meta = meta_of(&self.meta)?;
         let title = Some(self.title.trim().to_owned()).filter(|t| !t.is_empty());
+        let mut settings = chosen.settings();
+        for (s, input) in settings.inputs.iter_mut().zip(&merging.inputs) {
+            s.derived.clone_from(&input.added);
+        }
         Ok(merge::Settings {
             title,
             meta: meta.into_iter().collect(),
             level: self.level,
             block_kib: self.block_kib,
             stem,
-            ..chosen.settings()
+            ..settings
         })
     }
 
@@ -852,9 +884,26 @@ impl Shaping {
 
     /// Each channel under the name typed for it, where one is typed, as the view shows it.
     pub fn names(&self) -> Vec<(usize, String)> {
+        let added = (self.added.iter()).filter_map(|(c, to)| Some((*c, to.clone()?)));
         (self.rows.iter())
             .filter(|r| !r.name.trim().is_empty())
             .map(|r| (r.channel, r.name.trim().to_owned()))
+            .chain(added)
+            .collect()
+    }
+
+    /// The rows' channels, in the list's order.
+    pub fn order(&self) -> Vec<usize> {
+        self.rows.iter().map(|r| r.channel).collect()
+    }
+
+    /// The channels worked out here that a merge doesn't take under their own names: each by its
+    /// own name with the one typed, None where it isn't taken.
+    pub fn added_as(&self) -> Vec<(String, Option<String>)> {
+        (self.rows.iter())
+            .filter(|r| r.derived.is_some())
+            .map(|r| (r.source.clone(), r.take.then(|| self.named(&r.source))))
+            .filter(|(own, to)| to.as_ref() != Some(own))
             .collect()
     }
 
@@ -1014,8 +1063,11 @@ impl Shaping {
             if let Some(kept) = fields.rows.iter().find(|k| k.source == row.source) {
                 row.take = kept.take;
                 row.name.clone_from(&kept.name);
-                row.unit.clone_from(&kept.unit);
-                row.times.clone_from(&kept.times);
+                // One worked out from others has neither to type.
+                if row.derived.is_none() {
+                    row.unit.clone_from(&kept.unit);
+                    row.times.clone_from(&kept.times);
+                }
             }
         }
         if let Of::Merge { heads } = &mut self.of {
@@ -1051,10 +1103,11 @@ impl Shaping {
         self.rows.iter().map(|r| (r.channel, r.take)).collect()
     }
 
-    /// Whether the row of the recording's channel `channel` is taken; None where it has no row.
+    /// Whether the recording's channel `channel` is taken; None where the list doesn't say.
     pub fn taken(&self, channel: usize) -> Option<bool> {
-        let row = self.rows.iter().find(|r| r.channel == channel)?;
-        Some(row.take)
+        let row = self.rows.iter().find(|r| r.channel == channel);
+        let added = || self.added.iter().find(|(c, _)| *c == channel);
+        (row.map(|r| r.take)).or_else(|| added().map(|(_, to)| to.is_some()))
     }
 
     /// Trim to the selection: every channel keeps the span `selection` covers where the view draws

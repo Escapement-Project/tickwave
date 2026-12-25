@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fromPageMenu } from "./menus.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
 const EXPORT = join(REPO, "testdata/saleae/session50-cut");
@@ -189,6 +190,33 @@ for (const how of ["another capture is opened", "the converter stops"]) {
     expect(readFileSync(await download.path()).includes("RENAMED")).toBe(true);
   });
 }
+
+test("a recording added takes a channel's new name along, leaves out one not taken, and Remove brings the table back", async ({ page }) => {
+  await open(page);
+  await amps(page);
+  await added(page, "I");
+  await amps(page, "SPARE");
+  await added(page, "SPARE");
+  await name(page, "I", "AMPS");
+  await page.getByLabel("Take SPARE").uncheck();
+  await page.locator("#add-files").setInputFiles(join(REPO, "web/fixtures/identify-swd.tickwave"));
+  await expect(page.locator("#channels tr.input")).toHaveCount(2, { timeout: 30_000 });
+  const view = page.locator("tickwave-view");
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { names: Record<string, string> }).names.I)).toBe("AMPS");
+  expect(await shown(page)).toMatch(/\bI\b/);
+  expect(await shown(page)).not.toContain("SPARE");
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
+  const info = execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "info", await download.path()], { cwd: REPO, encoding: "utf8" });
+  expect(info).toMatch(/^ {2}AMPS +derived, .*VSENSE/m);
+  expect(info).not.toMatch(/^ {2}(I|SPARE) /m);
+
+  await fromPageMenu(page, "stage", "Shape again");
+  await expect(page.locator("#channels tr.input")).toHaveCount(2);
+  await page.getByRole("button", { name: "Remove identify-swd.tickwave" }).click();
+  await expect(row(page, "I").locator("input.name")).toHaveValue("AMPS");
+  await expect(page.getByLabel("Take SPARE")).not.toBeChecked();
+  await expect.poll(() => shown(page)).not.toContain("SPARE");
+});
 
 test("a capture without voltages offers nothing to work out", async ({ page }) => {
   await page.goto("/dist/site/open.html");

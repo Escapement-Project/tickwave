@@ -60,6 +60,9 @@ export interface MergeInput {
   /** `[name, new name]`, by the recording's own names, in the order to store them; none takes
    * every channel under its own name. */
   channels: [string, string][];
+  /** `[name, new name]`, null for one left out: its derived channels that don't come along under
+   * their own names. */
+  derived: [string, string | null][];
   /** Its sidecar's files, read where the recording bundles none: the hand-written .toml and the
    * files it includes. */
   sidecar: File[];

@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use escapement_tickwave_egui::Window;
+use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::edit::{Fields, Op};
 use escapement_tickwave_format::times::Time;
 
@@ -312,4 +313,49 @@ fn a_note_made_while_it_converts_stays() {
         app.capture.as_ref().unwrap().document().map(|d| d.notes()),
         Some(1)
     );
+}
+
+/// A recording added takes a channel worked out here along under the name typed for it, and leaves
+/// out one that isn't taken, in the view and in the recording Save writes. Remove brings the list
+/// back as it was.
+#[test]
+fn a_merge_takes_an_added_channel_as_the_list_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("merged.tickwave");
+    let (ctx, mut app) = shaped(&to);
+    for name in ["I", "SPARE"] {
+        sensor(&mut app, &ctx, name);
+        keyed(&mut app, &ctx, "Name", egui::Key::Enter);
+        added(&mut app, &ctx);
+    }
+    typed(&mut app, &ctx, "Name for I", "AMPS");
+    keyed(&mut app, &ctx, "Take SPARE", egui::Key::Space);
+    let before = rows(&app);
+    assert_eq!(before, ["VDD", "VI", "AMPS", "digital_4_0"]);
+
+    let other = crate::testing::fixtures().join("identify-swd.tickwave");
+    app.add(&ctx, vec![other], None);
+    settled(&mut app, &ctx, "the merge");
+    let mut merged = rows(&app);
+    merged.sort();
+    let all = ["AMPS", "SWCLK", "SWDIO", "VDD", "VI", "digital_4_0"];
+    assert_eq!(merged, all);
+    press(&mut app, &ctx, "Save session50-cut+identify-swd.tickwave");
+    saved(&mut app, &ctx);
+    let header = Footer::parse_file(&std::fs::read(&to).unwrap())
+        .unwrap()
+        .header;
+    let derived: Vec<&str> = header.derived.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(derived, ["AMPS"]);
+
+    press(&mut app, &ctx, "Shape again");
+    settled(&mut app, &ctx, "the merge again");
+    keyed(
+        &mut app,
+        &ctx,
+        "Remove identify-swd.tickwave",
+        egui::Key::Enter,
+    );
+    settled(&mut app, &ctx, "the capture alone");
+    assert_eq!(rows(&app), before);
 }
