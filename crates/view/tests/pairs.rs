@@ -302,8 +302,10 @@ type Told = (Vec<(i64, i64, i64)>, [Vec<i64>; 2], Vec<i64>);
 fn by_the_rule(lines: &[Line], sources: &[Source], ends: [PairEnd; 2], span: &Range<i64>) -> Told {
     let exact = |l: &Line, k: i64| {
         let s = &sources[l.source as usize];
-        let m = s.stretch.unwrap_or(Ratio::ONE);
-        let (n, d) = (i128::from(m.num()), i128::from(m.den()));
+        // One of the source's ticks lasts `n / d` of the recording's.
+        let (m, rate) = (s.stretch.unwrap_or(Ratio::ONE), s.timebase);
+        let n = i128::from(m.num()) * i128::from(MHZ.num()) * i128::from(rate.den());
+        let d = i128::from(m.den()) * i128::from(rate.num());
         (i128::from(s.origin) * d + i128::from(k + l.offset) * n, d)
     };
     let mut events: Vec<Event> = vec![];
@@ -382,15 +384,39 @@ fn by_the_rule(lines: &[Line], sources: &[Source], ends: [PairEnd; 2], span: &Ra
 /// capture and a part of it, read at once and in stretches, gives what the rule as written does.
 #[test]
 fn random_captures_pair_as_the_rule_says() {
-    let mut d = Dice(7);
+    let seen = pair_random_captures(7, 150, 1, &[(2, 3), (4, 3), (3, 2)]);
+    // Every case came up often: pairs, both kinds alone, unsure ones, and pairs at one time.
+    assert!(seen.iter().all(|&n| n > 1000), "{seen:?}");
+}
+
+/// The same between captures of different rates, as a merge has them: a second source whose ticks
+/// are 5 and 12 of the first's, stretched by a hair and by much.
+#[test]
+fn random_captures_of_two_rates_pair_as_the_rule_says() {
+    let stretches = [(2, 3), (4, 3), (3, 2), (3, 5), (1001, 1000), (7, 5)];
+    for slower in [5, 12] {
+        let seen = pair_random_captures(slower, 60, slower, &stretches);
+        assert!(seen.iter().all(|&n| n > 100), "{slower}: {seen:?}");
+    }
+}
+
+/// `rounds` random captures from `seed`, a second source's ticks `slower` times the first's and
+/// stretched by one of `stretches`, each held to the rule. How many pairs came up, edges alone at
+/// each end, unsure ones, and pairs at one time.
+fn pair_random_captures(seed: u64, rounds: u32, slower: u64, stretches: &[(u64, u64)]) -> [u64; 5] {
+    let mut d = Dice(seed);
     let mut seen = [0u64; 5];
-    for round in 0..150 {
+    // How much longer the axis is where the second source's ticks are longer.
+    let longer = slower as i64;
+    for round in 0..rounds {
         let two = round % 3 == 0;
-        let (n, by) = [(2, 3), (4, 3), (3, 2)][d.roll(3) as usize];
+        let (n, by) = stretches[d.roll(stretches.len() as u64) as usize];
         let stretch = Ratio::new(n, by).unwrap();
         let mut sources = vec![source(0, Ratio::ONE)];
         if two {
-            sources.push(source(d.roll(5), stretch));
+            let mut second = source(d.roll(5), stretch);
+            second.timebase = Ratio::new(MHZ.num(), slower).unwrap().lowest();
+            sources.push(second);
         }
         let line = |d: &mut Dice, source: u32, offset: i64| {
             let (mut edges, mut gaps, mut t) = (vec![], vec![], 1 + d.roll(9));
@@ -417,11 +443,11 @@ fn random_captures_pair_as_the_rule_says() {
         // One channel starts at the axis's tick 0, as every recording's first does.
         let offset = d.roll(4);
         let mut lines = [line(&mut d, 0, 0), line(&mut d, u32::from(two), offset)];
-        let mut rec = recorded(&lines, sources.clone(), 600);
+        let mut rec = recorded(&lines, sources.clone(), 600 * longer);
         if round % 3 == 1 {
             // Moved and trimmed as it is read, as a capture being shaped is.
             let l = &mut lines[1];
-            let from = d.roll(l.end as u64 / 2);
+            let from = d.roll((l.end as u64 / 2).max(1));
             l.kept = from..from + 1 + d.roll((l.end - from) as u64);
             let (keep, by) = (
                 l.kept.start + l.offset..l.kept.end + l.offset,
@@ -435,8 +461,8 @@ fn random_captures_pair_as_the_rule_says() {
             for first in [Rise, Fall, Edge] {
                 for second in [Rise, Fall, Edge] {
                     let ends = [end(a, first), end(b, second)];
-                    let from = d.roll(60);
-                    for span in [i64::MIN..i64::MAX, from..from + d.roll(90)] {
+                    let from = d.roll(60 * slower);
+                    for span in [i64::MIN..i64::MAX, from..from + d.roll(90 * slower)] {
                         let (mut pairs, alone, unsure) = by_the_rule(&lines, &sources, ends, &span);
                         pairs.sort_unstable();
                         let said = |p: Pairs| {
@@ -458,8 +484,8 @@ fn random_captures_pair_as_the_rule_says() {
                         let mut reader = PairReader::new(&rec, ends, span.clone(), &NEVER).unwrap();
                         let mut to = span.start.max(-20);
                         while !reader.read(&rec, to, &NEVER).unwrap() {
-                            to += 1 + d.roll(20);
-                            to = if to > 700 { i64::MAX } else { to };
+                            to += 1 + d.roll(20 * slower);
+                            to = if to > 700 * longer { i64::MAX } else { to };
                         }
                         let stretches = reader.pairs();
                         assert_eq!(
@@ -485,6 +511,5 @@ fn random_captures_pair_as_the_rule_says() {
             }
         }
     }
-    // Every case came up often: pairs, both kinds alone, unsure ones, and pairs at one time.
-    assert!(seen.iter().all(|&n| n > 1000), "{seen:?}");
+    seen
 }
