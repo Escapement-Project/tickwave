@@ -1710,6 +1710,7 @@ impl Capture {
                 if let Some(shaping) = self.stage.shaping_mut() {
                     graph = graph.shaping(&mut shaping.shape).names(&names);
                 }
+                graph = graph.lanes_fill(height - tracks - under);
                 if has_trace {
                     graph = graph.height(height - tracks - under);
                 }
