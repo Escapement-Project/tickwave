@@ -252,8 +252,8 @@ async function decoded(view: Locator): Promise<void> {
   await view.page().waitForTimeout(500);
 }
 
-/** Getting started (site/docs/getting-started.md): the SWD example opened on the Open page,
- * decoded with the SWD stack, a transfer selected and cited. */
+/** Getting started (site/docs/getting-started.md): the SWD example on the Open page decoded with the
+ * SWD stack, a transfer selected and cited. */
 async function gettingStarted(page: Page, face: Face): Promise<void> {
   const dir = join(imgRoot, "getting-started");
   mkdirSync(dir, { recursive: true });
@@ -266,7 +266,6 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
   await unfocus(page);
   await page.mouse.move(5, 5);
   const viewer = page.locator("#view");
-  await still(page, viewer, f("open"));
 
   // Add decoder…, "swd" typed: SWD, and the stack.
   await view.locator('[part~="toolbar-menu-button"]').click();
@@ -324,13 +323,10 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
 
   // Edit annotations: the sidecar the Open page wrote, with the decoders added.
   await page.getByRole("button", { name: "Edit annotations" }).click();
-  const editor = page.locator("#editor");
   const download = page.locator("#sidecar-save");
   await download.waitFor();
   if ((await download.textContent()) !== "Download the sidecar") fail(`the editor's save reads "${await download.textContent()}"`);
   if ((await page.getByRole("button", { name: "Stop editing", exact: true }).count()) !== 1) fail("Edit annotations doesn't turn into Stop editing");
-  // The editor's head: its title, the sidecar's save and its name, and New annotation.
-  await still(page, [editor.locator("#editor-title"), editor.locator(".editor-save"), editor.locator("#note-new")], f("sidecar"), 12);
   const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
   if (file.suggestedFilename() !== "identify-swd.annotations.toml") fail(`the sidecar downloads as ${file.suggestedFilename()}`);
   const saved = join(scratch, "identify-swd.annotations.toml");
