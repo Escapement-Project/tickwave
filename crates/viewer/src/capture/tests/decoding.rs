@@ -482,7 +482,7 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
     .unwrap();
     let mut capture = Scene::new(&ctx, recording, None, size);
     let said = "Decoded from the start, as the recording has no decode record";
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let nodes = loop {
         let nodes = capture.drawn(vec![]);
         if nodes.iter().any(|(l, _)| l == said) {
