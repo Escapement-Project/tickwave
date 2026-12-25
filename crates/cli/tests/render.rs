@@ -546,6 +546,10 @@ fn what_render_refuses_it_says() {
         ),
         (vec!["--window", "2000..1000"], "ends before it starts"),
         (vec!["--window", "5..5"], "holds no time"),
+        (
+            vec!["--window", "600s..700s"],
+            "none of the recording is in it. It runs from 0 to",
+        ),
         (vec!["--window", "5ns..5ns"], "holds no time"),
         (
             vec!["--window", "1..2ms"],

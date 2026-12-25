@@ -4,6 +4,7 @@ mod decoding;
 mod folding;
 mod navigating;
 mod row_menu;
+mod showing;
 mod stage;
 
 use std::borrow::Cow;
@@ -31,10 +32,12 @@ use self::cursor_time::{Typed, Typing};
 use self::decoding::Decoding;
 use self::folding::Folding;
 use self::navigating::Navigating;
+pub use self::showing::Showing;
 pub use self::stage::Stage;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
+use crate::asked::READ_BY;
 use crate::capture_list::{self, Adding, First, Listed, Pressed, Shaping, TableFields, TakenSetup};
-use crate::carry::{Axis, Opens};
+use crate::carry::{self, Axis, Carried, Opens};
 use crate::convert::{Again, Progress};
 use crate::explain::Failure;
 use crate::facts;
@@ -335,15 +338,16 @@ impl Capture {
             (state, channels, traces, lanes, order)
         });
 
-        let (recipe, decode_problem) = viewer.recording(|r| match r.analyses() {
+        let (tables, recipe, decode_problem) = viewer.recording(|r| match r.analyses() {
             Ok((tables, mut problems)) => {
                 let recipe = Recipe::from_tables(&tables).unwrap_or_else(|error| {
                     problems.push(error.to_string());
                     Recipe::default()
                 });
-                (recipe, (!problems.is_empty()).then(|| problems.join("; ")))
+                let problem = (!problems.is_empty()).then(|| problems.join("; "));
+                (tables, recipe, problem)
             }
-            Err(error) => (Recipe::default(), Some(error.to_string())),
+            Err(error) => (Vec::new(), Recipe::default(), Some(error.to_string())),
         });
         let details = viewer.recording(|r| facts::rows(&facts::describe(r, &name, Some(size))));
         let (length, timebase, cursor_step, steps) = viewer.recording(|r| {
@@ -376,7 +380,7 @@ impl Capture {
             lanes,
             order,
             annotating: Annotating::new(sidecar, placed, sidecar_problems),
-            decoding: Decoding::new(decode_problem),
+            decoding: Decoding::new(tables, decode_problem),
             navigating: Navigating::default(),
             folding: Folding::default(),
             length,
@@ -1146,6 +1150,7 @@ impl Capture {
         progress: Arc<Progress>,
     ) {
         let opens = self.opens();
+        let decoders = self.decoders_by_saved_name();
         if let Stage::Merge { merging, shaping } = &mut self.stage {
             let stem = stem_of(&crate::source::filename(&destination));
             match shaping.merge_settings(merging, stem) {
@@ -1153,6 +1158,7 @@ impl Capture {
                     let plan = MergePlan {
                         inputs: merging.inputs.clone(),
                         settings,
+                        decoders,
                         opens,
                         destination,
                     };
@@ -1188,11 +1194,7 @@ impl Capture {
     /// though a channel moved ends past it.
     fn opens(&self) -> Opens {
         let shaping = self.stage.shaping();
-        let typed = shaping.map(Shaping::names).unwrap_or_default();
-        let named = |c: usize| {
-            let typed = typed.iter().find(|(t, _)| *t == c);
-            typed.map_or(&self.channels[c].name, |(_, name)| name)
-        };
+        let named = self.saved_names();
         let end = shaping.map_or_else(|| self.viewer.recording(|r| r.length()), Shaping::end);
         let window = match &self.state.window {
             Window::At(window) if window.start <= 0 && window.end >= end => None,
@@ -1208,9 +1210,38 @@ impl Capture {
         Opens {
             channels: (self.order.iter().copied())
                 .filter(|&c| self.shows(c) && self.saves(c))
-                .map(|c| named(c).clone())
+                .map(|c| named[c].clone())
                 .collect(),
             window,
+        }
+    }
+
+    /// Each channel's name in what Save writes: the one typed for it, else its own.
+    fn saved_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.channels.iter().map(|c| c.name.clone()).collect();
+        for (c, name) in (self.stage.shaping())
+            .map(Shaping::names)
+            .unwrap_or_default()
+        {
+            names[c] = name;
+        }
+        names
+    }
+
+    /// The decoders running, reading the channels Save writes by the names it gives them, and how
+    /// many of them read one it leaves out.
+    fn decoders_by_saved_name(&self) -> Carried {
+        let tables = self.decoding.recipe.to_tables();
+        let names = self.saved_names();
+        let named = |name: &str| {
+            let c = self.channels.iter().position(|c| c.name == name)?;
+            self.saves(c).then(|| names[c].clone())
+        };
+        let decode = carry::decoders(&tables, named);
+        Carried {
+            decoders: tables.len() - decode.len(),
+            decode,
+            ..Default::default()
         }
     }
 
@@ -1481,8 +1512,9 @@ impl Capture {
     }
 
     /// The recording's details under the plot while View → Recording details is on: a label and
-    /// a value a row, the figures in the figures font.
-    pub fn details_panel(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+    /// a value a row, the figures in the figures font. The last says when a program `read` what the
+    /// viewer shows.
+    pub fn details_panel(&mut self, ui: &mut egui::Ui, palette: &Palette, read: &str) {
         if !self.details_open {
             return;
         }
@@ -1500,7 +1532,9 @@ impl Capture {
                             .num_columns(2)
                             .spacing([16.0, 4.0])
                             .show(ui, |ui| {
-                                for (label, value) in &self.details {
+                                let rows =
+                                    self.details.iter().map(|(l, v)| (l.as_str(), v.as_str()));
+                                for (label, value) in rows.chain([(READ_BY, read)]) {
                                     ui.label(egui::RichText::new(label).weak());
                                     ui.add(egui::Label::new(detail(label, value, palette)).wrap());
                                     ui.end_row();

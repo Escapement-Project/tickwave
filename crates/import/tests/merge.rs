@@ -1328,7 +1328,8 @@ fn generated_annotations_come_over_mapped_and_hand_written_ones_are_counted() {
         // A time with a unit at the probe's rate: 125 ns is 12 of its ticks.
         &[r#"{"id": "late/12", "start": "125 ns", "channels": ["I"]}"#],
         Some(
-            "\n[[annotation]]\nid = \"by-hand\"\nstart = 5\n\n[[annotation]]\nid = \"also\"\nstart = 6\n",
+            "\n[[annotation]]\nid = \"by-hand\"\nstart = 5\n\n[[annotation]]\nid = \"also\"\nstart = 6\n\
+             \n[[decode]]\nid = \"a\"\n\n[[decode]]\nid = \"b\"\n\n[[persistence]]\nid = \"eye\"\n",
         ),
     );
     // The probe takes only I, aligned 1,000 later.
@@ -1419,6 +1420,7 @@ fn generated_annotations_come_over_mapped_and_hand_written_ones_are_counted() {
         [
             "input 1 (analyser): 1 generated annotation carried",
             "input 2 (my probe): 2 hand-written annotations left out, since their times are the input's",
+            "input 2 (my probe): 2 decoders, 1 persistence view left out: add what you need to the merge again",
             "input 2: generator dec renamed my_probe-dec, since an earlier input's has its name",
             "input 2 (my probe): 4 generated annotations carried",
             "input 2 (my probe): 1 generated annotation left out: none of their channels is taken",

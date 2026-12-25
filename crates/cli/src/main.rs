@@ -1,6 +1,6 @@
 //! `tickwave`: convert captures into tickwave's recording format, describe a recording, check one
 //! against its source, repair one cut off before its end, re-cut one into full-size blocks, run
-//! protocol decoders over one, and open one in a viewer.
+//! protocol decoders over one, open one in a viewer, and say what the viewers open show.
 
 mod annotations;
 mod bundle;
@@ -24,6 +24,7 @@ mod render;
 mod repair;
 mod sidecar;
 mod verify;
+mod viewing;
 mod words;
 
 use std::convert::Infallible;
@@ -72,6 +73,7 @@ Examples:
   tickwave repair cut.tickwave -o whole.tickwave
   tickwave recut live.tickwave -o compact.tickwave
   tickwave open capture.tickwave
+  tickwave viewing
 
 `tickwave <COMMAND> --help` says all a command does, and its options.";
 
@@ -104,7 +106,7 @@ enum Command {
         #[command(subcommand)]
         from: Source,
     },
-    /// Describe a recording, or a capture as the recording it converts to.
+    /// Describe a recording, or what a capture converts to.
     Info {
         /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder
         /// of a Saleae export. A capture is converted in memory, and nothing is written.
@@ -230,8 +232,8 @@ enum Command {
         /// The finished copy to write.
         #[arg(short, long)]
         output: PathBuf,
-        /// The zstd level for the overview repair writes.
-        #[arg(long, default_value_t = 19)]
+        /// The zstd level for the overview repair writes, from 1 to 22.
+        #[arg(long, default_value_t = 19, value_parser = clap::value_parser!(i32).range(1..=22))]
         level: i32,
     },
     /// Write a recording again with blocks of the usual size.
@@ -250,8 +252,8 @@ enum Command {
         /// holds.
         #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
         block_kib: u32,
-        /// The zstd level.
-        #[arg(long, default_value_t = 19)]
+        /// The zstd level, from 1 to 22.
+        #[arg(long, default_value_t = 19, value_parser = clap::value_parser!(i32).range(1..=22))]
         level: i32,
     },
     /// Open a recording in the browser or the native viewer.
@@ -259,6 +261,34 @@ enum Command {
     /// In the browser, the viewer and the files are served on 127.0.0.1 until Ctrl-C. The page can
     /// save annotations to the sidecar.
     Open(OpenArgs),
+    /// Say what the viewers open on this computer show.
+    ///
+    /// It's for a program to work from what its reader is looking at: the recording, the window,
+    /// what's selected, the cursors, the channels, and the decoders with the settings they run
+    /// with, saved or not. It asks each viewer now, tickwave-viewer and the pages of `tickwave
+    /// open`, and only reads: nothing in them changes.
+    ///
+    /// Exits with status 0 where one viewer answers and something is selected in it, 5 where
+    /// nothing is, and 6 where more than one answers, the one last used first. 3 says that no
+    /// viewer is open, or none on RECORDING; 7 that one is with nothing to say, as with no
+    /// recording open in it; and 4 that this program may not look, as in a sandbox, which doesn't
+    /// say that none is open. Any other problem exits with status 1.
+    Viewing(ViewingArgs),
+}
+
+#[derive(Args)]
+struct ViewingArgs {
+    /// Only the viewers on this recording: its file, a copy of it, or its content id.
+    recording: Option<PathBuf>,
+    /// Print one JSON object: `viewers`, each with what it shows, its times in ticks and as times
+    /// with units, and `unanswered`, those with nothing to say and why.
+    #[arg(long, conflicts_with = "recipe")]
+    json: bool,
+    /// Print only the decoders with their settings, as the `[[decode]]` tables that `tickwave
+    /// decode --recipe` takes. The status is then 0 whether or not something is selected, and
+    /// where more than one viewer answers, nothing is printed but their names.
+    #[arg(long)]
+    recipe: bool,
 }
 
 #[derive(Args)]
@@ -322,8 +352,8 @@ struct MergeArgs {
     /// Free metadata, as `<key>=<value>`.
     #[arg(long = "meta", value_parser = pair)]
     meta: Vec<(String, String)>,
-    /// The zstd level of the channels the merge encodes again.
-    #[arg(long, default_value_t = 19)]
+    /// The zstd level of the channels the merge encodes again, from 1 to 22.
+    #[arg(long, default_value_t = 19, value_parser = clap::value_parser!(i32).range(1..=22))]
     level: i32,
     /// The decoded size each block of a channel the merge encodes again aims for, in KiB: at
     /// most 2048, half the most a block holds.
@@ -407,7 +437,7 @@ struct DecodeArgs {
 
 #[derive(Args)]
 struct RenderArgs {
-    /// The recording.
+    /// The recording, or a capture to convert first.
     recording: PathBuf,
     /// A decoder to draw the track of, in place of those the sidecar's [[decode]] tables give, as
     /// `tickwave decode` takes one, such as `uart:line=D0,baud=115200`. Give it once for each.
@@ -721,8 +751,8 @@ struct Common {
     /// Free metadata, as `<key>=<value>`, such as `firmware=verge`.
     #[arg(long = "meta", value_parser = pair)]
     meta: Vec<(String, String)>,
-    /// The zstd level.
-    #[arg(long, default_value_t = 19)]
+    /// The zstd level, from 1 to 22.
+    #[arg(long, default_value_t = 19, value_parser = clap::value_parser!(i32).range(1..=22))]
     level: i32,
     /// The decoded size each block aims for, in KiB: at most 2048, half the most a block holds.
     #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
@@ -1146,6 +1176,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
                 .with_compression(Compression::Offload),
         ),
         Command::Open(args) => open::run(args),
+        Command::Viewing(args) => viewing::run(&args),
     }
 }
 

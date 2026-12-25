@@ -376,7 +376,7 @@ fn an_item_cited_past_a_stop_is_missing_and_says_so() {
     settle(&mut r);
     let says = [
         "current",
-        "the pass with these settings decoded no item at it",
+        "the decoder finds no item there with these settings",
         "A stopped before it, at 59.901\u{a0}ms",
         "A stopped before it closed, at 59.901\u{a0}ms",
         "Notes a stopped before it, at 59.901\u{a0}ms",
@@ -389,7 +389,7 @@ fn an_item_cited_past_a_stop_is_missing_and_says_so() {
     assert!(citations.iter().all(|c| r.request_citation(c).unwrap()));
     settle(&mut r);
     let mut says = says.map(str::to_owned);
-    says[1] = "reading its span again found no item at it".into();
+    says[1] = "the decoder finds no item there".into();
     assert_eq!(states(&r), says);
 }
 

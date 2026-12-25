@@ -344,9 +344,9 @@ pub fn decoders(tables: &[Analysis], named: impl Fn(&str) -> Option<String>) -> 
         .collect()
 }
 
-/// What Save says of the notes and decoders it carried into the recording, or None where there were
-/// none.
-pub fn carried_text(c: &Carried) -> Option<String> {
+/// What Save says of the notes and decoders it carried into the recording from `what`, a capture or a
+/// merge, or None where there were none.
+pub fn carried_text(c: &Carried, what: &str) -> Option<String> {
     let count = |k: usize, one: &str| format!("{k} {one}{}", if k == 1 { "" } else { "s" });
     let held: Vec<String> = [
         (!c.fields.is_empty()).then(|| count(c.fields.len(), "note")),
@@ -362,7 +362,7 @@ pub fn carried_text(c: &Carried) -> Option<String> {
             k => format!(", {k} outside what was kept"),
         };
         said.push(format!(
-            "The recording holds {} from the capture{outside}.",
+            "The recording holds {} from the {what}{outside}.",
             held.join(" and ")
         ));
     }
@@ -458,7 +458,7 @@ mod tests {
             };
             assert_eq!(carried, expected, "{name}");
             assert_eq!(
-                carried_text(&carried).as_deref(),
+                carried_text(&carried, "capture").as_deref(),
                 e["said"].as_str(),
                 "{name}"
             );
