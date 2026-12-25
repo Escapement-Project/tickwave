@@ -534,7 +534,7 @@ export class Readout {
     try {
       // Each channel's count from the source's index where it keeps one, and the periods of
       // the channel the readout measures worked out where its edges are read, where the source
-      // can: no edge comes to the page then.
+      // can: no edge comes to the page then. A period that ends as the span does is in it.
       const measured = digital[chosen]?.index;
       const [ns, gaps, stats] = await Promise.all([
         Promise.all(
@@ -543,7 +543,7 @@ export class Readout {
           ),
         ),
         Promise.all(digital.map((t) => gapsIn(l, t.index, sel.start, sel.end))),
-        measured === undefined ? Promise.resolve(null) : periodsOf(l, measured, sel.start, sel.end),
+        measured === undefined ? Promise.resolve(null) : periodsOf(l, measured, sel.start, sel.end + 1),
       ]);
       if (seq !== this.#seq) return false;
       const edgeCounts: Record<string, number> = {};

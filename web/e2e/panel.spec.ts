@@ -1430,6 +1430,29 @@ test.describe("at 1280, a view wider than --tickwave-panel-beside", () => {
   });
 });
 
+test("a span dragged over a decoded track starts on the channels' edge near it", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=377118000%20377122000`);
+  await clickTrack(page, view, 377_120_000);
+  const { start } = await picked(view);
+  await view.evaluate((v, t) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(t - 1_000, t + 1_000), start);
+  await settled(view);
+  const track = (await view.locator('[part="row-handle"]').last().boundingBox())!;
+  const x = await view.evaluate((v, t) => {
+    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const at = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(x);
+    const [a, b] = [c.x + c.width * 0.4, c.x + c.width * 0.6];
+    return a + ((t - at(a)) / (at(b) - at(a))) * (b - a);
+  }, start);
+  await page.keyboard.down("Shift");
+  // From its right: the other channel has an edge a tick before it.
+  await page.mouse.move(x + 4, track.y + 16);
+  await page.mouse.down();
+  await page.mouse.move(x + 150, track.y + 16, { steps: 3 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { selection: { start: number } | null }).selection?.start)).toBe(start);
+});
+
 test("the List lists the selection's items, decoded for it whatever the window; a row selects its item, bringing it into view; back on the window, the span is let go", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=377000000%20379000000`);
   // A selection from 377.5 to 378.5 ms by a Shift-drag across the plot.

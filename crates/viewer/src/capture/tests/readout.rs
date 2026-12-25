@@ -586,7 +586,7 @@ fn each_readout_line_is_a_live_region() {
 /// Over a span holding a gap, the readout says so beside the lane's edges, its periods and its
 /// periods from A to B: middle-gap's A, a 10 µs clock from 400 µs not known from 600 to
 /// 700 µs, holds 20 edges from 500 µs to the gap and 39 from 705 µs to 900 µs, and 9 periods
-/// before the gap and 18 after, or 19 with the one that ends on cursor B.
+/// before the gap and 19 after, with the one that ends on cursor B and as the selection does.
 #[test]
 fn a_gap_in_the_span_is_said() {
     let mut capture = Scene::measured(
@@ -609,7 +609,7 @@ fn a_gap_in_the_span_is_said() {
             "B from A to B fewer than two rising edges".into(),
             "Selection 500.000\u{a0}µs to 900.000\u{a0}µs Δt 400.000\u{a0}µs".into(),
             "A 59 edges, 1 gap in span B 0 edges".into(),
-            format!("Periods of A {}", a(27)),
+            format!("Periods of A {}", a(28)),
         ]
     );
     // Cursors on two rises ten periods apart, then one with B where the gap starts: it isn't

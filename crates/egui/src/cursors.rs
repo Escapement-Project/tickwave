@@ -39,6 +39,7 @@ pub struct Cursors {
     viewer: u64,
 }
 
+#[derive(Debug)]
 struct Mark {
     /// Where it shows: during a drag, perhaps the edge it was on until the search is done.
     tick: i64,
@@ -313,15 +314,13 @@ impl Cursors {
         let x = held.from + f64::from(at.x - held.press.x);
         let x = x.clamp(0.0, f64::from(view.width));
         let below = held.tag.is_some_and(|h| at.y >= layout.axis.top() - h);
-        let on = (layout.lanes.iter()).position(|r| r.y_range().contains(at.y));
-        let channels: Vec<usize> = match on.map(|k| lanes[k]) {
-            _ if below => digital.to_vec(),
-            Some(c) if digital.contains(&c) => {
-                self.along = Some(c);
-                vec![c]
-            }
-            _ => Vec::new(),
+        let channels = match below {
+            true => digital.to_vec(),
+            false => at_lane(at, layout, lanes, digital),
         };
+        if !below {
+            self.along = channels.first().copied().or(self.along);
+        }
         // Asked once for each place: every answer draws a frame, which would ask again.
         let put = view
             .window
@@ -499,6 +498,138 @@ impl Cursors {
     }
 }
 
+/// The digital channel, one of `digital`, of the lane at `at`, whose channels are `lanes`.
+fn at_lane(at: Pos2, layout: &Layout, lanes: &[usize], digital: &[usize]) -> Vec<usize> {
+    let on = (layout.lanes.iter()).position(|r| r.y_range().contains(at.y));
+    let lane = on.map(|k| lanes[k]).filter(|c| digital.contains(c));
+    lane.into_iter().collect()
+}
+
+/// The span a drag selects. Each end goes to a cursor near it, or to an edge: one of the lane it is
+/// on, or below the rows, of any.
+#[derive(Debug)]
+pub(crate) struct Span {
+    ends: [Mark; 2],
+    /// What the end that moves was last put by.
+    asked: Option<Put>,
+    /// The span it gave last.
+    given: Option<Range<i64>>,
+}
+
+/// What a place on the plot puts an end by: its tick, the ticks a point, the channels whose edges it
+/// goes to, and the cursors.
+type Put = (i64, f64, Vec<usize>, [Option<i64>; 2]);
+
+/// What the ends of a `Span` go to: the lanes' channels, the digital channels in the order drawn, and
+/// the cursors.
+#[derive(Clone, Copy)]
+pub(crate) struct Near<'a> {
+    pub lanes: &'a [usize],
+    pub digital: &'a [usize],
+    pub cursors: [Option<i64>; 2],
+}
+
+impl Span {
+    /// From a press at `at`.
+    pub(crate) fn from(
+        at: Pos2,
+        view: &View,
+        layout: &Layout,
+        near: Near,
+        viewer: &Viewer,
+    ) -> Self {
+        let from = end(FROM, &put(at, view, layout, near), view, viewer);
+        let to = Mark::at(from.put);
+        Self {
+            ends: [from, to],
+            asked: None,
+            given: None,
+        }
+    }
+
+    /// The drag has brought the pointer to `at`.
+    pub(crate) fn to(
+        &mut self,
+        at: Pos2,
+        view: &View,
+        layout: &Layout,
+        near: Near,
+        viewer: &Viewer,
+    ) {
+        // Asked once for each place, as a cursor's drag asks.
+        let put = put(at, view, layout, near);
+        if self.asked.as_ref() == Some(&put) {
+            return;
+        }
+        let was = &self.ends[1];
+        let mut to = end(TO, &put, view, viewer);
+        // On the edge it was on until the search is done, while that is within reach.
+        let away = (was.tick - to.put) as f64 / view.per;
+        if to.pending.is_some() && was.tick != was.put && away.abs() <= f64::from(SNAP_REACH) {
+            to.tick = was.tick;
+        }
+        (self.ends[1], self.asked) = (to, Some(put));
+    }
+
+    /// The span as it is, its searches' answers taken; None where it has no length.
+    pub(crate) fn span(&mut self) -> Option<Range<i64>> {
+        for mark in &mut self.ends {
+            if let Some(found) = mark.pending.as_ref().and_then(PendingSeek::poll) {
+                mark.pending = None;
+                mark.tick = match found {
+                    Found::Edge(tick, _) => tick,
+                    _ => mark.put,
+                };
+            }
+        }
+        let [a, b] = self.ends.each_ref().map(|m| m.tick);
+        // Both by one edge make no span: the end goes with the pointer until it is past it.
+        let b = if a == b { self.ends[1].put } else { b };
+        self.given = (a != b).then(|| a.min(b)..a.max(b));
+        self.given.clone()
+    }
+
+    /// The span it gave last: another there since is no longer this one's.
+    pub(crate) fn given(&self) -> Option<&Range<i64>> {
+        self.given.as_ref()
+    }
+
+    /// Whether an end has yet to come to rest.
+    pub(crate) fn landing(&self) -> bool {
+        self.ends.iter().any(|m| m.pending.is_some())
+    }
+}
+
+/// What a pointer at `at` puts an end of a span by.
+fn put(at: Pos2, view: &View, layout: &Layout, near: Near) -> Put {
+    let x = f64::from((at.x - view.left).clamp(0.0, view.width));
+    let tick = (view.window.start).saturating_add((x * view.per).round() as i64);
+    let channels = match at.y >= layout.axis.top() {
+        true => near.digital.to_vec(),
+        false => at_lane(at, layout, near.lanes, near.digital),
+    };
+    (tick, view.per, channels, near.cursors)
+}
+
+/// An end of a span `put` there: on the nearest cursor within reach, else searching for an edge as
+/// search `index`.
+fn end(index: usize, (tick, per, channels, cursors): &Put, view: &View, viewer: &Viewer) -> Mark {
+    let away = |cursor: &i64| ((cursor - tick) as f64 / per).abs();
+    let cursor = (cursors.iter().flatten().copied())
+        .filter(|c| away(c) <= f64::from(SNAP_REACH))
+        .min_by(|a, b| away(a).total_cmp(&away(b)));
+    match cursor {
+        Some(cursor) => Mark {
+            tick: cursor,
+            ..Mark::at(*tick)
+        },
+        None => {
+            let x = (tick - view.window.start) as f64 / per;
+            near(index, x, view, channels, viewer)
+        }
+    }
+}
+
 /// A mark put `x` points from the plot's left, and its search for the nearest edge of `channels`
 /// within reach there. `index` is the cursor's: its search takes the place of its last one.
 fn near(index: usize, x: f64, view: &View, channels: &[usize], viewer: &Viewer) -> Mark {
@@ -622,10 +753,12 @@ fn rule(painter: &egui::Painter, x: f32, y: Range<f32>, p: &Palette) {
     painter.extend(egui::Shape::dashed_line(&line, ink, 5.0, 3.0));
 }
 
-/// The searches the query thread keeps one of each of: cursor A's and B's, by their index, and the
-/// steps'.
-pub(crate) const SEEKS: usize = 3;
+/// The searches the query thread keeps one of each of: cursor A's and B's, by their index, the
+/// steps', and those of a dragged span's two ends.
+pub(crate) const SEEKS: usize = 5;
 const STEP: usize = 2;
+const FROM: usize = 3;
+const TO: usize = 4;
 
 /// An edge the query thread looks for.
 pub(crate) enum Seek {
@@ -692,6 +825,7 @@ impl Seek {
 }
 
 /// What a search came to.
+#[derive(Debug)]
 pub(crate) enum Found {
     Edge(i64, usize),
     None,
@@ -701,6 +835,7 @@ pub(crate) enum Found {
 }
 
 /// A search asked for, cancelled as it is dropped.
+#[derive(Debug)]
 pub(crate) struct PendingSeek {
     pub answer: Receiver<Found>,
     pub cancel: Arc<AtomicBool>,

@@ -222,6 +222,8 @@ interface Drag {
   readonly values: ValueRange[] | null;
   /** The cursor it moves: which, where it was, and how far from it the press was, CSS px. */
   readonly cursor: { readonly which: "a" | "b"; readonly was: number; readonly off: number } | null;
+  /** Where the span it selects starts from, once it has moved. */
+  from: number | null;
   moved: boolean;
 }
 
@@ -2001,6 +2003,7 @@ export class TickwaveView extends TickwaveElement {
         view: { ...this.#plot.view },
         values,
         cursor: which && was !== null ? { which, was, off: p.x - this.#plot.xAt(was) } : null,
+        from: null,
         moved: false,
       };
     });
@@ -2030,9 +2033,10 @@ export class TickwaveView extends TickwaveElement {
         this.#prober.hide();
         if (d.cursor) this.#dragCursor(d.cursor.which, p.x - d.cursor.off, this.#plot.hit(p.x, p.y));
         else if (d.area === "axis" || d.selects) {
-          const l = this.#plot.layout!;
-          const inside = (x: number) => Math.max(l.plotLeft, Math.min(l.plotRight, x));
-          this.#plot.selection = { start: this.#plot.tickAt(inside(d.x)), end: this.#plot.tickAt(inside(p.x)) };
+          d.from ??= this.#spanEnd(d.x, d);
+          const end = this.#spanEnd(p.x, this.#plot.hit(p.x, p.y));
+          // Both by one edge make no span: the end goes with the pointer until it is past it.
+          this.#plot.selection = { start: d.from, end: end === d.from ? Math.round(this.#plot.tickAt(this.#inside(p.x))) : end };
           this.#plot.invalidate();
         } else {
           box.classList.add("panning");
@@ -2300,13 +2304,28 @@ export class TickwaveView extends TickwaveElement {
     return snapped;
   }
 
+  /** `x` where it is over the plot's times, else the end of them it is past. */
+  #inside(x: number): number {
+    const l = this.#plot.layout!;
+    return Math.max(l.plotLeft, Math.min(l.plotRight, x));
+  }
+
+  /** Where an end of a dragged span goes for a pointer at `x`: to a near cursor, else to a near edge
+   * of the row the pointer is on, or below the rows, of any. */
+  #spanEnd(x: number, on: { readonly area: Hit["area"]; readonly row?: number }): number {
+    const inside = this.#inside(x);
+    const { a, b } = this.#plot.cursors;
+    const away = (tick: number) => Math.abs(this.#plot.xAt(tick) - inside);
+    const near = [a, b].filter((c) => c !== null && away(c) <= SNAP_PX) as number[];
+    if (near.length > 0) return near.reduce((x, y) => (away(y) < away(x) ? y : x));
+    return this.#snapped(inside, on.area === "row" ? [this.#plot.trackOf(on.row ?? -1)] : this.#plot.drawn).tick;
+  }
+
   /** Moves cursor `which` to `x` as a drag does: to a near edge of the row the pointer is on, or on
    * the axis, of any row. */
   #dragCursor(which: "a" | "b", x: number, hit: Hit): void {
-    const l = this.#plot.layout!;
-    const inside = Math.max(l.plotLeft, Math.min(l.plotRight, x));
     const under = hit.area === "row" ? this.#plot.trackOf(hit.row) : undefined;
-    const { tick, on } = this.#snapped(inside, hit.area === "axis" ? this.#plot.drawn : [under]);
+    const { tick, on } = this.#snapped(this.#inside(x), hit.area === "axis" ? this.#plot.drawn : [under]);
     this.#along = on ?? (under?.channel.kind === "digital" ? under.index : this.#along);
     if (this.#moveCursor(which, tick, false)) this.#readout.follow();
   }

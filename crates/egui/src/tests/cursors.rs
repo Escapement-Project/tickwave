@@ -210,6 +210,41 @@ fn b_is_taken_where_both_are_at_one_tick_and_shift_selects_over_a_cursor() {
     assert_eq!(ticks(&h), before);
 }
 
+/// Each end of a dragged span goes to an edge near it, of the row it is on, or along the axis of
+/// any, or to a cursor; and it lands there where it was let go before the edge was found.
+#[test]
+fn a_dragged_span_goes_to_edges_and_cursors() {
+    let (mut h, _opens) = open(WIDE);
+    let select = |h: &mut Harness<'_, Host>, from: Pos2, to: Pos2| {
+        super::select::shift_drag(h, from, to - from);
+        rest(h);
+        h.state().state.selection.clone().expect("a selection")
+    };
+    let off = |p: Pos2, x: f32| p + vec2(x, 0.0);
+    let along = |h: &Harness<'_, Host>, tick: i64| {
+        let axis = drawn(h).layout.axis;
+        egui::pos2(on(h, tick, 0).x, axis.center().y)
+    };
+    let (from, to) = (off(on(&h, 1000, 0), -3.0), off(on(&h, 1020, 0), 3.0));
+    assert_eq!(select(&mut h, from, to), 1000..1020, "CLK's edges");
+    let (from, to) = (off(along(&h, 1010), -2.0), off(along(&h, 1200), 4.0));
+    assert_eq!(select(&mut h, from, to), 1010..1200, "CLK's and DAT's");
+    // Right to left, DAT's edge being none of CLK's row.
+    let (from, to) = (on(&h, 1200, 0), on(&h, 1100, 0));
+    let free = select(&mut h, off(from, 3.0), to);
+    assert!((1099..=1101).contains(&free.start), "{free:?}");
+    assert!((1202..=1204).contains(&free.end), "{free:?}");
+    // Both ends by one edge: the one that moves goes with the pointer.
+    let edge = on(&h, 1200, 1);
+    let short = select(&mut h, off(edge, -4.0), off(edge, 5.0));
+    assert_eq!(short.start, 1200);
+    assert!((1204..=1206).contains(&short.end), "{short:?}");
+    h.state_mut().cursors.as_mut().unwrap().place_at(1500);
+    h.step();
+    let (from, to) = (on(&h, 1200, 1), off(on(&h, 1500, 1), -5.0));
+    assert_eq!(select(&mut h, from, to), 1200..1500, "cursor A");
+}
+
 #[test]
 fn the_pointer_resizes_over_a_cursor_and_nowhere_else() {
     let (mut h, _opens) = open(WIDE);

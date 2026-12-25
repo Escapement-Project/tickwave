@@ -305,8 +305,9 @@ The readout under the view gives each channel of the row as its own, as it does 
   press Enter. The cursor goes there and the view follows. A number alone is in the unit the time
   had.
 - **A span.** Drag along the time axis, beside a cursor's flag, to select a span, or hold Shift and
-  drag anywhere on the plot. The plot tells you so as the pointer comes onto the axis, until you've
-  done it once.
+  drag anywhere on the plot. Each end goes to an edge near it, of the row it's on or, along the axis,
+  of any, or to a cursor. The plot tells you how to select as the pointer comes onto the axis, until
+  you've done it once.
 - **Clear.** Clear, at the end of the readout's first line, removes the cursors and the selection,
   and so does Escape.
 

@@ -620,9 +620,12 @@ fn read_selection(recording: &Recording, ask: &SelectionAsk, cancel: &AtomicBool
     };
     SelectionRead {
         counts: ask.digital.iter().map(|&c| count(c)).collect(),
-        periods: ask
-            .chosen
-            .map(|c| recording.periods(c, span.clone(), cancel)),
+        // A period that ends as the span does is in it, and a gap that starts there isn't.
+        periods: ask.chosen.map(|c| {
+            let mut p = recording.periods(c, span.start..span.end.saturating_add(1), cancel)?;
+            p.gaps.retain(|g| g.from < span.end);
+            Ok(p)
+        }),
     }
 }
 

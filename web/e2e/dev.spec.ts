@@ -796,10 +796,10 @@ test.describe("the identify view", () => {
     const detail = (await selected()) as { start: number; end: number; periods: { count: number } };
     expect(detail.periods.count).toBe(7642);
     const posted = await page.evaluate(() => (window as unknown as { posted: Posted[] }).posted);
-    const over = posted.filter((r) => r.start === detail.start && r.end === detail.end);
-    // SWCLK, channel 0, is the one measured: its periods asked for over the selection, and no
-    // channel's edges over it.
-    expect(over).toContainEqual({ op: "periods", channel: 0, start: detail.start, end: detail.end });
+    const over = posted.filter((r) => r.start === detail.start && r.end! >= detail.end && r.end! <= detail.end + 1);
+    // SWCLK, channel 0, is the one measured: its periods asked for over the selection, one that ends
+    // as it does among them, and no channel's edges over it.
+    expect(over).toContainEqual({ op: "periods", channel: 0, start: detail.start, end: detail.end + 1 });
     expect(over.filter((r) => r.op === "edges")).toEqual([]);
   });
 

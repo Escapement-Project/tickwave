@@ -162,7 +162,8 @@ press Enter.
 ### Selecting a span
 
 Drag along the time axis, or Shift-drag on the plot or the decoded tracks, to select a span. With
-Select on in the toolbar, any drag on the plot selects. Until you've selected once, the time axis
+Select on in the toolbar, any drag on the plot selects. Each end goes to an edge near it, of the
+lane it's on or, along the axis, of any, or to a cursor. Until you've selected once, the time axis
 says how when you point at it.
 
 ### Measurements

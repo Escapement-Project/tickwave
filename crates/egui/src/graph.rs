@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use egui::{
@@ -20,7 +20,7 @@ use escapement_tickwave_view::{
     Answer, ChannelKind, Drawn, MarkerCursor, MarkerQuery, NoteLane, Resolution, StripAnswer,
 };
 
-use crate::cursors::{Cursors, Hold, Step, Stepped};
+use crate::cursors::{Cursors, Hold, Near, Span, Step, Stepped};
 use crate::draw::{self, Trace};
 use crate::keyboard;
 use crate::notes;
@@ -1141,8 +1141,8 @@ struct Ease {
 enum Drag {
     /// Pans from the host's window as the drag started.
     Pan { from: Window },
-    /// Selects from this tick.
-    Select(i64),
+    /// Selects a span (`Memory::span`).
+    Select,
     /// Moves the cursor its press took hold of (`Cursors::take`).
     Cursor,
     /// Started on the Live toggle: the press stays the toggle's, and the graph takes nothing from
@@ -1223,6 +1223,8 @@ struct Memory {
     pan: f64,
     /// What the primary drag under way does, decided where it started.
     drag: Option<Drag>,
+    /// The span a drag selects, until both its ends have come to rest after it.
+    span: Option<Arc<Mutex<Span>>>,
     /// The pointer was on the time axis last frame, the Live toggle on it included.
     on_axis: bool,
     shown: Option<Shown>,
@@ -2025,6 +2027,69 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// The span a drag selects, until its ends have come to rest after it, or the selection is
+    /// another.
+    fn select(&mut self, ui: &Ui, frame: &Frame, view: &View, memory: &mut Memory) {
+        let Frame {
+            layout,
+            facts,
+            drag,
+            ..
+        } = *frame;
+        let selecting = memory.drag == Some(Drag::Select);
+        if !selecting && memory.span.is_none() {
+            return;
+        }
+        let digital = self.digital_rows(layout, facts);
+        let near = Near {
+            lanes: self.lanes,
+            digital: &digital,
+            cursors: self.cursors.as_ref().map_or([None; 2], |c| c.ticks()),
+        };
+        if memory.span.is_none() {
+            let press = ui.input(|i| i.pointer.press_origin());
+            memory.span = press.map(|at| {
+                let span = Span::from(at, view, layout, near, self.viewer);
+                Arc::new(Mutex::new(span))
+            });
+        }
+        let Some(held) = memory.span.clone() else {
+            return;
+        };
+        let mut span = held.lock().unwrap_or_else(|e| e.into_inner());
+        // Where it was let go too: its last move may come in the same frame.
+        let ends = selecting || drag.drag_stopped();
+        if ends && let Some(p) = drag.interact_pointer_pos() {
+            span.to(p, view, layout, near, self.viewer);
+        } else if self.state.selection.as_ref() != span.given() {
+            memory.span = None;
+            return;
+        }
+        if let Some(selected) = span.span() {
+            self.state.selection = Some(selected);
+            ui.data_mut(|d| d.insert_temp(selected_by_drag_id(), true));
+            // The span marked stays where it was drawn: a followed window stops there.
+            if let Window::Follow { .. } = self.state.window {
+                self.moved(view.window.clone());
+            }
+        }
+        if !selecting && !span.landing() {
+            memory.span = None;
+        }
+    }
+
+    /// The digital channels shown, in the order drawn.
+    fn digital_rows(&self, layout: &Layout, facts: &Facts) -> Vec<usize> {
+        let digital =
+            |c: &usize| (facts.channels.get(*c)).is_some_and(|i| i.kind == ChannelKind::Digital);
+        (layout.order.iter())
+            .filter_map(|&r| match r {
+                Row::Lane(k) => Some(self.lanes[k]).filter(digital),
+                Row::Trace(_) => None,
+            })
+            .collect()
+    }
+
     /// Time's gestures. Over the graph and a decode's tracks under it, Ctrl or Cmd with the wheel,
     /// or a pinch, zooms about the pointer anywhere but on a value scale. Right of the names
     /// column, the wheel turned up or down zooms, unless `wheel_after_press` holds it until a
@@ -2058,8 +2123,6 @@ impl<'a> Graph<'a> {
             self.zoom(target, x, factor, live, extent);
         }
         let pointer = ui.input(|i| i.pointer.hover_pos());
-        let clamp = |x: f32| x.clamp(plot.left(), plot.right());
-        let tick = |x: f32| view.tick(clamp(x)).round() as i64;
         let time = ui.input(|i| i.time);
         // Before the scales' gestures, which end `moving` in the frame the drag stops.
         if drag.drag_stopped()
@@ -2073,6 +2136,7 @@ impl<'a> Graph<'a> {
             memory.drag = None;
         } else if drag.drag_started() || memory.drag.is_none() {
             let origin = ui.input(|i| i.pointer.press_origin());
+            memory.span = None;
             memory.drag = origin.map(|o| {
                 if toggle.is_some_and(|t| t.contains(o)) {
                     Drag::Live
@@ -2082,7 +2146,7 @@ impl<'a> Graph<'a> {
                     cursors.take(hold, o, view);
                     Drag::Cursor
                 } else if self.selects_from(o, ui.input(|i| i.modifiers.shift), layout, tracks) {
-                    Drag::Select(tick(o.x))
+                    Drag::Select
                 } else {
                     Drag::Pan {
                         from: self.state.window.clone(),
@@ -2090,19 +2154,7 @@ impl<'a> Graph<'a> {
                 }
             });
         }
-        if let Some(Drag::Select(a)) = memory.drag
-            && let Some(p) = drag.interact_pointer_pos()
-        {
-            let b = tick(p.x);
-            if a != b {
-                self.state.selection = Some(a.min(b)..a.max(b));
-                ui.data_mut(|d| d.insert_temp(selected_by_drag_id(), true));
-                // The span marked stays where it was drawn: a followed window stops there.
-                if let Window::Follow { .. } = self.state.window {
-                    self.moved(view.window.clone());
-                }
-            }
-        }
+        self.select(ui, frame, view, memory);
         // Coming onto the time axis anywhere but on Live or a cursor's tag, the plot says how to
         // select, until a drag has.
         if !drag.dragged() {
@@ -3526,19 +3578,10 @@ impl Graph<'_> {
         let middle = view.window.start + (view.window.end - view.window.start) / 2;
         // Enter selecting a decoded item reads at cursor A, or the middle with no cursors.
         let mut entered = (enter == Some(false) && self.items_on_enter).then_some(middle);
+        let rows = self.digital_rows(layout, facts);
         let Some(cursors) = self.cursors.as_deref_mut() else {
             return (entered, false);
         };
-        let digital = |c: usize| {
-            let channel = facts.channels.get(c);
-            channel.is_some_and(|i| i.kind == ChannelKind::Digital)
-        };
-        let rows: Vec<usize> = (layout.order.iter())
-            .filter_map(|&r| match r {
-                Row::Lane(k) => Some(self.lanes[k]).filter(|&c| digital(c)),
-                Row::Trace(_) => None,
-            })
-            .collect();
         let before = (cursors.ticks(), cursors.span());
         cursors.of(self.viewer);
         cursors.poll();
@@ -3566,7 +3609,7 @@ impl Graph<'_> {
         {
             let lane = (layout.lanes.iter().position(|r| r.contains(p)))
                 .map(|i| self.lanes[i])
-                .filter(|&c| digital(c));
+                .filter(|c| rows.contains(c));
             cursors.place(p.x, view, lane, self.viewer);
         }
         match enter {
