@@ -1691,7 +1691,7 @@ fn a_scaled_channel_keeps_its_operands_codes() {
     );
 }
 
-/// `"multiply-scaled"`: `"multiply"`'s rule on `a` and what `"scale"` makes of `b`.
+/// `"multiply"` with `"scale"`'s terms: its rule on `a` and what `"scale"` makes of `b`.
 #[test]
 fn a_product_with_a_scaled_operand_follows_the_products_rule() {
     let power = |factor, zero, a, b| {
@@ -1791,7 +1791,9 @@ fn a_recording_with_a_scaled_channel_is_1_1_and_no_other_is() {
     verify(&whole[..], recording(&whole)).unwrap();
     let mut plain = sensed();
     plain.derived = vec![Derived::multiply("P", "W", "VDD", "VSENSE")];
-    for (d, minor) in [(sensed(), 1), (plain, 0)] {
+    let mut product = sensed();
+    product.derived.remove(0);
+    for (d, minor) in [(sensed(), 1), (product, 1), (plain, 0)] {
         let file = write(d, &sensed_samples(), &[], 32);
         assert_eq!(minors(&file), [minor, minor]);
         let note = "format = \"tickwave-annotations 1.0\"\n\n[[annotation]]\nid = \"a\"\nlabel = \"A\"\nstart = 1\n";
@@ -1864,8 +1866,17 @@ fn a_scaled_channels_terms_are_read_as_they_are_spelled() {
     assert!(!later.known(), "a term of a later version");
     let mut d = Derived::multiply("P", "W", "A", "B");
     assert!(d.known());
+    assert_eq!(d.terms(), None);
+    d.params = with(&[("factor", "1/2"), ("zero", "1/3")]).params;
+    assert_eq!(d.terms(), Some(scale((1, 2), (1, 3))));
+    assert!(d.known());
+    for params in [&[("zero", "1/2")][..], &[("factor", "2/4")], &[("k", "2")]] {
+        d.params = with(params).params;
+        assert!(!d.known(), "{params:?}");
+    }
+    d = Derived::subtract("D", "V", "A", "B");
     d.params = with(&[("factor", "1/2")]).params;
-    assert!(!d.known(), "a product takes none");
+    assert!(!d.known(), "a difference takes none");
 }
 
 #[test]
@@ -1882,7 +1893,7 @@ fn a_scaled_channel_of_two_operands_is_refused() {
         ),
         (
             operands(1, &["VDD"]),
-            "derived channel P: multiply-scaled takes two operands, not 1",
+            "derived channel P: multiply takes two operands, not 1",
         ),
     ] {
         let mut declared = sensed();

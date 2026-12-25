@@ -1,6 +1,6 @@
-//! FORMAT.md's rules for `"scale"` and `"multiply-scaled"`, worked again from the text over random
-//! channels and terms, and held to what a reader gives: each sample, the overview's least and
-//! greatest, the statistics and the step.
+//! FORMAT.md's rules for `"scale"` and its terms in `"multiply"`, worked again from the text over
+//! random channels and terms, and held to what a reader gives: each sample, the overview's least
+//! and greatest, the statistics and the step.
 
 mod common;
 
@@ -156,7 +156,7 @@ impl Terms {
         }
     }
 
-    /// `"multiply-scaled"` of samples `i`: `"multiply"`'s rule for `a` and what `"scale"` makes
+    /// `"multiply"` of samples `i` with the terms: its rule for `a` and what `"scale"` makes
     /// of `b`.
     fn multiply(self, a: &Stored, b: &Stored, i: usize) -> f64 {
         if let (Some(x), Some(y)) = (a.int(), b.int())
@@ -193,7 +193,7 @@ impl Terms {
         Some((s * quotient(self.factor)).abs())
     }
 
-    /// And of `"multiply-scaled"`'s: `|s_a × s_b × factor|` where neither has an `offset`.
+    /// And of the product's: `|s_a × s_b × factor|` where neither has an `offset`.
     fn multiply_step(self, a: &Stored, b: &Stored) -> Option<f64> {
         let (x, y) = (a.int()?, b.int()?);
         let same = |o: Option<Exact>, z: Option<Exact>| {
@@ -266,7 +266,7 @@ fn stored(r: &mut Rng, n: usize) -> Stored {
     }
 }
 
-/// The two operands, `"scale"` of the first as channel 2 and `"multiply-scaled"` as channel 3.
+/// The two operands, `"scale"` of the first as channel 2 and the product as channel 3.
 fn recorded(a: &Stored, b: &Stored, by: Terms, ticks: &[i64], breaks: &[Break]) -> Recording {
     let channel = |name: &str, s: &Stored| Channel {
         name: name.into(),

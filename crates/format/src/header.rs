@@ -58,7 +58,7 @@ impl Preamble {
     pub fn stating(derived: &[Derived]) -> Self {
         Self {
             major: MAJOR,
-            minor: derived.iter().map(|d| d.op.minor()).max().unwrap_or(0),
+            minor: derived.iter().map(Derived::minor).max().unwrap_or(0),
         }
     }
 
@@ -285,14 +285,12 @@ impl DeclaredChannel {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(from = "String", into = "String")]
 pub enum Op {
-    /// `a × b`.
+    /// `a × b`, or `a ×` what `Scale` makes of `b`.
     Multiply,
     /// `a − b`.
     Subtract,
     /// `(a − zero) × factor`, of `Scale`'s terms.
     Scale,
-    /// `a ×` what `Scale` makes of `b`.
-    MultiplyScaled,
     Other(String),
 }
 
@@ -302,16 +300,7 @@ impl Op {
             Op::Multiply => "multiply",
             Op::Subtract => "subtract",
             Op::Scale => "scale",
-            Op::MultiplyScaled => "multiply-scaled",
             Op::Other(name) => name,
-        }
-    }
-
-    /// The minor version that defines it; 0 for one this version doesn't know.
-    fn minor(&self) -> u16 {
-        match self {
-            Op::Multiply | Op::Subtract | Op::Other(_) => 0,
-            Op::Scale | Op::MultiplyScaled => 1,
         }
     }
 
@@ -319,7 +308,7 @@ impl Op {
     pub fn takes(&self) -> Option<usize> {
         match self {
             Op::Scale => Some(1),
-            Op::Multiply | Op::Subtract | Op::MultiplyScaled => Some(2),
+            Op::Multiply | Op::Subtract => Some(2),
             Op::Other(_) => None,
         }
     }
@@ -331,7 +320,6 @@ impl From<String> for Op {
             "multiply" => Op::Multiply,
             "subtract" => Op::Subtract,
             "scale" => Op::Scale,
-            "multiply-scaled" => Op::MultiplyScaled,
             _ => Op::Other(name),
         }
     }
@@ -456,7 +444,8 @@ pub struct Derived {
     pub op: Op,
     /// The channels it is computed from, by name, in order: as many as `Op::takes`.
     pub operands: Vec<String>,
-    /// An operation's further terms: `Scale`'s, for one that takes them.
+    /// An operation's further terms: `Scale`'s, which `Op::Scale` needs and `Op::Multiply` can take
+    /// for its second operand.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, String>,
     #[serde(
@@ -493,7 +482,7 @@ impl Derived {
     pub fn multiply_scaled(name: &str, unit: &str, a: &str, b: &str, scale: Scale) -> Self {
         Self {
             params: scale.params(),
-            ..Self::of(Op::MultiplyScaled, name, unit, &[a, b])
+            ..Self::multiply(name, unit, a, b)
         }
     }
 
@@ -516,23 +505,33 @@ impl Derived {
         self
     }
 
+    /// The minor version that defines it; 0 for an operation this version doesn't know.
+    fn minor(&self) -> u16 {
+        match self.op {
+            Op::Scale => 1,
+            Op::Multiply => u16::from(!self.params.is_empty()),
+            Op::Subtract | Op::Other(_) => 0,
+        }
+    }
+
     /// Whether this version knows how to compute it, from its own entry: an operation it
     /// defines, given the `params` it takes and no other, and no `requires`. Its operands must be
     /// available too.
     pub fn known(&self) -> bool {
         self.requires.is_empty()
             && match self.op {
-                Op::Multiply | Op::Subtract => self.params.is_empty(),
-                Op::Scale | Op::MultiplyScaled => self.terms().is_some(),
+                Op::Multiply => self.params.is_empty() || self.terms().is_some(),
+                Op::Subtract => self.params.is_empty(),
+                Op::Scale => self.terms().is_some(),
                 Op::Other(_) => false,
             }
     }
 
-    /// The terms its `params` state, for an operation that takes `Scale`'s.
+    /// `Scale`'s terms, where its `params` state them for an operation that takes them.
     pub fn terms(&self) -> Option<Scale> {
         match self.op {
-            Op::Scale | Op::MultiplyScaled => Scale::read(&self.params),
-            Op::Multiply | Op::Subtract | Op::Other(_) => None,
+            Op::Scale | Op::Multiply => Scale::read(&self.params),
+            Op::Subtract | Op::Other(_) => None,
         }
     }
 

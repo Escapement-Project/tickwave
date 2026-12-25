@@ -111,14 +111,14 @@ else depends on, a channel no stored channel needs. A field or record it adds is
 reader of an earlier minor version computes the content id without it (see Content id). A channel of
 a kind it adds is content that an earlier reader can't hash, as with a channel whose `codec` or
 `requires` it doesn't know: its full check refuses the recording, and so it does for a derived
-channel of an operation it adds. A change to how existing data reads goes behind a feature name in
-`requires` (see Header), which a reader that doesn't know the name refuses, for the recording or for
-one channel. Any other change is a major version: it changes the layout, and a reader refuses a
-major version it does not know.
+channel of an operation, or with terms, that it adds. A change to how existing data reads goes
+behind a feature name in `requires` (see Header), which a reader that doesn't know the name refuses,
+for the recording or for one channel. Any other change is a major version: it changes the layout,
+and a reader refuses a major version it does not know.
 
-Version 1.1 adds two operations, `"scale"` and `"multiply-scaled"` (see Derived channels), and
-nothing else. A writer states the least minor version that defines what the recording holds, so one
-without either is a 1.0 recording, the same bytes as a writer of 1.0 gives.
+Version 1.1 adds the operation `"scale"`, and its terms for `"multiply"`'s second operand (see
+Derived channels), and nothing else. A writer states the least minor version that defines what the
+recording holds, so one without either is a 1.0 recording, the same bytes as a writer of 1.0 gives.
 
 A tool that writes a recording again from one it reads, as re-cutting, repair, merging and bundling
 do, writes only what its own version defines. So it refuses an input of a later minor version than
@@ -432,39 +432,40 @@ The operations:
   operand, sample i is `(f64(a_i) − z) × p / q`: `z` is `zero`'s numerator over its denominator,
   `p/q` is `factor`, and each step is in f64, rounded once, in that order. Without `zero` there is
   no subtraction.
-- `"multiply-scaled"`, of two operands, `a_i × (b_i − zero) × factor`, as power is a voltage times
-  the current a sensor gives as another voltage. It is `"multiply"`'s rule applied to `a` and to the
-  channel `"scale"` makes of `b` with these terms. So of two `int` operands it is an integer where
-  neither has an `offset` by then. With a `zero` it is an f64, unless the `zero` is `b`'s own
-  `offset`.
+
+`"multiply"` can take `"scale"`'s terms for its second operand: `a_i × (b_i − zero) × factor`, as
+power is a voltage times the current a sensor gives as another voltage. It is then the same rule,
+applied to `a` and to the channel `"scale"` makes of `b`. So of two `int` operands it is an integer
+where neither has an `offset` by then. With a `zero` it is an f64, unless the `zero` is `b`'s own
+`offset`.
 
 In all of them, a `scale` a channel doesn't state is 1, and an `offset` it doesn't state is 0.
 
-`"scale"` and `"multiply-scaled"` are version 1.1's, and state their terms in `params` as exact
-ratios. Each is a string `"p/q"` of two decimal integers in lowest terms, with `q` positive, no
-leading zero, no `+`, and both magnitudes below 2^53. `factor` is required and not 0; it can be
-negative. `zero` is optional, in the unit of the operand it is taken from; a `zero` of 0 is left out,
-so no ratio here is 0. A reader treats an entry with a term missing, malformed (a ratio of 0
-included) or not named here as unavailable.
+The terms are version 1.1's, stated in `params` as exact ratios. Each is a string `"p/q"` of two
+decimal integers in lowest terms, with `q` positive, no leading zero, no `+`, and both magnitudes
+below 2^53. `factor` is required and not 0; it can be negative. `zero` is optional, in the unit of
+the operand it is taken from; a `zero` of 0 is left out, so no ratio here is 0. A `"multiply"`
+without them gives no `params`. A reader treats an entry with a term missing, malformed (a ratio of
+0 included) or not named here as unavailable.
 
 An `int` operand's f64 follows the rule for an `int` channel. An integer result's value as an f64
 follows that rule too. A result of two `int` operands has a step, whether it is an integer or an
 f64: a product's is the magnitude of the product of their scales, where neither states an `offset`,
 and a difference's is `s`. A scaled `int` operand has the step `|s × factor|`, integer or f64, and
-so has a scaled `codes` operand, of its own `scale`. A scaled product has the step `"multiply"`
-gives it: `|s_a × s_b × factor|` where neither has an `offset`, else none. A reading of such a
+so has a scaled `codes` operand, of its own `scale`. A product with a scaled operand has the step
+`|s_a × s_b × factor|` where neither has an `offset`, else none. A reading of such a
 channel keeps to one step and to `significant` where stated, whichever is coarser, as a reading of
 an `int` channel does. A reading of any other f64 result follows the rule for a float. A derived
 entry can state `significant`, as an analog channel can.
 
 A later version can add operations, and an operation's further terms go in `params`, an object of
 strings, so a reader that doesn't know the operation can still check the content id (see Content
-id). `"multiply"` and `"subtract"` take no `params`, and a reader treats an entry of one of them
-that gives some as unavailable, as it does an entry whose `op` it doesn't know (see Unavailable
-channels). For such an entry it checks only that its name is unique, that it names at least one
-operand and each names a channel, and that `params`, where stated, is an object of strings. It can
-still find the channel's tables and strip, since a derived channel's finest level follows from its
-operands' whatever its operation (see Overview), and skip them.
+id). `"subtract"` takes no `params`, and a reader treats an entry of it that gives some as
+unavailable, as it does an entry whose `op` it doesn't know (see Unavailable channels). For such an
+entry it checks only that its name is unique, that it names at least one operand and each names a
+channel, and that `params`, where stated, is an object of strings. It can still find the channel's
+tables and strip, since a derived channel's finest level follows from its operands' whatever its
+operation (see Overview), and skip them.
 
 Blocks hold nothing for a derived channel. It has an overview of its own, so a reader draws it
 zoomed out from the overview alone, and measures a span decoding only the operands' blocks at the

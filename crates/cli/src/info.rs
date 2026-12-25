@@ -384,7 +384,7 @@ fn write_info(
             (Op::Multiply, [a, b]) if d.params.is_empty() => format!("{a} × {b}"),
             (Op::Subtract, [a, b]) if d.params.is_empty() => format!("{a} − {b}"),
             (Op::Scale, [a]) if d.declared().known() => scaled(a, &d.declared()),
-            (Op::MultiplyScaled, [a, b]) if d.declared().known() => {
+            (Op::Multiply, [a, b]) if d.declared().known() => {
                 format!("{a} × {}", scaled(b, &d.declared()))
             }
             (op, operands) => format!("{op}({})", operands.join(", ")),
