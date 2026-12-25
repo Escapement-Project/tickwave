@@ -1065,11 +1065,12 @@ In order:
      choice: 0, a channel, then string, its name; or 1, an analysis, then u32, its index in this
      list, which is earlier.
    - Its settings: a list of each setting its decoder declares, in the order it declares them, as
-     the analysis was bound with it. Each is string, its name, then a choice: 0, a flag, then bool;
-     1, a whole number, then i64; 2, a choice of names, then string, the name chosen; 3, a list of
-     whole numbers, then a list of i64; 4, a time, then i64, the time in the analysis's ticks; 5, a
-     decimal, then u8, its places, then i64, its value in units of its last place (0.5 with 2
-     places is 50).
+     the analysis was bound with it. After them comes `pulse_at_least`, a time that the host adds to
+     a decoder of the wire (DECODING.md, "Short pulses"), left out where it's 0. Each is string,
+     its name, then a choice: 0, a flag, then bool; 1, a whole number, then i64; 2, a choice of
+     names, then string, the name chosen; 3, a list of whole numbers, then a list of i64; 4, a time,
+     then i64, the time in the analysis's ticks; 5, a decimal, then u8, its places, then i64, its
+     value in units of its last place (0.5 with 2 places is 50).
    - Its summaries: a list of every item of its summary kinds that the pass closed, in order of
      id. Each item's start is a tick against the start of the item before it, the first's against
      0. A summary item that breaks a rule leaves its analysis without summaries, and the rest of

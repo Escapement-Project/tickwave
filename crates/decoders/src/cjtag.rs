@@ -38,8 +38,8 @@ use crate::jtag::Packed;
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, Factory,
     FieldId, FieldType, Id, KindDecl, KindId, Label, Measure, Notation, Out, PortDecl, Reason,
-    Role, Schema, SeqId, Setting, SettingDecl, SettingId, Span, Status, Tick, Time, Val, field,
-    name, seq,
+    Refusal, Role, Schema, SeqId, Setting, SettingDecl, SettingId, Span, Status, Tick, Time, Val,
+    field, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use tap7::{
@@ -719,14 +719,14 @@ impl EdgeDecoder for Cjtag {
             ])
     }
 
-    fn bind(b: &Bound) -> Self {
-        Self {
-            qualified: b.flag(ASSUME_QUALIFIED).unwrap_or(false),
-            offline_start: b.choice(START_UP) == Some(1),
-            tdo_at_least: b.time(TDO_AT_LEAST).unwrap_or(0),
-            burst_gap: b.time(BURST_GAP).unwrap_or(0),
-            pad_probe: b.choice(PAD_DRIVER) != Some(1),
-        }
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self {
+            qualified: b.flag(ASSUME_QUALIFIED)?,
+            offline_start: b.choice(START_UP)? == 1,
+            tdo_at_least: b.time(TDO_AT_LEAST)?,
+            burst_gap: b.time(BURST_GAP)?,
+            pad_probe: b.choice(PAD_DRIVER)? != 1,
+        })
     }
 
     fn start(&self, from: Option<Tick>) -> Session {

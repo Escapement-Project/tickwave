@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boxAt, drawTracks, HIT_PX, laidOut, LANE_PX, PALE, PARTS_ROW, stoppedAt, trackGutter, windowLayout, type Box, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
+import { boxAt, drawTracks, HIT_PX, laidOut, LANE_PX, PALE, stoppedAt, trackGutter, windowLayout, type Box, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
 import { squeezeFor } from "../src/render/fit.ts";
 import type { DensityRow, ItemAnswer, LaneAnswer } from "../src/decode/protocol.ts";
 import type { Palette } from "../src/palette.ts";
@@ -68,7 +68,7 @@ function bands(counts: number[], per: number, provisional = false): Fill[] {
 function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, provisional = false): Fill[] {
   const { ctx, fills } = recorder();
   const count = rows[0].counts.length;
-  const row: TrackRow = { analysis: 0, spec: { id: "swd", label: "SWD", lanes, parts, rows: [], spans: [], roles: [] }, top: 0, height: (lanes + Number(parts)) * LANE_PX };
+  const row: TrackRow = { analysis: 0, spec: { id: "swd", label: "SWD", lanes, bits: parts ? [["bits", rows.map((r) => r.lane)]] : [], rows: [], spans: [], roles: [] }, top: 0, height: (lanes + Number(parts)) * LANE_PX };
   const lane: LaneAnswer = {
     analysis: 0,
     settled: null,
@@ -180,7 +180,7 @@ interface Drawn {
  * drawn in a names column ending at `plotLeft`, by the name; a name left off is missing. */
 function names(label: string, row: string, second: string, plotLeft: number): Map<string, Drawn> {
   const { ctx, texts } = recorder();
-  const spec = { id: "a", label, lanes: 2, parts: false, rows: [[0, row], [1, second]] as const, spans: [], roles: [] };
+  const spec = { id: "a", label, lanes: 2, bits: [], rows: [[0, row], [1, second]] as const, spans: [], roles: [] };
   const d: DrawTracks = {
     ctx,
     palette,
@@ -211,9 +211,9 @@ function names(label: string, row: string, second: string, plotLeft: number): Ma
   return out;
 }
 
-test("a wire analysis's parts row is named in the names column, in a lane of its own", () => {
+test("a wire analysis's bits row is named in the names column, in a lane of its own", () => {
   const { ctx, texts } = recorder();
-  const spec: TrackSpec = { id: "swd", label: "SWD", lanes: 1, parts: true, rows: [[0, "t"]], spans: [], roles: [] };
+  const spec: TrackSpec = { id: "swd", label: "SWD", lanes: 1, bits: [["bits", [0]]], rows: [[0, "t"]], spans: [], roles: [] };
   drawTracks({
     ctx,
     palette,
@@ -231,10 +231,35 @@ test("a wire analysis's parts row is named in the names column, in a lane of its
     roleColour: () => null,
     selected: null,
   });
-  assert.equal(PARTS_ROW, "bits");
   assert.deepEqual(texts.filter((t) => t.align === "right").map((t) => t.text), ["t", "bits"]);
   // Under the track's name, so the names column needs no room for it beside the name.
   assert.equal(trackGutter(spec, measure), measure("SWD") + measure("t") + 12);
+});
+
+test("two lines' words at once draw their bits a row each, and a track cut to one line's rows keeps that line's bits row", () => {
+  const spec: TrackSpec = { id: "spi", label: "SPI", lanes: 3, bits: [["MOSI bits", [1]], ["MISO bits", [2]]], rows: [[0, "transactions"], [1, "MOSI"], [2, "MISO"]], spans: [], roles: [] };
+  const word = (row: number, value: string): ItemAnswer => ({ ...item(row, row, 0, 100), parts: [{ start: 0, end: 100, role: null, texts: ["", "", ""], elements: [[0, 100, value]] }] });
+  const at = (lane: LaneAnswer, xAt: (t: number) => number) => {
+    const { ctx, fills } = recorder();
+    const said: [string, number][] = [];
+    ctx.fillText = (text, _x, y) => { said.push([text, Math.floor(y / LANE_PX)]); };
+    drawTracks({
+      ctx, palette, rows: [{ analysis: 0, spec, top: 0, height: 5 * LANE_PX, alpha: 1 }],
+      answers: [{ lane, columns: { x0: 0, per: 1, count: 2 } }],
+      plotLeft: 200, plotRight: 300, view: { start: 0, end: 100 },
+      timebase: { num: 1_000_000_000, den: 1 }, xAt: (t) => 200 + xAt(t), measure,
+      font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
+    });
+    return { said, bands: fills.filter((f) => f.style === palette.ink).map((f) => [f.x - 200, Math.floor(f.y / LANE_PX)]) };
+  };
+  const { said } = at(answer([item(0, 0, 0, 100), word(1, "5A"), word(2, "C")]), (t) => t);
+  for (const each of [["MOSI bits", 3], ["MISO bits", 4], ["5A", 3], ["C", 4]] as const) assert.ok(said.some((s) => s[0] === each[0] && s[1] === each[1]), `${each}: ${JSON.stringify(said)}`);
+  // Zoomed out, a bits row counts the items of its own rows alone, so none of the transactions.
+  const rows = [[1, 0], [1, 0], [0, 1]].map((counts, lane) => ({ lane, lanes: 1, counts, marked: [0, 0] }));
+  assert.deepEqual(at(answer(null, rows), (t) => t * 50).bands, [[0, 0], [0, 1], [50, 2], [0, 3], [50, 4]]);
+  const cut = (items: ItemAnswer[]) => windowLayout(spec, answer(items)).spec.bits;
+  assert.deepEqual(cut([item(0, 0), item(2, 2)]), [["MISO bits", [1]]]);
+  assert.deepEqual(cut([item(0, 0)]), [["MOSI bits", []]], "no word: a row for the bits all the same");
 });
 
 test("a track's name and its first row's keep apart in a names column narrower than they are, the track's name shown wherever the column holds it", () => {
@@ -281,10 +306,10 @@ test("a track's name and its first row's keep apart in a names column narrower t
   assert.deepEqual(names("SWD sessions", "sessions", "groups", 166).get("SWD sessions"), { text: "SWD sessions", at: [6, 90], squeeze: 1 });
 });
 
-/** SWD's track: one lane a row, and its parts row. */
-const SWD: TrackSpec = { id: "swd", label: "SWD", lanes: 4, parts: true, rows: [[0, "transfers"], [1, "parts"], [2, "after ack"], [3, "errors"]], spans: [], roles: [] };
+/** SWD's track: one lane a row, and its bits row. */
+const SWD: TrackSpec = { id: "swd", label: "SWD", lanes: 4, bits: [["bits", [0, 1, 2, 3]]], rows: [[0, "transfers"], [1, "parts"], [2, "after ack"], [3, "errors"]], spans: [], roles: [] };
 /** SWD's sessions: groups and data three lanes each. */
-const SESSIONS: TrackSpec = { id: "sessions", label: "SWD sessions", lanes: 8, parts: false, rows: [[0, "sessions"], [1, "groups"], [4, "transfers"], [5, "data"]], spans: [[1, 3], [5, 3]], roles: [] };
+const SESSIONS: TrackSpec = { id: "sessions", label: "SWD sessions", lanes: 8, bits: [], rows: [[0, "sessions"], [1, "groups"], [4, "transfers"], [5, "data"]], spans: [[1, 3], [5, 3]], roles: [] };
 
 /** An item of row `row` (its first lane) on lane `lane`, from `start` to `end`. */
 const item = (row: number, lane: number | null, start = 0, end = 10): ItemAnswer => ({
@@ -350,7 +375,7 @@ test("an unknown end breaks the visible right border and marks it only where the
 test("a track laid out from a window keeps only the rows it holds an item in, each as many lanes high as its items take", () => {
   // An SWD request's window: its transfer and the request, none after the acknowledge, no error.
   const swd = windowLayout(SWD, answer([item(0, 0), item(1, 1)]));
-  assert.deepEqual(swd.spec, { ...SWD, lanes: 2, rows: [[0, "transfers"], [1, "parts"]] });
+  assert.deepEqual(swd.spec, { ...SWD, lanes: 2, bits: [["bits", [0, 1]]], rows: [[0, "transfers"], [1, "parts"]] });
   // A session's transfer: the session, two of the groups' three lanes, the transfer; no data.
   const sessions = windowLayout(SESSIONS, answer([item(0, 0), item(1, 1), item(1, 2, 5, 20), item(4, 4)]));
   assert.deepEqual(sessions.spec, { ...SESSIONS, lanes: 4, rows: [[0, "sessions"], [1, "groups"], [3, "transfers"]], spans: [[1, 2]] });
@@ -363,7 +388,7 @@ test("a track laid out from a window keeps only the rows it holds an item in, ea
   // An answer comes in order of start, not of row: a span that opens on an earlier transfer's
   // acknowledge check, then the transfer and its request. The rows keep their order.
   const late = windowLayout(SWD, answer([item(2, 2, 0, 5), item(0, 0, 10, 60), item(1, 1, 10, 20)]));
-  assert.deepEqual(late.spec, { ...SWD, lanes: 3, rows: [[0, "transfers"], [1, "parts"], [2, "after ack"]] });
+  assert.deepEqual(late.spec, { ...SWD, lanes: 3, bits: [["bits", [0, 1, 2]]], rows: [[0, "transfers"], [1, "parts"], [2, "after ack"]] });
   assert.deepEqual(late.rows, [[0, 0, 1], [1, 1, 1], [2, 2, 1]]);
 });
 
@@ -400,7 +425,7 @@ test("a row of more than one lane is bracketed beside the plot down its lanes, n
     [188, 3, 1, palette.ink2],
   ]);
   // ADIv5's one row, unnamed, on two lanes.
-  assert.deepEqual(bracket({ id: "adiv5", label: "ADIv5", lanes: 2, parts: false, rows: [], spans: [[0, 2]], roles: [] }), [
+  assert.deepEqual(bracket({ id: "adiv5", label: "ADIv5", lanes: 2, bits: [], rows: [], spans: [[0, 2]], roles: [] }), [
     [3, 1, 42, palette.ink2],
     [3, 3, 1, palette.ink2],
     [44, 3, 1, palette.ink2],

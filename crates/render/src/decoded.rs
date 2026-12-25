@@ -1,19 +1,22 @@
 //! A decode's tracks under the rows, as the web view draws them (web/src/render/decoded.ts): one an
-//! analysis, each the lanes its schema's layout gives, and a parts row under a wire analysis's.
+//! analysis, each the lanes its schema's layout gives, and under a wire analysis's, the rows of its
+//! items' parts and bits.
 //! Where its items crowd the window, each row draws where they start, at the band's opacity for
-//! their rate, its conditions marked along its top, and the parts row where its rows' items start
-//! together; else each item is a box with the fullest label that fits (`present::first_fitting`),
-//! on the lane `present::Lanes` lays it on, and its parts and bits in the parts row. What a track
+//! their rate, its conditions marked along its top, and each bits row where the items start whose
+//! parts it draws; else each item is a box with the fullest label that fits
+//! (`present::first_fitting`), on the lane `present::Lanes` lays it on, and its parts and bits in
+//! their bits row. What a track
 //! draws is what the web's decode worker answers it (crates/decode-wasm's `Session::answer_of`),
 //! from the same calls on `present`, once the decode has run to the recording's end: an image has
 //! nothing provisional and nothing left to decode.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry, Stop};
-use escapement_tickwave_decode::{Item, Schema, SeqId, Tick};
+use escapement_tickwave_decode::{ElementType, Item, Schema, SeqId, Tick};
 use escapement_tickwave_present::decoding::cite::{Aliased, Cited};
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, DecodeOptions, Lane, Running, Source,
@@ -46,16 +49,17 @@ const BRACKET: f64 = 4.0;
 const NAME_LEFT: f64 = 6.0;
 /// The opacity of a part's fill in its driver's colour.
 const PART: f64 = 0.18;
-/// The parts row's name.
-const PARTS_ROW: &str = "bits";
 
-/// A track as it lays out before its window is decoded: its analysis's name, its lanes, whether
-/// it has a parts row, each named row by its first lane, each row's lanes, and its decoder's
-/// roles, by the place a part names.
+/// A track as it lays out before its window is decoded: its analysis's name, its lanes, the rows
+/// under them that draw its items' parts, each named row by its first lane, each row's lanes, and
+/// its decoder's roles, by the place a part names.
 pub(crate) struct Spec {
     pub name: String,
     pub lanes: usize,
-    pub parts: bool,
+    /// The names of the rows that draw its items' parts and bits: none for a stacked analysis's.
+    bits: Vec<String>,
+    /// Which of those draws the items' of each row, by the row's first lane.
+    bits_of: BTreeMap<usize, usize>,
     names: Vec<(usize, String)>,
     rows: Vec<Range<usize>>,
     pub roles: Vec<String>,
@@ -64,10 +68,15 @@ pub(crate) struct Spec {
 impl Spec {
     fn of(lane: &Lane) -> Self {
         let (lanes, rows) = lane.schema.layout();
+        let wire = lane.reads.is_none();
+        let bits = lane.schema.bits_rows().filter(|_| wire);
+        let of = (lane.schema.kinds.iter().zip(&rows))
+            .filter_map(|(k, lanes)| Some((lanes.start, lane.schema.bits_row(k.row)?)));
         Spec {
             name: lane.name.clone(),
             lanes,
-            parts: lane.reads.is_none(),
+            bits: bits.map(str::to_owned).collect(),
+            bits_of: of.filter(|_| wire).collect(),
             names: named_rows(&lane.schema, &rows),
             rows: distinct(rows),
             roles: lane.schema.roles.iter().map(|r| r.to_string()).collect(),
@@ -78,24 +87,30 @@ impl Spec {
     /// nothing moves as the reader pans; a still figure's row takes the lanes that hold an item of
     /// its, one for its counts, and where it draws nothing the room of its name.
     pub fn place(&self, answer: &Answer) -> Place {
-        let mut heights = vec![0.0; self.lanes + usize::from(self.parts)];
+        let mut heights = vec![0.0; self.lanes];
         for row in &self.rows {
             heights[row.start] = SLIM;
         }
-        let counted = answer.counted.iter().flat_map(|(_, rows)| rows);
-        for row in counted.clone() {
+        let mut bits = vec![SLIM; self.bits.len()];
+        let mut drawn = |row: &usize| {
+            if let Some(&b) = self.bits_of.get(row) {
+                bits[b] = LANE;
+            }
+        };
+        for row in answer.counted.iter().flat_map(|(_, rows)| rows) {
             heights[row.lane] = LANE;
+            if row.counts.iter().any(|&n| n > 0) {
+                drawn(&row.lane);
+            }
         }
         for item in &answer.items {
             heights[item.lane.unwrap_or(item.row)] = LANE;
-        }
-        if self.parts {
-            let drawn = counted.flat_map(|r| &r.counts).any(|&n| n > 0)
-                || (answer.items.iter()).any(|i| i.lane.is_some() && !i.parts.is_empty());
-            heights[self.lanes] = if drawn { LANE } else { SLIM };
+            if item.lane.is_some() && !item.parts.is_empty() {
+                drawn(&item.row);
+            }
         }
         let mut height = 0.0;
-        let lanes = (heights.into_iter())
+        let lanes = (heights.into_iter().chain(bits))
             .map(|h| {
                 height += h;
                 (height - h, h)
@@ -104,23 +119,24 @@ impl Spec {
         Place { lanes, height }
     }
 
-    /// Its named rows by first lane, and its parts row where it has one.
+    /// Its named rows by first lane, and the rows that draw its items' parts.
     fn named(&self) -> Vec<(usize, &str)> {
         let rows = (self.names.iter()).map(|(lane, name)| (*lane, name.as_str()));
-        let parts = self.parts.then_some((self.lanes, PARTS_ROW));
-        rows.chain(parts).collect()
+        let bits = self.bits.iter().map(String::as_str);
+        rows.chain((self.lanes..).zip(bits)).collect()
     }
 
-    /// The names column it needs: its name, then its rows' names. The parts row's name sits in a
-    /// lane of its own, under the name, so it needs no room beside it (decoded.ts's `trackGutter`).
+    /// The names column it needs: its name, then its rows' names. A bits row's name sits in a lane
+    /// of its own, under the name, so it needs no room beside it (decoded.ts's `trackGutter`).
     pub fn gutter(&self, text: &Text) -> f64 {
         let measure = |t: &str| f64::from(text.width(Face::Text500, LABEL_PX as f32, t));
         let rows = (self.names.iter()).fold(0.0, |w: f64, (_, n)| w.max(measure(n) + NAME_GAP));
-        measure(&self.name) + rows
+        let bits = (self.bits.iter()).fold(0.0, |w: f64, n| w.max(measure(n)));
+        (measure(&self.name) + rows).max(bits)
     }
 }
 
-/// Where a track's lanes lie under its top, each its top and its height, its parts row's last. A
+/// Where a track's lanes lie under its top, each its top and its height, its bits rows' last. A
 /// lane it draws nothing in has no height.
 pub(crate) struct Place {
     lanes: Vec<(f64, f64)>,
@@ -293,7 +309,7 @@ struct Boxed {
     parts: Vec<Part>,
 }
 
-/// A spanned field in the parts row, in axis ticks: its driver, by its place among its decoder's
+/// A spanned field in a bits row, in axis ticks: its driver, by its place among its decoder's
 /// roles, what it tries to show, fullest first, and its sequence's elements, each its cell and
 /// value, where every cell is wide enough to show one.
 struct Part {
@@ -486,7 +502,7 @@ fn counted(
     out
 }
 
-/// `item`'s spanned fields as its parts row draws them, `per` ticks a CSS px: a sequence's elements
+/// `item`'s spanned fields as a bits row draws them, `per` ticks a CSS px: a sequence's elements
 /// where every cell is at least `bit` CSS px wide (decode-wasm's `parts_of`).
 fn parts_of(
     schema: &Schema,
@@ -505,14 +521,16 @@ fn parts_of(
                 .filter(|&d| d < schema.roles.len());
             let name = kind.and_then(|k| k.fields.get(usize::from(f.field.0)).map(|d| &d.name));
             let seq = kind.and_then(|k| {
-                (k.sequences.iter())
-                    .position(|q| Some(&q.name) == name)
-                    .map(|i| SeqId(i as u16))
+                (k.sequences.iter().enumerate())
+                    .find(|(_, q)| Some(&q.name) == name)
+                    .map(|(i, q)| (SeqId(i as u16), &q.element))
             });
-            let elements = seq.map_or(&[][..], |q| item.seq(q));
-            let shown = every_cell(elements, map, |w| w / per >= bit).then(|| {
+            let elements = seq.map_or(&[][..], |(q, _)| item.seq(q));
+            let of = seq.map_or(&ElementType::Bit, |(_, of)| of);
+            let cell = bit * f64::from(of.digits(elements));
+            let shown = every_cell(elements, map, |w| w / per >= cell).then(|| {
                 (elements.iter())
-                    .map(|e| (axis(e.cell.start), axis(e.cell.end), e.value.to_string()))
+                    .map(|e| (axis(e.cell.start), axis(e.cell.end), of.figure(e.value)))
                     .collect()
             });
             Some(Part {
@@ -688,7 +706,7 @@ fn names(
 
 /// Where each counted row's items start: each column where any does filled to the row's height at
 /// the band's opacity for their rate, and a mark along the row's top where any is a condition; and
-/// in the parts row, where its rows' items start together.
+/// in each bits row, where the items start whose parts it draws.
 #[expect(
     clippy::too_many_arguments,
     reason = "a track's place, its counts, and the list it adds to"
@@ -720,11 +738,12 @@ fn density(
             alpha: shade::band(shade::rate(n as f64, c.per, timebase)),
         });
     };
-    let mut parts = vec![0u64; if spec.parts { c.count } else { 0 }];
+    let mut parts = vec![vec![0u64; c.count]; spec.bits.len()];
     for r in rows {
         let row_top = top + place.lanes[r.lane].0;
+        let bits = spec.bits_of.get(&r.lane).copied();
         for (i, (&n, &m)) in r.counts.iter().zip(&r.marked).enumerate() {
-            if let Some(p) = parts.get_mut(i) {
+            if let Some(p) = bits.and_then(|b| parts[b].get_mut(i)) {
                 *p += n;
             }
             if n == 0 && m == 0 {
@@ -748,16 +767,19 @@ fn density(
             }
         }
     }
-    for (i, &n) in parts.iter().enumerate() {
-        if let Some(x) = span(i).filter(|_| n > 0) {
-            fill(n, x, top + place.lanes[spec.lanes].0, out);
+    for (b, counts) in parts.iter().enumerate() {
+        let parts_top = top + place.lanes[spec.lanes + b].0;
+        for (i, &n) in counts.iter().enumerate() {
+            if let Some(x) = span(i).filter(|_| n > 0) {
+                fill(n, x, parts_top, out);
+            }
         }
     }
 }
 
 /// The items laid out: boxes outlined in the second ink, a condition in the attention ink, with
 /// the label fitted to each; an item no lane holds an overflow mark over its row's first lane; and
-/// in the parts row their spanned fields, filled in their drivers' colours, with their values or
+/// in their bits rows their spanned fields, filled in their drivers' colours, with their values or
 /// bits. Fills first, then outlines, then text, as the web view batches them.
 #[expect(
     clippy::too_many_arguments,
@@ -871,10 +893,10 @@ fn items(
                 Paint::Role("ink"),
             );
         }
-        if !spec.parts {
+        let Some(&bits) = spec.bits_of.get(&item.row) else {
             continue;
-        }
-        let y0 = top + place.lanes[spec.lanes].0 + PAD;
+        };
+        let y0 = top + place.lanes[spec.lanes + bits].0 + PAD;
         let y1 = y0 + LANE - 2.0 * PAD;
         for part in &item.parts {
             let (x0, x1) = (v.x(part.start).max(l.left), v.x(part.end).min(l.right));
@@ -961,7 +983,8 @@ mod tests {
         let spec = Spec {
             name: "T".into(),
             lanes: 2,
-            parts: false,
+            bits: vec![],
+            bits_of: BTreeMap::new(),
             names: vec![(0, "r".into())],
             rows: std::iter::once(0..2).collect(),
             roles: vec![],

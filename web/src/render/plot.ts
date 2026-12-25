@@ -646,7 +646,7 @@ export class Plot {
     return label ? Math.min(this.measure(label, font), room) : 0;
   }
 
-  /** The least width, CSS px, a sequence's cell in a parts row takes for its value to show: the
+  /** The least width, CSS px, a sequence's cell in a bits row takes for its value to show: the
    * wider of "0" and "1" by the ink they leave in the figures font the row draws them in, not by
    * their advance, and 1 px. */
   bitPx(): number {

@@ -7,13 +7,16 @@
 //!   fields and eight elements.
 //! - `uart_host`: the UART over the same line, as a viewer's forward pass reads it: tallied, and its
 //!   items kept or not.
+//! - `bus_host`: 4,000 words read off a strobed bus of 16 lines, the levels taken together or a line
+//!   at a time.
 //! - `swd_host`: SWD over 2,000 transfers the same way, and with ADIv5 stacked on it: `adi`.
 use std::hint::black_box;
 
 use escapement_tickwave_bench::{swd_wires, uart_text};
 use escapement_tickwave_decode::{
-    Bound, Cut, CutBy, Definition, Edge, Element, Host, HostOptions, InputSpec, Out, Source,
-    SourceError, Span, Stop, Tick, TickLength, Val, Window, Wire, WireDecoder, name,
+    Bound, Cut, CutBy, Definition, Edge, EdgeDecoder, Element, Factory, FieldId, FieldType, Host,
+    HostOptions, InputSpec, KindDecl, KindId, LineSet, LinesDecl, LinesId, Out, Refusal, Schema,
+    Source, SourceError, Span, Stop, Tick, TickLength, Val, Window, Wire, WireDecoder, field, name,
     run::{Batch, Feed, OnFrames, Step},
 };
 use escapement_tickwave_decoders::uart::{BITS, BYTE, CHAR, DATA, LINE, START, STOP, STOP_BAD};
@@ -41,10 +44,10 @@ impl WireDecoder for Uart {
         (**uart::factory().definition()).clone()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self {
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self {
             borders: std::array::from_fn(|bit| bit as Tick * 1_000_000_000 / 115_200),
-        }
+        })
     }
 
     fn start(&self, _: Option<Tick>) {}
@@ -141,7 +144,7 @@ fn pass(bytes: usize) -> Pass {
     let mut line = Lines::new(&[edges], true, end);
     let mut w = Window::default();
     line.window(0, Tick::MAX, usize::MAX, &mut w).unwrap();
-    let mut feed = Feed::new(Box::new(OnFrames::<Uart>::new(&bound(), None)), 1);
+    let mut feed = Feed::new(Box::new(OnFrames::<Uart>::new(&bound(), None).unwrap()), 1);
     feed.begin(0, 1);
     Pass {
         feed,
@@ -306,9 +309,91 @@ fn swd_host(mut h: Host) -> Host {
     h
 }
 
+/// A bus read at each rise of its strobe, its levels taken together or a line at a time.
+struct Strobed<const TOGETHER: bool>(LineSet);
+
+impl<const TOGETHER: bool> EdgeDecoder for Strobed<TOGETHER> {
+    type State = ();
+
+    fn definition() -> Definition {
+        let word =
+            KindDecl::new("word").with_fields(vec![field("value", FieldType::Word { bits: 16 })]);
+        Definition::new("strobed", 1, Schema::new(vec![word]))
+            .with_ports(["WR"])
+            .with_lines(LinesDecl::numbered("D", [8, 16]))
+    }
+
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self(b.lines(LinesId(0))?))
+    }
+
+    fn start(&self, _: Option<Tick>) {}
+
+    fn edge(&self, (): &mut (), e: &Edge, out: &mut Out<'_>) {
+        if !e.rose(0) {
+            return;
+        }
+        let value = match TOGETHER {
+            true => e.all_before(self.0),
+            false => (0..self.0.count()).fold(0, |v, k| v | u64::from(e.before(k + 1)) << k),
+        };
+        let mut word = out.item(KindId(0), e.at);
+        word.set(FieldId(0), Val::Word(value));
+        word.close(e.at);
+    }
+
+    fn cut(&self, (): &mut (), _: Cut, _: &mut Out<'_>) -> Option<Tick> {
+        None
+    }
+
+    fn holds(&self, (): &()) -> Option<Tick> {
+        None
+    }
+}
+
+/// 4,000 words on 16 lines, each up for a strobe.
+fn bus_over(together: bool) -> Host {
+    let mut lines = vec![vec![]; 17];
+    let mut word = 1_u32;
+    let mut was = 0;
+    for k in 0..4_000 {
+        let at = 100 * k + 10;
+        word = word.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let now = word >> 16;
+        for (bit, line) in lines[1..].iter_mut().enumerate() {
+            if (now ^ was) >> bit & 1 == 1 {
+                line.push(at);
+            }
+        }
+        was = now;
+        lines[0].extend([at + 40, at + 80]);
+    }
+    let input = InputSpec::Wire {
+        source: Box::new(Lines::new(&lines, false, 400_100)),
+        local: None,
+    };
+    let factory = match together {
+        true => Factory::edges::<Strobed<true>>(),
+        false => Factory::edges::<Strobed<false>>(),
+    };
+    let mut host = Host::default();
+    let a = host.add(name("bus"), factory, input, &[], vec![]);
+    host.tally(a.unwrap());
+    host
+}
+
+#[library_benchmark]
+#[bench::together(args = (true,), setup = bus_over)]
+#[bench::by_line(args = (false,), setup = bus_over)]
+fn bus_host(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
 library_benchmark_group!(
     name = contract,
-    benchmarks = [uart_pass, uart_host, swd_host]
+    benchmarks = [uart_pass, uart_host, swd_host, bus_host]
 );
 
 main!(

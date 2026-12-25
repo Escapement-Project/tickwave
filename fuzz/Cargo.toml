@@ -27,6 +27,7 @@ escapement-tickwave-decoders = { version = "0.3.0", path = "../crates/decoders",
 escapement-tickwave-format = { version = "0.3.0", path = "../crates/format", features = ["edit"] }
 escapement-tickwave-import = { version = "0.3.0", path = "../crates/import" }
 escapement-tickwave-view = { version = "0.3.0", path = "../crates/view" }
+fastrand = "2"
 libfuzzer-sys = { version = "0.4.13", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -250,6 +251,38 @@ required-features = ["fuzz"]
 [[bin]]
 name = "decode_i2c"
 path = "fuzz_targets/decode_i2c.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzz"]
+
+[[bin]]
+name = "decode_can"
+path = "fuzz_targets/decode_can.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzz"]
+
+[[bin]]
+name = "decode_swd_sent"
+path = "fuzz_targets/decode_swd_sent.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzz"]
+
+[[bin]]
+name = "decode_windows"
+path = "fuzz_targets/decode_windows.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzz"]
+
+[[bin]]
+name = "decode_spi"
+path = "fuzz_targets/decode_spi.rs"
 test = false
 doc = false
 bench = false

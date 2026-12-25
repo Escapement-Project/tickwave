@@ -45,6 +45,12 @@ await esbuild.build({
   ],
 });
 
+// The interactive figures of docs/how-it-works.html: their script, their styles, and what they draw
+// (scripts/how-it-works.ts), which the script fetches from the folder beside it.
+await esbuild.build({ entryPoints: [join(site, "how-it-works/main.ts")], outfile: join(out, "how-it-works.js"), bundle: true, format: "esm", target: "es2022", minify: true, logLevel: "warning" });
+copyFileSync(join(site, "how-it-works/how-it-works.css"), join(out, "how-it-works.css"));
+cpSync(join(site, "how-it-works/data"), join(out, "how-it-works"), { recursive: true });
+
 // The design system's files, as copied into site/, and the site's own styles.
 for (const f of ["tokens.css", "base.css", "doc.css", "face.js", "header.js", "copy.js", "doc.js", "search.js", "mark.js", "favicon-tickwave.ico", "card-tickwave.png", "site.css"]) copyFileSync(join(site, f), join(out, f));
 cpSync(join(site, "fonts"), join(out, "fonts"), { recursive: true });
@@ -97,6 +103,9 @@ md.renderer.rules.fence = (tokens, i, options, env, self) => {
 // plays where the reader starts it. Its WebPs are taken at FIGURE_SCALE pixels a CSS pixel
 // (doc-figures.ts's SCALE). Any doc carries figures, from site/docs/img/ alone: its source names an
 // image relative to its own file, as GitHub resolves it, and the page in docs/ gets it as img/….
+// A still of an interactive figure, linked to that figure on the site, gives way there to the figure
+// itself, site/how-it-works/<name>.html, and stands in for it where no script runs. Any doc can have
+// one, anywhere in its text: site/how-it-works/README.md.
 const FIGURE_SCALE = 3;
 /** A WebP's size in pixels, from its header. */
 function webpSize(file: string): { width: number; height: number } {
@@ -117,9 +126,12 @@ md.core.ruler.push("figures", (state) => {
   for (let i = 0; i + 2 < t.length; i++) {
     if (t[i].type !== "paragraph_open" || t[i + 1].type !== "inline" || t[i + 2].type !== "paragraph_close") continue;
     const parts = (t[i + 1].children ?? []).filter((c) => !(c.type === "text" && c.content.trim() === ""));
-    const clip = parts.length === 3 && parts[0].type === "link_open" && /\.mp4$/.test(String(parts[0].attrGet("href") ?? "")) && parts[1].type === "image" && parts[2].type === "link_close";
-    if (!(clip || (parts.length === 1 && parts[0].type === "image"))) continue;
-    const image = clip ? parts[1] : parts[0];
+    const linked = parts.length === 3 && parts[0].type === "link_open" && parts[1].type === "image" && parts[2].type === "link_close";
+    const leads = linked ? String(parts[0].attrGet("href") ?? "") : "";
+    const clip = leads.endsWith(".mp4");
+    const live = linked && source ? /^site\/docs\/img\/how-it-works\/([\w-]+)-day\.webp$/.exec(posix.join(posix.dirname(source), String(parts[1].attrGet("src") ?? "")))?.[1] : undefined;
+    if (!(clip || live || (parts.length === 1 && parts[0].type === "image"))) continue;
+    const image = linked ? parts[1] : parts[0];
     const given = String(image.attrGet("src") ?? "");
     if (!source) throw new Error(`a figure, ${given}, outside a document of the repository's`);
     const file = posix.normalize(posix.join(posix.dirname(source), given));
@@ -138,10 +150,18 @@ md.core.ruler.push("figures", (state) => {
       const movie = still.replace(/\.webp$/, ".mp4");
       return `<video${cls} controls muted loop playsinline preload="none" poster="${esc(still)}" ${size} aria-label="${alt}"><source src="${esc(movie)}" type="video/mp4"></video>`;
     };
-    if (clip && String(parts[0].attrGet("href")) !== given.replace(/\.webp$/, ".mp4")) throw new Error(`${source}: the clip ${parts[0].attrGet("href")} has another name than its poster ${given}`);
+    if (clip && leads !== given.replace(/\.webp$/, ".mp4")) throw new Error(`${source}: the clip ${leads} has another name than its poster ${given}`);
     const media = faced ? `${one(src, "day")}\n${one(night, "night")}` : one(src, "");
     const title = image.attrGet("title")?.toString();
-    const html = `<figure class="shot">\n${media}${title ? `\n<figcaption>${esc(title)}</figcaption>` : ""}\n</figure>\n`;
+    const shot = `<figure class="shot">\n${media}${title ? `\n<figcaption>${esc(title)}</figcaption>` : ""}\n</figure>\n`;
+    let html = shot;
+    if (live) {
+      // On GitHub the still leads to the live figure, by the figure's own name: the headings and the
+      // text around it can change.
+      const at = `${ADDRESS}${DOCS.find((d) => d.source === source)?.href}#figure-${live}`;
+      if (leads !== at) throw new Error(`${source}: the figure ${live} leads to ${leads}, not to ${at}`);
+      html = `<div id="figure-${live}">\n${readFileSync(join(site, `how-it-works/${live}.html`), "utf8")}<noscript>${shot}</noscript>\n</div>\n`;
+    }
     const block = new state.Token("html_block", "", 0);
     block.content = html;
     t.splice(i, 3, block);
@@ -262,6 +282,14 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     markdown: readFileSync(join(repo, "CHARTS.md"), "utf8"),
     description: "tickwave's charts: measurements drawn against a setting, and their data.",
     source: "CHARTS.md",
+  },
+  {
+    href: "docs/how-it-works.html",
+    group: "the-files",
+    name: "How it works",
+    markdown: readFileSync(join(site, "docs/how-it-works.md"), "utf8"),
+    description: "Why a recording stays quick to draw, to fetch and to decode, in figures you can take hold of: overview levels, byte ranges, stacked decoders and checkpoints.",
+    source: "site/docs/how-it-works.md",
   },
   { href: "docs/format.html", group: "the-files", name: "Format", markdown: readFileSync(join(repo, "FORMAT.md"), "utf8"), description: "The recording format: times in whole ticks, the records a writer streams out, and the footer a reader reads first.", source: "FORMAT.md" },
   {
@@ -582,6 +610,8 @@ function doc(d: (typeof DOCS)[number]): { id: string; heading: string | null; te
     });
     return `<details class="group"${g.id === d.group ? " open" : ""}><summary>${g.title}</summary><ul>\n${items.join("\n")}\n</ul></details>`;
   }).join("\n");
+  // The interactive figures' script and styles, on the page that has them.
+  const figures = body.includes("data-figure=") ? '<link rel="stylesheet" href="../how-it-works.css">\n<script type="module" src="../how-it-works.js"></script>\n' : "";
   const content = `<div class="doc-wrap">
 <button class="doc-bar" type="button" aria-expanded="false" aria-controls="doc-rail"><span class="label">Contents</span><span class="where">${esc(title)}</span></button>
 <div class="doc-rail" id="doc-rail">
@@ -590,7 +620,7 @@ ${FIND}
 ${docs}
 </nav>
 ${FOUND}</div></div>
-<article class="doc">${body}<p class="doc-source">From <a href="${REPOSITORY}/blob/HEAD/${d.source}">tickwave</a>, where changes to this page go.</p></article>
+<article class="doc">${figures}${body}<p class="doc-source">From <a href="${REPOSITORY}/blob/HEAD/${d.source}">tickwave</a>, where changes to this page go.</p></article>
 </div>`;
   page(d.href, { title: titled(d.name), description: d.description, kind: "doc-page", content });
   return searchSections(tokens);

@@ -24,6 +24,9 @@
 //   answer on RX with one framing error in it, written by the converter from a VCD.
 // - fixtures/i2c.tickwave: an I2C bus at 400 kHz, a memory's text read, a sensor that holds the
 //   clock, an address nobody answers and a byte refused, written by the converter from a VCD.
+// - fixtures/spi.tickwave: an SPI flash on four data lines at 10 MHz: its ID, text read on one line
+//   and on four, and a byte cut short. fixtures/octal.tickwave: one on eight. Written by the
+//   converter from VCDs, their data lines named IO0 and on.
 // - fixtures/persistence.bundle.tickwave: swd-long with a 1.3 sidecar of an SWD `[[decode]]` table
 //   and three persistence views: both lines about each SWCLK rise, SWCLK about each SWDIO edge, and
 //   SWDIO about each decoded transfer. fixtures/persistence-analog.bundle.tickwave, the overlaid
@@ -56,7 +59,7 @@ console.log("fixtures/identify-swd.swd.jsonl");
 const cli = resolve(web, "../target/release/tickwave");
 for (const f of ["identify-swd", "roles", "overlaid", "later", "later-lines", "decoding", "swd-long", "swd-long-aliases", "sessions", "persistence", "persistence-analog"]) rmSync(resolve(web, `fixtures/${f}.bundle.tickwave`), { force: true });
 for (const f of ["decoding", "swd-long", "swd-long-aliases", "swd-longer", "sessions", "jtag-dap", "cjtag"]) rmSync(resolve(web, `fixtures/${f}.record.tickwave`), { force: true });
-for (const f of ["swd-long", "uart", "i2c"]) rmSync(resolve(web, `fixtures/${f}.tickwave`), { force: true });
+for (const f of ["swd-long", "uart", "i2c", "spi", "octal"]) rmSync(resolve(web, `fixtures/${f}.tickwave`), { force: true });
 for (const f of ["render-energy", "render-swd", "render-persistence"]) for (const end of [".svg", "-day.png", "-night.png"]) rmSync(resolve(web, `fixtures/${f}${end}`), { force: true });
 if (!existsSync(cli)) console.log(`no ${cli}: the bundle test will skip`);
 else {
@@ -193,7 +196,7 @@ else {
   } catch {
     console.log(`${cli} wrote no decode record (see above): the decode tests will skip`);
   }
-  for (const [name, text, channels] of [["uart", uartVcd(), ["TX", "RX"]], ["i2c", i2cVcd(), ["SCL", "SDA"]]] as const) {
+  for (const [name, text, channels] of [["uart", uartVcd(), ["TX", "RX"]], ["i2c", i2cVcd(), ["SCL", "SDA"]], ["spi", spiVcd(4), spiLines(4)], ["octal", spiVcd(8), spiLines(8)]] as const) {
     try {
       const vcd = mkdtempSync(resolve(tmpdir(), `tickwave-${name}-`));
       try {
@@ -368,5 +371,79 @@ function i2cVcd(): string {
   const out = ["$timescale 1ns $end", "$scope module top $end", "$var wire 1 ! SCL $end", '$var wire 1 " SDA $end', "$upscope $end", "$enddefinitions $end", "#0", "1!", '1"'];
   for (const [when, change] of edges) out.push(`#${when}`, change);
   out.push(`#${at + 80_000}`, "1!");
+  return out.join("\n") + "\n";
+}
+
+/** An SPI bus's channels with `on` data lines. */
+function spiLines(on: number): string[] {
+  return ["SCK", "CS", ...Array.from({ length: on }, (_, k) => `IO${k}`)];
+}
+
+/** A flash on `on` data lines, in mode 0 at 10 MHz on 1 ns ticks as a VCD, from 10 us on. Its ID; text
+ * read on one line; the same read on all of them, its address too, by 0xEB on four and 0xCB on eight;
+ * and a transaction that ends inside a byte. The controller holds IO3 high while it uses one line, and
+ * the device answers 12 ns after the clock falls. */
+function spiVcd(on: 4 | 8): string {
+  const HALF = 50;
+  const LATE = 12;
+  const names = spiLines(on);
+  const id = (line: number) => String.fromCharCode(33 + line);
+  const levels: number[] = names.map((n) => (n === "CS" || n === "IO3" ? 1 : 0));
+  const first = names.map((_, k) => `${levels[k]}${id(k)}`);
+  const edges: [number, string][] = [];
+  let at = 10_000;
+  const put = (line: number, to: number, after = 0) => {
+    if (levels[line] !== to) edges.push([at + after, `${to}${id(line)}`]);
+    levels[line] = to;
+  };
+  // A clock: its lines put out while it's low, then its rise and its fall.
+  const clock = (lines: readonly (readonly [number, number])[], late = 0) => {
+    for (const [line, to] of lines) put(2 + line, to, late);
+    at += HALF;
+    put(0, 1);
+    at += HALF;
+    put(0, 0);
+  };
+  const byte = (out: number, back: number | null = null, bits = 8) => {
+    for (let k = 7; k > 7 - bits; k--) {
+      if (back !== null) put(3, (back >> k) & 1, LATE);
+      clock([[0, (out >> k) & 1]]);
+    }
+  };
+  const wide = (v: number, late = 0) => {
+    for (let shift = 8 - on; shift >= 0; shift -= on) clock(Array.from({ length: on }, (_, k) => [k, (v >> (shift + k)) & 1] as const), late);
+  };
+  const select = () => put(1, 0);
+  const release = () => {
+    at += HALF;
+    put(1, 1);
+    at += HALF;
+    // Back to one line, as the controller holds the others.
+    names.forEach((n, line) => line > 1 && put(line, n === "IO3" ? 1 : 0));
+    at += 400;
+  };
+  const text = [...Buffer.from("hello from flash\r\n")];
+  select();
+  byte(0x9f);
+  for (const v of [0xef, 0x40, 0x18]) byte(0, v);
+  release();
+  select();
+  for (const v of [0x03, 0x00, 0x01, 0x00]) byte(v);
+  for (const v of text) byte(0, v);
+  release();
+  select();
+  byte(on === 4 ? 0xeb : 0xcb);
+  for (const v of [0x00, 0x01, 0x00, 0xf0]) wide(v);
+  for (const v of text) wide(v, LATE);
+  release();
+  select();
+  byte(0x9f);
+  byte(0, 0xef, 3);
+  release();
+  edges.sort((a, b) => a[0] - b[0]);
+  const vars = names.map((n, k) => `$var wire 1 ${id(k)} ${n} $end`);
+  const out = ["$timescale 1ns $end", "$scope module top $end", ...vars, "$upscope $end", "$enddefinitions $end", "#0", ...first];
+  for (const [when, change] of edges) out.push(`#${when}`, change);
+  out.push(`#${at + 5_000}`, first[1]);
   return out.join("\n") + "\n";
 }

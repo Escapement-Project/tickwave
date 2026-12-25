@@ -39,8 +39,8 @@ async function reply(op: string, value: unknown): Promise<Message> {
 /** SWD, and ADIv5 stacked on it. */
 const analyses = {
   analyses: [
-    { id: "wire", decoder: "swd", label: "SWD", lanes: 1, parts: false, rows: [], spans: [], roles: [] },
-    { id: "adi", decoder: "adiv5", label: "ADIv5", lanes: 1, parts: false, rows: [], spans: [], roles: [] },
+    { id: "wire", decoder: "swd", label: "SWD", lanes: 1, bits: [], rows: [], spans: [], roles: [] },
+    { id: "adi", decoder: "adiv5", label: "ADIv5", lanes: 1, bits: [], rows: [], spans: [], roles: [] },
   ],
   painted: [],
   order: [0, 1],

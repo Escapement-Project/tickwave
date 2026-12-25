@@ -29,9 +29,12 @@ const FIRST = 100_000;
 /** An I2C bus: a memory's text read once its place is written, from this START on. */
 const I2C = "fixtures/i2c.tickwave";
 const I2C_START = 100_000;
+/** SPI flashes on four data lines and on eight, IO0 and on, the first transaction from this select on. */
+const SPI = { 4: "fixtures/spi.tickwave", 8: "fixtures/octal.tickwave" };
+const SPI_START = 10_000;
 const SITE = "/dist/site/";
 
-test.skip(![RECORD, LONG, UART, I2C, "dist/site/open.html"].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it, and the site built");
+test.skip(![RECORD, LONG, UART, I2C, SPI[4], SPI[8], "dist/site/open.html"].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it, and the site built");
 
 /** Opens a view, counting each `tickwave-recipe` it fires with its recipe. Its panel opens under
  * the plot, as these tests measure it. */
@@ -1854,4 +1857,67 @@ test("I2C is added on the channels named SCL and SDA, and its transfer shows wha
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await settled(view);
   await expect(await headingOf(view, `i2c/transfer/${I2C_START}`)).toHaveText("Write 0x50, 1 byte");
+});
+
+for (const lines of [4, 8] as const) {
+  test(`SPI on ${lines} data lines starts on the channels there, and waits for each that the lines chosen need`, async ({ page }) => {
+    const view = await open(page, `src=${SPI[lines]}`);
+    const form = await pickToAdd(view, "spi", "SPI");
+    const called = ["MOSI, IO0", "MISO, IO1", ...Array.from({ length: lines - 2 }, (_, k) => `IO${k + 2}`)];
+    const port = (name: string) => form.getByRole("combobox", { name: `SPI: ${name}`, exact: true });
+    const ports = form.getByRole("combobox", { name: /^SPI: (MOSI|MISO|IO)/ });
+    const save = form.getByRole("button", { name: "Save", exact: true });
+    const count = form.getByRole("combobox", { name: "Data lines", exact: true });
+    await expect(count).toHaveValue(String(lines));
+    await expect(ports).toHaveCount(lines);
+    for (const [k, name] of called.entries()) await expect(port(name)).toHaveValue(`IO${k}`);
+    await expect(save).toBeEnabled();
+
+    // A row whose channel is taken away stays, the last ones' too.
+    for (const name of called.slice(lines / 2).reverse()) await port(name).selectOption("");
+    await expect(ports).toHaveCount(lines);
+    await expect(count).toHaveValue(String(lines));
+    await expect(save).toBeDisabled();
+
+    // On two, the others give up their channels, and one of the two may be left out.
+    await count.selectOption("2");
+    await expect(ports).toHaveCount(2);
+    await port("MISO, IO1").selectOption("");
+    await expect(save).toBeEnabled();
+    await port("MOSI, IO0").selectOption("");
+    await expect(form.locator(".lacks")).toHaveText("Data lines needs a channel for MOSI or MISO");
+    await expect(save).toBeDisabled();
+
+    // On all of them, each is needed, and the form says which has none.
+    await count.selectOption(String(lines));
+    await expect(ports).toHaveCount(lines);
+    for (const [k, name] of called.slice(0, -1).entries()) await port(name).selectOption(`IO${k}`);
+    await expect(form.locator(".lacks")).toHaveText(`Data lines takes 2, 4 or 8 lines: for ${lines}, IO${lines - 1} needs a channel`);
+    await expect(save).toBeDisabled();
+    await port(called.at(-1)!).selectOption(`IO${lines - 1}`);
+    await expect(form.locator(".lacks")).toHaveCount(0);
+    await save.click();
+    await settled(view);
+    await expect(await headingOf(view, `spi/transaction/${SPI_START}`)).toHaveText("0x9F, 4 bytes");
+    // The text read on one line is MISO's, and what came on all of them is a text of its own.
+    const text = await textLines(view);
+    for (const of of ["miso", "wide"]) {
+      await view.locator(".panel").getByRole("combobox", { name: "Analysis", exact: true }).selectOption({ label: `SPI, ${of}` });
+      await expect(text.first()).toContainText("hello from flash\\n");
+    }
+  });
+}
+
+test("an SPI bus changed to two data lines decodes as two again", async ({ page }) => {
+  const view = await open(page, `src=${SPI[4]}`);
+  await addDecoder(view, "spi", "SPI");
+  await settled(view);
+  await row(view, "SPI").click();
+  const form = dialog(view);
+  await form.getByRole("combobox", { name: "Data lines", exact: true }).selectOption("2");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await settled(view);
+  await row(view, "SPI").click();
+  await expect(form.getByRole("combobox", { name: "Data lines", exact: true })).toHaveValue("2");
+  await expect(form.getByRole("combobox", { name: "SPI: MISO, IO1", exact: true })).toHaveValue("IO1");
 });

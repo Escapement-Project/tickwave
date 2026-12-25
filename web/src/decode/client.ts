@@ -213,8 +213,8 @@ export class Decoding {
 
   /** Rows `lines` of analysis `analysis`'s text, each line as rows of `columns` characters at most
    * (0: a row a line). */
-  text(analysis: number, lines: readonly [number, number], columns: number, signal?: AbortSignal): Promise<TextPage> {
-    return call({ op: "text", key: this.key, analysis, lines, columns }, signal);
+  text(analysis: number, kind: number, lines: readonly [number, number], columns: number, signal?: AbortSignal): Promise<TextPage> {
+    return call({ op: "text", key: this.key, analysis, kind, lines, columns }, signal);
   }
 
   aliasState(alias: string): Promise<AliasState | null> {

@@ -5,7 +5,9 @@ use std::io::Write;
 
 use anyhow::{Context, Result, anyhow, bail};
 use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe, Registry, called};
-use escapement_tickwave_decode::{Definition, InputDecl, Setting, SettingDecl, SettingType};
+use escapement_tickwave_decode::{
+    Definition, InputDecl, LinesDecl, Setting, SettingDecl, SettingType,
+};
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::header::{ChannelKind, Header};
 use escapement_tickwave_present::decoding::on_channels;
@@ -186,6 +188,11 @@ pub fn recipe(registry: &Registry, header: &Header, given: &[String]) -> Result<
                 choose(&channels)
             );
         }
+        if a.upstream().is_none()
+            && let Some(wrong) = def.wrong_lines(|p| a.channel(&p.name).is_some())
+        {
+            bail!("-d {text}: {wrong}. {}", choose(&channels));
+        }
         let took: Vec<String> = (a.inputs.iter())
             .filter(|(p, _)| was.inputs.iter().all(|(q, _)| q != p))
             .filter_map(|(p, _)| Some(format!("{p}={}", a.channel(p)?)))
@@ -323,6 +330,22 @@ fn givers<'a>(registry: &'a Registry, def: &Definition) -> Vec<&'a str> {
         .collect()
 }
 
+/// The run of lines that `def`'s port at `place` is one of, and its own place in it.
+fn run_of(def: &Definition, place: usize) -> Option<(&LinesDecl, usize)> {
+    let run = def.lines.iter().find(|l| l.places().contains(&place))?;
+    Some((run, place - run.places().start))
+}
+
+/// Those of `run`'s counts that are more than `least`, as `4 or 8`.
+fn counts(run: &LinesDecl, least: usize) -> String {
+    let counts = run.counts.iter().filter(|&&n| usize::from(n) > least);
+    let counts: Vec<String> = counts.map(u8::to_string).collect();
+    match &counts[..] {
+        [rest @ .., last] if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => counts.concat(),
+    }
+}
+
 /// `tickwave decoders`: a line for each decoder, saying what it reads; or of the one `name` names,
 /// what it takes.
 pub fn list(registry: &Registry, name: Option<&str>, out: &mut dyn Write) -> Result<()> {
@@ -335,9 +358,16 @@ pub fn list(registry: &Registry, name: Option<&str>, out: &mut dyn Write) -> Res
         let def = e.definition();
         let mut what = vec![];
         if def.wire_input().is_some() {
-            let ports = def.ports.iter().map(|p| match p.optional {
-                true => format!("{} if there is one", p.name),
-                false => p.name.to_string(),
+            let ports = def.ports.iter().enumerate();
+            let ports = ports.filter_map(|(k, p)| match run_of(def, k) {
+                Some((run, 0)) => {
+                    let last = &run.ports.last()?.name;
+                    let (name, counts) = (run.name.to_lowercase(), counts(run, 0));
+                    Some(format!("{} to {last} ({name}: {counts})", p.name))
+                }
+                Some(_) => None,
+                None if p.optional => Some(format!("{} if there is one", p.name)),
+                None => Some(p.name.to_string()),
             });
             let ports: Vec<String> = ports.collect();
             let s = if ports.len() == 1 { "" } else { "s" };
@@ -360,8 +390,14 @@ fn describe(registry: &Registry, def: &Definition, out: &mut dyn Write) -> Resul
     if !def.ports.is_empty() {
         writeln!(out, "\nChannels it reads:")?;
     }
-    for p in &def.ports {
-        let optional = if p.optional { " (optional)" } else { "" };
+    for (k, p) in def.ports.iter().enumerate() {
+        let optional = match run_of(def, k) {
+            Some((run, k)) if run.counts.first().is_some_and(|&n| k >= n.into()) => {
+                format!(" (with {} {})", counts(run, k), run.name.to_lowercase())
+            }
+            _ if p.optional => " (optional)".to_owned(),
+            _ => String::new(),
+        };
         writeln!(out, "  {}{optional}", p.name)?;
         if let Some(about) = &p.about {
             writeln!(out, "      {about}")?;
@@ -400,13 +436,17 @@ fn describe(registry: &Registry, def: &Definition, out: &mut dyn Write) -> Resul
 }
 
 /// The `-d`s that run `def`: on the first decoder it can read, where it reads no channel, and on
-/// channels D0, D1 and so on, with its first setting at its default.
+/// channels D0, D1 and so on, with the fewest lines of a bus that comes in several widths and its
+/// first setting at its default.
 fn line(registry: &Registry, def: &Definition) -> String {
     let mut before = String::new();
     let mut keys: Vec<String> = vec![];
     if def.wire_input().is_some() {
+        let few = |run: &LinesDecl| run.counts.iter().find(|&&n| n > 0).copied().unwrap_or(0);
         let ports = def.ports.iter().enumerate();
-        keys.extend(ports.map(|(k, p)| format!("{}=D{k}", p.name)));
+        let ports = ports.filter(|&(k, _)| run_of(def, k).is_none_or(|(r, k)| k < few(r).into()));
+        let ports = ports.enumerate();
+        keys.extend(ports.map(|(k, (_, p))| format!("{}=D{k}", p.name)));
     } else if let Some(up) = givers(registry, def).first()
         && let Ok(up) = decoder(registry, up)
     {

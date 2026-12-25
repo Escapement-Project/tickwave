@@ -1,5 +1,5 @@
-//! I2C through the host on two lines a structured input builds: no panic, nothing the host stops it
-//! for, and no item it has to close.
+//! I2C and SMBus through the host on two lines a structured input builds: no panic, nothing the host
+//! stops them for, and no item it has to close.
 #![no_main]
 
 use escapement_tickwave_fuzz::wires::{self, Case};

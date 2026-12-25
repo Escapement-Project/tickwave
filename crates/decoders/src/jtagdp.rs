@@ -15,8 +15,8 @@
 use crate::{jtag, swd};
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Draft, Factory, FieldId, FieldType, Got, Id, KindDecl,
-    KindId, Label, Mode, Out, Reason, Schema, SettingDecl, SettingId, Span, StackedDecoder, Status,
-    Tick, UpstreamDecl, Val, field,
+    KindId, Label, Mode, Out, Reason, Refusal, Schema, SettingDecl, SettingId, Span,
+    StackedDecoder, Status, Tick, UpstreamDecl, Val, field,
 };
 use serde::{Deserialize, Serialize};
 
@@ -123,10 +123,10 @@ impl StackedDecoder for JtagDp {
             ])
     }
 
-    fn bind(b: &Bound) -> Self {
-        Self {
-            tap: b.int(TAP).unwrap_or(0) as u64,
-        }
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self {
+            tap: b.int(TAP)? as u64,
+        })
     }
 
     fn start(&self, _: Option<Tick>) -> Dp {

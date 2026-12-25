@@ -12,6 +12,7 @@
 import type { Analysis } from "../annotations.ts";
 import type { Aliases, Analyses, AnalysisInfo, Change, Progress, Ranked, SettingInfo } from "../decode/protocol.ts";
 import { el } from "./dom.ts";
+import { covering, lacking } from "./lines.ts";
 import { passLine } from "./pass-line.ts";
 import { whyNone } from "./why-none.ts";
 
@@ -42,7 +43,8 @@ export const DIALOG_CSS = `
 .decoder-dialog .line { overflow-wrap: anywhere; }
 .decoder-dialog .line.cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .decoder-dialog .section { font-weight: 600; padding-top: 6px; }
-.decoder-dialog .grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; align-items: baseline;
+/* A long label wraps before it takes a dropdown's room. */
+.decoder-dialog .grid { display: grid; grid-template-columns: fit-content(max(9em, 36%)) minmax(0, 1fr); gap: 4px 12px; align-items: baseline;
   margin: 6px 0; }
 @container (width < 320px) { .decoder-dialog .grid { grid-template-columns: minmax(0, 1fr); } }
 .decoder-dialog select, .decoder-dialog input { font: inherit; max-width: 100%; box-sizing: border-box; }
@@ -144,6 +146,9 @@ interface Form {
   readonly settings: readonly (readonly SettingInfo[])[];
   /** By table, each setting the reader gave: a flag, a name, or text as typed. */
   readonly given: Record<string, unknown>[];
+  /** How many of a run of lines the form shows, by its table and name: at first as many as take in the
+   * channels given, then as many as the reader chooses, so that taking a channel away hides no row. */
+  readonly lines: Record<string, number>;
   /** Where editing, the ports as bound, to tell the ones moved. */
   readonly bound: Readonly<Record<string, string | null>>;
 }
@@ -232,7 +237,7 @@ export class DecoderDialog {
     const bound = Object.fromEntries(info.inputs.flatMap(([p, c]) => (typeof c === "string" ? [[p, c] as const] : [])));
     const decoder = a.decoders.find((d) => d.name === info.decoder && d.version === info.version);
     for (const p of decoder?.ports ?? []) if (!(p.name in bound)) (bound as Record<string, string | null>)[p.name] = null;
-    this.#form = { key: `edit ${info.id}`, title: info.label, analysis: k, tables: [table], settings: [info.settings], given: [{}], bound };
+    this.#form = { key: `edit ${info.id}`, title: info.label, analysis: k, tables: [table], settings: [info.settings], given: [{}], lines: {}, bound };
     this.#refused = null;
     this.#refusedKey = null;
     this.#focus = "form first";
@@ -472,6 +477,7 @@ export class DecoderDialog {
       tables: x.tables.map((t) => ({ ...t, inputs: { ...t.inputs }, settings: { ...t.settings } })),
       settings: x.settings,
       given: x.tables.map(() => ({})),
+      lines: {},
       bound: {},
     };
     this.#refusedKey = null;
@@ -527,12 +533,41 @@ export class DecoderDialog {
         const up = form.tables.find((x) => x.id === reads.analysis)?.label ?? a.analyses.find((x) => x.id === reads.analysis)?.label ?? reads.analysis;
         grid.append(el("span", "quiet", "reads"), el("span", null, up));
       } else if (decoder?.wire) {
-        for (const p of decoder.ports) {
-          const port = el("span", "quiet", p.name);
+        const put = (inputs: Record<string, string | { readonly analysis: string }>, focus: string) => {
+          form.tables[t] = { ...form.tables[t], inputs };
+          this.#focus = focus;
+          this.#render();
+        };
+        const has = (port: string) => typeof table.inputs[port] === "string";
+        for (const [k, p] of decoder.ports.entries()) {
+          const run = decoder.lines.find((l) => k >= l.first && k < l.first + Math.max(...l.counts));
+          const ports = run ? decoder.ports.slice(run.first, run.first + Math.max(...run.counts)) : [];
+          const count = run ? (form.lines[`${t} ${run.name}`] ??= covering(run, ports, has)) : 0;
+          if (run && k === run.first && run.counts.length > 1) {
+            const key = `form ${t} lines ${run.name}`;
+            const label = el("label", "quiet", run.name);
+            label.htmlFor = `form-${t}-lines-${run.name}`;
+            const select = keyed(el("select", null), key) as HTMLSelectElement;
+            select.id = label.htmlFor;
+            select.append(...run.counts.map((n) => new Option(n === 0 ? "none" : String(n), String(n))));
+            select.value = String(count);
+            select.addEventListener("change", () => {
+              const chosen = Number(select.value);
+              form.lines[`${t} ${run.name}`] = chosen;
+              // Those it no longer shows give up their channels.
+              const past = new Set(ports.slice(chosen).map((x) => x.name));
+              put(Object.fromEntries(Object.entries(table.inputs).filter(([n]) => !past.has(n))), key);
+            });
+            const cell = el("div", "setting");
+            cell.append(select);
+            grid.append(label, cell);
+          }
+          if (run && k - run.first >= count) continue;
+          const port = el("span", "quiet", p.called);
           if (p.about) port.title = p.about;
           const chosen = table.inputs[p.name];
           const select = keyed(el("select", null), `form ${t} port ${p.name}`) as HTMLSelectElement;
-          select.setAttribute("aria-label", `${name}: ${p.name}`);
+          select.setAttribute("aria-label", `${name}: ${p.called}`);
           const none = new Option("none", "");
           none.disabled = !p.optional;
           select.append(none, ...channelOptions(a, this.#host.names()));
@@ -541,12 +576,15 @@ export class DecoderDialog {
             const inputs: Record<string, string | { readonly analysis: string }> = { ...table.inputs };
             if (select.value) inputs[p.name] = select.value;
             else delete inputs[p.name];
-            form.tables[t] = { ...form.tables[t], inputs };
-            this.#focus = select.dataset.key!;
-            this.#render();
+            put(inputs, select.dataset.key!);
           });
           ready &&= typeof chosen === "string" || p.optional;
           grid.append(port, select);
+          // Under the last of them, what so many lack.
+          const lacks = run && k - run.first === count - 1 ? lacking(run, ports, count, has) : null;
+          if (lacks === null) continue;
+          ready = false;
+          grid.append(el("span", null), el("span", "about lacks", lacks));
         }
       }
       for (const s of form.settings[t] ?? []) {

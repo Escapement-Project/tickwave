@@ -14,13 +14,16 @@ contract alone, as a decoder loaded at run time would be.
 | `swd-sessions` | SWD's transfers | SWD's sessions: their transfers by acknowledge and their clocks; groups of transfers by kind and typical data period; stretched data periods; each error numbered among its session's |
 | `uart` | one direction of a UART's line | each byte with its start, data, parity and stop bits; framing errors, wrong parity, breaks and glitches; the rate the line is read at, as given or measured from its bytes, and the rate it runs at where that differs |
 | `i2c` | SCL and SDA | I2C transfers: the address, of 7 or 10 bits, the direction and each byte with its acknowledge, and their bits; who should drive SDA; addresses nobody answers and written bytes refused; where SCL is held low; pulses too short to count |
+| `smbus` | I2C's transfers | SMBus messages by protocol, with each one's command, data and packet error code; whether the code is right; what refuses a message; alerts and host notifications; clock lows past the time-out and clocks stretched for too long |
+| `can` | a CAN bus on one line, as a transceiver gives it | classic CAN and CAN FD frames: identifier, format, length, data, CRC and acknowledge, their bits with the stuffed ones marked, and each data byte; stuff and form errors, a wrong CRC and a missing acknowledge; error and overload flags |
+| `spi` | SCK, a select or none, and 1 to 8 data lines | SPI transactions with the words on MOSI and on MISO, or on several lines together, and their bits; bits left over, short clocks and pauses inside a word; the clock mode, as given or measured from the data |
 | `clock` | any clock line | a clock's sessions, its bursts grouped by median period with each group's share, and an example run of each group |
 
 So the stacks are SWD, ADIv5 and MEM-AP; JTAG, JTAG-DP, ADIv5 and MEM-AP; and cJTAG with the same
-stack on its JTAG. SWD's sessions stack on SWD beside ADIv5. The clock reads any channel, I2C a
-bus's two, and a UART one line, so a port's two directions are two analyses side by side. Nothing
-here stacks on any of these three. Each module's doc says what its decoder follows and what it
-leaves unknown, with the reason.
+stack on its JTAG. SWD's sessions stack on SWD beside ADIv5, and SMBus stacks on I2C. The clock
+reads any channel, I2C and SPI a whole bus, CAN one line, and a UART one line, so a port's two
+directions are two analyses side by side. Nothing here stacks on the clock, the UART, CAN or SPI.
+Each module's doc says what its decoder follows and what it leaves unknown, with the reason.
 
 ## SWD's parts, paint, errors and runs of WAITs
 
@@ -54,7 +57,29 @@ line left high) or `bad-ack` (any other pattern, its bits written most significa
 OK transfer whose data parity is wrong has a `parity` item over its data and parity.
 
 A transfer that a gap or the recording's end cuts has no item. Nor does anything its bits look like,
-since they are its own: what a recording gives up to a cut is what a longer one gives there.
+since they are its own.
+
+A transfer is emitted at its last rise, or where the target drove last, once SWCLK falls or SWDIO
+changes after it. So a recording still being written shows its last transfer where the clock stops.
+Two kinds wait longer:
+
+- One that reads out of what may be a selection sequence waits until the sequence ends or turns out
+  not to be one. No transfer between a probe and a target reads so.
+- Where the recording starts or a gap ends, a transfer may be under way, and its bits can read as
+  another's. So a first transfer that begins in the 52 rises from there, the longest transfer's, waits
+  for two more to follow it in step. Of the ways to read those rises, the decoder takes the first
+  whose transfers follow each other with only low bits between, all with a valid acknowledge and
+  parity. A first transfer that only low bits come before needs no valid acknowledge or parity, and
+  after eight low bits or a line reset it doesn't wait. Where the recording ends or a gap begins
+  before two follow, the decoder takes what the bits it has say best, and a longer recording can give
+  other transfers there.
+
+Bits alone can't always tell, so a capture that starts inside a transfer still shows a false one now
+and then.
+
+A probe that clocks with SWDIO high between transfers, which the protocol doesn't have, gives none
+that follow in step. A capture of one can then begin with a wrong transfer though it starts between
+two: in a model with two high bits between transfers, 2 to 6% did.
 
 A transfer retries the one before it where that one was a WAIT to the same request, and its link
 `retry of` names it. A run of WAITs is the WAIT'd transfers linked so, an item of kind `wait-run` in
@@ -196,12 +221,15 @@ Where no rate reads the line, the `rate` item covers the whole stretch, its `byt
 
 | Reason | When |
 | --- | --- |
-| the rate given leaves fewer than 2 ticks a bit | with `measure` off. In fewer, not even the exact rate is sure to read |
 | the recording doesn't say how long a tick is | whether the rate is given or measured |
 | the line has fewer than 4 ticks a bit | with `measure` on, where only a bit that short fits. In fewer, an edge anywhere lies near a border |
 | no one rate fits the line in this format | with `measure` on, where none or several do |
 | too little of the line comes before a gap or the recording's end | with `measure` on, where fewer than 192 edges came and gave no rate |
 | it is measured from the recording's start, which the decode hasn't reached here yet | with `measure` on, in a window ahead of the pass |
+
+A rate given that leaves fewer than 2 ticks a bit is refused, since in fewer not even the exact rate
+is sure to read. The decoder stops where its input begins, and says how long a bit is: "at 3,000,000
+baud a bit is 1.33 ticks long, and reading one takes 2, so capture faster".
 
 A line that repeats a few values can fit several rates. 0x55 over and over is a square wave, and so
 is 0x1C three times as fast. A line of nothing but 0x00 or 0xFF has no fall inside a frame, so it
@@ -276,9 +304,157 @@ edge, and so does any recording whose ticks are as long as the setting.
 
 - Lost arbitration: two controllers that collide read as the one that wins.
 - Ultra Fast-mode, which has no acknowledge. Its bytes read as refused.
-- What a device's registers mean, and SMBus's commands, packet checks and time-outs.
+- What a device's registers mean. SMBus's commands, packet checks and time-outs are `smbus`'s.
 
 A byte in which the lines change more than 65,536 times is cut there with its transfer, and says so.
+
+## SMBus's messages, packet checks and time-outs
+
+`smbus` reads I2C's transfers as messages of the System Management Bus specification, version 3.3.1.
+We have no recording of a real SMBus, so everything here rests on that specification and on made-up
+wires. A message is a write, a read, or a write and a read of the same device joined by a repeated
+START.
+
+| Kind | Row | Span | Anchor | Parent |
+| --- | --- | --- | --- | --- |
+| `message` | messages | from its START to its STOP | its START | none |
+| `command`, `count`, `data`, `block`, `device`, `pec` | parts | the bytes it is | the rise that reads its first bit | its message |
+| `wrong-pec` | notes | the packet error code's | the code's | its message |
+| `timeout` | notes | SCL's low, from its fall to its rise | that fall | none |
+| `byte-extended` | notes | a byte with its acknowledge, or the low between a message's last byte and what follows | where it begins | none |
+| `extended` | notes | its message's | its message's START | none |
+
+A message's fields:
+
+- `address`, and `protocol`, by the specification's names (6.5): "Read Word". A host notification
+  (6.5.9) and an alert's answer (A.2) are named by the addresses they go to. What fits no protocol is
+  `Not SMBus`, such as a write of six bytes after a command that aren't a block.
+- `could be`, the protocols it fits, where `protocol` isn't known.
+- `command`, the first byte written. A Send Byte's only byte is given as one. Where a gap or the
+  recording's end cuts the message, it has no item of its own: what follows could still make the
+  message `Not SMBus`, which has no command.
+- `written` and `read`, its values, whose low byte is sent first; `direction`, a Quick Command's bit;
+  `from`, the device that an alert or a notification is from; and `moved`, any of those as text for
+  its label, or how long its blocks are.
+- `PEC`, whether its packet error code is `right`, `wrong` or there's `none`. A wrong code's item says
+  what it should be.
+- `refused`, what a device didn't acknowledge first: its address, the command, data, or its address
+  again for the read.
+
+A block's bytes come up to 32 to an item, as text where all of them are printable.
+
+### What the wire can't settle
+
+No byte says which protocol a message follows. It's told by how many bytes go each way, and some
+lengths fit more than one:
+
+- The last byte may be a packet error code or data. A Write Byte and a Send Byte with a code are both
+  two bytes. The setting `pec` says which devices send codes.
+- The first byte moved may be a block's count or data. A Write Word whose low byte is 1 looks like a
+  block of one byte. The setting `blocks` says which commands move blocks.
+
+Until a setting says, the message names each protocol it fits: "0x0B, command 0x10: Write Byte or
+Send Byte with PEC". Its field `last byte` says whether that byte would be right as a code. That
+settles nothing: a code may be wrong, and one byte in 256 is right by chance. A setting chooses only
+between protocols the message fits. So a Read Word with a code is read as one with `pec` at `none`,
+since three bytes read after a command fit nothing else. The address resolution protocol's messages,
+to 0x61, always have a code (6.6.3).
+
+The protocol is unknown too where more of the message may be missing, and `could be` names what's
+there as well:
+
+- a device refuses a byte, or SCL is held past the time-out in the last byte or before the STOP: the
+  controller may have stopped there;
+- the message begins with a read, and nothing shows the bus free before it: it may be the end of a
+  message that began before the recording, or in a gap. After any STOP this no longer holds;
+- a gap or the recording's end cuts it;
+- both lines stay high for over 50 µs, which leaves the bus free (5.1.3) with no STOP.
+
+### Time-outs and stretched clocks
+
+These are measured on SCL's lows, which I2C hands on as its `held` notes. So `held` has to stay well
+under 25 ms, as its default is, for them to be found.
+
+- `timeout`: one low longer than 25 ms, from which a device may let go of the bus (4.2.2).
+- `extended`: the lows of a message add up to over 25 ms, the most a target may add (4.2.4).
+- `byte-extended`: the lows of one byte add up to over 10 ms, the most a controller may add (4.2.3).
+
+The last two count each low for what it lasts past 100 µs, a clock's period at the lowest rate, and
+leave out a time-out's. So they're a little short, never long. The lines don't show who holds SCL,
+so neither note says who is at fault.
+
+A recording with ticks longer than 50 µs is refused: that's half a period of the slowest clock, so
+it shows neither the clock nor a bus left free.
+
+### What it leaves out
+
+- What a device's registers mean, the address resolution protocol's commands among them.
+- Lows between messages, and those that I2C's `held` hides.
+- A bus left free after a low shorter than `held`. I2C doesn't say when SCL rose before a START, so
+  the two transfers read as one message.
+- A clock high for over 50 µs inside a byte.
+
+## SPI's transactions, words and lines
+
+`spi` reads each time a select is on as a transaction, and the words each line carries in it. SPI has
+no specification of its own. What a bus's parts do here is from their documents, named in the
+module's doc, and no capture of a real bus has been read with it.
+
+| Kind | Row | Span | Anchor | Parent |
+| --- | --- | --- | --- | --- |
+| `transaction` | transactions | from its select's start to its end; with no select, from a run's first clock to its last | where it starts | none |
+| `mosi`, `wide` | MOSI | from its first bit's launch to its last clock's end | the edge that samples its first bit | its transaction |
+| `miso` | MISO | the same | the same | its transaction |
+| `left-over` | notes | from the first bit left over to what cuts it | its first bit's launch | its transaction |
+| `odd-clock` | notes | the clock's level | where that starts | its transaction |
+| `mode` | mode | the first transaction read in it | where that starts | none |
+
+A word's `data` is a field of 8 bits, or `sized data` where the setting `bits` gives another size, in
+whole bytes. `place` counts the words of its transaction from 1. `wide` is a word on several lines,
+whose `lines` says how many. Its bits are one hex digit a clock, the first line's bit the lowest.
+Fields name who drives a line, `controller` for MOSI and `device` for MISO; nothing says who drives a
+wide word, so it names nobody.
+
+### The mode
+
+Modes 0 and 3 sample at the clock's rise, and 1 and 2 at its fall. With `mode` at `measured`, the
+edge comes from the data: a line that changes at one edge is sampled at the other. The controller's
+line decides, by its first 16 changes. A device answers late, so its line counts only where the
+controller's never changes. Where neither says, the rise is assumed, and the `mode` item says so. The
+clock's level as the select turns on gives the rest. The mode is measured where the input begins and
+again after a gap. So a pass over a recording cut short may measure another mode than one over the
+whole.
+
+### Without a select
+
+A pause of 8 clocks ends a run of words. Words before the first such pause may begin anywhere, so
+their `start` is unknown, and says why, unless the clock was quiet that long where the input begins.
+A pause inside a word cuts it. What follows is a run of its own.
+
+### Several data lines
+
+The ports are a run of 2, 4 or 8, and the channels given say how many (DECODING.md, "The decoder").
+`together` says which words come on all of them:
+
+- `measured`: those from the word in which a line past MISO first moves, to the transaction's end. A
+  move before the first clock doesn't count, and one after a word's last sample is the next word's. On
+  two lines that's none, so dual reads need one of the others. So does blank data on lines pulled up.
+- `flash commands`: those that the first byte says, by 15 commands of serial flash that use several
+  lines and 12 that keep to one. A line that moves sooner is believed over a command for four. After
+  any other byte it's as `measured`. It needs words of 8 bits.
+- `always`: every one.
+
+A word's bits have to come out even on the lines, so with several of them 9 bits are refused.
+
+### What it leaves out
+
+- Which clocks are dummy clocks: they come out as words.
+- Reads that sample at both edges (DTR), and flash whose own command set comes on four lines without
+  `always`.
+- A command that means different things on different parts. 0x32 has an address of 2 bytes on the
+  W25N01GV and of 3 on the W25Q128JV, and it's read as the second. Commands of a flash set to
+  addresses of 4 bytes are read as if of 3, but for those with a number of their own.
+- Several selects at once: each device's select is an analysis of its own.
 
 ## Summaries
 
@@ -356,23 +532,36 @@ its label, "Turnaround cycles" for `turnaround`:
   the line idles low.
 - `i2c`: `pulse`, a time, the shortest a level lasts to count, 50 ns by default, and `held`, a time,
   how long SCL stays low before a note says so, 50 us by default.
+- `smbus`: `pec`, whose messages end in a packet error code where the wire leaves that open:
+  `"not said"`, the default, which names both ways, `"none"`, `"all"`, or `"listed"`, those of the
+  devices in `pec_devices`, by 7-bit address. `blocks`, which commands move a block after its count:
+  `"not said"`, the default, `"none"`, or `"listed"`, those in `block_commands`, each a device's
+  address and a command, as `0x0B20` for command 0x20 of device 0x0B.
+- `can`: `bitrate`, the bits a second, and `data_bitrate`, those of a CAN FD frame's data where it
+  switches its rate, each from 1,000 to 20,000,000: 500,000 and 2,000,000 by default. `sample_point`
+  and `data_sample_point`, how far into a bit the nodes sample it at each rate, from 50 to 90 percent,
+  75 by default. `inverted`, whether the line idles low.
+- `spi`: `mode`, `"measured"`, the default, or `"0"` to `"3"`; `together`, `"measured"`, the default,
+  `"flash commands"` or `"always"`; `bits`, a word's, from 4 to 32 and 8 by default; `lsb_first`,
+  whether a word's lowest bit comes first; and `active_high`, whether the select is high while it's
+  on.
 - `swd-sessions` and `clock`: their times and `share`, as Summaries says.
 
 A time is given with its unit, as `"50 ns"` or `"5 us"`, and binds to the nearest whole number of
 the recording's ticks. I2C's two bind to the fewest ticks that last as long. The clock's `share` and
 the UART's `baud` are each a whole number or a number with up to 2 decimal places, as `2` or
-`45.45`.
+`45.45`, and CAN's sample points one with up to 1.
 
 ## State as data
 
-SWD has output version 5 and state version 5, the clock 3 and 3, JTAG-DP and MEM-AP 2 and 2, the UART
-and I2C 1 and 1, and every other decoder here 3 and 2.
+SWD has output version 6 and state version 6, the clock 3 and 3, JTAG-DP and MEM-AP 2 and 2, the UART,
+I2C, SMBus, CAN and SPI 1 and 1, and every other decoder here 3 and 2.
 
 The host writes the type each decoder names as its `State`, in postcard's encoding, with maps in key
 order. It holds each tick to 2^60 from 0 and each count to 2^62. A decoder's `restore` refuses only
 what it would panic on, such as a turnaround outside 1 to 4 cycles, a scan's bits that don't fit its
-length, or more zero-bit scans than cJTAG counts. SWD's state is the largest, as it looks 160 clock
-rises ahead.
+length, or more zero-bit scans than cJTAG counts. SWD's holds the clock rises of the transfer under
+way, and where known input starts, those of the few that say whether the first is one.
 
 `swd-sessions`' `session` and `group` are summary kinds, and so are the clock's `session` and
 `clock` and the UART's `rate`.
@@ -392,14 +581,18 @@ holds and how to write it again). The fixtures and what they exercise:
 | `testdata/decoders/swd-wait-runs.tickwave` | `swd`'s runs of WAITs |
 | `testdata/decoders/uart.tickwave` | `uart` on TX, at a rate given and measured, and on RX, an inverted 7O2 line |
 | `testdata/decoders/i2c.tickwave` | `i2c`, as it comes and with every edge counting |
+| `testdata/decoders/smbus.tickwave` | `smbus`, as it comes and told which device sends codes and which command moves a block, and `i2c` under it |
+| `testdata/decoders/can.tickwave` | `can` |
+| `testdata/decoders/spi.tickwave` | `spi` on four lines, measured and by the flash's commands, and MOSI with no select |
 
 The clock's state isn't held, since the decode record takes no checkpoints of its chain.
 
 ## Recipes
 
 With the `recipe` feature, `recipe::registry()` holds these decoders for a host binding a recipe
-(`escapement-tickwave-decode`'s README describes recipes), and offers four of the recipes in
-`recipes/` as presets. `swd.toml`, `jtag-adi.toml` and `cjtag-adi.toml` are each a whole stack.
+(`escapement-tickwave-decode`'s README describes recipes), and offers five of the recipes in
+`recipes/` as presets. `swd.toml`, `jtag-adi.toml`, `cjtag-adi.toml` and `smbus.toml` are each a
+whole stack.
 `uart.toml` is two UARTs side by side, `uart-tx` on the channel TX and `uart-rx` on RX, both at the
 settings' defaults. `jtag.toml` and `cjtag.toml` there are JTAG alone and cJTAG with JTAG, for a
 chain the presets don't fit.
@@ -428,6 +621,7 @@ cargo run --release -p escapement-tickwave-decoders --example cjtag_check -- cap
   view's forward pass on a worker, a seek through checkpoints, and a window decoded beside the
   pass.
 
-The tests run every stack, the UART and I2C on seeded random wires and through the host, and `fuzz/`
-has a target for each stack, one for the UART and one for I2C. I2C's wires are all synthetic: its
-tests hold it to what a controller and devices were told to send.
+The tests run every stack, the UART, I2C, CAN and SPI on seeded random wires and through the host,
+and `fuzz/` has a target for each stack and one each for the UART, I2C with SMBus on it, CAN and SPI.
+I2C's, SMBus's, CAN's and SPI's wires are all synthetic: their tests hold them to what the nodes, or a
+controller and devices, were told to send. CAN rests on ISO 11898-1 alone, and has read no real bus.

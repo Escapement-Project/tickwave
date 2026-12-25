@@ -1,12 +1,12 @@
 //! This crate's decoders as a registry that binds recipes (`escapement_tickwave_decode::recipe`),
 //! with recipes in `recipes/` as its presets.
 
-use crate::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
+use crate::{adiv5, can, cjtag, clock, i2c, jtag, jtagdp, sessions, smbus, spi, swd, uart};
 use escapement_tickwave_decode::recipe::{Entry, Preset, Recipe, Registry};
 
 /// The presets: each `recipes/` file a whole stack, or a UART's two directions side by side, by the
 /// name it is offered under.
-const PRESETS: [(&str, &str); 4] = [
+const PRESETS: [(&str, &str); 5] = [
     ("SWD, ADIv5, MEM-AP", include_str!("../recipes/swd.toml")),
     (
         "JTAG, JTAG-DP, ADIv5, MEM-AP",
@@ -20,6 +20,7 @@ const PRESETS: [(&str, &str); 4] = [
         "UART, both directions",
         include_str!("../recipes/uart.toml"),
     ),
+    ("I2C, SMBus", include_str!("../recipes/smbus.toml")),
 ];
 
 /// This crate's decoders, and its presets.
@@ -35,6 +36,9 @@ pub fn registry() -> Registry {
             Entry::new("SWD sessions", sessions::factory()),
             Entry::new("UART", uart::factory()),
             Entry::new("I2C", i2c::factory()),
+            Entry::new("SMBus", smbus::factory()),
+            Entry::new("CAN", can::factory()),
+            Entry::new("SPI", spi::factory()),
             Entry::new("Clock", clock::factory()),
         ],
         presets: (PRESETS.iter())

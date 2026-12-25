@@ -1,0 +1,28 @@
+<figure class="explorer" data-figure="fetching">
+<div class="controls">
+<button type="button" class="button" data-part="open">Open it again</button>
+<button type="button" class="button" data-part="dive">Zoom in</button>
+<button type="button" class="button" data-part="whole">Whole recording</button>
+<label>over <select data-part="link"><option data-rate="10e6" data-trip="80">a 10 Mbit/s mobile link</option><option data-rate="100e6" data-trip="25">a 100 Mbit/s home link</option><option data-rate="1e6" data-trip="200">a 1 Mbit/s bad day</option></select></label>
+</div>
+<canvas data-part="view" style="height: 419px" tabindex="0" role="application" aria-label="Three wires of a recording, and below them the file's bytes from start to end, a lane for each wire, those the view asked for picked out and joined to the time they hold. Arrow keys pan and zoom."></canvas>
+<table class="asked">
+<thead><tr><th scope="col">This view asked for</th><th scope="col">Requests</th><th scope="col">Bytes</th></tr></thead>
+<tbody>
+<tr><th scope="row">The end of the file</th><td data-part="open-n"></td><td data-part="open-b"></td></tr>
+<tr><th scope="row">Index pages</th><td data-part="page-n"></td><td data-part="page-b"></td></tr>
+<tr><th scope="row" data-part="data-name">Overview buckets</th><td data-part="data-n"></td><td data-part="data-b"></td></tr>
+</tbody>
+</table>
+<dl class="readouts">
+<div><dt>Fetched so far</dt><dd data-part="total">0 KB</dd></div>
+<div><dt>Of the file</dt><dd data-part="share">0%</dd></div>
+<div><dt>First picture after</dt><dd data-part="first">0 ms</dd></div>
+<div><dt>The whole file would take</dt><dd data-part="all">0 s</dd></div>
+</dl>
+<figcaption>
+<p>Each wire has its own colour, and its own lane of the file, pale where its bytes lie and solid where they were asked for.</p>
+<p class="hints"><span data-part="hint">Drag the wires to pan. Ctrl or ⌘ with the wheel, or a pinch, zooms.</span><span data-part="note" role="status">This page carries the edges themselves only at the flags. Tap a flag to go all the way in there.</span></p>
+<p>The requests are the ones the web reader makes; the link is simulated, and doesn’t count the web page itself. The hatched part of the file is its decode record, which only decoded tracks ask for. Away from the flags, the wires stay as their finest buckets have them, though the edges’ bytes light up as the viewer would ask for them.</p>
+</figcaption>
+</figure>

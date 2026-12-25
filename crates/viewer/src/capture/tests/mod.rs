@@ -347,10 +347,21 @@ impl Scene {
         (nodes.into_iter().map(|n| (n.label, (n.rect, n.off)))).collect()
     }
 
-    /// Clicks the node labelled `label`, a frame for each of the click's events.
+    /// Clicks the node labelled `label`, a frame for each of the click's events. Of several, the
+    /// one that is on: a dialog's Save is labelled as the editor's under it, which is off, and the
+    /// nodes come in no order.
     fn press(&mut self, label: &str) {
-        let nodes = self.whole(vec![]);
-        self.click(at(&nodes, label).center());
+        let out = self.whole_output(vec![]);
+        let mut nodes = nodes_of(&out);
+        out.drop_without_applying_deltas();
+        nodes.retain(|n| n.label == label);
+        if nodes.len() > 1 {
+            nodes.retain(|n| !n.off);
+        }
+        let [node] = &nodes[..] else {
+            panic!("{} to press are labelled {label}", nodes.len());
+        };
+        self.click(node.rect.center());
     }
 
     /// Edit pressed, and frames until the editor has read the sidecar.

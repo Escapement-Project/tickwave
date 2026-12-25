@@ -74,7 +74,7 @@ use escapement_tickwave_present::decoding::{
 use escapement_tickwave_present::find::{Match, Query};
 use escapement_tickwave_present::selected::{self, Panelled, Selected, span_of};
 use escapement_tickwave_present::{
-    self as present, Found, Index, Labels, Line, Row, Shown, wrapped,
+    self as present, Found, Index, Labels, Line, Row, Shown, named_texts, text_file, wrapped,
 };
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -360,7 +360,8 @@ pub enum Tab {
 }
 
 /// Text to save after the panel has drawn, and the name it offers: the List's rows as
-/// `<analysis id>.tsv`, the Text's lines as `<analysis id>.txt`, the selected item as
+/// `<analysis id>.tsv`, the Text's lines as `<analysis id>.txt`
+/// (`<analysis id>-<kind>.txt` where it has more than one kind of text), the selected item as
 /// `<analysis id>-item.txt`; `items.tsv`, `text.txt` and `item.txt` where no id names the analysis.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -410,9 +411,9 @@ pub struct PanelState {
     pub tab: Tab,
     /// The analysis the List tab shows, by index; None for the selected item's, else the first.
     pub listed: Option<usize>,
-    /// The analysis the Text tab shows, by index; None for the selected item's where it reads as
-    /// text, else the first that does.
-    pub texted: Option<usize>,
+    /// The text the Text tab shows, by its analysis's index and its kind; None for the selected
+    /// item's kind where it reads as text, else its analysis's first, else the first of all.
+    pub texted: Option<(usize, KindId)>,
     /// Collapsed to its control, by the reader.
     pub collapsed: bool,
     /// What the pointer rests on in the panel this frame: its span on the items' timeline.
@@ -1320,32 +1321,40 @@ impl<'a> Panel<'a> {
     }
 
     fn text_tab(&mut self, ui: &mut Ui, lit: &mut Option<Span>, go: &mut Option<(usize, Id)>) {
-        let texted: Vec<usize> = (self.analyses.iter().enumerate())
-            .filter(|(_, a)| a.schema.kinds.iter().any(|k| k.text.is_some()))
-            .map(|(k, _)| k)
+        let texted: Vec<((usize, KindId), String)> = (self.analyses.iter().enumerate())
+            .flat_map(|(k, a)| {
+                let texts = named_texts(a.name, a.schema).into_iter();
+                texts.map(move |(kind, name)| ((k, kind), name))
+            })
             .collect();
-        let Some(&first) = texted.first() else {
+        if texted.is_empty() {
             ui.label(self.quiet("No analysis here reads as text."));
             return;
         };
-        let held = |k: &usize| texted.contains(k);
-        let chosen = (self.state.texted.filter(held))
-            .or(self.state.selected.map(|(a, _)| a).filter(held))
-            .unwrap_or(first);
+        let selected = self.state.selected;
+        let place = (self.state.texted)
+            .and_then(|t| texted.iter().position(|(of, _)| *of == t))
+            .or_else(|| {
+                let (a, id) = selected?;
+                let own = texted.iter().position(|(of, _)| *of == (a, id.kind));
+                own.or_else(|| texted.iter().position(|((k, _), _)| *k == a))
+            })
+            .unwrap_or(0);
+        let (chosen, kind) = texted[place].0;
         let mut output = None;
         ui.horizontal_wrapped(|ui| {
             if texted.len() > 1 {
-                let mut to = chosen;
+                let mut to = (chosen, kind);
                 ComboBox::from_id_salt("panel text analysis")
-                    .selected_text(self.text(self.analyses[chosen].name))
+                    .selected_text(self.text(&texted[place].1))
                     .show_ui(ui, |ui| {
-                        for &k in &texted {
-                            ui.selectable_value(&mut to, k, self.analyses[k].name);
+                        for (of, name) in &texted {
+                            ui.selectable_value(&mut to, *of, name);
                         }
                     })
                     .response
                     .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Analysis"));
-                if to != chosen {
+                if to != (chosen, kind) {
                     self.state.texted = Some(to);
                 }
             }
@@ -1384,16 +1393,21 @@ impl<'a> Panel<'a> {
         if let Some(output) = output
             && index.read()
         {
-            let text: String = (index.lines().iter())
+            let text: String = (index.lines(kind).iter())
                 .map(|l| {
                     let mark = if l.doubted.is_empty() { "" } else { "\t!" };
                     format!("{}\t{}{mark}\n", self.time(chosen, l.start), l.text)
                 })
                 .collect();
-            let name = export_name(self.analyses[chosen].id, ".txt", "text.txt");
+            let a = &self.analyses[chosen];
+            let file = match a.id.is_empty() {
+                true => String::new(),
+                false => text_file(a.id, a.schema, kind),
+            };
+            let name = export_name(&file, ".txt", "text.txt");
             output.write(ui.ctx(), &mut self.state.export, name, text);
         }
-        if let Some(none) = text_empty(index.read(), index.lines().len()) {
+        if let Some(none) = text_empty(index.read(), index.lines(kind).len()) {
             let stopped = (self.spans.as_ref().filter(|_| index.read()))
                 .and_then(|s| s.stopped.get(chosen)?.clone());
             ui.label(self.quiet(stopped.unwrap_or(none.into())));
@@ -1405,15 +1419,16 @@ impl<'a> Panel<'a> {
         let scroll_bar = ui.spacing().scroll.allocated_width();
         let room = ui.available_width() - label_at - scroll_bar - 4.0 - mark;
         let columns = (room * 32.0 / self.wide(ui, "\\xff".repeat(8))).max(8.0) as usize;
-        let lines = index.lines();
+        let lines = index.lines(kind);
         let rows = wrapped(lines, columns);
-        let mut scroll = (ScrollArea::vertical())
-            .auto_shrink(false)
-            .id_salt(("panel text", chosen));
+        let mut scroll =
+            (ScrollArea::vertical())
+                .auto_shrink(false)
+                .id_salt(("panel text", chosen, kind.0));
         // One Tab stop, whose keys scroll it, as a focused region of a page scrolls; its lines
         // take clicks, not the focus.
         let region = UiBuilder::new()
-            .id_salt(("panel text box", chosen))
+            .id_salt(("panel text box", chosen, kind.0))
             .sense(Sense::focusable_noninteractive())
             .accessibility_role(Role::ScrollView);
         let (offset, view) = self.state.text_view;

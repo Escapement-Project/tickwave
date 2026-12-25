@@ -420,6 +420,7 @@ dependencies = [
  "escapement-tickwave-format",
  "escapement-tickwave-import",
  "escapement-tickwave-view",
+ "fastrand",
  "libfuzzer-sys",
  "serde",
  "serde_json",

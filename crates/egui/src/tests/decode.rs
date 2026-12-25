@@ -2536,15 +2536,23 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
     let mut h = stepping(&rec, window.clone());
     let words = "No next transfer found past this one";
     for end in [End::Reader, End::Host, End::Selects] {
-        h.state_mut().state.window = Window::At(window.clone());
-        select(&mut h, from.0);
-        // The decode of the window the last look went to would answer this one at once.
-        frames_until(&mut h, "the window's own decode is drawn", ready);
-        h.get_by_label_contains("Plot.").focus();
-        h.run_steps(2);
-        step(&mut h, Step::Next);
-        h.step();
-        // The look's first window, drawn, the decode not yet settled on it.
+        // The look's first window, drawn, the decode not yet settled on it. The worker may settle
+        // before that frame, and the look is over: it looks again.
+        let under_way = (0..200).any(|_| {
+            h.state_mut().state.window = Window::At(window.clone());
+            select(&mut h, from.0);
+            h.get_by_label_contains("Plot.").focus();
+            h.run_steps(2);
+            step(&mut h, Step::Next);
+            h.step();
+            let looks = h.state().decoded.stepping().is_some();
+            if !looks {
+                // What it found is centred over the next frames.
+                h.run_steps(2);
+            }
+            looks
+        });
+        assert!(under_way, "{end:?}: every look was over by its first frame");
         assert_eq!(h.state().decoded.stepping(), Some(1), "{end:?}");
         let looked = h.state().drawn.as_ref().unwrap().0.window.clone();
         assert_ne!(looked, window);
@@ -3282,7 +3290,7 @@ fn a_setting_changed_in_the_dialog_decodes_its_chain_again() {
         [("turnaround".to_owned(), Setting::Int(2))]
     );
     let bound = |d: &Decode| match &d.lock().phase {
-        Phase::Running(r) => r.host.settings(r.lanes[0].id).int(SettingId(0)),
+        Phase::Running(r) => r.host.settings(r.lanes[0].id).int(SettingId(0)).ok(),
         _ => None,
     };
     assert_eq!(bound(&h.state().decode), Some(2));
@@ -3407,7 +3415,7 @@ fn a_time_setting_is_typed_with_its_unit_and_kept_in_ticks() {
     let pause = |d: &Decode| match &d.lock().phase {
         Phase::Running(r) => {
             let b = r.host.settings(r.lanes[1].id);
-            b.time(SettingId(0)).zip(b.tick())
+            b.time(SettingId(0)).ok().zip(b.tick())
         }
         _ => None,
     };
@@ -4109,7 +4117,7 @@ fn use_the_recordings_settings_and_use_mine_put_each_back() {
     );
     let bound = |d: &Decode| match &d.lock().phase {
         Phase::Running(r) => (
-            r.host.settings(r.lanes[0].id).int(SettingId(0)),
+            r.host.settings(r.lanes[0].id).int(SettingId(0)).ok(),
             r.lanes.len(),
         ),
         _ => (None, 0),
@@ -4795,9 +4803,13 @@ fn the_parts_row_is_named() {
     let texts = super::texts_of(&h.output().shapes);
     let named = texts
         .iter()
-        .filter(|t| *t == crate::track::PARTS_ROW)
+        .filter(|t| *t == escapement_tickwave_decode::BITS_ROW)
         .count();
-    assert_eq!((crate::track::PARTS_ROW, named), ("bits", 1), "{texts:?}");
+    assert_eq!(
+        (escapement_tickwave_decode::BITS_ROW, named),
+        ("bits", 1),
+        "{texts:?}"
+    );
 }
 
 /// A decoded box draws the fullest of its item's labels that fits it (`present::first_fitting`). The
@@ -4851,7 +4863,7 @@ fn a_row_of_more_than_one_lane_is_bracketed_beside_the_plot() {
     // The row names end GUTTER_PAD (6) left of the plot: "bits" is one.
     let names_end = (shapes.iter())
         .find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == crate::track::PARTS_ROW => {
+            egui::Shape::Text(t) if t.galley.text() == escapement_tickwave_decode::BITS_ROW => {
                 Some(t.pos.x + t.galley.size().x)
             }
             _ => None,
@@ -4880,12 +4892,14 @@ fn the_dialog_lies_inside_the_screen_and_scrolls_inside_itself() {
     use egui_kittest::kittest::by;
     let (width, height) = (320.0, 300.0);
     let mut h = configuring(SWD, 0..1_000_000);
-    h.set_size(egui::vec2(width, height));
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
     });
     h.run_steps(2);
     super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP, a stack");
+    // Small only once the form is open, as a choice past the list's foot takes no click.
+    h.set_size(egui::vec2(width, height));
+    h.run_steps(2);
     let title = h.get_by_label("Add SWD, ADIv5, MEM-AP").rect();
     assert!(title.left() >= 16.0 && title.top() >= 16.0, "{title:?}");
     let field = (h.get_all_by_role(Role::TextInput)).map(|n| n.rect().right());
@@ -6048,6 +6062,9 @@ fn the_uart_preset_adds_a_track_for_each_direction() {
         .filter_map(|n| n.accesskit_node().value())
         .collect();
     assert_eq!(chosen, ["TX", "RX"]);
+    // The two forms are taller than the dialog, which scrolls to its buttons.
+    h.get_by_label("Save").scroll_to_me();
+    h.run_steps(20);
     h.get_by_label("Save").click();
     stepped(&mut h, "decoded", finished);
     h.run_steps(2);
@@ -6056,7 +6073,7 @@ fn the_uart_preset_adds_a_track_for_each_direction() {
         .enumerate()
     {
         h.get(by().label(name).role(Role::Button));
-        h.state_mut().decoded.panel.texted = Some(k);
+        h.state_mut().decoded.panel.texted = Some((k, escapement_tickwave_decoders::uart::BYTE));
         reads_as(&mut h, sent);
     }
 }
@@ -6414,6 +6431,59 @@ fn a_cursor_is_drawn_and_dragged_across_the_decodes_tracks() {
     };
     assert_eq!(over(line + 6.0), egui::CursorIcon::ZoomIn);
     assert_eq!(over(line + 1.0), egui::CursorIcon::ResizeHorizontal);
+}
+
+/// SPI's form starts on as many data lines as the recording has, shows the ports of as many as are
+/// chosen, and holds Save while one of them has no channel.
+#[test]
+fn spis_form_shows_the_data_lines_chosen_and_waits_for_each() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/decoders/spi.tickwave");
+    let options = DecodeOptions::default();
+    let mut h = configured_on(path, (0..6).collect(), "", 0..60_000, options, 1.0 / 4.0);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    super::take_from_list(&mut h, "SPI");
+    let holds = |h: &Harness<'_, Configuring>, name: &str| {
+        let node = h.query(by().label(name).role(Role::ComboBox))?;
+        node.accesskit_node().value()
+    };
+    let choose = |h: &mut Harness<'_, Configuring>, name: &str, of: &str| {
+        h.get(by().label(name).role(Role::ComboBox)).click();
+        h.run_steps(4);
+        h.get(by().label(of).role(Role::Button)).click();
+        h.run_steps(4);
+    };
+    let disabled =
+        |h: &Harness<'_, Configuring>| h.get_by_label("Save").accesskit_node().is_disabled();
+    for (port, on) in [
+        ("Data lines", "4"),
+        ("MOSI, IO0", "MOSI"),
+        ("MISO, IO1", "MISO"),
+        ("IO2", "IO2"),
+        ("IO3", "IO3"),
+    ] {
+        assert_eq!(holds(&h, port).as_deref(), Some(on), "{port}");
+    }
+    assert_eq!(holds(&h, "IO4"), None);
+    assert!(!disabled(&h));
+
+    choose(&mut h, "Data lines", "2");
+    assert_eq!(holds(&h, "IO2"), None);
+    assert!(!disabled(&h));
+    choose(&mut h, "Data lines", "4");
+    assert_eq!(holds(&h, "IO3").as_deref(), Some("none"));
+    let lacks = "Data lines takes 2, 4 or 8 lines: for 4, IO2 and IO3 need a channel each";
+    assert!(h.query_by_label(lacks).is_some());
+    assert!(disabled(&h));
+    choose(&mut h, "Data lines", "2");
+    assert!(!disabled(&h));
+    h.get_by_label("Save").click();
+    stepped(&mut h, "decoded", finished);
 }
 
 /// I2C's form starts on the channels named SCL and SDA with each setting at its default, and once it's

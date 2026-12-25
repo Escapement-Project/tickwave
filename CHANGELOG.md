@@ -158,11 +158,46 @@ address nobody answers, a written byte the device refuses and a clock held low f
 under 50 ns don't count, and a note says where they were. Two settings change those times. The Text
 tab shows the data bytes as text.
 
+tickwave decodes SPI, in both viewers and in `tickwave decode`, on one data line, two, four or eight.
+It gives each transaction with its words on MOSI and MISO, or on all the lines at once, as serial
+flash sends them. It measures the clock mode from the data, or takes the one you give. Notes mark bits
+left over, a clock too short and one that pauses inside a word. Without a select, a pause of 8 clocks
+ends a run. In its form, Data lines chooses how many there are, and Save waits until each has a
+channel.
+
+For Rust hosts, `LinesDecl::covering` and `check` say how many of a run of lines a form starts with
+and what the count chosen lacks, and `PortDecl::called` gives both of a port's names.
+
+tickwave decodes SMBus on an I2C bus. It names each message's protocol, such as Read Word, with its
+command and what it moves, and checks its packet error code. Notes mark a wrong code, a clock held
+low past the 25 ms time-out and a clock stretched for too long. The wire doesn't always say whether
+a last byte is a code or data, or a first one a block's count. A message says each thing it could be
+until you say which devices send codes and which commands move blocks. The preset "I2C, SMBus" adds
+both decoders. No recording of a real SMBus has tested it yet.
+
 In a decoder's form, a time left at its default reads as that default. It could read as the ticks it
 rounds to, such as "52083 ps" for 50 ns.
 
 For Rust hosts, a decoder's time setting declared with `SettingDecl::at_least` binds to the fewest
 ticks that last as long as the time.
+
+The docs have a new page, [How tickwave works](site/docs/how-it-works.md). Four interactive figures,
+drawn from real recordings, show how a view stays quick to draw at any zoom, which bytes of the file
+it asks for, how stacked decoders build a memory read, and how decoding starts from the middle.
+
+tickwave decodes CAN and CAN FD, from one line as a transceiver gives it to its controller. You give
+it the bus's bit rate, and the data rate for CAN FD. It gives each frame with its identifier, length,
+data, CRC and acknowledge, and the errors, error flags and overload flags between them.
+
+A decoder can ignore glitches. Each one that reads the wire has the setting "Ignore pulses under",
+`pulse_at_least` in a recipe, and I2C has its own. At "50 ns", a pulse of less than 50 ns on any of
+its lines doesn't reach it. It's off until you set it, and the trace shows every pulse as before.
+
+For Rust hosts whose decoders read several lines at once, `Schema::with_bits_row` declares a bits row
+for each, so one line's bits don't draw over another's.
+
+The Text tab offers each kind of text a decoder gives apart, in both viewers, where it ran them
+together. For Rust hosts, `Index::lines` takes the kind, and `PanelState::texted` holds it.
 
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
@@ -249,6 +284,9 @@ Decoding a slow or mostly silent line takes a fraction of the time it did, in th
 `tickwave decode`. With `--json`, the items of several analyses may interleave in another order; each
 analysis's own keep theirs.
 
+A finished recording whose lines change often decodes faster too. SWD takes about 60% less time than
+it did, and cJTAG about a third less.
+
 A decoder takes at most 65,536 edges as one frame. A longer frame is cut there, and the decoder starts
 again. An item cut so says "end not decoded (too many edges)" in the viewers, and `too-dense` as its
 `cut` in `tickwave decode --json`.
@@ -296,6 +334,9 @@ A decoder's inputs start on the channels you see under their names. That is the 
 channel in a capture's list, or the one a page's `names` gives it, and the last part of a longer name
 counts: `top.SDA` is SDA. Where one input still needs a channel and one channel is left, it starts
 there. For Rust hosts, `Recipe::on_channels` takes the name each channel shows under.
+
+In the native viewer, "Add decoder…" puts the keyboard in its find field, so you can type a decoder's
+name at once, and its box is as tall as its list, where Cancel stood far below it.
 
 In the native viewer, the panel's List and Text stay inside the panel. A label too long for its row
 ends in "…", and a long line of text goes on in the rows under it. Beside the plot, the panel takes a
@@ -347,6 +388,11 @@ been there, nor in the counts of SWD's sessions. A selection sequence cut short 
 transfer too. A line reset of little more than 50 clocks that a gap follows at once now sets the
 turnaround back to one cycle.
 
+A recording still being written shows each SWD transfer as soon as it is over. The last four or more
+stayed hidden until 212 more clocks came or the recording ended. Where a recording starts or a gap
+ends inside a transfer, the bits of its rest are now seldom taken for transfers of their own, which
+also hid some of the real ones after it.
+
 The decode records that 0.3.0 wrote are stale, and a view decodes those recordings from the start.
 `tickwave decode --record` writes them anew, as version 3 of the record. For an older one,
 `tickwave decode --check` exits with status 3. The new ones are smaller for JTAG and cJTAG, and
@@ -366,6 +412,15 @@ an `EdgeDecoder` or a `StackedDecoder`. It takes no turns, asks for no windows, 
 items however the host reads. DECODING.md, "Writing a decoder", says where to begin. The contract's
 version is one number, `CONTRACT`, and a host takes only decoders built for its own.
 
+For decoder authors, a decoder can read a bus that comes in several widths. `Definition::with_lines`
+declares its data lines with the counts it takes, such as 2, 4 or 8, and `Bound::lines` gives the
+lines that have a channel, which `Edge::all_before` and `Edge::all_after` read as one number. A
+recipe names a channel for each line, and how many it names is the width. Channels that make no
+width of the bus are refused with what they lack, in both viewers and in `tickwave decode`. A
+sequence of `ElementType::Lines` holds what up to 8 lines were at each clock, and a view writes them
+in hex in the item's cells. `PortDecl::also` gives a port a second name, such as IO0 for SPI's MOSI,
+and a form starts the port on a channel of either name.
+
 For Rust hosts that run decoders:
 
 - `Host::add` takes a `Factory` in place of a definition and a factory, and `Entry::new` a label and
@@ -376,6 +431,16 @@ For Rust hosts that run decoders:
 - `Host::stopped` says where and why the host stopped a decoder that broke a rule, and
   `Host::left_open` which items it closed for one. `Got::heading` gives the label of an item a
   decoder reads.
+- A decoder's `bind` gives a `Result`. Where the decoder can't read its input as it's bound, it gives a
+  `Refusal`, made of a sentence, and the host stops that decoder where the input begins and shows the
+  sentence as the reason. `Bound`'s settings each give a `Result` too, for `?`. One read as another
+  type than it's declared stops the decoder, where it gave None, and so does a run of lines it doesn't
+  declare. `Breach` has three more variants for these, and isn't `Copy`.
+- The host stops a decoder that waits for a line it doesn't declare to change, where it read to the
+  input's end and gave nothing.
+- The decode crate's feature `testing` has checks for a decoder of yours that need no expected answers,
+  over lines written in memory. They find what the host can't, such as something kept outside the
+  state, or a frame given as whole where the input only ended.
 - `Host::over` says whether an analysis gives nothing more: it has finished, or the host stopped it.
   Wait for a pass to end by that, as one that was stopped never finishes.
 - The host's calls for turns, requests and replies are gone, and so is `interrupt`. `Host::step`
@@ -388,7 +453,7 @@ For Rust hosts that run decoders:
 - `Host::observed` is `edges_taken`, and counts edges. `Keeping::with_events` and `events` are
   `with_edges` and `edges`, `Checkpoint::observed` is `edges`, and `Kept::widest_observed` is
   `widest_edges`. `Host::stats` and `Stats` are gone.
-- The decoders 0.3.0 had have new state versions: SWD's is 5, the clock's 3 and the others' 2.
+- The decoders 0.3.0 had have new state versions: SWD's is 6, the clock's 3 and the others' 2.
 - `HostOptions` holds `recent_at_most`, `open_at_most` and `window_steps`.
 - An analysis you add to a chain that you have just restored to a checkpoint gets the chain's items
   from the start. It got only those past the checkpoint.

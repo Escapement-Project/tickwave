@@ -14,7 +14,9 @@
 mod canon;
 mod common;
 
+use common::can_wire::{self, classic, fd};
 use common::i2c_wire::{self, Bus, SCL, SDA};
+use common::spi_wire;
 use common::uart_wire::{Format, N81, Sender, from_tick};
 use common::{
     T, Wires, ap_read, ap_write, bits, cjtag_wire, dp_read, jtag_wire, tickwave_file, wires,
@@ -186,6 +188,18 @@ settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true
         spacing: 1 << 6,
     },
     Case {
+        name: "can",
+        fixture: "testdata/decoders/can.tickwave",
+        recipe: r#"
+[[decode]]
+id = "can"
+decoder = "can"
+version = 1
+inputs = { RX = "CAN" }
+"#,
+        spacing: 1 << 6,
+    },
+    Case {
         name: "i2c",
         fixture: "testdata/decoders/i2c.tickwave",
         recipe: r#"
@@ -201,6 +215,57 @@ decoder = "i2c"
 version = 1
 inputs = { SCL = "SCL", SDA = "SDA" }
 settings = { pulse = "0 ns", held = "70 us" }
+"#,
+        spacing: 1 << 6,
+    },
+    Case {
+        name: "spi",
+        fixture: "testdata/decoders/spi.tickwave",
+        recipe: r#"
+[[decode]]
+id = "flash"
+decoder = "spi"
+version = 1
+inputs = { SCK = "SCK", CS = "CS", MOSI = "MOSI", MISO = "MISO", IO2 = "IO2", IO3 = "IO3" }
+
+[[decode]]
+id = "flash-commands"
+decoder = "spi"
+version = 1
+inputs = { SCK = "SCK", CS = "CS", MOSI = "MOSI", MISO = "MISO", IO2 = "IO2", IO3 = "IO3" }
+settings = { together = "flash commands" }
+
+[[decode]]
+id = "no-select"
+decoder = "spi"
+version = 1
+inputs = { SCK = "SCK", MOSI = "MOSI" }
+settings = { mode = "3" }
+"#,
+        spacing: 1 << 6,
+    },
+    Case {
+        name: "smbus",
+        fixture: "testdata/decoders/smbus.tickwave",
+        recipe: r#"
+[[decode]]
+id = "smbus-i2c"
+decoder = "i2c"
+version = 1
+inputs = { SCL = "SCL", SDA = "SDA" }
+
+[[decode]]
+id = "smbus"
+decoder = "smbus"
+version = 1
+inputs = { transfers = { analysis = "smbus-i2c" } }
+
+[[decode]]
+id = "smbus-told"
+decoder = "smbus"
+version = 1
+inputs = { transfers = { analysis = "smbus-i2c" } }
+settings = { pec = "listed", pec_devices = [0x0B], blocks = "listed", block_commands = [0x0B20] }
 "#,
         spacing: 1 << 6,
     },
@@ -623,8 +688,9 @@ fn each_decoders_output_is_its_expected_output_at_its_versions() {
 /// Writes the synthetic fixtures where `TICKWAVE_FIXTURES=write`, from the tests' encoders: a JTAG
 /// wire of a DAP's accesses through JTAG-DP at a 1 µs period, two cJTAG OScan1 sessions at a
 /// third of the encoder's rate, SWD's runs of WAITs at a 1 µs period, two UART lines at 115,200 and
-/// 57,600 baud, and an I2C bus at 400 kHz. Each is long enough for a decode record's pass to read it
-/// in several steps, so the record takes checkpoints between them.
+/// 57,600 baud, an I2C bus at 400 kHz, a CAN bus at 500 kbit/s and 2 Mbit/s, an SPI bus at 1 MHz, and
+/// an SMBus at 100 kHz. Each is long enough for a decode record's pass to read it in several steps, so
+/// the record takes checkpoints between them.
 #[test]
 fn the_synthetic_fixtures_are_written_on_request() {
     if std::env::var("TICKWAVE_FIXTURES").as_deref() != Ok("write") {
@@ -656,6 +722,63 @@ fn the_synthetic_fixtures_are_written_on_request() {
     std::fs::write(dir.join("uart.tickwave"), uart).unwrap();
     let i2c = tickwave_file(&i2c_bus(), &["SCL", "SDA"]);
     std::fs::write(dir.join("i2c.tickwave"), i2c).unwrap();
+    let can = tickwave_file(&can_bus(), &["CAN"]);
+    std::fs::write(dir.join("can.tickwave"), can).unwrap();
+    let names = ["SCK", "CS", "MOSI", "MISO", "IO2", "IO3"];
+    let spi = tickwave_file(&spi_bus(), &names);
+    std::fs::write(dir.join("spi.tickwave"), spi).unwrap();
+    let smbus = tickwave_file(&smbus(), &["SCL", "SDA"]);
+    std::fs::write(dir.join("smbus.tickwave"), smbus).unwrap();
+}
+
+/// A CAN bus: a frame the recording starts in, classic and FD frames of either identifier and a
+/// remote one, one an error flag ends, an overload flag, one no node acknowledges, one a gap cuts,
+/// frames of many lengths, and one the recording ends in.
+fn can_bus() -> Wires {
+    let mut bus = can_wire::Bus::new([2000.0, 500.0], 1.0);
+    let extended = |f| can_wire::Sent {
+        extended: true,
+        id: 0x18DA_F110,
+        ..f
+    };
+    let hello = classic(0x123, b"hello");
+    bus.send(&hello);
+    bus.send(&extended(classic(0, &[0x3E, 0x00])));
+    bus.send(&can_wire::Sent {
+        remote: true,
+        dlc: 4,
+        ..classic(0x7FF, &[])
+    });
+    bus.send(&fd(0x0F0, &[0; 24]));
+    bus.send(&extended(fd(
+        0,
+        b"sixty-four bytes of text, sent at the data rate in one FD frame.",
+    )));
+    bus.broken(&hello, 31, 8.0);
+    // An overload flag comes at a pause's first bit or its second.
+    bus.send(&hello);
+    bus.at -= 2.0 * bus.bit[0];
+    bus.hold(false, 6.0);
+    bus.idle(11.0);
+    bus.bits(&hello.bits(false).0);
+    bus.idle(20.0);
+    let gap = bus.now() + 60_000;
+    bus.send(&hello);
+    bus.idle(12.0);
+    for (k, n) in can_wire::FD_LENGTHS.into_iter().enumerate() {
+        let data: Vec<u8> = (0..n).map(|i| (i * 37 + k) as u8).collect();
+        bus.send(&fd(0x200 + k as u32, &data));
+        bus.send(&classic(0x300 + k as u32, &data[..n.min(8)]));
+    }
+    bus.send(&hello);
+    // From inside the first frame to inside the last.
+    let mut wires = from_tick(&bus.wires(-40.0), 9_000);
+    let start = gap - 9_000;
+    wires.lines[0].gaps.push(Span {
+        start,
+        end: start + 5_000,
+    });
+    wires
 }
 
 /// SWD's runs of WAITs: one the recording starts in, one of three retried OK, one ended by a FAULT,
@@ -811,4 +934,209 @@ fn i2c_bus() -> Wires {
         l.gaps.push(Span { start, end });
     }
     w
+}
+
+/// An SPI flash on four data lines, in mode 0. The recording starts inside a transaction. Then its
+/// JEDEC ID, a select with no clock, its status, text read on one line and on four, twice, a byte
+/// that the select's end cuts, a clock that pauses inside a byte, one too short, bytes that a gap
+/// cuts, a page written on four lines, longer text, and a read that the recording ends in.
+fn spi_bus() -> Wires {
+    let mut b = spi_wire::Bus::new(0, 5_000, 500);
+    b.answers = 60;
+    let reads = |b: &mut spi_wire::Bus, text: &[u8]| {
+        b.select();
+        b.bytes(&[0x03, 0x00, 0x10, 0x00]);
+        text.iter().for_each(|&v| b.byte(0, v));
+    };
+    reads(&mut b, b"unseen");
+    let from = b.at - 30 * 500;
+    b.release();
+
+    b.select();
+    b.byte(0x9F, 0);
+    [0xEF, 0x40, 0x18].iter().for_each(|&v| b.byte(0, v));
+    b.release();
+    b.select();
+    b.release();
+    b.select();
+    b.byte(0x05, 0);
+    b.byte(0, 0x02);
+    b.release();
+    reads(&mut b, b"tickwave\r\n");
+    b.release();
+    // A quad output read, its dummy clocks on no line of its own, then a quad I/O read.
+    b.select();
+    b.bytes(&[0x6B, 0x00, 0x10, 0x00, 0x00]);
+    b"tickwave\r\n".iter().for_each(|&v| b.wide(4, v, true));
+    b.release();
+    b.select();
+    b.byte(0xEB, 0);
+    [0x00, 0x10, 0x00, 0xF0, 0, 0]
+        .iter()
+        .for_each(|&v| b.wide(4, v, false));
+    b"tickwave\r\n".iter().for_each(|&v| b.wide(4, v, true));
+    b.release();
+    b.select();
+    b.byte(0x9F, 0);
+    b.part(8, 0..3, 0, 0xEF);
+    b.release();
+    for hold in [4_000, -300] {
+        b.select();
+        b.byte(0x03, 0);
+        b.part(8, 0..5, 0x3C, 0);
+        b.hold = hold;
+        b.part(8, 5..8, 0x3C, 0);
+        b.release();
+    }
+    reads(&mut b, b"cut");
+    let gap = b.at - 12 * 500 + 130;
+    b.release();
+    b.select();
+    b.bytes(&[0x32, 0x00, 0x20, 0x00]);
+    b"written".iter().for_each(|&v| b.wide(4, v, false));
+    b.release();
+    reads(&mut b, LONGER.repeat(3).as_bytes());
+    b.release();
+    b.select();
+    b.bytes(&[0x03, 0x00]);
+    b.part(8, 0..4, 0x20, 0);
+
+    let mut w = i2c_wire::from_tick(&b.wires(700), from);
+    w.lines.truncate(6);
+    for l in &mut w.lines {
+        let start = gap - from;
+        let end = start + 3_000;
+        l.gaps.push(Span { start, end });
+    }
+    w
+}
+
+/// An SMBus. Its battery (0x0B) sends packet error codes and its sensor (0x48) none. The recording
+/// starts inside a read of the battery's, so the read half shows alone. Then the battery's charge, a
+/// word, and its name, a block; a byte written to the sensor; a wrong code; a command refused; an
+/// address nobody answers; a Quick Command; an alert, its answer, and its answer once nobody has one; a
+/// notification to the host; what's no protocol's; a battery that stretches the clock for too long in
+/// a byte and in the message; a time-out, after which the controller stops; the bus left free with no
+/// STOP; each other protocol once; the battery's words again, to be long enough; and a read that the
+/// recording ends in.
+fn smbus() -> Wires {
+    const BATTERY: u8 = 0x0B;
+    const SENSOR: u8 = 0x48;
+    let mut b = Bus::new(50_000, 2_500);
+    // The code of all that's sent, by the table-free form of 6.4.1.3.
+    fn code(bytes: &[u8]) -> u8 {
+        let shift = |c: u8| c << 1 ^ if c & 0x80 != 0 { 7 } else { 0 };
+        (bytes.iter()).fold(0, |c, b| (0..8).fold(c ^ b, |c, _| shift(c)))
+    }
+    let write = |b: &mut Bus, address: u8, bytes: &[u8]| {
+        b.start();
+        b.address(address, false);
+        b.bytes(bytes);
+    };
+    let read = |b: &mut Bus, address: u8, bytes: &[u8]| {
+        b.start();
+        b.address(address, true);
+        let (last, rest) = bytes.split_last().unwrap();
+        b.bytes(rest);
+        b.byte(*last, false);
+    };
+    // The battery's command `command`, and `bytes` with their code.
+    let ask = |b: &mut Bus, command: u8, bytes: &[u8]| {
+        let (w, r) = (BATTERY << 1, BATTERY << 1 | 1);
+        let sum = code(&[&[w, command, r], bytes].concat());
+        write(b, BATTERY, &[command]);
+        read(b, BATTERY, &[bytes, &[sum]].concat());
+        b.stop();
+    };
+    write(&mut b, BATTERY, &[0x09]);
+    let from = b.at - 3 * 2_500;
+    read(&mut b, BATTERY, &[0x10, 0x2F, 0x33]);
+    b.stop();
+
+    ask(&mut b, 0x0D, &[0x5F, 0x00]);
+    ask(&mut b, 0x20, b"\x08tickwave");
+    write(&mut b, SENSOR, &[0x01, 0x60]);
+    b.stop();
+    write(&mut b, BATTERY, &[0x0D]);
+    read(&mut b, BATTERY, &[0x5F, 0x00, 0x42]);
+    b.stop();
+    write(&mut b, SENSOR, &[]);
+    b.byte(0x99, false);
+    b.stop();
+    b.start();
+    b.byte(0x2C << 1, false);
+    b.stop();
+    write(&mut b, 0x30, &[]);
+    b.stop();
+    read(&mut b, 0x0C, &[SENSOR << 1 | 1]);
+    b.stop();
+    b.start();
+    b.byte(0x0C << 1 | 1, false);
+    b.stop();
+    write(&mut b, 0x08, &[SENSOR << 1, 0x34, 0x12]);
+    b.stop();
+    write(&mut b, SENSOR, &[1, 2, 3, 4, 5, 6, 7]);
+    b.stop();
+    // 11 ms in the command, and as much again before and inside the data.
+    b.start();
+    b.address(SENSOR, false);
+    b.hold = 11_100_000;
+    b.byte(0x02, true);
+    b.hold = 9_000_000;
+    b.start();
+    b.address(SENSOR, true);
+    b.hold = 7_000_000;
+    b.byte(0x19, true);
+    b.byte(0x80, false);
+    b.stop();
+    write(&mut b, SENSOR, &[0x01]);
+    b.hold = 27_000_000;
+    b.byte(0x60, true);
+    b.stop();
+    // SCL held low, and then both lines high for 80 us before the next message.
+    write(&mut b, SENSOR, &[0x03]);
+    b.put(SDA, true, 1_000);
+    b.at += 60_000;
+    b.put(SCL, true, 0);
+    b.at += 80_000;
+    read(&mut b, SENSOR, &[0x19]);
+    b.stop();
+
+    write(&mut b, SENSOR, &[0x05]);
+    b.stop();
+    write(&mut b, SENSOR, &[0x04, 0x34, 0x12]);
+    b.stop();
+    write(&mut b, SENSOR, &[0x06]);
+    read(&mut b, SENSOR, &[0x07]);
+    b.stop();
+    write(&mut b, SENSOR, &[0x07, 0x34, 0x12]);
+    read(&mut b, SENSOR, &[0x78, 0x56]);
+    b.stop();
+    write(&mut b, SENSOR, &[0x08, 0x44, 0x33, 0x22, 0x11]);
+    b.stop();
+    write(&mut b, SENSOR, &[0x08]);
+    read(&mut b, SENSOR, &[0x44, 0x33, 0x22, 0x11]);
+    b.stop();
+    write(&mut b, SENSOR, &[0x09, 8, 7, 6, 5, 4, 3, 2, 1]);
+    b.stop();
+    write(&mut b, SENSOR, &[0x09]);
+    read(&mut b, SENSOR, &[8, 7, 6, 5, 4, 3, 2, 1]);
+    b.stop();
+    write(&mut b, SENSOR, &[0x0A, 3, 0x41, 0x42, 0x43]);
+    b.stop();
+    write(&mut b, SENSOR, &[0x0A, 2, 0x41, 0x42]);
+    read(&mut b, SENSOR, &[1, 0xE9]);
+    b.stop();
+    // The address resolution protocol's first command, whose code is always there.
+    write(&mut b, 0x61, &[0x01, code(&[0xC2, 0x01])]);
+    b.stop();
+    for k in 0..12 {
+        ask(&mut b, 0x09, &[0x10 + k, 0x2F]);
+        ask(&mut b, 0x0A, &[0xF0 - k, 0xFF]);
+    }
+    write(&mut b, BATTERY, &[0x0D]);
+    b.start();
+    b.address(BATTERY, true);
+    b.bits(&[0, 1, 0]);
+    i2c_wire::from_tick(&b.wires(1_000), from)
 }

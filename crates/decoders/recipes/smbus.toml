@@ -1,0 +1,15 @@
+# I2C on a recording's SCL and SDA, with SMBus stacked on it.
+
+[[decode]]
+id = "i2c"
+decoder = "i2c"
+version = 1
+label = "I2C"
+inputs = { SCL = "SCL", SDA = "SDA" }
+
+[[decode]]
+id = "smbus"
+decoder = "smbus"
+version = 1
+label = "SMBus"
+inputs = { transfers = { analysis = "i2c" } }

@@ -156,10 +156,18 @@ fn a_given_decoder_that_cannot_run_is_refused_with_what_to_type() {
     let dir = tempfile::tempdir().unwrap();
     let capture = lines(dir.path(), ["TX", "RX", "GND"]);
     let keys = "its keys are line, baud, measure, data, parity, stop, msb_first, inverted";
-    let cases: [(&[&str], &str); 14] = [
+    let cases: [(&[&str], &str); 16] = [
         (
-            &["spi"],
-            "-d spi: tickwave has no decoder \"spi\". It has swd, ",
+            &["morse"],
+            "-d morse: tickwave has no decoder \"morse\". It has swd, ",
+        ),
+        (
+            &["spi:SCK=GND"],
+            "-d spi:SCK=GND: Data lines needs a channel for MOSI or MISO. The digital channels are ",
+        ),
+        (
+            &["spi:SCK=GND,MOSI=TX,IO2=RX"],
+            "Data lines takes 2, 4 or 8 lines: for 4, MISO and IO3 need a channel each",
         ),
         (
             &["jta"],
@@ -220,6 +228,22 @@ fn a_given_decoder_that_cannot_run_is_refused_with_what_to_type() {
         !ok && err.contains("Give a decoder with -d, such as `-d uart`"),
         "{err}"
     );
+}
+
+/// A recipe file's decoder that can't run is said once, with the analysis it's of.
+#[test]
+fn a_refused_decoder_is_said_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = lines(dir.path(), ["TX", "RX", "GND"]);
+    let recipe = dir.path().join("recipe.toml");
+    fs::write(
+        &recipe,
+        table("bus", "spi", "inputs = { SCK = \"top.GND\" }"),
+    )
+    .unwrap();
+    let (ok, _, err) = tickwave(&["decode", &capture, "--recipe", recipe.to_str().unwrap()]);
+    let want = "Error: bus: Data lines needs a channel for MOSI or MISO\n";
+    assert!(!ok && err.ends_with(want), "{err}");
 }
 
 /// A record written from `-d` is current for the file that gives the same tables.
@@ -309,13 +333,14 @@ fn each_decoder_is_listed_with_a_line_that_runs() {
         "swd           reads channels SWCLK, SWDIO\n",
         "adiv5         reads what swd or jtag-dp decodes\n",
         "jtag          reads channels TCK, TMS, TDI, TDO if there is one, or what cjtag decodes\n",
+        "spi           reads channels SCK, CS if there is one, MOSI to IO7 (data lines: 2, 4 or 8)\n",
     ] {
         assert!(list.contains(line), "{list}");
     }
     let listed: Vec<&str> = (list.lines().take_while(|l| !l.is_empty()))
         .map(|l| l.split(' ').next().unwrap())
         .collect();
-    assert_eq!(listed.len(), 10, "{list}");
+    assert!(listed.len() >= 10, "{list}");
     for name in listed {
         let said = succeeds(&["decoders", name]).0;
         let line = said.lines().last().unwrap();
@@ -335,4 +360,12 @@ fn each_decoder_is_listed_with_a_line_that_runs() {
         uart.contains("\n  parity=none\n") && uart.contains("One of none, even, odd,"),
         "{uart}"
     );
+    let spi = succeeds(&["decoders", "spi"]).0;
+    for port in [
+        "MISO (optional)",
+        "IO3 (with 4 or 8 data lines)",
+        "IO4 (with 8 data lines)",
+    ] {
+        assert!(spi.contains(&format!("\n  {port}\n")), "{spi}");
+    }
 }

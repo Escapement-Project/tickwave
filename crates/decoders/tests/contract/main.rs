@@ -9,16 +9,21 @@
 mod common;
 mod sent;
 
+use common::can_wire;
 use common::i2c_wire::{Bus, SCL, SDA};
+use common::spi_wire;
 use common::uart_wire::{N81, Sender};
 use common::*;
 use escapement_tickwave_decode::recipe::{Entry, Recipe};
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Breach, Cut, Definition, Factory, Host, HostOptions, InputSpec, Item,
-    Keeping, Out, Setting, Span, Status, Stop, Tick, Time, Wire, WireDecoder, record,
+    Keeping, Out, PULSE_AT_LEAST, Setting, Span, Status, Stop, Tick, Time, Wire, WireDecoder,
+    record,
 };
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
+use escapement_tickwave_decoders::{
+    adiv5, can, cjtag, clock, i2c, jtag, jtagdp, sessions, smbus, spi, swd, uart,
+};
 use escapement_tickwave_format::decode_record;
 use escapement_tickwave_view::{Cache, Recording};
 use std::sync::Arc;
@@ -107,17 +112,34 @@ fn window_agrees(
     n
 }
 
-/// The seeds to run, `seeds` of them where `FROM` and `TO` don't say.
-fn seeds_of(seeds: u64) -> std::ops::Range<u64> {
+/// The seeds to run, `seeds` where `FROM` and `TO` don't say.
+fn seeds_of(seeds: std::ops::Range<u64>) -> std::ops::Range<u64> {
     let of = |name: &str| std::env::var(name).ok().and_then(|v| v.parse().ok());
-    of("FROM").unwrap_or(0)..of("TO").unwrap_or(seeds)
+    of("FROM").unwrap_or(seeds.start)..of("TO").unwrap_or(seeds.end)
 }
 
-/// Runs `seeds` wires of `wire` through the stack `stack` gives, whole, in windows and restored. How
-/// many items each of its decoders gave.
+/// Runs `seeds` wires of `wire` through the stack `stack` gives, whole, in windows and restored, and
+/// a third as many more with short pulses put in and ignored. How many items each of its decoders gave
+/// of the first.
 fn holds(
     what: &str,
     seeds: u64,
+    wire: fn(&mut fastrand::Rng) -> Wires,
+    stack: fn(&mut fastrand::Rng) -> Stack,
+) -> Vec<usize> {
+    let n = holds_each(what, 0..seeds, 0, wire, stack);
+    let ignoring = format!("{what}, short pulses ignored");
+    let more = seeds..seeds + seeds.div_ceil(3);
+    holds_each(&ignoring, more, 6, wire, stack);
+    n
+}
+
+/// `holds`, each wire with pulses put in where `least` isn't 0, and those shorter than some ticks up
+/// to so many ignored.
+fn holds_each(
+    what: &str,
+    seeds: std::ops::Range<u64>,
+    least: Tick,
     wire: fn(&mut fastrand::Rng) -> Wires,
     stack: fn(&mut fastrand::Rng) -> Stack,
 ) -> Vec<usize> {
@@ -125,15 +147,28 @@ fn holds(
     let (mut n, mut in_windows, mut restored) = (vec![], 0, 0);
     for seed in seeds {
         let mut r = fastrand::Rng::with_seed(seed);
+        let (mut of, mut ignored) = (wire(&mut r), None);
+        if least > 0 {
+            let least = r.i64(2..=least);
+            of = pulsed(&mut r, of, least);
+            ignored = Some((PULSE_AT_LEAST, ns(least as u64)));
+        }
         let w = Few {
-            of: wire(&mut r),
+            of,
             most: [1, 5, 17, 60, 256][r.usize(..5)],
         };
         let end = w.of.end;
         let settings = r.u64(..);
-        let settings = || fastrand::Rng::with_seed(settings);
+        let stack = || {
+            let mut stack = stack(&mut fastrand::Rng::with_seed(settings));
+            // One that judges its pulses itself has the setting its stack gives it.
+            if !stack[0].factory.definition().judges_pulses {
+                stack[0].settings.extend(ignored.clone());
+            }
+            stack
+        };
 
-        let (mut pass, ids) = host(&w, stack(&mut settings()), vec![WHOLE]);
+        let (mut pass, ids) = host(&w, stack(), vec![WHOLE]);
         let mut steps = 1;
         while pass.step().unwrap() {
             steps += 1;
@@ -149,7 +184,7 @@ fn holds(
         // About a dozen checkpoints a wire, in memory and as data.
         let due = |r: &mut fastrand::Rng| r.usize(..steps) < 12;
         // A pass that goes on from each.
-        let (mut kept, _) = host(&w, stack(&mut settings()), vec![WHOLE]);
+        let (mut kept, _) = host(&w, stack(), vec![WHOLE]);
         let mut last = Tick::MIN;
         while kept.step().unwrap() {
             if kept.consumed(ids[0]) > last && due(&mut r) {
@@ -168,7 +203,7 @@ fn holds(
             );
         }
 
-        let (mut h, _) = host(&w, stack(&mut settings()), vec![]);
+        let (mut h, _) = host(&w, stack(), vec![]);
         let every = end / 20 + 1;
         h.keep_checkpoints(ids[0], Keeping::new(every, 1 << 24))
             .unwrap();
@@ -200,15 +235,17 @@ fn holds(
 
 /// Cuts `seeds` wires of `wire` short, each at a few places, by the recording's end and by a gap, and
 /// runs them through the stack `stack` gives. An item given as whole must be one the longer input
-/// gives too. A summary is of the input so far, so its kinds are left out.
+/// gives too, but for one from where the decoder is `in_doubt`. A summary is of the input so far, so
+/// its kinds are left out.
 fn cut_short(
     what: &str,
     seeds: u64,
     wire: fn(&mut fastrand::Rng) -> Wires,
     stack: fn(&mut fastrand::Rng) -> Stack,
+    in_doubt: fn(&Wires, Tick) -> Option<Tick>,
 ) {
     let mut whole_ones = 0;
-    for seed in seeds_of(seeds) {
+    for seed in seeds_of(0..seeds) {
         let mut r = fastrand::Rng::with_seed(seed);
         let w = Few {
             of: wire(&mut r),
@@ -247,11 +284,15 @@ fn cut_short(
                 short.of.end = at + 11;
             }
             let (early, _) = run(&short);
+            let doubt = in_doubt(&w.of, at).unwrap_or(Tick::MAX);
             for &a in &ids {
                 let (schema, whole) = (&early.definition(a).schema, pass.store(a).items());
                 let claimed = early.store(a).items().values().filter(|i| {
                     let summary = schema.kind(i.id.kind).is_some_and(|k| k.summary);
-                    i.status == Some(Status::Complete) && i.cut.is_none() && !summary
+                    i.status == Some(Status::Complete)
+                        && i.cut.is_none()
+                        && !summary
+                        && i.start < doubt
                 });
                 for i in claimed {
                     whole_ones += 1;
@@ -309,6 +350,26 @@ fn perturb(r: &mut fastrand::Rng, mut w: Wires) -> Wires {
     w
 }
 
+/// Lines put away from their level for fewer than `least` ticks here and there.
+fn pulsed(r: &mut fastrand::Rng, mut w: Wires, least: Tick) -> Wires {
+    for l in &mut w.lines {
+        for _ in 0..r.usize(0..=20) {
+            let at = r.i64(1..=w.end.max(1));
+            l.edges.extend([at, at + r.i64(1..least)]);
+        }
+        l.edges.sort_unstable();
+        // Two at one tick are none.
+        let mut once: Vec<Tick> = vec![];
+        for &e in &l.edges {
+            if once.pop_if(|last| *last == e).is_none() {
+                once.push(e);
+            }
+        }
+        l.edges = once;
+    }
+    w
+}
+
 fn uart_wire(r: &mut fastrand::Rng) -> Wires {
     let mut s = Sender::new(N81, [3.3, 8.68, 40.0][r.usize(..3)], 4.0);
     for _ in 0..r.usize(2..60) {
@@ -316,6 +377,32 @@ fn uart_wire(r: &mut fastrand::Rng) -> Wires {
         s.idle((r.f64() * 20.0 - 10.0).max(0.0));
     }
     let w = s.wires(2.0);
+    match r.bool() {
+        true => w,
+        false => perturb(r, w),
+    }
+}
+
+/// Frames of both formats, broken ones and flags among them, at a few ticks a bit or many.
+fn can_bus(r: &mut fastrand::Rng) -> Wires {
+    let bit = [[2000.0, 500.0], [400.0, 57.0], [100.0, 50.0]][r.usize(..3)];
+    let mut bus = can_wire::Bus::new(bit, 12.0);
+    for _ in 0..r.usize(2..25) {
+        let f = can_wire::random(r, true);
+        match r.u8(0..10) {
+            0 => bus.broken(&f, r.usize(1..40), r.f64() * 13.0),
+            1 => {
+                bus.send(&f);
+                bus.at -= r.f64() * 3.0 * bit[0];
+                bus.hold(false, 6.0);
+                bus.idle(r.f64() * 14.0);
+            }
+            2 => bus.bits(&f.bits(false).0),
+            _ => bus.send(&f),
+        }
+        bus.idle([0.0, 0.0, r.f64() * 20.0][r.usize(..3)]);
+    }
+    let w = bus.wires(2.0);
     match r.bool() {
         true => w,
         false => perturb(r, w),
@@ -372,8 +459,26 @@ fn uneven(r: &mut fastrand::Rng, mut w: Wires) -> Wires {
 }
 
 fn swd_wire(r: &mut fastrand::Rng) -> Wires {
-    let w = wires(&bits(&transfers(r)).0, r.i64(2..=20));
+    let b = bits(&transfers(r)).0;
+    // Half start where the session does, and half somewhere in its first transfers.
+    let from = if r.bool() {
+        0
+    } else {
+        r.usize(..100.min(b.len()))
+    };
+    let w = wires(&b[from..], r.i64(2..=20));
     spoilt(r, w)
+}
+
+/// Where SWD can still take a transfer cut from the input's last stretch for another, with more of it:
+/// the stretch's start, where it has few of the clock's rises. A first transfer in doubt begins among
+/// its first 52, and two more follow it, each after 50 idle bits at most.
+fn swd_in_doubt(w: &Wires, cut: Tick) -> Option<Tick> {
+    let gaps = w.lines.iter().flat_map(|l| &l.gaps);
+    let from = gaps.map(|g| g.end).filter(|&t| t < cut).max().unwrap_or(0);
+    let edges = w.lines[0].edges.iter();
+    let rises = edges.filter(|&&e| from <= e && e < cut).count() / 2;
+    (rises <= 4 * 52 + 2 * 50).then_some(from)
 }
 
 /// `of`, a stack's wires, with time stretched here and there, and spoilt.
@@ -397,6 +502,17 @@ fn layer(factory: Factory, settings: Vec<(&'static str, Setting)>, on: Option<us
 
 fn ns(n: u64) -> Setting {
     Setting::Time(Time::ns(n))
+}
+
+fn can_layers(r: &mut fastrand::Rng) -> Stack {
+    let bit = [[2000.0, 500.0], [400.0, 57.0], [100.0, 50.0]][r.usize(..3)];
+    vec![layer(can::factory(), can_wire::rates(bit), None)]
+}
+
+#[test]
+fn cans_windows_and_checkpoints_give_what_its_pass_does() {
+    let n = holds("CAN", 60, can_bus, can_layers);
+    assert!(n[0] > 500, "{n:?}");
 }
 
 #[test]
@@ -460,6 +576,64 @@ fn i2cs_windows_and_checkpoints_give_what_its_pass_does() {
         vec![layer(i2c::factory(), settings, None)]
     });
     assert!(n[0] > 2_000, "{n:?}");
+}
+
+#[test]
+fn spis_windows_and_checkpoints_give_what_its_pass_does() {
+    let wire = |r: &mut fastrand::Rng| {
+        let w = spi_wire::mixed(r);
+        match r.bool() {
+            true => w,
+            false => perturb(r, w),
+        }
+    };
+    let n = holds("SPI", 120, wire, |r| {
+        let name = |n: &str| Setting::Name(n.to_owned().into());
+        let mode = ["measured", "measured", "0", "1", "2", "3"][r.usize(..6)];
+        let together = ["measured", "flash commands", "always"][r.usize(..3)];
+        let settings = vec![
+            ("mode", name(mode)),
+            ("bits", Setting::Int([8, 8, 16, 32][r.usize(..4)])),
+            ("active_high", Setting::Flag(r.u8(..4) == 0)),
+            ("together", name(together)),
+        ];
+        // Flash commands have 8 bits.
+        let settings = match together {
+            "flash commands" => settings.into_iter().filter(|s| s.0 != "bits").collect(),
+            _ => settings,
+        };
+        vec![layer(spi::factory(), settings, None)]
+    });
+    assert!(n[0] > 2_000, "{n:?}");
+}
+
+/// SMBus messages, a third of them with edges dropped and added.
+fn smbus_wire(r: &mut fastrand::Rng) -> Wires {
+    let w = sent::smbus(r);
+    match r.u8(..3) {
+        0 => perturb(r, w),
+        _ => w,
+    }
+}
+
+#[test]
+fn smbuss_windows_and_checkpoints_give_what_its_pass_does() {
+    let n = holds("SMBus", 120, smbus_wire, |r| {
+        let name = |of: &[&'static str], k: usize| Setting::Name(of[k].into());
+        let pec = name(&["not said", "none", "listed", "all"], r.usize(..4));
+        let blocks = name(&["not said", "none", "listed"], r.usize(..3));
+        let settings = vec![
+            ("pec", pec),
+            ("pec_devices", Setting::List(vec![0x0B])),
+            ("blocks", blocks),
+            ("block_commands", Setting::List((0x0B00..0x0B80).collect())),
+        ];
+        vec![
+            layer(i2c::factory(), vec![], None),
+            layer(smbus::factory(), settings, Some(0)),
+        ]
+    });
+    assert!(n[1] > 800, "{n:?}");
 }
 
 /// ADIv5 on the decoder at `on`, whose transfers it reads, and MEM-AP on it.
@@ -548,25 +722,32 @@ fn cjtags_windows_and_checkpoints_give_what_its_pass_does() {
 #[test]
 fn an_input_cut_short_gives_nothing_as_whole_that_the_longer_one_lacks() {
     // At the rate given: one measured from less of the line can be another.
-    cut_short("UART", 60, uart_wire, |r| {
-        let baud = [115_207_373, 303_030_303, 25_000_000][r.usize(..3)];
-        vec![layer(
-            uart::factory(),
-            vec![("baud", Setting::Int(baud))],
-            None,
-        )]
-    });
-    cut_short("SWD", 60, swd_wire, swd_layers);
+    cut_short(
+        "UART",
+        60,
+        uart_wire,
+        |r| {
+            let baud = [115_207_373, 303_030_303, 25_000_000][r.usize(..3)];
+            vec![layer(
+                uart::factory(),
+                vec![("baud", Setting::Int(baud))],
+                None,
+            )]
+        },
+        |_, _| None,
+    );
+    cut_short("SWD", 60, swd_wire, swd_layers, swd_in_doubt);
+    cut_short("CAN", 60, can_bus, can_layers, |_, _| None);
     let wire = |r: &mut fastrand::Rng| {
         let w = sent::jtag(r);
         spoilt(r, w)
     };
-    cut_short("JTAG", 60, wire, jtag_layers);
+    cut_short("JTAG", 60, wire, jtag_layers, |_, _| None);
     let wire = |r: &mut fastrand::Rng| {
         let w = sent::cjtag(r);
         spoilt(r, w)
     };
-    cut_short("cJTAG", 6, wire, cjtag_layers);
+    cut_short("cJTAG", 6, wire, cjtag_layers, |_, _| None);
 }
 
 #[test]
@@ -607,6 +788,16 @@ inputs = { transfers = { analysis = "swd" } }
 /// Any window derives from the checkpoints of a chain's record as the pass has it.
 #[test]
 fn a_records_checkpoints_give_what_its_pass_does() {
+    a_record_gives_its_pass(None);
+}
+
+/// So it is with short pulses ignored, which the record's settings say.
+#[test]
+fn a_record_with_short_pulses_ignored_gives_what_its_pass_does() {
+    a_record_gives_its_pass(Some(3));
+}
+
+fn a_record_gives_its_pass(least: Option<Tick>) {
     let sent: Vec<T> = (0..400u32)
         .map(|k| match k % 3 {
             0 => ap_write(0x4, k),
@@ -619,15 +810,33 @@ fn a_records_checkpoints_give_what_its_pass_does() {
         start: w.end / 2,
         end: w.end / 2 + 5_000,
     };
+    if let Some(least) = least {
+        w = pulsed(&mut fastrand::Rng::with_seed(3), w, least);
+        let kept = |e: &Tick| !(gap.start..=gap.end).contains(e);
+        w.lines.iter_mut().for_each(|l| l.edges.retain(kept));
+    }
     w.lines.iter_mut().for_each(|l| l.gaps.push(gap));
     let file = tickwave_file(&w, &["SWCLK", "SWDIO"]);
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap());
-    let recipe = Recipe::parse(RECIPE).unwrap();
+    let mut recipe = Recipe::parse(RECIPE).unwrap();
+    if let Some(least) = least {
+        let ignored = (PULSE_AT_LEAST.to_owned(), ns(least as u64));
+        recipe.analyses[0].settings.push(ignored);
+    }
     let mut options = record::Options::default();
     options.spacing = 1 << 11;
     let write = || record::write_with(&rec, &recipe, &registry(), options).unwrap();
     let written = write();
     assert_eq!(written.record, write().record, "the same each time");
+    let said = |n: &str| {
+        (written.head.analyses[0].settings.iter()).find_map(|s| (s.0 == n).then_some(&s.1))
+    };
+    let ignored = least.map(decode_record::Setting::Time);
+    assert_eq!(
+        said(PULSE_AT_LEAST),
+        ignored.as_ref(),
+        "held only where given"
+    );
     let checkpoints = &written.chains[0].checkpoints;
     assert!(checkpoints.len() > 10, "{}", checkpoints.len());
     assert_eq!(written.stats.left_out, 0);
@@ -673,8 +882,8 @@ impl WireDecoder for Stops {
         (**swd::factory().definition()).clone()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, escapement_tickwave_decode::Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> u64 {

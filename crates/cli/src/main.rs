@@ -985,9 +985,23 @@ fn main() -> std::process::ExitCode {
             std::process::ExitCode::from(status)
         }
         Err(e) => {
-            eprintln!("Error: {e:?}");
+            eprintln!("Error: {}", with_causes(&e));
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+/// `e` and its causes, but for a cause the message before it ends with.
+fn with_causes(e: &anyhow::Error) -> String {
+    let mut said: Vec<String> = vec![];
+    for cause in e.chain().map(ToString::to_string) {
+        if said.last().is_none_or(|before| !before.ends_with(&cause)) {
+            said.push(cause);
+        }
+    }
+    match &said[..] {
+        [] | [_] => said.concat(),
+        [first, causes @ ..] => format!("{first}\n\nCaused by:\n    {}", causes.join("\n    ")),
     }
 }
 

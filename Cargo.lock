@@ -1760,6 +1760,7 @@ dependencies = [
  "clap",
  "escapement-tickwave-bench",
  "escapement-tickwave-format",
+ "fastrand",
  "foldhash 0.2.0",
  "indicatif",
  "lru",

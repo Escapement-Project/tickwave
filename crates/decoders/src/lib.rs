@@ -1,11 +1,12 @@
 //! tickwave's reference protocol decoders, written against `escapement-tickwave-decode`'s public
 //! contract alone, as a decoder loaded at run time would be: SWD, with ADIv5 and MEM-AP stacked on
 //! it and its sessions summarised on it, JTAG, with JTAG-DP stacked on it and ADIv5 on that,
-//! cJTAG, one direction of a UART, I2C, and a clock on any channel. With the `recipe` feature,
-//! `recipe::registry` holds them, for a host binding `[[decode]]` tables, with presets of whole
-//! stacks and of a UART's two directions.
+//! cJTAG, one direction of a UART, I2C, with SMBus stacked on it, SPI, and a clock on any channel.
+//! With the `recipe` feature, `recipe::registry` holds them, for a host binding `[[decode]]` tables,
+//! with presets of whole stacks and of a UART's two directions.
 
 pub mod adiv5;
+pub mod can;
 pub mod cjtag;
 pub mod clock;
 pub mod i2c;
@@ -14,6 +15,8 @@ pub mod jtagdp;
 #[cfg(feature = "recipe")]
 pub mod recipe;
 pub mod sessions;
+pub mod smbus;
+pub mod spi;
 pub mod swd;
 pub mod uart;
 
@@ -105,6 +108,7 @@ mod tests {
     #[test]
     fn every_port_setting_and_input_says_what_it_is() {
         let defs = [
+            can::factory(),
             swd::factory(),
             jtag::factory(),
             cjtag::factory(),
@@ -114,8 +118,12 @@ mod tests {
             sessions::factory(),
             uart::factory(),
             i2c::factory(),
+            smbus::factory(),
+            spi::factory(),
             clock::factory(),
         ];
+        #[cfg(feature = "recipe")]
+        assert_eq!(defs.len(), recipe::registry().decoders.len());
         for d in defs.iter().map(|f| f.definition()) {
             for p in &d.ports {
                 assert!(p.about.is_some(), "{} port {}", d.name, p.name);

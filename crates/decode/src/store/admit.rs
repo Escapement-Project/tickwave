@@ -5,7 +5,7 @@ use super::{Closed, Field, Item, Open, Refused, Store, hands_over, meets};
 use crate::{
     contract::{Batch, Cut, Giving, Held, ItemRec, Out, Val},
     output::{Element, FieldId, Id, MAX_LINKS, Ref, Span, Status, Tick, Value},
-    schema::{ElementType, FieldType, KindDecl, MAX_SEQUENCES, Mismatch, Resolved, Schema},
+    schema::{FieldType, KindDecl, MAX_SEQUENCES, Mismatch, Resolved, Schema},
 };
 use foldhash::HashMap;
 use std::collections::VecDeque;
@@ -176,10 +176,7 @@ impl Made {
             let seq = q.seq.0;
             let decl = (kind.sequences.get(usize::from(seq)))
                 .ok_or(Mismatch::Sequence { kind: k, seq })?;
-            let most = match &decl.element {
-                ElementType::Bit => 1,
-                ElementType::Name(names) => names.len().saturating_sub(1),
-            };
+            let most = decl.element.most();
             let elements = q.elements.of(&b.elements);
             let (mut start, mut end, mut value) = (Tick::MAX, Tick::MIN, 0);
             let mut backwards = false;

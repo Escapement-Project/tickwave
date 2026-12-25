@@ -513,7 +513,10 @@ fn bind(
         let lines = Lines::of(&schema);
         let sought = schema.kinds.iter().enumerate().map(|(k, kind)| {
             let id = KindId(u16::try_from(k).unwrap_or(u16::MAX));
-            lines.as_ref().map_or(!kind.summary, |l| l.reads(id))
+            match lines.is_empty() {
+                true => !kind.summary,
+                false => lines.iter().any(|l| l.kind() == id),
+            }
         });
         let sought = sought.collect();
         let inputs = analysis.map_or(&[][..], |a| &a.inputs[..]);
@@ -906,7 +909,7 @@ pub(crate) mod tests {
     use escapement_tickwave_decode::recipe::Entry;
     use escapement_tickwave_decode::{
         Bound, Cut, Definition, Factory, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl,
-        LinkId, LinkTo, Notation, Out, State, Stop, Val, Wire, WireDecoder, field, name,
+        LinkId, LinkTo, Notation, Out, Refusal, State, Stop, Val, Wire, WireDecoder, field, name,
     };
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, Kept, Shaping, SourceFormat, SourceHeader,
@@ -939,8 +942,8 @@ pub(crate) mod tests {
             H::definition()
         }
 
-        fn bind(_: &Bound) -> Self {
-            Self(std::marker::PhantomData)
+        fn bind(_: &Bound) -> Result<Self, Refusal> {
+            Ok(Self(std::marker::PhantomData))
         }
 
         fn start(&self, from: Option<Tick>) -> Self::State {

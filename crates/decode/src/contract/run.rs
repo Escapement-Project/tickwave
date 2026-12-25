@@ -5,7 +5,7 @@
 //! A [`Host`](crate::Host) makes its runs with the [`Factory`](crate::Factory) it is given.
 
 use super::{
-    Breach, Broke, Cut, Edge, EdgeDecoder, Got, StackedDecoder, Wire, WireDecoder,
+    Breach, Broke, Cut, Edge, EdgeDecoder, Got, Refusal, StackedDecoder, Wire, WireDecoder,
     out::{Giving, Ids},
     state,
     wire::{Levels, Origin, Stage, Waits},
@@ -85,7 +85,7 @@ pub struct Input<'a> {
 }
 
 /// Where a call left a wire run.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Answer {
     /// The edges its frames took and the read under way let go of, and how far that took it.
     pub taken: usize,
@@ -100,7 +100,7 @@ pub struct Answer {
 }
 
 /// Why a call of a wire run ended.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Stopped {
     /// It wants more input.
     More,
@@ -146,13 +146,13 @@ macro_rules! run {
 
         impl<D: $decoder> $run<D> {
             /// A run from the recording's start, or from the middle of it.
-            pub fn new(bound: &Bound, from: Option<Tick>) -> Self {
-                let decoder = D::bind(bound);
-                Self {
+            pub fn new(bound: &Bound, from: Option<Tick>) -> Result<Self, Refusal> {
+                let decoder = D::bind(bound)?;
+                Ok(Self {
                     state: decoder.start(from),
                     decoder,
                     kept: Kept::default(),
-                }
+                })
             }
         }
 
@@ -203,6 +203,77 @@ run!(
     begins: Tick::min
 );
 
+/// The run of a decoder whose `bind` refused. It stops where its input begins.
+pub struct Unfit(pub Refusal);
+
+impl Unfit {
+    fn at<T>(&self, at: Tick) -> Result<T, Broke> {
+        Err(Broke {
+            at,
+            why: self.0.0.clone(),
+        })
+    }
+}
+
+impl Run for Unfit {
+    fn begin(&mut self, at: Tick, _: &mut Batch) -> Result<(), Broke> {
+        self.at(at)
+    }
+
+    /// Before its input begins it has no state.
+    fn save(&self, _: &mut Vec<u8>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn load(&mut self, bytes: &[u8]) -> Result<(), String> {
+        match bytes {
+            [] => Ok(()),
+            _ => Err(self.0.to_string()),
+        }
+    }
+}
+
+impl WireRun for Unfit {
+    fn read(&mut self, input: &Input<'_>, _: &mut Batch) -> Answer {
+        let at = input.at;
+        Answer {
+            taken: 0,
+            at,
+            framed: false,
+            lets_go: None,
+            floor: at,
+            stop: Stopped::Broke(Broke {
+                at,
+                why: self.0.0.clone(),
+            }),
+        }
+    }
+
+    fn cut(&mut self, cut: Cut, _: Tick, _: &mut Batch) -> Result<Option<Tick>, Broke> {
+        self.at(cut.at)
+    }
+}
+
+impl ItemRun for Unfit {
+    fn items(
+        &mut self,
+        _: &[Reads],
+        of: &Batch,
+        from: usize,
+        _: &mut Batch,
+    ) -> Result<usize, Broke> {
+        self.at(of.items.get(from).map_or(0, |i| i.given))
+    }
+
+    fn cut(&mut self, cut: Cut, _: Tick, _: &mut Batch) -> Result<(), Broke> {
+        self.at(cut.at)
+    }
+
+    fn holds(&self) -> Option<Tick> {
+        None
+    }
+}
+
 /// Where the earliest of what a decoder holds back may start: past every tick, where it holds none.
 #[inline]
 fn earliest(held: Option<Tick>) -> Tick {
@@ -231,6 +302,11 @@ impl<D: WireDecoder> WireRun for OnFrames<D> {
         };
         let stop = loop {
             let frame = decoder.read(state, &mut wire);
+            // At the first wait for such a line, whatever input is at hand: more would change nothing.
+            if let Some(at) = waits.undeclared.get() {
+                let why = Breach::Undeclared;
+                break Stopped::Broke(Broke { at, why });
+            }
             // What a read makes of where the host's input stops is no frame: it's read again once
             // there is more. Nor is what one makes of a find that comes to the input's end.
             if waits.stage.get() == Stage::Starved {

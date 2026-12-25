@@ -9,8 +9,8 @@
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Options, Reading, Written};
 use escapement_tickwave_decode::{
-    Bound, Cause, Cut, CutBy, Definition, Factory, HostOptions, KindDecl, KindId, Out, Schema,
-    Status, Stop, Tick, Wire, WireDecoder,
+    Bound, Cause, Cut, CutBy, Definition, Factory, HostOptions, KindDecl, KindId, Out, Refusal,
+    Schema, Status, Stop, Tick, Wire, WireDecoder,
 };
 use escapement_tickwave_view::format::decode_record;
 use escapement_tickwave_view::format::header::{
@@ -76,8 +76,8 @@ impl<const FAR: bool> WireDecoder for Spans<FAR> {
             .with_ports(["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}
@@ -130,8 +130,8 @@ impl WireDecoder for Rests {
             .with_ports(["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}

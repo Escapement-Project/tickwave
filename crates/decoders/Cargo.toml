@@ -13,7 +13,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
-escapement-tickwave-decode = { version = "0.3.0", path = "../decode", features = ["record"] }
+escapement-tickwave-decode = { version = "0.3.0", path = "../decode", features = ["record", "testing"] }
 escapement-tickwave-format = { version = "0.3.0", path = "../format" }
 escapement-tickwave-import = { path = "../import" }
 escapement-tickwave-view = { version = "0.3.0", path = "../view" }

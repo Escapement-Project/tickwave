@@ -1,7 +1,7 @@
 // tickwave's site, built into dist/site/ and served under that subpath, as Pages will serve it under
 // /tickwave/. Expected values come from the converter's own report or by hand, not from the site.
 
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { menuItems } from "./menus.ts";
 import { readFileSync } from "node:fs";
 
@@ -558,7 +558,7 @@ test("the docs sit in the project's doc frame: every doc in a rail, this one's s
   // the reader is in their section.
   await expect(rail.locator("summary")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   expect(await rail.locator("details").evaluateAll((ds) => ds.map((d) => (d as HTMLDetailsElement).open))).toEqual([false, false, true, false, false]);
-  await expect(rail.locator('a:not([href^="#"])')).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "Format", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
+  await expect(rail.locator('a:not([href^="#"])')).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "How it works", "Format", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
   const sections = await page.locator(".doc :is(h2, h3)[id]").evaluateAll((hs) => hs.map((h) => `#${h.id}`));
   expect(sections).toContain("#blocks");
   expect(await rail.locator('a[href^="#"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual(sections);
@@ -583,7 +583,7 @@ test("the docs' index lists each doc under its group, and leads to it", async ({
   // Five groups, each under its heading.
   await expect(page.locator(".doc-groups > div h2.group")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   const items = page.locator(".doc-groups li");
-  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "Format", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
+  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "How it works", "Format", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
   await items.getByRole("link", { name: "Format" }).click();
   await expect(page).toHaveURL(/docs\/format\.html$/);
 });
@@ -825,7 +825,7 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     }
   }
   expect(failures).toEqual([]);
-  // The seventeen pages, each reached by a link.
+  // The eighteen pages, each reached by a link.
   expect([...pages.keys()].map((u) => u.slice(u.indexOf(SITE) + SITE.length)).sort()).toEqual([
     "docs/annotations.html",
     "docs/architecture.html",
@@ -837,6 +837,7 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     "docs/elements.html",
     "docs/format.html",
     "docs/getting-started.html",
+    "docs/how-it-works.html",
     "docs/index.html",
     "docs/native-viewer.html",
     "docs/render.html",
@@ -896,6 +897,231 @@ test("the page Elements opens with draws all four elements, from the release's f
   await expect(page.locator("tickwave-view")).toHaveAttribute("open", "");
 });
 
+const EXPLORERS = ["drawing", "fetching", "stack", "jump"];
+
+/** The page of the interactive figures, each of them started. */
+async function explorers(page: Page): Promise<(name: string) => Locator> {
+  await page.goto(`${SITE}docs/how-it-works.html`);
+  const figure = (name: string) => page.locator(`[data-figure="${name}"]`);
+  for (const name of EXPLORERS) {
+    await figure(name).scrollIntoViewIfNeeded();
+    await expect(figure(name)).toHaveAttribute("data-ready", "");
+  }
+  return figure;
+}
+
+test("How it works: its figures start as the reader comes to them, and take the room they had", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  for (const width of [1100, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    const heights = () => page.locator("[data-figure]").evaluateAll((fs) => fs.map((f) => (f as HTMLElement).offsetHeight));
+    await page.route("**/how-it-works.js", (r) => r.abort());
+    await page.goto(`${SITE}docs/how-it-works.html`);
+    await page.evaluate(() => document.fonts.ready);
+    const before = await heights();
+    await page.unroute("**/how-it-works.js");
+    await explorers(page);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await heights(), `at ${width} px`).toEqual(before);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("How it works: each figure answers the reader, and a plain wheel scrolls the page", async ({ page }) => {
+  // Each animation at its end, so the pass has gone by.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const figure = await explorers(page);
+  const part = (name: string, p: string) => figure(name).locator(`[data-part="${p}"]`);
+
+  // Drawing: from the whole recording to a window drawn from its edges, one for one, and back.
+  await expect(part("drawing", "edges")).toHaveText("200,733,032");
+  await part("drawing", "dive").click();
+  await expect(part("drawing", "ratio")).toHaveText("1");
+  await part("drawing", "whole").click();
+  await expect(part("drawing", "window")).toHaveText("29.5 s");
+  const trace = part("drawing", "trace");
+  await trace.hover();
+  const top = await page.evaluate(() => scrollY);
+  await page.mouse.wheel(0, 120);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(top);
+  await expect(part("drawing", "window")).toHaveText("29.5 s");
+  await trace.hover();
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -300);
+  await page.keyboard.up("Control");
+  await expect(part("drawing", "window")).not.toHaveText("29.5 s");
+
+  // Fetching: opening it is one request for the file's end, and a zoom asks for more.
+  await part("fetching", "open").click();
+  await expect(part("fetching", "open-n")).toHaveText("1");
+  await expect(part("fetching", "total")).toHaveText("36.2 KB");
+  await part("fetching", "view").focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press("+");
+  await expect(part("fetching", "total")).not.toHaveText("36.2 KB");
+  await expect(part("fetching", "open-n")).toHaveText("0");
+
+  // Decoders: nothing decoded at the start, a memory read further on.
+  const scrub = (share: number) => part("stack", "scrub").evaluate((e: HTMLInputElement, share) => {
+    e.value = String(Math.round(share * Number(e.max)));
+    e.dispatchEvent(new Event("input"));
+  }, share);
+  await scrub(0);
+  await expect(part("stack", "why")).toContainText("Nothing decoded yet");
+  await scrub(0.8);
+  await expect(part("stack", "why")).toContainText("read 0x00001C08 = 21014798");
+
+  // Checkpoints: a window from the last one before it, never more than one's worth of edges.
+  await expect(part("jump", "why")).toContainText("Exact.");
+  await part("jump", "jump").focus();
+  await page.keyboard.press("End");
+  await expect(part("jump", "again-n")).toHaveText("65,565");
+  await expect(part("jump", "all-n")).toHaveText("6,791,956");
+});
+
+test("How it works: nothing in a figure moves as its values change", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const width of [1100, 760, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    const figure = await explorers(page);
+    await page.evaluate(() => document.fonts.ready);
+    /** Where each part of a figure lies in it, but for the words a line of text holds. */
+    const places = (name: string) => figure(name).evaluate((f) => {
+      const from = f.getBoundingClientRect();
+      const parts = [f, ...f.querySelectorAll(".controls > *, canvas, table, tr, dl > div, dt, dd, .why, figcaption, figcaption p")];
+      return parts.map((e) => {
+        const r = e.getBoundingClientRect();
+        // To a hundredth of a pixel: Firefox gives the same layout a rounding apart.
+        return [e.localName, ...[r.left - from.left, r.top - from.top, r.width, r.height].map((v) => v.toFixed(2))].join(" ");
+      });
+    });
+    const still = async (name: string, what: string, act: () => Promise<unknown>) => {
+      const before = await places(name);
+      await act();
+      expect(await places(name), `${name}, ${what}, at ${width} px`).toEqual(before);
+    };
+    const key = (name: string, canvas: string, k: string) => figure(name).locator(`[data-part="${canvas}"]`).press(k);
+    for (let i = 0; i < 9; i++) for (const name of ["drawing", "fetching"]) await still(name, `zoom ${i}`, () => figure(name).getByRole("button", { name: "Zoom in" }).click());
+    for (const [name, canvas] of [["drawing", "trace"], ["fetching", "view"]]) for (const k of ["ArrowRight", "ArrowLeft", "-"]) await still(name, k, () => key(name, canvas, k));
+    await still("fetching", "opened again", () => figure("fetching").getByRole("button", { name: "Open it again" }).click());
+    for (let share = 0; share <= 20; share++) {
+      await still("stack", `${share} of 20 along`, () => figure("stack").locator('[data-part="scrub"]').evaluate((e: HTMLInputElement, share) => {
+        e.value = String((share / 20) * Number(e.max));
+        e.dispatchEvent(new Event("input"));
+        return new Promise((done) => requestAnimationFrame(done));
+      }, share));
+    }
+    await key("jump", "jump", "Home");
+    for (let i = 0; i < 77; i += 5) await still("jump", `stretch ${i}`, () => key("jump", "jump", "PageDown"));
+    await still("jump", "with a record", () => figure("jump").getByLabel("The file carries a decode record").check());
+  }
+});
+
+test("How it works: the wires follow the pointer, pixel for pixel, and don't step from item to item", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const figure = await explorers(page);
+  for (const [name, canvas, y] of [["stack", "tracks", 34], ["jump", "jump", 141]] as const) {
+    const wires = figure(name).locator(`[data-part="${canvas}"]`);
+    await wires.scrollIntoViewIfNeeded();
+    /** A row of the clock's wire. */
+    const row = () => wires.evaluate((el: HTMLCanvasElement, y) => new Promise<number[]>((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const scale = el.width / el.clientWidth;
+      const { data } = el.getContext("2d")!.getImageData(0, Math.round(y * scale), el.width, 1);
+      done(Array.from({ length: el.width }, (_, x) => data[4 * x]));
+    }))), y);
+    const box = (await wires.boundingBox())!;
+    await page.mouse.move(box.x + 300, box.y + y);
+    await page.mouse.down();
+    // Past what tells a drag from a tap.
+    await page.mouse.move(box.x + 305, box.y + y);
+    let before = await row();
+    for (let k = 1; k <= 8; k++) {
+      await page.mouse.move(box.x + 305 + 3 * k, box.y + y);
+      const after = await row();
+      const by = Math.round((3 * after.length) / box.width);
+      const [from, to] = [Math.round(after.length * 0.1), Math.round(after.length * 0.6)];
+      const off = (shift: number) => after.slice(from, to).filter((v, x) => Math.abs(v - before[from + x - shift]) > 40).length;
+      expect(off(by), `${name}, move ${k}`).toBeLessThan((to - from) * 0.05);
+      expect(off(0), `${name}, move ${k}`).toBeGreaterThan((to - from) * 0.05);
+      before = after;
+    }
+    await page.mouse.up();
+  }
+});
+
+test("How it works: each wire of the fetching figure has its own colour", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("face", "day"));
+  const figure = await explorers(page);
+  const view = figure("fetching").locator('[data-part="view"]');
+  await expect(figure("fetching").locator('[data-part="total"]')).toHaveText("36.2 KB");
+  // The swatch beside each row's name.
+  const seen = () => view.evaluate((canvas: HTMLCanvasElement) => {
+    const scale = canvas.width / canvas.clientWidth;
+    const pen = canvas.getContext("2d")!;
+    const hex = (d: ArrayLike<number>) => `#${[d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    return [0, 1, 2].map((k) => hex(pen.getImageData(Math.round(6 * scale), Math.round((20 + k * 58 + 10) * scale), 1, 1).data));
+  });
+  await expect.poll(seen).toEqual(["#0f8a6c", "#2a78d6", "#47525c"]);
+});
+
+test("How it works: the fetching figure goes down to single edges at a flag, and says why it stops elsewhere", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const figure = await explorers(page);
+  const view = figure("fetching").locator('[data-part="view"]');
+  const note = figure("fetching").locator('[data-part="note"]');
+  /** How often the clock's row crosses its middle: its edges, once they stand apart. */
+  const edges = () => view.evaluate((canvas: HTMLCanvasElement) => {
+    const scale = canvas.width / canvas.clientWidth;
+    const { data } = canvas.getContext("2d")!.getImageData(0, Math.round((20 + 20 + 16) * scale), canvas.width, 1);
+    let [n, was] = [0, false];
+    for (let x = 0; x < canvas.width; x++) {
+      const at = 4 * x;
+      const line = Math.abs(data[at] - data[0]) + Math.abs(data[at + 1] - data[1]) + Math.abs(data[at + 2] - data[2]) > 120;
+      if (line && !was) n++;
+      was = line;
+    }
+    return n;
+  });
+  const dive = figure("fetching").getByRole("button", { name: "Zoom in" });
+  for (let i = 0; i < 4; i++) await dive.click();
+  await expect.poll(edges).toBeGreaterThan(20);
+  for (let i = 0; i < 2; i++) await dive.click();
+  await expect.poll(edges).toBeLessThan(5);
+  await expect(note).toBeHidden();
+
+  await figure("fetching").getByRole("button", { name: "Whole recording" }).click();
+  const box = (await view.boundingBox())!;
+  await page.mouse.move(box.x + 0.3 * box.width, box.y + 60);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 25; i++) await page.mouse.wheel(0, -500);
+  await page.keyboard.up("Control");
+  await expect(note).toBeVisible();
+});
+
+test("How it works: a window ahead of the pass is provisional, and a decode record makes it exact", async ({ page }) => {
+  const figure = await explorers(page);
+  const why = figure("jump").locator('[data-part="why"]');
+  await figure("jump").getByRole("button", { name: "Run the pass again" }).click();
+  await expect(why).toContainText("Provisional.");
+  await figure("jump").getByLabel("The file carries a decode record").check();
+  await expect(why).toContainText("Exact.");
+});
+
+test("How it works: a still stands in for each figure without scripts, or where its data doesn't come", async ({ browser, page, baseURL }) => {
+  const stills = 'article img.face-day[src^="img/how-it-works/"]';
+  const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
+  const plain = await context.newPage();
+  await plain.goto(`${SITE}docs/how-it-works.html`);
+  await expect(plain.locator(stills)).toHaveCount(4);
+  await expect(plain.locator(".explorer").first()).toBeHidden();
+  await context.close();
+  await page.route("**/how-it-works/*.gz", (r) => r.fulfill({ status: 404 }));
+  // The first is near enough the top to start at once.
+  await page.goto(`${SITE}docs/how-it-works.html`);
+  await expect(page.locator(stills).first()).toBeVisible();
+});
+
 test("the docs carry FORMAT.md's and ANNOTATIONS.md's headings", async ({ page }) => {
   for (const [file, path] of [
     ["../FORMAT.md", "docs/format.html"],
@@ -915,6 +1141,7 @@ const PAGES = [
   ["docs", "docs/index.html"],
   ["getting-started", "docs/getting-started.html"],
   ["elements", "docs/elements.html"],
+  ["how-it-works", "docs/how-it-works.html"],
   ["format", "docs/format.html"],
   ["sidecar", "docs/annotations.html"],
   ["converter", "docs/converter.html"],

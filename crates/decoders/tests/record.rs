@@ -12,8 +12,8 @@ use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, At, Fault, Options, Reading};
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Cut, Definition, Edge, EdgeDecoder, Factory, Got, Host, HostOptions, Id,
-    InputDecl, Item, KindDecl, KindId, Mode, Out, Schema, Setting, Span, StackedDecoder, Tick,
-    Time, UpstreamDecl, name,
+    InputDecl, Item, KindDecl, KindId, Mode, Out, Refusal, Schema, Setting, Span, StackedDecoder,
+    Tick, Time, UpstreamDecl, name,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::decode_record as rec;
@@ -413,8 +413,8 @@ impl EdgeDecoder for Late {
             .with_ports(["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> Lately {
@@ -459,8 +459,8 @@ impl StackedDecoder for Behind {
             .with_inputs([pulses])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> Option<Tick> {

@@ -1,7 +1,7 @@
 # Getting started
 
 tickwave shows logic and mixed-signal captures in your browser, and decodes the protocols they
-carry, such as SWD, JTAG, cJTAG, UART and I2C. Below, you'll open a recording of a debug probe
+carry, such as SWD, JTAG, cJTAG, UART, I2C and SPI. Below, you'll open a recording of a debug probe
 attaching to a target, decode its SWD traffic, find the first read the probe made and cite it from a
 page. Then you'll convert a capture of your own with `tickwave`, the command-line program.
 

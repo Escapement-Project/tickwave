@@ -26,6 +26,12 @@ recipe = ["wire"]
 # The decode record: a chain's checkpoint as data and back, and the pass that writes a record of a
 # recipe over a recording.
 record = ["recipe"]
+# For a decoder's own tests: input written in memory, and checks that need no expected answers.
+testing = []
 
 [dev-dependencies]
 fastrand = "2.5.0"
+
+[[test]]
+name = "testing"
+required-features = ["testing"]

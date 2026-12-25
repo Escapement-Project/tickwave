@@ -1,0 +1,18 @@
+<figure class="explorer" data-figure="jump">
+<div class="controls">
+<button type="button" class="button" data-part="again">Run the pass again</button>
+<label class="check"><input type="checkbox" data-part="record"> The file carries a decode record</label>
+</div>
+<canvas data-part="jump" style="height: 414px" tabindex="0" role="slider" aria-label="Which window to decode"></canvas>
+<dl class="readouts">
+<div><dt>Started from</dt><dd data-part="from"></dd></div>
+<div class="read"><dt>Edges taken again</dt><dd data-part="again-n"></dd></div>
+<div><dt>From the beginning</dt><dd data-part="all-n"></dd></div>
+<div><dt>The pass is at</dt><dd data-part="pass"></dd></div>
+</dl>
+<p class="why" data-part="why" aria-live="off"></p>
+<figcaption>
+<p>Drag along the recording, or drag the wires themselves. The pass is slowed down to watch.</p>
+<p>The page carries 77 short stretches of the recording, and runs one into the next with a break between. Each was decoded by the real host, once from its checkpoint and once ahead of the pass.</p>
+</figcaption>
+</figure>

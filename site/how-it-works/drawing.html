@@ -1,0 +1,18 @@
+<figure class="explorer" data-figure="drawing">
+<div class="controls">
+<button type="button" class="button" data-part="dive">Zoom in</button>
+<button type="button" class="button" data-part="whole">Whole recording</button>
+</div>
+<canvas data-part="trace" style="height: 412px" tabindex="0" role="application" aria-label="A clock's trace, twelve of its pixel columns enlarged, and the overview levels under them. Arrow keys pan and zoom."></canvas>
+<dl class="readouts">
+<div><dt>Window</dt><dd data-part="window">29.5 s</dd></div>
+<div><dt>Edges in it</dt><dd data-part="edges">200,733,032</dd></div>
+<div class="read"><dt>Drawn from</dt><dd data-part="read">879 buckets</dd></div>
+<div><dt>Edges each stands for</dt><dd data-part="ratio">228,000</dd></div>
+</dl>
+<canvas data-part="chart" style="height: 236px" tabindex="0" role="slider" aria-label="Zoom"></canvas>
+<figcaption>
+<p class="hints"><span data-part="hint">Drag the green dot to zoom, or the trace to pan. Ctrl or ⌘ with the wheel, or a pinch, zooms about the pointer.</span><span data-part="note" role="status">This page carries the edges themselves only at the flags, to stay small. Tap a flag to go all the way in there.</span></p>
+<p>A bucket is shaded by how fast its edges come, and its line stands at the share of its time the wire spent high. Away from the flags, the count of edges is worked out from the finest buckets.</p>
+</figcaption>
+</figure>

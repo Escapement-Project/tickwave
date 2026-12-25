@@ -143,7 +143,7 @@ impl Ran {
 
     /// The rule it broke.
     pub fn why(&self) -> Option<Breach> {
-        self.broke.map(|b| b.why)
+        self.broke.as_ref().map(|b| b.why.clone())
     }
 
     pub fn cuts(&self) -> Vec<Cut> {
@@ -212,8 +212,8 @@ macro_rules! plain {
             crate::contract::tests::kit::blank()
         }
 
-        fn bind(_: &crate::Bound) -> Self {
-            Self
+        fn bind(_: &crate::Bound) -> Result<Self, crate::Refusal> {
+            Ok(Self)
         }
     };
 }
@@ -227,11 +227,11 @@ pub fn bound() -> Bound {
 pub type Make<'a> = &'a dyn Fn() -> Box<dyn run::WireRun>;
 
 pub fn frames<D: WireDecoder>() -> Box<dyn run::WireRun> {
-    Box::new(OnFrames::<D>::new(&bound(), None))
+    Box::new(OnFrames::<D>::new(&bound(), None).unwrap())
 }
 
 pub fn edges<D: EdgeDecoder>() -> Box<dyn run::WireRun> {
-    Box::new(OnEdges::<D>::new(&bound(), None))
+    Box::new(OnEdges::<D>::new(&bound(), None).unwrap())
 }
 
 /// A stacked decoder as its host carries it: what it reads, its run, what that gave.
@@ -287,7 +287,7 @@ pub fn stacked<D: StackedDecoder>(
     lines: &Lines,
     how: Ways,
 ) -> (Ran, Ran) {
-    let on: fn() -> Box<dyn ItemRun> = || Box::new(OnItems::<D>::new(&bound(), None));
+    let on: fn() -> Box<dyn ItemRun> = || Box::new(OnItems::<D>::new(&bound(), None).unwrap());
     let mut up = Stacked {
         reads,
         run: on(),

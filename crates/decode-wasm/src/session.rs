@@ -8,7 +8,8 @@
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
-    AnalysisId, Decimal, Id, Item, KindId, Schema, SeqId, Setting, SettingDecl, SettingType, Tick,
+    AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, Schema, SeqId, Setting,
+    SettingDecl, SettingType, Tick,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
@@ -21,7 +22,7 @@ use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
     END_UNKNOWN, Found, Index, Kept, Lanes, READ_AT_MOST, Row, candidates, driver_paint,
-    every_cell, hover, label, part_texts, spans, summary_rows, unknown_end, wrapped,
+    every_cell, hover, label, named_texts, part_texts, spans, summary_rows, unknown_end, wrapped,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -288,9 +289,12 @@ impl Session {
             .map(|e| {
                 let d = e.definition();
                 let ports: Vec<Json> = (d.ports.iter())
-                    .map(|p| json!({"name": p.name.as_ref(), "optional": p.optional, "about": p.about.as_deref()}))
+                    .map(|p| json!({"name": p.name.as_ref(), "called": p.called(), "optional": p.optional, "about": p.about.as_deref()}))
                     .collect();
-                json!({"name": d.name.as_ref(), "version": d.version, "label": e.label, "wire": d.wire_input().is_some(), "ports": ports})
+                let lines: Vec<Json> = (d.lines.iter())
+                    .map(|l| json!({"name": l.name, "counts": l.counts, "first": l.places().start}))
+                    .collect();
+                json!({"name": d.name.as_ref(), "version": d.version, "label": e.label, "wire": d.wire_input().is_some(), "ports": ports, "lines": lines})
             })
             .collect();
         let presets: Vec<&str> = (self.registry.presets.iter())
@@ -459,6 +463,21 @@ impl Session {
         // Each row of more than one lane, named or not, by its first lane and its lanes.
         let spans: Vec<(usize, usize)> =
             (spans(&rows).iter()).map(|l| (l.start, l.len())).collect();
+        // Each row that draws its items' parts and bits, by its name and the first lane of each row
+        // whose items' it draws.
+        let wire = lane.reads.is_none();
+        let bits: Vec<(&str, Vec<usize>)> = (lane.schema.bits_rows().enumerate())
+            .filter(|_| wire)
+            .map(|(n, name)| {
+                let of = |kind: &KindDecl| lane.schema.bits_row(kind.row) == Some(n);
+                let mut drawn: Vec<usize> = (lane.schema.kinds.iter().zip(&rows))
+                    .filter_map(|(kind, l)| of(kind).then_some(l.start))
+                    .collect();
+                drawn.sort_unstable();
+                drawn.dedup();
+                (name, drawn)
+            })
+            .collect();
         let values: BTreeMap<String, Setting> = held(def, bound).into_iter().collect();
         // The recording's tables' settings; none where they hold no analysis of this one's id.
         let tabled = r.settings_in_bound(k, &self.bound_recipe);
@@ -494,6 +513,9 @@ impl Session {
                     .collect()
             });
         let kinds: Vec<&str> = lane.schema.kinds.iter().map(|k| k.name.as_ref()).collect();
+        let texts: Vec<Json> = (named_texts(&lane.name, &lane.schema).into_iter())
+            .map(|(kind, name)| json!([kind.0, name]))
+            .collect();
         let roles: Vec<&str> = lane.schema.roles.iter().map(|r| r.as_ref()).collect();
         let (from, why) = match r.origin(k) {
             Origin::Record => ("record", None),
@@ -506,12 +528,12 @@ impl Session {
             "version": def.version,
             "reads": lane.reads,
             "lanes": lanes,
-            "parts": lane.reads.is_none(),
+            "bits": bits,
             "rows": named,
             "spans": spans,
             "kinds": kinds,
             "roles": roles,
-            "text": lane.schema.kinds.iter().any(|k| k.text.is_some()),
+            "texts": texts,
             "inputs": inputs,
             "settings": settings,
             "record": r.recorded(k),
@@ -1551,12 +1573,12 @@ impl Session {
         joined(page, [("rows", Json::Array(out))])
     }
 
-    /// Lines `from..to` of analysis `a`'s text, each with its start on the axis and as a time,
+    /// Lines `from..to` of the text of analysis `a`'s items of kind `kind`, each with its start on the axis and as a time,
     /// and the item each character came from, and why it shows none where it shows none
     /// (`says`): none while its store is still being read. `counted` where the window counts its
     /// items: the lines are then those of the window last decoded for the Text (`list_span`), and
     /// until that is read, `says` how far it has come, none where it wasn't asked for.
-    pub fn text(&self, a: usize, lines: Range<usize>, columns: usize) -> Json {
+    pub fn text(&self, a: usize, kind: u16, lines: Range<usize>, columns: usize) -> Json {
         let r = &self.running;
         let counted = self.counted(a);
         let index = match counted {
@@ -1577,7 +1599,7 @@ impl Session {
                 "reading": !refused, "counted": counted, "total": 0, "lines": [], "says": says,
             });
         };
-        let all = read.lines();
+        let all = read.lines(KindId(kind));
         let columns = if columns == 0 { usize::MAX } else { columns };
         let rows = wrapped(all, columns);
         let tb = r.recording.timebase();
@@ -2127,7 +2149,7 @@ fn given(v: &Json) -> settings::Given<'_> {
     }
 }
 
-/// An item's spanned fields in a track's parts row: each one's stretch on the axis, the role
+/// An item's spanned fields in a track's bits row: each one's stretch on the axis, the role
 /// that drives it by its place among the schema's, what its stretch tries to show, fullest
 /// first, and, where every cell of its sequence is at least `bit` points wide at `per` axis ticks
 /// a point, its elements.
@@ -2142,15 +2164,17 @@ fn parts_of(schema: &Schema, map: &Mapping, item: &Item, per: f64, bit: f64) -> 
                 .filter(|&d| usize::from(d) < schema.roles.len());
             let name = kind.and_then(|k| k.fields.get(usize::from(f.field.0)).map(|d| &d.name));
             let seq = kind.and_then(|k| {
-                (k.sequences.iter())
-                    .position(|q| Some(&q.name) == name)
-                    .map(|i| SeqId(i as u16))
+                (k.sequences.iter().enumerate())
+                    .find(|(_, q)| Some(&q.name) == name)
+                    .map(|(i, q)| (SeqId(i as u16), &q.element))
             });
-            let elements = seq.map_or(&[][..], |q| item.seq(q));
+            let elements = seq.map_or(&[][..], |(q, _)| item.seq(q));
+            let of = seq.map_or(&ElementType::Bit, |(_, of)| of);
+            let cell = bit * f64::from(of.digits(elements));
             let shown: Option<Vec<Json>> =
-                every_cell(elements, map, |w| w / per >= bit).then(|| {
+                every_cell(elements, map, |w| w / per >= cell).then(|| {
                     (elements.iter())
-                        .map(|e| json!([axis(e.cell.start), axis(e.cell.end), e.value.to_string()]))
+                        .map(|e| json!([axis(e.cell.start), axis(e.cell.end), of.figure(e.value)]))
                         .collect()
                 });
             let part = json!({
@@ -2193,7 +2217,8 @@ mod stops;
 mod tests {
     use super::*;
     use escapement_tickwave_decode::{
-        Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, SeqDecl, Span, Value,
+        Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, SeqDecl, SeqId, Span,
+        Value,
     };
 
     /// A write's data part, its sequence's first cell 80 ticks, as after a turnaround held, and
@@ -2249,5 +2274,24 @@ mod tests {
             "8 points against 7.5"
         );
         assert_eq!(elements(2.5, 8.5), Json::Null);
+    }
+
+    /// Several lines at a clock are a hex digit for four of them, and take the room of two past that.
+    #[test]
+    fn a_part_on_several_lines_gives_each_clock_in_hex() {
+        let (_, mut item) = write();
+        let schema = Schema::new(vec![
+            KindDecl::new("transfer")
+                .with_fields(vec![FieldDecl::new("data", FieldType::Word { bits: 32 })])
+                .with_sequences(vec![SeqDecl::new("data", ElementType::Lines(8))]),
+        ]);
+        let first = |item: &Item, per: f64| {
+            parts_of(&schema, &Mapping::IDENTITY, item, per, 9.0)[0]["elements"][0][2].clone()
+        };
+        item.seqs[0].1[0].value = 0xC;
+        assert_eq!(first(&item, 2.0), "C");
+        item.seqs[0].1[0].value = 0xA5;
+        assert_eq!(first(&item, 2.0), Json::Null, "10 points for two digits");
+        assert_eq!(first(&item, 1.0), "A5");
     }
 }

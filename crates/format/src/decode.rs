@@ -2852,12 +2852,15 @@ fn digital_edges_in(
             out.push(k as i64);
         }
     } else {
+        // An interval of more steps ends past the limit, and the rest can't overflow. In WASM a
+        // `checked_mul` of 64 bits is a call for each edge.
+        let most = limit / step;
         for _ in 1..count {
             let interval = get_uleb(section, &mut at).ok_or_else(cut)?;
-            k = interval
-                .checked_mul(step)
-                .and_then(|d| k.checked_add(d))
-                .ok_or_else(past)?;
+            if interval > most {
+                return Err(past());
+            }
+            k = k.checked_add(interval * step).ok_or_else(past)?;
             out.push(k as i64);
         }
     }
@@ -3089,6 +3092,12 @@ mod tests {
         let (axis, source) =
             digital_edges(&uleb(&[8, 16, 0, 3]), 3, &Mapping::IDENTITY, 0..100, 0..100).unwrap();
         assert_eq!((axis, source), (vec![16, 16, 40], None));
+        // The last tick an edge may have, an interval of steps before it.
+        let last = (1 << 53) - 1;
+        let long = uleb(&[2, 1, (1 << 52) - 1]);
+        let (axis, _) =
+            digital_edges(&long, 2, &Mapping::IDENTITY, 0..last + 1, 0..last + 1).unwrap();
+        assert_eq!(axis, vec![1, last]);
         // No edge: no byte.
         assert_eq!(read(&[], 0, 0..10).unwrap(), (Vec::new(), None));
         // An edge at source tick 2^63 reads as a negative i64, inside the channel and the block
@@ -3126,6 +3135,21 @@ mod tests {
             (&[u64::MAX, 1, 1, 1], 3, 0..10_000, "past source tick 2^53"),
             // Past 2^53, then bytes follow: the bound is held before they are.
             (&[1, 0, 1 << 53, 1], 2, 0..10_000, "past source tick 2^53"),
+            // At 2^53 in the most steps an interval may have, and one step more.
+            (&[2, 0, 1 << 52], 2, 0..10_000, "past source tick 2^53"),
+            (
+                &[2, 0, (1 << 52) + 1],
+                2,
+                0..10_000,
+                "past source tick 2^53",
+            ),
+            // Each interval is inside the bound, and their sum isn't.
+            (
+                &[2, 0, 1 << 52, 1 << 52],
+                3,
+                0..10_000,
+                "past source tick 2^53",
+            ),
             (
                 &[1, 20_000],
                 1,

@@ -1,6 +1,6 @@
 //! What the side panel reads of one analysis's store, kept as the store changes: its ids in order,
 //! by kind and holding a condition, the links its items hold to the analysis it is stacked on, by
-//! the item read, and its text joined into lines. Each frame it takes in the ids the store's log
+//! the item read, and the text of each kind joined into lines. Each frame it takes in the ids the store's log
 //! says changed. A store it has not read, or one whose log no longer reaches back to where it
 //! read, it reads `READ_AT_MOST` ids a frame, so no frame's work grows with the store.
 
@@ -101,14 +101,15 @@ pub struct Index {
     reads: Ranked<(Id, Id, LinkId)>,
     /// The same by reader, to drop a reader's links when it changes: (reader, link, read).
     readers: Ranked<(Id, LinkId, Id)>,
-    /// The text, where its schema declares a kind's.
-    lines: Vec<Line>,
+    /// By kind, the text of those whose schema declares it.
+    lines: Vec<Vec<Line>>,
 }
 
 impl Index {
-    /// Its text joined into lines, where its schema declares a kind's.
-    pub fn lines(&self) -> &[Line] {
-        &self.lines
+    /// The text of its items of kind `kind` joined into lines; none where its schema declares none
+    /// (`texts`).
+    pub fn lines(&self, kind: KindId) -> &[Line] {
+        (self.lines.get(usize::from(kind.0))).map_or(&[], Vec::as_slice)
     }
 
     /// Whether it holds what its store does, as of this frame's step.
@@ -145,11 +146,12 @@ impl Index {
                 ..Index::default()
             };
         }
-        let text = texts(schema);
-        let mut joined: Option<(Id, Id)> = None;
+        let text: Vec<(KindId, FieldId)> = texts(schema).collect();
+        // Of each, the first and the last id taken in.
+        let mut joined: Vec<Option<(Id, Id)>> = vec![None; text.len()];
         let mut widen = |id: Id| {
-            if text.iter().any(|(k, _)| *k == id.kind) {
-                joined = Some(joined.map_or((id, id), |(a, b)| (a.min(id), b.max(id))));
+            if let Some(k) = text.iter().position(|(kind, _)| *kind == id.kind) {
+                joined[k] = Some(joined[k].map_or((id, id), |(a, b)| (a.min(id), b.max(id))));
             }
         };
         let mut left = budget;
@@ -174,8 +176,10 @@ impl Index {
             let from = self.read_to.map_or(Unbounded, Excluded);
             self.read = store.items().range((from, Unbounded)).next().is_none();
         }
-        if let Some((first, last)) = joined {
-            self.join(store, schema, first, last);
+        for (&of, met) in text.iter().zip(joined) {
+            if let Some((first, last)) = met {
+                self.join(store, schema, of, first, last);
+            }
         }
         budget - left
     }
@@ -188,6 +192,7 @@ impl Index {
             self.kinds.resize_with(k + 1, Ranked::new);
             self.marked_kinds.resize_with(k + 1, Ranked::new);
             self.reach.resize(k + 1, (0, 0));
+            self.lines.resize_with(k + 1, Vec::new);
         }
         self.all.insert(id);
         self.kinds[k].insert(id);
@@ -317,28 +322,38 @@ impl Index {
         }
     }
 
-    /// Joins the text again from the last line starting before `first`, which holds the byte
+    /// Joins a kind's text again from the last line starting before `first`, which holds the byte
     /// before `first`'s and so a carriage return that may wait on them, until a line starts past
     /// `last` where one started before: from there the lines are as they were.
-    fn join(&mut self, store: &Store, schema: &Schema, first: Id, last: Id) {
-        let from = self
-            .lines
-            .partition_point(|l| l.at.0 < first)
-            .saturating_sub(1);
+    fn join(
+        &mut self,
+        store: &Store,
+        schema: &Schema,
+        (kind, field): (KindId, FieldId),
+        first: Id,
+        last: Id,
+    ) {
+        let k = usize::from(kind.0);
+        // An id forgotten before any of its kind was taken in has no lines.
+        let (Some(lines), Some(ids)) = (self.lines.get_mut(k), self.kinds.get(k)) else {
+            return;
+        };
+        let from = lines.partition_point(|l| l.at.0 < first).saturating_sub(1);
         let (start, skip) = match from {
             0 => (FIRST, 0),
-            _ => self.lines[from].at,
+            _ => lines[from].at,
         };
-        let mut after = self.lines.split_off(from);
+        let mut after = lines.split_off(from);
         let aligned =
             |at: (Id, usize)| at.0 > last && after.binary_search_by(|l| l.at.cmp(&at)).is_ok();
-        let mut j = Joiner::new(schema);
-        let to = if self.read { None } else { self.read_to };
-        let items = store.items().range((Included(start), Unbounded));
+        let mut j = Joiner::new(schema, field);
+        // Past its last taken in, the rest are other kinds', or wait to be read.
+        let to = ids.last().copied().filter(|to| *to >= start);
+        let items = to.map(|to| store.items().range(start..=to));
         let mut resumed = None;
-        for (id, item) in items {
-            if to.is_some_and(|t| *id > t) {
-                break;
+        for (id, item) in items.into_iter().flatten() {
+            if id.kind != kind {
+                continue;
             }
             let skip = if *id == start { skip } else { 0 };
             if let Some(at) = j.item(item, skip, &aligned) {
@@ -348,23 +363,43 @@ impl Index {
         }
         match resumed {
             Some(at) => {
-                self.lines.append(&mut j.lines);
+                lines.append(&mut j.lines);
                 let k = after.partition_point(|l| l.at < at);
-                self.lines.extend(after.drain(k..));
+                lines.extend(after.drain(k..));
             }
             None => {
                 j.finish();
-                self.lines.append(&mut j.lines);
+                lines.append(&mut j.lines);
             }
         }
     }
 }
 
 /// Each kind that declares its text, with the field holding it.
-fn texts(schema: &Schema) -> Vec<(KindId, FieldId)> {
-    (schema.kinds.iter().enumerate())
-        .filter_map(|(k, d)| Some((KindId(k as u16), d.text?)))
-        .collect()
+fn texts(schema: &Schema) -> impl Iterator<Item = (KindId, FieldId)> {
+    (schema.kinds.iter().enumerate()).filter_map(|(k, d)| Some((KindId(k as u16), d.text?)))
+}
+
+/// The texts the Text offers of an analysis named `name`, each kind's apart, so that what two lines
+/// carried at once doesn't read as one: the kind, and what to call it, which is `name` alone where
+/// it's the only one.
+pub fn named_texts(name: &str, schema: &Schema) -> Vec<(KindId, String)> {
+    let kinds: Vec<KindId> = texts(schema).map(|(k, _)| k).collect();
+    let alone = kinds.len() == 1;
+    let named = |k: KindId| match alone {
+        true => name.to_owned(),
+        false => format!("{name}, {}", schema.kinds[usize::from(k.0)].name),
+    };
+    kinds.into_iter().map(|k| (k, named(k))).collect()
+}
+
+/// What to call a file of an analysis's text of kind `kind`, before its ending: its id, and the
+/// kind where it has more than one.
+pub fn text_file(id: &str, schema: &Schema, kind: KindId) -> String {
+    match (texts(schema).nth(1), schema.kinds.get(usize::from(kind.0))) {
+        (Some(_), Some(k)) => format!("{id}-{}", k.name),
+        _ => id.to_owned(),
+    }
 }
 
 /// The items that meet a window (`Index::meeting`), in id order: those anchored before it that
@@ -377,11 +412,12 @@ pub struct Meeting {
     after: Vec<Id>,
 }
 
-/// Joins items' text into lines: a newline ends a line, shown as `\n` with a carriage return
+/// Joins the text of one kind's items into lines: a newline ends a line, shown as `\n` with a carriage return
 /// before it dropped, and a line wraps at `LINE_AT_MOST` characters.
 struct Joiner<'a> {
     schema: &'a Schema,
-    text: Vec<(KindId, FieldId)>,
+    /// The field holding it.
+    field: FieldId,
     lines: Vec<Line>,
     line: Option<Line>,
     /// A carriage return waiting on the next byte: dropped before a newline, unless its item's
@@ -399,46 +435,53 @@ struct Byte {
     doubted: bool,
 }
 
-/// Items' text joined into the lines `Index::lines` holds, for a reader that keeps no store: it is
-/// given each item in the order of their ids, and gives each line once it ends.
-pub struct Lines<'a>(Joiner<'a>);
+/// A kind's text joined into the lines `Index::lines` holds, for a reader that keeps no store: it is
+/// given each item of the kind in the order of their ids, and gives each line once it ends.
+pub struct Lines<'a> {
+    kind: KindId,
+    joiner: Joiner<'a>,
+}
 
 impl<'a> Lines<'a> {
-    /// None where `schema` declares no kind's text.
-    pub fn of(schema: &'a Schema) -> Option<Self> {
-        let joiner = Joiner::new(schema);
-        (!joiner.text.is_empty()).then_some(Self(joiner))
+    /// Those of each kind whose text `schema` declares.
+    pub fn of(schema: &'a Schema) -> Vec<Self> {
+        texts(schema)
+            .map(|(kind, field)| Self {
+                kind,
+                joiner: Joiner::new(schema, field),
+            })
+            .collect()
     }
 
-    /// Whether an item of `kind` holds text.
-    pub fn reads(&self, kind: KindId) -> bool {
-        self.0.text.iter().any(|(k, _)| *k == kind)
+    /// The kind whose items it takes.
+    pub fn kind(&self) -> KindId {
+        self.kind
     }
 
     /// Takes the next item, and gives the lines it ends.
     pub fn push(&mut self, item: &Item) -> Vec<Line> {
-        self.0.item(item, 0, &|_| false);
-        std::mem::take(&mut self.0.lines)
+        self.joiner.item(item, 0, &|_| false);
+        std::mem::take(&mut self.joiner.lines)
     }
 
     /// Where the line under way starts.
     pub fn under_way(&self) -> Option<Tick> {
-        let cr = self.0.cr.as_ref().map(|b| b.start);
-        self.0.line.as_ref().map(|l| l.start).or(cr)
+        let cr = self.joiner.cr.as_ref().map(|b| b.start);
+        self.joiner.line.as_ref().map(|l| l.start).or(cr)
     }
 
     /// The last line, where the items end inside one.
-    pub fn finish(mut self) -> Vec<Line> {
-        self.0.finish();
-        self.0.lines
+    pub fn finish(&mut self) -> Vec<Line> {
+        self.joiner.finish();
+        std::mem::take(&mut self.joiner.lines)
     }
 }
 
 impl<'a> Joiner<'a> {
-    fn new(schema: &'a Schema) -> Self {
+    fn new(schema: &'a Schema, field: FieldId) -> Self {
         Self {
             schema,
-            text: texts(schema),
+            field,
             lines: Vec::new(),
             line: None,
             cr: None,
@@ -453,14 +496,13 @@ impl<'a> Joiner<'a> {
         skip: usize,
         aligned: &impl Fn((Id, usize)) -> bool,
     ) -> Option<(Id, usize)> {
-        let &(_, f) = self.text.iter().find(|(k, _)| *k == item.id.kind)?;
         let from = Byte {
             id: item.id,
             n: 0,
             start: item.start,
             doubted: doubted(self.schema, item),
         };
-        match item.field(f).map(|x| &x.value) {
+        match item.field(self.field).map(|x| &x.value) {
             Some(&Value::Word { value, .. }) if skip == 0 => {
                 self.byte(Some(value as u8), from, aligned)
             }
@@ -788,6 +830,7 @@ mod tests {
         }
     }
 
+    /// Two kinds that read as text, one either side of one that doesn't.
     fn schema() -> Schema {
         let text = |name: &'static str| {
             KindDecl::new(name)
@@ -803,10 +846,7 @@ mod tests {
                 "of",
                 vec![LinkTo::Upstream(escapement_tickwave_decode::name("x"))],
             )]),
-            KindDecl::new("c").with_fields(vec![escapement_tickwave_decode::FieldDecl::new(
-                "b",
-                FieldType::Bits { max: 64 },
-            )]),
+            text("c"),
         ])
         .with_reasons(["a reason"])
         .with_causes(["a cause"])
@@ -895,10 +935,11 @@ mod tests {
 
     type Joined = (Tick, (Id, usize), String, Vec<Id>);
 
-    fn joined(store: &Store, schema: &Schema) -> Vec<Joined> {
-        let mut j = Lines::of(schema).unwrap();
+    fn joined(store: &Store, schema: &Schema, kind: KindId) -> Vec<Joined> {
+        let mut all = Lines::of(schema).into_iter();
+        let mut j = all.find(|l| l.kind() == kind).unwrap();
         let mut lines = vec![];
-        for item in store.items().values() {
+        for item in store.items().values().filter(|i| i.id.kind == kind) {
             lines.extend(j.push(item));
         }
         lines.extend(j.finish());
@@ -992,15 +1033,16 @@ mod tests {
             let end = b.min(met.len());
             assert_eq!(shown.rows(a..b), met.get(a.min(end)..end).unwrap_or(&[]));
         }
-        assert_eq!(
-            index
-                .lines
-                .iter()
-                .map(|l| (l.start, l.at, l.text.clone(), l.doubted.clone()))
-                .collect::<Vec<_>>(),
-            joined(store, schema)
-        );
-        for l in &index.lines {
+        for (kind, _) in texts(schema) {
+            let lines = index.lines(kind).iter();
+            assert_eq!(
+                lines
+                    .map(|l| (l.start, l.at, l.text.clone(), l.doubted.clone()))
+                    .collect::<Vec<_>>(),
+                joined(store, schema, kind)
+            );
+        }
+        for l in index.lines.iter().flatten() {
             assert_eq!(l.from.len(), l.text.chars().count());
             let (items, from) = l.items();
             assert_eq!(from.len(), l.from.len());
@@ -1016,6 +1058,21 @@ mod tests {
         }
     }
 
+    /// A decoder with two kinds of text offers each by its kind's name, in the tab and in the name of
+    /// its file; one with a single kind goes by its own name.
+    #[test]
+    fn two_kinds_of_text_are_named_apart() {
+        let two = named_texts("SPI", &schema());
+        let said = |k, name: &str| (KindId(k), name.to_owned());
+        assert_eq!(two, [said(0, "SPI, a"), said(2, "SPI, c")]);
+        assert_eq!(text_file("spi", &schema(), KindId(2)), "spi-c");
+        let mut one = schema();
+        one.kinds.pop();
+        assert_eq!(named_texts("UART", &one), [said(0, "UART")]);
+        assert_eq!(text_file("uart", &one, KindId(0)), "uart");
+        assert_eq!(named_texts("x", &upstream()), []);
+    }
+
     /// A newline shows at its line's end, the return before it dropped. A tab and any other return
     /// show by their letters, and every other byte that doesn't print in hex.
     #[test]
@@ -1025,7 +1082,7 @@ mod tests {
         assert!(give(&mut store, |out| {
             out.item(KindId(0), 1).set(FieldId(0), Val::Bits(bytes, 64));
         }));
-        let lines = joined(&store, &schema());
+        let lines = joined(&store, &schema(), KindId(0));
         let text: Vec<&str> = lines.iter().map(|l| l.2.as_str()).collect();
         assert_eq!(text, ["a\\tb\\n", "\\r\\x1b\\x00"]);
     }
@@ -1069,7 +1126,7 @@ mod tests {
             }
         });
         given.unwrap();
-        let lines = joined(&store, &schema);
+        let lines = joined(&store, &schema, KindId(0));
         let of = |at| Id::new(KindId(0), at);
         let said: Vec<_> = lines.iter().map(|l| (l.2.as_str(), &l.3[..])).collect();
         assert_eq!(
