@@ -46,10 +46,11 @@ A note or an item gets some room around it, 6% of its length on each side.
 **The channels.** `--channel SWDIO` draws only that one. Give it once for each channel you want, in
 the order you want them. Without it you get the ones the viewer would show.
 
-**The notes and the decoders.** If the recording was saved with them inside, they're drawn. If
-they're in a sidecar, the text file that can go beside a recording, name it with `--sidecar
-capture.annotations.toml`. `render` doesn't look for one by itself. A decoder can also come from
-`-d`, in place of any the recording has, but not together with `--sidecar`.
+**The notes and the decoders.** They're drawn, whether they're inside the recording or in a sidecar,
+the text file that can go beside it. `render` takes the one that's named after the recording, such as
+`capture.annotations.toml` for `capture.tickwave`, and says so. Name any other with `--sidecar`. A
+decoder can also come from `-d`, in place of any the recording has, but not together with
+`--sidecar`.
 
 The picture is as tall as its rows need, so to make it shorter, take channels out.
 
@@ -162,11 +163,10 @@ Here three supply rails share a scale, and a load's current and power have one e
 ![tickwave render's drawing of overlaid.tickwave, the whole 40 ms: the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the annotation "The load is on" from 10 ms to 25 ms, over the row it's about; that row, I / P, its key I and P, each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a lane of its own; and the time axis from 5 ms to 35 ms](img/render/rails-day.webp)
 
 ```sh
-tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml \
-    --width 720 -o rails.svg
+tickwave render overlaid.tickwave --width 720 -o rails.svg
 ```
 
-That recording and its sidecar are in tickwave's repository, in `web/fixtures`. `--no-overlays`
+That recording and its sidecar are in tickwave's repository, beside each other in `web/fixtures`. `--no-overlays`
 gives each channel a row of its own again. A very narrow figure has no room for the
 short lines beside the marks. The first channel's marks are then the outer ones.
 
@@ -218,7 +218,8 @@ a higher `--scale`.
 - **A file is written whole or not at all.** Without `-o` the picture goes to standard output, as an
   SVG, or as a PNG with `--format png`.
 - **It fails if something is wrong,** and says why on standard error. An id that isn't there is an
-  error, and so is any mistake in the sidecar you name. [In a script](converter.md#in-a-script) has
+  error, and so is any mistake in the sidecar you name. One it found by itself is drawn as far as it
+  goes, with a warning. So name it in a build. [In a script](converter.md#in-a-script) has
   the exit statuses.
 - **If a decoder has to stop part way,** the figure is still drawn, shaded from there on, and
   standard error says why.
