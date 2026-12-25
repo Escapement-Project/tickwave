@@ -1890,7 +1890,11 @@ export class TickwaveView extends TickwaveElement {
   #listen(): void {
     const box = this.#plotBox;
     // In the capture phase: a press on a scale or a handle counts as one in the plot.
-    box.addEventListener("pointerdown", (e) => (this.#wheelZooms ||= e.pointerType !== "touch"), { capture: true });
+    const pressed = (e: PointerEvent) => {
+      this.#wheelZooms ||= e.pointerType !== "touch";
+      this.#unsay(KEYS_SAID);
+    };
+    box.addEventListener("pointerdown", pressed, { capture: true });
     box.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || !this.#plot.layout) return;
       const p = this.#local(e);
