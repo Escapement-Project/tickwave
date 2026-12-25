@@ -37,7 +37,7 @@ use crate::convert::{Again, Progress};
 use crate::explain::Failure;
 use crate::facts;
 use crate::lines::{Line, NONE, figures, live, words};
-use crate::measurements::{self, MOST, Measurements};
+use crate::measurements::{self, LEAST, MOST, Measurements};
 use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, Destination, DestinationRequest, OpenAt};
 use crate::pairs::Went;
@@ -75,6 +75,9 @@ pub struct Capture {
     /// The time being typed for a cursor, in the readout.
     typing: Option<Typing>,
     measurements: Measurements,
+    /// The height the view took last frame beside the Measurements panel, with the plot's rows at
+    /// their least.
+    plot_least: f32,
     timebase: Ratio,
     cursor_step: Ratio,
     /// Each channel's reading step: the ticks one tick of its source spans.
@@ -332,6 +335,7 @@ impl Capture {
             cursors: Cursors::default(),
             typing: None,
             measurements: Measurements::default(),
+            plot_least: 0.0,
             timebase,
             cursor_step,
             steps,
@@ -1471,7 +1475,15 @@ impl Capture {
             return 0.0;
         }
         let line = measurements::row_height(ui, palette);
-        self.measurements.height(line, MOST * height) + ui.spacing().item_spacing.y
+        self.measurements
+            .height(line, self.measurements_most(height))
+            + ui.spacing().item_spacing.y
+    }
+
+    /// The most the panel takes of a view `height` tall: what the plot's rows leave at their least,
+    /// between two shares of it. It scrolls the rest.
+    fn measurements_most(&self, height: f32) -> f32 {
+        (height - self.plot_least).clamp(LEAST * height, MOST * height)
     }
 
     /// No plot is drawn. A persistence view shows its table's channels, whichever the reader chose.
@@ -1488,7 +1500,7 @@ impl Capture {
         let readout_height = ui.spacing().interact_size.y.max(
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
         );
-        let most = MOST * ui.available_height();
+        let most = self.measurements_most(ui.available_height());
         let measurements_space = self.measurements_space(ui, palette, ui.available_height());
         let gap = ui.spacing().item_spacing.y;
         let lines = if ui.available_width() < ONE_LINE {
@@ -1575,6 +1587,9 @@ impl Capture {
                 } else if self.navigating.navigation.annotated() {
                     graph = graph.notes(Notes::Always);
                 }
+                let rows = graph.least_height(ui.ctx());
+                self.plot_least =
+                    rows + tracks + under + strip_space + lines * (readout_height + gap);
                 let response = if let Some((decode, state)) = &mut self.decoding.decode {
                     ui.add(graph.decoded(decode, state).panel(place))
                 } else {

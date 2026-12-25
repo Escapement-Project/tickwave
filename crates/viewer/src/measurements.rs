@@ -26,6 +26,9 @@ use crate::pairs::{EveryPair, PairSteps, Reads, Went};
 /// The most of the capture's height the panel takes; past it, its lines scroll.
 pub const MOST: f32 = 0.45;
 
+/// What it may take of that height where the plot's rows, at their least, leave it less.
+pub const LEAST: f32 = 0.25;
+
 #[derive(Default)]
 pub struct Measurements {
     pub open: bool,

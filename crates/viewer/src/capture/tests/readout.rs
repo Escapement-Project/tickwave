@@ -308,8 +308,33 @@ fn the_panel_keeps_its_room_as_lines_go() {
     assert_eq!(foot(&nodes), measured);
 }
 
-/// The panel's lines take no more than `MOST` of the room under the toolbar, and scroll past
-/// it: energy's fifteen lines in a short window.
+/// The panel leaves the plot the least height its rows take, so that none goes out of sight, up to
+/// `MOST` of the view.
+#[test]
+fn the_panel_leaves_the_plots_rows_in_sight() {
+    let room = |height: f32| {
+        let mut capture = Scene::energy(egui::vec2(1400.0, height));
+        capture.measurements.open = true;
+        capture.cursors.place_at(48_000);
+        capture.cursors.place_at(96_000);
+        capture.state.selection = Some(0..96_000);
+        assert_eq!(capture.settled().len(), 16);
+        capture.drawn(vec![]);
+        (
+            capture.measurements_most(height),
+            height - capture.plot_least,
+        )
+    };
+    let (most, left) = room(900.0);
+    assert!(left < MOST * 900.0, "{left}");
+    assert_eq!(most, left);
+    let (most, left) = room(2000.0);
+    assert!(left > most, "{left}");
+    assert_eq!(most, MOST * 2000.0);
+}
+
+/// In a window too short for the plot's rows and the panel, its lines take `LEAST` of the room
+/// under the toolbar, and scroll past it: energy's fifteen lines.
 #[test]
 fn the_panel_takes_at_most_its_share_of_the_window() {
     let size = egui::vec2(1400.0, 500.0);
@@ -328,9 +353,9 @@ fn the_panel_takes_at_most_its_share_of_the_window() {
     })
     .drop_without_applying_deltas();
     let room = capture.measurements.height(0.0, f32::INFINITY);
-    assert!(15.0 * line > size.y * MOST, "the lines fit: {line}");
-    assert!(room <= size.y * MOST, "{room}");
-    assert!(room > size.y * MOST - 2.0 * line, "{room}");
+    assert!(15.0 * line > size.y * LEAST, "the lines fit: {line}");
+    assert!(room <= size.y * LEAST, "{room}");
+    assert!(room > size.y * LEAST - 2.0 * line, "{room}");
     // In a shorter window it takes no more than its share of that: from its first line, V's
     // cells, to the cursor row's Clear.
     let size = egui::vec2(1400.0, 380.0);
@@ -341,7 +366,7 @@ fn the_panel_takes_at_most_its_share_of_the_window() {
         .map(|(_, r)| r.top())
         .fold(f32::NEG_INFINITY, f32::max);
     let panel = at(&nodes, "Clear").top() - first;
-    assert!(panel <= size.y * MOST, "{panel}");
+    assert!(panel <= size.y * LEAST, "{panel}");
 }
 
 /// The periods menu starts on the first lane, and choosing another gives its periods: SWDIO's
