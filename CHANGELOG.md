@@ -17,6 +17,18 @@ cursor's flag moves the cursor, where it selected a span. For Rust hosts, `Graph
 the drags and the keys, `Cursors` has `place_a_at`, `place_b_at`, `bring_into_view` and `moving`,
 and `Graph::say` shows a line over the plot.
 
+Both viewers measure from one channel's edge to another's over a whole recording. Put cursor A on
+one edge and B on the other, and press "Every pair like this". You get how many such pairs there are,
+the shortest, median and longest time between them, how many are under and over a limit you type, and
+the edges in no pair. Press a figure to go to that pair, and step through the rest from the toolbar.
+For Rust hosts, `Recording::pairs` and the view crate's `pairs` module read them, and
+`Cursors::channels` gives the channel each cursor was put on an edge of.
+
+On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
+
+In a window under 960 points wide, the native viewer puts the buttons below the plot on a line of
+their own, where the window's edge cut Measurements off.
+
 A selection on a page gives each analog channel's least, mean and greatest value, and its charge,
 energy or integral, as the native viewer does. A span that needs more than 4,000,000 samples read
 says so and fetches none of them. `tickwave-select` carries the figures as `statistics`, and fires

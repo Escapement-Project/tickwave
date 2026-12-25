@@ -650,6 +650,21 @@ line gives how many samples the span holds, and says how many to select at most,
 fetched for it. In a preview of a merge, each end of the span is taken to the tick of the channel's
 own recording.
 
+With both cursors placed and at rest, the readout has a button, "Every pair like this"
+(`::part(pairs-button)`). It finds the digital edge each cursor is on, of the channel the cursor was
+put on or else of the first shown with an edge there, and reads every pair of such edges in the
+recording, or in the selection. Where a cursor is on no edge, the plot says which. The rule for a pair
+is in `crates/view/src/pairs.rs`, which the native viewer reads them with too. The answer
+(`::part(pairs)`) opens under the readout's lines and stays as the cursors move. It gives the count,
+the least, the median and the greatest time, the pairs under and over a typed limit, those exactly at
+it in neither, and the edges in no pair. With a rise or a fall chosen for an end, a line gives the
+count and the least time with both, where that finds more pairs. The median is a dash past
+2,097,152 different times. The reading goes a stretch of the recording at a time in the worker, and
+the first line says how much is read. A figure pressed takes the cursors and the view to its pair,
+and the toolbar's stepper then goes through that list, whose first 1,000 it holds. The page scrolls
+by a row the toolbar takes for it, so the figure stays under the pointer. While a capture is shaped,
+the pairs are those of the shaped channels. The preview of a merge says to save it first.
+
 The stepper at the toolbar's end, a dropdown of kinds, ‹, a count and ›, steps through one kind of
 annotation, as "3 of 16". It starts with the kind of the annotation the view opened at, or else the
 kind of the sidecar's first annotation. From no place among them, › goes to the first that starts
@@ -1320,7 +1335,7 @@ Each element exposes its pieces to `::part()`. On the view: `summary`, `title`, 
 Download button), `download-menu-button` (the Download button), `download-menu` (the list it opens),
 `download-link` (each link in the list), `download-note` (why the list holds the hand-written file
 alone), `viewer`, `toolbar`, `key`, `plot`, `hint`, `reading` (the label at the pointer),
-`row-handle`, `readout`, `steps`, `notice`, `record-line` (the line on the decode record), `panel`,
+`row-handle`, `readout`, `pairs-button`, `pairs`, `steps`, `notice`, `record-line` (the line on the decode record), `panel`,
 `panel-bar` (its tabs), `panel-body` and `button` (each button, and the Download link). Each ⋯
 button is a `menu-button`, and its list a `menu`, each also named for its place:
 `toolbar-menu-button` and `toolbar-menu`, and likewise `selected-`, `list-`, `text-` and `track-` (a

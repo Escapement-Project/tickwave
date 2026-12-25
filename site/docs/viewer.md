@@ -326,6 +326,31 @@ sample of the span, so past 4,000,000 of them the readout asks you to select few
 The panel's List can list a decoder's items in the selection, or between cursors A and B
 ([The panel](#the-panel)).
 
+### From one channel's edge to another's
+
+To see how long a chip takes to answer, or how long a data line is steady before each clock edge, put
+cursor A on one edge and B on the other. Then press "Every pair like this" in the readout. The viewer
+finds every such pair in the recording. It gives how many there are, and the shortest, the median and
+the longest time from one edge to the other.
+
+A pair is an edge of the first kind and the next one of the second, with no other edge of either kind
+between them. A request nobody answers before the next request is left out, and so is a second answer
+to the same request. The line that starts "Left out" counts both. It counts apart the edges whose
+partner may be lost in a gap, or lie outside what was read.
+
+- **Which edges count.** The earlier cursor gives the first kind of edge and the later one the second.
+  Each has a dropdown: rise, fall, or edge for either. A data line can change either way before a
+  clock edge, so choose edge for it. Where counting both ways would find more pairs, a line says how
+  many and the shortest, such as "With each edge of MOSI: count 10,034, min 61 ns".
+- **A limit.** Type a time beside Limit, such as `10 us`, and the readout counts the pairs under it and
+  over it. A number alone is in the unit shown.
+- **Seeing one.** Press an underlined figure, and the cursors go to that pair and the view with them.
+  "5 over" starts with the longest and "3 under" with the shortest, and the stepper in the toolbar
+  goes through the rest, up to 1,000 of them. The edges left out work the same way.
+- **Part of the recording.** While a span is selected, only the pairs in it count.
+
+Press the button again to close the answer. On a merge you haven't saved, save it first.
+
 ### What the readout keeps
 
 The readout keeps the room it has taken, so once a selection has shown its lines, a new one, Clear

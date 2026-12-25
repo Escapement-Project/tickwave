@@ -182,6 +182,13 @@ leave them out. A figure still being read shows "…". The panel stays as tall a
 made it until you close the recording, up to almost half the window, and scrolls past that. Copy,
 beside Clear, copies every line the readout shows.
 
+### From one channel's edge to another's
+
+With A on one edge and B on another, press "Every pair like this" beside Measurements. It finds every
+pair of edges like those two and gives how many there are, their shortest, median and longest time,
+and the edges in no pair, at the top of Measurements. It works as in the
+[web viewer](viewer.md#from-one-channels-edge-to-anothers), and in a merge you haven't saved too.
+
 ### Day and night
 
 The window wears day or night as the desktop is set, or as you choose in the toolbar's Desktop menu,
