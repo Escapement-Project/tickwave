@@ -842,7 +842,7 @@ The side panel holds the decode's results, in three tabs:
   its kind where the List names it, its label, and "!" where its track marks it, tab-separated, as
   the web viewer's List copies them.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
-  analysis chosen from a dropdown where there are several: MEM-AP's reads give theirs, each read's
+  analysis chosen from a dropdown where there are several, and each kind apart where one has several: MEM-AP's reads give theirs, each read's
   bytes in memory order, and so do a UART's bytes, in the order its line sent them, and an I2C bus's
   data bytes, those written among those read. The
   characters of an item whose track marks it, or with a field at the name its declaration calls
@@ -856,7 +856,7 @@ With nothing decoded, Selected says to add a decoder with "Add decoder…".
 Where you turn saving on (`PanelState::enable_export`), each tab's ⋯ menu saves what it copies too,
 for you to write where the reader picks (`PanelState::take_export`), offering a name after the
 analysis's id, as the web viewer names its downloads: the List's rows as `swd.tsv`, the Text's lines
-as `mem.txt`, the selected item as `swd-item.txt`. An analysis with no id gives `items.tsv`,
+as `mem.txt`, with the kind after the id where the analysis has several, the selected item as `swd-item.txt`. An analysis with no id gives `items.tsv`,
 `text.txt` and `item.txt`.
 
 The panel's keys are the web viewer's. The tab row is one Tab stop: ← → choose the tab before or

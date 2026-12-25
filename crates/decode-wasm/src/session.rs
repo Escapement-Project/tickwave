@@ -22,7 +22,7 @@ use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
     END_UNKNOWN, Found, Index, Kept, Lanes, READ_AT_MOST, Row, candidates, driver_paint,
-    every_cell, hover, label, part_texts, spans, summary_rows, unknown_end, wrapped,
+    every_cell, hover, label, named_texts, part_texts, spans, summary_rows, unknown_end, wrapped,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -510,6 +510,9 @@ impl Session {
                     .collect()
             });
         let kinds: Vec<&str> = lane.schema.kinds.iter().map(|k| k.name.as_ref()).collect();
+        let texts: Vec<Json> = (named_texts(&lane.name, &lane.schema).into_iter())
+            .map(|(kind, name)| json!([kind.0, name]))
+            .collect();
         let roles: Vec<&str> = lane.schema.roles.iter().map(|r| r.as_ref()).collect();
         let (from, why) = match r.origin(k) {
             Origin::Record => ("record", None),
@@ -527,7 +530,7 @@ impl Session {
             "spans": spans,
             "kinds": kinds,
             "roles": roles,
-            "text": lane.schema.kinds.iter().any(|k| k.text.is_some()),
+            "texts": texts,
             "inputs": inputs,
             "settings": settings,
             "record": r.recorded(k),
@@ -1567,12 +1570,12 @@ impl Session {
         joined(page, [("rows", Json::Array(out))])
     }
 
-    /// Lines `from..to` of analysis `a`'s text, each with its start on the axis and as a time,
+    /// Lines `from..to` of the text of analysis `a`'s items of kind `kind`, each with its start on the axis and as a time,
     /// and the item each character came from, and why it shows none where it shows none
     /// (`says`): none while its store is still being read. `counted` where the window counts its
     /// items: the lines are then those of the window last decoded for the Text (`list_span`), and
     /// until that is read, `says` how far it has come, none where it wasn't asked for.
-    pub fn text(&self, a: usize, lines: Range<usize>, columns: usize) -> Json {
+    pub fn text(&self, a: usize, kind: u16, lines: Range<usize>, columns: usize) -> Json {
         let r = &self.running;
         let counted = self.counted(a);
         let index = match counted {
@@ -1593,7 +1596,7 @@ impl Session {
                 "reading": !refused, "counted": counted, "total": 0, "lines": [], "says": says,
             });
         };
-        let all = read.lines();
+        let all = read.lines(KindId(kind));
         let columns = if columns == 0 { usize::MAX } else { columns };
         let rows = wrapped(all, columns);
         let tb = r.recording.timebase();

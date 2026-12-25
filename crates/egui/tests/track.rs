@@ -1646,7 +1646,10 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
     h.run();
     h.get_by_label_contains("  hi\\n");
     choose(&mut h, "Analysis", "frames");
-    assert_eq!(h.state().texted, Some(1));
+    assert_eq!(
+        h.state().texted,
+        Some((1, escapement_tickwave_decode::KindId(0)))
+    );
     h.get_by_label_contains("  x\\ry\\n");
     // Its first line ends at `LINE_AT_MOST`, and each row that begins a line has its time.
     let rows: Vec<String> = (h.query_all_by_label_contains("aa"))
@@ -1669,6 +1672,65 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
     h.state_mut().tab = Tab::Text;
     h.run();
     h.get_by_label("No analysis here reads as text.");
+}
+
+/// Two lines that carry text at once, each a kind of one analysis, read apart: the dropdown has an
+/// entry for each, and the first shows until the other is chosen, or an item of the other's is
+/// selected.
+#[test]
+fn two_kinds_of_text_read_apart() {
+    use egui_kittest::kittest::Queryable;
+    use escapement_tickwave_decode::{FieldId, FieldType, Id, KindDecl, KindId, Val, field};
+    use escapement_tickwave_egui::panel::Tab;
+    let kind = |name: &'static str| {
+        KindDecl::new(name)
+            .with_fields(vec![field("data", FieldType::Word { bits: 8 })])
+            .with_text(FieldId(0))
+    };
+    let schema = Schema::new(vec![
+        KindDecl::new("transaction"),
+        kind("mosi"),
+        kind("miso"),
+    ]);
+    let mut store = Store::with_keep(all());
+    let given = store.fill(&schema, None, |out| {
+        for (start, sent) in (1000..).step_by(1000).zip(*b"ohki") {
+            let word = u64::from(sent);
+            // o and k went out while h and i came back.
+            let (at, k) = ((start - 1000) / 2000 * 2000 + 1000, (start / 1000 + 1) % 2);
+            let mut item = out.item(KindId(1 + k as u16), at);
+            item.set(FieldId(0), Val::Word(word));
+            item.close(at + 800);
+        }
+    });
+    given.unwrap();
+    let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+    let density = Density::of(&schema, store.items(), &map, condition);
+    let decoded = vec![Decoded {
+        name: "SPI",
+        schema,
+        store,
+        density,
+        labels: Labels::default(),
+        parts: false,
+    }];
+    let first = decoded[0].store.items().values().next().unwrap();
+    let mut h = panel(&decoded, 0, first, map, &fixture());
+    h.state_mut().selected = None;
+    h.state_mut().tab = Tab::Text;
+    h.run();
+    h.get_by_label_contains("  ok");
+    assert!(h.query_by_label_contains("  hi").is_none());
+    choose(&mut h, "Analysis", "SPI, miso");
+    h.get_by_label_contains("  hi");
+    assert!(h.query_by_label_contains("  ok").is_none());
+    // With none chosen, the selected item's kind.
+    h.state_mut().texted = None;
+    h.run();
+    h.get_by_label_contains("  ok");
+    h.state_mut().selected = Some((0, Id::new(KindId(2), 1000)));
+    h.run();
+    h.get_by_label_contains("  hi");
 }
 
 /// The focused node's role and label.
@@ -2036,7 +2098,7 @@ fn panel_frame_times() {
             h.state_mut().selected = Some((0, ids[N / 2 + k + 1]));
             if tab != Tab::Selected {
                 h.state_mut().listed = Some(k % 2);
-                h.state_mut().texted = Some(k % 2);
+                h.state_mut().texted = Some((k % 2, escapement_tickwave_decode::KindId(0)));
             }
             chosen.push(timed(&mut || h.step()));
         }

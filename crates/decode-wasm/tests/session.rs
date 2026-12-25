@@ -641,7 +641,7 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     let conditions = s.list(0, &[], true, 0..1000, None, false);
     assert!(conditions["total"].as_u64().unwrap() <= list["total"].as_u64().unwrap());
     // SWD declares no text: the tab answers none.
-    assert_eq!(s.text(0, 0..10, 0)["total"], 0);
+    assert_eq!(s.text(0, 0, 0..10, 0)["total"], 0);
     assert!(
         s.select(
             0,
@@ -670,7 +670,7 @@ fn the_lists_text_and_pass_lines_are_the_sessions() {
     let list = |s: &Session, hidden: &[u16], span| {
         s.list(0, hidden, false, 0..10, None, span)["says"].clone()
     };
-    let text = |s: &Session| s.text(0, 0..10, 0);
+    let text = |s: &Session| s.text(0, 0, 0..10, 0);
     assert_eq!(list(&s, &[], false), "Still reading the decode.");
     assert_eq!(text(&s)["says"], "Still reading the decode.");
     assert_eq!(s.progress()[0]["pass"], "decoding, 0 %: 0 items so far");
@@ -717,7 +717,7 @@ fn the_lists_text_and_pass_lines_are_the_sessions() {
         "No items here.",
         "every kind hidden"
     );
-    assert_eq!(s.text(0, 0..10, 0)["says"], "No text here.");
+    assert_eq!(s.text(0, 0, 0..10, 0)["says"], "No text here.");
     s.list_span(SpanFor::List, 0, Some(0..1_600_000_000))
         .unwrap();
     assert_eq!(
@@ -743,11 +743,15 @@ fn mem_aps_text_is_its_reads_words() {
     );
     let (_, held) = served(synthetic(2000, false));
     let mut s = Session::bind(held, &tables(&recipe), vec![]).unwrap();
+    // Its reads alone read as text: one text, so it goes by the analysis's name.
+    let texts = |a: usize| s.analyses()["analyses"][a]["texts"].clone();
+    assert_eq!(texts(2), json!([[1, s.analyses()["analyses"][2]["label"]]]));
+    assert_eq!(texts(1), json!([]));
     // The first reads, from the start.
     s.window(&window(0, 400_000, 1200.0)).unwrap();
     settled_answer(&mut s);
-    settle(&mut s, |s| s.text(2, 0..1, 0)["reading"] == false);
-    let text = s.text(2, 0..1, 0);
+    settle(&mut s, |s| s.text(2, 1, 0..1, 0)["reading"] == false);
+    let text = s.text(2, 1, 0..1, 0);
     let line = text["lines"][0]["text"]
         .as_str()
         .unwrap_or_default()
@@ -764,16 +768,16 @@ fn mem_aps_text_is_its_reads_words() {
         .map(shown)
         .collect();
     assert!(line.starts_with(&words), "{line:?} starts {words:?}");
-    assert_eq!(s.text(1, 0..1, 0)["total"], 0, "ADIv5 declares none");
+    assert_eq!(s.text(1, 0, 0..1, 0)["total"], 0, "ADIv5 declares none");
     // Zoomed out, the window counts the reads: decoded for the Text, it reads the same, and the
     // item a character came from can be selected. The List doesn't take that span for its own.
     s.window(&window(0, 48_000_000, 1200.0)).unwrap();
     settled_answer(&mut s);
-    assert_eq!(s.text(2, 0..1, 0)["counted"], true);
+    assert_eq!(s.text(2, 1, 0..1, 0)["counted"], true);
     s.list_span(SpanFor::Text, 2, Some(0..48_000_000)).unwrap();
     settle(&mut s, |s| s.listing()["state"] == "listed");
     assert_eq!(s.listing()["tab"], "text");
-    let zoomed = s.text(2, 0..1, 0);
+    let zoomed = s.text(2, 1, 0..1, 0);
     let first = zoomed["lines"][0]["text"].as_str().unwrap();
     assert!(first.starts_with(&words), "{first:?}");
     let from: Key = serde_json::from_value(zoomed["lines"][0]["items"][0]["key"].clone()).unwrap();
@@ -782,12 +786,12 @@ fn mem_aps_text_is_its_reads_words() {
     s.list_span(SpanFor::Text, 2, None).unwrap();
     s.window(&window(0, 400_000, 1200.0)).unwrap();
     settled_answer(&mut s);
-    settle(&mut s, |s| s.text(2, 0..1, 0)["reading"] == false);
+    settle(&mut s, |s| s.text(2, 1, 0..1, 0)["reading"] == false);
     // Rows of 8 characters at most, as a narrow panel asks: the first line's rows put back
     // together are the line, the rows after its first carry no time, and each character keeps
     // its item.
-    let whole = s.text(2, 0..1, 0)["lines"][0].clone();
-    let narrow = s.text(2, 0..usize::MAX, 8);
+    let whole = s.text(2, 1, 0..1, 0)["lines"][0].clone();
+    let narrow = s.text(2, 1, 0..usize::MAX, 8);
     assert!(
         narrow["total"].as_u64() > text["total"].as_u64(),
         "{narrow}"
@@ -825,7 +829,7 @@ fn mem_aps_text_is_its_reads_words() {
         1_000_000..1_000_010,
         backwards(usize::MAX, 0),
     ] {
-        let t = s.text(2, lines.clone(), 8);
+        let t = s.text(2, 1, lines.clone(), 8);
         assert_eq!(
             (&t["lines"], &t["total"]),
             (&json!([]), &total),
@@ -1008,7 +1012,7 @@ fn without_its_second() -> Session {
     passed(&mut s);
     s.window(&window(0, 1_600_000_000, 1200.0)).unwrap();
     settled_answer(&mut s);
-    assert_eq!(s.text(1, 0..10, 0)["counted"], true);
+    assert_eq!(s.text(1, 0, 0..10, 0)["counted"], true);
     s.set_recipe(SYNTHETIC).unwrap();
     assert_eq!(s.analyses()["analyses"].as_array().unwrap().len(), 1);
     s
@@ -1022,7 +1026,7 @@ fn the_text_of_an_analysis_no_longer_held_reads_as_its_list_does() {
     let s = without_its_second();
     for a in GONE {
         let (text, list) = (
-            s.text(a, 0..10, 0),
+            s.text(a, 0, 0..10, 0),
             s.list(a, &[], false, 0..10, None, false),
         );
         let nothing = |v: &Value| (v["reading"].clone(), v["total"].clone(), v["says"].clone());

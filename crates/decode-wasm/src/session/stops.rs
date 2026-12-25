@@ -148,7 +148,7 @@ fn an_answer_says_where_its_decoder_stopped() {
         }
         let nothing = json!("No text here.");
         let text = if start < 59_000 { &nothing } else { &says };
-        assert_eq!(&s.text(0, 0..10, 80)["says"], text, "{start}");
+        assert_eq!(&s.text(0, 0, 0..10, 80)["says"], text, "{start}");
     }
 
     let p = &s.progress()[0];

@@ -179,6 +179,9 @@ its lines doesn't reach it. It's off until you set it, and the trace shows every
 For Rust hosts whose decoders read several lines at once, `Schema::with_bits_row` declares a bits row
 for each, so one line's bits don't draw over another's.
 
+The Text tab offers each kind of text a decoder gives apart, in both viewers, where it ran them
+together. For Rust hosts, `Index::lines` takes the kind, and `PanelState::texted` holds it.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 

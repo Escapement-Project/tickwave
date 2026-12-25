@@ -919,7 +919,7 @@ pub struct KindDecl {
     /// none.
     pub labels: Vec<Label>,
     /// The field whose value reads as text, a byte as a word of 8 bits or bytes as bits: a view
-    /// joins an analysis's text into lines, each character from its item.
+    /// joins the kind's text into lines, each character from its item, apart from other kinds'.
     pub text: Option<FieldId>,
     /// Whether it is a summary kind: its items are what the whole pass gives, few, and a view
     /// wants them before it decodes any window, so a decode record keeps every one (contract

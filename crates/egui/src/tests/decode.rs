@@ -6072,7 +6072,7 @@ fn the_uart_preset_adds_a_track_for_each_direction() {
         .enumerate()
     {
         h.get(by().label(name).role(Role::Button));
-        h.state_mut().decoded.panel.texted = Some(k);
+        h.state_mut().decoded.panel.texted = Some((k, escapement_tickwave_decoders::uart::BYTE));
         reads_as(&mut h, sent);
     }
 }

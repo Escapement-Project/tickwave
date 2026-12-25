@@ -197,8 +197,8 @@ export type DecodeRequest =
   /** `choices` ranked against `typed` as a fuzzy filter does, best first, those it doesn't match
    * left out: `Ranked`. Every choice in order where `typed` is empty. */
   | { id: number; op: "rank"; typed: string; choices: readonly string[] }
-  /** Lines [a, b) of an analysis's text: `TextPage`. */
-  | { id: number; op: "text"; key: string; analysis: number; lines: readonly [number, number]; columns: number }
+  /** Lines [a, b) of the text of an analysis's items of one kind: `TextPage`. */
+  | { id: number; op: "text"; key: string; analysis: number; kind: number; lines: readonly [number, number]; columns: number }
   /** Where alias `alias` stands in this decode, and whether its chain's settings differ from the
    * recording's: `AliasState`, or null for no alias of that id. */
   | { id: number; op: "aliasState"; key: string; alias: string }
@@ -348,8 +348,8 @@ export interface AnalysisInfo {
   readonly bits: readonly (readonly [string, readonly number[]])[];
   readonly kinds: readonly string[];
   readonly roles: readonly string[];
-  /** Whether it has a Text tab. */
-  readonly text: boolean;
+  /** Its kinds that read as text, by their place in `kinds`, and what the Text tab calls each. */
+  readonly texts: readonly (readonly [number, string])[];
   readonly inputs: readonly (readonly [string, string | { readonly analysis: string }])[];
   readonly settings: readonly SettingInfo[];
   /** Its line about the decode record, in the worker's words and in plain ones. */

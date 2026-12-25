@@ -513,7 +513,10 @@ fn bind(
         let lines = Lines::of(&schema);
         let sought = schema.kinds.iter().enumerate().map(|(k, kind)| {
             let id = KindId(u16::try_from(k).unwrap_or(u16::MAX));
-            lines.as_ref().map_or(!kind.summary, |l| l.reads(id))
+            match lines.is_empty() {
+                true => !kind.summary,
+                false => lines.iter().any(|l| l.kind() == id),
+            }
         });
         let sought = sought.collect();
         let inputs = analysis.map_or(&[][..], |a| &a.inputs[..]);

@@ -829,7 +829,8 @@ Both wait for a row, so where the window counts an analysis's items, zoomed out,
 zoom in to list them.
 
 Text shows the lines an analysis's text kind declares, where one does, the analysis chosen from a
-dropdown where several do. MEM-AP's reads give theirs, each read's bytes in memory order, so a
+dropdown where several do. An analysis with several such kinds is in it once for each, so that what two
+lines carried at once doesn't read as one text. MEM-AP's reads give theirs, each read's bytes in memory order, so a
 string or a log read from the target reads as it is. So do a UART's bytes, in the order its line
 sent them, and the data bytes on an I2C bus, those written among those read. A line ends at a newline, shown as `\n` with a carriage return before it left out. Any
 other byte that doesn't print shows as an escape: `\r`, `\t` or its hex, as `\x1b`. A line longer
@@ -839,7 +840,8 @@ ms, as it does a span for the List and within the same bound. It decodes for one
 time: the List's span is decoded again when its tab comes back. After a change in the decoder
 dialog, or of a channel's place in time, both are read again, and keep their rows until the new ones
 are in. Text's ⋯ menu copies the text whole, a line a line, its start's time then its text,
-tab-separated, or downloads the same as `mem.txt`, named after the analysis's id. What the tabs say
+tab-separated, or downloads the same as `mem.txt`, named after the analysis's id, and after its kind too where it has
+several. What the tabs say
 of the items comes from the decode, as the native renderer's panel has it.
 
 The decoders are set in the decoder dialog, which opens over the page. The toolbar's ⋯ menu holds
