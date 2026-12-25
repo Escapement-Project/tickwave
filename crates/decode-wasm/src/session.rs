@@ -8,8 +8,8 @@
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
-    AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, Schema, SeqId, Setting,
-    SettingDecl, SettingType, Tick,
+    AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, ReadError, Schema, SeqId,
+    Setting, SettingDecl, SettingType, Tick,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
@@ -27,10 +27,11 @@ use escapement_tickwave_present::{
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::shape::ChannelShape;
-use escapement_tickwave_view::{Bytes, Cache, Recording};
+use escapement_tickwave_view::{Bytes, Cache, Error, Recording};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -856,7 +857,8 @@ impl Session {
     /// Steps the host while `more` says to and it has work, taking in what each step closed; then
     /// the panel's indexes read on. `ran` while the host had work; `changed` where a window chain
     /// was drawn in place of another or a cited marker changed. One that fails on a read can be
-    /// called again, and goes on from there.
+    /// called again, and goes on from there. One whose reads aren't here yet (`Fetch`) doesn't fail:
+    /// it has done what needs none of them.
     pub fn step(&mut self, more: &mut dyn FnMut() -> bool) -> Result<Json, String> {
         self.ask_owed()?;
         let mut ran = false;
@@ -868,6 +870,9 @@ impl Session {
                 // and where theirs fail too, or none is left, nothing goes on without it.
                 Err(e) => {
                     if std::mem::replace(&mut failed, true) || !self.deriving() {
+                        if not_here(&e) {
+                            break;
+                        }
                         return Err(e.to_string());
                     }
                     continue;
@@ -1876,6 +1881,12 @@ impl Session {
         }
         Ok(())
     }
+}
+
+/// Whether a read failed for bytes that aren't here yet, which the host reads ahead (`Fetch`).
+fn not_here(e: &ReadError) -> bool {
+    let why = e.why.inner().downcast_ref();
+    matches!(why, Some(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock)
 }
 
 /// Why a change was refused, and where a value a form gave a setting was: the table's place among

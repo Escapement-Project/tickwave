@@ -2665,7 +2665,12 @@ fn an_alias_deriving_from_a_record_that_breaks_goes_to_the_pass() {
     s.step(&mut || false).unwrap();
     assert_eq!(deriving(&s), false, "{}", s.aliases());
     settle(&mut s, |s| s.aliases()["markers"][0]["look"] != "pending");
-    assert_eq!(s.aliases()["markers"][0]["look"], "current", "{}", s.aliases());
+    assert_eq!(
+        s.aliases()["markers"][0]["look"],
+        "current",
+        "{}",
+        s.aliases()
+    );
 }
 
 /// The SWD example's sidecar includes a generator named `swd`: SWD a reader adds takes `swd-2`,
@@ -2911,6 +2916,34 @@ fn a_window_drawn_by_a_step_that_then_fails_is_told_by_the_next() {
     assert!(!s.deriving());
     served.fail.store(false, Ordering::Relaxed);
     assert_eq!(s.step(&mut || false).unwrap()["changed"], true);
+}
+
+/// Where the pass's bytes aren't here yet, a step ends with what it drew and the panel's indexes
+/// read, for the worker to go on with meanwhile.
+#[test]
+fn a_step_whose_bytes_arent_here_yet_tells_what_it_drew() {
+    let bytes = synthetic(2000, true);
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.);
+    let failing = Failing {
+        of: Reader(served(bytes.clone()).0),
+        at: 0..u64::MAX,
+        kind: Arc::default(),
+    };
+    let fails = Arc::clone(&failing.kind);
+    let held = Arc::new(Held::new(bytes.len() as u64, Box::new(failing), 64 << 20));
+    let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+    fetch_plan(&s, &held, &bytes, &w);
+    s.window(&w).unwrap();
+    assert!(s.deriving());
+    *fails.lock().unwrap() = Some(io::ErrorKind::WouldBlock);
+    let stepped = s.step(&mut || true).unwrap();
+    assert!(!s.deriving());
+    assert_eq!(
+        stepped,
+        json!({"ran": true, "changed": true, "reading": false})
+    );
+    // Nothing is left that it can do.
+    assert_eq!(s.step(&mut || true).unwrap()["ran"], false);
 }
 
 /// A change is made or refused whole: where only the window's own read fails, the change is made,

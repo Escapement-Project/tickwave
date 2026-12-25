@@ -865,11 +865,12 @@ export class TickwaveInset extends TickwaveElement {
     this.#answers();
   }
 
-  /** Resolves once `decode` holds its answer for `window`, has failed, or has gone. */
+  /** Resolves once `decode` holds the cited analysis's answer for `window`, or every one, has
+   * failed, or has gone. */
   #answered(decode: ViewDecode, window: { start: number; end: number }): Promise<void> {
     return new Promise((resolve) => {
       const check = (failed = false) => {
-        if (!failed && this.#decode === decode && !decode.settled(window)) return;
+        if (!failed && this.#decode === decode && !decode.holds(this.#cited, window) && !decode.settled(window)) return;
         this.#onAnswers.delete(check);
         resolve();
       };

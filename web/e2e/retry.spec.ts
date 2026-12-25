@@ -256,25 +256,52 @@ test("while a session's reads fail, another's hold the worker up for none of the
   expect(after.ahead.requests - before.ahead.requests).toBeGreaterThan(50);
 });
 
-test("a decode record whose checkpoint can't be read for a while stays in use: a persistence view's walk waits for it", async ({ page }, info) => {
+for (const [order, tables] of [["before", CLOCK + DATA], ["after", DATA + CLOCK]] as const)
+test(`an inset of one decoder's item draws while another's channel can't be read, the item's decoder ${order} it`, async ({ page }, info) => {
   const tag = tagOf(info);
+  await refuseData(page, tag);
+  const cited = '\n[[annotation]]\nid = "cited"\nref = "clock/byte/23998512"\nlabel = "cited"\n';
+  await page.route("**/fixtures/cited.annotations.toml", (r) => r.fulfill({ contentType: "text/plain", body: sidecar(tables + cited) }));
+  await page.goto(`/e2e/pages/inset.html?src=${TWO}&annotations=fixtures/cited.annotations.toml&annotation=cited&tag=${tag}`);
+  const v = page.locator("#i");
+  const height = () => v.evaluate((v) => parseFloat(v.shadowRoot!.querySelector("canvas")!.style.height));
+  await expect.poll(height, AGAIN).toBeGreaterThan(0);
+  const drawn = await height();
+  await expect(notice(v)).toContainText("swd-long.tickwave: HTTP 503");
+  const settled = await settling(v);
+  await failing(tag);
+  expect(await settled()).toBe(false);
+  await refuse(tag, []);
+  await expect.poll(settled, AGAIN).toBe(true);
+  expect(await height()).toBe(drawn);
+});
+
+/** A recording of 16,000 SWD transfers with the decode record of its analysis, bundled with `tables`
+ * besides: its address, and where the record's checkpoints lie, away from what an open reads. */
+async function recorded(info: TestInfo, tables: string): Promise<{ src: string; checkpoints: Range }> {
   const [toml, bundled, file] = ["far.toml", "far.bundle.tickwave", "far.tickwave"].map((f) => info.outputPath(f));
-  const wire = '\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
-  const transfers = '\n[[persistence]]\nid = "transfers"\nanchor = "wire/transfer"\naround = "-1us..12us"\ntraces = [{ channel = "SWDIO" }]\n';
-  // The notes follow the record in the file, and are longer than what an open reads of its end.
-  const notes = Array.from({ length: 600 }, (_, k) => `\n[[annotation]]\nid = "n${k}"\nstart = ${k}\nlabel = "${createHash("sha512").update(String(k)).digest("hex")}"\n`);
   const longer = "fixtures/swd-longer.record.tickwave";
-  writeFileSync(toml, sidecar(wire + transfers + notes.join(""), longer).replace("annotations/1.1", "annotations/1.3"));
+  const wire = '\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
+  // Notes follow the record in the file: enough that the open's read of its end holds them alone.
+  const notes = Array.from({ length: 600 }, (_, k) => `\n[[annotation]]\nid = "n${k}"\nstart = ${k}\nlabel = "${createHash("sha512").update(String(k)).digest("hex")}"\n`);
+  writeFileSync(toml, sidecar(wire + tables + notes.join(""), longer).replace("annotations/1.1", "annotations/1.3"));
   cli("bundle", longer, "--sidecar", toml, "-o", bundled);
   cli("decode", bundled, "--record", "-o", file);
   const { offset, length, head } = (JSON.parse(cli("info", "--json", file)) as { header: { auxiliary: { decode: { offset: number; length: number; head: number } } } }).header.auxiliary.decode;
-  await refuse(tag, [[offset + head, offset + length]]);
-  // The window lies before the checkpoint, and most of the walk past it.
-  await page.goto(`/e2e/pages/view.html?open&src=${relative(WEB, file)}&window=0%20200000&persistence=transfers&tag=${tag}`);
+  return { src: relative(WEB, file), checkpoints: [offset + head, offset + length] };
+}
+
+const from = (v: Locator) => v.evaluate((v) => (v as View).decoders.map((d) => d.from));
+
+test("a decode record whose checkpoint can't be read for a while stays in use: a persistence view's walk waits for it", async ({ page }, info) => {
+  const tag = tagOf(info);
+  const { src, checkpoints } = await recorded(info, '\n[[persistence]]\nid = "transfers"\nanchor = "wire/transfer"\naround = "-1us..12us"\ntraces = [{ channel = "SWDIO" }]\n');
+  await refuse(tag, [checkpoints]);
+  // The window lies before the first checkpoint, and most of the walk past it.
+  await page.goto(`/e2e/pages/view.html?open&src=${src}&window=0%20200000&persistence=transfers&tag=${tag}`);
   const v = page.locator("#v");
   await v.evaluate((v) => v.addEventListener("tickwave-persistence", (e) => (v.dataset.complete = String((e as CustomEvent<{ complete: boolean }>).detail.complete))));
-  const from = () => v.evaluate((v) => (v as View).decoders.map((d) => d.from));
-  const stands = async () => ({ from: await from(), told: await notice(v).textContent() });
+  const stands = async () => ({ from: await from(v), told: await notice(v).textContent() });
   await expect.poll(stands, AGAIN).toEqual({ from: ["record"], told: expect.stringContaining("far.tickwave: HTTP 503") });
   const settled = await settling(v);
   await failing(tag);
@@ -283,5 +310,77 @@ test("a decode record whose checkpoint can't be read for a while stays in use: a
   await expect.poll(settled, AGAIN).toBe(true);
   await expect(v).toHaveAttribute("data-complete", "true");
   await expect(notice(v)).toBeHidden(AGAIN);
-  expect(await from()).toEqual(["record"]);
+  expect(await from(v)).toEqual(["record"]);
 });
+
+test("a decode binds and draws while the checkpoint its alias derives from can't be read, and settles with it once it can", async ({ page }, info) => {
+  const tag = tagOf(info);
+  const { src, checkpoints } = await recorded(info, '\n[[annotation]]\nid = "late"\nref = "wire/transfer/143982404"\nlabel = "late"\n');
+  await refuse(tag, [checkpoints]);
+  await page.goto(`/e2e/pages/view.html?open&src=${src}&window=0%20200000&tag=${tag}`);
+  const v = page.locator("#v");
+  await expect.poll(() => from(v), AGAIN).toEqual(["record"]);
+  await expect(notice(v)).toContainText("far.tickwave: HTTP 503");
+  const settled = await settling(v);
+  await failing(tag);
+  expect(await settled()).toBe(false);
+  await refuse(tag, []);
+  await expect.poll(settled, AGAIN).toBe(true);
+  await expect(notice(v)).toBeHidden(AGAIN);
+  expect(await from(v)).toEqual(["record"]);
+});
+
+/** decode.html with a decode bound over `TWO` as "both", of UART decoders of the lines given, by
+ * name. */
+async function bound(page: Page, tag: string, lines: Record<string, string>): Promise<void> {
+  await page.goto("/e2e/pages/decode.html");
+  await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready === true);
+  await page.evaluate(
+    ([lines, src]) => {
+      const tables = Object.entries(lines).map(([id, line]) => ({ id, decoder: "uart", version: 1, label: null, inputs: { line }, settings: { baud: 4_000_000 } }));
+      return (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.bind("both", src, tables, []);
+    },
+    [lines, `/${TWO}?tag=${tag}`] as const,
+  );
+}
+
+// Which of a decode's chains steps first follows the order its tables come in.
+for (const [order, lines] of [
+  ["before", { data: "SWDIO", clock: "SWCLK" }],
+  ["after", { clock: "SWCLK", data: "SWDIO" }],
+] as const) {
+  const clock = Object.keys(lines).indexOf("clock");
+
+  test(`a decoder whose channel can't be read, ${order} another, leaves that one's part of the window drawn`, async ({ page }, info) => {
+    const tag = tagOf(info);
+    await refuseData(page, tag);
+    await bound(page, tag, lines);
+    await page.evaluate(() => {
+      const w = window as unknown as { tickwaveDecode: Hold; answered: boolean };
+      w.answered = false;
+      void w.tickwaveDecode.get("both").window({ start: 24_000_000, end: 24_200_000, width: 1000 }).then(() => (w.answered = true));
+    });
+    // What the worker has sent of the window for each decoder, and whether it is whole.
+    const drawn = () =>
+      page.evaluate(() => {
+        const w = window as unknown as { tickwaveDecode: Hold; answered: boolean };
+        const lanes = w.tickwaveDecode.pushes.flatMap((p) => (p.push === "window" ? p.lanes : []));
+        return { items: lanes.filter((l) => (l.items?.length ?? 0) > 0 && !l.deriving).map((l) => l.analysis), whole: w.answered };
+      });
+    await expect.poll(async () => (await drawn()).items, AGAIN).toContain(clock);
+    expect(await failures(tag)).toBeGreaterThan(0);
+    expect((await drawn()).whole).toBe(false);
+    await refuse(tag, []);
+    await expect.poll(async () => (await drawn()).whole, AGAIN).toBe(true);
+  });
+
+  test(`a decoder whose channel can't be read, ${order} another, leaves that one's pass to go on`, async ({ page }, info) => {
+    const tag = tagOf(info);
+    await refuseData(page, tag);
+    await bound(page, tag, lines);
+    const over = () =>
+      page.evaluate((k) => (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.pushes.some((p) => p.push === "progress" && p.progress[k].over), clock);
+    await expect.poll(over, { timeout: 30_000 }).toBe(true);
+    expect(await failures(tag)).toBeGreaterThan(0);
+  });
+}

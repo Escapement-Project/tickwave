@@ -1373,8 +1373,9 @@ of a recording that takes as long to open, too.
 
 A decode's read from a server that fails puts its cause in the notice too. It goes out again every 3
 s until it lands, and the decode goes on from where it was, so the tracks, the pass and a
-persistence view's fold need nothing of the reader. Where the reads that open the decode fail, the
-rows draw without their tracks, which join them once those land.
+persistence view's fold need nothing of the reader. Other views of the recording don't wait for it,
+nor do decoders that read other channels, once each channel's block index has come. Where the reads
+that open the decode fail, the rows draw without their tracks, which join them once those land.
 
 Each field of a role's look comes from the page's property where it sets one, then from the role's
 declaration. A colour neither gives comes from the role's place in the order of declarations: the

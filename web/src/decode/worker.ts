@@ -302,8 +302,8 @@ interface Open extends Reader {
  * the waits with `stop`. */
 interface Wants {
   readonly stop: AbortController;
-  /** The reads its steps couldn't make, by offset, while each is made again. */
-  readonly mending: Set<number>;
+  /** The reads that failed, while each is made again. */
+  readonly mending: Set<Lost>;
 }
 const wants = (): Wants => ({ stop: new AbortController(), mending: new Set() });
 
@@ -352,15 +352,20 @@ function hold(file: DecodeFile, bytes: Bytes, offset: number, got: Uint8Array): 
   else file.add(offset, got);
 }
 
-/** Fetches `ranges` ([offset, length] each) in parallel into `at.file`. */
-async function fetchAhead(at: Fetching, ranges: readonly (readonly [number, number])[], signal: AbortSignal): Promise<void> {
+/** [offset, length] each. */
+type Ranges = readonly (readonly [number, number])[];
+
+/** Fetches `ranges` in parallel into `at.file`. */
+async function fetchAhead(at: Fetching, ranges: Ranges, signal: AbortSignal): Promise<void> {
   await Promise.all(ranges.map(([o, l]) => fetchRange(at, o, l, signal)));
 }
 
 /** `fetchAhead` for `r` into an open store, each range until it lands (`tried`), or nobody wants it
- * any more: a read on its way then goes on, for whoever wants it next. */
-async function readAhead(r: Reader, s: Store, ranges: readonly (readonly [number, number])[], signal: AbortSignal, wanted = signal, why: Error | null = null): Promise<void> {
+ * any more: a read on its way then goes on, for whoever wants it next. With `later`, one that fails
+ * is handed to it instead, as is one that isn't to be made again yet: the rest are waited for. */
+async function readAhead(r: Reader, s: Store, ranges: Ranges, signal: AbortSignal, wanted = signal, why: Error | null = null, later: ((lost: Lost) => void) | null = null): Promise<void> {
   let any = false;
+  const when = (o: number) => Math.max(r.until, s.failed.get(o)?.until ?? 0);
   const read = async (o: number, l: number) => {
     try {
       await unlessAborted(fetchRange(s, o, l, signal), wanted);
@@ -376,7 +381,16 @@ async function readAhead(r: Reader, s: Store, ranges: readonly (readonly [number
     r.until = 0;
     s.failed.delete(o);
   };
-  await Promise.all(ranges.map(([o, l]) => tried(r, () => Math.max(r.until, s.failed.get(o)?.until ?? 0), () => read(o, l), wanted, why)));
+  const once = async (o: number, l: number, later: (lost: Lost) => void) => {
+    if (when(o) > performance.now()) return later({ from: o, to: o + l, why: s.failed.get(o)?.why ?? null });
+    try {
+      await read(o, l);
+    } catch (e) {
+      if (!readFailed(e)) throw e;
+      later({ from: o, to: o + l, why: e });
+    }
+  };
+  await Promise.all(ranges.map(([o, l]) => (later ? once(o, l, later) : tried(r, () => when(o), () => read(o, l), wanted, why))));
 }
 
 /** Whether `e` is a read that another try may answer: no answer, or one without the bytes. Not a
@@ -435,8 +449,9 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** What `call`, into the module over `s`, gives `r`; where a read it makes fails, whatever the
- * module makes of that, it is called again once the read has landed. */
-async function called<T>(r: Reader, s: Store, call: () => T, signal: AbortSignal, wanted = signal): Promise<T> {
+ * module makes of that, it is called again once the read has landed. With `owed`, one that gives
+ * something is done: the steps ask again for what it couldn't read. */
+async function called<T>(r: Reader, s: Store, call: () => T, signal: AbortSignal, wanted = signal, owed = false): Promise<T> {
   const lost = () => s.lost;
   for (;;) {
     s.lost = null;
@@ -447,8 +462,8 @@ async function called<T>(r: Reader, s: Store, call: () => T, signal: AbortSignal
       if (!lost()) throw e;
     }
     const at = lost();
-    if (!at) return got!.it;
-    await regained(r, s, at, signal, wanted);
+    if (got && (owed || !at)) return got.it;
+    await regained(r, s, at!, signal, wanted);
   }
 }
 
@@ -616,16 +631,19 @@ function over<T>(r: Reader, m: Extract<DecodeRequest, { op: "bind" }>, signal: A
 /** Binds `m` over its recording's store. */
 async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSignal): Promise<Open> {
   const r = reader(m.key);
-  return over(r, m, signal, async (store, shared) => {
+  const late: Lost[] = [];
+  const o = await over(r, m, signal, async (store, shared) => {
+    late.length = 0;
     const make = () => DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []));
     const session = await called(r, store, make, signal);
     try {
       // The aliases' derives start at the first step: their plan comes first, a round for each
-      // level of index pages, then their frames and blocks together.
+      // level of index pages, then their frames and blocks together. The decode doesn't wait for
+      // one that fails.
       for (let round = 0; round < ROUNDS; round++) {
         const plan = JSON.parse(session.citePlan()) as { ready: boolean; ranges: [number, number][] };
-        await readAhead(r, store, plan.ranges, signal);
-        if (plan.ready) break;
+        await readAhead(r, store, plan.ranges, signal, signal, null, (lost) => late.push(lost));
+        if (plan.ready || late.length > 0) break;
       }
     } catch (e) {
       session.free();
@@ -633,6 +651,8 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
     }
     return openOver(m.key, store, shared, session);
   });
+  for (const lost of late) void mend(o, lost);
+  return o;
 }
 
 function openOver(key: string, store: Store, shared: Shared, session: DecodeSession): Open {
@@ -696,14 +716,17 @@ function push(o: Open, changed: boolean, now: boolean): void {
   if ((changed || moved || o.refresh) && o.answered === o.gen && !o.session.deriving()) {
     o.refresh = false;
     post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answer()) as LaneAnswer[] });
-  } else if (changed && o.asked === o.gen && o.answered !== o.gen) {
-    // The lanes that have taken the window being derived, their own runs ready before those
-    // stacked on them, each once: the others keep what they drew.
-    const taken = (JSON.parse(o.session.taken()) as number[]).filter((k) => !o.sent.has(k));
-    if (taken.length === 0) return;
-    for (const k of taken) o.sent.add(k);
-    post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answerOf(JSON.stringify(taken))) as LaneAnswer[] });
-  }
+  } else if (changed) pushTaken(o);
+}
+
+/** Pushes the lanes that have taken the window being derived, their own runs ready before those
+ * stacked on them, each once: the others keep what they drew. */
+function pushTaken(o: Open): void {
+  if (o.asked !== o.gen || o.answered === o.gen) return;
+  const taken = (JSON.parse(o.session.taken()) as number[]).filter((k) => !o.sent.has(k));
+  if (taken.length === 0) return;
+  for (const k of taken) o.sent.add(k);
+  post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answerOf(JSON.stringify(taken))) as LaneAnswer[] });
 }
 
 /** Pushes the aliases that changed since the bind's answer or the last push, where any did. */
@@ -779,7 +802,11 @@ function step(o: Open): void {
         // What waits for a read holds up nothing else, and steps on once it lands.
         const lost = store.lost as Lost | null;
         letGo(o, !more && !lost);
-        if (lost) void mend(o, lost);
+        if (lost) {
+          // A lane whose last window covers this one changes nothing in taking it.
+          pushTaken(o);
+          void mend(o, lost);
+        }
         // What failed can have been wanted by a recipe before this one alone.
         else recovered(o);
         void feed(o);
@@ -800,20 +827,20 @@ function step(o: Open): void {
   })();
 }
 
-/** A step of `o` couldn't read `lost`: reads it ahead until it lands, then steps on. Meanwhile a
- * request steps again at once, as it may need none of it. */
-async function mend(o: Open, lost: Lost): Promise<void> {
+/** `o` couldn't read `lost`: reads it ahead until it lands, or `signal` aborts, then steps on.
+ * Meanwhile a request steps again at once, as it may need none of it. */
+async function mend(o: Open, lost: Lost, signal = o.stop.signal): Promise<void> {
   const { stop, mending } = o.wants;
-  if (mending.has(lost.from)) return;
-  mending.add(lost.from);
+  if ([...mending].some((m) => m.from <= lost.from && lost.to <= m.to)) return;
+  mending.add(lost);
   try {
-    await regained(o, o.store, lost, o.stop.signal, AbortSignal.any([o.stop.signal, stop.signal]));
+    await regained(o, o.store, lost, o.stop.signal, AbortSignal.any([signal, o.stop.signal, stop.signal]));
   } catch (e) {
     // The recipe in its place steps by itself.
     if (stop.signal.aborted) return;
-    fail(o, e);
+    if (!signal.aborted) fail(o, e);
   } finally {
-    mending.delete(lost.from);
+    mending.delete(lost);
   }
   step(o);
 }
@@ -1063,11 +1090,13 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         await forRecipe(o, both, async (wanted) => {
           for (let round = 0; round < ROUNDS; round++) {
             const plan = JSON.parse(o.session.plan(window)) as { ready: boolean; ranges: [number, number][] };
-            await readAhead(o, o.store, plan.ranges, both, wanted);
+            // Each chain derives from what came. A plan that isn't ready has no chain start.
+            const later = plan.ready ? (lost: Lost) => void mend(o, lost, both) : null;
+            await readAhead(o, o.store, plan.ranges, both, wanted, null, later);
             if (plan.ready) break;
           }
           t1 = performance.now();
-          await called(o, o.store, () => o.session.window(window), both, wanted);
+          await called(o, o.store, () => o.session.window(window), both, wanted, true);
         });
         [o.asked, o.sent] = [m.gen, new Set()];
         await until(o, () => !o.session.deriving(), both);
