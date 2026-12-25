@@ -174,13 +174,10 @@ it shows from a checkpoint instead.
 Each row counts the items of its kinds that are not summary kinds three ways: the starts of those
 with no parent, the starts of those with one, and its conditions, the items that closed incomplete
 or hold a value not known. An item counts in the bucket that holds the axis tick its start maps to:
-the first bucket for a start before tick 0, and the last for one at or past the length. A level of
-shift `s` has a bucket for every `2^s` of the axis's ticks from tick 0, `ceil(length / 2^s)`
-buckets in all. Bucket `j` of the level of shift `s + 1` holds buckets `2j` and `2j + 1` of the
-level of shift `s`. The overview stores each count at its row's finest level alone, and a reader
-adds pairs of buckets to make each coarser level. Each row states its finest shift, so a reader
-builds its levels from the record, never the other way round. These levels are the record's: a
-change to them is a new version of it.
+the first bucket for a start before tick 0, and the last for one at or past the length. Its levels
+are as FORMAT.md, "Tracks and levels", has them. The overview stores each count at its row's finest
+level alone, whose shift the row states, and a reader adds up pairs of buckets for each coarser one.
+These levels are the record's: a change to them is a new version of it.
 
 A row's starts, both counts together, are what its track draws in that row, and its conditions
 what it marks there. The starts of items with no parent, every row's together, are what tells a
