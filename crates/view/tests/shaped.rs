@@ -739,7 +739,7 @@ const REFUSE: &str = "known listed overview query sketch render_columns gaps los
 /// those that take an answer, a cursor or a table whose own reads follow or refuse.
 const APART: &str = "open from_footer live update with_sidecar with_persistences check_sidecar \
                      bundled_sidecar timebase channels channel sources title meta shaping \
-                     marker_count markers_left_out load_markers decoded_aliases has_markers \
+                     marker_count markers_left_out load_markers decoded_aliases has_markers annotated \
                      content_id decode_place block_pages stored identity markers marker_after \
                      try_markers try_notes notes_anywhere annotations generators analyses roles \
                      stored_view overlays persistences paints markers_span extend sample step \

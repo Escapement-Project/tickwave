@@ -16,7 +16,7 @@ use crate::graph::{
 };
 use crate::keyboard;
 use crate::palette::{Palette, mix};
-use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans, Tab};
+use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Sought, Spans, Tab};
 use crate::state::Window;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
 use crate::viewer::{Fed, FoldPost, Viewer};
@@ -49,7 +49,7 @@ pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
 pub(crate) use escapement_tickwave_present::decoding::{
-    Asked, Change, Running, bring, shown_as, tab_added, why_none_shown,
+    Asked, Change, Running, SpanFor, bring, shown_as, tab_added, why_none_shown,
 };
 #[cfg(test)]
 pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
@@ -364,7 +364,7 @@ impl Decode {
         let Phase::Running(r) = &g.phase else {
             return None;
         };
-        let item = held(r, window, at)?;
+        let item = selected_item(r, &state.panel, window, at)?;
         let lane = &r.lanes[k];
         Some(SelectedItem {
             citation: citation(r.host.name(lane.id), &lane.schema, &id),
@@ -1490,10 +1490,30 @@ fn beyond(r: &Running, state: &DecodeState, at: (usize, ItemId), start: i64) -> 
     [before && !vain[0], after && !vain[1]]
 }
 
-/// The selected item, of analysis `k`, as the window `window` holds it.
-fn held<'r>(r: &'r Running, window: &Range<i64>, (k, id): (usize, ItemId)) -> Option<&'r Item> {
+/// The selected item `at` as `window` holds it, else as the panel last had it.
+fn selected_item<'a>(
+    r: &'a Running,
+    panel: &'a PanelState,
+    window: &Range<i64>,
+    at @ (k, id): (usize, ItemId),
+) -> Option<&'a Item> {
     r.lanes.get(k)?;
-    r.source(k, window).store.items().get(&id)
+    r.item_in(k, window, &id).or_else(|| panel.kept(at))
+}
+
+/// The items of its kind before and after item `at` among those `window` holds, where it holds
+/// `at` too: past its ends, others may lie between.
+fn neighbours(
+    r: &Running,
+    panel: &PanelState,
+    window: &Range<i64>,
+    at @ (k, id): (usize, ItemId),
+) -> [Option<ItemId>; 2] {
+    if !r.source(k, window).store.items().contains_key(&id) {
+        return [None; 2];
+    }
+    let (previous, next) = panel.neighbours(at);
+    [previous, next]
 }
 
 /// `Decode::can_step` on the decode `r`.
@@ -1501,11 +1521,11 @@ fn can_step_with(r: &Running, state: &DecodeState, step: Step) -> bool {
     let (Some(shown), Some(at)) = (&state.shown, state.panel.selected) else {
         return false;
     };
-    let Some(item) = held(r, &shown.window, at) else {
+    let Some(item) = selected_item(r, &state.panel, &shown.window, at) else {
         return false;
     };
-    let (previous, next) = state.panel.neighbours(at);
-    [previous, next][step.index()].is_some() || beyond(r, state, at, item.start)[step.index()]
+    let near = neighbours(r, &state.panel, &shown.window, at);
+    near[step.index()].is_some() || beyond(r, state, at, item.start)[step.index()]
 }
 
 /// Selects item `at`, a step's, and shows it: the panel open on Selected, as the web view's
@@ -1530,16 +1550,16 @@ fn step_with(r: &Running, state: &mut DecodeState, step: Step) {
         return;
     }
     state.stepping = None;
-    let Some(item) = held(r, window, at) else {
+    let Some(item) = selected_item(r, &state.panel, window, at) else {
         return;
     };
+    let start = item.start;
     let (k, id) = at;
     let lane = &r.lanes[k];
     let span = |i: &Item| {
         lane.map.axis_saturating(i.start)..lane.map.axis_saturating(i.end.unwrap_or(i.start))
     };
-    let (previous, next) = state.panel.neighbours(at);
-    if let Some(near) = [previous, next][step.index()] {
+    if let Some(near) = neighbours(r, &state.panel, window, at)[step.index()] {
         stepped_to(&mut state.panel, (k, near));
         let items = r.source(k, window).store.items();
         if let Some(to) = items.get(&near).and_then(|i| bring(window, span(i))) {
@@ -1550,12 +1570,12 @@ fn step_with(r: &Running, state: &mut DecodeState, step: Step) {
     let Some(kind) = lane.schema.kind(id.kind) else {
         return;
     };
-    if !beyond(r, state, at, item.start)[step.index()] {
+    if !beyond(r, state, at, start)[step.index()] {
         return;
     }
     let from = (window.start as f64, window.end as f64);
     let length = r.recording.length() as f64;
-    let selected = lane.map.axis_saturating(item.start) as f64;
+    let selected = lane.map.axis_saturating(start) as f64;
     let mut plan = Planner::new(step, from, length, selected);
     let ask = plan.begin();
     state.stepping = Some(Stepping {
@@ -1946,31 +1966,44 @@ fn panel(
     let item = state.panel.selected.and_then(|(k, id)| {
         let lane = r.lanes.get(k)?;
         let kind = lane.schema.kind(id.kind).filter(|k| k.summary)?;
-        let item = analyses[k].store.items().get(&id)?;
+        let item = selected_item(r, &state.panel, &window, (k, id))?;
         let (start, end) = (item.start, item.recorded_end()?);
         let span = lane.map.axis_saturating(start)..lane.map.axis_saturating(end);
         (span.end > span.start).then(|| (kind.name.to_string(), span))
     });
-    let mut ask = None;
+    let (mut ask, mut find) = (None, None);
     let mut step = None;
     let beyond = (state.panel.selected)
-        .and_then(|at| Some(beyond(r, state, at, held(r, &window, at)?.start)))
+        .and_then(|at| {
+            let item = selected_item(r, &state.panel, &window, at)?;
+            Some(beyond(r, state, at, item.start))
+        })
         .unwrap_or_default();
+    let counted: Vec<bool> = (0..r.lanes.len())
+        .map(|k| r.source(k, &window).counted(&window, plot.end - plot.start))
+        .collect();
     let spans = Spans {
+        window: window.clone(),
+        held: (state.panel.selected)
+            .filter(|(k, _)| *k < r.lanes.len())
+            .and_then(|(k, id)| r.item_in(k, &window, &id)),
         selection: marks.selection,
         cursors: marks.cursors,
         item,
+        tab: r.list_tab(),
         listing: r.listed(),
-        store: (state.panel.span.as_ref()).and_then(|s| r.listed_store(s.lane)),
+        store: r.list_lane().and_then(|k| r.listed_store(k)),
         at_most: r.list_at_most(),
-        counted: (0..r.lanes.len())
-            .map(|k| r.source(k, &window).counted(&window, plot.end - plot.start))
-            .collect(),
+        counted: &counted,
         stopped: (0..r.lanes.len())
             .map(|k| r.stopped_before(k, &window))
             .collect(),
         span_stopped: (state.panel.span.as_ref())
             .and_then(|s| r.stopped_before(s.lane, r.list_axis()?)),
+        finding: r.finding(),
+        find_line: &|rows| r.find_line(rows),
+        find_short: r.find_short(),
+        find: &mut find,
         ask: &mut ask,
         beyond,
         selected_provisional: state
@@ -1980,7 +2013,9 @@ fn panel(
         step: &mut step,
         back,
     };
-    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase).spans(spans);
+    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase)
+        .length(r.recording.length())
+        .spans(spans);
     let response = ui.add(match under {
         Some(h) => p.under(h),
         None => p,
@@ -1989,25 +2024,38 @@ fn panel(
     // brings it into view, set before the graph draws again. The panel draws after the graph, so
     // this frame is drawn once more, which sends the new window's queries a frame sooner; a host
     // that allows egui one pass gets it next frame. A row of the List's span may lie outside the
-    // window's items.
-    let chosen = Panel::went(&response).and_then(|(k, id)| {
+    // window's items, as one of its Find box may, and an item that a link names may be in none of
+    // them: its id says where it is.
+    let went = Panel::went(&response);
+    let chosen = went.and_then(|(k, id)| {
         let item = (analyses.get(k)?.store.items().get(&id))
-            .or_else(|| r.listed_store(k)?.items().get(&id))?;
+            .or_else(|| r.listed_store(k)?.items().get(&id))
+            .map(|i| (i.start, i.end));
+        let found = || {
+            let f = r.finding().filter(|f| f.lane() == k)?;
+            let m = f.found().iter().find(|m| m.id == id)?;
+            Some((m.start, m.end))
+        };
+        let (start, end) = item.or_else(found).unwrap_or((id.anchor, None));
         let map = r.lanes[k].map;
-        let end = item.end.unwrap_or(item.start);
-        Some(map.axis_saturating(item.start)..map.axis_saturating(end))
+        Some(map.axis_saturating(start)..map.axis_saturating(end.unwrap_or(start)))
+    });
+    // A row the List took from elsewhere than a window that only counts its items: the window
+    // zooms to it, for panned there it would hold no item to show.
+    let uncounted = went.is_some_and(|(k, id)| {
+        state.panel.tab == Tab::List && counted[k] && r.item_in(k, &window, &id).is_none()
     });
     // Zoomed to the selected item, as the graph frames it (`Graph::frame`).
     let framed = std::mem::take(&mut state.panel.frame)
         .then_some(state.panel.selected)
         .flatten()
-        .and_then(|(k, id)| {
-            let item = analyses.get(k)?.store.items().get(&id)?;
+        .and_then(|at @ (k, _)| {
+            let item = selected_item(r, &state.panel, &window, at)?;
             let map = r.lanes[k].map;
             let end = item.end.unwrap_or(item.start);
             Some(map.axis_saturating(item.start)..map.axis_saturating(end))
         });
-    if let Some(item) = framed {
+    if let Some(item) = framed.or(chosen.clone().filter(|_| uncounted)) {
         state.framing = Some(item);
     } else if let Some(to) = chosen.and_then(|item| bring(&window, item)) {
         state.jump = Some(to);
@@ -2020,13 +2068,33 @@ fn panel(
         ui.ctx().request_discard("a panel control moved the window");
         ui.ctx().request_repaint();
     }
-    // The List's span, decoded on the worker; one the decode refuses puts the List back on the
+    if let Some(sought) = find {
+        match sought {
+            Some(Sought { query, lane, axis }) => {
+                let labels = r.lanes[lane].labels.clone();
+                state.panel.unsought = r.find_matches(lane, axis, query, labels).err();
+            }
+            None => r.drop_find(),
+        }
+        decode.wake();
+        // Drawn again, for this frame's List is still the last find's.
+        ui.ctx()
+            .request_discard("the Find box asked for another find");
+        ui.ctx().request_repaint();
+    }
+    // A tab's span, decoded on the worker; one the decode refuses the List puts it back on the
     // window.
     if let Some(asked) = ask {
-        let listing = asked.is_some_and(|(k, axis)| r.list_span(k, axis).is_ok());
-        if !listing {
-            r.drop_list();
-            state.panel.span = None;
+        match asked {
+            Some((tab, k, axis)) => {
+                if r.list_span(tab, k, axis).is_err() {
+                    r.drop_list();
+                    if tab == SpanFor::List {
+                        state.panel.span = None;
+                    }
+                }
+            }
+            None => r.drop_list(),
         }
         decode.wake();
         ui.ctx().request_repaint();

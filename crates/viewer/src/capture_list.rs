@@ -19,6 +19,7 @@ use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::shape::{ChannelShape, held_keep};
 use escapement_tickwave_egui::{Palette, ShapeChange, ShapeState};
+use escapement_tickwave_format::annotations::Analysis;
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::Described;
 use escapement_tickwave_import::convert::{Found, Settings};
@@ -39,6 +40,7 @@ use crate::lines::live;
 use crate::merge::Merging;
 use crate::merge_settings::{Landing, MergingInput, MergingRow, merge_settings};
 use crate::save::{Carry, Chosen, MergePlan, Origin, Written};
+use crate::setup::{self, Setup};
 use crate::source::filename;
 
 /// The list's height until the reader drags it, and the least it takes.
@@ -124,6 +126,13 @@ struct Row {
     derived: Option<Derive>,
 }
 
+/// What the view takes of a recording's setup the list took.
+pub struct TakenSetup {
+    /// The list's channels, in their new order, and whether each shows.
+    pub rows: Vec<(usize, bool)>,
+    pub decoders: Vec<Analysis>,
+}
+
 /// A capture while it is shaped: what it offered, the list's fields, the shape it and the view
 /// edit, and what its conversion found.
 pub struct Shaping {
@@ -131,6 +140,10 @@ pub struct Shaping {
     name: String,
     /// What it is and offers, and which analog channels have no unit.
     facts: String,
+    /// What it took of a recording's setup, in words; empty where it took none.
+    taken: String,
+    /// The setup being read, of the recording chosen last.
+    setup: Option<Pending<Result<Setup, String>>>,
     rows: Vec<Row>,
     /// What the reader left out, and why; empty where it left nothing.
     left_out: String,
@@ -391,6 +404,8 @@ impl Shaping {
         Self {
             name: first.name.clone(),
             facts,
+            taken: String::new(),
+            setup: None,
             rows,
             left_out: left_out(&skipped),
             rate_missing: described.rate_missing,
@@ -493,6 +508,8 @@ impl Shaping {
         Self {
             name: merging_heading(inputs.len()),
             facts: merging_facts(&facts),
+            taken: String::new(),
+            setup: None,
             rows,
             left_out: String::new(),
             rate_missing: false,
@@ -788,14 +805,13 @@ impl Shaping {
     }
 
     /// Starts a Save of `chosen` to `destination` on a worker, counting its passes with
-    /// `progress`, with what `carry` carries of the capture's notes and decoders: a copy of the
-    /// first conversion's recording, read from `first`, where `chosen` is what that conversion
-    /// took.
+    /// `progress`, with what `carry` carries: a copy of the first conversion's recording, read from
+    /// `first`, where `chosen` is what that conversion took.
     pub fn save(
         &mut self,
         ctx: &egui::Context,
         chosen: Chosen,
-        carry: Option<Carry>,
+        carry: Carry,
         first: Option<std::fs::File>,
         destination: PathBuf,
         progress: Arc<Progress>,
@@ -905,6 +921,69 @@ impl Shaping {
             .map(|r| (r.source.clone(), r.take.then(|| self.named(&r.source))))
             .filter(|(own, to)| to.as_ref() != Some(own))
             .collect()
+    }
+
+    /// Where the last channel's data ends, none moved.
+    pub fn end(&self) -> i64 {
+        let ends = self.spans.iter().flatten().map(|s| s.end);
+        ends.max().unwrap_or(0)
+    }
+
+    /// Reads the setup of the recording at `path` on a worker, in place of one being read.
+    pub fn read_setup(&mut self, ctx: &egui::Context, path: PathBuf) {
+        match Pending::spawn(ctx, "read a setup", || Setup::read(path)) {
+            Ok(reading) => (self.setup, self.problem) = (Some(reading), None),
+            Err(why) => self.problem = Some(format!("Could not start reading it: {why}")),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn reading_setup(&self) -> bool {
+        self.setup.is_some()
+    }
+
+    /// A setup read, once it is, taken by the list, and what the view takes of it. A Save under way
+    /// keeps the list as it was when pressed, so the setup waits for it.
+    pub fn poll_setup(&mut self) -> Option<TakenSetup> {
+        if self.saving.is_some() {
+            return None;
+        }
+        let read = self.setup.as_ref()?.poll()?;
+        self.setup = None;
+        let channels: Vec<setup::Channel> = (self.rows.iter())
+            .map(|r| setup::Channel {
+                source: r.source.clone(),
+                name: r.name.trim().to_owned(),
+                analog: r.analog,
+            })
+            .collect();
+        let read = read.unwrap_or_else(|stopped| Err(stopped.to_string()));
+        let taken = match read.and_then(|setup| setup.on(&channels)) {
+            Ok(taken) => taken,
+            Err(why) => {
+                self.problem = Some(why);
+                return None;
+            }
+        };
+        (self.taken, self.problem) = (taken.said, None);
+        let place = |r: &Row| taken.rows.iter().position(|t| t.source == r.source);
+        self.rows.sort_by_key(place);
+        let rows = (self.rows.iter_mut().zip(taken.rows))
+            .map(|(row, new)| {
+                let hidden = new.given.as_ref().is_some_and(|g| g.hidden);
+                if let Some(given) = new.given {
+                    row.name = given.name;
+                    if let Some(unit) = given.unit.filter(|u| !u.is_empty()) {
+                        row.unit = unit;
+                    }
+                }
+                (row.channel, row.take && !hidden)
+            })
+            .collect();
+        Some(TakenSetup {
+            rows,
+            decoders: taken.decoders,
+        })
     }
 
     /// What the view changed of the shape: the Time fields show it, and the rows follow `order`,
@@ -1226,6 +1305,10 @@ impl Shaping {
         ui.label(egui::RichText::new(&self.name).strong());
         let facts = ui.add(egui::Label::new(&self.facts).wrap());
         live(ui, facts.id);
+        if !self.taken.is_empty() {
+            let taken = ui.add(egui::Label::new(&self.taken).wrap());
+            live(ui, taken.id);
+        }
         let mut taken = self.take_all(ui);
         let widths = self.widths(ui, palette);
         // Every cell of a row as tall as a button, so each control sits on the row's middle and

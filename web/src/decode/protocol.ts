@@ -179,11 +179,20 @@ export type DecodeRequest =
       item: ItemKey | null;
       span: boolean;
     }
-  /** Has analysis `analysis`'s chain decode axis ticks [a, b) for the List alone, exactly that
-   * span, or with null lets the one it decoded go. Answers `SpanListed` once the span is decoded,
-   * holds more items than the List decodes, or is let go; the progress pushes say how far it is
-   * meanwhile. */
-  | { id: number; op: "listSpan"; key: string; analysis: number; span: readonly [number, number] | null }
+  /** Has analysis `analysis`'s chain decode axis ticks [a, b) for the List, or for the Text where
+   * `text`, exactly that span, in place of the one decoded before for either, or with null lets
+   * that go. Answers `SpanListed` once the span is decoded, holds more items than are decoded for
+   * a tab, or is let go; the progress pushes say how far it is meanwhile. */
+  | { id: number; op: "listSpan"; key: string; text: boolean; analysis: number; span: readonly [number, number] | null }
+  /** Finds what `typed` spells among analysis `analysis`'s items, over axis ticks [a, b) or, with
+   * null, the whole capture, in place of what the session looked for before: whether it looks for
+   * anything, as it doesn't for text of no word. The progress pushes say how it goes on (`Finding`),
+   * with any change of the decode too, which has it start over. */
+  | { id: number; op: "find"; key: string; analysis: number; span: readonly [number, number] | null; typed: string }
+  /** Rows [a, b) of what the find has found so far, its kinds `hidden` left out, or only those
+   * holding a condition, and the row of `item` where it found it: `FoundPage`, or null where there is
+   * no find. */
+  | { id: number; op: "found"; key: string; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number]; item: ItemKey | null }
   /** `choices` ranked against `typed` as a fuzzy filter does, best first, those it doesn't match
    * left out: `Ranked`. Every choice in order where `typed` is empty. */
   | { id: number; op: "rank"; typed: string; choices: readonly string[] }
@@ -210,6 +219,9 @@ export type DecodeRequest =
    * and binds the analyses as the reader has them afresh over it: `Analyses`, or an error saying why
    * not, such as a name the recording hasn't, the decode left as it was. */
   | { id: number; op: "shape"; key: string; shape: Shape }
+  /** The name the page shows each channel under, by its recorded name: `Analyses`, whose `add` starts
+   * each port on the channel shown under its name. */
+  | { id: number; op: "names"; key: string; names: Readonly<Record<string, string>> }
   /** The reads the worker has made for the recording: `Fetched`. */
   | { id: number; op: "fetched"; key: string }
   /** Lets the recording go. */
@@ -249,8 +261,8 @@ export type DecodeReply = { id: number; ok: true; value: unknown } | { id: numbe
 /** What the worker sends unasked, as a bound recording's passes run. */
 export type DecodePush =
   /** How far each analysis's pass has gone, the view's line on the decode record, and where the
-   * List's span stands, at most every 100 ms while one runs. */
-  | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null; listing: SpanListed | null }
+   * List's span and its find stand, at most every 100 ms while one runs. */
+  | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null; listing: SpanListed | null; finding: Finding | null }
   /** The aliases that changed, each in place in the arrays of the bind's `aliases` (`withChanged`). */
   | { push: "aliases"; key: string; changed: readonly AliasChange[] }
   /** The analyses, when what they take from the record changes. */
@@ -362,17 +374,30 @@ export interface DecoderInfo {
   readonly ports: readonly { readonly name: string; readonly optional: boolean; readonly about: string | null }[];
 }
 
-/** Where the List's span stands in the decode (`listSpan`): decoding it, with the share done;
- * waiting for the pass to reach its end, before which nothing counts its items; listed; holding
- * about `items` items, more than the List decodes at once; or let go. */
+/** Where a span decoded for the List or the Text stands (`listSpan`): decoding it, with the share
+ * done; waiting for the pass to reach its end, before which nothing counts its items; listed;
+ * holding about `items` items, more than are decoded for a tab at once; or let go. */
 export interface SpanListed {
+  /** Whose it is; none where it was let go. */
+  readonly tab?: "list" | "text";
   readonly state: "decoding" | "waiting" | "listed" | "too many" | "dropped";
   readonly done: number | null;
   readonly items: number | null;
-  /** The most items a span the List decodes may hold; null where the span was let go. */
+  /** The most items such a span may hold; null where the span was let go. */
   readonly atMost: number | null;
-  /** What the List says in place of its rows until it lists them; none where the page made it. */
+  /** What the tab says in place of its rows until it shows them; none where the page made it. */
   readonly says?: string | null;
+}
+
+/** Where a find stands (`find`). */
+export interface Finding {
+  /** Tells one find from the next, and from itself started over. */
+  readonly n: number;
+  /** How many matches it has found, whatever their kinds. */
+  readonly found: number;
+  /** How far on the axis it has looked. */
+  readonly at: number;
+  readonly over: boolean;
 }
 
 /** Choices ranked against what was typed: their places, best first, and the characters of each
@@ -643,17 +668,35 @@ export interface ListPage {
   }[];
 }
 
+/** Rows of a find: `says` is why it looked no further, where it fell short. */
+export interface FoundPage extends ListPage {
+  /** What it has found and how far it is, over the rows. */
+  readonly line: string;
+  /** Whether it looks no further: the line then stays as it is. */
+  readonly over: boolean;
+}
+
 export interface TextPage {
   readonly reading: boolean;
+  /** Whether the window counts its items: the lines are then those of the window last decoded for
+   * the Text (`listSpan`), and `reading` until that is read. */
+  readonly counted: boolean;
   readonly total: number;
   /** Why it shows no lines, where it shows none. */
   readonly says: string | null;
-  /** Each line's items once, with their spans, and each character's item by its place among them. */
+  /** Each line's items once, with their spans and whether their text is in doubt, as a byte's whose
+   * parity is wrong is, and each character's item by its place among them. */
   readonly lines: readonly {
     readonly start: number;
     readonly time: string;
     readonly text: string;
-    readonly items: readonly { readonly key: ItemKey; readonly start: number | null; readonly end: number | null; readonly frameEnd: number | null }[];
+    readonly items: readonly {
+      readonly key: ItemKey;
+      readonly start: number | null;
+      readonly end: number | null;
+      readonly frameEnd: number | null;
+      readonly doubted: boolean;
+    }[];
     readonly from: readonly number[];
   }[];
 }

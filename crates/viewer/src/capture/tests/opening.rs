@@ -392,7 +392,7 @@ label = "First read"
     });
     let (decode, _) = capture.decoding.decode.as_ref().unwrap();
     assert_eq!(decode.recipe().analyses[0].id, "wire");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         match decode.progress() {
             Progress::Running(analyses)

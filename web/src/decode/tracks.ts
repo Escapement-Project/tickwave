@@ -20,6 +20,8 @@ import {
   type Cited,
   type Columns,
   type DecodePush,
+  type Finding,
+  type FoundPage,
   type ItemKey,
   type LaneAnswer,
   type ListPage,
@@ -85,6 +87,7 @@ export class ViewDecode {
   #progress: readonly Progress[] = [];
   #line: RecordLine | null = null;
   #listing: SpanListed | null = null;
+  #finding: Finding | null = null;
   #answers: (TrackAnswer | null)[] = [];
   /** The answers drawn before the last window answered, newest first, while the view may still
    * show what they drew outside it; none once the analyses change. */
@@ -176,6 +179,11 @@ export class ViewDecode {
   /** Where the List's span stands, as last told; null where the List lists the window. */
   get listing(): SpanListed | null {
     return this.#listing;
+  }
+
+  /** Where the List's find stands, as last told; null where it looks for nothing. */
+  get finding(): Finding | null {
+    return this.#finding;
   }
 
   /** Whether every analysis's pass is over, or the record gives it whole. */
@@ -347,6 +355,7 @@ export class ViewDecode {
       this.#progress = p.progress;
       this.#line = p.line;
       this.#listing = p.listing;
+      this.#finding = p.finding;
       this.#hooks.progressed?.();
       if (!was && this.over) this.#hooks.decoders?.();
       this.#askAgain();
@@ -446,6 +455,14 @@ export class ViewDecode {
     await this.#changed(this.#decoding.setShape(shape));
   }
 
+  /** The names the view shows its channels under: what the decoder dialog can add starts its ports
+   * by them. Nothing drawn changes. */
+  async setNames(names: ReadonlyMap<string, string>): Promise<void> {
+    if (!this.#decoding) return;
+    const [epoch, analyses] = [this.#epoch, await this.#decoding.setNames(Object.fromEntries(names))];
+    if (epoch === this.#epoch) this.#analyses = analyses;
+  }
+
   async #changed(reply: Promise<Analyses>): Promise<void> {
     this.#askedAgain = null;
     this.#changes++;
@@ -516,14 +533,27 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.list(analysis, hidden, conditions, rows, item, span) : Promise.resolve(null);
   }
 
-  /** Has analysis `analysis`'s chain decode axis ticks `span` for the List alone, or with null
-   * lets that go: where it stands once decoded, too large, or let go; null before the bind. */
-  async listSpan(analysis: number, span: readonly [number, number] | null): Promise<SpanListed | null> {
+  /** Has analysis `analysis`'s chain decode axis ticks `span` for the List, or for the Text where
+   * `text`, or with null lets that go: where it stands once decoded, too large, or let go; null
+   * before the bind. */
+  async listSpan(analysis: number, span: readonly [number, number] | null, text = false): Promise<SpanListed | null> {
     if (!this.#decoding) return null;
     const at = span && ([Math.floor(span[0]), Math.ceil(span[1])] as const);
-    const got = await this.#decoding.listSpan(analysis, at);
+    const got = await this.#decoding.listSpan(analysis, at, text);
     this.#listing = span ? got : null;
     return got;
+  }
+
+  /** Finds what `typed` spells among analysis `analysis`'s items, over axis ticks `span` or the
+   * whole capture, in place of the last find: whether it looks for anything; false before the bind. */
+  find(analysis: number, span: readonly [number, number] | null, typed: string): Promise<boolean> {
+    const at = span && ([Math.floor(span[0]), Math.ceil(span[1])] as const);
+    return this.#decoding ? this.#decoding.find(analysis, at, typed) : Promise.resolve(false);
+  }
+
+  /** Rows of what the find has found so far. */
+  found(hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<FoundPage | null> {
+    return this.#decoding ? this.#decoding.found(hidden, conditions, rows, item) : Promise.resolve(null);
   }
 
   text(analysis: number, lines: readonly [number, number], columns: number): Promise<TextPage | null> {

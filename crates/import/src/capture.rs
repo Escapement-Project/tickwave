@@ -92,18 +92,26 @@ impl Capture {
                 }
             }
             Self::Sigrok { name, input } => {
-                let import = sigrok::read_bytes(read_all(&**input), name)?;
+                let session = sigrok::Session::read(read_all(&**input), name)?;
                 Described {
-                    channels: offered(&import.recording),
-                    skipped: import.skipped,
+                    channels: offered(&session.recording()),
+                    skipped: session.skipped().to_vec(),
                     rate_missing: false,
                 }
             }
             Self::Vcd { name, input } => {
-                let import = vcd::read_from(in_order(&**input), name)?;
+                let dump = vcd::Dump::read(in_order(&**input), name, vcd::Take::Counts)?;
+                let channels = (dump.channels())
+                    .map(|(name, count)| Offered {
+                        name: name.to_owned(),
+                        analog: false,
+                        count: Some(count),
+                        unit: None,
+                    })
+                    .collect();
                 Described {
-                    channels: offered(&import.recording),
-                    skipped: import.skipped,
+                    channels,
+                    skipped: dump.skipped().to_vec(),
                     rate_missing: false,
                 }
             }
@@ -154,18 +162,18 @@ impl Capture {
                 Box::new(move || Ok(export.recording()))
             }
             Self::Sigrok { name, input } => {
-                let bytes: Arc<[u8]> = read_all(&**input).into();
-                Box::new(move || {
-                    let import = sigrok::read_bytes(Arc::clone(&bytes), name)?;
-                    select(import.recording, channels)
-                })
+                let session = sigrok::Session::read(read_all(&**input), name)?;
+                Box::new(move || select(session.recording(), channels))
             }
-            Self::Vcd { name, input } => Box::new(move || {
-                select(
-                    vcd::read_from(in_order(&**input), name)?.recording,
-                    channels,
-                )
-            }),
+            Self::Vcd { name, input } => {
+                let wanted = channels.iter().map(|(from, _)| from.as_str()).collect();
+                let take = match channels {
+                    [] => vcd::Take::Every,
+                    _ => vcd::Take::Named(&wanted),
+                };
+                let dump = vcd::Dump::read(in_order(&**input), name, take)?;
+                Box::new(move || select(dump.recording(), channels))
+            }
         })
     }
 }

@@ -97,8 +97,8 @@ recording's title, or its file's name where it has none.
 
 ## Moving and reading
 
-Use Channels to show or hide analog traces, derived traces and digital lanes. The rows share a time
-axis. Turn the wheel over the plot or the decoded tracks to zoom in time, and drag or Shift-scroll
+Use Channels to show or hide analog traces, derived traces and digital lanes. While any are hidden,
+the line over the plot says how many. The rows share a time axis. Turn the wheel over the plot or the decoded tracks to zoom in time, and drag or Shift-scroll
 to pan. Where the rows run past the window, the wheel over the lanes' and tracks' names scrolls
 them. Each trace's value scale sits beside it. Turn the wheel over the scale to zoom the trace's
 values, drag it to move them, and double-click it to fit them to the visible values. Once you've
@@ -272,7 +272,8 @@ Downloads folder. Discard changes… puts the sidecar back as it was last saved,
 With the editor closed, the toolbar gives the editor's words while there are changes not saved.
 Closing the window, or opening anything else, asks first while there are changes not saved. Save a
 copy can write the sidecar with its included files or make a new `.tickwave` recording with the
-sidecar built in.
+sidecar built in. That recording opens the way the plot stands, as [one you save from a
+capture](#saving-it) does.
 
 ## Decoding
 
@@ -341,6 +342,15 @@ channel a name. It shows in the plot right under the one it's from. The same for
 to add the channel, so on a large capture that takes as long as opening it did, and Cancel, on the
 toolbar, stops it. Remove, in the channel's row, takes it off again.
 
+### Setting up the next capture
+
+You don't have to name everything again for the next capture of the same board. While it's shaped,
+open the ▾ beside Open…, choose Use the setup of a recording…, and pick a recording you saved. The
+capture takes the names, units and order of its channels, hides the ones it hides, and takes its
+decoders in place of any the capture has. It goes by the instrument's own name for each channel, such
+as `digital_3`. The line over the list says how many channels it knew, and one it didn't know keeps
+its name and comes last. Moves, trims and notes stay behind, since they belong to one capture.
+
 ### Saving it
 
 Save, at the start of the bar, asks where to write the recording. It offers `<stem>.tickwave` beside
@@ -352,6 +362,11 @@ capture as it was, and nothing at the destination. The recording saved then open
 in Save's place, goes back to the capture with the list and the plot as you left them. Once you've
 changed the list or the plot, or put notes or decoders on the capture, closing the window or opening
 another file asks first.
+
+The recording opens the way the plot stood when you saved it: on the same stretch of time, and
+without the channels you'd hidden in Channels. They're still in the file, and Channels shows them
+again. Any tickwave viewer opens it so, on whatever machine. To have it open on the whole capture,
+press Home before you save.
 
 ### Notes and decoders on a capture
 

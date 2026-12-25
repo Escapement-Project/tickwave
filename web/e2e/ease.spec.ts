@@ -650,40 +650,47 @@ function shares(frames: TrackFrame[], plot: [number, number], outside: [number, 
   });
 }
 
-test("through a zoom step's ease, a decoded track goes on drawing what it drew outside where the view is going, until the view draws only that", async ({ page }) => {
-  const view = await ready(page, DECODED);
+/**
+ * Holds every frame `step` drew, with the old window's edges in sight, to drawing what was there
+ * before. The check needs three of the ease's frames. A loaded machine draws fewer of its 150 ms, or
+ * none, so the step is made again, on a page `step` opens afresh, three times at most. Every frame
+ * drawn has to pass, whichever try drew it.
+ */
+async function keepsDrawing(what: string, step: () => Promise<ReturnType<typeof shares>>): Promise<void> {
+  let seen: ReturnType<typeof shares> = [];
+  for (let tries = 0; tries < 3 && seen.length < 3; tries++) {
+    seen = await step();
+    for (const s of seen) expect(s.share, `${what} at ${s.at} ms: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(0.75);
+  }
+  expect(seen.length, `${what}: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(3);
+}
+
+/** What `key` draws outside where it takes the view, from `outside`: over the decoded track, or
+ * with `paint` over SWDIO's row. */
+async function drawnThrough(page: Page, url: string, key: string, outside: (before: Span, to: Span) => [number, number][], paint = false): Promise<ReturnType<typeof shares>> {
+  const view = await ready(page, url);
   const before = await win(view);
-  const recorded = await recordTrack(view, 400);
-  await page.keyboard.press("+");
+  const recorded = await recordTrack(view, 400, paint);
+  await page.keyboard.press(key);
   const to = await win(view);
   const frames = await recorded();
-  const plot = plotOf(frames[0], before);
-  // Outside where the view goes, either side.
-  const seen = shares(frames, plot, [
-    [before.start, to.start],
-    [to.end, before.end],
-  ]);
-  // Not vacuous: the ease shows some frames with the old window's edges in sight.
-  expect(seen.length, JSON.stringify(seen)).toBeGreaterThanOrEqual(3);
-  for (const s of seen) expect(s.share, `at ${s.at} ms: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(0.75);
+  return shares(frames, plotOf(frames[0], before), outside(before, to));
+}
+
+/** Outside where a zoom goes, either side. */
+const eitherSide = (before: Span, to: Span): [number, number][] => [
+  [before.start, to.start],
+  [to.end, before.end],
+];
+
+test("through a zoom step's ease, a decoded track goes on drawing what it drew outside where the view is going, until the view draws only that", async ({ page }) => {
+  await keepsDrawing("+", () => drawnThrough(page, DECODED, "+", eitherSide));
 });
 
 test("through an arrow key's glide, a decoded track goes on drawing what it drew where the view leaves, until the view has left it", async ({ page }) => {
-  const view = await ready(page, DECODED);
-  for (const key of ["ArrowRight", "ArrowLeft", "Shift+ArrowRight"]) {
-    await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
-    const before = await win(view);
-    const recorded = await recordTrack(view, 400);
-    await page.keyboard.press(key);
-    const to = await win(view);
-    const frames = await recorded();
-    const plot = plotOf(frames[0], before);
-    const right = to.start > before.start;
-    // The side the view leaves: where it was and is no longer going.
-    const seen = shares(frames, plot, right ? [[before.start, to.start]] : [[to.end, before.end]]);
-    expect(seen.length, `${key}: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(3);
-    for (const s of seen) expect(s.share, `${key} at ${s.at} ms: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(0.75);
-  }
+  // The side the view leaves: where it was and is no longer going.
+  const left = (before: Span, to: Span): [number, number][] => (to.start > before.start ? [[before.start, to.start]] : [[to.end, before.end]]);
+  for (const key of ["ArrowRight", "ArrowLeft", "Shift+ArrowRight"]) await keepsDrawing(key, () => drawnThrough(page, DECODED, key, left));
 });
 
 test("through ten arrow presses quicker than the glide, as a held key's are, a decoded track goes on drawing what it drew wherever the view still shows it", async ({ page }) => {
@@ -704,25 +711,7 @@ test("through ten arrow presses quicker than the glide, as a held key's are, a d
 });
 
 test("through a zoom step's ease, the decode's paint on SWDIO goes on where it was drawn outside where the view is going", async ({ page }) => {
-  // The check needs three of the ease's frames with the old window's edges in sight. A loaded
-  // machine draws fewer of the ease's 150 ms, or none, so the step is made again on the page opened
-  // afresh, three times at most. Every frame drawn keeps the paint, whichever try drew it.
-  let seen: ReturnType<typeof shares> = [];
-  for (let tries = 0; tries < 3 && seen.length < 3; tries++) {
-    const view = await ready(page, `${DECODED}&style=${ROLES}`);
-    const before = await win(view);
-    const recorded = await recordTrack(view, 400, true);
-    await page.keyboard.press("+");
-    const to = await win(view);
-    const frames = await recorded();
-    const plot = plotOf(frames[0], before);
-    seen = shares(frames, plot, [
-      [before.start, to.start],
-      [to.end, before.end],
-    ]);
-    for (const s of seen) expect(s.share, `at ${s.at} ms: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(0.75);
-  }
-  expect(seen.length, JSON.stringify(seen)).toBeGreaterThanOrEqual(3);
+  await keepsDrawing("+", () => drawnThrough(page, `${DECODED}&style=${ROLES}`, "+", eitherSide, true));
 });
 
 const INSET = "/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=attach&channels=SWCLK%20SWDIO";
