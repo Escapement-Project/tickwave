@@ -314,7 +314,6 @@ export interface Stretch {
 
 /** An analysis as bound. */
 export interface AnalysisInfo {
-  readonly legacyEnds: boolean;
   readonly id: string;
   readonly label: string;
   readonly decoder: string;
@@ -419,12 +418,16 @@ export interface Progress {
   /** Where nothing before it will change, on the axis; null for everywhere. */
   readonly settled: number | null;
   readonly finished: number | null;
-  /** The share of the recording its pass has settled, until it finishes; null once it has. */
+  /** Whether it gives nothing more: it has finished, or its decoder broke a rule and was stopped,
+   * which never finishes. */
+  readonly over: boolean;
+  /** The share of the recording its pass has settled, until it's over; null once it is. */
   readonly done: number | null;
   /** The items it counts: those its pass closed that are no part of another, or the record's
    * count of them where it gives the analysis whole. */
   readonly items: number;
-  /** The pass as the decoder dialog says it: decoded, or how far, with the items so far. */
+  /** The pass as the decoder dialog says it: decoded, or how far, or where its decoder stopped and
+   * why, with the items so far. */
   readonly pass: string;
 }
 
@@ -511,7 +514,7 @@ export interface PartAnswer {
   readonly elements: readonly (readonly [number, number, string])[] | null;
 }
 
-export type Cut = "gap" | "recording-end";
+export type Cut = "gap" | "recording-end" | "too-dense";
 
 export interface ItemAnswer {
   readonly cut: Cut | null;
@@ -545,6 +548,10 @@ export interface LaneAnswer {
   readonly analysis: number;
   readonly settled: number | null;
   readonly lost: readonly (readonly [number, number])[];
+  /** Where its decoder broke a rule and was stopped, or one it's stacked on was, and what a tip says
+   * of it, a line each. From there on nothing comes, and `settled` is no further. Null of a
+   * provisional window, whatever its own decoder did. */
+  readonly stopped: { readonly at: number; readonly said: string } | null;
   /** Decoded on the window alone, ahead of the pass. */
   readonly provisional: boolean;
   readonly deriving: boolean;
@@ -567,7 +574,6 @@ export interface ItemAt {
 
 export interface Selected {
   readonly cut: Cut | null;
-  readonly legacyEnds: boolean;
   readonly analysis: number;
   readonly key: ItemKey;
   /** Only frameEnd may use the decode's settlement while the item is open. */

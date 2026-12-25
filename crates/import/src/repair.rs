@@ -31,6 +31,9 @@ pub struct Repaired {
     /// Each derived channel's operand that lost samples, as its partner holds none beside them,
     /// and how many.
     pub trimmed: Vec<String>,
+    /// What the hand-written file the recording bundled holds, which the copy of one cut off
+    /// doesn't carry: each annotation's id, then its tables, as `[view]`.
+    pub hand_written: Vec<String>,
     /// Each generator's file written beside the copy.
     pub generated: Vec<Generated>,
 }
@@ -48,6 +51,9 @@ pub struct Recut {
     /// Each derived channel's operand that lost samples, as its partner holds none beside them,
     /// and how many.
     pub trimmed: Vec<String>,
+    /// What the hand-written file the recording bundled holds, which the copy of one cut off
+    /// doesn't carry: each annotation's id, then its tables, as `[view]`.
+    pub hand_written: Vec<String>,
 }
 
 /// How the copy was made.
@@ -157,6 +163,7 @@ pub fn repair_file(
                 left_out: recut.left_out,
                 carried: recut.carried,
                 trimmed: recut.trimmed,
+                hand_written: recut.hand_written,
                 generated,
             });
         }
@@ -172,6 +179,7 @@ pub fn repair_file(
         left_out: repaired.left_out,
         carried: repaired.carried,
         trimmed: repaired.trimmed,
+        hand_written: repaired.hand_written,
         generated,
     })
 }
@@ -310,6 +318,7 @@ fn recut_into(
     let left_out = recutter.left_out().to_vec();
     let carried = recutter.carried();
     let trimmed = recutter.trimmed();
+    let hand_written = recutter.hand_written();
     let finished = match recutter.finish() {
         Ok(finished) => finished,
         Err(RecutError::Shaped(_)) => return Err(Error::Shaped),
@@ -330,6 +339,7 @@ fn recut_into(
         left_out,
         carried,
         trimmed,
+        hand_written,
     })
 }
 

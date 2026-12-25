@@ -141,7 +141,8 @@ page shares one source per URL.
 `tickwave.js` registers a loader for `.tickwave` URLs, in any case, and for local files made into
 URLs with `registerFile(file)`. A loader registered later is asked first. While the page loads, a
 URL no loader takes waits for one; after that, it's refused (`TickwaveNoLoader`). Each recording is
-opened once, in one worker that holds the WASM module.
+opened once, in the page's one worker, which compiles the WASM module once and gives each recording
+an instance of its own.
 
 - The footer comes first, by HTTP Range: the file's last 32 KiB (`bytes=-32768`), then the rest of
   the footer if it's longer. It holds the header, the top of each channel's index, and each
@@ -183,10 +184,17 @@ opened once, in one worker that holds the WASM module.
 - An address on the page's own site can lead to a recording on another site. A read from the end
   then fails, as it takes a preflight, and the file is read from its start, as any on another site.
 - A local file reads through `File.slice`.
-- The recordings on a page keep 192 MiB between them. Seven eighths hold what they decoded, blocks
-  and index pages, in one cache that lets go of the least recently used first, whichever
-  recording's it is. The last eighth holds the bytes they read, an even share each, so what the
-  cache let go of decodes again without another request while its bytes are still there.
+- The recordings on a page keep 192 MiB between them (`src/wasm/instances.ts`). Each may keep up to
+  one level, the highest at which they fit, so a small one keeps all it needs and the large ones
+  share the rest evenly. Seven eighths of a recording's part hold what it decoded, blocks and index
+  pages, and the least recently used goes first. The last eighth holds the bytes it read, so what was
+  let go of decodes again without another request while its bytes are still there.
+- An instance's memory only grows, and comes back when the instance is dropped. A recording that no
+  element has shown for 10 s drops its own. Where a page's instances take more than twice what the
+  recordings may keep, or number more than 64, those used longest ago are dropped too. The worker
+  keeps each recording's footer, so the next read makes a new instance without asking for it again.
+- A fault inside the decoder ends the read it happens in (`TickwaveFault`), and that recording's
+  instance. The next read of the recording has a new one, and the page's others go on as they were.
 - An aborted request stops at once. A read it started goes on, and its bytes are kept, so a request
   that takes its place, as a view's next window takes its last one's, finds them there, or shares
   the read while it's under way. Bytes that don't decode are let go of, and the next request reads
@@ -197,9 +205,10 @@ opened once, in one worker that holds the WASM module.
 The module reads a span through `crates/view`, as the native viewer does, and a bundled sidecar's
 annotations with it. A request asks it for an answer; where it lacks bytes it names every range it
 can tell it needs, and the worker (`src/wasm/opened.ts`) reads those, hands them in and asks again.
-It keeps each annotation part it has read for as long as the recording is open, outside
-`cacheBytes`, and refuses a read that would take them past 256 MiB. Each answer for annotations
-holds all of those read so far.
+An instance keeps each annotation part it has read, outside `cacheBytes`, and refuses a read that
+would take them past 256 MiB; a new instance reads them again when annotations are next asked for.
+Each answer for annotations holds all of those read so far, and the page has one list of them for
+every element that shows the recording.
 
 `scripts/answers.ts` records what one build answers over a set of recordings, with the ranges and
 round trips each answer took, and checks another build against the record:
@@ -613,11 +622,13 @@ at each. That value is the sample whose time holds the cursor, to the digit one 
 Where samples were lost or the instrument paused there is none, and the readout shows a dash. Where
 the recording gives the channel no unit, its line says "no unit". The readout also gives each
 digital channel's pulse at cursor A, with the figures the pointer gives. With B placed, it gives
-each digital channel's periods between the cursors, with the figures a selection gives for one
-channel (below). From the view's first layout, the readout keeps room for cursor A's line, with
-Clear and a tap's words. The lines a cursor or a selection adds under it grow the readout the first
-time they come, and it keeps the most it has been, so after that no readout, and no Clear, moves
-anything under the view. In a view the page gives a height, that first line comes out of the plot's.
+how far each analog channel's value at B lies from its value at A, to the coarser of the two
+readings' last digits, and each digital channel's periods between the cursors, with the figures a
+selection gives for one channel (below). A period that ends on the later cursor counts. From the
+view's first layout, the readout keeps room for cursor A's line, with Clear and a tap's words. The
+lines a cursor or a selection adds under it grow the readout the first time they come, and it keeps
+the most it has been, so after that no readout, and no Clear, moves anything under the view. In a
+view the page gives a height, that first line comes out of the plot's.
 
 A drag along the time axis that doesn't start on a cursor's flag, or a Shift-drag anywhere on the
 plot, selects a span, and a plain drag
@@ -686,7 +697,9 @@ Zoomed in, each item is a box with the fullest label that fits. The parts row sh
 the colour of the role that drives it, with its value, or with its bits once every cell of its bits
 is as wide as a digit's ink and a pixel. A channel on a port that several drivers take turns on,
 such as SWD's SWDIO or cJTAG's TMSC, is drawn in the look of the role that drives each part of its
-analysis's items. Input that isn't decoded yet is hatched, and lost input is shaded. A condition is
+analysis's items. Input that isn't decoded yet is hatched, and lost input is shaded. A track is
+shaded the same way from where its decoder broke a rule and was stopped (DECODING.md, "What the host
+checks"), and the pointer there says when and why, as the line above the plot does. A condition is
 outlined in the attention ink. A window decoded ahead of the pass is pale and dashed, and so is its
 paint on the wire. After a change of settings, the window on screen decodes that way at once, and
 is exact once the pass has passed it. Where the change keeps the decode record's checkpoints
@@ -811,6 +824,7 @@ A track's name opens the dialog on its analysis's form. The form also says the d
 reads, and what the analysis takes from the decode record, in plain words with the worker's on
 hover. It says what the analysis has decoded, or, while it has decoded nothing, why, where its
 channels tell: two ports on the same channel, or a port's channel with no edges in the recording.
+Where its decoder stopped, that line says when and why, cut to one line with the whole on hover.
 Beside each setting that differs from the recording's tables, it gives their value. Under them are
 the sidecar's aliases of the analysis's items, with where each stands. Save makes the ports and
 settings changed into one change, and with none changed, closes the dialog, changing nothing. A

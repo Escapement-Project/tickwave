@@ -26,7 +26,13 @@ fn rises() -> Vec<i64> {
     run(100).chain(run(740)).collect()
 }
 
+/// The clock on a source at 1 GS/s, on a 2 GS/s axis.
 fn recording() -> Recording {
+    recording_of(2_000_000_000, None)
+}
+
+/// The clock on a source at 1 GS/s, stretched by `stretch`, on an axis of `rate` ticks a second.
+fn recording_of(rate: u64, stretch: Option<Ratio>) -> Recording {
     // A recording of several sources states each channel's kept span.
     let channel = |name: &str, source: u32, to: i64| {
         DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
@@ -41,11 +47,12 @@ fn recording() -> Recording {
     };
     let mut late = source(1_000_000_000);
     late.origin = ORIGIN;
+    late.stretch = stretch;
     let length = ORIGIN + 2 * END;
     let d = Declaration::new(
-        Ratio::integer(2_000_000_000).unwrap(),
+        Ratio::integer(rate).unwrap(),
         vec![channel("clk", 1, END), channel("other", 0, length)],
-        vec![source(2_000_000_000), late],
+        vec![source(rate), late],
     )
     .with_overview_shift(6);
     let options = WriteOptions::default().with_block_bytes(64);
@@ -100,6 +107,40 @@ fn a_measure_reads_the_span_on_the_axis_to_the_sources_tick() {
         text("– no full period"),
         "a rise and a fall"
     );
+}
+
+/// Shortened by half, two of the source's ticks share each of the axis's: an edge at an item's last
+/// tick, or just before its first, shares the axis tick its end or its start maps to.
+#[test]
+fn on_a_shortened_source_a_measure_keeps_its_items_edges_and_no_others() {
+    let rec = recording_of(1_000_000_000, Ratio::new(1, 2));
+    let map = timeline_map(&rec, 0).unwrap();
+    let never = AtomicBool::new(false);
+    let rises = &rises()[..30];
+    for (i, &first) in rises.iter().enumerate() {
+        for (j, &last) in rises.iter().enumerate().skip(i + 1) {
+            // From the rise, and from the tick after it, where the level is high.
+            for (start, periods) in [(first, j - i), (first + 1, j - i - 1)] {
+                let end = last + 1;
+                assert_eq!(map.axis(last), map.axis(end), "the case");
+                let read = |what| {
+                    let r = recipe::reading(&rec, 0, &map, Span { start, end }, what, &never);
+                    r.unwrap()
+                };
+                let note = match periods {
+                    0 => "no full period".into(),
+                    1 => "one period".into(),
+                    n => format!("mean of {n} periods"),
+                };
+                let at = format!("[{start}, {end})");
+                assert_eq!(read(Measure::Period).map(|r| r.note), Some(note), "{at}");
+                // The first edge from `start` to the rise at `last`, each source tick half a ns.
+                let from = if start == first { first } else { first + 10 };
+                let want = format!("{}.0\u{a0}ns", (last - from) / 2);
+                assert_eq!(read(Measure::Duration).map(|r| r.value), Some(want), "{at}");
+            }
+        }
+    }
 }
 
 #[test]

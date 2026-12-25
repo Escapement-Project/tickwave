@@ -46,6 +46,28 @@ version = 1
 inputs = { transfers = { analysis = "swd" } }
 "#;
 
+/// `SWD` and the memory accesses over it.
+const MEM: &str = r#"
+[[decode]]
+id = "swd"
+decoder = "swd"
+version = 1
+label = "SWD"
+inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
+
+[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "swd" } }
+
+[[decode]]
+id = "mem"
+decoder = "mem-ap"
+version = 1
+inputs = { accesses = { analysis = "adi" } }
+"#;
+
 /// SWD and its sessions, whose sessions and groups are summary kinds.
 const SESSIONS: &str = r#"
 [[decode]]
@@ -194,13 +216,9 @@ pub(super) fn kept(file: &[u8], recipe: &str) -> Host {
         start: Tick::MIN,
         end: Tick::MAX,
     }];
-    let window = recipe::window(&rec);
     let recipe = Recipe::parse(recipe).unwrap();
     let options = HostOptions::default();
-    let mut h = recipe
-        .bind(&registry(), &rec, window, &all, options)
-        .unwrap()
-        .host;
+    let mut h = recipe.bind(&registry(), &rec, &all, options).unwrap().host;
     h.run_until(|_| false).unwrap();
     h
 }
@@ -254,6 +272,26 @@ pub(super) fn view_with(
     window: Range<i64>,
     width: f32,
 ) -> Harness<'static, View> {
+    let start = |ctx: &egui::Context| decode_with(ctx, Arc::clone(&bytes), sidecar.clone(), recipe);
+    view_through(
+        start,
+        Arc::clone(&bytes),
+        sidecar.clone(),
+        channels,
+        window,
+        width,
+    )
+}
+
+/// `view_with`, its tracks drawing the decode that `start` starts.
+pub(super) fn view_through(
+    start: impl FnOnce(&egui::Context) -> Decode,
+    bytes: Arc<dyn Bytes>,
+    sidecar: Option<String>,
+    channels: &[&str],
+    window: Range<i64>,
+    width: f32,
+) -> Harness<'static, View> {
     let rec = Recording::open(Arc::clone(&bytes), Cache::new(64 << 20)).unwrap();
     let lanes = channels.iter().map(|c| rec.channel(c).unwrap()).collect();
     let ctx = egui::Context::default();
@@ -290,7 +328,7 @@ pub(super) fn view_with(
                     window: Window::At(window),
                     ..ViewState::default()
                 },
-                decode: decode_with(&ctx, bytes, sidecar, recipe),
+                decode: start(&ctx),
                 decoded: DecodeState::default(),
                 lanes,
                 plot: None,
@@ -560,6 +598,17 @@ fn swd_long() -> (Vec<u8>, i64) {
     swd_long_of(&super::decode::swd_bits(2000))
 }
 
+/// `swd_long` with 600 idle clocks between a DRW read in its middle and the transfer that returns
+/// its data; and the tick the read ends at. SWD and ADIv5 are past the read while the clock idles,
+/// and MEM-AP's access waits for the data.
+fn data_after_an_idle() -> (Vec<u8>, i64) {
+    let mut bits = super::decode::swd_bits(2000);
+    // Eight idle bits, then three writes and the reads, 48 bits each.
+    let end = 8 + 48 * (3 + 1000);
+    bits.splice(end..end, [false; 600]);
+    (swd_long_of(&bits).0, 10 + end as i64 * SWD_PERIOD)
+}
+
 /// The SWD bit period in ticks of `swd_long_of`'s recordings.
 const SWD_PERIOD: i64 = 250;
 
@@ -701,7 +750,7 @@ fn bands_in_row(h: &Harness<'_, View>, row: &str) -> Vec<f32> {
 }
 
 /// Each text the last frame drew, with its rect.
-fn texts_of_view(h: &Harness<'_, View>) -> Vec<(String, egui::Rect)> {
+pub(super) fn texts_of_view(h: &Harness<'_, View>) -> Vec<(String, egui::Rect)> {
     (h.output().shapes.iter())
         .filter_map(|c| match &c.shape {
             egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
@@ -893,15 +942,15 @@ fn the_record_is_read_head_first_then_a_frame_as_a_window_needs_it() {
         "the head alone"
     );
     assert!(finished(&d), "every chain from the record, at once");
-    // Between the checkpoints at 377.5 and 380.0 ms: the first one's frame.
-    let window = 378_200_000..378_500_000;
+    // Between the checkpoints at 379.6 and 381.7 ms: the first one's frame.
+    let window = 380_000_000..380_300_000;
     d.show(window.clone(), 1400.0, 1e9);
     until("drawn", || {
         let g = d.lock();
         matches!(&g.phase, Phase::Running(r) if r.chains[0].drawn.is_some())
     });
     let f = (opened.head.frames.iter())
-        .position(|f| f.checkpoints.iter().any(|c| c.consumed == 377_500_000))
+        .position(|f| f.checkpoints.iter().any(|c| c.consumed == 379_602_216))
         .expect("the checkpoint's frame");
     let (offset, len) = opened.frame_at(f).unwrap();
     assert_eq!(
@@ -1233,7 +1282,8 @@ fn a_broken_record_leaves_its_part_and_the_rest_stands() {
     let swd = fixture("identify-swd.tickwave");
     let good = decoded(&swd, SWD, SPACING);
     let (head, density, checkpoints) = frames(&good);
-    let window = 378_200_000..378_500_000;
+    // Past the first checkpoint.
+    let window = 380_000_000..380_300_000;
     // The head.
     let r = bound(&flipped(good.clone(), head), SWD);
     assert!(matches!(r.record, Record::Ignored(_)));
@@ -1986,14 +2036,14 @@ fn after_an_analysis_is_added_a_narrow_window_derives_from_the_records_overview(
     }
 }
 
-/// Each lane takes a new window's chain once its own run is ready: SWD's before ADIv5's, and ADIv5
-/// draws what it drew over the window until its own run is. Settled, each lane draws what a window
-/// asked alone draws.
+/// Each lane takes a new window's chain once its own run is ready: SWD's before MEM-AP's, and
+/// MEM-AP draws what it drew over the window until its own run is. Settled, each lane draws what a
+/// window asked alone draws.
 #[test]
 fn each_lane_takes_a_new_windows_chain_once_its_own_run_is_ready() {
     use crate::decode::Asked;
     use std::collections::BTreeSet;
-    let (file, length) = swd_long();
+    let (file, read) = data_after_an_idle();
     let file = Arc::new(file);
     let open = move || -> Result<Arc<Recording>, crate::BindFailure> {
         Ok(Arc::new(Recording::open(
@@ -2001,7 +2051,7 @@ fn each_lane_takes_a_new_windows_chain_once_its_own_run_is_ready() {
             Cache::new(64 << 20),
         )?))
     };
-    let recipe = Recipe::parse(SWD).unwrap();
+    let recipe = Recipe::parse(MEM).unwrap();
     let bind = || Running::bind(&open, &registry(), &recipe, &DecodeOptions::default()).unwrap();
     let run = |r: &mut Running| {
         while r.host.step().unwrap() {
@@ -2014,10 +2064,10 @@ fn each_lane_takes_a_new_windows_chain_once_its_own_run_is_ready() {
         width: 1000.0,
         per_second: 1e9,
     };
-    // 100 µs in the middle; then one a window and a half on, past the chain derived for the first
-    // (a width either side) but meeting it.
-    let first = length / 2..length / 2 + 100_000;
-    let next = first.start + 150_000..first.end + 150_000;
+    // 100 µs, the chain derived for it (a width either side) ending with the read; and one a window
+    // and a half before it, whose chain meets it.
+    let next = read - 200_000..read - 100_000;
+    let first = next.start - 150_000..next.end - 150_000;
     let ids = |r: &Running, k: usize| -> BTreeSet<Id> {
         let src = r.source(k, &next);
         (src.items.values())
@@ -2031,26 +2081,26 @@ fn each_lane_takes_a_new_windows_chain_once_its_own_run_is_ready() {
     run(&mut r);
     let before: Vec<BTreeSet<Id>> = (0..r.lanes.len()).map(|k| ids(&r, k)).collect();
     assert!(
-        !before[1].is_empty(),
-        "ADIv5 draws some of the next window from the first's chain"
+        !before[2].is_empty(),
+        "MEM-AP draws some of the next window from the first's chain"
     );
     r.ask(&asked(next.clone())).unwrap();
     assert!(
-        r.deriving(0, &next) && r.deriving(1, &next),
+        r.deriving(0, &next) && r.deriving(2, &next),
         "a chain derives the next window"
     );
     let mut wire_first = false;
     loop {
         let did = r.host.step().unwrap();
         r.after_step();
-        if !r.deriving(0, &next) && r.deriving(1, &next) {
+        if !r.deriving(0, &next) && r.deriving(2, &next) {
             wire_first = true;
         }
-        if r.deriving(1, &next) {
+        if r.deriving(2, &next) {
             assert_eq!(
-                ids(&r, 1),
-                before[1],
-                "ADIv5 draws what it drew until its run is ready"
+                ids(&r, 2),
+                before[2],
+                "MEM-AP draws what it drew until its run is ready"
             );
         }
         if !did {
@@ -2059,9 +2109,9 @@ fn each_lane_takes_a_new_windows_chain_once_its_own_run_is_ready() {
     }
     assert!(
         wire_first,
-        "SWD drew the next window while ADIv5's run wasn't ready"
+        "SWD drew the next window while MEM-AP's run wasn't ready"
     );
-    assert!(!r.deriving(1, &next));
+    assert!(!r.deriving(2, &next));
     let mut alone = bind();
     run(&mut alone);
     alone.ask(&asked(next.clone())).unwrap();
@@ -2078,7 +2128,7 @@ fn each_lane_takes_a_new_windows_chain_once_its_own_run_is_ready() {
 fn a_lane_keeps_the_chain_it_took_until_it_takes_a_newer_one() {
     use crate::decode::Asked;
     use std::collections::BTreeSet;
-    let (file, length) = swd_long();
+    let (file, read) = data_after_an_idle();
     let file = Arc::new(file);
     let open = move || -> Result<Arc<Recording>, crate::BindFailure> {
         Ok(Arc::new(Recording::open(
@@ -2086,7 +2136,7 @@ fn a_lane_keeps_the_chain_it_took_until_it_takes_a_newer_one() {
             Cache::new(64 << 20),
         )?))
     };
-    let recipe = Recipe::parse(SWD).unwrap();
+    let recipe = Recipe::parse(MEM).unwrap();
     let bind = || Running::bind(&open, &registry(), &recipe, &DecodeOptions::default()).unwrap();
     let run = |r: &mut Running| {
         while r.host.step().unwrap() {
@@ -2099,9 +2149,10 @@ fn a_lane_keeps_the_chain_it_took_until_it_takes_a_newer_one() {
         width: 1000.0,
         per_second: 1e9,
     };
-    // Three windows of 100 µs, each a window and a half on from the one before.
+    // Three windows of 100 µs, each a window and a half on from the one before. The chain derived
+    // for the second (a width either side) ends with the read.
     let shifted = |w: &Range<i64>| w.start + 150_000..w.end + 150_000;
-    let first = length / 2..length / 2 + 100_000;
+    let first = read - 350_000..read - 250_000;
     let (next, last) = (shifted(&first), shifted(&shifted(&first)));
     let ids = |r: &Running, k: usize, w: &Range<i64>| -> BTreeSet<Id> {
         (r.source(k, w).items.values())
@@ -2114,7 +2165,7 @@ fn a_lane_keeps_the_chain_it_took_until_it_takes_a_newer_one() {
     r.ask(&asked(first)).unwrap();
     run(&mut r);
     r.ask(&asked(next.clone())).unwrap();
-    while r.deriving(0, &next) || !r.deriving(1, &next) {
+    while r.deriving(0, &next) || !r.deriving(2, &next) {
         assert!(
             r.host.step().unwrap(),
             "SWD never took the next window alone"

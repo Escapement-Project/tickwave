@@ -86,13 +86,7 @@ pub(super) fn decoding(ctx: &egui::Context, recipe: &str) -> Decode {
 pub(super) fn kept() -> Host {
     let rec = open();
     let mut h = (Recipe::parse(SWD).unwrap())
-        .bind(
-            &registry(),
-            &rec,
-            recipe::window(&rec),
-            ALL,
-            HostOptions::default(),
-        )
+        .bind(&registry(), &rec, ALL, HostOptions::default())
         .unwrap()
         .host;
     h.run_until(|_| false).unwrap();
@@ -2574,13 +2568,7 @@ fn zoomed_out_the_sessions_track_draws_the_session_from_the_pass_and_a_click_sel
     let rec = open();
     let lanes = vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()];
     let mut all = (Recipe::parse(SESSIONS).unwrap())
-        .bind(
-            &registry(),
-            &rec,
-            recipe::window(&rec),
-            ALL,
-            HostOptions::default(),
-        )
+        .bind(&registry(), &rec, ALL, HostOptions::default())
         .unwrap()
         .host;
     all.run_until(|_| false).unwrap();
@@ -3806,13 +3794,7 @@ inputs = { clock = "SWCLK" }
 fn the_list_lists_a_selected_sessions_span_for_the_analysis_it_lists() {
     use escapement_tickwave_decoders::sessions::SESSION;
     let mut all = (Recipe::parse(SESSIONS_CLOCK).unwrap())
-        .bind(
-            &registry(),
-            &open(),
-            recipe::window(&open()),
-            ALL,
-            HostOptions::default(),
-        )
+        .bind(&registry(), &open(), ALL, HostOptions::default())
         .unwrap()
         .host;
     all.run_until(|_| false).unwrap();
@@ -5055,7 +5037,7 @@ fn an_analysis_one_bound_stands_for_is_not_added_again() {
     let entry = |name: &str| {
         reg.decoders
             .iter()
-            .position(|e| e.definition.name.as_ref() == name)
+            .position(|e| e.definition().name.as_ref() == name)
             .unwrap()
     };
     let offered = |r: &Running, recipe: &Recipe| -> Vec<(usize, usize)> {

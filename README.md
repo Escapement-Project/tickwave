@@ -43,7 +43,7 @@ reader's computer.
 | `crates/bench` | instruction-count benches, under Callgrind, for the writer, repair, the view, decoding, the native renderer's frames, `tickwave render`'s drawing, and reading zips and sigrok files |
 | `web` | the custom elements, the chart, the converter's worker, and the build of the site |
 | `site` | the site's pages: an overview, a viewer that also converts, and the docs |
-| `fuzz` | a fuzz target for each reader, for the writer, for each stack of reference protocol decoders, for the UART's and for their host, for the decoder contract, for the decode record and for a decoder made from its state, in a workspace of its own |
+| `fuzz` | a fuzz target for each reader, for the writer, for each stack of reference protocol decoders, for the UART's, for the decoder contract and its host, for the decode record and for a decoder made from its state, in a workspace of its own |
 
 ## Documents
 

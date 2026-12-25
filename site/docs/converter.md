@@ -206,7 +206,9 @@ Here `<name>` is the name the channel takes in the merged recording, up to the l
 
 A merge copies each channel's blocks as its recording holds them, already compressed, rather than compressing them again. It encodes a channel again where it can't copy it: the channel is cut, stretched or moved by part of one of its recording's ticks, it has a gap or a break, or its recording's ticks aren't a whole number of the merged recording's. `--level` and `--block-kib` apply to those channels alone. Either way the merged recording holds the same edges and samples.
 
-A recording's generated annotations come with it, from its decoders' files, bundled or in a sidecar beside it. Their times move with the recording, and each stays on the edges it marks. One goes along where `--offset` moves the channel it measures, or all its channels alike where one instrument recorded them. [ANNOTATIONS.md](../../ANNOTATIONS.md#merging) gives the rule, and says how their names follow the merge's. Annotations written by hand don't come, since their times are the recording's own, and `merge` says how many it left out. A derived channel, such as power from a current and a voltage, comes as long as both its channels do, moved and trimmed alike.
+A recording's generated annotations come with it, from its decoders' files, bundled or in a sidecar beside it. Their times move with the recording, and each stays on the edges it marks. One goes along where `--offset` moves the channel it measures, or all its channels alike where one instrument recorded them. [ANNOTATIONS.md](../../ANNOTATIONS.md#merging) gives the rule, and says how their names follow the merge's. The roles they paint with come too. `merge` names any it leaves out for breaking a rule in their own recording. Annotations written by hand don't come, since their times are the recording's own, and `merge` says how many it left out. A derived channel, such as power from a current and a voltage, comes as long as both its channels do, moved and trimmed alike.
+
+A sidecar only goes with the recording it was made for. If you convert a capture again with other settings, the sidecar beside it still names the old recording, and its times may no longer fit. `merge` then leaves the sidecar out, says so with both ids, and merges the recordings without it. To bring its annotations along, run their decoder on the new recording, and give the hand-written file the new `recording_id`.
 
 A channel's move is in its own instrument's ticks, since that's where its edges and samples sit: a whole number of them, or a time with a unit within a hundredth of one.
 
@@ -229,7 +231,7 @@ identify-swd
   SWDIO        overview strip at 2^24
 ```
 
-Times are in seconds to one tick, here a nanosecond, and never have more digits than the recording carries. Each channel has an overview of its own, which a view draws from when it's zoomed out: levels of buckets of 2^n ticks, from finer ones in the file to the strip in the footer. `--json` prints the header and the block statistics as JSON, for a script. `info` reads the recording's footer, at its end, and its index a page at a time, so it holds little however large the recording.
+Times are in seconds to one tick, here a nanosecond, and never have more digits than the recording carries. Each channel has an overview of its own, which a view draws from when it's zoomed out: levels of buckets of 2^n ticks, from finer ones in the file to the strip in the footer. Where a channel has gaps, its line says how many and for how long its level is unknown, such as `known to 0.010000 s but for 2 gaps, 0.009800 s in all`. An analog channel's line counts its breaks and the samples lost before the first sample, at the breaks and after the last. `--json` prints the header, each channel's gaps or losses and the block statistics as JSON, for a script. `info` reads the recording's footer, at its end, and its index a page at a time, so it holds little however large the recording.
 
 For a merged recording, `info` lists each instrument's source, with how many of the merged recording's ticks one of its ticks lasts, and any stretch. Where two instruments may have recorded the same periodic signal, such as a marker line, it says that `--drift` measures the drift between their clocks. `tickwave info --drift` decodes the whole recording for it. In this example, an analyser at 1 GHz and a probe at 100 MHz both recorded a 10 ms marker, in two VCD files made for this example. The probe's clock ran 1,000 ppm fast, so it measured each period as 10.01 ms:
 
@@ -415,6 +417,7 @@ Each of these is a problem:
 - a table that won't bind: its decoder is unknown, its version isn't available, or the decoder doesn't take one of its settings. The check leaves it out, with every table that reads it.
 - a `ref` that names no item, or an item of another kind.
 - an alias that gives a value its item has.
+- a decoder that broke a rule and was stopped, whether or not an alias names an item after that. An alias that does says "swd stopped before it".
 
 The check resolves aliases from the recording's decode record, which `tickwave decode --record` writes ([Writing the decode into the recording](#writing-the-decode-into-the-recording)). It takes a summary, such as a session, a group or a clock example, straight from the record, and decodes any other item from the record's nearest checkpoint, so it doesn't decode the whole recording. Where the recording has no record, one that's stale for this tickwave's decoders or the sidecar's tables, or one that's broken, `--decode` decodes the whole recording instead and reports the record as a problem. If that's the only problem, it exits with status 3 for a missing or stale record and 4 for a broken one; any other problem exits with status 1. So a page's build can accept status 3 and still stop on the rest.
 
@@ -465,7 +468,7 @@ tickwave bundle identify-swd.tickwave identify-swd.annotations.toml -o identify-
 identify-swd.bundle.tickwave: identify-swd.tickwave with 1 annotation
 ```
 
-`bundle` writes a copy of the recording with the sidecar's files inside, so one file carries both. It checks the sidecar first. The copy's content id is the recording's, because a bundle holds the same capture. A view of a bundled recording shows its annotations when the page names no sidecar.
+`bundle` writes a copy of the recording with the sidecar's files inside, so one file carries both. It checks the sidecar first, and names any annotation the recording already held that this sidecar doesn't. The copy's content id is the recording's, because a bundle holds the same capture. A view of a bundled recording shows its annotations when the page names no sidecar.
 
 Bundling drops a recording's decode record, so bundle a recording first and decode it after.
 
@@ -574,6 +577,8 @@ settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true
 
 `parity` and `stop` are choices, so they go in quotes: `stop = 2` is refused. `measure = true` has the decoder measure the rate instead ([Measuring the baud rate](viewer.md#measuring-the-baud-rate)).
 
+If a decoder breaks a rule of how decoders work, tickwave stops it there. `decode` writes the items that came before, says which decoder stopped, when and why, and exits with status 1. Decoders that read other channels, or other items, go on to the end. With `--json`, the last lines say it too: each is an object whose one key is `stopped`. The decoders that come with tickwave shouldn't stop, so if one does, [report it](https://github.com/Escapement-Project/tickwave/issues) with the recording. If it's a decoder you're writing, [What the host checks](../../DECODING.md#what-the-host-checks) lists the rules.
+
 ### Writing the decode into the recording
 
 A recording can carry what its decoders give, as its decode record ([Decode record](../../FORMAT.md#decode-record)). That's the sessions, groups and clock examples that take the whole recording to find, how many items start where, which a view draws zoomed out, and checkpoints from which a view decodes any stretch at once. With a record, a view and `annotations check` don't decode the whole recording first, which takes minutes for a long JTAG or cJTAG capture.
@@ -598,7 +603,7 @@ identify-swd.bundle.tickwave: its decode record is current for 2 analyses
 
 `--check` writes nothing. It says whether the recording's record is current: written by this tickwave's decoders, at their versions, for the tables it reads as `--record` does, with every checkpoint in it restoring. It exits with status 0 where the record is current, and 3 where it's missing or stale, naming the analysis that differs. A tickwave release that changes a decoder's output raises its version, so after an upgrade `--check` reports each recording to decode again. Where the versions match but part of the record doesn't read, such as a checkpoint that doesn't restore, the record is broken, and `--check` exits with status 4, as `--full` does below.
 
-`--full`, with `--check`, also decodes the whole recording again and compares the result with the record. Where the versions match but the results differ, it exits with status 4. That's a fault in tickwave, as a broken record is: a decoder whose output or state changed without a new version, or a decode that came out differently twice. Any other problem exits with status 1.
+`--full`, with `--check`, also decodes the whole recording again and compares the result with the record. Where the versions match but the results differ, or a decoder stops before the end, it exits with status 4. That's a fault in tickwave, as a broken record is: a decoder whose output or state changed without a new version, or a decode that came out differently twice. Any other problem exits with status 1.
 
 ## Repairing a recording
 
@@ -630,7 +635,7 @@ energy.recut.tickwave: 0.01 MB from 0.02 MB, 5 blocks, blake3:d9a38a24d16a4cdb98
 
 `tickwave info` counts 24 blocks of 13 to 360 bytes in the original and 5 of 21 to 530 bytes in the copy, 18 KB against 14 KB.
 
-The copy holds the same content, with the same content id, and is checked before it's written. `--block-kib` and `--level` work as they do for a conversion. A recording cut off before its end is finished as `repair` would finish it, and each annotation generator's file goes beside the copy.
+The copy holds the same content, with the same content id, and is checked before it's written. `--block-kib` and `--level` work as they do for a conversion. A recording cut off before its end is finished as `repair` would finish it. Its annotations are in the copy alone: `recut` writes no generator's file beside it.
 
 ## When a command fails
 
@@ -650,7 +655,7 @@ A command that fails says why on its last line, after `Error:`, and exits with a
 | Status | Means | What to do |
 |---|---|---|
 | 0 | all is current: the decode record, the bundle | nothing |
-| 1 | a problem the command names, such as a sidecar that fails its check | mend it |
+| 1 | a problem the command names, such as a sidecar that fails its check or a decoder that stopped | mend it |
 | 3 | the decode record is missing or stale, or the bundle differs from the sidecar | `tickwave decode --record`; bundle again |
 | 4 | the decode record is broken, or gives other items than a pass from the start does | a fault in tickwave: [report it](https://github.com/Escapement-Project/tickwave/issues), with the recording and its sidecar |
 

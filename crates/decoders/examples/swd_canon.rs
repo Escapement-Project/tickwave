@@ -7,7 +7,7 @@
 #[path = "canon/mod.rs"]
 mod canon;
 
-use escapement_tickwave_decode::{Host, InputSpec, Span, Status, Tick, name, wire::WireSource};
+use escapement_tickwave_decode::{Host, InputSpec, Span, Tick, name, wire::WireSource};
 use escapement_tickwave_decoders::{adiv5, swd};
 use escapement_tickwave_view::{Cache, Recording};
 use std::sync::Arc;
@@ -26,28 +26,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut h = Host::default();
     let s = h.add(
         name("swd"),
-        swd::definition(),
+        swd::factory(),
         InputSpec::Wire {
             source: Box::new(source),
             local: None,
         },
-        swd::Swd::factory(100_000),
         &[],
         all.clone(),
     )?;
     let a = h.add(
         name("adi"),
-        adiv5::adi_definition(),
+        adiv5::adi_factory(),
         InputSpec::Upstream(s),
-        adiv5::Adi::factory(),
         &[],
         all.clone(),
     )?;
     let m = h.add(
         name("mem"),
-        adiv5::mem_definition(),
+        adiv5::mem_factory(),
         InputSpec::Upstream(a),
-        adiv5::Mem::factory(),
         &[],
         all,
     )?;
@@ -55,14 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     h.run_until(|_| false)?;
     let seconds = start.elapsed().as_secs_f64();
     canon::print(&h, &[(s, None), (a, Some(s)), (m, Some(a))]);
-    let dropped = (h.store(s).items().values())
-        .filter(|i| i.status == Some(Status::Incomplete(swd::DROPPED)))
-        .count();
-    println!("transfers whose rises SWD no longer held: {dropped}");
-    if dropped > 0 {
-        return Err("SWD dropped transfers".into());
-    }
     println!("seconds {seconds:.2}");
-    println!("largest batch: {} operations", h.stats().peak_batch);
+    println!("largest batch: {} items", h.stats().peak_batch);
     Ok(())
 }

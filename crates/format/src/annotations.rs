@@ -323,6 +323,13 @@ fn later(file: &Map) -> Option<String> {
         .then(|| format.to_owned())
 }
 
+/// The later format of two files' top levels, where either names a later minor version than this
+/// reader's: what a file takes that holds what both did.
+pub fn later_of(a: &Map, b: &Map) -> Option<String> {
+    let formats = [a, b].into_iter().filter_map(later);
+    formats.max_by_key(|f| minor(f))
+}
+
 /// Whether a generator file's first line names a later minor version than this reader's, so that
 /// its lines are read as `resolve_line` reads one with `later` set.
 pub fn later_generator(text: &str) -> bool {
@@ -588,12 +595,14 @@ impl Lines {
         }
     }
 
-    /// Lines on the channels `declaration` declares.
+    /// Lines on the channels `declaration` declares, its derived ones included.
     pub fn declared(declaration: &Declaration) -> Self {
-        Self::new(declaration.channels.iter().map(|c| {
+        let stored = declaration.channels.iter().map(|c| {
             let digital = matches!(c.data, DeclaredKind::Digital { .. });
             (c.name.clone(), digital)
-        }))
+        });
+        let derived = declaration.derived.iter().map(|d| (d.name.clone(), false));
+        Self::new(stored.chain(derived))
     }
 
     /// Lines a tool carries from a recording it writes again (FORMAT.md, "Annotations"), which
@@ -703,20 +712,21 @@ impl Lines {
     }
 }
 
-/// Each of `header`'s channels by name, as `place_problems` takes them.
+/// Each of `header`'s channels by name, its derived ones included, as `place_problems` takes them.
 fn edges_of(header: &Header) -> BTreeMap<&str, Option<bool>> {
-    header
-        .channels
+    let stored = header.channels.iter().map(|c| {
+        let digital = match c.data {
+            ChannelKind::Digital { .. } => Some(true),
+            ChannelKind::Analog { .. } => Some(false),
+            ChannelKind::Other { .. } => None,
+        };
+        (c.name.as_str(), digital)
+    });
+    let derived = header
+        .derived
         .iter()
-        .map(|c| {
-            let digital = match c.data {
-                ChannelKind::Digital { .. } => Some(true),
-                ChannelKind::Analog { .. } => Some(false),
-                ChannelKind::Other { .. } => None,
-            };
-            (c.name.as_str(), digital)
-        })
-        .collect()
+        .map(|d| (d.name.as_str(), Some(false)));
+    stored.chain(derived).collect()
 }
 
 fn check_id(id: &str, generated: bool) -> Option<String> {
@@ -780,6 +790,22 @@ pub fn generator_head_keys(text: &str) -> Option<Map> {
     json(text.lines().find(|l| !l.trim().is_empty())?).ok()
 }
 
+/// The role tables a sidecar file's keys declare, unchecked, as a reader takes them: without what
+/// this version doesn't know of a file of a later minor version. `roles::declared` holds them to
+/// the schema.
+pub fn role_tables(file: &Map) -> Vec<Value> {
+    let Some(Value::Array(tables)) = file.get("role") else {
+        return Vec::new();
+    };
+    let mut tables = tables.clone();
+    if later(file).is_some() {
+        for table in tables.iter_mut().filter_map(Value::as_object_mut) {
+            keep_known(table, &roles::KEYS, "role.", &mut BTreeSet::new());
+        }
+    }
+    tables
+}
+
 /// The role tables a generator's file declares in its first line, unchecked; none where that
 /// line doesn't read. `roles::declared` holds them to the schema.
 pub fn generator_roles(text: &str) -> Vec<serde_json::Value> {
@@ -814,6 +840,14 @@ pub fn include_order(hand: &str) -> Option<Vec<String>> {
     }
 }
 
+/// A hand-written file's keys, as the JSON a page makes of its TOML; None when that doesn't read.
+/// Read through `toml_edit`, as `include_order` is.
+#[cfg(feature = "toml")]
+pub fn hand_keys(hand: &str) -> Option<Map> {
+    let doc = toml_edit::Document::parse(hand).ok()?;
+    Some(edit_table(doc.as_table()))
+}
+
 /// How many annotations a hand-written file holds; None when its TOML doesn't read or its
 /// `annotation` isn't a list. Read through `toml_edit`, as `include_order` is.
 #[cfg(feature = "toml")]
@@ -826,6 +860,35 @@ pub fn hand_written_count(hand: &str) -> Option<usize> {
         Some(Item::Value(Value::Array(a))) => Some(a.len()),
         Some(_) => None,
     }
+}
+
+/// What a hand-written file holds of its own, for a tool that leaves the file out to name: each
+/// annotation's id, then its tables, as `[view]` or `[[decode]]`. None of either where the file only
+/// names its recording and what it includes, or where its TOML doesn't read.
+#[cfg(feature = "toml")]
+pub fn hand_written_holds(hand: &str) -> Vec<String> {
+    use toml_edit::Item;
+    let Ok(doc) = toml_edit::Document::parse(hand) else {
+        return Vec::new();
+    };
+    let (mut ids, mut tables) = (Vec::new(), Vec::new());
+    for (key, item) in doc.as_table() {
+        match (key, item) {
+            ("format" | "recording" | "recording_id" | "include", _) => {}
+            ("annotation", Item::ArrayOfTables(list)) => {
+                ids.extend(
+                    list.iter()
+                        .map(|a| match a.get("id").and_then(Item::as_str) {
+                            Some(id) => id.to_owned(),
+                            None => "one with no id".to_owned(),
+                        }),
+                );
+            }
+            (key, Item::ArrayOfTables(_)) => tables.push(format!("[[{key}]]")),
+            (key, _) => tables.push(format!("[{key}]")),
+        }
+    }
+    ids.into_iter().chain(tables).collect()
 }
 
 /// The roles a sidecar declares (ANNOTATIONS.md, "Roles"), `hand` its hand-written file's TOML and
@@ -1027,7 +1090,7 @@ pub fn recipe_json(tables: Vec<Value>) -> Result<Vec<Analysis>, Vec<String>> {
 
 /// A `toml_edit` table as the JSON the `toml` crate's table makes (`toml_map`): a date or a time
 /// as that crate writes one, a float that isn't finite as null.
-#[cfg(feature = "edit")]
+#[cfg(feature = "toml")]
 fn edit_table(table: &toml_edit::Table) -> Map {
     use toml_edit::Item;
     let item = |i: &Item| match i {
@@ -1049,7 +1112,7 @@ fn edit_table(table: &toml_edit::Table) -> Map {
     out
 }
 
-#[cfg(feature = "edit")]
+#[cfg(feature = "toml")]
 fn edit_value(v: &toml_edit::Value) -> Value {
     use toml_edit::Value as V;
     match v {
@@ -1419,6 +1482,40 @@ pub fn resolve_line(
     header: &Header,
     later: bool,
 ) -> Result<(Annotation, BTreeSet<String>), Vec<String>> {
+    LinesOf::new(header).resolve(source, line, later)
+}
+
+/// A recording whose generators' lines are resolved one after another, its channels read once.
+pub struct LinesOf<'h> {
+    header: &'h Header,
+    channels: BTreeMap<&'h str, Option<bool>>,
+}
+
+impl<'h> LinesOf<'h> {
+    pub fn new(header: &'h Header) -> Self {
+        Self {
+            header,
+            channels: edges_of(header),
+        }
+    }
+
+    /// As `resolve_line`.
+    pub fn resolve(
+        &self,
+        source: &str,
+        line: &str,
+        later: bool,
+    ) -> Result<(Annotation, BTreeSet<String>), Vec<String>> {
+        resolve_on(self, source, line, later)
+    }
+}
+
+fn resolve_on(
+    LinesOf { header, channels }: &LinesOf<'_>,
+    source: &str,
+    line: &str,
+    later: bool,
+) -> Result<(Annotation, BTreeSet<String>), Vec<String>> {
     let mut left = BTreeSet::new();
     let entry = entry(line, later, &mut left).map_err(|e| vec![e.to_string()])?;
     let mut problems = field_problems(&entry, true);
@@ -1443,7 +1540,6 @@ pub fn resolve_line(
         )]);
     }
     let end = end.map(|e| e.min(header.length));
-    let channels = edges_of(header);
     let a = Annotation {
         id: format!("{source}/{}", entry.id),
         source: Some(source.to_owned()),
@@ -1523,7 +1619,7 @@ pub fn resolve_apart_json<'a>(
 
 /// `included` in `include`'s order: those it doesn't list first, each in the order given, as a
 /// stable sort by place in `include` would put them, without a sort's code for each caller.
-fn in_include_order<'b, 'a>(
+pub fn in_include_order<'b, 'a>(
     include: &[String],
     included: &'b [Included<'a>],
 ) -> Vec<&'b Included<'a>> {

@@ -140,6 +140,11 @@ export class WasmSource implements Source {
     return signal ? Promise.race([this.#open(), abortOf(signal)]) : this.#open();
   }
 
+  close(): void {
+    // Of one never opened, or whose open failed, there is nothing to let go of.
+    if (this.#info) call<void>({ op: "close", key: this.#key }).catch(() => {});
+  }
+
   prefetch(): Promise<void> {
     return this.#open().then(
       () => undefined,

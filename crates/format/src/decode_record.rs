@@ -12,7 +12,7 @@ use std::ops::Range;
 /// The record's kind.
 pub const KIND: u8 = 192;
 /// The version of the record this module writes and reads.
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 /// The most the head, the density overview, one checkpoint and one checkpoint frame decode to.
 pub const MAX_HEAD: usize = 64 << 20;
 pub const MAX_DENSITY: usize = 64 << 20;
@@ -197,7 +197,7 @@ pub enum Setting {
 }
 
 /// One checkpoint as the head lists it: the input its chain's wire analysis had taken, how many
-/// observations that was from the start, and its decoded length.
+/// edges that was from the start, and its decoded length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub consumed: i64,
@@ -282,13 +282,10 @@ pub struct State {
 pub struct Run {
     pub frontier: Option<i64>,
     pub settled: Option<i64>,
-    pub input: Option<i64>,
     pub finished: Option<i64>,
     /// Its losses not yet settled, each its start and end.
     pub lost: Vec<(i64, i64)>,
-    pub lost_end: Option<i64>,
     pub lost_total: u64,
-    pub lost_input: Option<i64>,
 }
 
 /// A chain's checkpoint, each analysis's state in the chain's order.
@@ -427,12 +424,9 @@ struct WAnalysisState {
 struct WRun {
     frontier: Option<i64>,
     settled: Option<i64>,
-    input: Option<i64>,
     finished: Option<i64>,
     lost: Vec<(i64, u64)>,
-    lost_end: Option<i64>,
     lost_total: u64,
-    lost_input: Option<i64>,
 }
 
 fn to_bytes<T: Serialize>(v: &T) -> Result<Vec<u8>, RecordError> {
@@ -825,12 +819,9 @@ fn read_run(w: WRun, consumed: i64) -> Result<Run, RecordError> {
     Ok(Run {
         frontier: maybe_tick(consumed, w.frontier)?,
         settled: maybe_tick(consumed, w.settled)?,
-        input: maybe_tick(consumed, w.input)?,
         finished: maybe_tick(consumed, w.finished)?,
         lost,
-        lost_end: maybe_tick(consumed, w.lost_end)?,
         lost_total: w.lost_total,
-        lost_input: maybe_tick(consumed, w.lost_input)?,
     })
 }
 
@@ -844,12 +835,9 @@ fn write_run(r: &Run, consumed: i64) -> Result<WRun, RecordError> {
     Ok(WRun {
         frontier: maybe_delta(consumed, r.frontier)?,
         settled: maybe_delta(consumed, r.settled)?,
-        input: maybe_delta(consumed, r.input)?,
         finished: maybe_delta(consumed, r.finished)?,
         lost,
-        lost_end: maybe_delta(consumed, r.lost_end)?,
         lost_total: r.lost_total,
-        lost_input: maybe_delta(consumed, r.lost_input)?,
     })
 }
 
@@ -1019,7 +1007,7 @@ impl<'de> Deserialize<'de> for Frames {
             ) -> Result<Frames, S::Error> {
                 let mut frames = Ok(Vec::with_capacity(cautious::<Frame>(seq.size_hint())));
                 // Where the chain under way stands: its wire analysis, its last consumed and
-                // observations.
+                // edges.
                 let mut chain: Option<(u32, i64, u64)> = None;
                 while let Some(f) = seq.next_element::<WFrame>()? {
                     if let Ok(out) = &mut frames {
@@ -1063,7 +1051,7 @@ fn read_frame(f: WFrame, chain: &mut Option<(u32, i64, u64)>) -> Result<Frame, R
             "a chain's checkpoints out of the order of their input",
         )?;
         observed = (observed.checked_add(e.observed))
-            .ok_or_else(|| RecordError("observations past their count".into()))?;
+            .ok_or_else(|| RecordError("edges past their count".into()))?;
         check(
             (e.length as usize) <= MAX_CHECKPOINT,
             "a checkpoint past 4 MiB",
@@ -1137,7 +1125,7 @@ fn write_head(head: &Head) -> Result<WHead, RecordError> {
         let mut entries = Vec::with_capacity(f.checkpoints.len());
         for e in &f.checkpoints {
             let since = (e.observed.checked_sub(observed))
-                .ok_or_else(|| RecordError("observations that go back".into()))?;
+                .ok_or_else(|| RecordError("edges that go back".into()))?;
             entries.push(WEntry {
                 consumed: delta(consumed, e.consumed)?,
                 observed: since,
@@ -1689,7 +1677,7 @@ pub fn inflate_frame(frame: &[u8], len: usize, max: usize) -> Result<Vec<u8>, Re
 }
 
 /// One chain's checkpoints, encoded, for a writer to frame: each with the input it had taken and
-/// the observations that was from the start.
+/// the edges that was from the start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chain {
     pub wire: u32,

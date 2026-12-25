@@ -68,42 +68,25 @@ fn transfers(
 }
 
 /// SWD and its sessions, bound with `settings`, run to the end.
-fn run(w: Wires, settings: &[(&str, Setting)]) -> Result<(Host, [AnalysisId; 2]), BindError> {
-    run_reading(w, settings, 64)
+fn run(w: Wires, settings: &[(&str, Setting)]) -> (Host, [AnalysisId; 2]) {
+    run_reading(w, settings, usize::MAX)
 }
 
-/// `run`, SWD reading windows of `window` ticks.
-fn run_reading(
-    w: Wires,
-    settings: &[(&str, Setting)],
-    window: Tick,
-) -> Result<(Host, [AnalysisId; 2]), BindError> {
-    let mut h = Host::default();
-    let source = InputSpec::Wire {
-        source: Box::new(w),
-        local: None,
-    };
-    let s = h.add(
-        name("swd"),
-        swd::definition(),
-        source,
-        swd::Swd::factory(window),
-        &[],
-        all(),
-    )?;
-    let up = InputSpec::Upstream(s);
-    let factory = sessions::Sessions::factory();
-    let a = h.add(
-        name("sessions"),
-        sessions::definition(),
-        up,
-        factory,
-        settings,
-        all(),
-    )?;
+/// `run`, at most `most` ticks of the wires' edges a read.
+fn run_reading(w: Wires, settings: &[(&str, Setting)], most: usize) -> (Host, [AnalysisId; 2]) {
+    let (mut h, a) = bound(w, settings, most);
     h.run_until(|_| false).unwrap();
-    fits_its_rows(&h, a);
-    Ok((h, [s, a]))
+    fits_its_rows(&h, a[1]);
+    (h, a)
+}
+
+fn bound(w: Wires, settings: &[(&str, Setting)], most: usize) -> (Host, [AnalysisId; 2]) {
+    let mut h = Host::default();
+    let input = common::wire(Few { of: w, most }, None);
+    let s = add(&mut h, "swd", swd::factory(), input, &[]);
+    let (factory, on) = (sessions::factory(), InputSpec::Upstream(s));
+    let a = add(&mut h, "sessions", factory, on, settings);
+    (h, [s, a])
 }
 
 fn of(h: &Host, a: AnalysisId, kind: KindId) -> Vec<Item> {
@@ -152,7 +135,7 @@ fn a_session_counts_its_transfers_by_acknowledge_and_its_clocks_are_medians_of_m
         (ap_write(0, 5), 20),
     ];
     let (w, _) = transfers(&ts, |_, _| None, |_| None);
-    let (h, [swd, a]) = run(w, &[]).unwrap();
+    let (h, [swd, a]) = run(w, &[]);
     let s = of(&h, a, sessions::SESSION);
     assert_eq!(s.len(), 1);
     assert_eq!(
@@ -197,7 +180,7 @@ fn a_pause_longer_than_the_setting_starts_a_session() {
         (dp_read(8, 3), 10),
     ];
     let (w, _) = transfers(&ts, |_, _| None, |t| (t == 2).then_some(50_000));
-    let (h, [swd, _]) = run(w.clone(), &[]).unwrap();
+    let (h, [swd, _]) = run(w.clone(), &[]);
     // The pause from where SWD's second transfer ends to where its third starts.
     let mut spans: Vec<(Tick, Tick)> = (h.store(swd).items().values())
         .filter(|i| i.id.kind == swd::TRANSFER)
@@ -207,7 +190,7 @@ fn a_pause_longer_than_the_setting_starts_a_session() {
     let pause = (spans[2].0 - spans[1].1) as u64;
     assert!(pause > 40_000, "{pause}");
     let sessions = |t: u64| {
-        let (h, [_, a]) = run(w.clone(), &[("pause", ns(t))]).unwrap();
+        let (h, [_, a]) = run(w.clone(), &[("pause", ns(t))]);
         let s = of(&h, a, sessions::SESSION);
         (s.iter())
             .map(|i| (i.id.anchor, text(i, sessions::TRANSFERS)))
@@ -225,10 +208,10 @@ fn a_pause_longer_than_the_setting_starts_a_session() {
         (rise_of(&h, swd, 2), "1".to_string()),
     ];
     assert_eq!(two, want, "a pause longer than it");
-    let (h, [_, a]) = run(w, &[]).unwrap();
+    let (h, [_, a]) = run(w, &[]);
     assert_eq!(of(&h, a, sessions::SESSION).len(), 1, "20 ms by default");
     let (w, _) = transfers(&ts, |_, _| None, |t| (t == 2).then_some(20_000_100));
-    let (h, [_, a]) = run_reading(w, &[], 1_000_000).unwrap();
+    let (h, [_, a]) = run_reading(w, &[], 1);
     assert_eq!(of(&h, a, sessions::SESSION).len(), 2);
 }
 
@@ -244,7 +227,7 @@ fn a_transfer_joins_its_sessions_group_of_its_kind_and_typical_data_period() {
     ];
     let slow = |t, k| (t == 3 && (13..29).contains(&k)).then_some(20);
     let (w, _) = transfers(&ts, slow, |_| None);
-    let (h, [swd, a]) = run(w, &[]).unwrap();
+    let (h, [swd, a]) = run(w, &[]);
     let groups = of(&h, a, sessions::GROUP);
     let labels: Vec<String> = groups.iter().map(|g| heading(&h, a, g)).collect();
     assert_eq!(
@@ -295,7 +278,7 @@ fn a_data_period_the_stretch_setting_past_its_groups_typical_is_a_stretch() {
     let (w, firsts) = transfers(&ts, tweak, |_| None);
     let stretches = |by: Option<u64>| {
         let given: Vec<(&str, Setting)> = by.map(|n| ("stretch", ns(n))).into_iter().collect();
-        let (h, [_, a]) = run(w.clone(), &given).unwrap();
+        let (h, [_, a]) = run(w.clone(), &given);
         let g = of(&h, a, sessions::GROUP);
         assert_eq!(g.len(), 1);
         let st = of(&h, a, sessions::STRETCH);
@@ -333,7 +316,7 @@ fn a_stretch_in_a_group_of_one_says_it_has_one() {
         |_, k| (k == 20).then_some(14),
         |_| None,
     );
-    let (h, [_, a]) = run(w, &[]).unwrap();
+    let (h, [_, a]) = run(w, &[]);
     let st = of(&h, a, sessions::STRETCH);
     assert_eq!(
         heading(&h, a, &st[0]),
@@ -372,7 +355,7 @@ fn each_error_is_numbered_among_its_sessions_and_counted_once_the_session_has_cl
     ];
     let into = |t| (t == 6).then_some(5_000);
     let (w, _) = transfers(&ts, |_, _| None, into);
-    let (h, [_, a]) = run(w, &[("pause", ns(1000))]).unwrap();
+    let (h, [_, a]) = run(w, &[("pause", ns(1000))]);
     let s = of(&h, a, sessions::SESSION);
     assert_eq!(s.len(), 2);
     assert_eq!(
@@ -424,7 +407,7 @@ fn a_wrong_data_parity_is_an_error_of_its_session() {
     let rises: Vec<Tick> = (0..bits.len())
         .map(|k| 100 + 10 * k as Tick + late(k) as Tick)
         .collect();
-    let (h, [_, a]) = run(wire(&bits, &rises), &[]).unwrap();
+    let (h, [_, a]) = run(wire(&bits, &rises), &[]);
     assert_eq!(of(&h, a, sessions::STRETCH).len(), 2);
     let labels: Vec<String> = (of(&h, a, sessions::PARITY).iter())
         .map(|i| heading(&h, a, i))
@@ -440,11 +423,31 @@ fn a_wrong_data_parity_is_an_error_of_its_session() {
     assert_eq!(text(s, sessions::PARITIES), "2");
 }
 
+/// `decode --json` writes items as they close: a session's groups as they began, then it.
+#[test]
+fn a_sessions_groups_close_in_the_order_they_began() {
+    let ts = [
+        (dp_read(0, 1), 10),
+        (dp_write(8, 3), 30),
+        (dp_read(0, 2), 20),
+    ];
+    let (w, _) = transfers(&ts, |_, _| None, |_| None);
+    let (mut h, [_, a]) = bound(w, &[], usize::MAX);
+    h.hand_over(a);
+    h.run_until(|_| false).unwrap();
+    let mut closed = h.handed(a);
+    closed.retain(|i| i.id.kind != sessions::TRANSFER);
+    let kinds: Vec<KindId> = closed.iter().map(|i| i.id.kind).collect();
+    let group = sessions::GROUP;
+    assert_eq!(kinds, [group, group, group, sessions::SESSION]);
+    assert!(closed[..3].is_sorted_by_key(|i| i.start));
+}
+
 #[test]
 fn a_session_holds_at_most_256_groups() {
     let ts: Vec<(T, Tick)> = (0..257).map(|k| (dp_read(0, k), 10 + k as Tick)).collect();
     let (w, _) = transfers(&ts, |_, _| None, |_| None);
-    let (h, [_, a]) = run(w, &[]).unwrap();
+    let (h, [_, a]) = run(w, &[]);
     let s = &of(&h, a, sessions::SESSION)[0];
     assert_eq!(text(s, sessions::TRANSFERS), "257");
     assert_eq!(of(&h, a, sessions::GROUP).len(), 256);
@@ -465,12 +468,9 @@ fn its_settings_are_times_its_wires_ticks_convert() {
             from: Tick,
             upto: Tick,
             most: usize,
-            cancel: &std::sync::atomic::AtomicBool,
-        ) -> Result<
-            Option<escapement_tickwave_decode::Window>,
-            escapement_tickwave_decode::SourceError,
-        > {
-            self.0.window(from, upto, most, cancel)
+        ) -> Result<escapement_tickwave_decode::Window, escapement_tickwave_decode::SourceError>
+        {
+            self.0.window(from, upto, most)
         }
         fn binding(&self) -> escapement_tickwave_decode::Binding {
             self.0.binding()
@@ -485,29 +485,14 @@ fn its_settings_are_times_its_wires_ticks_convert() {
         source: Box::new(Untimed(w)),
         local: None,
     };
-    let s = h.add(
-        name("swd"),
-        swd::definition(),
-        source,
-        swd::Swd::factory(64),
-        &[],
-        all(),
-    );
+    let s = h.add(name("swd"), swd::factory(), source, &[], all());
     let up = InputSpec::Upstream(s.unwrap());
-    let factory = sessions::Sessions::factory();
-    let a = h.add(
-        name("sessions"),
-        sessions::definition(),
-        up,
-        factory,
-        &[],
-        all(),
-    );
+    let a = h.add(name("sessions"), sessions::factory(), up, &[], all());
     assert_eq!(a.err(), Some(BindError::NoTick(name("pause"))));
 }
 
 #[test]
-fn window_size_does_not_change_its_items() {
+fn how_much_is_read_at_a_time_does_not_change_its_items() {
     let ts = [
         (dp_read(0, 1), 10),
         (wait(dp_read(4, 0)), 10),
@@ -517,31 +502,12 @@ fn window_size_does_not_change_its_items() {
     let tweak = |t, k| (t == 3 && k == 20).then_some(30);
     let (w, _) = transfers(&ts, tweak, |t| (t == 2).then_some(5_000));
     let pause = [("pause", ns(1000))];
-    let items = |window: Tick| {
-        let mut h = Host::default();
-        let source = InputSpec::Wire {
-            source: Box::new(w.clone()),
-            local: None,
-        };
-        let s = h.add(
-            name("swd"),
-            swd::definition(),
-            source,
-            swd::Swd::factory(window),
-            &[],
-            all(),
-        );
-        let up = InputSpec::Upstream(s.unwrap());
-        let factory = sessions::Sessions::factory();
-        let def = sessions::definition();
-        let a = h
-            .add(name("sessions"), def, up, factory, &pause, all())
-            .unwrap();
-        h.run_until(|_| false).unwrap();
+    let items = |most| {
+        let (h, [_, a]) = run_reading(w.clone(), &pause, most);
         let v: Vec<Item> = h.store(a).items().values().cloned().collect();
         format!("{v:?}")
     };
-    let want = items(64);
+    let want = items(usize::MAX);
     for kind in [
         "KindId(0)",
         "KindId(1)",
@@ -551,52 +517,9 @@ fn window_size_does_not_change_its_items() {
     ] {
         assert!(want.contains(kind), "{kind}");
     }
-    for window in [7, 1000, 100_000_000] {
-        assert_eq!(items(window), want, "window {window}");
+    for most in [1, 5, 100] {
+        assert_eq!(items(most), want, "{most} ticks a read");
     }
-}
-
-/// SWD and its sessions on `w` with `settings`, SWD reading windows of `window` ticks; each
-/// decoder swapped every `every`th turn for one restored from its state where `every` is given.
-fn swapped(
-    w: Wires,
-    settings: &[(&str, Setting)],
-    window: Tick,
-    every: Option<usize>,
-) -> (Host, [AnalysisId; 2], [Written; 2]) {
-    use escapement_tickwave_decode::{Factory, Restorer};
-    let written: [Written; 2] = Default::default();
-    let f = |k: usize, factory: Factory, restorer: Restorer| match every {
-        Some(n) => swapping(factory, restorer, n, &written[k]),
-        None => factory,
-    };
-    let mut h = Host::default();
-    let s = h
-        .add(
-            name("swd"),
-            swd::definition(),
-            InputSpec::Wire {
-                source: Box::new(w),
-                local: None,
-            },
-            f(0, swd::Swd::factory(window), swd::Swd::restorer(window)),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let factory = sessions::Sessions::factory();
-    let a = h
-        .add(
-            name("sessions"),
-            sessions::definition(),
-            InputSpec::Upstream(s),
-            f(1, factory, sessions::Sessions::restorer()),
-            settings,
-            all(),
-        )
-        .unwrap();
-    h.run_until(|_| false).unwrap();
-    (h, [s, a], written)
 }
 
 /// Two sessions 30 µs apart, past `pause`, with reads, writes, WAITs and a FAULT at several
@@ -625,46 +548,44 @@ fn pause() -> (&'static str, Setting) {
     ("pause", ns(20_000))
 }
 
-/// Windows of a few ticks end turns inside every transfer, its parts and errors, and a
-/// session's groups and stretches.
+/// A few edges a step ends steps inside every transfer, and a session's groups and stretches.
 #[test]
-fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
+fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
     let w = two_sessions();
     for settings in [vec![pause()], vec![pause(), ("stretch", ns(2))]] {
-        for (window, every) in [(3, 1), (40, 1), (40, 5), (1 << 20, 1)] {
-            let (want, a, _) = swapped(w.clone(), &settings, window, None);
-            let (got, _, written) = swapped(w.clone(), &settings, window, Some(every));
-            let case = format!("windows of {window}, every {every}, {settings:?}");
+        let (want, a) = run(w.clone(), &settings);
+        assert!(of(&want, a[1], sessions::SESSION).len() >= 2);
+        for (most, every) in [(1, 1), (20, 1), (20, 5)] {
+            let (mut got, _) = bound(w.clone(), &settings, most);
+            let written = run_restored(&mut got, a[0], every);
+            let case = format!("{most} ticks a read, every {every}, {settings:?}");
             assert_eq!(
                 a.map(|x| got.store(x).counts),
                 a.map(|x| want.store(x).counts),
                 "{case}"
             );
-            assert!(of(&want, a[1], sessions::SESSION).len() >= 2, "{case}");
-            assert!(
-                written.iter().all(|w| !w.lock().unwrap().is_empty()),
-                "{case}"
-            );
+            assert!(written[1].len() > 5, "{case}");
         }
     }
 }
 
 #[test]
 fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
-    let (h, [_, a], written) = swapped(two_sessions(), &[pause()], 40, Some(1));
-    let written = written[1].lock().unwrap();
-    refuses_broken_states(&sessions::Sessions::restorer(), h.settings(a), &written);
+    let (mut h, [s, a]) = bound(two_sessions(), &[pause()], 20);
+    let written = run_restored(&mut h, s, 1);
+    let restorer = sessions::factory();
+    refuses_broken_states(&restorer, h.settings(a), &written[1]);
 }
 
 #[test]
 fn only_a_proven_pause_before_loss_or_eof_ends_a_session() {
-    use escapement_tickwave_decode::Cut::*;
+    use escapement_tickwave_decode::CutBy::*;
     let (b, starts) = bits(&[dp_read(0, 1), dp_read(4, 2)]);
     for (count, partial) in [(0, false), (1, true), (4, true), (12, true), (20, true)] {
         let n = starts[1] + count;
         let rises: Vec<_> = (0..n).map(|k| 100 + k as Tick * 10).collect();
         let mut w = wire(&b[..n], &rises);
-        let (h, [_, a]) = run(w.clone(), &[]).unwrap();
+        let (h, [_, a]) = run(w.clone(), &[]);
         let last = of(&h, a, sessions::SESSION)[0].end.unwrap();
         for boundary in [Gap, RecordingEnd] {
             for tail in [999, 1000, 1001] {
@@ -678,7 +599,7 @@ fn only_a_proven_pause_before_loss_or_eof_ends_a_session() {
                         end: w.end,
                     });
                 }
-                let (h, [_, a]) = run(w.clone(), &[("pause", ns(1000))]).unwrap();
+                let (h, [_, a]) = run(w.clone(), &[("pause", ns(1000))]);
                 let proven = !partial && tail > 1000;
                 for kind in [sessions::SESSION, sessions::GROUP] {
                     let items = of(&h, a, kind);
@@ -706,7 +627,7 @@ fn only_a_proven_pause_before_loss_or_eof_ends_a_session() {
 }
 
 #[test]
-fn a_partial_request_survives_a_gap_across_turns_and_checkpoint_restarts() {
+fn a_partial_request_survives_a_gap_across_reads_and_checkpoint_restarts() {
     let (b, starts) = bits(&[dp_read(0, 1), dp_read(4, 2), dp_read(8, 3)]);
     let rises: Vec<_> = (0..b.len()).map(|i| 100 + i as Tick * 10).collect();
     let mut w = wire(&b, &rises);
@@ -715,11 +636,15 @@ fn a_partial_request_survives_a_gap_across_turns_and_checkpoint_restarts() {
         end: rises[starts[2] - 1],
     });
     let settings = [("pause", ns(30))];
-    for every in [None, Some(1)] {
-        let (h, [_, a], _) = swapped(w.clone(), &settings, 16, every);
+    for restored in [false, true] {
+        let (mut h, [s, a]) = bound(w.clone(), &settings, 2);
+        match restored {
+            true => drop(run_restored(&mut h, s, 1)),
+            false => h.run_until(|_| false).unwrap(),
+        }
         let got = of(&h, a, sessions::SESSION);
         assert_eq!(got.len(), 2);
-        assert_eq!(got[0].cut, Some(escapement_tickwave_decode::Cut::Gap));
+        assert_eq!(got[0].cut, Some(escapement_tickwave_decode::CutBy::Gap));
         assert_eq!(got[1].cut, None);
     }
 }
@@ -728,13 +653,13 @@ fn a_partial_request_survives_a_gap_across_turns_and_checkpoint_restarts() {
 fn an_unfinished_data_phase_uses_the_same_start_as_the_whole_transfer() {
     let (b, starts) = bits(&[dp_read(0, 1), dp_read(4, 2)]);
     let rises: Vec<_> = (0..b.len()).map(|i| 100 + i as Tick * 10).collect();
-    let (h, [swd, _]) = run(wire(&b, &rises), &[]).unwrap();
+    let (h, [swd, _]) = run(wire(&b, &rises), &[]);
     let ts = of(&h, swd, swd::TRANSFER);
     let elapsed = (ts[1].start - ts[0].end.unwrap()) as u64;
     let n = starts[1] + 12;
     let w = wire(&b[..n], &rises[..n]);
     for pause in [elapsed - 1, elapsed] {
-        let (h, [_, a]) = run(w.clone(), &[("pause", ns(pause))]).unwrap();
+        let (h, [_, a]) = run(w.clone(), &[("pause", ns(pause))]);
         let s = of(&h, a, sessions::SESSION);
         assert_eq!(s[0].cut.is_some(), pause == elapsed);
     }

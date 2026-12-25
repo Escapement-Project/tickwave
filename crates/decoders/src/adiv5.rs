@@ -1,11 +1,10 @@
 //! ADIv5 register accesses stacked on SWD's or JTAG-DP's transfers, and MEM-AP memory accesses
-//! stacked on those: enough of each to show stacking by pieces and by completed items, context
-//! carried across transfers, and values unknown for a stated reason.
+//! stacked on those, with context carried across transfers, and values unknown for a stated reason.
 //!
-//! ADIv5 reads its transfers as pieces, typed fields only. A SELECT write sets the DP bank and
-//! the AP and its register bank. Over SWD an AP read's data arrives in the next AP read or RDBUFF
-//! read, so an AP read stays open until then; over JTAG-DP each read carries its own. ADIv5 takes
-//! either as its input `transfers`, and knows which from the input it is bound to.
+//! A SELECT write sets the DP bank and the AP and its register bank. Over SWD an AP read's data
+//! arrives in the next AP read or RDBUFF read, so an AP read stays open until then; over JTAG-DP
+//! each read carries its own. ADIv5 takes either as its input `transfers`, and knows which from the
+//! input it is bound to.
 //!
 //! Each AP's class comes from its IDR reads (ADIv5.2 C1.3.2), and an AP access carries the class
 //! known when it was made; an IDR read carries the class its own value gives. A register's name
@@ -14,7 +13,6 @@
 //! from the start, for a recording that begins after the debugger read them; a later IDR read
 //! takes over. MEM-AP skips an AP known to be of another class and takes one not yet identified
 //! for a MEM-AP.
-
 //!
 //! MEM-AP reads ADIv5's AP accesses: TAR and CSW, then DRW and banked data accesses. A DRW access
 //! is at the address TAR holds, auto-incremented as CSW says, singly or packed (C2.2.2, C2.2.7).
@@ -25,16 +23,15 @@
 //! moved by its size. A read whose result never came back still made its access and moved TAR. A
 //! CSW write is taken as the MEM-AP took it, until a CSW read shows otherwise.
 
-use crate::{state, swd};
+use crate::swd;
 use escapement_tickwave_decode::{
-    Cause, Completed, Cut, Decoder, Definition, Delivery, Exchange, Factory, FieldId, FieldType,
-    Id, InputId, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Mode, Need, Notation, Op, Out,
-    Pause, Reason, Ref, Restorer, Schema, Setting, SettingDecl, SettingId, Span, StateError,
-    Status, Tick, UpstreamDecl, Value, field, name,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Factory, FieldId, FieldType, Got, Id, InputId,
+    KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Mode, Need, Notation, Out, Reason, Ref,
+    Schema, Setting, SettingDecl, SettingId, Span, StackedDecoder, Status, Tick, UpstreamDecl, Val,
+    field, name,
 };
-use foldhash::HashMap;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::collections::BTreeMap;
 
 // ---- ADIv5 -------------------------------------------------------------------------------------
 
@@ -224,31 +221,8 @@ pub const FROM_JTAG_DP: InputId = InputId(1);
 pub const IDR: SettingId = SettingId(0);
 pub const IDR_NOT_GIVEN: i64 = -1;
 
-pub fn adi_definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("adiv5", 1, adi_schema())
-            .with_versions(2, 1)
-            .with_inputs([
-                ("swd", "SWD's transfers, an AP read's data arriving in the next AP or RDBUFF read."),
-                ("jtag-dp", "JTAG-DP's transfers, each read carrying its own data."),
-            ]
-            .map(|(from, about)| {
-                UpstreamDecl::new("transfers", Mode::Pieces)
-                    .from([from])
-                    .with_kinds(["transfer"])
-                    .about(about)
-            }))
-            .with_settings(vec![
-                SettingDecl::list("idr", IDR_NOT_GIVEN..=0xFFFF_FFFF, 256, vec![])
-                    .label("APs' IDRs")
-                    .about(
-                        "Each AP's IDR where the recording starts, AP 0 first, until an IDR read \
-                         gives it; -1 for an AP left out.",
-                    )
-                    .notation(Notation::Hex)
-                    .entries("AP"),
-            ]),
-    )
+pub fn adi_factory() -> Factory {
+    Factory::items::<Adi>()
 }
 
 /// ADIv5's IDR setting, as a binding gives it: each AP's IDR from the start, AP 0 first.
@@ -256,20 +230,10 @@ pub fn idr(by_ap: &[i64]) -> (&'static str, Setting) {
     ("idr", Setting::List(by_ap.to_vec()))
 }
 
-fn unknown(reason: Reason) -> Value {
-    Value::Unknown {
-        reason,
-        needs: Some(NEEDS_SELECT),
-    }
-}
-
-fn word(value: u64, bits: u8) -> Value {
-    Value::Word { value, bits }
-}
-
-/// A DP register's name, or why it is unknown.
-pub fn dp_name(read: bool, addr: u8, bank: Option<u32>) -> Value {
-    let n = match (read, addr) {
+/// A DP register's name, by its index in `DP_NAMES`. None where that depends on the DP bank, which
+/// isn't known.
+pub fn dp_name(read: bool, addr: u8, bank: Option<u32>) -> Option<u16> {
+    Some(match (read, addr) {
         (true, 0x0) => 0,
         (false, 0x0) => 1,
         (true, 0x8) => 2,
@@ -277,7 +241,7 @@ pub fn dp_name(read: bool, addr: u8, bank: Option<u32>) -> Value {
         (true, 0xC) => 4,
         (false, 0xC) => 5,
         (_, 0x4) => match bank {
-            None => return unknown(BANK_UNKNOWN),
+            None => return None,
             Some(0) => 6,
             Some(1) => 7,
             Some(2) if read => 8,
@@ -286,8 +250,7 @@ pub fn dp_name(read: bool, addr: u8, bank: Option<u32>) -> Value {
             Some(_) => 11,
         },
         _ => 11,
-    };
-    Value::Name(n)
+    })
 }
 
 /// An AP's class from its IDR (C1.3.2, table C1-3), by its index in `CLASS_NAMES`, or why it has
@@ -340,19 +303,58 @@ pub fn ap_name(class: Option<u16>, reg: u32) -> Option<u16> {
     })
 }
 
-/// A closed SWD transfer as ADIv5 reads it.
-#[derive(Clone, Debug)]
-pub struct Closed {
-    pub cut: Option<Cut>,
-    pub id: Id,
-    pub start: Tick,
-    pub end: Tick,
-    pub ap: bool,
-    pub read: bool,
-    pub addr: u8,
-    pub ack: u8,
-    pub data: Option<(Value, Span)>,
+/// What it reads of a transfer, each field by its place here.
+const TRANSFER_READS: [&str; 6] = ["port", "dir", "a", "ack", "data", "parity"];
+
+/// An OK transfer as ADIv5 reads it.
+struct Transfer {
+    id: Id,
+    start: Tick,
+    end: Tick,
+    cut: Option<CutBy>,
+    ap: bool,
+    read: bool,
+    a: u8,
+    /// Its data and where that is, the data None where its parity failed.
+    data: Option<(Option<u32>, Span)>,
 }
+
+impl Transfer {
+    /// None where the transfer wasn't answered OK, so nothing came of it.
+    fn of(item: &Got<'_>) -> Option<Self> {
+        // The places in `TRANSFER_READS`.
+        let [port, dir, a, ack, data, parity] = std::array::from_fn(|k| k);
+        if item.name(ack) != Some(0) {
+            return None;
+        }
+        // A transfer with no parity, as JTAG-DP's, has none to fail.
+        let good = item.name(parity).is_none_or(|p| p == swd::PARITY_OK);
+        let word = |w: u64| good.then_some(w as u32);
+        Some(Self {
+            id: item.id(),
+            start: item.start(),
+            end: item.end()?,
+            cut: item.cut(),
+            ap: item.name(port)? == swd::AP,
+            read: item.name(dir)? == swd::READ,
+            a: item.word(a)? as u8,
+            data: (item.word(data).map(word)).zip(item.span(data)),
+        })
+    }
+
+    /// Sets `field` of `item` to its data, and gives the data where it is known.
+    fn give(&self, item: &mut Draft<'_>, field: FieldId) -> Option<u32> {
+        let (word, span) = self.data?;
+        match word {
+            Some(w) => item.part(field, Val::Word(w.into()), span),
+            None => item.part(field, PARITY_FAILED, span),
+        };
+        word
+    }
+}
+
+/// Each AP's class, or why it has none.
+type Classes = BTreeMap<u8, Result<u16, Reason>>;
 
 /// An AP read waiting for its data.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -362,436 +364,256 @@ struct Pending {
     idr: Option<u8>,
 }
 
-/// What ADIv5 needs of an SWD transfer, gathered from its pieces.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-struct Partial {
-    start: Tick,
-    ap: bool,
-    read: bool,
-    addr: u8,
-    ack: u8,
-    data: Option<(u64, Span)>,
-    parity: Option<bool>,
+/// What the transfers so far leave of the DP.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Dp {
+    /// SELECT's value, and the write that gave it.
+    select: Option<(u32, Id)>,
+    /// Why SELECT isn't known, where input came before that this run has none of.
+    blind: Option<Reason>,
+    /// The item that says so, until a SELECT write.
+    context: Option<Id>,
+    pending: Option<Pending>,
+    /// By each AP's last IDR read with a known value, else by the `idr` setting. An AP's IDR is
+    /// read-only and fixed, so a recording gap forgets SELECT but not these.
+    classes: Classes,
 }
 
-#[derive(Clone, Debug)]
+/// ADIv5's register accesses, with its settings.
 pub struct Adi {
-    select: Option<(u32, Id)>,
-    /// Why `select` is None: nothing decoded yet, or a recording gap.
-    unknown: Reason,
-    pending: Option<Pending>,
-    context: Option<Id>,
-    local: Option<Tick>,
-    started: bool,
-    building: HashMap<Id, Partial>,
-    up: Option<Tick>,
     /// Each read carries its own data, as JTAG-DP's do.
     own_reads: bool,
-    /// Each AP's class from its last IDR read with a known value, else from the `idr` setting, or
-    /// why it has none. An AP's IDR is read-only and fixed, so a recording gap forgets SELECT but
-    /// not these.
-    classes: HashMap<u8, Result<u16, Reason>>,
+    /// The classes that the setting `idr` gives.
+    given: Classes,
 }
 
-impl Adi {
-    pub fn new(local: Option<Tick>) -> Self {
+impl StackedDecoder for Adi {
+    type State = Dp;
+
+    fn definition() -> Definition {
+        Definition::new("adiv5", 1, adi_schema())
+            .with_versions(3, 2)
+            .with_inputs([
+                ("swd", "SWD's transfers, an AP read's data arriving in the next AP or RDBUFF read."),
+                ("jtag-dp", "JTAG-DP's transfers, each read carrying its own data."),
+            ]
+            .map(|(from, about)| {
+                UpstreamDecl::new("transfers", Mode::Whole)
+                    .from([from])
+                    .with_kinds(["transfer"])
+                    .with_fields("transfer", TRANSFER_READS)
+                    .about(about)
+            }))
+            .with_settings(vec![
+                SettingDecl::list("idr", IDR_NOT_GIVEN..=0xFFFF_FFFF, 256, vec![])
+                    .label("APs' IDRs")
+                    .about(
+                        "Each AP's IDR where the recording starts, AP 0 first, until an IDR read \
+                         gives it; -1 for an AP left out.",
+                    )
+                    .notation(Notation::Hex)
+                    .entries("AP"),
+            ])
+    }
+
+    fn bind(b: &Bound) -> Self {
+        // Bound, each entry is a 32-bit IDR or `IDR_NOT_GIVEN`, and there are at most 256.
+        let given = (b.list(IDR).unwrap_or(&[]).iter().enumerate())
+            .filter(|&(_, &v)| v != IDR_NOT_GIVEN)
+            .map(|(ap, &v)| (ap as u8, ap_class(v as u32)));
         Self {
+            own_reads: b.input() == FROM_JTAG_DP,
+            given: given.collect(),
+        }
+    }
+
+    fn start(&self, from: Option<Tick>) -> Dp {
+        Dp {
             select: None,
-            unknown: NO_SELECT,
-            pending: None,
+            blind: from.map(|_| NO_SELECT),
             context: None,
-            local,
-            started: false,
-            building: HashMap::default(),
-            up: None,
-            own_reads: false,
-            classes: HashMap::default(),
+            pending: None,
+            classes: self.given.clone(),
         }
     }
 
-    pub fn factory() -> Factory {
-        Box::new(|b, local| {
-            let mut adi = Self::new(local);
-            adi.own_reads = b.input() == FROM_JTAG_DP;
-            // Bound, each entry is a 32-bit IDR or `IDR_NOT_GIVEN`, and there are at most 256.
-            for (ap, &v) in b.list(IDR).unwrap_or(&[]).iter().enumerate() {
-                if v != IDR_NOT_GIVEN {
-                    adi.classes.insert(ap as u8, ap_class(v as u32));
-                }
-            }
-            Box::new(adi)
-        })
+    fn begin(&self, s: &mut Dp, at: Tick, out: &mut Out<'_>) {
+        if let Some(why) = s.blind {
+            let mut item = out.item(CONTEXT, at);
+            item.set(SELECT, needs_select(why));
+            s.context = Some(item.id());
+        }
     }
 
-    /// A decode that starts without earlier context opens a context item where it starts.
-    fn start(&mut self, out: &mut Out) {
-        if std::mem::replace(&mut self.started, true) {
+    fn take(&self, s: &mut Dp, item: &Got<'_>, out: &mut Out<'_>) {
+        let Some(t) = Transfer::of(item) else {
             return;
-        }
-        if let Some(at) = self.local {
-            let id = Id::new(CONTEXT, at);
-            out.open(id, None, at);
-            out.set(id, SELECT, unknown(NO_SELECT));
-            self.context = Some(id);
-        }
-    }
-
-    /// Input lost from `from` to `to`: a read awaiting its result is cut short, and SELECT is
-    /// unknown from `to` until a SELECT write, in a context item there.
-    fn gap(&mut self, from: Tick, to: Tick, out: &mut Out) {
-        if let Some(p) = self.pending.take() {
-            self.unread(p, from, GAP_CUT, Some(Cut::Gap), out);
-        }
-        if let Some(ctx) = self.context.take() {
-            out.close_with(ctx, from, Status::Incomplete(GAP_CUT), Some(Cut::Gap));
-        }
-        self.select = None;
-        self.unknown = LOST_SELECT;
-        let id = Id::new(CONTEXT, to);
-        out.open(id, None, to);
-        out.set(id, SELECT, unknown(LOST_SELECT));
-        self.context = Some(id);
-    }
-
-    /// AP `ap`'s class as an access to it carries it.
-    fn class(&self, ap: u8) -> Value {
-        match self.classes.get(&ap) {
-            Some(&Ok(n)) => Value::Name(n),
-            Some(&Err(reason)) => Value::Unknown {
-                reason,
-                needs: None,
-            },
-            None => Value::Unknown {
-                reason: NO_IDR,
-                needs: Some(NEEDS_IDR),
-            },
-        }
-    }
-
-    /// A read closed before its data came back: an IDR read takes the class known before it.
-    fn unread(&self, p: Pending, at: Tick, cause: Cause, cut: Option<Cut>, out: &mut Out) {
-        if let Some(ap) = p.idr {
-            out.set(p.id, AP_CLASS, self.class(ap));
-        }
-        out.close_with(p.id, at, Status::Incomplete(cause), cut);
-    }
-
-    fn context_link(&self, id: Id, link: LinkId, out: &mut Out) {
-        if let Some((_, s)) = &self.select {
-            out.link(id, link, Ref::Own(*s));
-        }
-    }
-
-    fn value(out: &mut Out, id: Id, field: FieldId, c: &Closed) -> Option<(u32, Span)> {
-        let (v, span) = c.data.clone()?;
-        let known = match v {
-            Value::Word { value, .. } => Some((value as u32, span)),
-            _ => None,
         };
-        out.part(id, field, v, span, None);
-        known
-    }
-
-    fn consume(&mut self, c: &Closed, out: &mut Out) {
-        if c.ack != 1 {
-            return;
+        if t.ap {
+            return self.ap_access(s, &t, out);
         }
-        let bank = self.select.as_ref().map(|(s, _)| s & 0xF);
-        if !c.ap
-            && c.read
-            && c.addr == 0xC
-            && let Some(p) = self.pending.take()
+        if t.read
+            && t.a == 0xC
+            && let Some(p) = s.pending.take()
         {
-            self.complete(p, c, out);
-            return;
+            return complete(&mut s.classes, out.again(p.id), p.idr, &t);
         }
-        if !c.ap {
-            let kind = if c.read { DP_READ } else { DP_WRITE };
-            let id = Id::new(kind, c.id.anchor);
-            out.open(id, None, c.start);
-            let reg = match dp_name(c.read, c.addr, bank) {
-                Value::Unknown { .. } if self.unknown == LOST_SELECT => unknown(LOST_BANK),
-                known => known,
+        dp_access(s, &t, out);
+    }
+
+    /// A read awaiting its result is cut short, and SELECT isn't known in what comes next, until a
+    /// SELECT write.
+    fn cut(&self, s: &mut Dp, cut: Cut, _: Tick, out: &mut Out<'_>) {
+        let gap = cut.by == CutBy::Gap;
+        if let Some(p) = s.pending.take() {
+            let cause = if gap { GAP_CUT } else { ENDS_UNREAD };
+            let item = unread(&s.classes, p, out);
+            item.cut(cut.at, Status::Incomplete(cause), cut.by);
+        }
+        if let Some(id) = s.context.take() {
+            let status = match gap {
+                true => Status::Incomplete(GAP_CUT),
+                false => Status::Complete,
             };
-            out.set(id, DP_REG, reg);
-            let v = Self::value(out, id, DP_VALUE, c);
-            out.link(id, DP_TRANSFER, Ref::Upstream(c.id));
-            if c.addr == 0x4 {
-                self.context_link(id, DP_CONTEXT, out);
-            }
-            out.close_with(id, c.end, Status::Complete, c.cut);
-            if !c.read
-                && c.addr == 0x8
-                && let Some((s, _)) = v
-            {
-                self.select = Some((s, id));
-                self.unknown = NO_SELECT;
-                if let Some(ctx) = self.context.take() {
-                    out.link(ctx, RESOLVED_BY, Ref::Own(id));
-                    out.close(ctx, c.start, Status::Complete);
-                }
-            }
-            return;
+            out.again(id).cut(cut.at, status, cut.by);
         }
-        let ap = self.select.as_ref().map(|(s, _)| (s >> 24) as u8);
-        let reg = self
-            .select
-            .as_ref()
-            .map(|(s, _)| ((s >> 4) & 0xF) * 16 + u32::from(c.addr));
-        let why = self.unknown;
-        let class = ap.map_or(unknown(why), |a| self.class(a));
-        let named = match class {
-            Value::Name(n) => Some(n),
-            _ => None,
-        };
-        // An IDR read's class comes with its value.
-        let idr = ap.filter(|_| c.read && reg == Some(0xFC));
-        let fields = |out: &mut Out, id: Id| {
-            out.set(id, AP, ap.map_or(unknown(why), |a| word(a.into(), 8)));
-            out.set(id, AP_REG, reg.map_or(unknown(why), |r| word(r.into(), 8)));
-            if let Some(n) = reg.and_then(|r| ap_name(named, r)) {
-                out.set(id, AP_NAME, Value::Name(n));
-            }
-            out.set(id, AP_A, word(c.addr.into(), 4));
-            if idr.is_none() {
-                out.set(id, AP_CLASS, class);
-            }
-        };
-        if !c.read {
-            if let Some(p) = self.pending.take() {
-                self.unread(p, c.start, NEVER_READ, None, out);
-            }
-            let id = Id::new(AP_WRITE, c.id.anchor);
-            out.open(id, None, c.start);
-            fields(out, id);
-            Self::value(out, id, AP_VALUE, c);
-            out.link(id, W_TRANSFER, Ref::Upstream(c.id));
-            self.context_link(id, W_CONTEXT, out);
-            out.close_with(id, c.end, Status::Complete, c.cut);
-            return;
-        }
-        if let Some(p) = self.pending.take() {
-            self.complete(p, c, out);
-        }
-        let id = Id::new(AP_READ, c.id.anchor);
-        out.open(id, None, c.start);
-        fields(out, id);
-        out.link(id, R_REQUEST, Ref::Upstream(c.id));
-        self.context_link(id, R_CONTEXT, out);
-        let p = Pending { id, idr };
-        if self.own_reads {
-            self.complete(p, c, out);
-        } else {
-            self.pending = Some(p);
-        }
+        (s.select, s.blind) = (None, Some(LOST_SELECT));
     }
-
-    fn finish(&mut self, end: Tick, out: &mut Out) {
-        if let Some(p) = self.pending.take() {
-            self.unread(p, end, ENDS_UNREAD, Some(Cut::RecordingEnd), out);
-        }
-        if let Some(ctx) = self.context.take() {
-            out.close_with(ctx, end, Status::Complete, Some(Cut::RecordingEnd));
-        }
-    }
-
-    fn complete(&mut self, p: Pending, c: &Closed, out: &mut Out) {
-        let v = Self::value(out, p.id, AP_VALUE, c);
-        if let Some(ap) = p.idr {
-            if let Some((idr, _)) = v {
-                self.classes.insert(ap, ap_class(idr));
-            }
-            out.set(p.id, AP_CLASS, self.class(ap));
-        }
-        out.link(p.id, R_DATA, Ref::Upstream(c.id));
-        out.close_with(p.id, c.end, Status::Complete, c.cut);
-    }
-
-    fn piece(&mut self, op: &Op, out: &mut Out) {
-        match *op {
-            Op::Open { id, start, .. } => {
-                self.building.insert(
-                    id,
-                    Partial {
-                        start,
-                        ..Partial::default()
-                    },
-                );
-            }
-            Op::Set {
-                id,
-                field,
-                ref value,
-                span,
-                ..
-            } => {
-                let Some(p) = self.building.get_mut(&id) else {
-                    return;
-                };
-                match (field, value) {
-                    (swd::PORT, &Value::Name(n)) => p.ap = n == swd::AP,
-                    (swd::DIR, &Value::Name(n)) => p.read = n == swd::READ,
-                    (swd::A, &Value::Word { value, .. }) => p.addr = value as u8,
-                    (swd::ACK, &Value::Name(n)) => {
-                        p.ack = [1, 2, 4, 7, 0].get(usize::from(n)).copied().unwrap_or(0);
-                    }
-                    (swd::DATA, &Value::Word { value, .. }) => {
-                        if let Some(span) = span {
-                            p.data = Some((value, span));
-                        }
-                    }
-                    (swd::PARITY, &Value::Name(n)) => p.parity = Some(n == swd::PARITY_OK),
-                    _ => {}
-                }
-            }
-            Op::Close { id, end, cut, .. } => {
-                let Some(p) = self.building.remove(&id) else {
-                    return;
-                };
-                let data = p.data.map(|(w, span)| {
-                    // A transfer with no parity, as JTAG-DP's, has none to fail.
-                    let v = if p.parity != Some(false) {
-                        word(w, 32)
-                    } else {
-                        Value::Unknown {
-                            reason: PARITY_FAILED,
-                            needs: None,
-                        }
-                    };
-                    (v, span)
-                });
-                let c = Closed {
-                    cut,
-                    id,
-                    start: p.start,
-                    end,
-                    ap: p.ap,
-                    read: p.read,
-                    addr: p.addr,
-                    ack: p.ack,
-                    data,
-                };
-                self.consume(&c, out);
-            }
-            _ => {}
-        }
-    }
-}
-
-impl Decoder for Adi {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        self.start(&mut ex.out);
-        while let Some(d) = ex.receive() {
-            match d {
-                Delivery::Piece { piece, .. } => self.piece(piece.op(), &mut ex.out),
-                Delivery::Frontier { start, .. } => self.up = Some(start),
-                Delivery::End { end, .. } => {
-                    self.finish(end, &mut ex.out);
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
-                Delivery::Lost { span, .. } => {
-                    self.building.clear();
-                    self.gap(span.start, span.end, &mut ex.out);
-                    ex.lost(span.start, span.end);
-                }
-                _ => {}
-            }
-        }
-        // Its items start where SWD transfers start, so SWD's start frontier is its own.
-        if let Some(up) = self.up {
-            ex.frontier(up);
-        }
-        Pause::Input
-    }
-
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        Some(Box::new(self.clone()))
-    }
-
-    fn heap_bytes(&self) -> usize {
-        crate::held::<(Id, Partial)>(self.building.capacity())
-            + crate::held::<(u8, Result<u16, Reason>)>(self.classes.capacity())
-    }
-
-    fn write_state(&self, out: &mut Vec<u8>) -> bool {
-        let mut building: Vec<(Id, Partial)> = (self.building.iter())
-            .map(|(k, v)| (*k, v.clone()))
-            .collect();
-        building.sort_unstable_by_key(|(k, _)| *k);
-        let mut classes: Vec<(u8, Result<u16, Reason>)> =
-            self.classes.iter().map(|(k, v)| (*k, *v)).collect();
-        classes.sort_unstable_by_key(|(k, _)| *k);
-        let s = AdiState {
-            select: self.select,
-            unknown: self.unknown,
-            pending: self.pending,
-            context: self.context,
-            local: self.local,
-            started: self.started,
-            building,
-            up: self.up,
-            classes,
-        };
-        state::write(&s, out)
-    }
-}
-
-/// The most SWD or JTAG-DP transfers ADIv5 reads at once.
-const BUILDING_AT_MOST: usize = 64;
-
-/// ADIv5's state as it writes it, its maps in key order. Each AP's class is the input's by now:
-/// the `idr` setting only gives it before an IDR read.
-#[derive(Serialize, Deserialize)]
-struct AdiState {
-    select: Option<(u32, Id)>,
-    unknown: Reason,
-    pending: Option<Pending>,
-    context: Option<Id>,
-    local: Option<Tick>,
-    started: bool,
-    building: Vec<(Id, Partial)>,
-    up: Option<Tick>,
-    classes: Vec<(u8, Result<u16, Reason>)>,
 }
 
 impl Adi {
-    /// Makes runs of ADIv5 from their state's bytes, reading what the binding's input gives.
-    pub fn restorer() -> Restorer {
-        Box::new(|b, bytes| {
-            let s: AdiState = state::read(bytes)?;
-            state::check(
-                s.building.len() <= BUILDING_AT_MOST,
-                "more transfers than it reads at once",
-            )?;
-            let ids = |v: &[(Id, Partial)]| v.windows(2).all(|w| w[0].0 < w[1].0);
-            state::check(ids(&s.building), "transfers out of order")?;
-            state::check(
-                s.classes.windows(2).all(|w| w[0].0 < w[1].0),
-                "APs out of order",
-            )?;
-            let mut ticks: Vec<Tick> = s.local.into_iter().chain(s.up).collect();
-            ticks.extend(s.select.map(|(_, id)| id.anchor));
-            ticks.extend(s.pending.map(|p| p.id.anchor));
-            ticks.extend(s.context.map(|id| id.anchor));
-            for (id, p) in &s.building {
-                ticks.extend([id.anchor, p.start]);
-                ticks.extend(p.data.iter().flat_map(|(_, sp)| state::span_ticks(sp)));
+    fn ap_access(&self, s: &mut Dp, t: &Transfer, out: &mut Out<'_>) {
+        // The AP and its register's address, or why they aren't known.
+        let on = match s.select {
+            Some((v, _)) => Ok(((v >> 24) as u8, (v >> 4 & 0xF) * 16 + u32::from(t.a))),
+            None => Err(s.blind.unwrap_or(NO_SELECT)),
+        };
+        let class = match on {
+            Ok((ap, _)) => class(&s.classes, ap),
+            Err(why) => needs_select(why),
+        };
+        // The access before it, which this one may give its data to.
+        if let Some(p) = s.pending.take() {
+            match t.read {
+                true => complete(&mut s.classes, out.again(p.id), p.idr, t),
+                false => {
+                    let item = unread(&s.classes, p, out);
+                    item.incomplete(t.start, NEVER_READ);
+                }
             }
-            state::ticks(ticks)?;
-            let mut adi = Self::new(s.local);
-            adi.own_reads = b.input() == FROM_JTAG_DP;
-            adi.select = s.select;
-            adi.unknown = s.unknown;
-            adi.pending = s.pending;
-            adi.context = s.context;
-            adi.started = s.started;
-            adi.building = s.building.into_iter().collect();
-            adi.up = s.up;
-            adi.classes = s.classes.into_iter().collect();
-            Ok(Box::new(adi) as Box<dyn Decoder>)
-        })
+        }
+
+        let kind = if t.read { AP_READ } else { AP_WRITE };
+        let mut item = out.anchored(kind, t.start, t.id.anchor);
+        match on {
+            Ok((ap, reg)) => {
+                item.set(AP, Val::Word(ap.into()));
+                item.set(AP_REG, Val::Word(reg.into()));
+                let named = match class {
+                    Val::Name(n) => Some(n),
+                    _ => None,
+                };
+                if let Some(n) = ap_name(named, reg) {
+                    item.set(AP_NAME, Val::Name(n));
+                }
+            }
+            Err(why) => {
+                item.set(AP, needs_select(why));
+                item.set(AP_REG, needs_select(why));
+            }
+        }
+        item.set(AP_A, Val::Word(t.a.into()));
+        // An IDR read's class comes with its value.
+        let idr = on.ok().filter(|&(_, reg)| t.read && reg == 0xFC);
+        let idr = idr.map(|(ap, _)| ap);
+        if idr.is_none() {
+            item.set(AP_CLASS, class);
+        }
+        if !t.read {
+            t.give(&mut item, AP_VALUE);
+            item.link(W_TRANSFER, Ref::Upstream(t.id));
+            context_link(s, &mut item, W_CONTEXT);
+            item.end(t.end, Status::Complete, t.cut);
+            return;
+        }
+        item.link(R_REQUEST, Ref::Upstream(t.id));
+        context_link(s, &mut item, R_CONTEXT);
+        if self.own_reads {
+            return complete(&mut s.classes, item, idr, t);
+        }
+        let id = item.id();
+        s.pending = Some(Pending { id, idr });
     }
+}
+
+fn dp_access(s: &mut Dp, t: &Transfer, out: &mut Out<'_>) {
+    let kind = if t.read { DP_READ } else { DP_WRITE };
+    let mut item = out.anchored(kind, t.start, t.id.anchor);
+    let reg = match dp_name(t.read, t.a, s.select.map(|(v, _)| v & 0xF)) {
+        Some(n) => Val::Name(n),
+        None if s.blind == Some(LOST_SELECT) => needs_select(LOST_BANK),
+        None => needs_select(BANK_UNKNOWN),
+    };
+    item.set(DP_REG, reg);
+    let value = t.give(&mut item, DP_VALUE);
+    item.link(DP_TRANSFER, Ref::Upstream(t.id));
+    if t.a == 0x4 {
+        context_link(s, &mut item, DP_CONTEXT);
+    }
+    let id = item.end(t.end, Status::Complete, t.cut);
+    if !t.read
+        && t.a == 0x8
+        && let Some(v) = value
+    {
+        (s.select, s.blind) = (Some((v, id)), None);
+        if let Some(context) = s.context.take() {
+            let mut item = out.again(context);
+            item.link(RESOLVED_BY, Ref::Own(id));
+            item.close(t.start);
+        }
+    }
+}
+
+/// Closes a read with the data that `t` brought back. An IDR read of AP `idr` gives its class.
+fn complete(classes: &mut Classes, mut item: Draft<'_>, idr: Option<u8>, t: &Transfer) {
+    let value = t.give(&mut item, AP_VALUE);
+    if let Some(ap) = idr {
+        if let Some(v) = value {
+            classes.insert(ap, ap_class(v));
+        }
+        item.set(AP_CLASS, class(classes, ap));
+    }
+    item.link(R_DATA, Ref::Upstream(t.id));
+    item.end(t.end, Status::Complete, t.cut);
+}
+
+/// Read `p`, to close before its data came back: an IDR read takes the class known before it.
+fn unread<'a>(classes: &Classes, p: Pending, out: &'a mut Out<'_>) -> Draft<'a> {
+    let mut item = out.again(p.id);
+    if let Some(ap) = p.idr {
+        item.set(AP_CLASS, class(classes, ap));
+    }
+    item
+}
+
+/// AP `ap`'s class as an access to it carries it.
+fn class(classes: &Classes, ap: u8) -> Val<'static> {
+    match classes.get(&ap) {
+        Some(&Ok(n)) => Val::Name(n),
+        Some(&Err(why)) => why.into(),
+        None => Val::Unknown(NO_IDR, Some(NEEDS_IDR)),
+    }
+}
+
+/// Links `item` to the SELECT write that its register's bank or AP is by.
+fn context_link(s: &Dp, item: &mut Draft<'_>, link: LinkId) {
+    if let Some((_, by)) = s.select {
+        item.link(link, Ref::Own(by));
+    }
+}
+
+fn needs_select(why: Reason) -> Val<'static> {
+    Val::Unknown(why, Some(NEEDS_SELECT))
 }
 
 // ---- MEM-AP ------------------------------------------------------------------------------------
@@ -913,15 +735,8 @@ pub fn mem_schema() -> Schema {
     .with_open_at_most(257)
 }
 
-pub fn mem_definition() -> Arc<Definition> {
-    Arc::new(
-        Definition::new("mem-ap", 1, mem_schema())
-            .with_versions(2, 1)
-            .with_inputs([UpstreamDecl::new("accesses", Mode::Completed)
-                .from(["adiv5"])
-                .with_kinds(["ap-read", "ap-write"])
-                .about("ADIv5's AP reads and writes.")]),
-    )
+pub fn mem_factory() -> Factory {
+    Factory::items::<Mem>()
 }
 
 /// A System Control Space register's name, by its index in `SCS_NAMES`.
@@ -940,67 +755,19 @@ pub fn scs_name(addr: u32) -> Option<u16> {
     })
 }
 
-/// A completed ADIv5 AP access as MEM-AP reads it.
-#[derive(Clone, Debug)]
-pub struct Access {
-    pub cut: Option<Cut>,
-    pub id: Id,
-    pub span: Span,
-    pub write: bool,
-    pub ap: Option<u8>,
-    pub reg: Option<u32>,
-    pub value: Option<(u32, Span)>,
-    /// The AP's class, where ADIv5 knows it.
-    pub class: Option<u16>,
-    /// The value's parity failed: for a write, the target ignores it; for a read, the access was
-    /// made but its value is unknown.
-    pub parity_failed: bool,
-}
+/// What it reads of an AP access, each field by its place here.
+const ACCESS_READS: [&str; 4] = ["ap", "reg", "value", "class"];
 
-impl Access {
-    pub fn of(item: &Completed) -> Self {
-        let word = |f| match item.field(f).map(|f| &f.value) {
-            Some(Value::Word { value, .. }) => Some(*value),
-            _ => None,
-        };
-        let value = item.field(AP_VALUE).and_then(|f| match (&f.value, f.span) {
-            (Value::Word { value, .. }, Some(s)) => Some((*value as u32, s)),
-            _ => None,
-        });
-        Self {
-            id: item.id,
-            cut: item.cut,
-            span: Span {
-                start: item.start,
-                end: item.end,
-            },
-            write: item.id.kind == AP_WRITE,
-            ap: word(AP).map(|v| v as u8),
-            reg: word(AP_REG).map(|v| v as u32),
-            value,
-            class: match item.field(AP_CLASS).map(|f| &f.value) {
-                Some(&Value::Name(n)) => Some(n),
-                _ => None,
-            },
-            parity_failed: matches!(
-                item.field(AP_VALUE).map(|f| &f.value),
-                Some(Value::Unknown {
-                    reason: PARITY_FAILED,
-                    ..
-                })
-            ),
-        }
-    }
-
-    /// The access's data, or why it is unknown.
-    fn data(&self) -> Result<(u32, Span), Reason> {
-        match self.value {
-            Some(v) => Ok(v),
-            None if self.parity_failed => Err(MEM_PARITY),
-            // A read closed incomplete: made, but its result never came back.
-            None => Err(UNREAD),
-        }
-    }
+/// An AP access whose AP and register are known.
+struct Access {
+    id: Id,
+    start: Tick,
+    end: Tick,
+    cut: Option<CutBy>,
+    write: bool,
+    reg: u32,
+    /// Its data and where that is, or why the data is unknown.
+    data: Result<(u32, Span), Reason>,
 }
 
 /// How far a DRW access moves TAR under CSW `csw`, `read` back from the MEM-AP or as written. A
@@ -1019,20 +786,10 @@ fn increment(csw: u32, read: bool) -> Result<u32, Reason> {
     }
 }
 
-/// The bytes one DRW or banked data word moved, lowest address first: `n` bytes from address
-/// `from`, each from the byte lane its address gives (table C2-3, C2.2.7).
-fn lanes(word: u32, from: u32, n: u32) -> Value {
-    let bytes = std::array::from_fn::<u8, 4, _>(|k| {
-        (word >> (8 * (from.wrapping_add(k as u32) & 3))) as u8
-    });
-    Value::Bits {
-        bytes: bytes[..n.min(4) as usize].into(),
-        bits: 8 * n,
-    }
-}
-
-fn unknown_value(reason: Reason, needs: Option<Need>) -> Value {
-    Value::Unknown { reason, needs }
+/// The bytes one DRW or banked data word moved, lowest address first, from address `from`: each
+/// from the byte lane its address gives (table C2-3, C2.2.7).
+fn lanes(word: u32, from: u32) -> [u8; 4] {
+    std::array::from_fn(|k| (word >> (8 * (from.wrapping_add(k as u32) & 3))) as u8)
 }
 
 /// An AP's CSW as MEM-AP last saw it.
@@ -1053,457 +810,295 @@ type Tar = (Result<u32, Reason>, Ref);
 struct Wide {
     id: Id,
     write: bool,
-    /// The register the next word goes through: DRW, or the pair's second banked data register.
+    /// The register its next word goes through: DRW, or the pair's second banked data register.
     next: u32,
-    /// Each word and its span, or why it is unknown.
+    /// Each word and its span, or why it is unknown; and how many it takes.
     words: Vec<Result<(u32, Span), Reason>>,
-    #[serde(with = "state::small")]
-    need: usize,
+    need: u8,
     /// TAR at the first word, for a DRW access; a banked data access leaves TAR as it is.
     tar: Option<Tar>,
     csw: Csw,
 }
 
-/// MEM-AP over completed AP accesses. An access to an AP ADIv5 knows is of another class is
-/// skipped. An access completed later starts no earlier than ADIv5's settlement frontier, so that
-/// is its start frontier.
-#[derive(Clone, Debug)]
-pub struct Mem {
-    csw: HashMap<u8, Csw>,
-    tar: HashMap<u8, Tar>,
-    /// Why an AP's TAR is not in `tar`: nothing decoded yet, or a recording gap.
+/// What the accesses so far leave of one AP.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct MemAp {
+    csw: Option<Csw>,
+    /// None where nothing says what it holds: `Memory::no_tar` says why.
+    tar: Option<Tar>,
+    wide: Option<Wide>,
+}
+
+/// What the accesses so far leave of each AP.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Memory {
+    aps: BTreeMap<u8, MemAp>,
+    /// Why an AP's TAR isn't known: nothing decoded yet, or a recording gap.
     no_tar: Reason,
-    wide: HashMap<u8, Wide>,
+    /// The item that says no access can be told apart, until one whose AP and register are known.
     context: Option<Id>,
-    up: Option<Tick>,
 }
 
-impl Default for Mem {
-    fn default() -> Self {
-        Self {
-            csw: HashMap::default(),
-            tar: HashMap::default(),
+/// MEM-AP over ADIv5's AP accesses. An access to an AP that ADIv5 knows is of another class is
+/// skipped.
+pub struct Mem;
+
+impl StackedDecoder for Mem {
+    type State = Memory;
+
+    fn definition() -> Definition {
+        Definition::new("mem-ap", 1, mem_schema())
+            .with_versions(2, 2)
+            .with_inputs([UpstreamDecl::new("accesses", Mode::Whole)
+                .from(["adiv5"])
+                .with_kinds(["ap-read", "ap-write"])
+                .with_fields("ap-read", ACCESS_READS)
+                .with_fields("ap-write", ACCESS_READS)
+                .about("ADIv5's AP reads and writes.")])
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) -> Memory {
+        Memory {
+            aps: BTreeMap::new(),
             no_tar: NO_TAR,
-            wide: HashMap::default(),
             context: None,
-            up: None,
-        }
-    }
-}
-
-impl Mem {
-    pub fn factory() -> Factory {
-        Box::new(|_, _| Box::new(Self::default()))
-    }
-
-    fn finish(&mut self, end: Tick, out: &mut Out) {
-        for (_, w) in self.wide.drain() {
-            out.close_with(
-                w.id,
-                end,
-                Status::Incomplete(MEM_ENDS),
-                Some(Cut::RecordingEnd),
-            );
-        }
-        if let Some(ctx) = self.context.take() {
-            out.close_with(ctx, end, Status::Complete, Some(Cut::RecordingEnd));
         }
     }
 
-    /// Input lost from `from`: every AP's TAR and CSW are unknown after it.
-    fn gap(&mut self, from: Tick, out: &mut Out) {
-        for (_, w) in self.wide.drain() {
-            out.close_with(w.id, from, Status::Incomplete(MEM_GAP_CUT), Some(Cut::Gap));
-        }
-        if let Some(ctx) = self.context.take() {
-            out.close_with(ctx, from, Status::Incomplete(MEM_GAP_CUT), Some(Cut::Gap));
-        }
-        self.csw.clear();
-        self.tar.clear();
-        self.no_tar = LOST_TAR;
-    }
-
-    fn consume(&mut self, a: &Access, out: &mut Out) {
-        let (Some(ap), Some(reg)) = (a.ap, a.reg) else {
-            if self.context.is_none() {
-                let id = Id::new(MEM_CONTEXT, a.id.anchor);
-                out.open(id, None, a.span.start);
-                let why = Value::Unknown {
-                    reason: AP_UNKNOWN,
-                    needs: Some(MEM_NEEDS_SELECT),
-                };
-                out.set(id, ACCESS, why);
-                self.context = Some(id);
+    fn take(&self, s: &mut Memory, item: &Got<'_>, out: &mut Out<'_>) {
+        // The places in `ACCESS_READS`.
+        let [ap, reg, value, class] = std::array::from_fn(|k| k);
+        let start = item.start();
+        let (Some(ap), Some(reg)) = (item.word(ap), item.word(reg)) else {
+            if s.context.is_none() {
+                let mut context = out.anchored(MEM_CONTEXT, start, item.id().anchor);
+                context.set(ACCESS, Val::Unknown(AP_UNKNOWN, Some(MEM_NEEDS_SELECT)));
+                s.context = Some(context.id());
             }
             return;
         };
-        if let Some(ctx) = self.context.take() {
-            out.close(ctx, a.span.start, Status::Complete);
+        if let Some(id) = s.context.take() {
+            out.again(id).close(start);
         }
+        let write = item.id().kind == AP_WRITE;
+        let data = match (item.word(value).zip(item.span(value)), item.field(value)) {
+            (Some((w, span)), _) => Ok((w as u32, span)),
+            (None, Some(Val::Unknown(PARITY_FAILED, _))) => Err(MEM_PARITY),
+            // A read closed incomplete: made, but its result never came back.
+            (None, _) => Err(UNREAD),
+        };
         // A write whose data fails parity is dropped, and WDATAERR set (B4.2.8.3).
-        if a.class.is_some_and(|c| c != MEM_AP) || a.write && a.value.is_none() {
+        if item.name(class).is_some_and(|c| c != MEM_AP) || write && data.is_err() {
             return;
         }
-        if let Some(w) = self.wide.remove(&ap) {
-            if reg == w.next && a.write == w.write {
-                return self.word(ap, w, a, out);
+        let a = Access {
+            id: item.id(),
+            start,
+            end: item.end().unwrap_or(start),
+            cut: item.cut(),
+            write,
+            reg: reg as u32,
+            data,
+        };
+        let no_tar = s.no_tar;
+        s.aps.entry(ap as u8).or_default().take(&a, no_tar, out);
+    }
+
+    /// Every AP's TAR and CSW are unknown after it.
+    fn cut(&self, s: &mut Memory, cut: Cut, _: Tick, out: &mut Out<'_>) {
+        let gap = cut.by == CutBy::Gap;
+        for w in std::mem::take(&mut s.aps)
+            .into_values()
+            .filter_map(|ap| ap.wide)
+        {
+            let cause = if gap { MEM_GAP_CUT } else { MEM_ENDS };
+            let status = Status::Incomplete(cause);
+            out.again(w.id).cut(cut.at, status, cut.by);
+        }
+        if let Some(id) = s.context.take() {
+            let status = match gap {
+                true => Status::Incomplete(MEM_GAP_CUT),
+                false => Status::Complete,
+            };
+            out.again(id).cut(cut.at, status, cut.by);
+        }
+        s.no_tar = LOST_TAR;
+    }
+
+    /// A wide access's value is set at its last word and spans back to its first.
+    fn holds(&self, s: &Memory) -> Option<Tick> {
+        let wides = s.aps.values().filter_map(|ap| ap.wide.as_ref());
+        let firsts = wides.filter_map(|w| w.words.first()?.ok());
+        firsts.map(|(_, span)| span.start).min()
+    }
+}
+
+impl MemAp {
+    /// An access to this AP, whose TAR is unknown for `no_tar` where nothing says what it holds.
+    fn take(&mut self, a: &Access, no_tar: Reason, out: &mut Out<'_>) {
+        if let Some(w) = self.wide.take() {
+            if a.reg == w.next && a.write == w.write {
+                return self.word(w, a, out);
             }
-            let cause = if reg == 0x00 { CSW_ENDS } else { INTERRUPTED };
-            out.close(w.id, a.span.start, Status::Incomplete(cause));
-            if cause == INTERRUPTED {
+            if a.reg != 0x00 {
+                out.again(w.id).incomplete(a.start, INTERRUPTED);
                 // The access that interrupts it, and TAR after it, are unpredictable.
-                let at = (Err(UNPREDICTABLE), Ref::Upstream(a.id));
-                self.tar.insert(ap, at);
+                self.tar = Some((Err(UNPREDICTABLE), Ref::Upstream(a.id)));
                 return;
             }
-            if w.next == 0x0C
-                && matches!(w.tar, Some((Ok(_), _)))
-                && increment(w.csw.value, w.csw.read) != Ok(0)
-            {
-                self.tar.insert(ap, (Err(WIDE_CUT), Ref::Own(w.id)));
+            out.again(w.id).incomplete(a.start, CSW_ENDS);
+            if matches!(w.tar, Some((Ok(_), _))) && increment(w.csw.value, w.csw.read) != Ok(0) {
+                self.tar = Some((Err(WIDE_CUT), Ref::Own(w.id)));
             }
         }
-        match reg {
-            0x00 => {
-                if let Some((v, _)) = a.value {
-                    let csw = Csw {
-                        value: v,
-                        from: a.id,
-                        read: !a.write,
-                    };
-                    self.csw.insert(ap, csw);
-                }
+        match (a.reg, a.data) {
+            (0x00, Ok((value, _))) => {
+                self.csw = Some(Csw {
+                    value,
+                    from: a.id,
+                    read: !a.write,
+                });
             }
-            0x04 => {
-                if let Some((v, _)) = a.value {
-                    self.tar.insert(ap, (Ok(v), Ref::Upstream(a.id)));
-                }
-            }
-            0x0C | 0x10..=0x1C => self.memory(ap, reg, a, out),
+            (0x04, Ok((value, _))) => self.tar = Some((Ok(value), Ref::Upstream(a.id))),
+            (0x0C | 0x10..=0x1C, _) => self.memory(a, no_tar, out),
             _ => {}
         }
     }
 
-    /// The address a DRW or banked data access to `reg` reaches with TAR at `tar`. A doubleword
-    /// starts at its pair's first register's (table C2-11).
-    fn address(&self, reg: u32, tar: Option<&Tar>) -> Result<u32, Reason> {
-        let t = match tar {
-            Some((t, _)) => *t,
-            None => Err(self.no_tar),
-        }?;
-        Ok(match reg {
-            0x0C => t,
-            _ => (t & !0xF) + (reg - 0x10),
-        })
-    }
-
     /// A DRW or banked data access: a memory access, or the first word of a wide one.
-    fn memory(&mut self, ap: u8, reg: u32, a: &Access, out: &mut Out) {
-        let drw = reg == 0x0C;
-        let csw = self.csw.get(&ap).copied();
-        let tar = self.tar.get(&ap).copied();
+    fn memory(&mut self, a: &Access, no_tar: Reason, out: &mut Out<'_>) {
+        let drw = a.reg == 0x0C;
+        let (csw, tar) = (self.csw, self.tar);
         let size = csw.map(|c| c.value & 7);
         let packed = csw.is_some_and(|c| c.value >> 4 & 3 == 0b10);
-        let wide = match size {
-            Some(s @ 3..=5) if drw && !packed => Some(1 << (s - 2)),
-            Some(3) if !drw && reg & 4 == 0 => Some(2),
-            _ => None,
-        };
-        let address = self.address(reg, tar.as_ref());
-        let id = Id::new(if a.write { MEM_WRITE } else { MEM_READ }, a.id.anchor);
-        out.open(id, None, a.span.start);
-        out.set(
-            id,
+        // A doubleword's banked data accesses start at its pair's first register's (table C2-11).
+        let address = tar.map_or(Err(no_tar), |(t, _)| t).map(|t| match drw {
+            true => t,
+            false => (t & !0xF) + (a.reg - 0x10),
+        });
+        let kind = if a.write { MEM_WRITE } else { MEM_READ };
+        let mut item = out.anchored(kind, a.start, a.id.anchor);
+        item.set(
             ADDRESS,
-            address.map_or_else(
-                |why| unknown_value(why, Some(NEEDS_TAR)),
-                |t| word(t.into(), 32),
-            ),
+            match address {
+                Ok(t) => Val::Word(t.into()),
+                Err(why) => Val::Unknown(why, Some(NEEDS_TAR)),
+            },
         );
         if let Some(n) = address.ok().and_then(scs_name) {
-            out.set(id, MEM_NAME, Value::Name(n));
+            item.set(MEM_NAME, Val::Name(n));
         }
-        out.link(id, ACCESS_LINK, Ref::Upstream(a.id));
-        if let Some((_, src)) = &tar {
-            out.link(id, ADDRESS_FROM, *src);
+        item.link(ACCESS_LINK, Ref::Upstream(a.id));
+        if let Some((_, from)) = tar {
+            item.link(ADDRESS_FROM, from);
         }
-        if drw && let Some(c) = &csw {
-            out.link(id, INCREMENT_FROM, Ref::Upstream(c.from));
+        if drw && let Some(c) = csw {
+            item.link(INCREMENT_FROM, Ref::Upstream(c.from));
         }
-        if let (Some(need), Some(c)) = (wide, csw) {
-            let w = Wide {
+        let id = item.id();
+        let need = match size {
+            Some(s @ 3..=5) if drw && !packed => Some(1 << (s - 2)),
+            Some(3) if !drw && a.reg & 4 == 0 => Some(2),
+            _ => None,
+        };
+        if let (Some(need), Some(csw)) = (need, csw) {
+            self.wide = Some(Wide {
                 id,
                 write: a.write,
-                next: reg,
-                words: Vec::with_capacity(need),
+                next: if drw { a.reg } else { a.reg + 4 },
+                words: vec![a.data],
                 need,
-                tar: drw.then_some(tar).flatten(),
-                csw: c,
-            };
-            return self.word(ap, w, a, out);
+                tar: tar.filter(|_| drw),
+                csw,
+            });
+            return;
         }
-        let value = match (size, a.data()) {
-            (_, Err(why)) => unknown_value(why, None),
-            (None, _) => unknown_value(NO_CSW, Some(NEEDS_CSW)),
-            (Some(6 | 7), _) => unknown_value(CSW_RESERVED, None),
-            (Some(3..=5), _) if drw => unknown_value(PACKED_WIDE, None),
-            (Some(3), _) => unknown_value(BD_ORDER, None),
-            (Some(s), _) if !drw && s != 2 => unknown_value(BD_SIZE, None),
+        let bytes: [u8; 4];
+        let value = match (size, a.data) {
+            (_, Err(why)) => why.into(),
+            (None, _) => Val::Unknown(NO_CSW, Some(NEEDS_CSW)),
+            (Some(6 | 7), _) => CSW_RESERVED.into(),
+            (Some(3..=5), _) if drw => PACKED_WIDE.into(),
+            (Some(3), _) => BD_ORDER.into(),
+            (Some(s), _) if !drw && s != 2 => BD_SIZE.into(),
             (Some(s), Ok((v, _))) => {
                 let (each, n) = (1 << s, if packed { 4 } else { 1 << s });
                 match address {
-                    Ok(t) if t % each != 0 => unknown_value(UNALIGNED, None),
+                    Ok(t) if t % each != 0 => UNALIGNED.into(),
                     // A packed access whose later bytes are past a 1 KiB boundary.
-                    Ok(t) if (t ^ t.wrapping_add(n - 1)) & !0x3FF != 0 => {
-                        unknown_value(PAST_1K, None)
+                    Ok(t) if (t ^ t.wrapping_add(n - 1)) & !0x3FF != 0 => PAST_1K.into(),
+                    Ok(t) => {
+                        bytes = lanes(v, t);
+                        Val::Bits(&bytes, 8 * n)
                     }
-                    Ok(t) => lanes(v, t, n),
                     // TAR unknown: a word's bytes in lane order, as an aligned access holds them.
-                    Err(_) if s == 2 => lanes(v, 0, 4),
-                    Err(why) => unknown_value(why, Some(NEEDS_TAR)),
+                    Err(_) if s == 2 => {
+                        bytes = lanes(v, 0);
+                        Val::Bits(&bytes, 32)
+                    }
+                    Err(why) => Val::Unknown(why, Some(NEEDS_TAR)),
                 }
             }
         };
-        match a.value {
-            Some((_, span)) => out.part(id, MEM_VALUE, value, span, None),
-            None => out.set(id, MEM_VALUE, value),
-        }
-        out.close_with(id, a.span.end, Status::Complete, a.cut);
+        match a.data {
+            Ok((_, span)) => item.part(MEM_VALUE, value, span),
+            Err(_) => item.set(MEM_VALUE, value),
+        };
+        item.end(a.end, Status::Complete, a.cut);
         if drw {
-            self.moved(ap, tar, csw, id);
+            self.moved(tar, csw, id);
         }
     }
 
-    /// TAR after a DRW access, or after a wide one's last word.
-    fn moved(&mut self, ap: u8, tar: Option<Tar>, csw: Option<Csw>, id: Id) {
-        let next = match (tar.map(|t| t.0), csw) {
-            (Some(Ok(t)), Some(csw)) => increment(csw.value, csw.read).and_then(|step| {
-                let n = t.wrapping_add(step);
-                if (n ^ t) & !0x3FF != 0 {
-                    Err(PAST_1K)
-                } else {
-                    Ok(n)
-                }
-            }),
-            (Some(Ok(_)), None) => Err(NO_CSW),
-            (Some(Err(e)), _) => Err(e),
-            (None, _) => return,
+    /// TAR, `tar` before it, after DRW access `id` or a wide one's last word.
+    fn moved(&mut self, tar: Option<Tar>, csw: Option<Csw>, id: Id) {
+        let Some((tar, _)) = tar else {
+            return;
         };
-        self.tar.insert(ap, (next, Ref::Own(id)));
+        let step = csw.map_or(Err(NO_CSW), |c| increment(c.value, c.read));
+        let next = tar.and_then(|t| {
+            let n = t.wrapping_add(step?);
+            match (n ^ t) & !0x3FF {
+                0 => Ok(n),
+                _ => Err(PAST_1K),
+            }
+        });
+        self.tar = Some((next, Ref::Own(id)));
     }
 
-    /// One word of the wide access `w`; its last closes it.
-    fn word(&mut self, ap: u8, mut w: Wide, a: &Access, out: &mut Out) {
-        if !w.words.is_empty() {
-            out.link(w.id, ACCESS_LINK, Ref::Upstream(a.id));
-        }
-        w.words.push(a.data());
-        if w.words.len() < w.need {
-            if w.next != 0x0C {
-                w.next += 4;
-            }
-            self.wide.insert(ap, w);
+    /// One more word of the wide access `w`; its last closes it.
+    fn word(&mut self, mut w: Wide, a: &Access, out: &mut Out<'_>) {
+        let mut item = out.again(w.id);
+        item.link(ACCESS_LINK, Ref::Upstream(a.id));
+        w.words.push(a.data);
+        if w.words.len() < usize::from(w.need) {
+            self.wide = Some(w);
             return;
         }
-        let words: Result<Vec<_>, _> = w.words.iter().copied().collect();
-        match words {
-            Ok(words) => {
+        let words: Result<Vec<(u32, Span)>, Reason> = w.words.iter().copied().collect();
+        match words.as_deref() {
+            Ok([first, .., last]) => {
                 let span = Span {
-                    start: words[0].1.start,
-                    end: words[words.len() - 1].1.end,
+                    start: first.1.start,
+                    end: last.1.end,
                 };
-                let bytes = words.iter().flat_map(|(x, _)| x.to_le_bytes()).collect();
-                let bits = 32 * w.need as u32;
-                out.part(w.id, MEM_VALUE, Value::Bits { bytes, bits }, span, None);
+                let words = words.iter().flatten();
+                let bytes: Vec<u8> = words.flat_map(|(x, _)| x.to_le_bytes()).collect();
+                let bits = 8 * bytes.len() as u32;
+                item.part(MEM_VALUE, Val::Bits(&bytes, bits), span);
             }
-            Err(why) => out.set(w.id, MEM_VALUE, unknown_value(why, None)),
-        }
-        out.close_with(w.id, a.span.end, Status::Complete, a.cut);
-        if let Some(tar) = w.tar {
-            self.moved(ap, Some(tar), Some(w.csw), w.id);
-        }
-    }
-}
-
-impl Decoder for Mem {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        while let Some(d) = ex.receive() {
-            match d {
-                Delivery::Item { item, .. } => self.consume(&Access::of(&item), &mut ex.out),
-                Delivery::Frontier { settled, .. } => self.up = Some(settled),
-                Delivery::End { end, .. } => {
-                    self.finish(end, &mut ex.out);
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
-                Delivery::Lost { span, .. } => {
-                    self.gap(span.start, &mut ex.out);
-                    ex.lost(span.start, span.end);
-                }
-                _ => {}
+            Ok(_) => {}
+            Err(&why) => {
+                item.set(MEM_VALUE, why);
             }
         }
-        if let Some(up) = self.up {
-            // A wide access's value is set at its last word and spans back to its first.
-            let held = (self.wide.values())
-                .filter_map(|w| Some(w.words.first()?.ok()?.1.start))
-                .min();
-            ex.frontier(held.map_or(up, |h| h.min(up)));
-        }
-        Pause::Input
-    }
-
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        Some(Box::new(self.clone()))
-    }
-
-    fn heap_bytes(&self) -> usize {
-        crate::held::<(u8, Csw)>(self.csw.capacity())
-            + crate::held::<(u8, Tar)>(self.tar.capacity())
-            + crate::held::<(u8, Wide)>(self.wide.capacity())
-            + (self.wide.values())
-                .map(|w| w.words.capacity() * size_of::<Result<(u32, Span), Reason>>())
-                .sum::<usize>()
-    }
-
-    fn write_state(&self, out: &mut Vec<u8>) -> bool {
-        fn sorted<V: Clone>(m: &HashMap<u8, V>) -> Vec<(u8, V)> {
-            let mut v: Vec<(u8, V)> = m.iter().map(|(k, v)| (*k, v.clone())).collect();
-            v.sort_unstable_by_key(|(k, _)| *k);
-            v
-        }
-        let s = MemState {
-            csw: sorted(&self.csw),
-            tar: sorted(&self.tar),
-            no_tar: self.no_tar,
-            wide: sorted(&self.wide),
-            context: self.context,
-            up: self.up,
-        };
-        state::write(&s, out)
-    }
-}
-
-/// The most words a wide access takes.
-const WIDE_AT_MOST: usize = 8;
-
-/// MEM-AP's state as it writes it, each AP's CSW, TAR and wide access in order of the AP.
-#[derive(Serialize, Deserialize)]
-struct MemState {
-    csw: Vec<(u8, Csw)>,
-    tar: Vec<(u8, Tar)>,
-    no_tar: Reason,
-    wide: Vec<(u8, Wide)>,
-    context: Option<Id>,
-    up: Option<Tick>,
-}
-
-impl Mem {
-    /// Makes runs of MEM-AP from their state's bytes.
-    pub fn restorer() -> Restorer {
-        Box::new(|_, bytes| Ok(Box::new(Self::restore(bytes)?) as Box<dyn Decoder>))
-    }
-
-    fn restore(bytes: &[u8]) -> Result<Self, StateError> {
-        let s: MemState = state::read(bytes)?;
-        let ordered = |keys: &mut dyn Iterator<Item = u8>| {
-            let keys: Vec<u8> = keys.collect();
-            keys.windows(2).all(|w| w[0] < w[1])
-        };
-        state::check(ordered(&mut s.csw.iter().map(|x| x.0)), "CSWs out of order")?;
-        state::check(ordered(&mut s.tar.iter().map(|x| x.0)), "TARs out of order")?;
-        state::check(
-            ordered(&mut s.wide.iter().map(|x| x.0)),
-            "wide accesses out of order",
-        )?;
-        let ref_tick = |r: &Ref| match r {
-            Ref::Own(id) | Ref::Upstream(id) => id.anchor,
-            _ => 0,
-        };
-        let mut ticks: Vec<Tick> = s.up.into_iter().collect();
-        ticks.extend(s.context.map(|id| id.anchor));
-        ticks.extend(s.csw.iter().map(|(_, c)| c.from.anchor));
-        ticks.extend(s.tar.iter().map(|(_, (_, r))| ref_tick(r)));
-        for (_, w) in &s.wide {
-            state::check(
-                (1..=WIDE_AT_MOST).contains(&w.need) && w.words.len() < w.need,
-                "a wide access past the words it takes",
-            )?;
-            // Its next word's register moves on by 4 from a banked data register.
-            state::check(
-                matches!(w.next, 0x0C | 0x10 | 0x14 | 0x18 | 0x1C),
-                "a wide access's next register is neither DRW nor a banked data register",
-            )?;
-            ticks.extend([w.id.anchor, w.csw.from.anchor]);
-            ticks.extend(w.tar.iter().map(|(_, r)| ref_tick(r)));
-            ticks.extend(
-                w.words
-                    .iter()
-                    .flatten()
-                    .flat_map(|(_, sp)| state::span_ticks(sp)),
-            );
-        }
-        state::ticks(ticks)?;
-        Ok(Self {
-            csw: s.csw.into_iter().collect(),
-            tar: s.tar.into_iter().collect(),
-            no_tar: s.no_tar,
-            wide: s.wide.into_iter().collect(),
-            context: s.context,
-            up: s.up,
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// MEM-AP's state with a wide read of `need` words under way, its next word through `next`.
-    fn wide(next: u32, need: usize) -> MemState {
-        let id = Id::new(MEM_READ, 0);
-        let csw = Csw {
-            value: 0x23,
-            from: id,
-            read: false,
-        };
-        let w = Wide {
-            id,
-            write: false,
-            next,
-            words: vec![],
-            need,
-            tar: None,
-            csw,
-        };
-        MemState {
-            csw: vec![],
-            tar: vec![],
-            no_tar: Mem::default().no_tar,
-            wide: vec![(0, w)],
-            context: None,
-            up: None,
-        }
-    }
-
-    fn restored(s: &MemState) -> Result<Mem, StateError> {
-        let mut bytes = vec![];
-        assert!(state::write(s, &mut bytes));
-        Mem::restore(&bytes)
-    }
-
-    /// A banked data access moves its next word's register on by 4: a state whose next register
-    /// is neither DRW nor a banked data register is refused, and one that is restores.
-    #[test]
-    fn a_wide_accesss_next_register_is_drw_or_a_banked_one() {
-        for (next, need) in [(0x0C, 8), (0x10, 2), (0x18, 2), (0x1C, 2)] {
-            restored(&wide(next, need)).unwrap();
-        }
-        for next in [u32::MAX, 0x20, 0x00, 0x11] {
-            let Err(e) = restored(&wide(next, 2)) else {
-                panic!("restored");
-            };
-            assert!(e.to_string().contains("next register"), "{e}");
+        item.end(a.end, Status::Complete, a.cut);
+        if w.tar.is_some() {
+            self.moved(w.tar, Some(w.csw), w.id);
         }
     }
 }

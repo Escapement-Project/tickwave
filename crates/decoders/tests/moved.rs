@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use decoded::{Quiet, decode, open};
-use escapement_tickwave_decode::recipe;
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{Keep, Settings};
 use escapement_tickwave_import::merge::{self, Input, InputSettings};
@@ -139,8 +138,7 @@ fn a_capture_shaped_decodes_as_the_recording_save_writes_with_its_shape() {
                     }),
                 })
                 .collect();
-            let window = recipe::window(&preview);
-            let got = decode(preview.shaped(&shape).unwrap(), SWD, window);
+            let got = decode(preview.shaped(&shape).unwrap(), SWD);
             if let Some(refused) = expect.get("refused") {
                 assert_eq!(got.err(), Some(text(refused)), "{what}");
                 continue;
@@ -158,7 +156,7 @@ fn a_capture_shaped_decodes_as_the_recording_save_writes_with_its_shape() {
                 ),
                 "{what}"
             );
-            let want: Vec<(String, i64)> = decode(open(saved.unwrap()), SWD, window)
+            let want: Vec<(String, i64)> = decode(open(saved.unwrap()), SWD)
                 .unwrap()
                 .items
                 .into_iter()

@@ -191,6 +191,28 @@ test("a crowded pixel gives no time high where a bucket it reads meets a gap or 
   const crowded = (high: string[]) => ["4 edges in 200 ns", ...high, "zoom in to measure"];
   const [whole, none] = [crowded(["high 46.4 to 53.6 %"]), crowded([])];
   assert.deepEqual(said(lane, tile, 200, [3900, 4010, 4080, 4199, 4200, 9700, 9820]), [whole, none, none, none, whole, whole, none]);
+  // Of a source whose tick is 3/2 of the axis's, an edge can lie up to a tick later than the duty has
+  // it: a fall and a rise a bucket, a tick of 100 either way.
+  const merged: DigitalChannel = { ...lane, map: { origin: 0, offset: 0, m: { num: 3, den: 2 } } };
+  assert.deepEqual(said(merged, tile, 200, [3900]), [crowded(["high 45.4 to 54.6 %"])]);
+});
+
+test("beside a gap that starts at a pixel's first whole tick, the pointer reads the pulse on its side", () => {
+  // An edge every 3 ticks from 1,002, and a gap from 1,200 to 1,201. Pixel 110, of 10.905 ticks,
+  // runs from 1,199.55 to 1,210.455: its whole ticks start with the gap's, and hold edges past it.
+  const ticks = Float64Array.from({ length: 100 }, (_, i) => 1002 + 3 * i).filter((t) => t !== 1200 && t !== 1201);
+  const lane: DigitalChannel = { kind: "digital", name: "D", end: 10_000, gaps: [{ from: 1200, to: 1201, level: 0 }] };
+  const tile: Tile = { kind: "edges", start: 1000, end: 1400, data: { level: 0, ticks } };
+  assert.deepEqual(said(lane, tile, 10.905, [1199.6, 1215]), [
+    ["low at least 3 ns", "edges lost after"],
+    ["4 edges in 11 ns", "high 45 %", "zoom in to measure"],
+  ]);
+});
+
+test("an analog label says unmeasured over the samples lost before the first and after the last, past what a tile holds", () => {
+  const c: AnalogChannel = { kind: "analog", name: "I", unit: "A", end: 9000, first: 1000, period: { num: 10, den: 1 }, count: 800, resolution: null, lostBefore: 20, lostAfter: 30 };
+  const tile: Tile = { kind: "samples", start: 1000, end: 9000, data: { first: 0, values: new Float64Array(800).fill(0.5) } };
+  assert.deepEqual(said(c, tile, 5, [500, 800, 995, 1000, 8995, 9000, 9295, 9300]), [null, ["unmeasured"], ["unmeasured"], ["500.0 mA"], ["500.0 mA"], ["unmeasured"], ["unmeasured"], null]);
 });
 
 test("an analog label has no value in a pause, however near its samples, and says unmeasured over lost ones", () => {

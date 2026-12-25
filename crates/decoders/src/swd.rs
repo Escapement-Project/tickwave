@@ -39,20 +39,18 @@
 //! anchor of the retry that ends it, taking that retry's acknowledge, or where the next transfer is
 //! another request, to its last's end, not retried. Each WAIT and WAIT'd transfer links to its run.
 //! A gap ends a run, cut short, and so does the recording's end. Where a run's first WAIT is the
-//! first transfer since the decoder's start, a gap or a transfer it dropped, the run may have begun
-//! unseen: how many WAITs it holds and how long it lasted are unknown. Its label then keeps its
-//! request, and what ended it where something did.
+//! first transfer since the decoder's start or a gap, the run may have begun unseen: how many WAITs
+//! it holds and how long it lasted are unknown. Its label then keeps its request, and what ended it
+//! where something did.
 
-use crate::state;
 use escapement_tickwave_decode::{
-    Cause, Cut, Decoder, Definition, Element, ElementType, Exchange, Factory, FieldDecl, FieldId,
-    FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure, Notation,
-    Observation, Observed, Out, Pause, PortDecl, Reason, Ref, Request, Restorer, Role, Schema,
-    SeqId, Setting, SettingDecl, SettingId, Span, StateError, Status, Tick, TickLength, Value,
-    field, name, seq,
+    Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, Factory,
+    FieldDecl, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure,
+    Notation, Out, PortDecl, Reason, Ref, Role, Schema, SeqId, Setting, SettingDecl, SettingId,
+    Span, Status, Tick, TickLength, Val, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::VecDeque, sync::Arc};
+use std::collections::VecDeque;
 
 pub const SWCLK: u8 = 0;
 pub const SWDIO: u8 = 1;
@@ -138,10 +136,10 @@ pub const ACKS: [&str; 5] = ["OK", "WAIT", "FAULT", "no response", "invalid"];
 /// `THEN`'s names: the acknowledge of the retry that ended a run, or another request after it.
 pub const THENS: [&str; 5] = ["OK", "FAULT", "no response", "invalid", "not retried"];
 pub const NOT_RETRIED: u16 = 4;
-/// A transfer framed whose rises the decoder no longer held: a fault in the decoder, never in
-/// the capture, closed incomplete so it shows rather than going missing.
+/// A transfer whose rises the decoder no longer held. It holds them all now, so it gives this no
+/// more, nor `RUN_DROPPED`: they stay until the schema next changes.
 pub const DROPPED: Cause = Cause(0);
-/// Why a WAIT run closes incomplete: the recording ends, a gap, or a transfer after it dropped.
+/// Why a WAIT run closes incomplete: the recording ends, or a gap.
 pub const RUN_ENDS: Cause = Cause(1);
 pub const RUN_GAP: Cause = Cause(2);
 pub const RUN_DROPPED: Cause = Cause(3);
@@ -367,10 +365,128 @@ pub fn turnaround(cycles: u8) -> (&'static str, Setting) {
     ("turnaround", Setting::Int(cycles.into()))
 }
 
-pub fn definition() -> Arc<Definition> {
-    Arc::new(
+pub fn factory() -> Factory {
+    Factory::edges::<Swd>()
+}
+
+/// Rises held past a candidate before it is framed, and the most held.
+const LOOKAHEAD: usize = 160;
+const HELD: usize = LOOKAHEAD + 52;
+/// The rises of the longest transfer, at a turnaround of four cycles.
+const RISES_AT_MOST: usize = 52;
+
+/// Masked sequences: the bits, their length, how many bits before and after they mask, and
+/// whether they follow a line reset. A line reset itself is told by its ones.
+const MASKED: [(u128, usize, usize, u8, bool); 4] = [
+    (0x19BC0EA2E3DDAFE986852D956209F392, 128, 8, 12, false),
+    (0x33BBBBBA, 31, 5, 0, false),
+    (0xE3BC, 16, 0, 0, true),
+    (0xE79E, 16, 0, 0, true),
+];
+
+/// A clock's rise: the bit it samples, and what the lines did before the next.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct Rise {
+    at: Tick,
+    level: bool,
+    /// Where SWCLK next fell, and where SWDIO first changed.
+    fall: Option<Tick>,
+    change: Option<Tick>,
+    /// The high bits in a row it ends, and those before it.
+    run: u8,
+    prior_run: u8,
+    /// Whether it is part of a masked sequence.
+    masked: bool,
+}
+
+const NO_RISE: Rise = Rise {
+    at: 0,
+    level: false,
+    fall: None,
+    change: None,
+    run: 0,
+    prior_run: 0,
+    masked: false,
+};
+
+/// A transfer as framed: its rises are the first of those held.
+#[derive(Clone, Copy, Debug)]
+struct Transfer {
+    ap: bool,
+    read: bool,
+    address: u8,
+    ack: u8,
+    word: Option<u32>,
+    parity: Option<bool>,
+    /// Its turnaround, in cycles.
+    turnaround: usize,
+    /// Whether it carries a data phase: an OK one does, and a WAIT or FAULT one with ORUNDETECT
+    /// set.
+    data_phase: bool,
+}
+
+impl Transfer {
+    fn rises(&self) -> usize {
+        rises(self.data_phase, self.turnaround)
+    }
+}
+
+fn rises(data_phase: bool, turnaround: usize) -> usize {
+    2 * turnaround + if data_phase { 44 } else { 11 }
+}
+
+/// A run of WAITs to one request, while it is open.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct Run {
+    id: Id,
+    /// Its last WAIT'd transfer, which a retry links to, and that transfer's end.
+    last: Id,
+    end: Tick,
+    request: u8,
+    waits: u64,
+    /// Its first WAIT was the first transfer since the start or a gap.
+    unseen: bool,
+}
+
+/// What the wire so far leaves SWD: the rises it has still to frame, and the DP's link state.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Link {
+    /// The rises no transfer has taken, and the one before them.
+    rises: VecDeque<Rise>,
+    before: Option<Tick>,
+    /// Where the rises start being continuous: the run's start or a gap's end.
+    floor: Tick,
+    /// The last 128 bits, the newest in the top bit; the high bits in a row; and how many bits to
+    /// come are masked.
+    recent: u128,
+    high: u8,
+    after: u8,
+    turnaround: u8,
+    /// CTRL/STAT.ORUNDETECT, as the last write to it left it.
+    orundetect: bool,
+    /// SELECT.DPBANKSEL, as the last SELECT write left it; None before one.
+    bank: Option<u8>,
+    /// The run of WAITs open: the last transfer was a WAIT.
+    run: Option<Run>,
+    /// Whether a transfer was framed since the start or the last gap.
+    framed: bool,
+}
+
+/// SWD on SWCLK and SWDIO, with its settings. A change of SWDIO at a rise's own tick counts after
+/// it.
+pub struct Swd {
+    turnaround: u8,
+    orundetect: bool,
+    /// How long a tick is, for a run's `LASTED`; None writes it in ticks.
+    tick: Option<TickLength>,
+}
+
+impl EdgeDecoder for Swd {
+    type State = Link;
+
+    fn definition() -> Definition {
         Definition::new("swd", 1, schema())
-            .with_versions(3, 2)
+            .with_versions(4, 3)
             .with_ports([
                 PortDecl::new("SWCLK").about("The clock. SWDIO is read at each of its rises."),
                 PortDecl::new("SWDIO")
@@ -386,338 +502,505 @@ pub fn definition() -> Arc<Definition> {
                     "Whether overrun detection is on where the recording starts, until a \
                      CTRL/STAT write changes it.",
                 ),
-            ]),
-    )
-}
-
-/// Rises the recogniser holds past a candidate before framing it, and the most it holds.
-const LOOKAHEAD: usize = 160;
-const HELD: usize = LOOKAHEAD + 52;
-
-/// A transfer as the recogniser frames it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Transfer {
-    pub anchor: Tick,
-    pub ap: bool,
-    pub read: bool,
-    pub address: u8,
-    pub ack: u8,
-    pub word: Option<u32>,
-    pub parity: Option<bool>,
-    /// Its turnaround, in cycles.
-    pub turnaround: usize,
-    /// Whether it carries a data phase: an OK one does, and a WAIT or FAULT one with ORUNDETECT
-    /// set.
-    pub data_phase: bool,
-}
-
-impl Transfer {
-    /// The rises it spans.
-    pub fn rises(&self) -> usize {
-        rises(self.data_phase, self.turnaround)
-    }
-}
-
-fn rises(data_phase: bool, turnaround: usize) -> usize {
-    if data_phase {
-        44 + 2 * turnaround
-    } else {
-        11 + 2 * turnaround
-    }
-}
-
-/// A setting a decoder cannot run with.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum BadSetting {
-    #[error("a turnaround of {0} cycles: SWD's is 1 to 4")]
-    Turnaround(u8),
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Bit {
-    at: Tick,
-    value: bool,
-    run: u8,
-    prior_run: u8,
-    masked: bool,
-}
-
-/// Transfers framed from bits sampled at the clock's rises.
-#[derive(Clone, Debug)]
-pub struct Recogniser {
-    turnaround: usize,
-    /// CTRL/STAT.ORUNDETECT, as the last write to it left it.
-    orundetect: bool,
-    /// SELECT.DPBANKSEL, as the last SELECT write left it; None before one.
-    bank: Option<u8>,
-    bits: VecDeque<Bit>,
-    /// The last 128 bits pushed, the newest in the top bit.
-    recent: u128,
-    high: u8,
-    after: usize,
-    out: VecDeque<Transfer>,
-    /// How often each masked sequence was seen: line reset, JTAG-to-SWD, and two selection
-    /// sequences.
-    pub masks: [u64; 4],
-}
-
-/// Masked sequences: the bits, their length, how many bits before and after they mask, and
-/// whether they follow a line reset.
-const MASKED: [(u128, usize, usize, usize, bool); 4] = [
-    (0x19BC0EA2E3DDAFE986852D956209F392, 128, 8, 12, false),
-    (0x33BBBBBA, 31, 5, 0, false),
-    (0xE3BC, 16, 0, 0, true),
-    (0xE79E, 16, 0, 0, true),
-];
-
-impl Recogniser {
-    /// A recogniser for a turnaround of `cycles`, 1 to 4.
-    pub fn new(cycles: u8) -> Result<Self, BadSetting> {
-        if !(1..=4).contains(&cycles) {
-            return Err(BadSetting::Turnaround(cycles));
-        }
-        Ok(Self::of(cycles))
+            ])
     }
 
-    fn of(cycles: u8) -> Self {
+    fn bind(b: &Bound) -> Self {
         Self {
-            turnaround: usize::from(cycles),
-            orundetect: false,
-            bank: None,
-            bits: VecDeque::new(),
+            turnaround: b.int(TURNAROUND).map_or(1, |t| t.clamp(1, 4) as u8),
+            orundetect: b.flag(ORUNDETECT).unwrap_or(false),
+            tick: b.tick(),
+        }
+    }
+
+    fn start(&self, from: Option<Tick>) -> Link {
+        Link {
+            rises: VecDeque::new(),
+            before: None,
+            floor: from.unwrap_or(0),
             recent: 0,
             high: 0,
             after: 0,
-            out: VecDeque::new(),
-            masks: [0; 4],
+            turnaround: self.turnaround,
+            orundetect: self.orundetect,
+            bank: None,
+            run: None,
+            framed: false,
         }
     }
 
-    /// ORUNDETECT set or clear at the start.
-    pub fn orundetect(mut self, on: bool) -> Self {
-        self.orundetect = on;
-        self
+    fn begin(&self, s: &mut Link, at: Tick, _: &mut Out<'_>) {
+        s.floor = at;
     }
 
-    /// A bit the search for a request passes over: one of a line reset's ones, where it is,
-    /// sets the turnaround back to one cycle (DLCR.TURNROUND resets to 0b00).
-    fn passed(&mut self, b: Option<Bit>) {
-        if b.is_some_and(|b| b.run >= 50) {
-            self.turnaround = 1;
+    #[inline]
+    fn edge(&self, s: &mut Link, e: &Edge, out: &mut Out<'_>) {
+        if e.rose(SWCLK) {
+            s.push(e.at, e.before(SWDIO));
+            if let Some(t) = s.next(false, &mut None) {
+                self.transfer(s, &t, out);
+            }
+        }
+        if let Some(r) = s.rises.back_mut() {
+            if e.fell(SWCLK) {
+                r.fall = Some(e.at);
+            }
+            if e.changed(SWDIO) {
+                r.change.get_or_insert(e.at);
+            }
         }
     }
 
-    /// The DP's link state after OK transfer `t`, a DP write whose data's parity held, wrote it.
-    fn follow(&mut self, t: &Transfer) {
-        let (1, false, false, Some(w), Some(true)) = (t.ack, t.ap, t.read, t.word, t.parity) else {
-            return;
-        };
-        match (t.address, self.bank) {
-            (0x8, _) => self.bank = Some((w & 0xF) as u8),
-            (0x4, Some(0)) => self.orundetect = w & 1 == 1,
-            (0x4, Some(1)) => self.turnaround = ((w >> 8) & 3) as usize + 1,
-            _ => {}
+    /// What the lookahead holds is framed, and a transfer the end cuts is dropped with the rest.
+    /// Gives the start of a request cut part-way, where the bits held can still begin one.
+    fn cut(&self, s: &mut Link, cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
+        let mut partial = None;
+        while let Some(t) = s.next(true, &mut partial) {
+            self.transfer(s, &t, out);
         }
-    }
-
-    /// A gap in the input: what the lookahead holds is framed as at the end of input, then the
-    /// rest is dropped. A transfer the gap cuts is lost with it. Gives the start of a request the
-    /// gap cuts part-way, where the bits held can still begin one.
-    fn flush_gap(&mut self) -> Option<Tick> {
-        let partial = self.pump(true);
-        self.high = 0;
-        self.after = 0;
+        if let Some(r) = s.run.take() {
+            let mut item = out.again(r.id);
+            set_waits(&mut item, &r);
+            let cause = match cut.by {
+                CutBy::Gap => RUN_GAP,
+                _ => RUN_ENDS,
+            };
+            item.cut(r.end, Status::Incomplete(cause), cut.by);
+        }
+        s.rises.clear();
+        (s.before, s.high, s.after, s.framed) = (None, 0, 0, false);
         partial
     }
 
-    pub fn push(&mut self, at: Tick, value: bool) {
+    #[inline]
+    fn holds(&self, s: &Link) -> Option<Tick> {
+        match (s.rises.is_empty(), s.before) {
+            (true, Some(t)) => Some(t),
+            _ => Some(s.start_bound()),
+        }
+    }
+
+    fn restore(&self, s: &mut Link) -> Result<(), &'static str> {
+        if !(1..=4).contains(&s.turnaround) {
+            return Err("a turnaround outside 1 to 4");
+        }
+        // The periods between rises are added and multiplied, which only their order bounds.
+        if !s.rises.iter().is_sorted_by_key(|r| r.at) {
+            return Err("clock rises out of order");
+        }
+        Ok(())
+    }
+}
+
+impl Link {
+    fn push(&mut self, at: Tick, level: bool) {
         let prior_run = self.high;
-        self.high = if value {
+        self.high = if level {
             self.high.saturating_add(1)
         } else {
             0
         };
         let masked = self.after > 0;
         self.after = self.after.saturating_sub(1);
-        self.bits.push_back(Bit {
+        self.rises.push_back(Rise {
             at,
-            value,
+            level,
+            fall: None,
+            change: None,
             run: self.high,
             prior_run,
             masked,
         });
-        self.recent = (self.recent >> 1) | (u128::from(value) << 127);
-        let n = self.bits.len();
-        for (kind, &(pattern, len, before, after, reset)) in MASKED.iter().enumerate() {
-            // The deque holds the latest pushes, so where it holds `len` they are `recent`'s top.
-            if n < len {
+        self.recent = self.recent >> 1 | u128::from(level) << 127;
+        let n = self.rises.len();
+        for &(pattern, len, before, after, reset) in &MASKED {
+            // The rises held are the latest, so where there are `len` they are `recent`'s top.
+            if n < len || reset && self.rises[n - len].prior_run < 50 {
                 continue;
             }
-            let start = n - len;
-            if reset && self.bits[start].prior_run < 50 {
-                continue;
-            }
-            let last = self.recent >> (128 - len);
-            let mask = u128::MAX >> (128 - len);
-            if last & mask == pattern {
-                self.masks[kind] += 1;
-                for b in self.bits.range_mut(start.saturating_sub(before)..n) {
-                    b.masked = true;
-                }
+            if self.recent >> (128 - len) == pattern {
+                let from = (n - len).saturating_sub(before);
+                self.rises.range_mut(from..n).for_each(|b| b.masked = true);
                 self.after = self.after.max(after);
             }
         }
-        self.pump(false);
     }
 
-    pub fn poll(&mut self) -> Option<Transfer> {
-        self.out.pop_front()
+    /// Lets the first rise go, which begins no request. One of a line reset's ones sets the
+    /// turnaround back to one cycle (DLCR.TURNROUND resets to 0b00).
+    fn pass(&mut self) {
+        if let Some(b) = self.rises.pop_front() {
+            self.before = Some(b.at);
+            if b.run >= 50 {
+                self.turnaround = 1;
+            }
+        }
     }
 
-    /// The rises it holds.
-    pub fn retained(&self) -> usize {
-        self.bits.len()
-    }
-
-    fn pump(&mut self, flush: bool) -> Option<Tick> {
-        let mut partial = None;
+    /// The first transfer among the rises held, which then begin with its own: once enough are held
+    /// to be sure of it, or where the input `ends`. `partial` takes where a request cut part-way may
+    /// have started.
+    fn next(&mut self, ends: bool, partial: &mut Option<Tick>) -> Option<Transfer> {
         loop {
-            if !flush && self.bits.len() < HELD {
+            if !ends && self.rises.len() < HELD {
                 return None;
             }
-            let trn = self.turnaround;
-            let ack_at = 8 + trn;
-            let header = ack_at + 3;
-            if self.bits.len() < header {
-                if flush {
-                    while let Some(first) = self.bits.front() {
-                        let b = &self.bits;
-                        if first.value
-                            && b.iter().take(8).all(|x| x.run < 50)
-                            && !b.iter().any(|x| x.masked)
-                            && (b.len() < 6
-                                || (b[1].value ^ b[2].value ^ b[3].value ^ b[4].value)
-                                    == b[5].value)
-                            && b.get(6).is_none_or(|x| !x.value)
-                            && b.get(7).is_none_or(|x| x.value)
-                        {
-                            partial.get_or_insert(first.at);
-                            break;
-                        }
-                        self.bits.pop_front();
-                    }
-                    self.bits.clear();
+            let trn = usize::from(self.turnaround);
+            let (ack_at, header) = (8 + trn, 11 + trn);
+            let b = &self.rises;
+            if b.len() < header {
+                while !self.rises.is_empty() && !self.may_begin_a_request() {
+                    let b = self.rises.pop_front();
+                    self.before = b.map(|b| b.at);
                 }
-                return partial;
+                if !self.rises.is_empty() {
+                    partial.get_or_insert(self.partial_start());
+                }
+                return None;
             }
-            let b = &self.bits;
-            let valid = b[0].value
-                && !b[6].value
-                && b[7].value
-                && (b[1].value ^ b[2].value ^ b[3].value ^ b[4].value) == b[5].value
+            let valid = b[0].level
+                && !b[6].level
+                && b[7].level
+                && (b[1].level ^ b[2].level ^ b[3].level ^ b[4].level) == b[5].level
                 && (0..8).all(|i| b[i].run < 50)
                 && (0..header).all(|i| !b[i].masked);
             if !valid {
-                let b = self.bits.pop_front();
-                self.passed(b);
+                self.pass();
                 continue;
             }
-            let ack = (0..3).fold(0, |v, k| v | (u8::from(b[ack_at + k].value) << k));
-            let data_phase = ack == 1 || (self.orundetect && matches!(ack, 2 | 4));
-            let needed = rises(data_phase, trn);
-            if b.len() < needed {
-                if flush {
-                    partial.get_or_insert(b[0].at);
-                    let b = self.bits.pop_front();
-                    self.passed(b);
-                    continue;
+            let ack = (0..3).fold(0, |v, k| v | u8::from(b[ack_at + k].level) << k);
+            let data_phase = ack == 1 || self.orundetect && matches!(ack, 2 | 4);
+            if b.len() < rises(data_phase, trn) {
+                if !ends {
+                    return None;
                 }
-                return None;
+                partial.get_or_insert(self.partial_start());
+                self.pass();
+                continue;
             }
-            // A later frame consumes any earlier candidate found during resynchronisation.
-            partial = None;
-            let read = b[2].value;
+            // A later frame takes any candidate found while resynchronising.
+            *partial = None;
+            let read = b[2].level;
             let data_at = header + if read { 0 } else { trn };
             // A WAIT or FAULT read's data cycles are undriven, so they hold no word.
-            let word = (ack == 1 || (data_phase && !read))
-                .then(|| (0..32).fold(0u32, |v, k| v | (u32::from(b[data_at + k].value) << k)));
-            let parity = word.map(|word| (word.count_ones() % 2 == 1) == b[data_at + 32].value);
-            let t = Transfer {
-                anchor: b[0].at,
-                ap: b[1].value,
+            let word = (ack == 1 || data_phase && !read)
+                .then(|| (0..32).fold(0u32, |v, k| v | u32::from(b[data_at + k].level) << k));
+            let parity = word.map(|w| (w.count_ones() % 2 == 1) == b[data_at + 32].level);
+            return Some(Transfer {
+                ap: b[1].level,
                 read,
-                address: (u8::from(b[3].value) | u8::from(b[4].value) << 1) * 4,
+                address: (u8::from(b[3].level) | u8::from(b[4].level) << 1) * 4,
                 ack,
                 word,
                 parity,
                 turnaround: trn,
                 data_phase,
+            });
+        }
+    }
+
+    /// Whether the rises held, fewer than a request and its acknowledge take, can still begin one.
+    fn may_begin_a_request(&self) -> bool {
+        let b = &self.rises;
+        b.front().is_some_and(|r| r.level)
+            && b.iter().take(8).all(|r| r.run < 50)
+            && !b.iter().any(|r| r.masked)
+            && (b.len() < 6 || (b[1].level ^ b[2].level ^ b[3].level ^ b[4].level) == b[5].level)
+            && b.get(6).is_none_or(|r| !r.level)
+            && b.get(7).is_none_or(|r| r.level)
+    }
+
+    /// Lets go of the rises transfer `t` took, and follows the DP's link state where it is an OK
+    /// write to the DP whose data's parity held.
+    fn take(&mut self, t: &Transfer) {
+        self.before = self.rises.drain(..t.rises()).next_back().map(|r| r.at);
+        let (1, false, false, Some(w), Some(true)) = (t.ack, t.ap, t.read, t.word, t.parity) else {
+            return;
+        };
+        match (t.address, self.bank) {
+            (0x8, _) => self.bank = Some((w & 0xF) as u8),
+            (0x4, Some(0)) => self.orundetect = w & 1 == 1,
+            (0x4, Some(1)) => self.turnaround = (w >> 8 & 3) as u8 + 1,
+            _ => {}
+        }
+    }
+
+    /// The earliest a transfer from the first rise held can start: the midpoint with the rise
+    /// before it, or `floor` where none was seen since.
+    #[inline]
+    fn start_bound(&self) -> Tick {
+        match (self.before, self.rises.front()) {
+            (Some(q), Some(r)) => q + (r.at - q) / 2,
+            _ => self.floor,
+        }
+    }
+
+    fn partial_start(&self) -> Tick {
+        let bound = self.start_bound();
+        match (self.rises.front(), self.rises.get(1)) {
+            (Some(a), Some(b)) => bound.max(a.at - (b.at - a.at) / 2),
+            _ => bound,
+        }
+    }
+}
+
+impl Swd {
+    /// Emits transfer `t` from the rises it takes, and lets them go. It starts half its first period
+    /// before its first rise but never before `start_bound`: it must not depend on later rises
+    /// alone, or nothing held could say where the next transfer starts. It ends half its last period
+    /// after its last rise.
+    fn transfer(&self, s: &mut Link, t: &Transfer, out: &mut Out<'_>) {
+        let bound = s.start_bound();
+        let n = t.rises();
+        let mut taken = [NO_RISE; RISES_AT_MOST];
+        for (to, r) in taken.iter_mut().zip(s.rises.range(..n)) {
+            *to = *r;
+        }
+        s.take(t);
+        let r = &taken[..n];
+        let p = |j: usize| r[j].at;
+        let start = (p(0) - (p(1) - p(0)) / 2).max(bound);
+        let last = p(n - 1) - p(n - 2);
+        let end = (p(n - 1) + last - last / 2).max(p(n - 1) + 1);
+        // Bit j is on the line from rise j - 1 to rise j, the first from the transfer's start.
+        let from = |j: usize| if j == 0 { start } else { p(j - 1) };
+        let span = |start: Tick, end: Tick| Span { start, end };
+        let bits_of = |a: usize, b: usize| span(from(a), from(b));
+        let bits = |i: &mut Draft<'_>, seq: SeqId, a: usize, b: usize| {
+            let bit = |j: usize| Element {
+                at: p(j),
+                cell: span(from(j), p(j)),
+                value: r[j].level.into(),
             };
-            self.follow(&t);
-            self.out.push_back(t);
-            self.bits.drain(..needed);
-            if !flush {
-                return None;
+            i.elements(seq, (a..b).map(bit));
+        };
+        let request = (0..8).fold(0u8, |v, j| v | u8::from(r[j].level) << j);
+        let port = Val::Name(if t.ap { AP } else { DP });
+        let dir = Val::Name(if t.read { READ } else { WRITE });
+        let a = Val::Word(t.address.into());
+        let request_of = [(ERROR_DIR, dir), (ERROR_PORT, port), (ERROR_A, a)];
+
+        // The transfer it retries, and the run of WAITs it is in.
+        let id = Id::new(TRANSFER, p(0));
+        let retried = (s.run).filter(|w| w.request == request).map(|w| w.last);
+        let run = self.follow_run(s, (t.ack, request), (id, end), &request_of, out);
+        s.framed = true;
+
+        let mut item = out.anchored(TRANSFER, start, p(0));
+        item.set(PORT, port).set(DIR, dir).set(A, a);
+        item.driven(REQUEST, Val::Word(request.into()), bits_of(0, 8), PROBE);
+        bits(&mut item, REQUEST_BITS, 0, 8);
+        let tr = t.turnaround;
+        let (ack_at, ack_end) = (8 + tr, 10 + tr);
+        item.driven(TRN, Val::Phase, bits_of(8, ack_at), NEITHER);
+        let ack = Val::Name(match t.ack {
+            1 => 0,
+            2 => 1,
+            4 => 2,
+            7 => 3,
+            _ => 4,
+        });
+        item.driven(ACK, ack, bits_of(ack_at, ack_at + 3), TARGET);
+        bits(&mut item, ACK_BITS, ack_at, ack_at + 3);
+        // The data's first rise, and the rise of the last bit the target drives.
+        let d = ack_at + 3 + if t.read { 0 } else { tr };
+        let target_last = match (t.data_phase, t.read) {
+            (true, true) => d + 32,
+            _ => ack_end,
+        };
+        let back = take_back(r, target_last, target_last + tr);
+        let turned = span(p(target_last), back.min(end).max(p(target_last)));
+        let turn = |i: &mut Draft<'_>| {
+            i.driven(TRN2, Val::Phase, turned, NEITHER);
+        };
+        let parity = Val::Name(match t.parity {
+            Some(true) => PARITY_OK,
+            _ => PARITY_BAD,
+        });
+        let data = |i: &mut Draft<'_>, word: u32, over: Span, driver: Role| {
+            i.driven(DATA, Val::Word(word.into()), over, driver);
+            bits(i, DATA_BITS, d, d + 32);
+            i.driven(PARITY, parity, bits_of(d + 32, d + 33), driver);
+            bits(i, PARITY_BITS, d + 32, d + 33);
+        };
+        let mut idle_from = back;
+        match (t.data_phase, t.word) {
+            (true, Some(w)) if t.read => {
+                data(&mut item, w, bits_of(d, d + 32), TARGET);
+                turn(&mut item);
+            }
+            (true, Some(w)) => {
+                turn(&mut item);
+                let over = span(back.min(p(d + 31)), p(d + 31));
+                data(&mut item, w, over, PROBE);
+                idle_from = p(d + 32);
+            }
+            // A WAIT or FAULT read under ORUNDETECT: 33 cycles nobody drives.
+            (true, None) => {
+                item.driven(DATA, UNDRIVEN, bits_of(d, d + 33), NEITHER);
+                turn(&mut item);
+            }
+            (false, _) => turn(&mut item),
+        }
+        if idle_from < end {
+            item.driven(IDLE, Val::Phase, span(idle_from, end), PROBE);
+        }
+
+        // Its parts and errors, each over the rises it takes.
+        let child = |i: &mut Draft<'_>,
+                     kind: KindId,
+                     (a, z): (usize, usize),
+                     fields: &[(FieldId, Val<'_>)],
+                     link: Option<(LinkId, Id)>| {
+            let mut c = i.child(kind, p(a));
+            for &(f, v) in fields {
+                c.set(f, v);
+            }
+            if let Some((l, to)) = link {
+                c.link(l, Ref::Own(to));
+            }
+            c.close(p(z) + 1);
+        };
+        child(&mut item, REQUEST_PART, (0, 7), &[], None);
+        let acknowledge = [(ACKNOWLEDGE, ack)];
+        child(&mut item, ACK_PART, (8, ack_end), &acknowledge, None);
+        if t.data_phase {
+            // The longer of the two periods after the acknowledge's last rise.
+            let first = p(ack_end + 1) - p(ack_end) > p(ack_end + 2) - p(ack_end + 1);
+            let at = ack_end + usize::from(!first);
+            let check = if t.read { ACK_CHECK } else { TURNAROUND_PART };
+            child(&mut item, check, (at, at + 1), &[], None);
+            let clock = changes_mid_word(&r[d..=d + 32]).then_some((CLOCK, Val::Name(0)));
+            child(&mut item, DATA_PART, (d, d + 32), clock.as_slice(), None);
+        }
+        let in_run = run.map(|r| (IN_RUN, r));
+        let whole = (0, ack_end);
+        match t.ack {
+            1 if t.parity == Some(false) => {
+                child(&mut item, PARITY_WRONG, (d, d + 32), &request_of, None);
+            }
+            1 => {}
+            2 => child(&mut item, WAIT, whole, &request_of, in_run),
+            4 => child(&mut item, FAULT, whole, &request_of, None),
+            7 => child(&mut item, NO_ACK, whole, &request_of, None),
+            _ => {
+                let [dir, port, a] = request_of;
+                let bad = [t.ack & 7];
+                let fields = [dir, port, a, (ERROR_ACK, Val::Bits(&bad, 3))];
+                child(&mut item, BAD_ACK, whole, &fields, None);
             }
         }
-    }
-}
-
-/// The earliest a transfer whose first rise is `first` can start: the midpoint with the rise
-/// before it, or `floor` (the start of input or a gap's end) where none was seen since.
-pub fn start_bound(prev: Option<Tick>, floor: Tick, first: Tick) -> Tick {
-    prev.map_or(floor, |q| q + (first - q) / 2)
-}
-
-/// A clock rise as SWD holds it: its tick, the level it sampled, and where SWCLK next fell, None
-/// until seen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rise {
-    pub at: Tick,
-    pub level: bool,
-    pub fall: Option<Tick>,
-}
-
-impl Rise {
-    pub fn new(at: Tick, level: bool) -> Self {
-        Self {
-            at,
-            level,
-            fall: None,
+        if let Some(was) = retried {
+            item.link(RETRY_OF, Ref::Own(was));
         }
+        if let Some(run) = run {
+            item.link(RUN, Ref::Own(run));
+        }
+        item.close(end);
     }
+
+    /// Ends or carries on the run of WAITs open before a transfer of acknowledge `ack` to `request`,
+    /// by the retry rule, and opens one where it is a WAIT that starts one. The transfer is `id`,
+    /// ends at `end`, and has `request_of` as an error's request fields. The run it is in, where it
+    /// is a WAIT.
+    fn follow_run(
+        &self,
+        s: &mut Link,
+        (ack, request): (u8, u8),
+        (id, end): (Id, Tick),
+        request_of: &[(FieldId, Val<'_>)],
+        out: &mut Out<'_>,
+    ) -> Option<Id> {
+        let wait = ack == 2;
+        match &mut s.run {
+            Some(r) if r.request == request && wait => {
+                r.waits += 1;
+                (r.last, r.end) = (id, end);
+                return Some(r.id);
+            }
+            Some(r) => {
+                let (then, retry, at) = match (r.request == request, ack) {
+                    (false, _) => (NOT_RETRIED, None, r.end),
+                    (_, 1) => (0, Some(id), id.anchor),
+                    (_, 4) => (1, Some(id), id.anchor),
+                    (_, 7) => (2, Some(id), id.anchor),
+                    _ => (3, Some(id), id.anchor),
+                };
+                let mut item = out.again(r.id);
+                set_waits(&mut item, r);
+                let lasted = crate::clock::duration_scaled(at - r.id.anchor, self.tick);
+                item.set(
+                    LASTED,
+                    match r.unseen {
+                        true => UNSEEN.into(),
+                        false => Val::Text(&lasted),
+                    },
+                );
+                item.set(THEN, Val::Name(then));
+                if let Some(retry) = retry {
+                    item.link(RETRY, Ref::Own(retry));
+                }
+                item.close(at);
+                s.run = None;
+            }
+            None => {}
+        }
+        if !wait {
+            return None;
+        }
+        let mut item = out.item(WAIT_RUN, id.anchor);
+        for &(f, v) in request_of {
+            item.set(f, v);
+        }
+        item.link(FIRST, Ref::Own(id));
+        let run = item.id();
+        s.run = Some(Run {
+            id: run,
+            last: id,
+            end,
+            request,
+            waits: 1,
+            unseen: !s.framed,
+        });
+        Some(run)
+    }
+}
+
+/// Gives run `r`'s item its count of WAITs, unknown where it may have begun unseen.
+fn set_waits(item: &mut Draft<'_>, r: &Run) {
+    item.set(
+        WAITS,
+        match r.unseen {
+            true => UNSEEN.into(),
+            false => Val::Word(r.waits),
+        },
+    );
 }
 
 /// Where the probe has the line back after the target's last bit, sampled at rise `last`: at
 /// SWDIO's first change after it, where that comes before SWCLK falls after rise `next`, the one
-/// that ends the turnaround; else at `next`. Only the probe can make that change. `changes` are
-/// SWDIO's, in order; one at the rise's own tick counts after it. A fall not seen came after
-/// every change seen.
-fn take_back(r: &[Rise], changes: &[Tick], last: usize, next: usize) -> Tick {
-    let moved = changes.get(changes.partition_point(|&c| c < r[last].at));
+/// that ends the turnaround; else at `next`. Only the probe can make that change. A fall not seen
+/// came after every change seen.
+fn take_back(r: &[Rise], last: usize, next: usize) -> Tick {
+    let moved = r[last..=next].iter().find_map(|r| r.change);
     match (moved, r[next].fall) {
-        (Some(&m), Some(f)) if m < f => m,
-        (Some(&m), None) => m,
+        (Some(m), Some(f)) if m < f => m,
+        (Some(m), None) => m,
         _ => r[next].at,
     }
 }
 
-/// Whether the clock changes within the periods between rises `a` and `z`: one of the periods
-/// inside the quartile fences, as a measure keeps them, is over 1.5 times another.
-fn changes_mid_word(r: &[Rise], a: usize, z: usize) -> bool {
+/// Whether the clock changes within the periods between these rises: one of the periods inside the
+/// quartile fences, as a measure keeps them, is over 1.5 times another.
+fn changes_mid_word(r: &[Rise]) -> bool {
     let mut q = [0 as Tick; 32];
-    let n = (z - a).min(q.len());
-    if n == 0 {
-        return false;
-    }
-    for (k, x) in q[..n].iter_mut().enumerate() {
-        *x = r[a + k + 1].at - r[a + k].at;
+    let n = (r.len() - 1).min(q.len());
+    for (x, w) in q.iter_mut().zip(r.windows(2)) {
+        *x = w[1].at - w[0].at;
     }
     let q = &mut q[..n];
     // The fences keep a subset, so where every period passes, the ones kept do too.
-    let (lo, hi) = (q.iter().min(), q.iter().max());
-    if let (Some(&lo), Some(&hi)) = (lo, hi)
+    if let (Some(&lo), Some(&hi)) = (q.iter().min(), q.iter().max())
         && 2 * hi <= 3 * lo
     {
         return false;
@@ -736,953 +1019,54 @@ fn changes_mid_word(r: &[Rise], a: usize, z: usize) -> bool {
     }
 }
 
-/// Emits transfers as items: their fields and bits over the stretches the bits are on the line,
-/// their parts and errors as items within them.
-#[derive(Clone, Debug, Default)]
-pub struct Track {
-    /// The run of WAITs open: the last transfer was a WAIT.
-    run: Option<Run>,
-    /// Whether a transfer was framed since the start, the last gap or the last transfer dropped.
-    framed: bool,
-    /// How long a tick is, for a run's `LASTED`; None writes it in ticks.
-    tick: Option<TickLength>,
-    /// Transfers whose start `start_bound` moved later than the mirrored half-period.
-    pub clamped: u64,
-    /// A part's elements, kept to reuse.
-    elements: Vec<Element>,
-}
-
-/// A run of WAITs to one request, while it is open.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-struct Run {
-    /// Its first WAIT'd transfer's anchor, its own.
-    first: Tick,
-    /// Its last WAIT'd transfer's anchor, which a retry links to, and that transfer's end.
-    last: Tick,
-    end: Tick,
-    request: u8,
-    waits: u64,
-    /// Its first WAIT was the first transfer since the start, a gap or a transfer dropped.
-    unseen: bool,
-}
-
-impl Run {
-    fn id(&self) -> Id {
-        Id::new(WAIT_RUN, self.first)
-    }
-}
-
-impl Track {
-    /// Emits transfer `t`. `rises` start at its anchor and hold its clocks, and `changes` are
-    /// SWDIO's, in order, from its first rise on at least. `prev` is the rise before the anchor,
-    /// if one was seen since `floor`. The transfer starts half its first period
-    /// before its first rise but never before `start_bound`: it must not depend on later rises
-    /// alone, or no start frontier could bound where the next transfer starts. It ends half its
-    /// last period after its last rise.
-    pub fn emit(
-        &mut self,
-        t: &Transfer,
-        prev: Option<Tick>,
-        floor: Tick,
-        rises: &[Rise],
-        changes: &[Tick],
-        out: &mut Out,
-    ) {
-        let n = t.rises();
-        if rises.len() < n {
-            self.dropped(t.anchor, out);
-            return;
-        }
-        let r = &rises[..n];
-        let p = |j: usize| r[j].at;
-        let mirrored = p(0) - (p(1) - p(0)) / 2;
-        let bound = start_bound(prev, floor, p(0));
-        if bound > mirrored {
-            self.clamped += 1;
-        }
-        let start = mirrored.max(bound);
-        let last = p(n - 1) - p(n - 2);
-        let end = (p(n - 1) + last - last / 2).max(p(n - 1) + 1);
-        // Bit j is on the line from rise j - 1 to rise j, the first from the transfer's start.
-        let from = |j: usize| if j == 0 { start } else { p(j - 1) };
-        let span = |a: Tick, b: Tick| Span { start: a, end: b };
-        let bits_of = |a: usize, b: usize| span(from(a), from(b));
-        let mut buf = std::mem::take(&mut self.elements);
-        let mut bits = |out: &mut Out, id: Id, seq: SeqId, a: usize, b: usize| {
-            buf.clear();
-            buf.extend((a..b).map(|j| {
-                let cell = span(from(j), p(j));
-                Element::new(u8::from(r[j].level), Observation::Wire(p(j)), cell)
-            }));
-            out.extend(id, seq, 0, &buf);
-        };
-        let request = (0..8).fold(0u64, |v, j| v | (u64::from(r[j].level) << j));
-        let id = Id::new(TRANSFER, t.anchor);
-        out.open(id, None, start);
-        let port = Value::Name(if t.ap { AP } else { DP });
-        let dir = if t.read { READ } else { WRITE };
-        let a = Value::Word {
-            value: u64::from(t.address),
-            bits: 8,
-        };
-        out.set(id, PORT, port.clone());
-        out.set(id, DIR, Value::Name(dir));
-        out.set(id, A, a.clone());
-        let word = |value, bits| Value::Word { value, bits };
-        out.part(id, REQUEST, word(request, 8), bits_of(0, 8), Some(PROBE));
-        bits(out, id, REQUEST_BITS, 0, 8);
-        let tr = t.turnaround;
-        let ack_at = 8 + tr;
-        let ack_end = ack_at + 2;
-        out.part(id, TRN, Value::Phase, bits_of(8, ack_at), Some(NEITHER));
-        let ack = match t.ack {
-            1 => 0,
-            2 => 1,
-            4 => 2,
-            7 => 3,
-            _ => 4,
-        };
-        out.part(
-            id,
-            ACK,
-            Value::Name(ack),
-            bits_of(ack_at, ack_at + 3),
-            Some(TARGET),
-        );
-        bits(out, id, ACK_BITS, ack_at, ack_at + 3);
-        // The data's first rise, and the rise of the last bit the target drives.
-        let d = if t.read { ack_at + 3 } else { ack_at + 3 + tr };
-        let target_last = match (t.data_phase, t.read) {
-            (true, true) => d + 32,
-            _ => ack_end,
-        };
-        let back = take_back(r, changes, target_last, target_last + tr);
-        let turn2 = |out: &mut Out| {
-            let s = span(p(target_last), back.min(end).max(p(target_last)));
-            out.part(id, TRN2, Value::Phase, s, Some(NEITHER));
-        };
-        let idle = |out: &mut Out, from: Tick| {
-            if from < end {
-                out.part(id, IDLE, Value::Phase, span(from, end), Some(PROBE));
-            }
-        };
-        match (t.data_phase, t.word) {
-            (true, Some(w)) if t.read => {
-                out.part(
-                    id,
-                    DATA,
-                    word(u64::from(w), 32),
-                    bits_of(d, d + 32),
-                    Some(TARGET),
-                );
-                bits(out, id, DATA_BITS, d, d + 32);
-                out.part(id, PARITY, parity(t), bits_of(d + 32, d + 33), Some(TARGET));
-                bits(out, id, PARITY_BITS, d + 32, d + 33);
-                turn2(out);
-                idle(out, back);
-            }
-            (true, Some(w)) => {
-                turn2(out);
-                let data = span(back.min(p(d + 31)), p(d + 31));
-                out.part(id, DATA, word(u64::from(w), 32), data, Some(PROBE));
-                bits(out, id, DATA_BITS, d, d + 32);
-                out.part(id, PARITY, parity(t), bits_of(d + 32, d + 33), Some(PROBE));
-                bits(out, id, PARITY_BITS, d + 32, d + 33);
-                idle(out, p(d + 32));
-            }
-            // A WAIT or FAULT read under ORUNDETECT: 33 cycles nobody drives.
-            (true, None) => {
-                let undriven = Value::Unknown {
-                    reason: UNDRIVEN,
-                    needs: None,
-                };
-                out.part(id, DATA, undriven, bits_of(d, d + 33), Some(NEITHER));
-                turn2(out);
-                idle(out, back);
-            }
-            (false, _) => {
-                turn2(out);
-                idle(out, back);
-            }
-        }
-        // Its parts and errors, each over the rises it takes.
-        let child = |out: &mut Out,
-                     kind: KindId,
-                     a: usize,
-                     z: usize,
-                     fields: &[(FieldId, Value)],
-                     links: &[(LinkId, Ref)]| {
-            let c = Id::new(kind, p(a));
-            out.open(c, Some(id), p(a));
-            for (f, v) in fields {
-                out.set(c, *f, v.clone());
-            }
-            for &(l, r) in links {
-                out.link(c, l, r);
-            }
-            out.close(c, p(z) + 1, Status::Complete);
-        };
-        child(out, REQUEST_PART, 0, 7, &[], &[]);
-        let acknowledge = [(ACKNOWLEDGE, Value::Name(ack))];
-        child(out, ACK_PART, 8, ack_end, &acknowledge, &[]);
-        if t.data_phase {
-            // The longer of the two periods after the acknowledge's last rise.
-            let at = if p(ack_end + 1) - p(ack_end) > p(ack_end + 2) - p(ack_end + 1) {
-                ack_end
-            } else {
-                ack_end + 1
-            };
-            let check = if t.read { ACK_CHECK } else { TURNAROUND_PART };
-            child(out, check, at, at + 1, &[], &[]);
-            let clock = changes_mid_word(r, d, d + 32).then_some((CLOCK, Value::Name(0)));
-            child(out, DATA_PART, d, d + 32, clock.as_slice(), &[]);
-        }
-        let request_of = [
-            (ERROR_DIR, Value::Name(dir)),
-            (ERROR_PORT, port),
-            (ERROR_A, a),
-        ];
-        let wrong = match t.ack {
-            1 => None,
-            2 => Some(WAIT),
-            4 => Some(FAULT),
-            7 => Some(NO_ACK),
-            _ => Some(BAD_ACK),
-        };
-        let retried = self.run.filter(|w| u64::from(w.request) == request);
-        let run = self.follow(t, id, request as u8, end, &request_of, out);
-        if let Some(kind) = wrong {
-            let mut fields = request_of.to_vec();
-            if kind == BAD_ACK {
-                let bits = Value::Bits {
-                    bytes: [t.ack & 7][..].into(),
-                    bits: 3,
-                };
-                fields.push((ERROR_ACK, bits));
-            }
-            let in_run = run.map(|r| (IN_RUN, Ref::Own(r)));
-            child(out, kind, 0, ack_end, &fields, in_run.as_slice());
-        }
-        if t.ack == 1 && t.parity == Some(false) {
-            child(out, PARITY_WRONG, d, d + 32, &request_of, &[]);
-        }
-        if let Some(w) = retried {
-            out.link(id, RETRY_OF, Ref::Own(Id::new(TRANSFER, w.last)));
-        }
-        if let Some(r) = run {
-            out.link(id, RUN, Ref::Own(r));
-        }
-        out.close(id, end, Status::Complete);
-        self.framed = true;
-        self.elements = buf;
-    }
-
-    /// Ends or carries on the run of WAITs open before transfer `t`, by the retry rule, and opens
-    /// one where `t` is a WAIT that starts one. `t` is `id`, of request `request`, ends at `end`,
-    /// and has `request_of` as an error's request fields. The run `t` is in, where it is a WAIT.
-    fn follow(
-        &mut self,
-        t: &Transfer,
-        id: Id,
-        request: u8,
-        end: Tick,
-        request_of: &[(FieldId, Value)],
-        out: &mut Out,
-    ) -> Option<Id> {
-        let wait = t.ack == 2;
-        match self.run.take() {
-            Some(mut r) if r.request == request && wait => {
-                r.waits += 1;
-                r.last = t.anchor;
-                r.end = end;
-                self.run = Some(r);
-                return Some(r.id());
-            }
-            Some(r) if r.request == request => {
-                let then = match t.ack {
-                    1 => 0,
-                    4 => 1,
-                    7 => 2,
-                    _ => 3,
-                };
-                self.close_run(r, Some(id), then, t.anchor, out);
-            }
-            Some(r) => self.close_run(r, None, NOT_RETRIED, r.end, out),
-            None => {}
-        }
-        if !wait {
-            return None;
-        }
-        let r = Run {
-            first: t.anchor,
-            last: t.anchor,
-            end,
-            request,
-            waits: 1,
-            unseen: !self.framed,
-        };
-        out.open(r.id(), None, r.first);
-        for (f, v) in request_of {
-            out.set(r.id(), *f, v.clone());
-        }
-        out.link(r.id(), FIRST, Ref::Own(id));
-        self.run = Some(r);
-        Some(r.id())
-    }
-
-    /// A run's count of WAITs, unknown where it may have begun unseen.
-    fn waits(&self, r: &Run, out: &mut Out) {
-        let waits = match r.unseen {
-            true => unseen(),
-            false => Value::Word {
-                value: r.waits,
-                bits: 64,
-            },
-        };
-        out.set(r.id(), WAITS, waits);
-    }
-
-    /// Closes run `r` at `end`, ended by `retry` or not retried, as `then` names it.
-    fn close_run(&self, r: Run, retry: Option<Id>, then: u16, end: Tick, out: &mut Out) {
-        self.waits(&r, out);
-        let lasted = match r.unseen {
-            true => unseen(),
-            false => Value::Text(crate::clock::duration_scaled(end - r.first, self.tick)),
-        };
-        out.set(r.id(), LASTED, lasted);
-        out.set(r.id(), THEN, Value::Name(then));
-        if let Some(retry) = retry {
-            out.link(r.id(), RETRY, Ref::Own(retry));
-        }
-        out.close(r.id(), end, Status::Complete);
-    }
-
-    /// Closes the run open, cut short for `cause` at its last WAIT'd transfer's end: it holds the
-    /// WAITs seen, and neither how long it lasted nor what came of it.
-    fn cut(&mut self, cause: Cause, cut: Option<Cut>, out: &mut Out) {
-        if let Some(r) = self.run.take() {
-            self.waits(&r, out);
-            out.close_with(r.id(), r.end, Status::Incomplete(cause), cut);
-        }
-    }
-
-    /// A gap: it ends the run open, and a run after it may begin unseen.
-    pub fn gap(&mut self, out: &mut Out) {
-        self.cut(RUN_GAP, Some(Cut::Gap), out);
-        self.framed = false;
-    }
-
-    /// The end of the input: it ends the run open.
-    pub fn finish(&mut self, out: &mut Out) {
-        self.cut(RUN_ENDS, Some(Cut::RecordingEnd), out);
-    }
-
-    /// Closes the transfer framed at `anchor` incomplete, its rises no longer held: it ends the
-    /// run open, and a run after it may have begun with it.
-    pub fn dropped(&mut self, anchor: Tick, out: &mut Out) {
-        self.cut(RUN_DROPPED, None, out);
-        self.framed = false;
-        let id = Id::new(TRANSFER, anchor);
-        out.open(id, None, anchor);
-        out.close(id, anchor + 1, Status::Incomplete(DROPPED));
-    }
-}
-
-/// A WAIT run's count or length where it may have begun before the decoder's input.
-fn unseen() -> Value {
-    Value::Unknown {
-        reason: UNSEEN,
-        needs: None,
-    }
-}
-
-/// Whether a transfer's data parity matched, as `PARITY` names it.
-fn parity(t: &Transfer) -> Value {
-    Value::Name(if t.parity == Some(true) {
-        PARITY_OK
-    } else {
-        PARITY_BAD
-    })
-}
-
-/// SWD under the host: SWCLK and SWDIO in windows of `window` ticks, a window a turn. SWDIO is
-/// sampled at each SWCLK rise: an SWDIO change at the rise's own tick counts after it. A stretch
-/// where either line is unknown is lost input.
-#[derive(Clone, Debug)]
-pub struct Swd {
-    recogniser: Recogniser,
-    track: Track,
-    /// The rises the recogniser holds, and up to a transfer's worth before them; and SWDIO's
-    /// changes from the first of them on.
-    ring: VecDeque<Rise>,
-    changes: VecDeque<Tick>,
-    next: Tick,
-    window: Tick,
-    eof: Option<Tick>,
-    /// Where the rises in `ring` start being continuous: the run's start or a gap's end.
-    floor: Tick,
-    /// Each line's level, None where it is not known.
-    clock: Option<bool>,
-    data: Option<bool>,
-    /// SWDIO's level before its last change, and where that change was.
-    data_before: Option<(Tick, Option<bool>)>,
-    /// Where input became unknown, while it is.
-    gap: Option<Tick>,
-    unfinished: Option<Tick>,
-    /// A framed transfer's rises, kept to reuse.
-    held: Vec<Rise>,
-}
-
-impl Swd {
-    /// SWD from `local` (None: the recording's start), in windows of `window` ticks, with a
-    /// turnaround of `turnaround` cycles.
-    pub fn new(local: Option<Tick>, window: Tick, turnaround: u8) -> Result<Self, BadSetting> {
-        Ok(Self::with(
-            local,
-            window,
-            Recogniser::new(turnaround)?,
-            None,
-        ))
-    }
-
-    fn with(
-        local: Option<Tick>,
-        window: Tick,
-        recogniser: Recogniser,
-        tick: Option<TickLength>,
-    ) -> Self {
-        let at = local.unwrap_or(0);
-        Self {
-            recogniser,
-            track: Track {
-                tick,
-                ..Track::default()
-            },
-            ring: VecDeque::new(),
-            changes: VecDeque::new(),
-            next: at,
-            window: window.max(1),
-            eof: None,
-            floor: at,
-            clock: None,
-            data: None,
-            data_before: None,
-            gap: None,
-            unfinished: None,
-            held: Vec::new(),
-        }
-    }
-
-    /// Makes runs of SWD in windows of `window` ticks, with the turnaround bound.
-    pub fn factory(window: Tick) -> Factory {
-        Box::new(move |b, local| {
-            // The host checked the turnaround against its declaration, 1 to 4.
-            let cycles = b.int(TURNAROUND).map_or(1, |t| t.clamp(1, 4) as u8);
-            let orun = b.flag(ORUNDETECT).unwrap_or(false);
-            Box::new(Self::with(
-                local,
-                window,
-                Recogniser::of(cycles).orundetect(orun),
-                b.tick(),
-            ))
-        })
-    }
-
-    pub fn masks(&self) -> [u64; 4] {
-        self.recogniser.masks
-    }
-
-    /// Where the next transfer can start at the earliest: at the first cell of the oldest rise the
-    /// lookahead still holds, or of a rise still to come, bounded as `Track::emit` bounds it.
-    fn frontier(&self) -> Tick {
-        let held = self.recogniser.retained();
-        let k = self.ring.len() - held.min(self.ring.len());
-        match (held, k) {
-            (0, _) => self.ring.back().map_or(self.floor, |r| r.at),
-            (_, 0) => self.floor,
-            _ => start_bound(Some(self.ring[k - 1].at), self.floor, self.ring[k].at),
-        }
-    }
-
-    fn drain(&mut self, out: &mut Out) {
-        while let Some(t) = self.recogniser.poll() {
-            let k = self.ring.partition_point(|r| r.at < t.anchor);
-            if self.ring.get(k).map(|r| r.at) != Some(t.anchor) {
-                self.track.dropped(t.anchor, out);
-                continue;
-            }
-            let n = t.rises();
-            let mut rises = std::mem::take(&mut self.held);
-            rises.clear();
-            rises.extend(self.ring.range(k..(k + n).min(self.ring.len())));
-            let prev = k.checked_sub(1).map(|j| self.ring[j].at);
-            let changes = self.changes.make_contiguous();
-            self.track.emit(&t, prev, self.floor, &rises, changes, out);
-            self.held = rises;
-        }
-    }
-
-    fn known(&self) -> bool {
-        self.clock.is_some() && self.data.is_some()
-    }
-
-    fn partial_start(&self, first: Tick) -> Tick {
-        let k = self.ring.partition_point(|r| r.at < first);
-        let prev = k.checked_sub(1).map(|j| self.ring[j].at);
-        let bound = start_bound(prev, self.floor, first);
-        self.ring
-            .get(k + 1)
-            .map_or(bound, |r| bound.max(first - (r.at - first) / 2))
-    }
-
-    /// Input became unknown at `at`.
-    fn lose(&mut self, at: Tick, out: &mut Out) {
-        if self.gap.is_none() {
-            self.gap = Some(at);
-            self.unfinished = self.recogniser.flush_gap().map(|t| self.partial_start(t));
-            self.drain(out);
-            self.track.gap(out);
-            self.ring.clear();
-            self.changes.clear();
-        }
-    }
-
-    /// Input became known again at `at`, after a gap.
-    fn regain(&mut self, at: Tick, ex: &mut Exchange<'_>) {
-        if let Some(from) = self.gap.take() {
-            let unfinished = self.unfinished.take();
-            if from < at {
-                ex.lost_with(from, at, unfinished);
-            }
-            self.floor = at;
-        }
-    }
-
-    fn rise(&mut self, at: Tick, out: &mut Out) {
-        let level = match self.data_before {
-            Some((t, before)) if t == at => before,
-            _ => self.data,
-        };
-        let Some(level) = level else {
-            return;
-        };
-        self.ring.push_back(Rise::new(at, level));
-        self.recogniser.push(at, level);
-        self.drain(out);
-    }
-}
-
-impl Decoder for Swd {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        if let Some(end) = self.eof {
-            let partial = self.recogniser.pump(true).map(|t| self.partial_start(t));
-            self.drain(&mut ex.out);
-            self.track.finish(&mut ex.out);
-            if let Some(from) = self.gap.take()
-                && from < end
-            {
-                ex.lost_with(from, end, self.unfinished.take());
-            }
-            ex.finish_with(end, partial);
-            return Pause::Finished;
-        }
-        let Some(w) = ex.reply() else {
-            ex.request(Request::Window {
-                from: self.next,
-                upto: self.next.saturating_add(self.window),
-            });
-            return Pause::Input;
-        };
-        for e in &w.events {
-            match *e {
-                Observed::Start { port, level } => {
-                    let line = match port {
-                        SWCLK => &mut self.clock,
-                        SWDIO => &mut self.data,
-                        _ => continue,
-                    };
-                    *line = level;
-                    if level.is_none() {
-                        self.lose(w.from, &mut ex.out);
-                    }
-                }
-                Observed::Edge { at, port, level } => match port {
-                    SWCLK => {
-                        self.clock = Some(level);
-                        if level {
-                            if self.known() {
-                                self.rise(at, &mut ex.out);
-                            }
-                        } else if let Some(r) = self.ring.back_mut()
-                            && r.fall.is_none()
-                        {
-                            r.fall = Some(at);
-                        }
-                    }
-                    SWDIO => {
-                        self.data_before = Some((at, self.data));
-                        self.data = Some(level);
-                        self.changes.push_back(at);
-                    }
-                    _ => {}
-                },
-                Observed::Known { at, port, level } => {
-                    match port {
-                        SWCLK => self.clock = Some(level),
-                        SWDIO => self.data = Some(level),
-                        _ => continue,
-                    }
-                    if self.known() {
-                        self.regain(at, ex);
-                    }
-                }
-                Observed::Unknown { at, port } => {
-                    match port {
-                        SWCLK => self.clock = None,
-                        SWDIO => self.data = None,
-                        _ => continue,
-                    }
-                    if w.end != Some(at) {
-                        self.lose(at, &mut ex.out);
-                    }
-                }
-                _ => {}
-            }
-        }
-        // Whatever the lookahead still holds, plus the longest transfer it has already framed.
-        let keep = self.recogniser.retained() + 64;
-        while self.ring.len() > keep {
-            self.ring.pop_front();
-        }
-        let oldest = self.ring.front().map_or(w.upto, |r| r.at);
-        while self.changes.front().is_some_and(|&c| c < oldest) {
-            self.changes.pop_front();
-        }
-        // In a gap, nothing new starts before the gap did.
-        let frontier = self.gap.unwrap_or_else(|| self.frontier());
-        ex.frontier(frontier.min(w.upto));
-        if let Some(end) = w.end {
-            self.eof = Some(end);
-            return Pause::Work;
-        }
-        self.next = w.upto;
-        ex.request(Request::Window {
-            from: self.next,
-            upto: self.next.saturating_add(self.window),
-        });
-        Pause::Input
-    }
-
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        Some(Box::new(self.clone()))
-    }
-
-    fn heap_bytes(&self) -> usize {
-        let r = &self.recogniser;
-        crate::held::<Bit>(r.bits.capacity())
-            + crate::held::<Transfer>(r.out.capacity())
-            + crate::held::<Element>(self.track.elements.capacity())
-            + crate::held::<Rise>(self.ring.capacity())
-            + crate::held::<Tick>(self.changes.capacity())
-            + crate::held::<Rise>(self.held.capacity())
-    }
-
-    fn write_state(&self, out: &mut Vec<u8>) -> bool {
-        self.state().is_some_and(|s| state::write(&s, out))
-    }
-}
-
-/// SWD's state as it writes it: the recogniser's held bits and the DP's link state, the
-/// tracker's run of WAITs, and the lines. The turnaround and ORUNDETECT the recogniser holds are
-/// the input's by now: a binding's settings only start them. Ticks in lists are differences, the
-/// first from `next`.
-#[derive(Serialize, Deserialize)]
-struct State {
-    turnaround: u8,
-    orundetect: bool,
-    bank: Option<u8>,
-    /// The held bits, one for each of the ring's last rises, which give their ticks and values.
-    held: Vec<HeldBit>,
-    recent: u128,
-    high: u8,
-    after: u32,
-    masks: [u64; 4],
-    run: Option<Run>,
-    framed: bool,
-    clamped: u64,
-    ring: Vec<RingRise>,
-    changes: Vec<i64>,
-    next: Tick,
-    eof: Option<Tick>,
-    floor: Tick,
-    clock: Option<bool>,
-    data: Option<bool>,
-    data_before: Option<(Tick, Option<bool>)>,
-    gap: Option<Tick>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct HeldBit {
-    run: u8,
-    prior_run: u8,
-    masked: bool,
-}
-
-/// A rise, its tick from the one before it and its fall from its own tick.
-#[derive(Serialize, Deserialize)]
-struct RingRise {
-    at: i64,
-    level: bool,
-    fall: Option<i64>,
-}
-
-impl Swd {
-    /// Its state; None where the recogniser holds a transfer not yet taken or bits the ring
-    /// doesn't, which a turn's end never leaves, or while a loss's unfinished start waits to be
-    /// delivered with it.
-    fn state(&self) -> Option<State> {
-        // A loss spanning turns owes its subscriber a tick absent from state version 2.
-        if self.unfinished.is_some() {
-            return None;
-        }
-        let r = &self.recogniser;
-        let tail = self.ring.len().checked_sub(r.bits.len())?;
-        let ring = self.ring.range(tail..);
-        if !r.out.is_empty()
-            || !(ring.zip(&r.bits)).all(|(x, b)| x.at == b.at && x.level == b.value)
-        {
-            return None;
-        }
-        let mut last = self.next;
-        let ring = (self.ring.iter())
-            .map(|x| {
-                let at = x.at.saturating_sub(last);
-                last = x.at;
-                RingRise {
-                    at,
-                    level: x.level,
-                    fall: x.fall.map(|f| f.saturating_sub(x.at)),
-                }
-            })
-            .collect();
-        Some(State {
-            turnaround: r.turnaround as u8,
-            orundetect: r.orundetect,
-            bank: r.bank,
-            held: (r.bits.iter())
-                .map(|b| HeldBit {
-                    run: b.run,
-                    prior_run: b.prior_run,
-                    masked: b.masked,
-                })
-                .collect(),
-            recent: r.recent,
-            high: r.high,
-            after: u32::try_from(r.after).ok()?,
-            masks: r.masks,
-            run: self.track.run,
-            framed: self.track.framed,
-            clamped: self.track.clamped,
-            ring,
-            changes: state::deltas(self.next, self.changes.iter().copied()),
-            next: self.next,
-            eof: self.eof,
-            floor: self.floor,
-            clock: self.clock,
-            data: self.data,
-            data_before: self.data_before,
-            gap: self.gap,
-        })
-    }
-
-    /// SWD from its state's bytes, reading windows of `window` ticks `tick` long.
-    fn restore(window: Tick, tick: Option<TickLength>, bytes: &[u8]) -> Result<Self, StateError> {
-        let s: State = state::read(bytes)?;
-        state::check(
-            (1..=4).contains(&s.turnaround),
-            "a turnaround outside 1 to 4",
-        )?;
-        state::check(s.ring.len() <= HELD + 64, "more rises than it holds")?;
-        state::check(
-            s.held.len() <= HELD.min(s.ring.len()),
-            "more held bits than it holds",
-        )?;
-        // Each counts on by one: a masked sequence seen, a start clamped, a WAIT in a run.
-        let waits = s.run.map(|r| r.waits);
-        state::counts(s.masks.into_iter().chain([s.clamped]).chain(waits))?;
-        if let Some(r) = &s.run {
-            state::check(
-                r.waits >= 1 && r.first <= r.last && r.last < r.end,
-                "a WAIT run of no WAITs, or out of order",
-            )?;
-        }
-        let scalars = [s.next, s.floor].into_iter().chain(s.eof).chain(s.gap);
-        let before = s.data_before.map(|(t, _)| t);
-        let run = s.run.iter().flat_map(|r| [r.first, r.last, r.end]);
-        state::ticks(scalars.chain(before).chain(run))?;
-        let ats = state::undeltas(s.next, &s.ring.iter().map(|x| x.at).collect::<Vec<_>>())?;
-        let mut ring = VecDeque::with_capacity(s.ring.len());
-        for (x, &at) in s.ring.iter().zip(&ats) {
-            let fall = match x.fall {
-                Some(f) => Some(state::undeltas(at, &[f])?[0]),
-                None => None,
-            };
-            ring.push_back(Rise {
-                at,
-                level: x.level,
-                fall,
-            });
-        }
-        let tail = ring.len() - s.held.len();
-        let bits = (ring.range(tail..).zip(&s.held))
-            .map(|(x, h)| Bit {
-                at: x.at,
-                value: x.level,
-                run: h.run,
-                prior_run: h.prior_run,
-                masked: h.masked,
-            })
-            .collect();
-        let mut r = Recogniser::of(s.turnaround).orundetect(s.orundetect);
-        r.bank = s.bank;
-        r.bits = bits;
-        r.recent = s.recent;
-        r.high = s.high;
-        r.after = s.after as usize;
-        r.masks = s.masks;
-        let mut d = Self::with(None, window, r, tick);
-        d.track.run = s.run;
-        d.track.framed = s.framed;
-        d.track.clamped = s.clamped;
-        d.ring = ring;
-        d.changes = state::undeltas(s.next, &s.changes)?.into();
-        d.next = s.next;
-        d.eof = s.eof;
-        d.floor = s.floor;
-        d.clock = s.clock;
-        d.data = s.data;
-        d.data_before = s.data_before;
-        d.gap = s.gap;
-        Ok(d)
-    }
-
-    /// Makes runs of SWD from their state's bytes, in windows of `window` ticks. What the
-    /// binding sets, the turnaround and ORUNDETECT at the start, the state already holds.
-    pub fn restorer(window: Tick) -> Restorer {
-        Box::new(move |b, bytes| Ok(Box::new(Self::restore(window, b.tick(), bytes)?)))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn idle(masks: [u64; 4], clamped: u64) -> State {
-        State {
-            turnaround: 1,
-            orundetect: false,
-            bank: None,
-            held: vec![],
-            recent: 0,
-            high: 0,
-            after: 0,
-            masks,
-            run: None,
-            framed: false,
-            clamped,
-            ring: vec![],
-            changes: vec![],
-            next: 0,
-            eof: None,
-            floor: 0,
-            clock: None,
-            data: None,
-            data_before: None,
-            gap: None,
-        }
-    }
-
-    fn restored(s: &State) -> Result<Swd, StateError> {
-        let mut bytes = vec![];
-        assert!(state::write(s, &mut bytes));
-        Swd::restore(64, None, &bytes)
-    }
-
-    /// The masked sequences' counts and the clamped starts each count on by one: a state at their
-    /// bound restores, and one past it is refused.
-    #[test]
-    fn counts_that_count_on_are_held_to_their_bound() {
-        let bound = state::COUNT_BOUND;
-        restored(&idle([bound; 4], bound)).unwrap();
-        for (masks, clamped) in [
-            ([u64::MAX, 0, 0, 0], 0),
-            ([0, 0, 0, bound + 1], 0),
-            ([0; 4], u64::MAX),
-        ] {
-            let Err(e) = restored(&idle(masks, clamped)) else {
-                panic!("restored");
-            };
-            assert!(e.to_string().contains("a count past its bound"), "{e}");
-        }
-    }
-
-    /// A run open in a state holds at least one WAIT and no more than the count bound, and its
-    /// first WAIT'd transfer's anchor, its last's and that one's end in order: a state past any of
-    /// them is refused.
-    #[test]
-    fn a_run_in_a_state_is_held_to_what_its_steps_leave() {
-        let open = |waits, first, last, end| {
-            let mut s = idle([0; 4], 0);
-            s.run = Some(Run {
-                first,
-                last,
-                end,
-                request: 0xB1,
-                waits,
-                unseen: false,
-            });
-            s
-        };
-        let bound = state::COUNT_BOUND;
-        restored(&open(1, 10, 10, 20)).unwrap();
-        restored(&open(bound, 10, 30, 40)).unwrap();
-        for (s, why) in [
-            (open(0, 10, 10, 20), "a WAIT run of no WAITs"),
-            (open(2, 30, 10, 40), "out of order"),
-            (open(2, 10, 20, 20), "out of order"),
-            (open(bound + 1, 10, 20, 30), "a count past its bound"),
-            (open(1, 10, 20, 1 << 61), "a tick past its bound"),
-        ] {
-            let Err(e) = restored(&s) else {
-                panic!("restored: {why}");
-            };
-            assert!(e.to_string().contains(why), "{e}, not {why}");
-        }
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn flushing_holds_only_a_request_prefix_that_can_still_be_valid() {
-    let flush = |bits: &[u8]| {
-        let mut r = Recogniser::new(1).unwrap();
-        for (i, &v) in bits.iter().enumerate() {
-            r.push(i as Tick, v == 1);
-        }
-        r.pump(true)
+    const SWD: Swd = Swd {
+        turnaround: 1,
+        orundetect: false,
+        tick: None,
     };
-    let request = [1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0];
-    for n in 1..=request.len() {
-        assert_eq!(flush(&request[..n]), Some(0));
+
+    #[test]
+    fn a_state_holds_a_turnaround_swd_has_and_its_rises_in_order() {
+        let restores = |turnaround, ats: &[Tick]| {
+            let mut link = SWD.start(None);
+            link.turnaround = turnaround;
+            ats.iter().for_each(|&at| link.push(at, true));
+            SWD.restore(&mut link).is_ok()
+        };
+        assert!(restores(1, &[]) && restores(4, &[5, 5, 9]));
+        assert!(!restores(0, &[]) && !restores(5, &[]) && !restores(1, &[5, 9, 8]));
     }
-    for k in [0, 5, 6, 7] {
-        let mut bad = request;
-        bad[k] ^= 1;
-        assert_ne!(flush(&bad), Some(0));
+
+    #[test]
+    fn an_input_that_ends_holds_only_a_request_that_can_still_be_valid() {
+        let ends = |bits: &[u8]| {
+            let mut link = SWD.start(None);
+            for (i, &v) in bits.iter().enumerate() {
+                link.push(i as Tick, v == 1);
+            }
+            let mut partial = None;
+            while let Some(t) = link.next(true, &mut partial) {
+                link.take(&t);
+            }
+            partial
+        };
+        let request = [1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0];
+        for n in 1..=request.len() {
+            assert_eq!(ends(&request[..n]), Some(0));
+        }
+        for k in [0, 5, 6, 7] {
+            let mut bad = request;
+            bad[k] ^= 1;
+            assert_ne!(ends(&bad), Some(0));
+        }
+        assert_eq!(ends(&[0; 16]), None);
+        assert_eq!(ends(&[1; 55]), None);
+        let mut resync = request.to_vec();
+        resync.extend([1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1]);
+        assert_eq!(ends(&resync), None);
     }
-    assert_eq!(flush(&[0; 16]), None);
-    assert_eq!(flush(&[1; 55]), None);
-    let mut resync = request.to_vec();
-    resync.extend([1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1]);
-    assert_eq!(flush(&resync), None);
 }

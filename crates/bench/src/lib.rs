@@ -809,6 +809,52 @@ pub fn cjtag_wires(scans: u64) -> ([Vec<i64>; 2], i64) {
     (g.edges, end)
 }
 
+/// A debug port's accesses over JTAG on TCK, TMS, TDI and TDO, from tick 1,000 at 10 MHz: a reset,
+/// APACC in the port's 4-bit IR, then `accesses` scans of 35 bits, reads and writes in turn, each
+/// answered OK. Their edges, and the end, 100 ticks after the last.
+pub fn jtag_wires(accesses: u64) -> ([Vec<i64>; 4], i64) {
+    let mut edges: [Vec<i64>; 4] = Default::default();
+    let (mut t, mut level) = (1_000, [false; 4]);
+    let mut clock = |tms: bool, tdi: bool, tdo: bool| {
+        let mut turn = |line: usize, to: bool, at: i64| {
+            if level[line] != to {
+                edges[line].push(at);
+                level[line] = to;
+            }
+        };
+        turn(1, tms, t);
+        turn(2, tdi, t);
+        turn(3, tdo, t);
+        turn(0, true, t + 50);
+        turn(0, false, t + 100);
+        t += 100;
+    };
+    // Test-Logic-Reset, then Shift-IR and APACC, its capture 0b0001, and back to Run-Test/Idle.
+    for tms in [1, 1, 1, 1, 1, 0, 1, 1, 0, 0] {
+        clock(tms == 1, true, true);
+    }
+    for k in 0..4 {
+        clock(k == 3, 0b1011 >> k & 1 == 1, k == 0);
+    }
+    clock(true, true, true);
+    clock(false, true, true);
+    for k in 0..accesses {
+        for tms in [1, 0, 0] {
+            clock(tms == 1, true, true);
+        }
+        let data = k.wrapping_mul(2_654_435_761) & 0xFFFF_FFFF;
+        let request = data << 3 | (k >> 1 & 3) << 1 | (k & 1);
+        let answer = !data << 3 | 0b010;
+        for i in 0..35 {
+            clock(i == 34, request >> i & 1 == 1, answer >> i & 1 == 1);
+        }
+        for tms in [1, 0] {
+            clock(tms == 1, true, true);
+        }
+    }
+    (edges, t + 100)
+}
+
 impl Capture {
     fn name(self) -> &'static str {
         match self {
