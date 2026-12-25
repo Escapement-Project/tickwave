@@ -16,6 +16,7 @@ import type {
   DecodeRequest,
   DecodeWindow,
   Fetched,
+  FoundPage,
   FromDecodeWorker,
   ItemKey,
   LaneAnswer,
@@ -195,6 +196,17 @@ export class Decoding {
    * with null lets it go. */
   listSpan(analysis: number, span: readonly [number, number] | null, text = false, signal?: AbortSignal): Promise<SpanListed> {
     return call({ op: "listSpan", key: this.key, text, analysis, span }, signal);
+  }
+
+  /** Finds what `typed` spells among analysis `analysis`'s items, over `span` or the whole capture:
+   * whether it looks for anything. */
+  find(analysis: number, span: readonly [number, number] | null, typed: string, signal?: AbortSignal): Promise<boolean> {
+    return call({ op: "find", key: this.key, analysis, span, typed }, signal);
+  }
+
+  /** Rows `rows` of what the find has found so far; null where there is none. */
+  found(hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null = null, signal?: AbortSignal): Promise<FoundPage | null> {
+    return call({ op: "found", key: this.key, hidden, conditions, rows, item }, signal);
   }
 
   /** Rows `lines` of analysis `analysis`'s text, each line as rows of `columns` characters at most

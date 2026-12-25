@@ -4096,6 +4096,255 @@ fn a_span_ahead_of_the_pass_waits_for_it_then_lists() {
     );
 }
 
+/// Runs `s`'s find to its end as the worker does, fetching each piece's plan into `held` before the
+/// find reads it; the bytes each piece fetched, and where it ended.
+fn find_over(s: &mut Session, held: &Held, bytes: &[u8]) -> Vec<(u64, f64)> {
+    let mut pieces = vec![];
+    for _ in 0..10_000 {
+        settle(s, |s| s.find_waits());
+        if s.finding()["over"] != false {
+            return pieces;
+        }
+        let to = std::cell::Cell::new(0.0);
+        let (fetched, _) = fetch_rounds(held, bytes, || {
+            let plan = s.find_plan().unwrap();
+            to.set(plan["to"].as_f64().unwrap_or(0.0));
+            plan
+        });
+        pieces.push((fetched, to.get()));
+        s.find_on(to.get() as i64);
+    }
+    panic!("never over: {}", s.finding());
+}
+
+/// The rows a find has found: each one's key and what it says.
+fn found_rows(s: &Session, hidden: &[u16]) -> Vec<(Value, String)> {
+    let page = s.found(hidden, false, 0..100_000, None);
+    let rows = page["rows"].as_array().unwrap();
+    assert_eq!(page["total"], rows.len());
+    (rows.iter())
+        .map(|r| (r["key"].clone(), r["label"].as_str().unwrap().to_owned()))
+        .collect()
+}
+
+/// `synthetic_recorded` with its channels in many blocks, bound with `with`, the window its pass
+/// is held for answered, and what the open fetched held.
+fn many_blocks(with: BindWith) -> (Arc<Served>, Arc<Held>, Session) {
+    static FILE: OnceLock<Vec<u8>> = OnceLock::new();
+    let bytes = FILE.get_or_init(|| recorded_every(&synthetic(2000, true), SYNTHETIC, 1 << 9));
+    let (served, held) = served(bytes.clone());
+    let channels = ["SWCLK".to_owned(), "SWDIO".to_owned()];
+    opened_reading(&held, bytes, &channels);
+    let mut s = Session::bind_with(Arc::clone(&held), &tables(SYNTHETIC), vec![], with).unwrap();
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.0);
+    fetch_plan(&s, &held, bytes, &w);
+    s.window(&w).unwrap();
+    settled_answer(&mut s);
+    settle(&mut s, |_| false);
+    (served, held, s)
+}
+
+/// A find reads the capture in pieces of no more bytes than asked for, each fetched before it is
+/// read; and finds what one piece over the whole does, matches that lie in two pieces' blocks too.
+#[test]
+fn a_find_reads_only_what_its_plans_fetched_and_finds_across_its_pieces() {
+    let whole = {
+        let (served, held, mut s) = many_blocks(BindWith::default());
+        assert!(s.find(0, None, "ap ok dp ok"));
+        let pieces = find_over(&mut s, &held, &served.bytes);
+        assert_eq!(pieces.len(), 1, "{pieces:?}");
+        found_rows(&s, &[])
+    };
+    // Each AP read with the RDBUFF read after it.
+    assert_eq!(whole.len(), 2000);
+    let with = BindWith {
+        find_bytes: 16 << 10,
+        ..BindWith::default()
+    };
+    let (served, held, mut s) = many_blocks(with);
+    let reads = served.count.load(Ordering::Relaxed);
+    assert!(s.find(0, None, "ap ok dp ok"));
+    let pieces = find_over(&mut s, &held, &served.bytes);
+    assert!(pieces.len() > 4, "{pieces:?}");
+    assert!(pieces.iter().all(|p| p.0 <= 16 << 10), "{pieces:?}");
+    assert_eq!(
+        served.count.load(Ordering::Relaxed),
+        reads,
+        "read before it was fetched: {:?}",
+        served.reads.lock().unwrap()
+    );
+    assert_eq!(found_rows(&s, &[]), whole);
+}
+
+/// While a view's window derives, a find begins no piece, fetched or not.
+#[test]
+fn a_find_lets_the_window_go_first() {
+    let with = BindWith {
+        find_bytes: 16 << 10,
+        ..BindWith::default()
+    };
+    let (served, held, mut s) = many_blocks(with);
+    assert!(s.find(0, None, "read"));
+    settle(&mut s, |s| s.find_waits());
+    let plan = s.find_plan().unwrap();
+    for r in plan["ranges"].as_array().unwrap() {
+        let (o, l) = (r[0].as_u64().unwrap(), r[1].as_u64().unwrap());
+        held.add(o, served.bytes[o as usize..(o + l) as usize].to_vec());
+    }
+    s.window(&window(40_000_000, 40_100_000, 1200.0)).unwrap();
+    s.find_on(plan["to"].as_f64().unwrap() as i64);
+    let mut steps = 0;
+    while s.deriving() {
+        s.step(&mut || false).unwrap();
+        steps += 1;
+        assert!(
+            !s.deriving() || s.finding()["at"] == 0.0,
+            "the find went on after {steps} steps, the window underived"
+        );
+    }
+    assert!(steps > 0);
+    // A piece that waits for the List's span begins once that is let go.
+    settle(&mut s, |s| s.find_waits());
+    let plan = || s.find_plan().unwrap();
+    fetch_rounds(&held, &served.bytes, plan);
+    let to = plan()["to"].as_f64().unwrap();
+    s.list_span(SpanFor::List, 0, Some(10_000_000..10_100_000))
+        .unwrap();
+    s.find_on(to as i64);
+    assert!(s.finding()["at"].as_f64().unwrap() < to);
+    s.list_span(SpanFor::List, 0, None).unwrap();
+    settle(&mut s, |s| s.find_waits());
+    assert_eq!(s.finding()["at"], to);
+    find_over(&mut s, &held, &served.bytes);
+    assert_eq!(found_rows(&s, &[]).len(), 4000);
+}
+
+/// Text typed while a find runs replaces it: the rows are the last text's alone, and none are
+/// looked for where nothing is typed.
+#[test]
+fn the_last_text_typed_is_the_one_found() {
+    let with = BindWith {
+        find_bytes: 16 << 10,
+        ..BindWith::default()
+    };
+    let (served, held, mut s) = many_blocks(with);
+    assert!(s.find(0, None, "read"));
+    settle(&mut s, |s| s.find_waits());
+    let n = s.finding()["n"].clone();
+    fetch_rounds(&held, &served.bytes, || s.find_plan().unwrap());
+    let to = s.find_plan().unwrap()["to"].as_f64().unwrap();
+    s.find_on(to as i64);
+    settle(&mut s, |s| s.find_waits());
+    assert!(!found_rows(&s, &[]).is_empty());
+    assert!(s.find(0, None, "0x23000012"));
+    assert_ne!(s.finding()["n"], n);
+    assert_eq!(found_rows(&s, &[]), []);
+    find_over(&mut s, &held, &served.bytes);
+    let rows = found_rows(&s, &[]);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].1.starts_with("Write"), "{rows:?}");
+    assert!(!s.find(0, None, "  "));
+    assert_eq!(s.finding(), Value::Null);
+    assert_eq!(s.found(&[], false, 0..10, None), Value::Null);
+    assert_eq!(s.find_plan().unwrap()["to"], Value::Null);
+}
+
+/// A changed setting finds the same text again over the analyses as they now decode, as does a
+/// recipe bound afresh; and one that leaves the analysis out drops the find.
+#[test]
+fn a_changed_decode_finds_again() {
+    let (served, held, mut s) = many_blocks(BindWith::default());
+    s.find(0, None, "read");
+    find_over(&mut s, &held, &served.bytes);
+    let before = found_rows(&s, &[]);
+    assert_eq!(before.len(), 4000);
+    let n = s.finding()["n"].clone();
+    s.set_recipe(&with_turnaround(SYNTHETIC, 2)).unwrap();
+    assert_ne!(s.finding()["n"], n);
+    assert_eq!(s.finding()["found"], 0);
+    find_over(&mut s, &held, &served.bytes);
+    assert_ne!(found_rows(&s, &[]), before, "read on another turnaround");
+    s.set_recipe(&with_turnaround(SYNTHETIC, 1)).unwrap();
+    find_over(&mut s, &held, &served.bytes);
+    assert_eq!(found_rows(&s, &[]), before);
+    s.set_shape(vec![shaped("SWCLK", 0, Some((24_000_000, 48_000_000)))])
+        .unwrap();
+    find_over(&mut s, &held, &served.bytes);
+    let kept = found_rows(&s, &[]).len();
+    assert!(kept > 1000 && kept < 3000, "{kept} in the half kept");
+    s.change(&json!({"remove": 0})).unwrap();
+    assert_eq!(s.finding(), Value::Null);
+}
+
+/// The rows of a find as the List shows them: a page of them, the line over them, the row of the
+/// item asked about, and the kinds left out; over a span, only what meets it.
+#[test]
+fn a_finds_rows_come_as_the_lists_do() {
+    let (served, held, mut s) = many_blocks(BindWith::default());
+    s.find(0, None, "write");
+    let page = s.found(&[], false, 0..10, None);
+    assert_eq!(page["total"], 0);
+    assert_eq!(page["line"], "None found, 0 %");
+    find_over(&mut s, &held, &served.bytes);
+    let page = s.found(&[], false, 1..3, None);
+    assert_eq!(page["line"], "3 found in the whole capture");
+    assert_eq!(page["says"], Value::Null);
+    assert_eq!(page["total"], 3);
+    let rows = page["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0]["start"].as_f64() < rows[1]["start"].as_f64());
+    let key: Key = serde_json::from_value(rows[1]["key"].clone()).unwrap();
+    assert_eq!(s.found(&[], false, 0..1, Some(key))["row"], 2);
+    let kind = rows[0]["key"]["kind"].as_u64().unwrap() as u16;
+    let hidden = s.found(&[kind], false, 0..10, None);
+    assert_eq!(hidden["total"], 0);
+    assert_eq!(hidden["line"], "None found in the whole capture");
+    assert_eq!(s.found(&[], true, 0..10, None)["total"], 0, "none marked");
+    s.find(0, Some(MIDDLE), "read");
+    find_over(&mut s, &held, &served.bytes);
+    let page = s.found(&[], false, 0..1000, None);
+    let rows = page["rows"].as_array().unwrap();
+    assert!(!rows.is_empty() && rows.len() < 40, "{}", rows.len());
+    assert_eq!(page["line"], format!("{} found in the span", rows.len()));
+    let meets = |r: &Value| {
+        r["start"].as_f64().unwrap() < MIDDLE.end as f64
+            && r["frameEnd"].as_f64().unwrap() > MIDDLE.start as f64
+    };
+    assert!(rows.iter().all(meets));
+}
+
+/// Without a decode record a find reads right behind the pass, which reads every block once: it
+/// asks for nothing of its own.
+#[test]
+fn a_find_behind_the_pass_fetches_nothing_of_its_own() {
+    let bytes = synthetic(2000, true);
+    // Asked for once the pass has come some way, less than a piece ahead of it.
+    let reads = |typed: &str| {
+        let (served, held) = served(bytes.clone());
+        let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+        s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+        for _ in 0..60 {
+            s.step(&mut || false).unwrap();
+        }
+        assert!(s.progress()[0]["items"].as_u64() > Some(100));
+        if s.find(0, None, typed) {
+            let plan = s.find_plan().unwrap();
+            let to = plan["to"].as_f64().unwrap();
+            assert_eq!(plan["ranges"], json!([]));
+            assert!(to > 48_000_000.0, "to the end, past {to}");
+            s.find_on(to as i64);
+        }
+        let pieces = find_over(&mut s, &held, &bytes);
+        let found = s.finding()["found"].clone();
+        let reads = served.reads.lock().unwrap();
+        let read: usize = reads.iter().map(|r| r.1).sum();
+        (found, pieces.iter().map(|p| p.0).sum::<u64>(), read)
+    };
+    let (none, _, alone) = reads("");
+    assert_eq!(none, Value::Null);
+    assert_eq!(reads("read"), (json!(4000), 0, alone));
+}
+
 /// An analysis's form saves its ports and settings as one change: both made, or the whole
 /// refused, saying why, the analysis as it was. A form that moves no port changes the settings
 /// alone.

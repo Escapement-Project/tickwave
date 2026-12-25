@@ -462,7 +462,7 @@ chooses the analysis. The next chooses what it lists:
 - the selection, or the span from cursor A to cursor B, while one is placed;
 - the selected session, or another item of a summary kind, while one is selected.
 
-![The panel's List tab on a view decoding SWD and ADIv5: the dropdowns SWD and "the window", the button "Kinds: all 12", and the first transfer's rows, each with its start, kind and label, from "377.094557 ms transfer Read DP 0x00: OK, 0x6BA02477" on](img/viewer/list-day.webp)
+![The panel's List tab on a view decoding SWD and ADIv5: the dropdowns SWD and "the window", the button "Kinds: all 12", the empty Find box, and the first transfer's rows, each with its start, kind and label, from "377.094557 ms transfer Read DP 0x00: OK, 0x6BA02477" on](img/viewer/list-day.webp)
 
 For a span, the decoder decodes that span for the List alone, exactly, wherever the view is, and
 the List says how far it has got. It decodes at most 150,000 items, counting those of every
@@ -475,8 +475,16 @@ filter it. Its first entry, marked only, shows only the items their tracks mark.
 many kinds show, as "Kinds: 3 of 12". A protocol's own errors, such as SWD's WAIT, are kinds of
 their own.
 
+To find something in the capture, type what its items say in the Find box. The List then shows each
+place that says so, wherever the view is, and the line over the rows counts them as the decoder reads
+on. You can type part of a label, or a value: `0x1A 0x20` finds a 0x1A with a 0x20 right after it on
+the same row of the track, and `"login"`, in quotes, finds the five bytes that spell it. If the List
+shows a span, it looks in that span alone, and Kinds narrows what it found. It stops at the first
+10,000. Escape empties the box, and the List goes back to what it showed.
+
 Click a row, or move to it with the arrow keys and press Enter, to select its item, and if the view
-doesn't show the item whole, it moves to it. The List's ⋯ menu has Copy the rows, and Download as
+doesn't show the item whole, it moves to it. Zoomed out, where the tracks only count their items, it
+zooms in to the item as well. The List's ⋯ menu has Copy the rows, and Download as
 `swd.tsv`, named after the analysis. Both give the rows the List shows as text: a line naming each
 column, then a row a line, tab-separated, with the item's start in milliseconds as a plain number,
 its kind, its label, and ! where its track marks it.
@@ -809,6 +817,7 @@ keys for a few seconds.
 | A decoded track's grip | ↑ ↓ | move the track up or down among its siblings |
 | The panel's tabs | ← → | go to the tab before or after |
 | The List's rows | ↑ ↓, Enter | move along the rows; select the row's item |
+| The List's Find box | Escape | empty it; when it's empty, give the focus back to the plot |
 | A ⋯ menu's button | Enter, ↓ ↑ | open the menu, at its first or its last item |
 | An open menu | ↑ ↓, Home, End, Enter | move along it; take the item lit |
 | A filtered list | typing, ↑ ↓, Enter | filter it; move along it; take the choice lit |

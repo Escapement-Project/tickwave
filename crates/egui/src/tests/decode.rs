@@ -2,6 +2,8 @@
 //! a zoomed-in one draws, letting go of the file and taking it again, and the widget over a
 //! graph, on tickwave's own SWD capture.
 
+mod find;
+
 use super::{finished, palette, until};
 use crate::decode::{Asked, Decode, DecodeOptions, DecodeState, Phase, Place, Progress, Running};
 use crate::{Graph, ViewState, Viewer, Window};

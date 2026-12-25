@@ -53,12 +53,22 @@ pub(super) struct Walk {
 }
 
 /// One wire analysis's chain, walked a piece at a time.
-struct Pieces {
-    root: usize,
+pub(super) struct Pieces {
+    pub root: usize,
     /// Each item starting before this on the axis is handed over.
-    at: i64,
+    pub at: i64,
     /// The chain deriving the piece from `at`, and where the piece ends on the axis.
-    deriving: Option<(WindowId, i64)>,
+    pub deriving: Option<(WindowId, i64)>,
+}
+
+impl Pieces {
+    pub fn new(root: usize, at: i64) -> Self {
+        Self {
+            root,
+            at,
+            deriving: None,
+        }
+    }
 }
 
 impl Walk {
@@ -118,11 +128,7 @@ impl Running {
         waiting.sort_unstable();
         waiting.dedup();
         let pieces = (roots.into_iter())
-            .map(|root| Pieces {
-                root,
-                at: axis.start,
-                deriving: None,
-            })
+            .map(|root| Pieces::new(root, axis.start))
             .collect();
         self.walk = Some(Walk {
             axis,
@@ -235,39 +241,57 @@ impl Running {
         });
         w.waiting = waiting;
         let mut pieces = std::mem::take(&mut w.pieces);
-        let result = (pieces.iter_mut()).try_for_each(|p| self.piece_on(w, p));
+        let result = (pieces.iter_mut()).try_for_each(|p| {
+            self.piece_taken(p, |k, lane, items, piece| {
+                let paints = w.painting.contains(&k);
+                take_items(w, k, lane, items, piece, paints, false);
+            });
+            self.piece_next(p, w.axis.end)
+        });
         w.pieces = pieces;
         result
     }
 
-    /// Takes in piece `p`'s chain once it is derived and lets it go, then derives its next piece
-    /// where the counts reach one.
-    fn piece_on(&mut self, w: &mut Walk, p: &mut Pieces) -> Result<(), String> {
+    /// Hands `take` the items of piece `p` once its chain is derived, each of the chain's lanes'
+    /// with the piece on the axis, and lets the chain go.
+    pub(super) fn piece_taken(
+        &mut self,
+        p: &mut Pieces,
+        mut take: impl FnMut(usize, &Lane, &BTreeMap<Id, Item>, &Range<i64>),
+    ) {
         let root = p.root;
-        if let Some((id, end)) = p.deriving {
-            let until = self.lanes[root].map.first_at(end);
-            let derived = (self.lanes.iter().filter(|l| l.root == root)).all(|l| {
-                (self.host.window_run(id, l.id))
-                    .is_some_and(|r| r.over() || r.start_frontier() >= until)
-            });
-            if !derived {
-                return Ok(());
-            }
-            let piece = p.at..end;
-            for k in (0..self.lanes.len()).filter(|&k| self.lanes[k].root == root) {
-                let lane = &self.lanes[k];
-                let paints = w.painting.contains(&k);
-                if let Some(run) = self.host.window_run(id, lane.id) {
-                    take_items(w, k, lane, run.store().items(), &piece, paints, false);
-                }
-            }
-            self.host.retire(id);
-            (p.at, p.deriving) = (end, None);
+        let Some((id, end)) = p.deriving else {
+            return;
+        };
+        let until = self.lanes[root].map.first_at(end);
+        let derived = (self.lanes.iter().filter(|l| l.root == root)).all(|l| {
+            (self.host.window_run(id, l.id))
+                .is_some_and(|r| r.over() || r.start_frontier() >= until)
+        });
+        if !derived {
+            return;
         }
-        if p.at >= w.axis.end {
+        self.close_summaries(id);
+        let piece = p.at..end;
+        for (k, lane) in self.lanes.iter().enumerate() {
+            if lane.root == root
+                && let Some(run) = self.host.window_run(id, lane.id)
+            {
+                take(k, lane, run.store().items(), &piece);
+            }
+        }
+        self.host.retire(id);
+        (p.at, p.deriving) = (end, None);
+    }
+
+    /// Derives piece `p`'s next one towards `to` on the axis, where none is being derived and the
+    /// counts reach one.
+    pub(super) fn piece_next(&mut self, p: &mut Pieces, to: i64) -> Result<(), String> {
+        let root = p.root;
+        if p.deriving.is_some() || p.at >= to {
             return Ok(());
         }
-        let Some(end) = self.piece_end(root, p.at, w.axis.end) else {
+        let Some(end) = self.piece_end(root, p.at, to) else {
             return Ok(());
         };
         let map = self.lanes[root].map;
@@ -401,7 +425,7 @@ pub(super) mod tests {
     };
     use escapement_tickwave_view::{Bytes, Cache, Recording};
 
-    const WIRE: &str = "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+    pub(in crate::decoding) const WIRE: &str = "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
                         inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
 
     /// An SWD transfer's bits, one turnaround cycle and an OK acknowledge, then two idle bits: 48
@@ -491,7 +515,11 @@ pub(super) mod tests {
     }
 
     /// `recipe` bound over `rec`.
-    fn bound_to(rec: &Arc<Recording>, recipe: &str, options: &DecodeOptions) -> Running {
+    pub(in crate::decoding) fn bound_to(
+        rec: &Arc<Recording>,
+        recipe: &str,
+        options: &DecodeOptions,
+    ) -> Running {
         let rec = rec.clone();
         let open = move || -> Result<Arc<Recording>, BindFailure> { Ok(rec.clone()) };
         let registry = escapement_tickwave_decoders::recipe::registry();

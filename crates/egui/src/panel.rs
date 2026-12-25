@@ -25,7 +25,9 @@
 //! dropdown the graph's selection, the span from the host's cursor A to its B, or the selected
 //! session: the decode decodes that span for the List alone, whatever the plot shows, and the List
 //! says how far it has come, that it waits for the pass to count the span, or that the span holds
-//! more items than it lists.
+//! more items than it lists. With something typed in its Find box, the List shows what matches
+//! that in place of the window's items: over the whole capture, or over the span it lists. The
+//! line over the rows says how many there are and how far the decode has looked.
 //!
 //! The Text tab joins the bytes of an analysis whose schema declares a kind's text, chosen from a
 //! dropdown where several do, into lines, each after its start: a line ends at a newline, shown as
@@ -42,7 +44,7 @@
 //! is active, stopping at either end, and Enter selects the active row as a click does; its rows
 //! take clicks, not the focus. The Text is one Tab stop too, which the same keys scroll. In a
 //! decode view, Escape in the panel gives the plot the focus, unless it closes a popup or menu
-//! there.
+//! there or empties the Find box.
 //!
 //! The panel holds the decode's results alone: the decoders are set in the decoder dialog, which a
 //! track's name and the host's menu open (`Decode::menu`). With nothing decoded, Selected says how
@@ -61,14 +63,19 @@ use std::ops::Range;
 
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
-    Align, Align2, Button, CollapsingHeader, ComboBox, EventFilter, Grid, Key, Layout, Modifiers,
-    Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
-    Widget, WidgetInfo, pos2, vec2,
+    Align, Align2, Button, CollapsingHeader, ComboBox, EventFilter, Grid, Key, Label, Layout,
+    Modifiers, Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind,
+    TextEdit, Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
-use escapement_tickwave_present::decoding::{Listing, SpanFor, list_empty, span_says, text_empty};
+use escapement_tickwave_present::decoding::{
+    Finding, Listing, SpanFor, list_empty, span_says, text_empty,
+};
+use escapement_tickwave_present::find::{Match, Query};
 use escapement_tickwave_present::selected::{self, Panelled, Selected, span_of};
-use escapement_tickwave_present::{self as present, Found, Index, Labels, Line, Row, wrapped};
+use escapement_tickwave_present::{
+    self as present, Found, Index, Labels, Line, Row, Shown, wrapped,
+};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
@@ -84,6 +91,9 @@ pub use escapement_tickwave_present::{LINE_AT_MOST, READ_AT_MOST};
 const CONTROL: f32 = 24.0;
 /// A list row's height.
 const ROW: f32 = 18.0;
+/// What the Find box takes, as its tip says.
+const FIND_TAKES: &str = "Items side by side that hold these words, such as 0x1A 0x20. \
+                          \"Text\" in quotes is its bytes.";
 
 /// One analysis as the panel reads it: its id, which its items' citations name it by, its name,
 /// its schema, the labels its track draws it with, its store, the analysis it is stacked on, by
@@ -174,6 +184,89 @@ pub(crate) struct Spanned {
     index: Index,
 }
 
+/// What the Find box asks the decode for: a query over a span of the axis, among the items of the
+/// analysis at place `lane`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Sought {
+    pub query: Query,
+    pub lane: usize,
+    pub axis: Range<i64>,
+}
+
+/// The rows the List shows: items of a store, or what the Find box finds.
+enum Rows<'s> {
+    Items(Shown<'s>, &'s Store),
+    Found(Vec<&'s Match>),
+}
+
+/// One of them: the item it selects, the span it lights, and what it reads.
+struct Written {
+    id: Id,
+    span: Span,
+    row: Row,
+}
+
+impl Rows<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Items(shown, _) => shown.len(),
+            Self::Found(found) => found.len(),
+        }
+    }
+
+    /// The item that row `k` selects.
+    fn id(&self, k: usize) -> Option<Id> {
+        match self {
+            Self::Items(shown, _) => shown.rows(k..k + 1).first().copied(),
+            Self::Found(found) => found.get(k).map(|m| m.id),
+        }
+    }
+
+    /// The row that selects item `id`.
+    fn place(&self, id: Id) -> Option<usize> {
+        match self {
+            Self::Items(shown, _) => shown.row(id),
+            Self::Found(found) => found.iter().position(|m| m.id == id),
+        }
+    }
+
+    /// Rows `range`, each with its place, of analysis `an`'s items; `kinds` where they name them.
+    fn written(
+        &self,
+        range: Range<usize>,
+        an: &Analysis<'_>,
+        timebase: Ratio,
+        kinds: bool,
+    ) -> Vec<(usize, Written)> {
+        let span = |start, end: Option<Tick>| Span {
+            start,
+            end: end.unwrap_or(start),
+        };
+        match self {
+            Self::Items(shown, store) => {
+                let items = store.items();
+                let ids = range.clone().zip(shown.rows(range));
+                ids.filter_map(|(k, id)| {
+                    let i = items.get(&id)?;
+                    let row = Row::of(an.schema, an.labels, items, i, &an.map, timebase, kinds);
+                    let span = span(i.start, i.end);
+                    Some((k, Written { id, span, row }))
+                })
+                .collect()
+            }
+            Self::Found(found) => {
+                let of = range.clone().zip(&found[range]);
+                of.map(|(k, m)| {
+                    let row = m.row(an.schema, &an.map, timebase, kinds);
+                    let (id, span) = (m.id, span(m.start, m.end));
+                    (k, Written { id, span, row })
+                })
+                .collect()
+            }
+        }
+    }
+}
+
 /// The window decoded for the Text, where the tracks count its items.
 #[derive(Clone, Debug)]
 pub(crate) struct Texted {
@@ -212,12 +305,19 @@ pub(crate) struct Spans<'a> {
     /// The most items a span may hold (`Running::list_at_most`).
     pub at_most: u64,
     /// Whether the window counts each analysis's items rather than holding them, by its place.
-    pub counted: Vec<bool>,
+    pub counted: &'a [bool],
     /// What the List and the Text say in place of nothing, of each analysis whose decoder stopped
     /// before the window's end, by its place, and of the span's before that ends
     /// (`Running::stopped_before`).
     pub stopped: Vec<Option<String>>,
     pub span_stopped: Option<String>,
+    /// The Find box's find, the line over its rows for as many as show of it
+    /// (`Running::find_line`), and why it looked no further (`Running::find_short`).
+    pub finding: Option<&'a Finding>,
+    pub find_line: &'a dyn Fn(usize) -> Option<String>,
+    pub find_short: Option<String>,
+    /// What the box asked of the decode this frame: to find that, or with none, to let its find go.
+    pub find: &'a mut Option<Option<Sought>>,
     /// What a tab asked of the decode this frame: a span of an analysis's chain decoded for it, or
     /// with none, the span decoded let go. A span the decode refuses puts the List back on the
     /// window (`PanelState::span`).
@@ -327,6 +427,15 @@ pub struct PanelState {
     read_at: Option<u64>,
     /// The span the List lists in place of the window, where it lists one.
     pub(crate) span: Option<Spanned>,
+    /// What is typed in the List's Find box, and what the decode was last asked to find for it.
+    find: String,
+    sought: Option<Sought>,
+    /// Why the decode didn't look for it.
+    pub(crate) unsought: Option<String>,
+    /// The find is one just asked for: its rows start from their top.
+    find_fresh: bool,
+    /// The focus was in the Find box as the last frame ended, as `focus_in` has it of the panel.
+    find_focused: bool,
     /// The window as decoded for the Text, while that tab shows and the tracks count its items.
     pub(crate) windowed: Option<Texted>,
     /// The reader asked to zoom to the selected item; its host takes it.
@@ -374,9 +483,10 @@ impl PanelState {
     }
 
     /// Lets go of what it read of each analysis and what it selected: for analyses bound anew,
-    /// whose places no longer hold the same ones.
+    /// whose places no longer hold the same ones. What the Find box holds is looked for again.
     pub(crate) fn forget(&mut self) {
         *self = PanelState {
+            find: std::mem::take(&mut self.find),
             tab: self.tab,
             collapsed: self.collapsed,
             export_enabled: self.export_enabled,
@@ -693,82 +803,98 @@ impl<'a> Panel<'a> {
                 .on_hover_text("More for the List");
             });
         });
+        let found = (spans.as_mut()).and_then(|spans| self.find_box(ui, listed, spans));
         ui.separator();
-        let hidden: Vec<KindId> = (self.state.hidden.iter())
-            .filter(|(b, _)| *b == listed)
-            .map(|&(_, k)| k)
-            .collect();
-        let (index, store) = match (&self.state.span, &spans) {
-            (Some(span), Some(spans)) => {
-                // Its length to the analysis's times' resolution, as `Running::span_line` gives
-                // the web's. In the frame the span is chosen, before the decode has it, its line
-                // starts from none.
-                let ticks = span.axis.end - span.axis.start;
-                let length =
-                    format_interval(ticks, self.timebase, self.analyses[span.lane].map.m());
-                let read = span.index.read();
-                let listing = spans.listing.filter(|_| spans.tab == Some(SpanFor::List));
-                let says = span_says(SpanFor::List, listing, read, &length, spans.at_most);
-                if let Some(says) = says {
-                    ui.label(self.quiet(says));
+        let hidden = self.hidden(listed);
+        let kinds = schema.kinds.len().saturating_sub(hidden.len()) > 1;
+        let finding = found.is_some();
+        let (rows, none) = match found {
+            Some(found) => {
+                if let Some(spans) = &spans {
+                    self.find_line(ui, spans, found.len());
+                }
+                let short = spans.as_ref().and_then(|s| s.find_short.clone());
+                (Rows::Found(found), short)
+            }
+            None => {
+                let (index, store) = match (&self.state.span, &spans) {
+                    (Some(span), Some(spans)) => {
+                        // Its length to the analysis's times' resolution, as `Running::span_line`
+                        // gives the web's. In the frame the span is chosen, before the decode has
+                        // it, its line starts from none.
+                        let ticks = span.axis.end - span.axis.start;
+                        let length =
+                            format_interval(ticks, self.timebase, self.analyses[span.lane].map.m());
+                        let read = span.index.read();
+                        let listing = spans.listing.filter(|_| spans.tab == Some(SpanFor::List));
+                        let says = span_says(SpanFor::List, listing, read, &length, spans.at_most);
+                        if let Some(says) = says {
+                            ui.label(self.quiet(says));
+                            return;
+                        }
+                        let Some(store) = spans.store else {
+                            return;
+                        };
+                        (&span.index, store)
+                    }
+                    _ => (&self.state.indexes[listed], self.analyses[listed].store),
+                };
+                let (span, counted) = (
+                    self.state.span.is_some(),
+                    (spans.as_ref()).is_some_and(|s| s.counted.get(listed) == Some(&true)),
+                );
+                // Rows only once its store is read through, so none come in above those shown.
+                if !index.read() {
+                    if let Some(reading) = list_empty(false, 0, span, counted) {
+                        ui.label(self.quiet(reading));
+                    }
                     return;
                 }
-                let Some(store) = spans.store else {
-                    return;
-                };
-                (&span.index, store)
+                let mut shown = index.shown(&hidden, self.state.conditions);
+                if let (None, Some(spans)) = (&self.state.span, &spans) {
+                    let map = &self.analyses[listed].map;
+                    shown = shown.within(index.meeting(store, map, &spans.window));
+                }
+                let none = list_empty(true, shown.len(), span, counted).map(|none| {
+                    let stopped = (spans.as_ref()).and_then(|s| match span {
+                        true => s.span_stopped.clone(),
+                        false => s.stopped.get(listed)?.clone(),
+                    });
+                    stopped.unwrap_or(none.into())
+                });
+                (Rows::Items(shown, store), none)
             }
-            _ => (&self.state.indexes[listed], self.analyses[listed].store),
         };
-        let (span, counted) = (
-            self.state.span.is_some(),
-            (spans.as_ref()).is_some_and(|s| s.counted.get(listed) == Some(&true)),
-        );
-        // Rows only once its store is read through, so none come in above those shown.
-        if !index.read() {
-            if let Some(reading) = list_empty(false, 0, span, counted) {
-                ui.label(self.quiet(reading));
-            }
-            return;
-        }
-        let mut shown = index.shown(&hidden, self.state.conditions);
-        if let (None, Some(spans)) = (&self.state.span, &spans) {
-            let map = &self.analyses[listed].map;
-            shown = shown.within(index.meeting(store, map, &spans.window));
-        }
-        let total = shown.len();
-        let kinds = schema.kinds.len().saturating_sub(hidden.len()) > 1;
+        let total = rows.len();
         if let Some(output) = output {
             let an = &self.analyses[listed];
-            let items = store.items();
-            let (map, timebase) = (&an.map, self.timebase);
-            let rows = (shown.rows(0..total).into_iter())
-                .filter_map(|id| items.get(&id))
-                .map(|i| Row::of(an.schema, an.labels, items, i, map, timebase, kinds).tabbed());
+            let written = rows.written(0..total, an, self.timebase, kinds);
             let text: String = std::iter::once(Row::header(kinds).to_owned())
-                .chain(rows)
+                .chain(written.iter().map(|(_, w)| w.row.tabbed()))
                 .map(|l| l + "\n")
                 .collect();
             let name = export_name(an.id, ".tsv", "items.tsv");
             output.write(ui.ctx(), &mut self.state.export, name, text);
         }
-        if let Some(none) = list_empty(true, total, span, counted) {
-            let stopped = (spans.as_ref()).and_then(|s| match span {
-                true => s.span_stopped.clone(),
-                false => s.stopped.get(listed)?.clone(),
-            });
-            ui.label(self.quiet(stopped.unwrap_or(none.into())));
+        if total == 0 {
+            if let Some(none) = none {
+                ui.label(self.quiet(none));
+            }
             return;
         }
         let gap = ui.spacing().item_spacing.y;
-        let mut scroll = (ScrollArea::vertical())
-            .auto_shrink(false)
-            .id_salt(("panel list", listed));
+        let mut scroll =
+            (ScrollArea::vertical())
+                .auto_shrink(false)
+                .id_salt(("panel list", listed, finding));
+        if finding && std::mem::take(&mut self.state.find_fresh) {
+            scroll = scroll.vertical_scroll_offset(0.0);
+        }
         // A new selection scrolls the list to it, near the middle.
         if self.state.selected != self.state.scrolled {
             if let Some((a, id)) = self.state.selected
                 && a == listed
-                && let Some(k) = shown.row(id)
+                && let Some(k) = rows.place(id)
             {
                 // Within the list's extent, so the area has no overscroll to spring back from.
                 let view = ui.available_height();
@@ -782,10 +908,10 @@ impl<'a> Panel<'a> {
         // where none is active, and Enter selects it, as the web view's List does.
         let picked = (self.state.selected)
             .filter(|(a, _)| *a == listed)
-            .and_then(|(_, id)| shown.row(id));
+            .and_then(|(_, id)| rows.place(id));
         let mut active = (self.state.active)
             .filter(|(a, _)| *a == listed)
-            .and_then(|(_, id)| shown.row(id));
+            .and_then(|(_, id)| rows.place(id));
         let list = UiBuilder::new()
             .id_salt(("panel list box", listed))
             .sense(Sense::focusable_noninteractive())
@@ -816,7 +942,7 @@ impl<'a> Panel<'a> {
                 ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
                 match list_key(ui, active.or(picked), total, rows_shown(view, gap)) {
                     Some(Listed::Pick(k)) => {
-                        *go = shown.rows(k..k + 1).first().map(|&id| (listed, id));
+                        *go = rows.id(k).map(|id| (listed, id));
                     }
                     Some(Listed::Move(k)) => {
                         active = Some(k);
@@ -830,14 +956,13 @@ impl<'a> Panel<'a> {
             let mut clicked = false;
             let mut active_node = None;
             let out = scroll.show_rows(ui, ROW, total, |ui, range| {
-                for (k, id) in range.clone().zip(shown.rows(range)) {
-                    let Some(item) = store.items().get(&id) else {
-                        continue;
-                    };
-                    let on = selected == Some((listed, id));
-                    let r = self.row(ui, listed, store, item, at, on, active == Some(k), lit, go);
+                let an = &self.analyses[listed];
+                for (k, written) in rows.written(range, an, self.timebase, kinds) {
+                    let picked = Some((listed, written.id));
+                    let r = self.row(ui, written, at, selected == picked, active == Some(k), lit);
                     if r.clicked() {
                         (active, clicked) = (Some(k), true);
+                        *go = picked;
                     }
                     if active == Some(k) {
                         active_node = Some(r.id);
@@ -860,9 +985,79 @@ impl<'a> Panel<'a> {
         if clicked {
             r.request_focus();
         }
-        self.state.active = active
-            .and_then(|k| shown.rows(k..k + 1).first().copied())
-            .map(|id| (listed, id));
+        self.state.active = active.and_then(|k| rows.id(k)).map(|id| (listed, id));
+        // A row picked is in view: it stays where it was picked.
+        if go.is_some() {
+            self.state.scrolled = *go;
+        }
+    }
+
+    /// The List's Find box. The matches among analysis `listed`'s items, a row each; None with
+    /// nothing typed.
+    fn find_box(
+        &mut self,
+        ui: &mut Ui,
+        listed: usize,
+        spans: &mut Spans<'a>,
+    ) -> Option<Vec<&'a Match>> {
+        let id = ui.make_persistent_id("panel find");
+        if self.state.find_focused
+            && !self.state.find.is_empty()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.state.find.clear();
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        let field = TextEdit::singleline(&mut self.state.find)
+            .id(id)
+            .hint_text("Find")
+            .desired_width(f32::INFINITY)
+            .return_key(None);
+        let field = ui.add(field).on_hover_text(FIND_TAKES);
+        // The tip describes the box; its name is Find.
+        (ui.ctx()).accesskit_node_builder(field.id, |n| {
+            n.set_label("Find");
+            n.set_description(FIND_TAKES);
+        });
+        self.state.find_focused = field.has_focus();
+        let over = (self.state.span.as_ref()).map_or(0..self.length, |s| s.axis.clone());
+        let want = Query::parse(&self.state.find).map(|query| Sought {
+            query,
+            lane: listed,
+            axis: over,
+        });
+        if want != self.state.sought {
+            self.state.find_fresh = true;
+            self.state.unsought = None;
+            self.state.sought.clone_from(&want);
+            *spans.find = Some(want.clone());
+            return want.map(|_| vec![]);
+        }
+        want?;
+        let hidden = self.hidden(listed);
+        let found = spans
+            .finding
+            .map(|f| f.rows(&hidden, self.state.conditions));
+        Some(found.unwrap_or_default())
+    }
+
+    /// The line over the rows of what the Find box finds, `rows` of them: how many there are and
+    /// how far it has looked, and as its tip, why no further.
+    fn find_line(&self, ui: &mut Ui, spans: &Spans<'_>, rows: usize) {
+        let says = (self.state.unsought.clone()).or((spans.find_line)(rows));
+        let line = Label::new(self.quiet(says.unwrap_or_default())).truncate();
+        let line = ui.add(line);
+        if let Some(short) = &spans.find_short {
+            line.on_hover_text(short);
+        }
+    }
+
+    /// The kinds the List leaves out of analysis `a`'s rows.
+    fn hidden(&self, a: usize) -> Vec<KindId> {
+        (self.state.hidden.iter())
+            .filter(|(b, _)| *b == a)
+            .map(|&(_, k)| k)
+            .collect()
     }
 
     /// The List's "Items over" dropdown: the window, and each span there is to list besides it, the
@@ -976,29 +1171,21 @@ impl<'a> Panel<'a> {
         }
     }
 
-    /// One list row of analysis `a`'s, from `store`: the item's start, its kind where `at` has a
-    /// column for it, its label, and a mark where it holds a condition. Washed where `active` or
-    /// under the pointer, ringed where `selected`; it takes clicks, not the focus.
-    #[expect(clippy::too_many_arguments, reason = "each is the row's own")]
+    /// One list row: its start, its kind where `at` has a column for it, its label, and a mark
+    /// where it is marked. Washed where `active` or under the pointer, which lights its span, and
+    /// ringed where `selected`; it takes clicks, not the focus.
     fn row(
         &self,
         ui: &mut Ui,
-        a: usize,
-        store: &Store,
-        item: &Item,
+        Written { span, row, .. }: Written,
         at: Columns,
         selected: bool,
         active: bool,
         lit: &mut Option<Span>,
-        go: &mut Option<(usize, Id)>,
     ) -> Response {
         let p = self.palette;
-        let an = &self.analyses[a];
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::CLICK);
-        let (items, kinds) = (store.items(), at.kind.is_some());
-        let (map, timebase) = (&an.map, self.timebase);
-        let row = Row::of(an.schema, an.labels, items, item, map, timebase, kinds);
         let named = row.line();
         let Row {
             time,
@@ -1014,10 +1201,7 @@ impl<'a> Panel<'a> {
             painter.rect_filled(rect, 0.0, p.wash);
         }
         if response.hovered() {
-            *lit = Some(Span {
-                start: item.start,
-                end: item.end.unwrap_or(item.start),
-            });
+            *lit = Some(span);
         }
         if selected {
             let ring = Stroke::new(1.0, p.ink);
@@ -1046,9 +1230,6 @@ impl<'a> Panel<'a> {
         job.wrap = TextWrapping::truncate_at_width(right - x(at.label).x);
         let label = painter.layout_job(job);
         painter.galley(x(at.label) - vec2(0.0, label.size().y / 2.0), label, p.ink);
-        if response.clicked() {
-            *go = Some((a, item.id));
-        }
         response
     }
 
