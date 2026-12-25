@@ -678,6 +678,8 @@ For Rust hosts, `Recipe::bind_rest` binds what it can and says what it left out,
 `annotations::Resolved::refused` says when none of it is the recording's to show. For a page,
 `resolveSidecar` and `readSidecar` still reject a sidecar with any problem.
 
+`tickwave convert` and `tickwave verify --against` name the `.sr` or `.vcd` file they can't read.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

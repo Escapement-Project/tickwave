@@ -16,7 +16,7 @@ use escapement_tickwave_import::{drift, merge};
 use tracing::info;
 
 use crate::TARGET;
-use crate::convert::capture_file;
+use crate::convert::{about, capture_file};
 use crate::progress::Bars;
 use crate::recording::{is_recording, read_footer};
 use crate::words::{Origin, describe_drift, origins};
@@ -55,7 +55,7 @@ fn capture(h: &Header, source: usize, against: &Path) -> Result<Recording> {
             against.display()
         ),
     };
-    let recording = capture.read(&wanted, rate, &Bars::default())?;
+    let recording = (capture.read(&wanted, rate, &Bars::default())).map_err(about(against))?;
     let units: Vec<(String, String)> = h
         .channels
         .iter()
