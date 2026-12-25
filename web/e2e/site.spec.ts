@@ -591,7 +591,7 @@ test("the docs' index lists each doc under its group, and leads to it", async ({
 test("each page names itself to a link preview and to search, by its title, its own name first, its description, its published address and the card", async ({ request, baseURL }) => {
   for (const [path, url, name] of [
     ["index.html", "https://escapement-project.github.io/tickwave/", "tickwave – Escapement Project"],
-    ["open.html", "https://escapement-project.github.io/tickwave/open.html", "Open sigrok, VCD and Saleae captures in your browser – tickwave"],
+    ["open.html", "https://escapement-project.github.io/tickwave/open.html", "Open sigrok, VCD, CSV and Saleae captures in your browser – tickwave"],
     ["docs/index.html", "https://escapement-project.github.io/tickwave/docs/", "Docs – tickwave – Escapement Project"],
     ["docs/format.html", "https://escapement-project.github.io/tickwave/docs/format.html", "Format – tickwave – Escapement Project"],
   ]) {

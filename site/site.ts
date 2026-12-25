@@ -76,7 +76,7 @@ async function dropped(data: DataTransfer): Promise<{ files: File[]; folder: str
 /** The most KiB a block aims for, as the command line's `--block-kib` takes. */
 const MAX_BLOCK_KIB = 2048;
 /** The ends of the names the page opens: a zip's files are taken by them. */
-const OPENED = [".tickwave", ".toml", ".jsonl", ".sr", ".vcd", ".bin"];
+const OPENED = [".tickwave", ".toml", ".jsonl", ".sr", ".vcd", ".bin", ".csv"];
 
 /** A capture's conversion: the recording, the codes found, how long it took, and the settings. */
 interface Conversion {
@@ -441,7 +441,7 @@ function openPage(): void {
       } else if (m.op === "unzipped") {
         end();
         if (m.files.length === 0) {
-          say(`${zip.name} holds nothing to open or convert: no .tickwave recording, and no capture (a Saleae export's .bin files, or a sigrok .sr or .vcd file).`);
+          say(`${zip.name} holds nothing to open or convert: no .tickwave recording, and no capture (a Saleae export's .bin files, a sigrok .sr file, or a .vcd or .csv file).`);
           return;
         }
         const files = [...rest, ...m.files];

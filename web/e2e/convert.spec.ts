@@ -80,7 +80,7 @@ test("a Saleae export's folder: its channels in number order, named and converte
   await page.getByLabel("Name for digital_4_0").fill("SWCLK");
   const saved = await save(page);
   await expect(page.locator("#save")).toHaveText("Save swd50-cut.tickwave");
-  await expect(page.locator("#found")).toHaveText("VTREF (12 bits) and I (10 bits) are stored exactly, as the capture's whole-number codes.");
+  await expect(page.locator("#found")).toHaveText("VTREF (12 bits) and I (10 bits) are stored exactly, as whole-number codes.");
   const native = cli(["saleae", join(DATA, "saleae/swd50-cut"), "--channel", "analog_0=VTREF", "--channel", "analog_1=I", "--channel", "digital_4_0=SWCLK", "--unit", "I=mA"]);
   expect(saved.equals(native), "the saved recording is the CLI's").toBe(true);
   // The recording saved opens, with its facts; Shape again brings the settings back as they were.
@@ -171,6 +171,31 @@ test("a dropped VCD file converts with every one-bit signal", async ({ page }) =
   const saved = await saveConverted(page);
   await expect(page.locator("#source")).toHaveText("demo-logic.vcd");
   expect(saved.equals(cli(["vcd", join(DATA, "import/demo-logic.vcd")])), "the saved recording is the CLI's").toBe(true);
+});
+
+test("a CSV file converts, and the list under it names a column whose times are uneven; one that can't be read is refused with the row and column", async ({ page }) => {
+  const dir = scratch("tickwave-csv-");
+  const table = (name: string, text: string) => {
+    writeFileSync(join(dir, name), text);
+    return join(dir, name);
+  };
+  await page.goto(PAGE);
+  const scope = table("scope.csv", "Time [ms],Trigger,VBUS (V),Temp (V)\n0,0,4.9,1.5\n0.5,1,5.1,\n1,1,5.0,1.6\n1.5,0,5.0,1.7\n");
+  await page.locator("#files").setInputFiles(scope);
+  const saved = await saveConverted(page);
+  await expect(page.locator("#source")).toHaveText("scope.csv");
+  await expect(page.locator("#source-facts")).toHaveText("a CSV table, with 2 channels tickwave can take.");
+  await expect(page.locator("#skipped")).toHaveText("Left out: Temp: its samples do not lie evenly in time, and an analog channel's have to.");
+  expect(saved.equals(cli(["csv", scope])), "the saved recording is the CLI's").toBe(true);
+
+  const problem = page.locator("#problem");
+  await page.locator("#files").setInputFiles(table("log.csv", "Time [s],D\n0,1\nend,0\n"));
+  await expect(problem).toHaveText('log.csv couldn\'t be read: row 3, column 1: "end" is no time, which is a number, such as 0.0015');
+  await page.locator("#files").setInputFiles(table("clock.csv", "When,D\n2026-12-25 10:00,1\n"));
+  await expect(problem).toHaveText(/^clock\.csv couldn't be read: row 2, column 1: "2026-12-25 10:00" is no time/);
+  await page.locator("#files").setInputFiles(table("uneven.csv", "Time [s],A\n0,1.5\n1,2.5\n5,1.5\n9,2.5\n"));
+  await expect(problem).toContainText("uneven.csv has no channels tickwave can take.");
+  await expect(problem).toContainText("A: its samples do not lie evenly in time");
 });
 
 test("says what is wrong: no capture, two captures, a file that is not one, and the form's own mistakes", async ({ page }) => {
@@ -340,7 +365,7 @@ test("a capture whose analog channels have no unit says so over the table, point
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
   await converted(page);
   await expect(page.locator("#source-facts")).toHaveText("a sigrok session, with 14 channels tickwave can take. A0 and A1 have no unit in the capture: type one under Unit to give their values one.");
-  await expect(page.locator("#found")).toHaveText("A0 (1 bit) is stored exactly, as the capture's whole-number codes. A1 is stored as 32-bit floating point, to about 7 significant digits.");
+  await expect(page.locator("#found")).toHaveText("A0 (1 bit) is stored exactly, as whole-number codes. A1 is stored as 32-bit floating point, to about 7 significant digits.");
   // Cursor A on the plot: each analog channel's line says it has no unit.
   const view = page.locator("#stage tickwave-view");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());

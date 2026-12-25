@@ -8,8 +8,8 @@ use crate::capture::MERGE_UNEDITED;
 use crate::source::{self, Hand, Item, Source};
 
 pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a .tickwave \
-                                recording, or convert a capture: a Saleae export's folder, or a \
-                                sigrok .sr or .vcd file.";
+                                recording, or convert a capture: a Saleae export's folder, a \
+                                sigrok .sr file, or a .vcd or .csv file.";
 /// What Logic 2's own capture, which it alone reads, is refused with.
 pub const LOGIC2_OWN: &str = "tickwave doesn't read Logic 2's own .sal files. In Logic 2, click \
                               Options at the bottom right, then Export Raw Data, choose the \
@@ -78,6 +78,10 @@ fn toml(name: &str) -> bool {
     ends(name, &[".toml"])
 }
 
+fn csv(name: &str) -> bool {
+    ends(name, &[".csv"])
+}
+
 /// `nothing`, or where Logic 2's own capture is among `names`, what to do about it.
 fn refused(names: &[String], nothing: &'static str) -> &'static str {
     if names.iter().any(|n| ends(n, &[".sal"])) {
@@ -88,7 +92,7 @@ fn refused(names: &[String], nothing: &'static str) -> &'static str {
 }
 
 const ZIP: &[&str] = &[".zip"];
-const CAPTURE: &[&str] = &[".sr", ".vcd", ".bin"];
+const CAPTURE: &[&str] = &[".sr", ".vcd", ".bin", ".csv"];
 
 /// The places in `names` of the names `test` passes.
 fn places(names: &[String], test: &dyn Fn(&str) -> bool) -> Vec<usize> {
@@ -114,7 +118,7 @@ pub fn taken(names: &[String], shown: Shown) -> Taken {
         }
         return Taken::Refuse(refused(names, NOTHING_HERE));
     }
-    let recordings = places(names, &|n| !sidecar(n));
+    let recordings = places(names, &|n| !sidecar(n) && !csv(n));
     let tomls: Vec<usize> = (sidecars.iter().copied())
         .filter(|&i| toml(&names[i]))
         .collect();
@@ -231,7 +235,7 @@ pub fn order(a: &str, b: &str) -> Ordering {
 }
 
 pub const ONE_CAPTURE: &str =
-    "Choose one capture at a time: a Saleae export's folder, or one .sr or .vcd file.";
+    "Choose one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.";
 
 /// A capture's kind, as the converter names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,6 +243,7 @@ pub enum Kind {
     Saleae,
     Sigrok,
     Vcd,
+    Csv,
 }
 
 /// A capture to convert: its kind, its files by their places in the set, and the name its
@@ -250,23 +255,25 @@ pub struct CaptureFiles {
     pub stem: String,
 }
 
-/// The capture the files named `names` hold, `folder` the folder or zip they came from: one .sr
-/// or .vcd file, named after itself, or a Saleae export's .bin files, named after their folder; or
-/// why the set isn't one capture.
+/// The capture the files named `names` hold, `folder` the folder or zip they came from: one .sr,
+/// .vcd or .csv file, named after itself, or a Saleae export's .bin files, named after their
+/// folder; or why the set isn't one capture. A .csv file beside any other capture is none of it.
 pub fn capture(names: &[String], folder: Option<&str>) -> Result<CaptureFiles, &'static str> {
     capture_of(names, folder, ONE_CAPTURE)
 }
 
-/// Of the files named `names` that a capture came with, a sidecar's, which it leaves out, each
-/// with why, as its list says of a channel it can't take.
+/// Of the files named `names` that a capture came with, those it leaves out, each with why, as its
+/// list says of a channel it can't take: a sidecar's, and a .csv file beside a capture of another
+/// kind.
 pub fn beside_capture(names: &[String]) -> Vec<(String, String)> {
-    (names.iter().filter(|n| sidecar(n)))
-        .map(|n| {
-            (
-                n.clone(),
-                "a sidecar opens only with the recording it names".into(),
-            )
-        })
+    let others = names.iter().any(|n| ends(n, CAPTURE) && !csv(n));
+    let why = |n: &str| match n {
+        n if sidecar(n) => Some("a sidecar opens only with the recording it names"),
+        n if others && csv(n) => Some("a .csv file converts on its own, so open it alone"),
+        _ => None,
+    };
+    (names.iter())
+        .filter_map(|n| Some((n.clone(), why(n)?.to_owned())))
         .collect()
 }
 
@@ -278,7 +285,11 @@ fn capture_of(
 ) -> Result<CaptureFiles, &'static str> {
     let at = |end: &str| places(names, &|n| ends(n, &[end]));
     let (sr, vcd, bin) = (at(".sr"), at(".vcd"), at(".bin"));
-    let singles = [sr.as_slice(), vcd.as_slice()].concat();
+    let csv = match sr.len() + vcd.len() + bin.len() {
+        0 => at(".csv"),
+        _ => Vec::new(),
+    };
+    let singles = [sr.as_slice(), vcd.as_slice(), csv.as_slice()].concat();
     if singles.len() > 1 || (singles.len() == 1 && !bin.is_empty()) {
         return Err(refuse);
     }
@@ -286,10 +297,10 @@ fn capture_of(
         let name = &names[one];
         // The extension is ASCII, so its length in bytes is its length in the name.
         let stem = &name[..name.len() - if sr.is_empty() { 4 } else { 3 }];
-        let kind = if sr.is_empty() {
-            Kind::Vcd
-        } else {
-            Kind::Sigrok
+        let kind = match (sr.is_empty(), vcd.is_empty()) {
+            (false, _) => Kind::Sigrok,
+            (true, false) => Kind::Vcd,
+            (true, true) => Kind::Csv,
         };
         return Ok(CaptureFiles {
             kind,
@@ -305,10 +316,10 @@ fn capture_of(
 }
 
 pub const NOTHING_TO_ADD: &str = "There's nothing here to add. Add a .tickwave recording, or a \
-                                  capture: a Saleae export's folder, or a sigrok .sr or .vcd \
-                                  file.";
+                                  capture: a Saleae export's folder, a sigrok .sr file, or a \
+                                  .vcd or .csv file.";
 pub const ONE_CAPTURE_TO_ADD: &str =
-    "Add one capture at a time: a Saleae export's folder, or one .sr or .vcd file.";
+    "Add one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.";
 
 /// What a set added to a merge brings, its files by their places in it.
 #[derive(Clone, Debug, PartialEq, Eq)]

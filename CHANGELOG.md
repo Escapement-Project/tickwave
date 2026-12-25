@@ -10,6 +10,10 @@ as one with uneven times, is left out by its name. `tickwave verify --against` c
 against the table. For Rust hosts, `import::csv` reads one, and `capture::Capture` has a variant for
 it.
 
+Both viewers open CSV files. Choose or drop one, and it converts first, as a VCD file does. A table
+that can't be read says which row and column stopped it, and the list of channels names each column
+left out, with why.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,

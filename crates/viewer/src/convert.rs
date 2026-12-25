@@ -141,12 +141,13 @@ pub fn convert(
     }
     let captured = match chosen.kind {
         Kind::Saleae => Captured::Saleae(inputs),
-        Kind::Sigrok | Kind::Vcd => {
+        Kind::Sigrok | Kind::Vcd | Kind::Csv => {
             let (_, input) = inputs.swap_remove(0);
             let name = first.to_owned();
             match chosen.kind {
                 Kind::Sigrok => Captured::Sigrok { name, input },
-                _ => Captured::Vcd { name, input },
+                Kind::Vcd => Captured::Vcd { name, input },
+                _ => Captured::Csv { name, input },
             }
         }
     };

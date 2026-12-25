@@ -32,7 +32,7 @@ fn listed<S: AsRef<str>>(names: &[S]) -> String {
 pub fn capture_name(kind: Kind, stem: &str, file: &str) -> String {
     match kind {
         Kind::Saleae => stem.to_owned(),
-        Kind::Sigrok | Kind::Vcd => file.to_owned(),
+        Kind::Sigrok | Kind::Vcd | Kind::Csv => file.to_owned(),
     }
 }
 
@@ -43,6 +43,7 @@ pub fn capture_facts<S: AsRef<str>>(kind: Kind, channels: usize, unitless: &[S])
         Kind::Saleae => "a Saleae Logic 2 binary export",
         Kind::Sigrok => "a sigrok session",
         Kind::Vcd => "a value change dump",
+        Kind::Csv => "a CSV table",
     };
     let channels = match channels {
         1 => "one channel".to_owned(),
@@ -105,7 +106,7 @@ pub fn no_channels(name: &str) -> String {
 pub fn unread(kind: Kind, file: &str, message: &str) -> String {
     match kind {
         Kind::Saleae => format!("The export couldn't be read: {message}"),
-        Kind::Sigrok | Kind::Vcd => format!("{file} couldn't be read: {message}"),
+        Kind::Sigrok | Kind::Vcd | Kind::Csv => format!("{file} couldn't be read: {message}"),
     }
 }
 
@@ -425,7 +426,7 @@ pub fn stored(codes: &[(String, Option<u8>)]) -> String {
     let mut said = Vec::new();
     if !exact.is_empty() {
         said.push(format!(
-            "{} {} stored exactly, as the capture's whole-number codes.",
+            "{} {} stored exactly, as whole-number codes.",
             listed(&exact),
             are(exact.len())
         ));
@@ -453,6 +454,7 @@ mod tests {
             "saleae" => Kind::Saleae,
             "sigrok" => Kind::Sigrok,
             "vcd" => Kind::Vcd,
+            "csv" => Kind::Csv,
             other => panic!("no kind {other}"),
         }
     }

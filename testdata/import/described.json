@@ -280,6 +280,50 @@
         "rateMissing": false
       },
       "note": "markers-1000.sr's digital channels."
+    },
+    {
+      "name": "marker.csv", "kind": "csv", "source": "import/marker.csv",
+      "expect": {
+        "channels": [
+          ["sequence", true, 500, ""],
+          ["millivolts", true, 500, ""],
+          ["nanoamps", true, 500, ""],
+          ["dio0", false, 0, null],
+          ["dio1", false, 0, null],
+          ["dio2", false, 0, null],
+          ["dio3", false, 99, null],
+          ["dio_gap", false, 0, null],
+          ["marker_number", true, 2, ""],
+          ["marker_lost", false, 1, null]
+        ],
+        "skipped": [
+          ["marker_label", "\"wake, read sensor\" in row 62, column 11 is no level and no number"]
+        ],
+        "rateMissing": false
+      },
+      "note": "verge's table of the capture marker.sr holds: a row for each of its 500 samples, dio3's edges as the session's, and two markers. Labels are text, so their column is left out, with the first cell that says so."
+    },
+    {
+      "name": "markers-1000.csv", "kind": "csv", "source": "import/markers-1000.csv",
+      "expect": {
+        "channels": [
+          ["sequence", true, 3007, ""],
+          ["millivolts", true, 3007, ""],
+          ["nanoamps", true, 3007, ""],
+          ["dio0", false, 0, null],
+          ["dio1", false, 0, null],
+          ["dio2", false, 0, null],
+          ["dio3", false, 602, null],
+          ["dio_gap", false, 0, null],
+          ["marker_lost", false, 0, null]
+        ],
+        "skipped": [
+          ["marker_number", "its samples do not lie evenly in time, and an analog channel's have to"],
+          ["marker_label", "\"debug step,0\" in row 253, column 11 is no level and no number"]
+        ],
+        "rateMissing": false
+      },
+      "note": "3,007 samples, and markers at uneven times: a column of numbers at those can't be an analog channel, so it is left out by its name."
     }
   ]
 }

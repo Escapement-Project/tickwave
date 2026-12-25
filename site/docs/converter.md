@@ -15,7 +15,7 @@
 - `repair` finishes a recording cut off before its end.
 - `recut` writes a recording that a recorder flushed often again, in blocks of the usual size.
 
-[The Open page](https://escapement-project.github.io/tickwave/open.html) converts and merges in a browser too, on the same code, though it doesn't take CSV files yet. `tickwave help`, or `--help` after any command, lists the options.
+[The Open page](https://escapement-project.github.io/tickwave/open.html) converts and merges in a browser too, on the same code. `tickwave help`, or `--help` after any command, lists the options.
 
 A command's status lines go to standard error. With `-v`, each has the time and a level in front, such as `2026-12-22T14:06:12.770716Z  INFO tickwave:`, and a command that makes a recording also gives its blocks, its content id and how long it took.
 
@@ -197,7 +197,7 @@ Add a capture or recording, under the view, takes another to merge with the one 
 
 To line a recording up with the others, drag the grip by its name sideways to move the whole recording in time, as `--align` does. While you drag, its alignment shows beside the pointer. An edge of it lands on another recording's edge within a few pixels as you drag, and within 24 pixels when you let go; hold Alt to move it freely. Hold the pointer at the view's edge, or past it, and the view scrolls that way, taking the recording with it. The list gives each recording a head with its alignment, which takes a time typed too, and Remove. A channel's own grip and bars work as they do for one capture, but a channel's own move lands on a whole number of its own instrument's ticks, as Save writes it. An alignment takes any tick of the merge. Save merges the recordings with the list's settings and opens the result, and the page says what the merge carried, left out or renamed.
 
-The capture stays in the browser. The page reads a Saleae export a slice at a time, so the export can be larger than the 4 GiB WebAssembly gives the converter. A sigrok file is read whole, and a VCD file's edges are all held in memory, so these have to fit. And the page converts on one thread, where the command line uses every core, so a large capture takes longer.
+The capture stays in the browser. The page reads a Saleae export a slice at a time, so the export can be larger than the 4 GiB WebAssembly gives the converter. A sigrok file is read whole, and a VCD file's edges and a CSV file's values are all held in memory, so these have to fit. And the page converts on one thread, where the command line uses every core, so a large capture takes longer.
 
 ## Merging recordings
 

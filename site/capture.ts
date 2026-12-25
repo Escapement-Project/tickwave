@@ -22,7 +22,7 @@ export const captureName = (kind: SourceKind, stem: string, file: string) => (ki
 /** What the capture is and how many channels it offers, and where an analog channel's capture gives
  * no unit, that one can be typed: `unitless` names those channels. */
 export function captureFacts(kind: SourceKind, channels: number, unitless: readonly string[]): string {
-  const what = kind === "saleae" ? "a Saleae Logic 2 binary export" : kind === "sigrok" ? "a sigrok session" : "a value change dump";
+  const what = kind === "saleae" ? "a Saleae Logic 2 binary export" : kind === "sigrok" ? "a sigrok session" : kind === "vcd" ? "a value change dump" : "a CSV table";
   const noUnit = unitless.length === 0 ? "" : ` ${listed(unitless)} ${unitless.length === 1 ? "has" : "have"} no unit in the capture: type one under Unit to give ${unitless.length === 1 ? "its values" : "their values"} one.`;
   return `${what}, with ${channels === 1 ? "one channel" : `${channels} channels`} tickwave can take.${noUnit}`;
 }
@@ -179,7 +179,7 @@ export function stored(codes: readonly (readonly [string, number | null])[]): st
   const f32 = codes.filter(([, bits]) => bits === null).map(([n]) => n);
   const are = (n: number) => (n === 1 ? "is" : "are");
   return [
-    exact.length ? `${listed(exact)} ${are(exact.length)} stored exactly, as the capture's whole-number codes.` : "",
+    exact.length ? `${listed(exact)} ${are(exact.length)} stored exactly, as whole-number codes.` : "",
     f32.length ? `${listed(f32)} ${are(f32.length)} stored as 32-bit floating point, to about 7 significant digits.` : "",
   ]
     .filter(Boolean)

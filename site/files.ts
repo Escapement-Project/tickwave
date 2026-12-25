@@ -8,11 +8,13 @@ import type { SourceKind } from "../web/src/convert/protocol.ts";
 /** A recording, its sidecar's files, a capture to convert, and a zip, told apart by name. */
 export const RECORDING = /\.tickwave$/i;
 export const SIDECAR = /\.(toml|jsonl)$/i;
-export const CAPTURE = /\.(sr|vcd|bin)$/i;
+export const CAPTURE = /\.(sr|vcd|bin|csv)$/i;
 export const ZIP = /\.zip$/i;
 
 export const NOTHING_HERE =
-  "There's nothing here to open or convert. Open a .tickwave recording, or convert a capture: a Saleae export's folder, or a sigrok .sr or .vcd file.";
+  "There's nothing here to open or convert. Open a .tickwave recording, or convert a capture: a Saleae export's folder, a sigrok .sr file, or a .vcd or .csv file.";
+/** A table of text, as a capture. */
+const CSV = /\.csv$/i;
 /** Logic 2's own capture, which it alone reads. */
 const LOGIC2 = /\.sal$/i;
 export const LOGIC2_OWN =
@@ -46,7 +48,7 @@ export function taken(names: readonly string[]): Taken {
   if (zips.length > 0) return { take: "unzip", zips, rest: at((n) => !ZIP.test(n)) };
   const sidecar = at((n) => SIDECAR.test(n));
   if (names.some((n) => RECORDING.test(n)) || (names.length > 0 && sidecar.length === names.length)) {
-    const recordings = at((n) => !SIDECAR.test(n));
+    const recordings = at((n) => !SIDECAR.test(n) && !CSV.test(n));
     if (recordings.length === 0) return { take: "refuse", say: SIDECAR_ALONE };
     const tomls = sidecar.filter((i) => /\.toml$/i.test(names[i]));
     const jsonl = sidecar.filter((i) => !tomls.includes(i));
@@ -70,7 +72,7 @@ function handWritten(names: readonly string[], r: number, recordings: readonly n
   return tomls.find((t) => names[t].toLowerCase() === own) ?? (recordings.length === 1 && tomls.length === 1 ? tomls[0] : null);
 }
 
-export const ONE_CAPTURE = "Choose one capture at a time: a Saleae export's folder, or one .sr or .vcd file.";
+export const ONE_CAPTURE = "Choose one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.";
 
 /** A capture to convert: its kind, its files by their places in the set, and the name its
  * recording takes, without .tickwave; or why the set isn't one capture. */
@@ -78,16 +80,23 @@ export type CaptureFiles =
   | { readonly kind: SourceKind; readonly files: readonly number[]; readonly stem: string }
   | { readonly refuse: string };
 
-/** The capture the files named `names` hold, `folder` the folder or zip they came from: one .sr or
- * .vcd file, named after itself, or a Saleae export's .bin files, named after their folder. */
+/** The capture the files named `names` hold, `folder` the folder or zip they came from: one .sr,
+ * .vcd or .csv file, named after itself, or a Saleae export's .bin files, named after their folder.
+ * A .csv file beside any other capture is none of it. */
 export function capture(names: readonly string[], folder: string | null): CaptureFiles {
   return captureOf(names, folder, ONE_CAPTURE);
 }
 
-/** Of the files named `names` that a capture came with, a sidecar's, which it leaves out, each with
- * why, as the list under it says of a channel it can't take. */
-export const besideCapture = (names: readonly string[]): (readonly [string, string])[] =>
-  names.filter((n) => SIDECAR.test(n)).map((n) => [n, "a sidecar opens only with the recording it names"]);
+/** Of the files named `names` that a capture came with, those it leaves out, each with why, as the
+ * list under it says of a channel it can't take: a sidecar's, and a .csv file beside a capture of
+ * another kind. */
+export function besideCapture(names: readonly string[]): (readonly [string, string])[] {
+  const others = names.some((n) => CAPTURE.test(n) && !CSV.test(n));
+  return names.flatMap((n): (readonly [string, string])[] => {
+    if (SIDECAR.test(n)) return [[n, "a sidecar opens only with the recording it names"]];
+    return others && CSV.test(n) ? [[n, "a .csv file converts on its own, so open it alone"]] : [];
+  });
+}
 
 /** `capture`, saying `refuse` where the files hold more than one. */
 function captureOf(names: readonly string[], folder: string | null, refuse: string): CaptureFiles {
@@ -95,15 +104,16 @@ function captureOf(names: readonly string[], folder: string | null, refuse: stri
   const sr = at(/\.sr$/i);
   const vcd = at(/\.vcd$/i);
   const bin = at(/\.bin$/i);
-  const singles = [...sr, ...vcd];
+  const csv = sr.length + vcd.length + bin.length > 0 ? [] : at(CSV);
+  const singles = [...sr, ...vcd, ...csv];
   if (singles.length > 1 || (singles.length === 1 && bin.length > 0)) return { refuse };
-  if (singles.length === 1) return { kind: sr.length ? "sigrok" : "vcd", files: singles, stem: names[singles[0]].replace(/\.(sr|vcd)$/i, "") };
+  if (singles.length === 1) return { kind: sr.length ? "sigrok" : vcd.length ? "vcd" : "csv", files: singles, stem: names[singles[0]].replace(/\.(sr|vcd|csv)$/i, "") };
   return { kind: "saleae", files: bin, stem: folder ?? "capture" };
 }
 
 export const NOTHING_TO_ADD =
-  "There's nothing here to add. Add a .tickwave recording, or a capture: a Saleae export's folder, or a sigrok .sr or .vcd file.";
-export const ONE_CAPTURE_TO_ADD = "Add one capture at a time: a Saleae export's folder, or one .sr or .vcd file.";
+  "There's nothing here to add. Add a .tickwave recording, or a capture: a Saleae export's folder, a sigrok .sr file, or a .vcd or .csv file.";
+export const ONE_CAPTURE_TO_ADD = "Add one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.";
 
 /** A recording a merge takes, with its sidecar's files: its hand-written one, then every `.jsonl`
  * of the set; none where it has no hand-written one. */

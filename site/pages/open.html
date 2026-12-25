@@ -1,8 +1,8 @@
-<!-- description: Open a logic or mixed-signal recording in your browser, or convert a Saleae Logic 2, sigrok or VCD capture and open it. -->
+<!-- description: Open a logic or mixed-signal recording in your browser, or convert a Saleae Logic 2, sigrok, VCD or CSV capture and open it. -->
 <!-- kind: viewer -->
-<!-- title: Open sigrok, VCD and Saleae captures in your browser – tickwave -->
+<!-- title: Open sigrok, VCD, CSV and Saleae captures in your browser – tickwave -->
 <h1>Open a recording</h1>
-<p class="lede">The viewer shows a <code>.tickwave</code> recording from its address, or from files on this computer. A capture from Saleae Logic 2, sigrok or a VCD file converts here first.</p>
+<p class="lede">The viewer shows a <code>.tickwave</code> recording from its address, or from files on this computer. A capture from Saleae Logic 2 or sigrok, or a VCD or CSV file, converts here first.</p>
 <p>The converter runs in your browser, on the same code as <a href="docs/converter.html">the command-line converter</a>: the same capture and settings give the same file. <a href="docs/viewer.html">The viewer's doc</a> says how to move, zoom and measure in a recording.</p>
 
 <script>
@@ -21,7 +21,7 @@ if (new URLSearchParams(location.search).has("local")) document.documentElement.
     <button class="primary" type="submit">Open</button>
   </form>
   <div id="drop" class="drop">
-    <p>Or open files from this computer: a <code>.tickwave</code> recording, with its sidecar's <code>.toml</code> and <code>.jsonl</code> files if it has them. Or convert a capture: a Saleae export's folder, or a sigrok <code>.sr</code> or <code>.vcd</code> file. A <code>.zip</code> of any of these opens too.</p>
+    <p>Or open files from this computer: a <code>.tickwave</code> recording, with its sidecar's <code>.toml</code> and <code>.jsonl</code> files if it has them. Or convert a capture: a Saleae export's folder, a sigrok <code>.sr</code> file, or a <code>.vcd</code> or <code>.csv</code> file. A <code>.zip</code> of any of these opens too.</p>
     <p class="choose"><span class="split"><label class="button">Choose files<input id="files" type="file" multiple></label><span id="choose-more"></span></span><input id="folder" type="file" webkitdirectory hidden></p>
     <p class="quiet">You can drop them here too. They stay in your browser. Nothing is uploaded.</p>
   </div>

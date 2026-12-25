@@ -72,14 +72,14 @@ const NO_SETUP: &str = "A capture you've just opened takes one, before you save 
 /// What the empty window says opens: the Open page's words.
 const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
                     .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
-                    export's folder, or a sigrok .sr or .vcd file. A folder or a .zip of any of \
-                    these opens too.";
+                    export's folder, a sigrok .sr file, or a .vcd or .csv file. A folder or a \
+                    .zip of any of these opens too.";
 /// The most the pick list takes of the window's height; past it, it scrolls.
 const PICK_HEIGHT: f32 = 160.0;
 /// The names Open… and Add… offer: a recording, its sidecar's files, a capture's, and a zip of
 /// them.
-const PICKED: [&str; 8] = [
-    "tickwave", "toml", "jsonl", "zip", "sr", "vcd", "bin", "sal",
+const PICKED: [&str; 9] = [
+    "tickwave", "toml", "jsonl", "zip", "sr", "vcd", "csv", "bin", "sal",
 ];
 /// What Add… does, on hover and for a screen reader: the page's words for its control.
 const ADD: &str = "Add a capture or recording to merge with this one";

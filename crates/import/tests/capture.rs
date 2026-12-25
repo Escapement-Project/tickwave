@@ -144,6 +144,10 @@ fn capture(s: &Source) -> Capture {
             name: name(),
             input: input::map(&path).unwrap(),
         },
+        "csv" => Capture::Csv {
+            name: name(),
+            input: input::map(&path).unwrap(),
+        },
         kind => panic!("{}: no capture kind {kind:?}", s.name),
     }
 }
@@ -243,6 +247,7 @@ fn every_case_converts_to_the_facts_converted_json_pins() {
                         c.name.clone(),
                         match coding {
                             AnalogCoding::Codes { bits, .. } => Some(*bits),
+                            AnalogCoding::Int(c) => Some(c.bits),
                             _ => None,
                         },
                     )),

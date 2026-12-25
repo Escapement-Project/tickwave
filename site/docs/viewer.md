@@ -20,9 +20,9 @@ ways:
   recording, with its sidecar's `.toml` and `.jsonl` files if it has them. They stay in your
   browser and nothing is uploaded, so a link can't share them.
 - **A capture.** A Saleae export's folder, which you choose from the menu beside Choose files, or a
-  sigrok `.sr` or a `.vcd` file is converted first, and opens once it's converted. You can move
-  and trim its channels there, as [Converting in a browser](converter.md#converting-in-a-browser)
-  shows.
+  sigrok `.sr`, a `.vcd` or a `.csv` file is converted first, and opens once it's converted. You
+  can move and trim its channels there, as [Converting in a
+  browser](converter.md#converting-in-a-browser) shows.
 - **A zip.** A `.zip` of any of these opens just as the files would.
 
 Recording details, under the view, gives the recording's title, its length and channels, the time
@@ -76,7 +76,7 @@ A capture attached to a GitHub issue or discussion opens in any browser, a phone
 nothing to install.
 
 1. Zip the recording, with its sidecar's files if it has them. You can put a capture to convert in
-   the zip instead: a Saleae export's folder, or a `.sr` or `.vcd` file.
+   the zip instead: a Saleae export's folder, or a `.sr`, `.vcd` or `.csv` file.
 2. Attach the zip to the issue or discussion.
 3. Give the attachment's address to [the Open
    page](https://escapement-project.github.io/tickwave/open.html) as a recording's address. The page
@@ -1047,6 +1047,12 @@ Each case gives what you see, why it happens, and what to do.
   the page reads.
 - **"tickwave doesn't read Logic 2's own .sal files."** Export the capture from Logic 2 as binary
   raw data, as the message says ([Converting a capture](converter.md#converting-a-capture)).
+- **"… couldn't be read: row 7, column 1: …"** The CSV file has a cell there that a table of times
+  and values can't hold, and the page says what's wrong with it. [From a CSV
+  file](converter.md#from-a-csv-file) says how such a table is laid out.
+- **"Left out: …: its samples do not lie evenly in time"** A column of the CSV file has a row where
+  its value changed rather than one for each sample, or rows are missing. The other columns open
+  without it. Export it again with every sample.
 - **"Left out: …: a sidecar opens only with the recording it names."** You opened a sidecar with a
   capture. The capture converts without it, as a sidecar gives the id of the recording it's for. Add
   its notes and decoders in the viewer, and Save puts them in the recording.

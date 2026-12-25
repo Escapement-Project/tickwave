@@ -7,6 +7,7 @@
       "rows": [
         {"fn":"capture_name","args":{"kind":"saleae","stem":"identify-swd","file":"digital_3_0.bin"},"expect":"identify-swd","note":"An export by the name its recording takes, its folder's."},
         {"fn":"capture_name","args":{"kind":"vcd","stem":"demo-logic","file":"demo-logic.vcd"},"expect":"demo-logic.vcd","note":"A file by its own name."},
+        {"fn":"capture_name","args":{"kind":"csv","stem":"scope","file":"scope.csv"},"expect":"scope.csv","note":"A table too."},
         {"fn":"capture_name","args":{"kind":"sigrok","stem":"demo-mixed","file":"demo-mixed.sr"},"expect":"demo-mixed.sr","note":"A sigrok session is one file too."}
       ]
     },
@@ -16,6 +17,7 @@
         {"fn":"capture_facts","args":{"kind":"saleae","channels":3,"unitless":[]},"expect":"a Saleae Logic 2 binary export, with 3 channels tickwave can take.","note":"Every analog channel has a unit, or there is none."},
         {"fn":"capture_facts","args":{"kind":"sigrok","channels":1,"unitless":[]},"expect":"a sigrok session, with one channel tickwave can take.","note":"One channel, in words."},
         {"fn":"capture_facts","args":{"kind":"vcd","channels":12,"unitless":["top.vref"]},"expect":"a value change dump, with 12 channels tickwave can take. top.vref has no unit in the capture: type one under Unit to give its values one.","note":"One analog channel without a unit."},
+        {"fn":"capture_facts","args":{"kind":"csv","channels":1,"unitless":[]},"expect":"a CSV table, with one channel tickwave can take.","note":"A table of text."},
         {"fn":"capture_facts","args":{"kind":"sigrok","channels":4,"unitless":["A0","A1"]},"expect":"a sigrok session, with 4 channels tickwave can take. A0 and A1 have no unit in the capture: type one under Unit to give their values one.","note":"Two, joined by and."},
         {"fn":"capture_facts","args":{"kind":"sigrok","channels":4,"unitless":["A0","A1","A2"]},"expect":"a sigrok session, with 4 channels tickwave can take. A0, A1 and A2 have no unit in the capture: type one under Unit to give their values one.","note":"Three: commas, then and before the last."},
         {"fn":"capture_facts","args":{"kind":"saleae","channels":0,"unitless":[]},"expect":"a Saleae Logic 2 binary export, with 0 channels tickwave can take.","note":"None, as a number."}
@@ -63,6 +65,7 @@
         {"fn":"no_channels","args":{"name":"empty.vcd"},"expect":"empty.vcd has no channels tickwave can take.","note":"A capture whose channels the reader all left out."},
         {"fn":"unread","args":{"kind":"saleae","file":"digital_0.bin","message":"digital_0.bin: too short for a Saleae header"},"expect":"The export couldn't be read: digital_0.bin: too short for a Saleae header","note":"An export, as a whole."},
         {"fn":"unread","args":{"kind":"vcd","file":"broken.vcd","message":"line 3: no $enddefinitions"},"expect":"broken.vcd couldn't be read: line 3: no $enddefinitions","note":"A file, by its name."},
+        {"fn":"unread","args":{"kind":"csv","file":"scope.csv","message":"row 3, column 1: \"end\" is no time"},"expect":"scope.csv couldn't be read: row 3, column 1: \"end\" is no time","note":"A table, with the cell that is wrong."},
         {"fn":"failed","args":{"message":"encoding: out of space","merging":false},"expect":"The conversion failed: encoding: out of space","note":"A conversion."},
         {"fn":"failed","args":{"message":"encoding: out of space","merging":true},"expect":"The merge failed: encoding: out of space","note":"A merge."}
       ]
@@ -92,11 +95,11 @@
         {"fn":"took","args":{"size":1023,"seconds":10.5,"merged":false},"expect":"1023 bytes, converted in 11 s","note":"10 s and over, a whole number: Math.round takes the half up."},
         {"fn":"took","args":{"size":124008,"seconds":12.4,"merged":true},"expect":"121 KiB, merged in 12 s","note":"A merge's."},
         {"fn":"stored","args":{"codes":[]},"expect":"","note":"No analog channel: nothing said."},
-        {"fn":"stored","args":{"codes":[["VTREF",12]]},"expect":"VTREF (12 bits) is stored exactly, as the capture's whole-number codes.","note":"One channel's codes."},
-        {"fn":"stored","args":{"codes":[["VTREF",12],["I",10]]},"expect":"VTREF (12 bits) and I (10 bits) are stored exactly, as the capture's whole-number codes.","note":"Two, each with its bits."},
-        {"fn":"stored","args":{"codes":[["EN",1]]},"expect":"EN (1 bit) is stored exactly, as the capture's whole-number codes.","note":"One bit, in the singular."},
+        {"fn":"stored","args":{"codes":[["VTREF",12]]},"expect":"VTREF (12 bits) is stored exactly, as whole-number codes.","note":"One channel's codes."},
+        {"fn":"stored","args":{"codes":[["VTREF",12],["I",10]]},"expect":"VTREF (12 bits) and I (10 bits) are stored exactly, as whole-number codes.","note":"Two, each with its bits."},
+        {"fn":"stored","args":{"codes":[["EN",1]]},"expect":"EN (1 bit) is stored exactly, as whole-number codes.","note":"One bit, in the singular."},
         {"fn":"stored","args":{"codes":[["A0",null]]},"expect":"A0 is stored as 32-bit floating point, to about 7 significant digits.","note":"Values with no exact codes."},
-        {"fn":"stored","args":{"codes":[["VTREF",12],["A0",null],["A1",null]]},"expect":"VTREF (12 bits) is stored exactly, as the capture's whole-number codes. A0 and A1 are stored as 32-bit floating point, to about 7 significant digits.","note":"Codes first, then floats, each in the list's order."}
+        {"fn":"stored","args":{"codes":[["VTREF",12],["A0",null],["A1",null]]},"expect":"VTREF (12 bits) is stored exactly, as whole-number codes. A0 and A1 are stored as 32-bit floating point, to about 7 significant digits.","note":"Codes first, then floats, each in the list's order."}
       ]
     },
     {

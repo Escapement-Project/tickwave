@@ -76,6 +76,7 @@ enum Kind {
     Saleae,
     Sigrok,
     Vcd,
+    Csv,
 }
 
 #[derive(Serialize)]
@@ -89,7 +90,8 @@ struct Described {
 
 #[derive(Serialize)]
 struct ChannelInfo {
-    /// The source's own name: a Saleae file's stem, a sigrok probe, a VCD scope path.
+    /// The source's own name: a Saleae file's stem, a sigrok probe, a VCD scope path, a CSV column's
+    /// header.
     name: String,
     analog: bool,
     /// Edges or samples, where the source states them before it is read.
@@ -111,11 +113,11 @@ fn hook() {
     std::panic::set_hook(Box::new(|info| panicked(&info.to_string())));
 }
 
-/// The capture `files` hold: a Saleae export's files, or the one sigrok or VCD file.
+/// The capture `files` hold: a Saleae export's files, or the one sigrok, VCD or CSV file.
 fn capture(kind: Kind, files: &[FileRef]) -> Result<Capture, JsError> {
     let single = || match files {
         [one] => Ok((one.name.clone(), one.input())),
-        _ => Err(JsError::new("a sigrok or VCD source is one file")),
+        _ => Err(JsError::new("a sigrok, VCD or CSV source is one file")),
     };
     Ok(match kind {
         Kind::Saleae => Capture::Saleae(
@@ -131,6 +133,10 @@ fn capture(kind: Kind, files: &[FileRef]) -> Result<Capture, JsError> {
             let (name, input) = single()?;
             Capture::Vcd { name, input }
         }
+        Kind::Csv => {
+            let (name, input) = single()?;
+            Capture::Csv { name, input }
+        }
     })
 }
 
@@ -141,7 +147,7 @@ struct DescribeRequest {
 }
 
 /// The channels a source offers. `request` is JSON, `{kind, files}`, where `files` is `[{id, name,
-/// size}]`: a Saleae export's `.bin` files, or one sigrok or VCD file. The answer is JSON too,
+/// size}]`: a Saleae export's `.bin` files, or one sigrok, VCD or CSV file. The answer is JSON too,
 /// `{channels: [{name, analog, count, unit}], skipped: [{name, reason}]}`. A Saleae file that is
 /// not one is listed as skipped.
 #[wasm_bindgen]

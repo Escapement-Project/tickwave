@@ -68,7 +68,8 @@ fn firsts() -> Vec<First> {
         let kind = match case["kind"].as_str().unwrap() {
             "saleae" => files::Kind::Saleae,
             "sigrok" => files::Kind::Sigrok,
-            _ => files::Kind::Vcd,
+            "vcd" => files::Kind::Vcd,
+            _ => files::Kind::Csv,
         };
         let expect = &case["expect"];
         out.push(First {
@@ -139,6 +140,10 @@ fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described, Cap
             input: inputs.pop().unwrap().1,
         },
         files::Kind::Vcd => Captured::Vcd {
+            name,
+            input: inputs.pop().unwrap().1,
+        },
+        files::Kind::Csv => Captured::Csv {
             name,
             input: inputs.pop().unwrap().1,
         },
@@ -405,6 +410,10 @@ fn what_cant_convert_says_why() {
     let dir = tempfile::tempdir().unwrap();
     let broken = dir.path().join("broken.sr");
     std::fs::write(&broken, "not a sigrok session").unwrap();
+    let table = dir.path().join("scope.csv");
+    std::fs::write(&table, "Time [s],A\n0,1.5\nend,2.5\n").unwrap();
+    let uneven = dir.path().join("uneven.csv");
+    std::fs::write(&uneven, "Time [s],A\n0,1.5\n1,2.5\n5,1.5\n9,2.5\n").unwrap();
     let empty = dir.path().join("empty.vcd");
     std::fs::write(
         &empty,
@@ -421,6 +430,16 @@ fn what_cant_convert_says_why() {
         ),
         (vec![broken], "broken.sr couldn't be read: ".to_owned()),
         (vec![empty], "empty.vcd ".to_owned()),
+        (
+            vec![table],
+            "scope.csv couldn't be read: row 3, column 1: \"end\" is no time".to_owned(),
+        ),
+        (
+            vec![uneven],
+            "uneven.csv has no channels tickwave can take. Left out: A: its samples do not lie \
+             evenly in time"
+                .to_owned(),
+        ),
     ] {
         let mut app = app(None);
         dropping(&mut app, &ctx, &drop);

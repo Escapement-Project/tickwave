@@ -9,8 +9,8 @@ page. Then you'll convert a capture of your own with `tickwave`, the command-lin
 
 For the first part, a current browser is all you need, with nothing to install. For your own
 capture, you'll need a Saleae Logic 2 export, a sigrok session (`.sr`), a VCD file or a CSV file.
-The Open page converts the first three in the browser too, or you can use `tickwave`, which converts
-them all and runs on Linux on x86_64, macOS on Apple silicon and Windows on x86_64.
+The Open page converts them in the browser too, or you can use `tickwave`, which runs on Linux on
+x86_64, macOS on Apple silicon and Windows on x86_64.
 
 ## Open a recording
 

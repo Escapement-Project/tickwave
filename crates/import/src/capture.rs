@@ -125,7 +125,7 @@ impl Capture {
 
     /// The channels it offers. A Saleae export's are its files' stems, numbers in order
     /// (`analog_10` after `analog_9`): a file whose name doesn't end in `.bin` isn't listed, and
-    /// one that isn't Saleae's is left out with why. A sigrok or VCD file's are as its reader
+    /// one that isn't Saleae's is left out with why. A sigrok, VCD or CSV file's are as its reader
     /// takes them, with what it leaves out.
     pub fn describe(&self) -> Result<Described, convert::Error> {
         Ok(match self {
