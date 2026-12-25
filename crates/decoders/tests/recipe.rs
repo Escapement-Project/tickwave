@@ -260,7 +260,9 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
         let file = std::fs::File::open(root.join(format!("{file}.tickwave"))).unwrap();
         let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap());
         let channels: Vec<String> = rec.channels().iter().map(|c| c.name.clone()).collect();
-        let recipe = reg.presets[preset].recipe.on_channels(&reg, &channels);
+        let recipe = reg.presets[preset]
+            .recipe
+            .on_channels(&reg, &channels, |c| c);
         let mut h = recipe
             .bind(&reg, &rec, &all(), HostOptions::default())
             .unwrap()
@@ -281,7 +283,8 @@ fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
     for e in &r.decoders {
         let d = e.definition();
         let versions = match d.name.as_ref() {
-            "swd" => (4, 3),
+            "swd" => (5, 5),
+            "clock" => (3, 3),
             "uart" => (1, 1),
             "jtag-dp" | "mem-ap" => (2, 2),
             _ => (3, 2),

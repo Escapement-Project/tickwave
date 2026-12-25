@@ -137,7 +137,7 @@ fn jtag() -> (Arc<Recording>, Recipe, Registry) {
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap());
     let reg = registry();
     let channels: Vec<String> = rec.channels().iter().map(|c| c.name.clone()).collect();
-    let recipe = reg.presets[1].recipe.on_channels(&reg, &channels);
+    let recipe = reg.presets[1].recipe.on_channels(&reg, &channels, |c| c);
     (rec, recipe, reg)
 }
 

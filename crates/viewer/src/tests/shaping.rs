@@ -55,6 +55,18 @@ pub(super) fn node<'a>(nodes: &'a [crate::testing::Node], label: &str) -> &'a cr
         .unwrap_or_else(|| panic!("{label}"))
 }
 
+/// Ticks each of `channels` in the Channels menu, on or off as it was, and closes the menu.
+pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
+    press(app, ctx, "Channels");
+    for name in channels {
+        let tick = (nodes(app, ctx).into_iter())
+            .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == *name)
+            .unwrap_or_else(|| panic!("{name}"));
+        click(app, ctx, tick.rect.center());
+    }
+    press(app, ctx, "Channels");
+}
+
 /// The top of the node whose label starts `start`, where one shows.
 fn top(nodes: &[(String, egui::Rect)], start: &str) -> Option<f32> {
     nodes

@@ -18,6 +18,7 @@ pub(crate) use state::{read, write};
 pub use decoder::{EdgeDecoder, Got, StackedDecoder, State, WireDecoder};
 pub use out::{Draft, Out, Val};
 pub use state::{Raw, writes_the_same};
+pub(crate) use wire::Levels;
 pub use wire::{Cut, Edge, LINES_AT_MOST, Stop, Wire};
 
 /// Where a decoder broke a rule: the tick that the frame or edge which broke it begins at. For a

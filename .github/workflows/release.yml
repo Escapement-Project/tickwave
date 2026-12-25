@@ -3,9 +3,10 @@
 # (static, on musl), macOS on Apple silicon and Windows x86_64, and the native viewer for the same
 # three (on glibc for Linux). It adds the web files and the site to gh-pages (pages.sh: the files in
 # vX.Y.Z/, which never change once published, and the site at the root for the highest version), then
-# makes the GitHub release with CHANGELOG.md's notes for it, the archives, tickwave-vX.Y.Z-<target>
-# and tickwave-viewer-vX.Y.Z-<target>, and their SHA256SUMS. Run by hand, it builds all of it and
-# publishes nothing.
+# makes the GitHub release with CHANGELOG.md's notes for it, the archives, tickwave-vX.Y.Z-<target>,
+# tickwave-viewer-vX.Y.Z-<target> and tickwave-web-vX.Y.Z.zip (web-zip.sh: the files a page needs,
+# for a site of one's own), and their SHA256SUMS. Run by hand, it builds all of it and publishes
+# nothing.
 name: release
 
 on:
@@ -76,6 +77,19 @@ jobs:
         with:
           name: web-dist
           path: web/dist
+          if-no-files-found: error
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      - name: The zip of a page's files
+        run: .github/scripts/web-zip.sh "${{ steps.version.outputs.version }}" web/dist archives
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-web
+          path: archives
           if-no-files-found: error
 
   # The converter carries web/dist/site, which the web job built: each build takes it from there.
@@ -223,7 +237,7 @@ jobs:
 
       - name: The archives' SHA256SUMS
         working-directory: archives
-        run: sha256sum tickwave-v* > SHA256SUMS
+        run: sha256sum tickwave-* > SHA256SUMS
 
       - name: Add the release to gh-pages
         run: |

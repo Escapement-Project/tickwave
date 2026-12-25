@@ -482,12 +482,10 @@ impl Tap {
     fn holds(&self) -> Option<Tick> {
         let now = self.now.filter(|h| h.id.is_none()).map(|h| h.start);
         let path = self.path.first().map(|(_, cell)| cell.start);
-        let bits = self.scan.as_ref().and_then(|sc| {
-            let held = sc.held.first().map(|b| b.cell);
-            let first = sc.head.first().and_then(|h| h.cell);
-            held.into_iter().chain(first).map(|c| c.start).min()
-        });
-        now.into_iter().chain(path).chain(bits).min()
+        let scan = self.scan.as_ref();
+        let held = scan.and_then(|sc| sc.held.first()).map(|b| b.cell.start);
+        let head = scan.and_then(|sc| sc.head.first()?.cell).map(|c| c.start);
+        crate::earliest([now, path, held, head])
     }
 
     /// Emits the one-clock states since the last held state as one path to `to`.
@@ -681,7 +679,7 @@ impl Chain {
             n: 0,
             latest: c.cell.start,
             held: Vec::with_capacity(CHUNK),
-            head: vec![],
+            head: Vec::with_capacity(CHUNK),
             tdi_known,
             tdo_known,
             uncounted: ir && tdo_known && self.edge == TdoEdge::IrCapture,

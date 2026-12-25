@@ -23,7 +23,9 @@
 //! A transfer is recognised by its request's start, stop and park bits and its parity, outside
 //! the line resets and JTAG-to-SWD selection sequences, which are masked. Recognition looks a
 //! bounded number of rises ahead, so a transfer is emitted once the rises after it are held, or at
-//! a gap or the end of input, where what the lookahead holds is framed before the rest is dropped.
+//! a gap or the end of input, where the whole transfers the lookahead holds are framed. One that is
+//! cut there is dropped, with the rest: its bits begin no other transfer. Nor do those of a selection
+//! sequence that is cut there.
 //!
 //! The DP's link state is followed from its own writes (ADIv5.2, B2.2 and B4.2): SELECT's
 //! DPBANKSEL (bits 3:0), then at DP address 0x4 under bank 0 CTRL/STAT's ORUNDETECT (bit 0) and
@@ -384,29 +386,31 @@ const MASKED: [(u128, usize, usize, u8, bool); 4] = [
     (0xE79E, 16, 0, 0, true),
 ];
 
+/// The fewest bits of a masked sequence that tell it where the input's end cuts it.
+const TELLS_A_CUT_ONE: usize = 9;
+
 /// A clock's rise: the bit it samples, and what the lines did before the next.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct Rise {
     at: Tick,
     level: bool,
-    /// Where SWCLK next fell, and where SWDIO first changed.
-    fall: Option<Tick>,
-    change: Option<Tick>,
-    /// The high bits in a row it ends, and those before it.
-    run: u8,
-    prior_run: u8,
     /// Whether it is part of a masked sequence.
     masked: bool,
+    /// Where SWDIO first changed, and whether SWCLK had fallen by then.
+    change: Option<Tick>,
+    late: bool,
+    /// The high bits in a row it ends.
+    #[serde(skip)]
+    run: u8,
 }
 
 const NO_RISE: Rise = Rise {
     at: 0,
     level: false,
-    fall: None,
-    change: None,
-    run: 0,
-    prior_run: 0,
     masked: false,
+    change: None,
+    late: false,
+    run: 0,
 };
 
 /// A transfer as framed: its rises are the first of those held.
@@ -451,15 +455,16 @@ struct Run {
 /// What the wire so far leaves SWD: the rises it has still to frame, and the DP's link state.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Link {
-    /// The rises no transfer has taken, and the one before them.
+    /// The rises no transfer has taken, the one before them, and the high bits in a row that one
+    /// ends.
     rises: VecDeque<Rise>,
     before: Option<Tick>,
+    high: u8,
     /// Where the rises start being continuous: the run's start or a gap's end.
     floor: Tick,
-    /// The last 128 bits, the newest in the top bit; the high bits in a row; and how many bits to
-    /// come are masked.
+    /// The last bits held, the newest in the top bit, and how many bits to come are masked.
+    #[serde(skip)]
     recent: u128,
-    high: u8,
     after: u8,
     turnaround: u8,
     /// CTRL/STAT.ORUNDETECT, as the last write to it left it.
@@ -486,7 +491,7 @@ impl EdgeDecoder for Swd {
 
     fn definition() -> Definition {
         Definition::new("swd", 1, schema())
-            .with_versions(4, 3)
+            .with_versions(5, 5)
             .with_ports([
                 PortDecl::new("SWCLK").about("The clock. SWDIO is read at each of its rises."),
                 PortDecl::new("SWDIO")
@@ -517,9 +522,9 @@ impl EdgeDecoder for Swd {
         Link {
             rises: VecDeque::new(),
             before: None,
+            high: 0,
             floor: from.unwrap_or(0),
             recent: 0,
-            high: 0,
             after: 0,
             turnaround: self.turnaround,
             orundetect: self.orundetect,
@@ -537,27 +542,29 @@ impl EdgeDecoder for Swd {
     fn edge(&self, s: &mut Link, e: &Edge, out: &mut Out<'_>) {
         if e.rose(SWCLK) {
             s.push(e.at, e.before(SWDIO));
-            if let Some(t) = s.next(false, &mut None) {
+            if s.rises.len() >= HELD
+                && let Some(t) = s.next(false)
+            {
                 self.transfer(s, &t, out);
             }
         }
-        if let Some(r) = s.rises.back_mut() {
-            if e.fell(SWCLK) {
-                r.fall = Some(e.at);
-            }
-            if e.changed(SWDIO) {
-                r.change.get_or_insert(e.at);
-            }
+        // Of a tick's changes, SWCLK's come first.
+        if e.changed(SWDIO)
+            && let Some(r) = s.rises.back_mut()
+            && r.change.is_none()
+        {
+            (r.change, r.late) = (Some(e.at), !e.after(SWCLK));
         }
     }
 
-    /// What the lookahead holds is framed, and a transfer the end cuts is dropped with the rest.
-    /// Gives the start of a request cut part-way, where the bits held can still begin one.
+    /// The whole transfers the lookahead holds are framed, and one the end cuts is dropped. Gives
+    /// where that one starts, or a request cut part-way that the bits held can still begin.
     fn cut(&self, s: &mut Link, cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
-        let mut partial = None;
-        while let Some(t) = s.next(true, &mut partial) {
+        s.mask_a_cut_one();
+        while let Some(t) = s.next(true) {
             self.transfer(s, &t, out);
         }
+        let partial = (!s.rises.is_empty()).then(|| s.partial_start());
         if let Some(r) = s.run.take() {
             let mut item = out.again(r.id);
             set_waits(&mut item, &r);
@@ -588,40 +595,80 @@ impl EdgeDecoder for Swd {
         if !s.rises.iter().is_sorted_by_key(|r| r.at) {
             return Err("clock rises out of order");
         }
+        let mut high = s.high;
+        for r in &mut s.rises {
+            high = run_of(high, r.level);
+            r.run = high;
+            s.recent = recent(s.recent, r.level);
+        }
         Ok(())
     }
 }
 
+/// The last bits, `level` the newest.
+fn recent(before: u128, level: bool) -> u128 {
+    before >> 1 | u128::from(level) << 127
+}
+
+/// The high bits in a row that a bit at `level` ends, after a bit that ended `before` of them.
+fn run_of(before: u8, level: bool) -> u8 {
+    match level {
+        true => before.saturating_add(1),
+        false => 0,
+    }
+}
+
 impl Link {
+    /// The high bits in a row that end just before the `k`th rise held.
+    fn high_before(&self, k: usize) -> u8 {
+        match k.checked_sub(1) {
+            Some(k) => self.rises[k].run,
+            None => self.high,
+        }
+    }
+
     fn push(&mut self, at: Tick, level: bool) {
-        let prior_run = self.high;
-        self.high = if level {
-            self.high.saturating_add(1)
-        } else {
-            0
-        };
-        let masked = self.after > 0;
-        self.after = self.after.saturating_sub(1);
         self.rises.push_back(Rise {
             at,
             level,
-            fall: None,
+            masked: self.after > 0,
             change: None,
-            run: self.high,
-            prior_run,
-            masked,
+            late: false,
+            run: run_of(self.high_before(self.rises.len()), level),
         });
-        self.recent = self.recent >> 1 | u128::from(level) << 127;
+        self.after = self.after.saturating_sub(1);
+        self.recent = recent(self.recent, level);
+        // The newest 16 bits tell the four apart, so at most one is there.
+        let found = (MASKED.iter()).find(|m| self.recent >> (128 - m.1) == m.0);
+        if let Some(&sequence) = found {
+            self.mask(sequence);
+        }
+    }
+
+    /// Masks a sequence the last bits end, where the rises held have it whole.
+    #[cold]
+    fn mask(&mut self, (_, len, before, after, reset): (u128, usize, usize, u8, bool)) {
         let n = self.rises.len();
-        for &(pattern, len, before, after, reset) in &MASKED {
-            // The rises held are the latest, so where there are `len` they are `recent`'s top.
-            if n < len || reset && self.rises[n - len].prior_run < 50 {
-                continue;
-            }
-            if self.recent >> (128 - len) == pattern {
-                let from = (n - len).saturating_sub(before);
-                self.rises.range_mut(from..n).for_each(|b| b.masked = true);
-                self.after = self.after.max(after);
+        if n < len || reset && self.high_before(n - len) < 50 {
+            return;
+        }
+        let from = (n - len).saturating_sub(before);
+        self.rises.range_mut(from..n).for_each(|b| b.masked = true);
+        self.after = self.after.max(after);
+    }
+
+    /// Masks what the rises held have of a sequence that the input's end cuts, where the ones that
+    /// come before it are there. Whole, it would be masked, but a part can read as a transfer.
+    #[cold]
+    fn mask_a_cut_one(&mut self) {
+        let held = self.rises.len();
+        for (bits, len, before, _, reset) in MASKED {
+            let part = (TELLS_A_CUT_ONE..len.min(held + 1)).rev().find(|&n| {
+                self.recent >> (128 - n) == bits & ((1 << n) - 1)
+                    && usize::from(self.high_before(held - n)) >= before
+            });
+            if let Some(n) = part {
+                self.mask((bits, n, before, 0, reset));
             }
         }
     }
@@ -629,18 +676,23 @@ impl Link {
     /// Lets the first rise go, which begins no request. One of a line reset's ones sets the
     /// turnaround back to one cycle (DLCR.TURNROUND resets to 0b00).
     fn pass(&mut self) {
-        if let Some(b) = self.rises.pop_front() {
-            self.before = Some(b.at);
-            if b.run >= 50 {
-                self.turnaround = 1;
-            }
+        self.let_go(1);
+        if self.high >= 50 {
+            self.turnaround = 1;
+        }
+    }
+
+    /// Lets the first `n` of the rises held go.
+    fn let_go(&mut self, n: usize) {
+        if let Some(r) = self.rises.drain(..n).next_back() {
+            (self.before, self.high) = (Some(r.at), r.run);
         }
     }
 
     /// The first transfer among the rises held, which then begin with its own: once enough are held
-    /// to be sure of it, or where the input `ends`. `partial` takes where a request cut part-way may
-    /// have started.
-    fn next(&mut self, ends: bool, partial: &mut Option<Tick>) -> Option<Transfer> {
+    /// to be sure of it, or where the input `ends`. None there where they hold no whole one: they
+    /// then begin with the transfer or the request that the end cuts, or none are left.
+    fn next(&mut self, ends: bool) -> Option<Transfer> {
         loop {
             if !ends && self.rises.len() < HELD {
                 return None;
@@ -650,11 +702,7 @@ impl Link {
             let b = &self.rises;
             if b.len() < header {
                 while !self.rises.is_empty() && !self.may_begin_a_request() {
-                    let b = self.rises.pop_front();
-                    self.before = b.map(|b| b.at);
-                }
-                if !self.rises.is_empty() {
-                    partial.get_or_insert(self.partial_start());
+                    self.pass();
                 }
                 return None;
             }
@@ -670,16 +718,11 @@ impl Link {
             }
             let ack = (0..3).fold(0, |v, k| v | u8::from(b[ack_at + k].level) << k);
             let data_phase = ack == 1 || self.orundetect && matches!(ack, 2 | 4);
+            // The rises after its header are its own, as they are where the rest of it is held: a
+            // request among them is data.
             if b.len() < rises(data_phase, trn) {
-                if !ends {
-                    return None;
-                }
-                partial.get_or_insert(self.partial_start());
-                self.pass();
-                continue;
+                return None;
             }
-            // A later frame takes any candidate found while resynchronising.
-            *partial = None;
             let read = b[2].level;
             let data_at = header + if read { 0 } else { trn };
             // A WAIT or FAULT read's data cycles are undriven, so they hold no word.
@@ -713,7 +756,7 @@ impl Link {
     /// Lets go of the rises transfer `t` took, and follows the DP's link state where it is an OK
     /// write to the DP whose data's parity held.
     fn take(&mut self, t: &Transfer) {
-        self.before = self.rises.drain(..t.rises()).next_back().map(|r| r.at);
+        self.let_go(t.rises());
         let (1, false, false, Some(w), Some(true)) = (t.ack, t.ap, t.read, t.word, t.parity) else {
             return;
         };
@@ -979,15 +1022,11 @@ fn set_waits(item: &mut Draft<'_>, r: &Run) {
 
 /// Where the probe has the line back after the target's last bit, sampled at rise `last`: at
 /// SWDIO's first change after it, where that comes before SWCLK falls after rise `next`, the one
-/// that ends the turnaround; else at `next`. Only the probe can make that change. A fall not seen
-/// came after every change seen.
+/// that ends the turnaround; else at `next`. Only the probe can make that change.
 fn take_back(r: &[Rise], last: usize, next: usize) -> Tick {
-    let moved = r[last..=next].iter().find_map(|r| r.change);
-    match (moved, r[next].fall) {
-        (Some(m), Some(f)) if m < f => m,
-        (Some(m), None) => m,
-        _ => r[next].at,
-    }
+    let before = r[last..next].iter().find_map(|r| r.change);
+    let early = r[next].change.filter(|_| !r[next].late);
+    before.or(early).unwrap_or(r[next].at)
 }
 
 /// Whether the clock changes within the periods between these rises: one of the periods inside the
@@ -1048,25 +1087,28 @@ mod tests {
             for (i, &v) in bits.iter().enumerate() {
                 link.push(i as Tick, v == 1);
             }
-            let mut partial = None;
-            while let Some(t) = link.next(true, &mut partial) {
+            let mut whole = 0;
+            while let Some(t) = link.next(true) {
                 link.take(&t);
+                whole += 1;
             }
-            partial
+            let partial = (!link.rises.is_empty()).then(|| link.partial_start());
+            (whole, partial)
         };
         let request = [1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0];
         for n in 1..=request.len() {
-            assert_eq!(ends(&request[..n]), Some(0));
+            assert_eq!(ends(&request[..n]), (0, Some(0)));
         }
         for k in [0, 5, 6, 7] {
             let mut bad = request;
             bad[k] ^= 1;
-            assert_ne!(ends(&bad), Some(0));
+            assert_ne!(ends(&bad), (0, Some(0)));
         }
-        assert_eq!(ends(&[0; 16]), None);
-        assert_eq!(ends(&[1; 55]), None);
-        let mut resync = request.to_vec();
-        resync.extend([1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1]);
-        assert_eq!(ends(&resync), None);
+        assert_eq!(ends(&[0; 16]), (0, None));
+        assert_eq!(ends(&[1; 55]), (0, None));
+        // A read whose data so far reads as a transfer of its own, a WAIT.
+        let wait = [1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1];
+        assert_eq!(ends(&wait), (1, None));
+        assert_eq!(ends(&[&request[..], &wait].concat()), (0, Some(0)));
     }
 }
