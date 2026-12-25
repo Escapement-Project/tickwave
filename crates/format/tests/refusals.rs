@@ -956,7 +956,12 @@ fn bundling_a_record_that_is_not_the_footers_is_refused() {
         [("a.annotations.toml".to_string(), String::new())].into();
     for payload in [vec![1, 2], [u32::MAX.to_le_bytes(), [0; 4]].concat()] {
         let mut wrong = Vec::new();
-        record::write_footer(&mut wrong, 0, &payload);
+        record::write_footer(
+            &mut wrong,
+            0,
+            &payload,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
         let record = &wrong[..wrong.len() - 24];
         let err = bundled_tail(
             record,

@@ -101,19 +101,24 @@ still being written (see Reading in order, and Repairing a cut-off file).
 | --- | --- | --- |
 | 0 | 8 bytes | magic: `89 54 4b 57 0d 0a 1a 0a` (`\x89TKW\r\n\x1a\n`) |
 | 8 | u16 | major version, 1 |
-| 10 | u16 | minor version, 0 |
+| 10 | u16 | minor version, 0 or 1 |
 
 A minor version adds header fields that older readers ignore, optional records (see Records), which
-they skip, and channel kinds, which they show as unavailable (see Header). It adds only what an
-older reader can leave out and still read everything else as the writer meant: a field whose absence
-changes nothing else's meaning, a record nothing else depends on, a channel no stored channel needs.
-A field or record it adds is never content: a reader of an earlier minor version computes the
-content id without it (see Content id). A channel of a kind it adds is content that an earlier
-reader can't hash, as with a channel whose `codec` or `requires` it doesn't know: its full check
-refuses the recording. A change to how existing data reads goes behind a feature name in `requires`
-(see Header), which a reader that doesn't know the name refuses, for the recording or for one
-channel. Any other change is a major version: it changes the layout, and a reader refuses a major
-version it does not know.
+they skip, and channel kinds and derived channels' operations, which make a channel they show as
+unavailable (see Header). It adds only what an older reader can leave out and still read everything
+else as the writer meant: a field whose absence changes nothing else's meaning, a record nothing
+else depends on, a channel no stored channel needs. A field or record it adds is never content: a
+reader of an earlier minor version computes the content id without it (see Content id). A channel of
+a kind it adds is content that an earlier reader can't hash, as with a channel whose `codec` or
+`requires` it doesn't know: its full check refuses the recording, and so it does for a derived
+channel of an operation it adds. A change to how existing data reads goes behind a feature name in
+`requires` (see Header), which a reader that doesn't know the name refuses, for the recording or for
+one channel. Any other change is a major version: it changes the layout, and a reader refuses a
+major version it does not know.
+
+Version 1.1 adds two operations, `"scale"` and `"multiply-scaled"` (see Derived channels), and
+nothing else. A writer states the least minor version that defines what the recording holds, so one
+without either is a 1.0 recording, the same bytes as a writer of 1.0 gives.
 
 A tool that writes a recording again from one it reads, as re-cutting, repair, merging and bundling
 do, writes only what its own version defines. So it refuses an input of a later minor version than
@@ -387,19 +392,20 @@ Content id).
 
 ### Derived channels
 
-A derived channel is computed from two analog channels, so a reader draws it without the recording
-storing its samples. `derived` holds one entry for each:
-`{"name": n, "unit": u, "op": o, "operands": [a, b]}`, where `a` and `b` name analog channels, in
-order, and may name one twice, and `o` is the operation. `unit` is empty where the entry states
-none. No two channels or derived channels share a name, and a reader refuses a header where any do.
-Its operands come from one source, and share `first`, `phase`, `period`, `count`, `breaks`, their
-losses at either end and their move, the channel's `offset` (0 where a channel states none), so its
-sample i sits where theirs does. A reader refuses operands that differ in any of these, rather than
-pair samples from two grids. It compares what the header holds when it opens the recording, and the
-operands' list pages wherever it fetches both, so it needn't fetch a list of breaks to draw a span:
-the first operand's breaks are the derived channel's.
+A derived channel is computed from one or two analog channels, so a reader draws it without the
+recording storing its samples. `derived` holds one entry for each: `{"name": n, "unit": u, "op": o,
+"operands": [a, b]}`, where `a` and `b` name analog channels, in order, and may name one twice, and
+`o` is the operation. One that takes a single operand names it alone, `[a]`, and an entry with
+another number of operands than its operation takes is refused. `unit` is empty where the entry
+states none. No two channels or derived channels share a name, and a reader refuses a header where
+any do. Two operands come from one source, and share `first`, `phase`, `period`, `count`, `breaks`,
+their losses at either end and their move, the channel's `offset` (0 where a channel states none),
+so its sample i sits where theirs does. A reader refuses operands that differ in any of these,
+rather than pair samples from two grids. It compares what the header holds when it opens the
+recording, and the operands' list pages wherever it fetches both, so it needn't fetch a list of
+breaks to draw a span: the first operand's breaks are the derived channel's.
 
-This version defines two operations:
+The operations:
 
 - `"multiply"`, `a_i × b_i`, as power is current times voltage. When both are `int` channels whose
   codings state no `offset`, their `bits` sum to at most 64, and the magnitudes of their scales'
@@ -417,24 +423,47 @@ This version defines two operations:
   64 and every term of `s` and of the offset has a magnitude below 2^53. A reader that finds the
   code's range passing 128 bits takes the result as f64, since its `bits` passes 64. Otherwise,
   and for any other operands, sample i is `f64(a_i) − f64(b_i)`, rounded once.
+- `"scale"`, of one operand, `(a_i − zero) × factor`, as a sensor's output in volts gives the current
+  it measures. For an `int` operand of scale `s` and offset `o`, sample i is the operand's own code,
+  with its `bits` and `signed`, `scale` `s × factor` and `offset` `(o − zero) × factor`, both exact
+  and in lowest terms, where every term's magnitude is below 2^53. An `offset` that comes to 0 is
+  none. Nothing is rounded, and the overview holds the operand's codes. Otherwise, and for any other
+  operand, sample i is `(f64(a_i) − z) × p / q`: `z` is `zero`'s numerator over its denominator,
+  `p/q` is `factor`, and each step is in f64, rounded once, in that order. Without `zero` there is
+  no subtraction.
+- `"multiply-scaled"`, of two operands, `a_i × (b_i − zero) × factor`, as power is a voltage times
+  the current a sensor gives as another voltage. It is `"multiply"`'s rule applied to `a` and to the
+  channel `"scale"` makes of `b` with these terms. So of two `int` operands it is an integer where
+  neither has an `offset` by then. With a `zero` it is an f64, unless the `zero` is `b`'s own
+  `offset`.
 
-In both, a `scale` a channel doesn't state is 1.
+In all of them, a `scale` a channel doesn't state is 1, and an `offset` it doesn't state is 0.
+
+`"scale"` and `"multiply-scaled"` are version 1.1's, and state their terms in `params` as exact
+ratios. Each is a string `"p/q"` of two decimal integers in lowest terms, with `q` positive, no
+leading zero, no `+`, and both magnitudes below 2^53. `factor` is required and not 0; it can be
+negative. `zero` is optional, in the unit of the operand it is taken from; a `zero` of 0 is left out,
+so no ratio here is 0. A reader treats an entry with a term missing, malformed (a ratio of 0
+included) or not named here as unavailable.
 
 An `int` operand's f64 follows the rule for an `int` channel. An integer result's value as an f64
 follows that rule too. A result of two `int` operands has a step, whether it is an integer or an
-f64: a product's is the product of their scales, where neither states an `offset`, and a
-difference's is `s`. A reading of it keeps to one step and to `significant` where stated,
-whichever is coarser, as a reading of an `int` channel does. A reading of any other f64 result
-follows the rule for a float. A derived entry can state `significant`, as an analog channel can.
+f64: a product's is the magnitude of the product of their scales, where neither states an `offset`,
+and a difference's is `s`. A scaled `int` operand has the step `|s × factor|`, integer or f64, and
+so has a scaled `codes` operand, of its own `scale`. A scaled product has the step `"multiply"`
+gives it: `|s_a × s_b × factor|` where neither has an `offset`, else none. A reading of such a
+channel keeps to one step and to `significant` where stated, whichever is coarser, as a reading of
+an `int` channel does. A reading of any other f64 result follows the rule for a float. A derived
+entry can state `significant`, as an analog channel can.
 
 A later version can add operations, and an operation's further terms go in `params`, an object of
 strings, so a reader that doesn't know the operation can still check the content id (see Content
-id). The operations this version defines take no `params`, and a reader treats an entry of one of
-them that gives some as unavailable, as it does an entry whose `op` it doesn't know (see
-Unavailable channels). For such an entry it checks only that its name is unique, that it names at
-least one operand and each names a channel, and that `params`, where stated, is an object of
-strings. It can still find the channel's tables and strip, since a derived channel's finest level
-follows from its operands' whatever its operation (see Overview), and skip them.
+id). `"multiply"` and `"subtract"` take no `params`, and a reader treats an entry of one of them
+that gives some as unavailable, as it does an entry whose `op` it doesn't know (see Unavailable
+channels). For such an entry it checks only that its name is unique, that it names at least one
+operand and each names a channel, and that `params`, where stated, is an object of strings. It can
+still find the channel's tables and strip, since a derived channel's finest level follows from its
+operands' whatever its operation (see Overview), and skip them.
 
 Blocks hold nothing for a derived channel. It has an overview of its own, so a reader draws it
 zoomed out from the overview alone, and measures a span decoding only the operands' blocks at the
@@ -853,8 +882,9 @@ finish, the generators in the order the hand-written file includes their files.
 The annotation bundle record holds the sidecar's files without the parts' lines. Its payload is a
 u32, the decoded length, then one zstd frame of UTF-8 JSON: an object of strings that gives each
 file's name, once, and its text. A generator file's text is its first line alone, with its newline,
-and that line states no key twice. A reader refuses a bundle that names a file twice, or whose
-generator file is anything else. The whole generator file is that line, then the lines of every part
+and that line states no key twice. A bundle holds one file of each generator. A reader refuses a
+bundle that names a file twice, holds two files of one generator, or whose generator file is
+anything else. The whole generator file is that line, then the lines of every part
 whose generator is its own, in the order of the parts' rows. A live recording's hand-written file
 holds no annotation of its own, includes the generator files in the order of their generators' first
 annotations, and may hold a `[view]` (ANNOTATIONS.md, "The stored view"). A file holds at most one

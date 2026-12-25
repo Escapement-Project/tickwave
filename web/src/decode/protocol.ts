@@ -90,25 +90,26 @@ export interface CountAt {
 /** What a reader changes: an analysis's settings, analyses added as `[[decode]]` tables or as a
  * preset's stack on the recording's channels, an analysis removed with whatever reads it, an
  * analysis's wire port put on another channel, or on none, or an analysis moved among its
- * siblings. */
+ * siblings. Each names its analysis by its id: a change sent before the page has heard of another
+ * would find another analysis at its place. */
 export type Change =
-  | { readonly settings: { readonly analysis: number; readonly values: Readonly<Record<string, unknown>> } }
+  | { readonly settings: { readonly analysis: string; readonly values: Readonly<Record<string, unknown>> } }
   | { readonly add: readonly Analysis[] }
   | { readonly preset: string }
-  | { readonly remove: number }
-  | { readonly input: { readonly analysis: number; readonly port: string; readonly channel: string | null } }
+  | { readonly remove: string }
+  | { readonly input: { readonly analysis: string; readonly port: string; readonly channel: string | null } }
   /** The analysis's ports and settings as its form gives them, made at once: a port by name on a
    * channel, or on none where null; a setting by name, typed or not, as `settings` takes it. */
   | {
       readonly edit: {
-        readonly analysis: number;
+        readonly analysis: string;
         readonly inputs: Readonly<Record<string, string | null>>;
         readonly values: Readonly<Record<string, unknown>>;
       };
     }
   /** The analysis moved to place `to` among its siblings, with everything stacked on it: nothing
    * decodes again. */
-  | { readonly move: { readonly analysis: number; readonly to: number } };
+  | { readonly move: { readonly analysis: string; readonly to: number } };
 
 /** What a view shaping a capture does to one channel, by its name in the recording: its move in
  * whole axis ticks, and the span of its own data it keeps, from and to in whole axis ticks before
@@ -179,11 +180,20 @@ export type DecodeRequest =
       item: ItemKey | null;
       span: boolean;
     }
-  /** Has analysis `analysis`'s chain decode axis ticks [a, b) for the List alone, exactly that
-   * span, or with null lets the one it decoded go. Answers `SpanListed` once the span is decoded,
-   * holds more items than the List decodes, or is let go; the progress pushes say how far it is
-   * meanwhile. */
-  | { id: number; op: "listSpan"; key: string; analysis: number; span: readonly [number, number] | null }
+  /** Has analysis `analysis`'s chain decode axis ticks [a, b) for the List, or for the Text where
+   * `text`, exactly that span, in place of the one decoded before for either, or with null lets
+   * that go. Answers `SpanListed` once the span is decoded, holds more items than are decoded for
+   * a tab, or is let go; the progress pushes say how far it is meanwhile. */
+  | { id: number; op: "listSpan"; key: string; text: boolean; analysis: number; span: readonly [number, number] | null }
+  /** Finds what `typed` spells among the items of analysis `analysis`, by its id, over axis ticks
+   * [a, b) or, with null, the whole capture, in place of what the session looked for before: whether
+   * it looks for anything, as it doesn't for text of no word or an analysis no longer held. The progress pushes say how it goes on (`Finding`),
+   * with any change of the decode too, which has it start over. */
+  | { id: number; op: "find"; key: string; analysis: string; span: readonly [number, number] | null; typed: string }
+  /** Rows [a, b) of what the find has found so far, its kinds `hidden` left out, or only those
+   * holding a condition, and the row of `item` where it found it: `FoundPage`, or null where there is
+   * no find. */
+  | { id: number; op: "found"; key: string; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number]; item: ItemKey | null }
   /** `choices` ranked against `typed` as a fuzzy filter does, best first, those it doesn't match
    * left out: `Ranked`. Every choice in order where `typed` is empty. */
   | { id: number; op: "rank"; typed: string; choices: readonly string[] }
@@ -204,12 +214,16 @@ export type DecodeRequest =
   /** With `on`, every analysis takes the recording's settings again, as the tables bound it, the
    * reader's kept; without, the reader's back: `Analyses`. */
   | { id: number; op: "useRecordingAll"; key: string; on: boolean }
-  /** Answers `Analyses`, the analyses as bound again; a change refused says why in `refused`. */
+  /** Answers `Analyses`, the analyses as bound again; a change refused says why in `refused`. Null,
+   * and nothing changed, where the decode no longer holds the analysis the change is of. */
   | { id: number; op: "change"; key: string; change: Change }
   /** Reads the recording with each channel named moved and trimmed, in place of the shape it had,
    * and binds the analyses as the reader has them afresh over it: `Analyses`, or an error saying why
    * not, such as a name the recording hasn't, the decode left as it was. */
   | { id: number; op: "shape"; key: string; shape: Shape }
+  /** The name the page shows each channel under, by its recorded name: `Analyses`, whose `add` starts
+   * each port on the channel shown under its name. */
+  | { id: number; op: "names"; key: string; names: Readonly<Record<string, string>> }
   /** The reads the worker has made for the recording: `Fetched`. */
   | { id: number; op: "fetched"; key: string }
   /** Lets the recording go. */
@@ -249,17 +263,21 @@ export type DecodeReply = { id: number; ok: true; value: unknown } | { id: numbe
 /** What the worker sends unasked, as a bound recording's passes run. */
 export type DecodePush =
   /** How far each analysis's pass has gone, the view's line on the decode record, and where the
-   * List's span stands, at most every 100 ms while one runs. */
-  | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null; listing: SpanListed | null }
+   * List's span and its find stand, at most every 100 ms while one runs. */
+  | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null; listing: SpanListed | null; finding: Finding | null }
   /** The aliases that changed, each in place in the arrays of the bind's `aliases` (`withChanged`). */
   | { push: "aliases"; key: string; changed: readonly AliasChange[] }
   /** The analyses, when what they take from the record changes. */
   | { push: "decoders"; key: string; analyses: Analyses }
   /** Window `gen` again, when what it draws changed after its answer. */
   | { push: "window"; key: string; gen: number; lanes: LaneAnswer[] }
-  /** A pass stopped: a read failed. The next request tries the read again. A fold stopped by a
-   * read is told so under its own key, and folds no more. */
-  | { push: "failed"; key: string; name: string; message: string }
+  /** The decode, a bind still out among them, or a fold, under its own key, can't go on. `again`: a
+   * read failed, and is made again until it lands (`recovered`), a request that waits for it
+   * meanwhile unanswered. Otherwise nothing steps the decode until the next request, and the fold
+   * folds no more. */
+  | { push: "failed"; key: string; name: string; message: string; again: boolean }
+  /** Every read `failed` told of with `again` has landed since, or is wanted no more. */
+  | { push: "recovered"; key: string }
   /** Fold `key`'s image as it grows, at most every 100 ms and once when it can go no further: its
    * grid's pixels shaded, transferred, null for a grid of none; and where it stands. */
   | ({ push: "persisted"; key: string; bitmap: ImageBitmap | null } & PersistState);
@@ -362,17 +380,30 @@ export interface DecoderInfo {
   readonly ports: readonly { readonly name: string; readonly optional: boolean; readonly about: string | null }[];
 }
 
-/** Where the List's span stands in the decode (`listSpan`): decoding it, with the share done;
- * waiting for the pass to reach its end, before which nothing counts its items; listed; holding
- * about `items` items, more than the List decodes at once; or let go. */
+/** Where a span decoded for the List or the Text stands (`listSpan`): decoding it, with the share
+ * done; waiting for the pass to reach its end, before which nothing counts its items; listed;
+ * holding about `items` items, more than are decoded for a tab at once; or let go. */
 export interface SpanListed {
+  /** Whose it is; none where it was let go. */
+  readonly tab?: "list" | "text";
   readonly state: "decoding" | "waiting" | "listed" | "too many" | "dropped";
   readonly done: number | null;
   readonly items: number | null;
-  /** The most items a span the List decodes may hold; null where the span was let go. */
+  /** The most items such a span may hold; null where the span was let go. */
   readonly atMost: number | null;
-  /** What the List says in place of its rows until it lists them; none where the page made it. */
+  /** What the tab says in place of its rows until it shows them; none where the page made it. */
   readonly says?: string | null;
+}
+
+/** Where a find stands (`find`). */
+export interface Finding {
+  /** Tells one find from the next, and from itself started over. */
+  readonly n: number;
+  /** How many matches it has found, whatever their kinds. */
+  readonly found: number;
+  /** How far on the axis it has looked. */
+  readonly at: number;
+  readonly over: boolean;
 }
 
 /** Choices ranked against what was typed: their places, best first, and the characters of each
@@ -389,6 +420,8 @@ export interface Analyses {
   readonly painted: readonly (readonly [string, number])[];
   /** The decode record: read, ignored and why, or none. */
   readonly record: "read" | { readonly ignored: string } | null;
+  /** Why each analysis of `tables` that doesn't bind was left out, as `annotations check` names it. */
+  readonly leftOut: readonly string[];
   /** Why the last change was refused. */
   readonly refused: string | null;
   /** Where it refused a value a form gave a setting, which: the table's place among those the
@@ -557,6 +590,10 @@ export interface LaneAnswer {
   readonly deriving: boolean;
   /** The window was too far from a checkpoint to derive. */
   readonly skipped: boolean;
+  /** Where its pass must settle before the window, skipped ahead of it, is worth asking for again.
+   * Null where nothing waits, and of an analysis stacked on another, whose window derives with
+   * that one's. */
+  readonly waits: number | null;
   readonly density?: { readonly rows: readonly DensityRow[] };
   readonly items?: readonly ItemAnswer[];
   /** [role, start, end] */
@@ -643,17 +680,35 @@ export interface ListPage {
   }[];
 }
 
+/** Rows of a find: `says` is why it looked no further, where it fell short. */
+export interface FoundPage extends ListPage {
+  /** What it has found and how far it is, over the rows. */
+  readonly line: string;
+  /** Whether it looks no further: the line then stays as it is. */
+  readonly over: boolean;
+}
+
 export interface TextPage {
   readonly reading: boolean;
+  /** Whether the window counts its items: the lines are then those of the window last decoded for
+   * the Text (`listSpan`), and `reading` until that is read. */
+  readonly counted: boolean;
   readonly total: number;
   /** Why it shows no lines, where it shows none. */
   readonly says: string | null;
-  /** Each line's items once, with their spans, and each character's item by its place among them. */
+  /** Each line's items once, with their spans and whether their text is in doubt, as a byte's whose
+   * parity is wrong is, and each character's item by its place among them. */
   readonly lines: readonly {
     readonly start: number;
     readonly time: string;
     readonly text: string;
-    readonly items: readonly { readonly key: ItemKey; readonly start: number | null; readonly end: number | null; readonly frameEnd: number | null }[];
+    readonly items: readonly {
+      readonly key: ItemKey;
+      readonly start: number | null;
+      readonly end: number | null;
+      readonly frameEnd: number | null;
+      readonly doubted: boolean;
+    }[];
     readonly from: readonly number[];
   }[];
 }

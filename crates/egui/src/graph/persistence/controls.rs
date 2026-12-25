@@ -557,7 +557,7 @@ impl Graph<'_> {
         if gained && keyboard {
             let arrows = keyboard::draws_arrows(ui, &self.palette.labels);
             s.hint = Some(Hint {
-                text: self.keys_said_home(arrows, HOME),
+                text: self.keys_said_with(arrows, HOME, ""),
                 keys: true,
                 since: time,
                 until: time + KEYS_SHOWN,
@@ -572,7 +572,7 @@ impl Graph<'_> {
         let named = s.named.as_deref().unwrap_or_default();
         response.widget_info(|| {
             let (label, named) = (label(), named.join("; "));
-            let keys = self.keys_said_home(true, HOME);
+            let keys = self.keys_said_with(true, HOME, "");
             let said = format!("Persistence view of {label}, {named}. {keys}");
             WidgetInfo::labeled(egui::Role::Group, true, said)
         });

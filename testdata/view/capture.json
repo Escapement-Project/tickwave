@@ -41,6 +41,15 @@
       ]
     },
     {
+      "name": "derived_about: what a channel added is worked out from",
+      "rows": [
+        {"fn":"derived_about","args":{"derived":{"name":"I","rule":"sensor","from":"VSENSE","output":"100mV","reading":"1mA","zero":"3 mV"}},"expect":"from VSENSE: 100 mV is 1 mA, 0 at 3 mV","note":"Each figure as typed, a space before its unit."},
+        {"fn":"derived_about","args":{"derived":{"name":"T","rule":"sensor","from":"A0","output":" 10 mV ","reading":"-1.5°C","zero":null}},"expect":"from A0: 10 mV is -1.5 °C","note":"A sensor that gives nothing at 0 says nothing of it."},
+        {"fn":"derived_about","args":{"derived":{"name":"P","rule":"power","from":["VDD","I"]}},"expect":"from VDD × I","note":"A power by its two."},
+        {"fn":"derived_about","args":{"derived":{"name":"D","rule":"difference","from":["DP","DN"]}},"expect":"from DP − DN","note":"A difference, with a minus sign."}
+      ]
+    },
+    {
       "name": "left_out: what the reader left out",
       "rows": [
         {"fn":"left_out","args":{"skipped":[]},"expect":"","note":"Nothing left out: nothing said."},
@@ -72,6 +81,9 @@
     {
       "name": "took and stored: what the conversion found",
       "rows": [
+        {"fn":"trimmed","args":{"channels":[{"start":0,"end":720000000,"moved":0,"keep":null}],"timebase":{"num":1000000,"den":1}},"expect":null,"note":"No channel trimmed: what the conversion found stays."},
+        {"fn":"trimmed","args":{"channels":[{"start":0,"end":720000000,"moved":0,"keep":{"from":603149925,"to":603249974}},{"start":1000,"end":719000000,"moved":0,"keep":{"from":603150000,"to":603249974}}],"timebase":{"num":1000000,"den":1}},"expect":"Save writes 100.049 ms of 720.000000 s","note":"From 603,149,925, the first channel's, to 603,249,974 us: 100,049 us. The capture's data spans 0 to 720 s."},
+        {"fn":"trimmed","args":{"channels":[{"start":0,"end":1000,"moved":0,"keep":{"from":200,"to":400}},{"start":0,"end":1000,"moved":100,"keep":{"from":0,"to":700}}],"timebase":{"num":1000000000,"den":1}},"expect":"Save writes 700 ns of 1.000 µs","note":"The second keeps 0 to 700, moved to 100 to 800; the first's 200 to 400 lies inside: 700 ns. The capture's own 1 us is without the move."},
         {"fn":"took","args":{"size":5209,"seconds":0.0521,"merged":false},"expect":"5.1 KiB, converted in 0.1 s","note":"5209 / 1024 = 5.087 KiB; under 10 s, one decimal."},
         {"fn":"took","args":{"size":124008,"seconds":0.25,"merged":false},"expect":"121 KiB, converted in 0.3 s","note":"124008 / 1024 = 121.1 KiB. 0.25 is a tie, and toFixed takes the larger of the two: 0.3. Round-half-to-even would give 0.2."},
         {"fn":"took","args":{"size":124008,"seconds":0.35,"merged":false},"expect":"121 KiB, converted in 0.3 s","note":"0.35 as a double is 0.34999999999999997, below the tie."},

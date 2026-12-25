@@ -97,14 +97,18 @@ recording's title, or its file's name where it has none.
 
 ## Moving and reading
 
-Use Channels to show or hide analog traces, derived traces and digital lanes. The rows share a time
-axis. Turn the wheel over the plot or the decoded tracks to zoom in time, and drag or Shift-scroll
+Use Channels to show or hide analog traces, derived traces and digital lanes. While any are hidden,
+the line over the plot says how many. The rows share a time axis. Turn the wheel over the plot or the decoded tracks to zoom in time, and drag or Shift-scroll
 to pan. Where the rows run past the window, the wheel over the lanes' and tracks' names scrolls
 them. Each trace's value scale sits beside it. Turn the wheel over the scale to zoom the trace's
 values, drag it to move them, and double-click it to fit them to the visible values. Once you've
 zoomed a trace's values in, dragging the trace moves them up and down too. A scale you click or Tab
 to takes ↑ and ↓ to move it, + and − to zoom it, Enter to fit it, and Home to show the channel's
 whole range. The first visible trace supplies the overview.
+
+Right-click a row for what you can do with its channel: hide it, or fit its values. In a capture you
+haven't saved yet, you can also rename it, which takes you to its name in the list under the plot, or
+add a sensor's reading worked out from it. A row that overlays several channels lists them first.
 
 ### The keys
 
@@ -152,29 +156,51 @@ Enter selects the decoded item under A. Read A, B and their time delta below the
 one period that long makes. Use Clear or press Escape with the plot focused to remove the cursors
 and selection.
 
+Drag a cursor by its line or its flag to move it. It snaps to the edges of the lane the pointer is
+on, or of any lane when you hold it by the flag, and Escape puts it back. With the plot focused,
+full stop takes A to the next edge and comma to the one before, and `>` and `<` do the same for B.
+They follow the lane you last placed or dragged a cursor on, and the window moves along when the
+edge is outside it. To go to a time, click A or B below the plot, type one, such as `12.4 ms`, and
+press Enter.
+
 ### Selecting a span
 
 Drag along the time axis, or Shift-drag on the plot or the decoded tracks, to select a span. With
-Select on in the toolbar, any drag on the plot selects. Until you've selected once, the time axis
+Select on in the toolbar, any drag on the plot selects. Each end goes to an edge near it, of the
+lane it's on or, along the axis, of any, or to a cursor. Until you've selected once, the time axis
 says how when you point at it.
 
 ### Measurements
 
 Open Measurements below the plot to read the visible channels at the cursors. Analog and derived
-traces show the recorded values at A and B and the difference, B − A. Digital lanes show the pulse
-at A. A dash means there is no value at that position. With B placed too, each digital lane gets a
-line of its periods from A to B: how many, the shortest, the median and the longest, and the clock
-they make. A period that ends on the later cursor counts.
+traces show the recorded values at A and B and the difference, B − A. A trace in amps also shows the
+charge between them, and one in watts the energy. Digital lanes show the pulse at A. A dash means
+there is no value at that position. With B placed too, each digital lane gets a line of its periods
+from A to B: how many, the shortest, the median and the longest, and the clock they make. A period
+that ends on the later cursor counts.
 
-Select a span and Measurements gives its start, end and length, each digital lane's edges in it,
-and the periods of the lane chosen beside Periods of, the first lane until you choose another. Each
-analog or derived trace gets its samples in the span, their least, mean and greatest value, and
-their integral over time: charge from a current, energy from a power. Where the span holds no
-measured time, in a pause or over lost samples, those are dashes. A lane whose level isn't known
-somewhere in the span, in a gap, says how many gaps the span holds, since its counts and periods
-leave them out. A figure still being read shows "…". The panel stays as tall as its lines have made
-it until you close the recording, up to almost half the window, and scrolls past that. Copy, beside
-Clear, copies every line the readout shows.
+Select a span and Measurements gives its start, end and length, each digital lane's edges in it
+without one right at its end, and the periods of the lane chosen beside Periods of, the first lane
+until you choose another. Each analog or derived trace gets its samples in the span, their least,
+mean and greatest value, and their integral over time: charge from a current, energy from a power.
+Where the span holds no measured time, in a pause or over lost samples, those are dashes. A lane
+whose level isn't known somewhere in the span, in a gap, says how many gaps the span holds, since
+its counts and periods leave them out. A figure still being read shows "…". The panel stays as tall
+as its lines have made it until you close the recording, up to almost half the window, and scrolls
+past that. Copy, beside Clear, copies every line the readout shows.
+
+### From one channel's edge to another's
+
+With A on one edge and B on another, press "Every pair like this" beside Measurements. It finds every
+pair of edges like those two and gives how many there are, their shortest, median and longest time,
+and the edges in no pair, at the top of Measurements. It works as in the
+[web viewer](viewer.md#from-one-channels-edge-to-anothers), and in a merge you haven't saved too.
+
+### Saving a picture
+
+View → Save a picture… writes the plot as a PNG, with its decoded tracks, your cursors and the
+selection. It holds the rows the window shows, so make the window taller first if you want more of
+them. The panel beside the tracks and what the pointer adds are left out.
 
 ### Day and night
 
@@ -185,16 +211,17 @@ which it keeps across launches. It holds still when the desktop asks for reduced
 
 The viewer reads bundled annotations or a `<name>.annotations.toml` sidecar beside the recording on
 disk, including its JSONL files and stored starting view. Use Open annotations… to choose another
-sidecar. A sidecar with problems doesn't stop the recording opening: it opens without the sidecar,
-and a box under the toolbar lists each problem on a line of its own until you close it. A sidecar
-with problems that you open over a recording already shown isn't opened: the recording keeps its
-annotations, and the same box lists the problems.
+sidecar. A sidecar with problems doesn't stop the recording opening: it opens without what breaks a
+rule, and a box under the toolbar lists each problem on a line of its own until you close it. A
+sidecar that doesn't parse, is of a format the viewer can't read, or is for another recording shows
+nothing. Opened over a recording already shown, it leaves that recording its annotations, and the
+same box says why.
 
-The annotations on the channels shown sit in a lane over the first row, as in the web viewer: a
-span as a bracket and a point as a tick, each labelled where its label fits. Where the lane has no
-room for every note in the window, the names column beside it says how many it left out, such as
-"37 more". Point at a note for its time and its words. Click it to show it: the window moves to
-it, and the note is drawn in full ink with its bounds ruled across the rows.
+The annotations on the channels shown sit in a lane over the first row, as in the web viewer: a span
+as a bracket and a point as a tick, each labelled where its label fits. Where the lane has no room
+for every note in the window, the names column beside it says how many it left out, such as "37
+more". Point at a note for its time, its words and its text. Click it to show it: the window moves
+to it, and the note is drawn in full ink with its bounds ruled across the rows.
 
 ### Stepping through them
 
@@ -219,8 +246,7 @@ nothing else shows there, as "3 left out of the annotations".
 
 Choose Edit to open the editor beside the plot, where you add, change, move or delete
 hand-written notes; Edit again closes it, and the plot stays in use meanwhile. Its head names the
-sidecar's file and says whether it is saved: "New sidecar, not saved yet", "Changes not saved", or
-"Saved" and the file's name. Under the form, a list holds every annotation in the sidecar's order,
+file the notes are kept in and says "Changes not saved", or "Saved" and the file's name. Under the form, a list holds every annotation in the sidecar's order,
 the hand-written ones first. Each row gives what an alias names, and the annotation's times unless
 it is an alias of a decoded item; a generated annotation's says where it comes from and the alias
 that names it. Click a row, or a note in the lane, to show it in the form; a row's click shows it in
@@ -229,29 +255,35 @@ read-only there: ⋯ → Name it starts an alias of one, its label, kind and tex
 empty fields until you write your own. If the form has changes you haven't applied when you pick
 another annotation, the editor asks whether to apply them, discard them or keep editing.
 
-New annotation takes the span you selected on the waveform, or a point at cursor A, so select a span
-or place A first. ⋯ → Take the selection does the same for the annotation in the form. Use Reference
-to name a generated annotation or a decoded citation. An alias takes its span and channels from what
-it names, so those fields are off. If the file gives an alias channels of its own, the form shows
-those. Channels lists the recording's channels, filtered as you type, and says "Every channel", the
-channel's name or how many. Kind offers the kinds the sidecar already uses that match what you type.
-An edit changes only the fields you change, and the rest stay as the file has them. Each edit you
-apply shows at once in the plot, the stepper and the Annotations panel, before any save. While the
-editor is open the lane stays over the first row, and where no annotation lies on the channels shown
-anywhere in the recording it says "No annotations on the channels shown".
+New annotation takes the span you selected on the waveform, or the one between cursors A and B, or a
+point at cursor A alone, so select a span or place A first. ⋯ → Take the selection does the same for
+the annotation in the form. Use Reference to name a generated annotation or a decoded citation. An
+alias takes its span and channels from what it names, so those fields are off. If the file gives an
+alias channels of its own, the form shows those. Channels lists the recording's channels, filtered
+as you type, and says "Every channel", the channel's name or how many. Kind offers the kinds the
+sidecar already uses that match what you type. An edit changes only the fields you change, and the
+rest stay as the file has them. Each edit you apply shows at once in the plot, the stepper and the
+Annotations panel, before any save. While the editor is open the lane stays over the first row, and
+where no annotation lies on the channels shown anywhere in the recording it says "No annotations on
+the channels shown".
 
-### Saving the sidecar
+### Saving the notes
 
-Save sidecar writes the active TOML, or creates one beside the recording, and the view stays where
-it is. Where it would write over a file other than the sidecar the editor read, it asks first,
-unless you chose that file in the save dialog, which has asked already. A sidecar read by its
-address or from a zip has no file on disk to write to, and nor has a new one for a recording read
-either way, so the first Save sidecar asks where, offering `<name>.annotations.toml` in your
-Downloads folder. Discard changes… puts the sidecar back as it was last saved, its decoders too.
-With the editor closed, the toolbar gives the editor's words while there are changes not saved.
-Closing the window, or opening anything else, asks first while there are changes not saved. Save a
-copy can write the sidecar with its included files or make a new `.tickwave` recording with the
-sidecar built in.
+Save puts the notes in the recording's own file, so whoever you send it to has them, and it opens
+the way the plot stands, as [one you save from a capture](#saving-it) does. What was recorded stays
+as it was, and so does the file until the new one is whole. If you opened the notes
+from a sidecar's file, or one stands beside the recording, Save writes that file instead. A recording
+read by its address has no file on disk, so its first Save asks where, and offers your Downloads
+folder. If another program has changed the notes on disk since you opened them, Save leaves them as
+they are and says so.
+
+The menu beside Save has Sidecar on its own, which writes `<name>.annotations.toml` and any files it
+includes, for a page that keeps them beside the recording. Save goes on in that file from then on. It
+also has Copy of the recording with the notes, which leaves the recording you opened as it is.
+
+Discard changes… puts the notes back as they were last saved, their decoders too. With the editor
+closed, the toolbar gives the editor's words while there are changes not saved. Closing the window,
+or opening anything else, asks first while there are changes not saved.
 
 ## Decoding
 
@@ -309,9 +341,25 @@ the start bar or End on the end bar keeps the channel's data from its start or t
 Time, at the end of a row, opens the channel's move and the span it keeps as fields, in ticks or as
 times such as `-40 ns`. They follow the grips and bars, and a time typed into one moves or trims the
 channel. Trim to the selection, on the bar under the toolbar, trims every channel to the span
-selected. A name typed for a channel shows in the plot, in the decoder dialog's channel choosers and
+selected, and the bar says how much of the capture that leaves. A name typed for a channel shows in the plot, in the decoder dialog's channel choosers and
 in its words as you type it, and a channel you don't take leaves the plot. Take none, over the list,
 unticks every channel, and Take all ticks them again.
+
+To see a sensor's volts as what it measures, press Add a channel worked out from these, under the
+list. Choose the channel, say what its output stands for, such as 100 mV for 1 mA, and give the new
+channel a name. It shows in the plot right under the one it's from. The same form adds a power or
+[a difference](converter.md#a-current-a-power-or-a-difference). The viewer converts the capture again
+to add the channel, so on a large capture that takes as long as opening it did, and Cancel, on the
+toolbar, stops it. Remove, in the channel's row, takes it off again.
+
+### Setting up the next capture
+
+You don't have to name everything again for the next capture of the same board. While it's shaped,
+open the ▾ beside Open…, choose Use the setup of a recording…, and pick a recording you saved. The
+capture takes the names, units and order of its channels, hides the ones it hides, and takes its
+decoders in place of any the capture has. It goes by the instrument's own name for each channel, such
+as `digital_3`. The line over the list says how many channels it knew, and one it didn't know keeps
+its name and comes last. Moves, trims and notes stay behind, since they belong to one capture.
 
 ### Saving it
 
@@ -325,6 +373,11 @@ in Save's place, goes back to the capture with the list and the plot as you left
 changed the list or the plot, or put notes or decoders on the capture, closing the window or opening
 another file asks first.
 
+The recording opens the way the plot stood when you saved it: on the same stretch of time, and
+without the channels you'd hidden in Channels. They're still in the file, and Channels shows them
+again. Any tickwave viewer opens it so, on whatever machine. To have it open on the whole capture,
+press Home before you save.
+
 ### Notes and decoders on a capture
 
 Notes and decoders you add to a shaped capture go into the recording Save writes. The editor says so
@@ -336,7 +389,9 @@ channel under its new name, so one file opens with them anywhere. The bar says w
 holds and what was left out: notes outside it or on channels you didn't take, names of decoded
 items, and decoders reading a channel you didn't take. On the recording saved, the editor's Save
 writes a sidecar beside it, asking first where a file is already there. Shape again asks before it
-drops notes made on the saved recording since.
+leaves notes made on the saved recording since, saved in a sidecar or not. Saved again, the recording
+is another one than that sidecar's. It opens with the notes it holds, and a box says what's wrong
+with the sidecar.
 
 Decoders on a shaped capture read its channels moved, as they do [in a
 browser](converter.md#converting-in-a-browser).
@@ -376,11 +431,11 @@ carried, left out or renamed. Shape again goes back to the merge as you left it.
 
 ## The command line
 
-On the command line, the recording and `--annotations` each take a path or an address:
+On the command line, the recording and `--sidecar` each take a path or an address:
 
 ```sh
 tickwave-viewer https://example.org/capture.tickwave
-tickwave-viewer --annotations notes.toml capture.tickwave
+tickwave-viewer --sidecar notes.toml capture.tickwave
 tickwave-viewer --at first-read capture.tickwave
 tickwave-viewer --window '377.09 ms..377.25 ms' capture.tickwave
 tickwave-viewer --persistence rises capture.tickwave
@@ -394,7 +449,7 @@ toolbar says so. Given on its own, a capture converts, and a folder or a zip ope
 would, as Open… takes them. Any other file opens as a recording, whatever its name.
 
 With the CLI installed, `tickwave open --native capture.tickwave` starts the viewer and hands it
-`--annotations`, `--persistence`, `--at` and `--window`. Place `tickwave-viewer` beside `tickwave`
+`--sidecar`, `--persistence`, `--at` and `--window`. Place `tickwave-viewer` beside `tickwave`
 or on PATH. `--native` works with any build of `tickwave`, one without the browser viewer included.
 
 ## Installing the Linux launcher

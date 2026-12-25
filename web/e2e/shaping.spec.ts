@@ -495,6 +495,8 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   expect(s.digital_3_0.keep).toEqual({ from: sel.start, to: sel.end });
   expect(s.digital_3_1.keep).toEqual({ from: sel.start + 40, to: sel.end + 40 });
   await expect(page.getByLabel("Keep digital_3_1 from")).toHaveValue(`${((sel.start + 40) / 1e6).toFixed(6)} ms`);
+  // Beside Save, how much of the capture that leaves, in the place of its size.
+  await expect(page.locator("#took")).toHaveText(new RegExp(`^Save writes ${((sel.end - sel.start) / 1e3).toFixed(3)} µs of 523\\.\\d+ ms$`));
   // Save converts with the moves, the trims and the order, as the CLI does with the same times.
   const order = ["digital_3_1", "digital_3_0", "digital_3_2"];
   const flags = order.flatMap((c) => ["--channel", `${c}=${c}`]);
@@ -507,6 +509,7 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await expect(view).not.toHaveAttribute("shaping");
   // Its ticks start at the cut: every channel was cut to the same span, after SWDIO's move.
   await expect(page.locator("#facts")).toContainText(/digital_3_1 \(moved 40\sns earlier for a known delay, source data from 0\sns to [\d.]+\sµs\), digital_3_0 \(source data from 0\sns to /);
+  await expect(page.locator("#facts")).toContainText(new RegExp(`Starts${(sel.start / 1e6).toFixed(6)}\\sms into the capture`));
   await page.locator('[part~="stage-menu-button"]').click();
   await expect(page.getByRole("menuitem", { name: "Shape again" })).not.toHaveAttribute("aria-disabled");
 });
@@ -571,6 +574,29 @@ test("decoders on a shaped view read it moved as it is drawn, as Save's recordin
   // Unmoved again: the first transfer is where the recording has it.
   await setShape(view, { SWCLK: { offset: 0, keep: null } });
   expect((await selectOn(view, "swd/transfer/377095057")).start).toBe(first.start);
+});
+
+test("a sidecar's text and a shape set together, either first, both hold: its decoder binds over the recording moved, its annotations in the lane", async ({ page }) => {
+  const own = readFileSync("fixtures/identify-swd.annotations.toml", "utf8").match(/^recording_id = .*$/m)![0];
+  const text = `format = "tickwave-annotations/1.1"\n${own}\n\n${SWD}\n[[annotation]]\nid = "one"\nstart = "377.1 ms"\nend = "377.2 ms"\nkind = "mark"\nlabel = "One"\n`;
+  for (const first of ["text", "shape"]) {
+    const view = await ready(page, `&window=${377_000_000}%20${377_300_000}`);
+    await settled(view);
+    await view.evaluate(
+      (v, [text, first]) => {
+        const e = v as unknown as { annotationsText: string; shape: Shape };
+        const give = () => (e.annotationsText = text);
+        if (first === "text") give();
+        e.shape = { SWDIO: { offset: 1000, keep: null } };
+        if (first === "shape") give();
+      },
+      [text, first],
+    );
+    await expect.poll(() => decoderIds(view), first).toEqual(["swd"]);
+    expect((await shape(view)).SWDIO.offset).toBe(1000);
+    await expect(view.locator(".track-name")).toHaveCount(1);
+    await expect(view.locator(".steps")).toBeVisible();
+  }
 });
 
 test("a decoder added to a view already moved binds over the recording moved, and needs no restart", async ({ page }) => {

@@ -3,7 +3,7 @@
 # ///
 """Wall-clock figures for the native viewer, under an Xvfb of its own (README.md beside this).
 
-    uv run crates/viewer/figures/drive.py viewer VIEWER RECORDING OUT [--annotations TOML]
+    uv run crates/viewer/figures/drive.py viewer VIEWER RECORDING OUT [--sidecar TOML]
         [--gestures wheel,arrows,scale,select,cursors] [--name NAME] [--x SHARE] [--measured]
         [--repeats N]
     uv run crates/viewer/figures/drive.py followed DEMO RECORDING OUT [--seconds S]
@@ -273,8 +273,8 @@ def viewer(args):
         if args.measured or {"select", "cursors"} & set(gestures):
             env["TICKWAVE_FIGURES_MEASUREMENTS"] = "1"
         cmd = [args.viewer, args.recording]
-        if args.annotations:
-            cmd += ["--annotations", args.annotations]
+        if args.sidecar:
+            cmd += ["--sidecar", args.sidecar]
         stderr = out / f"{args.name}.stderr"
         app = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=open(stderr, "w"))
         try:
@@ -482,7 +482,7 @@ def main():
     v.add_argument("viewer")
     v.add_argument("recording")
     v.add_argument("out")
-    v.add_argument("--annotations")
+    v.add_argument("--sidecar")
     v.add_argument(
         "--gestures", default="wheel,arrows,scale", help=f"of {', '.join(GESTURES)}, by commas"
     )

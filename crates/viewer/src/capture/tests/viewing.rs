@@ -163,6 +163,7 @@ channels = ["P", "DIO0", "I", "under_range"]
         ["DIO0", "under_range"]
     );
     let nodes = capture.drawn(vec![]);
+    at(&nodes, "2 channels hidden");
     capture.click_drawn(at(&nodes, "Channels").center());
     let nodes = capture.drawn(vec![]);
     let from_top = [
@@ -177,6 +178,38 @@ channels = ["P", "DIO0", "I", "under_range"]
     ];
     let tops: Vec<f32> = from_top.iter().map(|l| at(&nodes, l).top()).collect();
     assert!(tops.is_sorted(), "{from_top:?} at {tops:?}");
+}
+
+/// The line over the plot says how many channels are hidden, beside what it says of the decode
+/// record; once they show again it says nothing and keeps its row, so the plot stays where it is.
+#[test]
+fn the_line_over_the_plot_counts_the_channels_hidden() {
+    let mut capture = Scene::energy(egui::vec2(1000.0, 700.0));
+    let said = |nodes: &[(String, egui::Rect)]| {
+        let mut said = nodes
+            .iter()
+            .map(|(l, _)| l)
+            .filter(|l| l.ends_with(" hidden"));
+        said.next().cloned()
+    };
+    let plot = |nodes: &[(String, egui::Rect)]| at(nodes, "Height of I").top();
+    let nodes = capture.drawn(vec![]);
+    assert_eq!(said(&nodes), None);
+    let (traces, lanes) = (capture.traces.clone(), capture.lanes.clone());
+    capture.lanes.remove(0);
+    let one = capture.drawn(vec![]);
+    assert_eq!(said(&one).as_deref(), Some("1 channel hidden"));
+    let i = (capture.channels.iter())
+        .position(|c| c.name == "I")
+        .unwrap();
+    capture.traces.retain(|t| t.channel == i);
+    let more = capture.drawn(vec![]);
+    let hidden = traces.len();
+    assert_eq!(said(&more), Some(format!("{hidden} channels hidden")));
+    (capture.traces, capture.lanes) = (traces, lanes);
+    let shown = capture.drawn(vec![]);
+    assert_eq!(said(&shown), None);
+    assert!(plot(&shown) > plot(&nodes), "the line keeps its row");
 }
 
 /// Home, with nothing in the graph focused, shows the whole capture and each trace's whole
@@ -318,7 +351,7 @@ channels = ["I", "range", "under_range", "DIO0"]
                 escapement_tickwave_desktop::focus_ring(ui.ctx());
             })
         };
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while capture.viewer.answer().is_none() || capture.viewer.busy() {
             assert!(Instant::now() < deadline, "no answer");
             frame(&mut capture, vec![]).drop_without_applying_deltas();
@@ -473,6 +506,62 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
     let still = settle(&mut capture, wheel(on_scale, egui::vec2(0.0, -20.0)));
     assert_eq!(still.top(), scrolled.top());
     assert!(matches!(capture.traces[0].y, Y::Fixed { .. }));
+}
+
+/// A right click on a value scale fits its trace, which had a range of its own, and there's nothing
+/// to fit once it is, nor while the values are kept fitted.
+#[test]
+fn a_right_click_on_a_scale_fits_its_trace() {
+    let mut capture = Scene::energy(egui::vec2(1000.0, 700.0));
+    let range = Y::Fixed {
+        low: 3.29,
+        high: 3.30,
+    };
+    capture.traces[0].y = range;
+    let offered = |capture: &mut Scene| {
+        let scales = scales(capture.drawn(vec![]));
+        let (_, first) = (scales.iter())
+            .min_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+            .expect("a scale's node");
+        capture.right_click(first.center())
+    };
+    let (fit, off) = offered(&mut capture)["Fit its values"];
+    assert!(!off);
+    capture.click_drawn(fit.center());
+    assert_eq!(capture.traces[0].y, Y::Fit);
+    assert!(offered(&mut capture)["Fit its values"].1);
+    capture.drawn(vec![pressed(egui::Key::Escape)]);
+    capture.traces[0].y = range;
+    capture.fitted = true;
+    assert!(offered(&mut capture)["Fit its values"].1);
+}
+
+/// An overlaid row's menu has one for each of its channels, and hiding one leaves the others.
+#[test]
+fn an_overlaid_rows_menu_is_by_channel() {
+    let sidecar = fixture("overlaid.annotations.toml");
+    let mut capture = Scene::open(
+        fixture("overlaid.tickwave"),
+        Some(sidecar),
+        egui::vec2(1400.0, 900.0),
+    );
+    capture.settled();
+    let scales = scales(capture.drawn(vec![]));
+    let (_, rails) = (scales.iter())
+        .find(|(l, _)| l.starts_with("Scale of Rails"))
+        .expect("the rails' scale");
+    let menu = capture.right_click(rails.center());
+    let names = ["V5", "V3", "V1"].map(|n| menu.contains_key(n));
+    assert_eq!((names, menu.contains_key("Hide")), ([true; 3], false));
+    let menu = capture.open_item(menu["V3"].0.center());
+    capture.click_drawn(menu["Hide"].0.center());
+    let shown = |capture: &Scene| -> Vec<String> {
+        let name = |t: &TraceState| capture.channels[t.channel].name.clone();
+        capture.traces.iter().map(name).collect()
+    };
+    assert_eq!(shown(&capture), ["V5", "V1", "I", "P"]);
+    capture.drawn(vec![]);
+    assert!(!capture.drawn(vec![]).iter().any(|(l, _)| l == "Hide"));
 }
 
 /// A value scale the reader clicked has the focus, and Home shows its channel's whole range

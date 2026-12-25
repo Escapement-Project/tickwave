@@ -86,11 +86,12 @@ pub fn run(args: OpenArgs) -> Result<()> {
     let OpenArgs {
         recording,
         native,
-        annotations,
+        sidecar,
         at,
         window,
         persistence,
         serve,
+        ..
     } = args;
     let at = At {
         annotation: at,
@@ -98,8 +99,8 @@ pub fn run(args: OpenArgs) -> Result<()> {
         persistence,
     };
     if native {
-        let annotations = annotations.as_deref().map(Path::as_os_str);
-        launch_native(&native_args(recording.as_os_str(), annotations, &at))
+        let sidecar = sidecar.as_deref().map(Path::as_os_str);
+        launch_native(&native_args(recording.as_os_str(), sidecar, &at))
     } else if is_address(&recording) {
         bail!(
             "tickwave open serves recordings from this computer: open {} on the Open \
@@ -110,7 +111,7 @@ pub fn run(args: OpenArgs) -> Result<()> {
         open_file(
             viewer()?,
             &recording,
-            annotations.as_deref(),
+            sidecar.as_deref(),
             &at,
             serve.port,
             !serve.no_browser,
@@ -129,10 +130,9 @@ pub struct At {
     pub persistence: Option<String>,
 }
 
-/// tickwave-viewer's arguments for `recording`, a file or an address, with the sidecar
-/// `annotations`, a file or an address, at `at`: the options, then `--` and the recording, so
-/// a recording named like an option stays a recording.
-pub fn native_args(recording: &OsStr, annotations: Option<&OsStr>, at: &At) -> Vec<OsString> {
+/// tickwave-viewer's arguments for `recording` with `sidecar`, each a file or an address, at `at`:
+/// the options, then `--` and the recording, so a recording named like an option stays a recording.
+pub fn native_args(recording: &OsStr, sidecar: Option<&OsStr>, at: &At) -> Vec<OsString> {
     // Each value in its option's own argument: one that starts with `-`, as `-5us..5us` does, would
     // read as an option.
     let option = |name: &str, value: &OsStr| {
@@ -142,7 +142,7 @@ pub fn native_args(recording: &OsStr, annotations: Option<&OsStr>, at: &At) -> V
     };
     let window = (at.window.as_ref()).map(|(start, end)| format!("{start}..{end}"));
     [
-        annotations.map(|a| option("--annotations=", a)),
+        sidecar.map(|s| option("--sidecar=", s)),
         (at.persistence.as_ref()).map(|id| option("--persistence=", id.as_ref())),
         (at.annotation.as_ref()).map(|id| option("--at=", id.as_ref())),
         window.map(|w| option("--window=", w.as_ref())),
@@ -756,8 +756,8 @@ fn sidecar_for(header: &Header, recording: &Path, given: Option<&Path>) -> Resul
         Err(e) => {
             warn!(
                 target: TARGET,
-                "{}: {e}, so the viewer shows the recording without its annotations and the \
-                 page can't save over them",
+                "{}: {e}, so the viewer shows the recording without what breaks a rule, and the \
+                 page can't save over the file",
                 path.display()
             );
             false
@@ -1165,7 +1165,7 @@ mod tests {
                 &at,
             ),
             [
-                os("--annotations=https://e.org/r.annotations.toml"),
+                os("--sidecar=https://e.org/r.annotations.toml"),
                 os("--persistence=rails"),
                 os("--at=first-wait"),
                 os("--window=-5us..5us"),

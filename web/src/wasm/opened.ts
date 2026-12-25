@@ -3,7 +3,8 @@
 // overview blocks they place, fetched by range and decoded on demand, kept in an LRU. Runs in the
 // worker; the unit tests run it in Node.
 
-import type { Recording as WasmRecording } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
+import type { Pairs, Recording as WasmRecording } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
+import type { PairsAsk, PairsPast, PairsRead } from "../pairs.ts";
 import { DISTINCT_AT_MOST, PIECE_EDGES, type PeriodStats } from "../readouts.ts";
 import {
   aborted,
@@ -26,6 +27,7 @@ import {
   type RecordingInfo,
   type Samples,
   type SourceHeader,
+  type SpanStatistics,
 } from "../source.ts";
 import type { Analysis, CoreAnnotation, DeclaredOverlay, DeclaredPersistence, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
@@ -471,13 +473,15 @@ export class Opened implements Tenant {
         count: c.count,
         resolution: resolution(c.coding),
         ...(c.significant !== undefined && { significant: c.significant }),
+        statistics: rec.statisticsNames(i),
       };
     });
     // A derived channel reads as an analog one after the stored channels, placed as its first
     // operand's samples are (they share first, period, count, breaks and losses).
     for (const [d, dc] of (h.derived ?? []).entries()) {
       const o = h.channels.length + d;
-      const [a, b] = dc.operands.map((name) => channels.findIndex((c) => c.name === name));
+      const over = dc.operands.map((name) => channels.findIndex((c) => c.name === name));
+      const [a] = over;
       // The decoder checked that its operands name channels, which give its place.
       this.#maps.push(this.#maps[a] ?? IDENTITY);
       this.#starts.push(this.#starts[a] ?? 0);
@@ -487,8 +491,7 @@ export class Opened implements Tenant {
         continue;
       }
       const ca = channels[a];
-      const cb = channels[b];
-      if (ca?.kind !== "analog" || cb?.kind !== "analog") throw named("TickwaveNotRecording", `${bytes.name}: ${dc.name} is derived from channels it doesn't hold`);
+      if (ca?.kind !== "analog" || over.some((i) => channels[i]?.kind !== "analog")) throw named("TickwaveNotRecording", `${bytes.name}: ${dc.name} is derived from channels it doesn't hold`);
       channels.push({
         ...ca,
         name: dc.name,
@@ -497,6 +500,7 @@ export class Opened implements Tenant {
         derived: { op: dc.op, operands: [...dc.operands] },
         resolution: rec.derivedStep(d) ?? null,
         ...(dc.significant !== undefined ? { significant: dc.significant } : { significant: undefined }),
+        statistics: rec.statisticsNames(o),
       });
     }
     this.info = {
@@ -745,6 +749,57 @@ export class Opened implements Tenant {
       periods.free();
       return stats;
     });
+  }
+
+  /** The pairs being read, by the number the page has for each. */
+  readonly #pairs = new Map<number, { readonly pairs: Pairs; read: number; next: Promise<boolean> | null }>();
+  #pairsMade = 0;
+
+  /** Starts reading the pairs `ask` wants, in stretches of `edges` edges or so, and gives the number
+   * `pairsOn` reads them by. */
+  async pairs({ ends: [a, b], start, end, shape }: PairsAsk, edges = PIECE_EDGES): Promise<number> {
+    for (const c of [a.channel, b.channel]) this.#digital(c);
+    const shapes = Float64Array.from(shape.flatMap(({ channel, by, keep }) => [channel, by, ...(keep ?? [NaN, NaN])]));
+    const pairs = await this.#ask(() => this.#rec.pairs(a.channel, a.kind, b.channel, b.kind, start, end, shapes, edges));
+    this.#pairs.set(++this.#pairsMade, { pairs, read: 0, next: null });
+    return this.#pairsMade;
+  }
+
+  /** Reads pairs `n` on, for `ms` or to their end, and gives what is read so far. The next stretch's
+   * bytes are asked for while one is read. */
+  async pairsOn(n: number, signal?: AbortSignal, ms = 80): Promise<PairsRead> {
+    const p = this.#pairsOf(n);
+    const fetch = (k: number) => this.#ask(() => this.#rec.fetchPairs(p.pairs, k), signal);
+    const until = performance.now() + ms;
+    for (let done = false; !done; ) {
+      await (p.next ?? fetch(p.read));
+      p.next = fetch(p.read + 1);
+      // Awaited with its own stretch; a throw before then would leave it unhandled.
+      p.next.catch(() => (p.next = null));
+      done = await this.#ask(() => this.#rec.readPairs(p.pairs), signal);
+      p.read++;
+      if (performance.now() >= until) break;
+    }
+    return this.#rec.pairsSoFar(p.pairs);
+  }
+
+  pairsPast(n: number, floor: number, ceil: number): PairsPast | null {
+    return this.#rec.pairsPast(this.#pairsOf(n).pairs, floor, ceil);
+  }
+
+  /** Lets pairs `n` go: with the collector, as a stretch may still be on its way to them. */
+  pairsClose(n: number): void {
+    this.#pairs.delete(n);
+  }
+
+  #pairsOf(n: number) {
+    const p = this.#pairs.get(n);
+    if (!p) throw new Error(`${this.#name}: no pairs ${n} are being read`);
+    return p;
+  }
+
+  statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
+    return this.#ask(() => this.#rec.statistics(channel, start, end, atMost), signal);
   }
 
   /** How many of digital channel `channel`'s edges lie in `[start, end)`, from the index: each

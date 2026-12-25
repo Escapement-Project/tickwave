@@ -1,0 +1,161 @@
+//! View's "Save a picture…": which frame it takes, and which part of it.
+
+use egui::{Color32, ColorImage};
+
+use super::*;
+use crate::picture::png;
+
+/// A window whose every pixel says where it is.
+fn mapped([w, h]: [usize; 2]) -> ColorImage {
+    let at = |i: usize| {
+        let (x, y) = (i % w, i / w);
+        Color32::from_rgb(x as u8, y as u8, (x >> 8 | (y >> 8) << 4) as u8)
+    };
+    ColorImage::new([w, h], (0..w * h).map(at).collect())
+}
+
+/// Where `p` is in a window `mapped`.
+fn place(p: Color32) -> egui::Pos2 {
+    let [r, g, b] = [p.r(), p.g(), p.b()].map(usize::from);
+    egui::pos2((r | (b & 15) << 8) as f32, (g | (b >> 4) << 8) as f32)
+}
+
+struct Taken {
+    /// The part of the window the picture is of, in points.
+    of: egui::Rect,
+    /// What the frame it was taken from wrote, and where.
+    texts: Vec<(String, egui::Rect)>,
+}
+
+/// View's item taken with the pointer on it, over the plot, and the frame it asked the window for.
+fn taken(scene: &mut Scene) -> Taken {
+    for label in ["View", "Save a picture…"] {
+        scene.press(label);
+    }
+    assert!(scene.ctx.pointer_hover_pos().is_some());
+    for _ in 0..5 {
+        let out = scene.whole_output(vec![]);
+        let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+        let asked = commands.iter().find_map(|c| match c {
+            egui::ViewportCommand::Screenshot(callback) => Some(callback.clone()),
+            _ => None,
+        });
+        let texts = (out.shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().replace('\u{a0}', " "),
+                    t.visual_bounding_rect(),
+                )),
+                _ => None,
+            })
+            .collect();
+        out.drop_without_applying_deltas();
+        let Some(callback) = asked else { continue };
+        assert_eq!(scene.ctx.pointer_hover_pos(), None, "the pointer is gone");
+        assert!(scene.picture.take().is_none(), "the window hasn't answered");
+        let size = [scene.size.x, scene.size.y].map(|n| n as usize);
+        callback.complete(Arc::new(mapped(size)));
+        let picture = scene.picture.take().expect("a picture");
+        assert!(scene.picture.take().is_none(), "one picture an ask");
+        let ends = [picture.pixels[0], *picture.pixels.last().unwrap()].map(place);
+        let of = egui::Rect::from_min_max(ends[0], ends[1] + egui::vec2(1.0, 1.0));
+        assert_eq!([of.width(), of.height()], picture.size.map(|n| n as f32));
+        return Taken { of, texts };
+    }
+    panic!("no picture asked for");
+}
+
+impl Taken {
+    /// Whether what the frame wrote as `text` is in the picture, whole; None where it wrote none.
+    fn holds(&self, text: &str) -> Option<bool> {
+        let (_, at) = self.texts.iter().find(|(t, _)| t == text)?;
+        Some(self.of.contains_rect(*at))
+    }
+}
+
+#[test]
+fn a_picture_is_the_plot_alone_once_the_menu_has_closed() {
+    let mut scene = Scene::measured(
+        "identify-swd.tickwave",
+        [100_000_000, 200_000_000],
+        100_000_000..200_000_000,
+        egui::vec2(1200.0, 700.0),
+    );
+    scene.settled();
+    let t = taken(&mut scene);
+    for name in ["SWCLK", "SWDIO", "200 ms"] {
+        assert_eq!(t.holds(name), Some(true), "{name} in {:?}", t.of);
+    }
+    for around in ["View", "Clear", "Measurements"] {
+        assert_eq!(t.holds(around), Some(false), "{around} in {:?}", t.of);
+    }
+    assert_eq!(t.holds("Save a picture…"), None, "the menu has closed");
+}
+
+#[test]
+fn a_picture_takes_the_decoded_tracks_and_leaves_the_panel() {
+    if !generated("decoding.bundle.tickwave") {
+        return;
+    }
+    let size = egui::vec2(1600.0, 900.0);
+    let mut scene = Scene::desktop(fixture("decoding.bundle.tickwave"), None, size);
+    scene.state.window = Window::At(377_000_000..377_600_000);
+    scene.until("the decode", |s| {
+        s.decoding
+            .decode
+            .as_ref()
+            .is_some_and(|(d, _)| d.tracks_height() > 0.0)
+    });
+    let t = taken(&mut scene);
+    for track in ["SWD", "transfers", "errors"] {
+        assert_eq!(t.holds(track), Some(true), "{track} in {:?}", t.of);
+    }
+    assert_eq!(t.holds("List"), Some(false), "the panel in {:?}", t.of);
+}
+
+/// While editing, a recording without notes has a lane that says so: its picture leaves it out.
+#[test]
+fn a_picture_leaves_out_a_lane_that_holds_no_notes() {
+    let (_dir, recording) = identify_copy(false);
+    let mut scene = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    scene.edit();
+    scene.until("the view's answer", |s| {
+        s.viewer_answered() && !s.viewer_busy()
+    });
+    let t = taken(&mut scene);
+    assert_eq!(t.holds(EMPTY_LANE), Some(false), "{:?}", t.of);
+    assert_eq!(t.holds("SWCLK"), Some(true), "{:?}", t.of);
+}
+
+#[test]
+fn no_picture_without_a_plot() {
+    let mut scene = Scene::open(
+        fixture("identify-swd.tickwave"),
+        None,
+        egui::vec2(1200.0, 700.0),
+    );
+    scene.lanes.clear();
+    scene.press("View");
+    let (nodes, _) = scene.seen();
+    let item = nodes.iter().find(|n| n.label == "Save a picture…").unwrap();
+    assert!(item.off);
+}
+
+#[test]
+fn a_picture_is_written_as_the_window_painted_it() {
+    let mut picture = mapped([300, 2]);
+    // A window may hold any alpha.
+    picture.pixels[1] = Color32::from_rgba_premultiplied(10, 20, 30, 40);
+    let bytes = png(&picture).unwrap();
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .unwrap();
+    let mut read = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut read).unwrap();
+    assert_eq!(
+        (info.width, info.height, info.color_type),
+        (300, 2, png::ColorType::Rgb)
+    );
+    let want = picture.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b()]);
+    assert!(read.into_iter().eq(want));
+}

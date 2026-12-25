@@ -955,7 +955,9 @@ fn refolding(zoom: bool) -> (Refold, bool) {
 #[library_benchmark(
     config = LibraryBenchmarkConfig::default().tool(Callgrind::with_args([
         "--toggle-collect=*viewer::fold::fold_job",
-        "--toggle-collect=*decode::host::Host>::step",
+        "--toggle-collect=<escapement_tickwave_present::decoding::Running>::next_read*",
+        "--toggle-collect=*decoding::reads::Read>::read",
+        "--toggle-collect=*decoding::Running>::take_read",
         "--toggle-collect=*decoding::Running>::after_step",
         "--toggle-collect=*decoding::persist::Feed>::feed",
     ]))

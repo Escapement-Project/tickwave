@@ -15,7 +15,7 @@ use escapement_tickwave_format::bundle::bundle;
 use escapement_tickwave_format::decode::{Footer, Index, from_memory};
 use escapement_tickwave_format::encode::{Options, encode};
 use escapement_tickwave_format::header::{
-    Declaration, DeclaredChannel, DeclaredKind, SourceHeader,
+    Declaration, DeclaredChannel, DeclaredKind, MINOR, SourceHeader,
 };
 use escapement_tickwave_format::model::{
     Channel, ChannelData, Digital, Ratio, Recording, Shaping, Source, SourceFormat,
@@ -102,7 +102,12 @@ fn with_record(file: &[u8], kind: u8, auxiliary: bool) -> Vec<u8> {
     }
     let mut out = file[..at].to_vec();
     out.extend(extension(kind));
-    record::write_footer(&mut out, 0, &payload);
+    record::write_footer(
+        &mut out,
+        0,
+        &payload,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     out
 }
 
@@ -297,9 +302,15 @@ fn an_optional_record_is_read_past_and_refused_by_every_rewriting_tool() {
 
 #[test]
 fn a_later_minor_version_is_read_and_refused_by_every_rewriting_tool() {
-    let file = with_minor(&plain(), 1);
+    let file = with_minor(&plain(), MINOR + 1);
     assert_eq!(read_by_all(&file), Vec::<u8>::new());
-    let refusal = |doing| Rewrite::Newer { minor: 1, doing }.to_string();
+    let refusal = |doing| {
+        Rewrite::Newer {
+            minor: MINOR + 1,
+            doing,
+        }
+        .to_string()
+    };
     assert_eq!(recut(&file).unwrap_err().to_string(), refusal("re-cutting"));
     assert_eq!(
         repaired(&file).unwrap_err().to_string(),
@@ -312,7 +323,7 @@ fn a_later_minor_version_is_read_and_refused_by_every_rewriting_tool() {
     );
     assert_eq!(
         refusal("bundling"),
-        "the file is format 1.1, newer than this tool's 1.0: bundling would drop what it adds"
+        "the file is format 1.2, newer than this tool's 1.1: bundling would drop what it adds"
     );
     // Its own minor version and earlier are written again.
     recut(&with_minor(&plain(), 0)).unwrap();
@@ -448,17 +459,26 @@ fn every_command_that_reads_a_sidecar_names_what_it_leaves_out_of_a_later_one() 
     let given = "r.annotations.toml";
     let bundled = "b.tickwave (bundled r.annotations.toml)";
     for (args, name) in [
-        ("annotations check r.tickwave r.annotations.toml", given),
         (
-            "annotations check r.tickwave r.annotations.toml --json",
+            "annotations check r.tickwave --sidecar r.annotations.toml",
             given,
         ),
         (
-            "annotations check r.tickwave r.annotations.toml --decode --json",
+            "annotations check r.tickwave --sidecar r.annotations.toml --json",
             given,
         ),
-        ("bundle r.tickwave r.annotations.toml -o b.tickwave", given),
-        ("bundle --check b.tickwave r.annotations.toml", given),
+        (
+            "annotations check r.tickwave --sidecar r.annotations.toml --decode --json",
+            given,
+        ),
+        (
+            "bundle r.tickwave --sidecar r.annotations.toml -o b.tickwave",
+            given,
+        ),
+        (
+            "bundle --check b.tickwave --sidecar r.annotations.toml",
+            given,
+        ),
         (
             "render r.tickwave --sidecar r.annotations.toml --annotation a",
             given,
@@ -492,7 +512,7 @@ fn a_later_sidecar_with_a_problem_names_what_it_leaves_out_too() {
     std::fs::write(&hand, text.replace("end = 20000", "end = 7000")).unwrap();
     let (status, _, said) = run_in(
         dir.path(),
-        "annotations check r.tickwave r.annotations.toml",
+        "annotations check r.tickwave --sidecar r.annotations.toml",
     );
     assert_eq!(status, Some(1), "{said}");
     assert_eq!(left_out(&said), notes_of("r.annotations.toml"));
@@ -508,7 +528,7 @@ fn a_later_sidecar_with_a_problem_names_what_it_leaves_out_too() {
 #[test]
 fn a_merge_names_what_it_leaves_out_of_a_hand_written_file_and_what_it_carries() {
     let dir = with_sidecar(true);
-    let bundle = "bundle r.tickwave r.annotations.toml -o b.tickwave";
+    let bundle = "bundle r.tickwave --sidecar r.annotations.toml -o b.tickwave";
     assert_eq!(run_in(dir.path(), bundle).0, Some(0));
     let merge = "merge r.tickwave b.tickwave --channel 2:SWCLK=C --channel 2:SWDIO=D -o m.tickwave";
     for args in [merge.to_owned(), format!("{merge} --anchor @a")] {

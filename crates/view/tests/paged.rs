@@ -581,6 +581,42 @@ fn a_sidecars_aliases_of_decoded_items_wait_for_a_decode_in_sidecar_order() {
     assert_eq!(apart.decoded_aliases().unwrap(), aliases);
 }
 
+/// A recording is annotated where its sidecar holds a note, or an alias a decode may resolve, and
+/// not for a bundle with nothing in it, which a recorder writes before it has any. Generated notes
+/// are known from the footer.
+#[test]
+fn a_recording_is_annotated_where_its_bundle_holds_something_to_show() {
+    use escapement_tickwave_format::writer::Bundle;
+    let plain = marked(Bundle::Files(BTreeMap::new()));
+    let footer = Footer::parse_file(&plain).unwrap();
+    let id = footer.header.content_id;
+    let opened = |bytes| Recording::open(bytes, Cache::new(1 << 20)).unwrap();
+    let with = |body: &str| {
+        let hand =
+            format!("format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\n{body}");
+        let files = BTreeMap::from([("rec.annotations.toml".to_owned(), hand)]);
+        let file = escapement_tickwave_format::bundle::bundle(&plain, &footer, files, 3).unwrap();
+        let rec = opened(Arc::new(file));
+        assert!(rec.has_markers());
+        rec.annotated()
+    };
+    assert!(!with(""));
+    assert!(!with("\n[view]\nchannels = [\"V\"]\n"));
+    assert!(with("\n[[annotation]]\nid = \"one\"\nstart = 10\n"));
+    assert!(with(
+        "\n[[decode]]\nid = \"edges\"\ndecoder = \"clock\"\nversion = 1\ninputs = { clock = \"V\" }\n\n\
+         [[annotation]]\nid = \"cited\"\nref = \"edges/period/120\"\n"
+    ));
+    let generated = Counted::new(marked(Bundle::generated("rec".into())));
+    let rec = opened(generated.clone());
+    generated.take();
+    assert!(rec.annotated());
+    assert_eq!(generated.take(), []);
+    // One that doesn't resolve may hold notes, lost.
+    let files = BTreeMap::from([("rec.verge.jsonl".to_owned(), "{}\n".to_owned())]);
+    assert!(opened(Arc::new(marked(Bundle::Files(files)))).annotated());
+}
+
 /// The bundle is read once markers are asked for, not by `open` or a sketch; whether there are
 /// any is known from the footer.
 #[test]

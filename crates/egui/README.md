@@ -193,7 +193,8 @@ A compaction renames a copy over the file, and Windows refuses that while the fi
 `reopen`, while the graph draws the answer it holds, moved to the window on screen. Meanwhile,
 whatever `Viewer::recording` reads of the file fails. A `reopen` that finds the file still being
 written returns `Error::Unfinished`, and a live viewer that was let go of reads the file again and
-carries on live.
+carries on live. Dropping a `Viewer` doesn't wait for a read under way, so call `release` first
+where the file must be closed.
 
 Queries run on a thread of their own. A newer query replaces one that hasn't started and cancels one
 that has, so only the newest answer is kept, and its arrival asks egui for a frame. Until the first
@@ -221,7 +222,9 @@ has taken the place of the one it opened, waits for the window or the channels t
 
 
 `Viewer::answer` gives the latest answer, with the window's and the selection's statistics for your
-panel. `Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query
+panel. A float channel's take every sample of the span, so where no panel shows the window's, turn
+them off with `Graph::window_statistics(false)`: else a capture is read whole as it opens.
+`Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query
 runs, a follow-up included, so the answer drawn may be older than the view. Once it's false, the
 answer is of the last snapshot given, unless `Viewer::failure` says why not. `Viewer::failure` says
 why the last query or snapshot failed. A query's failure stays until a query's answer lands, a retry
@@ -478,6 +481,16 @@ nor a trace's values says to Shift-drag. A press on the Live toggle stays the to
 it selects nothing, moves nothing and leaves the focus where it was, and the pointer coming onto the
 axis there says nothing.
 
+With `Graph::cursors`, a drag that starts on a cursor moves it instead: within 4 points of its line,
+over the rows or a decode's tracks, or of its tag, above the time axis. Where both are as near it
+takes B. A finger takes the tag alone, within 14 points, as it pans over the rows. The cursor keeps
+its distance from the pointer, stays inside the plot, and may cross the other. It snaps to an edge
+within 6 points, as a click does, of the digital row under the pointer, or, held by its tag with the
+pointer down there, of any digital row. Escape puts it back. Shift or `select_mode` selects over a
+cursor as anywhere else. The response is `changed()` as the cursor goes. `Shown::cursor_span`, and
+so what the panel's List offers from A to B, stays as the drag found it until the search after the
+release is done, and `Cursors::moving` is true until then.
+
 The wheel zooms at once. For a graph inside a scrolling area, `Graph::wheel_after_press(true)` takes
 the web view's rule instead: the wheel zooms once the reader has pressed in the graph or its
 tracks, until the pointer leaves them, and stays in the input until then, over a value scale too.
@@ -524,7 +537,17 @@ tracks aren't Tab stops themselves. With the focus it takes the web view's keys:
   grows with the recording; a focused scale's Home still fixes its whole range.
 - **Cursors.** With `Graph::cursors`, Enter places A at the window's middle, then B, as a click
   does but snapping to no edge; Shift and Enter places B there, keeping A, or A where none is.
-  Escape clears the cursors and the selection.
+  Escape clears the cursors and the selection. `Cursors::channels` gives the digital channel of the
+  edge each was put on by a click, a drag or a step.
+- **From edge to edge.** With `Graph::cursors`, `.` and `,` take A to the next edge and the one
+  before, and `>` and `<` take B, by the character typed, whatever keys the layout has it on. They
+  go along the digital channel a cursor was last placed or dragged on, or else the first digital
+  row shown; pressed on a row's lower edge, along that row. The plot names the channel
+  as it changes, and says where there is no edge to go to. A step starts from its cursor, B's from A
+  where B isn't placed, or from the window's middle where that is out of view. Where A isn't placed,
+  B's keys place A. The window pans to an edge outside it. The search runs on the viewer's thread,
+  from the overview first, and up to 8 steps wait their turn; Escape, `Cursors::clear` or another
+  viewer drops them.
 - **Decoded items.** Under a decode's tracks (`Graph::decoded`), Enter selects the decoded item
   under cursor A instead, placing A at the middle where none is, or under the middle without
   cursors: the topmost track's, and on it the topmost row's. Where a crowded track counts items
@@ -540,7 +563,9 @@ a track grip's tooltip, draw the arrows where their font has them, and say them 
 doesn't, as egui's own proportional fonts don't; the desktop face's fonts have them.
 `Graph::press` takes a key for the reader as the focused plot takes it, for a menu item that does
 what its key does, as the native viewer's View menu does. `Cursors::place_at` places the next
-cursor at a tick, as Enter does.
+cursor at a tick, as Enter does, and `place_a_at` and `place_b_at` place one of them, keeping the
+other. `Cursors::bring_into_view` pans to a tick outside the window, as a step does. `Graph::say`
+has the plot say a line of yours for two seconds.
 
 A focused scale or plot takes its keys out of the input as the graph draws, so a host that answers
 Home itself reads it after the graph and presses it for the next frame (`Graph::press`), as the
@@ -694,8 +719,10 @@ density a zoomed-out track draws, and the analyses a `Decode` runs on its worker
 
 `Decode::start` takes a recipe, the registry to bind it through, and a function that opens the
 recording. It returns at once, and a worker opens the recording, binds the recipe and runs the
-forward pass. `Decode::progress` says where that stands, or why the recipe didn't bind. Wait for a
-pass to end by `Reached::over`: one whose decoder was stopped never finishes.
+forward pass. `Decode::progress` says where that stands, or why the recording didn't open. Wait for a
+pass to end by `Reached::over`: one whose decoder was stopped never finishes. An analysis that doesn't
+bind is left out with those that read it, `Decode::left_out` says why, and the others decode.
+`Decode::recipe` keeps its table, so a sidecar written from it loses none.
 
 The pass keeps no items. It tallies each analysis's items as they close, each in its kind's row, and a track
 draws that tally zoomed out as a crowded lane draws its edges. In each row, a column where its items
@@ -743,11 +770,13 @@ keep the `ViewState`. A channel on a port that several drivers take turns on, su
 is drawn in the look of the role that drives each part of its analysis's items;
 `DecodedGraph::painted` names other channels. `DecodedGraph::panel` places the side panel beside the
 plot, or under it where the plot would be left too narrow. `Decode::release` and `Decode::reopen`
-let go of the file and open it again, as the viewer's do. `Decode::restart` opens the recording and
-binds the analyses again on the worker, as the reader has them, for an opener that now opens it
-otherwise, such as moved (`Recording::moved`). What the decode started with, the reader's analyses
-kept for "Use my settings", the window asked for and the `DecodeState` stay. The selection is read
-again as after a change of the decoders (below).
+let go of the file and open it again, as the viewer's do, and dropping a `Decode` waits for no read
+either. A read that fails is made again as a failed query is: three seconds later, or at once for
+another window. `Decode::failure` says why until one succeeds, and the tracks stay as they were.
+`Decode::restart` opens the recording and binds the analyses again on the worker, as the reader has
+them, for an opener that now opens it otherwise, such as moved (`Recording::moved`). What the decode
+started with, the reader's analyses kept for "Use my settings", the window asked for and the
+`DecodeState` stay. The selection is read again as after a change of the decoders (below).
 
 Nothing in the graph or the side panel adds a decoder, so place `Decode::menu` in a menu of your
 own, as the demo does in its top bar. It adds "Add decoder…" and "Use the recording's settings" to
@@ -794,27 +823,33 @@ The side panel holds the decode's results, in three tabs:
   the window to the item with a quarter of its length either side, no closer than the closest zoom
   and inside the recording, eased as a zoom step is.
 - **List**: an analysis's items as rows in time order, the analysis chosen from a dropdown where
-  there are several: those the decode holds where the window is, the window's own decode zoomed in,
-  and zoomed out, the summaries the decode record holds or the pass keeps. A second dropdown, Items
+  there are several: those that meet the window, from the window's own decode zoomed in, and zoomed
+  out, the summaries the decode record holds or the pass keeps. A second dropdown, Items
   over, says what it lists: the window, or the graph's selection, the span from the host's cursor A
   to its B (`DecodedGraph::cursors`), or the selected session or other item of a summary kind, each
   offered while it exists. A span is decoded for the List alone, exactly, wherever the window is, on
   the decode's worker. The List says how far it has come, or that it waits for the pass to reach the
-  span's end, as nothing counts its items until then. A span of more than 150,000 items, every
-  analysis of its chain counted (`DecodeOptions::list_at_most`), isn't decoded: the List says about
-  how many it holds. Going back to the window, choosing another span or collapsing the panel lets
-  the span's decode go. Its Kinds button opens a list of the analysis's kinds, filtered as you type
-  and ranked as the web viewer's lists are, each ticked while the List shows it, and "marked only"
-  at its top, which shows the items their tracks mark alone: those decoding cut short, or that hold
-  a value it couldn't know. The button says how many are shown, as "Kinds: 3 of 12", as wide as the
-  widest it can say. A protocol's own errors, such as SWD's WAIT, are kinds of their own. A click
-  selects one. Its ⋯ menu's Copy the rows copies the rows shown as text: a line naming each column,
-  then a row a line, its start in milliseconds as a plain number, its kind where the List names it,
-  its label, and "!" where its track marks it, tab-separated, as the web viewer's List copies them.
+  span's end, as nothing counts its items until then. A span of more than 150,000 items, those of
+  every analysis of its chain and their parts counted (`DecodeOptions::list_at_most`), isn't
+  decoded: the List says about how many it holds. Going back to the window, choosing another span or
+  collapsing the panel lets the span's decode go. Its Kinds button opens a list of the analysis's
+  kinds, filtered as you type and ranked as the web viewer's lists are, each ticked while the List
+  shows it, and "marked only" at its top, which shows the items their tracks mark alone: those
+  decoding cut short, or that hold a value it couldn't know. The button says how many are shown, as
+  "Kinds: 3 of 12", as wide as the widest it can say. A protocol's own errors, such as SWD's WAIT,
+  are kinds of their own. A click selects one. Its ⋯ menu's Copy the rows copies the rows shown as
+  text: a line naming each column, then a row a line, its start in milliseconds as a plain number,
+  its kind where the List names it, its label, and "!" where its track marks it, tab-separated, as
+  the web viewer's List copies them.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
   analysis chosen from a dropdown where there are several: MEM-AP's reads give theirs, each read's
   bytes in memory order, and so do a UART's bytes, in the order its line sent them, and an I2C bus's
-  data bytes, those written among those read. Its ⋯ menu copies the lines, each after its start.
+  data bytes, those written among those read. The
+  characters of an item whose track marks it, or with a field at the name its declaration calls
+  wrong (`FieldDecl::with_wrong`), are underlined in the attention ink, and their row marked with
+  "!". Where the tracks count the window's items, the window is decoded for the Text alone once it
+  has stood still for a frame, as a span is for the List and within the same bound. The two take
+  turns: the List's span is decoded again when its tab comes back. Its ⋯ menu copies the lines, each after its start, with "!" after one that is marked.
 
 With nothing decoded, Selected says to add a decoder with "Add decoder…".
 

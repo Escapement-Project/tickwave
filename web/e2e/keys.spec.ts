@@ -41,7 +41,7 @@ for (const [what, url, selector, keys] of [
   });
 }
 
-test("the keyboard bringing the focus to the plot shows its keys over it until a key is pressed there; a click on it shows none", async ({ page }) => {
+test("the keyboard bringing the focus to the plot shows its keys over it until a key or the pointer is pressed there; a click on it shows none", async ({ page }) => {
   await page.goto("/e2e/pages/view.html?open");
   const view = page.locator("#v");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
@@ -56,7 +56,7 @@ test("the keyboard bringing the focus to the plot shows its keys over it until a
     await expect(plot).not.toBeFocused();
     await page.keyboard.press("Tab");
     await expect(plot).toBeFocused();
-    await expect(hint).toHaveText("← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, Esc clears");
+    await expect(hint).toHaveText("← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes A to the next edge and > B, Esc clears");
     await expect(hint).toHaveClass(/shown/);
     // Inside the plot, as wide as it is at most, its words wrapped inside it.
     const [h, p] = [(await hint.boundingBox())!, (await plot.boundingBox())!];
@@ -65,4 +65,10 @@ test("the keyboard bringing the focus to the plot shows its keys over it until a
     await page.keyboard.press("ArrowRight");
     await expect(hint).not.toHaveClass(/shown/);
   }
+  // A press on the plot puts them away as a key does.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(hint).toHaveClass(/shown/);
+  await plot.click();
+  expect(await hint.getAttribute("class")).not.toMatch(/shown/);
 });

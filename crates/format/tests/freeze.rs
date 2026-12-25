@@ -591,7 +591,7 @@ fn a_record_of_an_unavailable_channel_is_taken_at_any_length_in_order() {
     let overview_past =
         record::OverviewHead::LEN + record::compress_bound(record::MAX_OVERVIEW_BLOCK) + 1;
     let file = |records: &[Vec<u8>]| {
-        let mut out = escapement_tickwave_format::header::Preamble::CURRENT
+        let mut out = escapement_tickwave_format::header::Preamble::stating(&[])
             .to_bytes()
             .to_vec();
         record::write(&mut out, Kind::Declaration, &[declaration]);
@@ -686,7 +686,12 @@ fn an_unavailable_channels_strip_is_held_to_the_footers_bounds_alone() {
         p.extend_from_slice(frame);
         let header = String::from_utf8(p[8..8 + header_len].to_vec()).unwrap();
         let mut out = file[..at].to_vec();
-        record::write_footer(&mut out, 0, &p);
+        record::write_footer(
+            &mut out,
+            0,
+            &p,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
         common::with_header_text(&out, |_| {
             header.replacen(r#""name":"B","#, r#""name":"B","requires":["x"],"#, 1)
         })

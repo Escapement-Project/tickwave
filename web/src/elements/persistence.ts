@@ -22,13 +22,15 @@ import {
   traceDash,
   wholes,
 } from "../render/overlay.ts";
+import { onColours } from "../render/canvas.ts";
 import { INSET, PersistencePlot, type PersistTrace } from "../render/persistence.ts";
 import { KEY_SWATCH, leastSpan } from "../render/plot.ts";
 import { clampRange, edgePlace, fitRange, type Rounded, type ScaleLimits, type ValueRange } from "../render/scale.ts";
-import { readingStep } from "../source.ts";
+import { named, readingStep } from "../source.ts";
 import { browserKey } from "../keys.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
-import { held, item, lineOf, TAP_AGAIN } from "./readout.ts";
+import { held, lineOf } from "./dom.ts";
+import { item, TAP_AGAIN } from "./readout.ts";
 import { valueScale } from "./value-scale.ts";
 
 export const PERSISTENCE_CSS = `
@@ -77,10 +79,14 @@ export interface PersistenceHost {
   timelineKey(): void;
   /** What the plot is, for its accessible name; null gives it back to the timeline. */
   label(said: string | null): void;
+  /** Whether the plain wheel zooms with no press first. */
+  wheelAtOnce(): boolean;
   /** Says how the wheel zooms, as the timeline does. */
   hint(): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
+  /** A problem `fail` told of has gone. */
+  recovered(message: string): void;
 }
 
 /** After the last wheel step, how long a zoom or a pan waits before it folds again, ms: as an
@@ -107,6 +113,10 @@ interface Fold {
   /** The view's decode's analyses as the fold read them, as `[[decode]]` tables; null for a fold
    * that reads no decoded items. */
   recipe: string | null;
+  /** What its reads that failed and wait to be made again said, as the view shows it. */
+  readonly failing: Set<string>;
+  /** Lets its start go, where another fold takes its place first. */
+  readonly stop: AbortController;
 }
 
 export class PersistenceView {
@@ -215,6 +225,11 @@ export class PersistenceView {
       return;
     }
     this.#enter(id, table, l);
+  }
+
+  /** The plot as it stands over `colours` (`onColours`): the pointer adds nothing to its canvas. */
+  picture(colours: readonly string[]): HTMLCanvasElement {
+    return onColours(this.#plot.canvas, colours);
   }
 
   /** Resolves once the fold shown, and any refold a move has asked for, can go no further; at once
@@ -584,7 +599,7 @@ export class PersistenceView {
     this.#stopFold();
     const seq = ++this.#seq;
     const shaped = this.#host.shaped();
-    const fold: Fold = { seq, grid: "", window: { start: 0, end: 0 }, ratio: this.#plot.ratio, persisting: null, state: null, ended: false, shaped, recipe: null };
+    const fold: Fold = { seq, grid: "", window: { start: 0, end: 0 }, ratio: this.#plot.ratio, persisting: null, state: null, ended: false, shaped, recipe: null, failing: new Set(), stop: new AbortController() };
     this.#fold = fold;
     const stale = () => this.#fold !== fold;
     try {
@@ -627,7 +642,7 @@ export class PersistenceView {
       if (fresh) this.#host.emit("tickwave-persistence", { id: table.id, folded: Array(n).fill(0), total: Array(n).fill(null), complete: false });
       const looks = this.#colours();
       this.#sent = JSON.stringify(looks);
-      const persisting = await Persisting.start(located, table, grid, looks, given, decoding, (push) => this.#pushed(fold, push));
+      const persisting = await Persisting.start(located, table, grid, looks, given, decoding, (push) => this.#pushed(fold, push), { signal: fold.stop.signal });
       if (stale()) {
         void persisting.stop();
         return;
@@ -646,6 +661,8 @@ export class PersistenceView {
     if (!f) return;
     this.#fold = null;
     f.ended = true;
+    f.stop.abort();
+    this.#recovered(f);
     void f.persisting?.stop().catch(() => {});
   }
 
@@ -656,10 +673,18 @@ export class PersistenceView {
       if (push.push === "persisted") push.bitmap?.close();
       return;
     }
+    if (push.push === "recovered") {
+      this.#recovered(fold);
+      return;
+    }
     if (push.push === "failed") {
-      fold.ended = true;
-      this.#host.fail(new Error(push.message));
-      this.#release();
+      const said = `persistence ${JSON.stringify(this.#id)}: ${push.message}`;
+      this.#host.fail(named(push.name, said));
+      if (push.again) fold.failing.add(said);
+      else {
+        fold.ended = true;
+        this.#release();
+      }
       return;
     }
     const { bitmap, ...state } = push;
@@ -692,6 +717,11 @@ export class PersistenceView {
       this.#host.emit("tickwave-persistence", { id: this.#id, folded: state.folded, total: state.total, complete: true });
     }
     this.#release();
+  }
+
+  #recovered(fold: Fold): void {
+    for (const m of fold.failing) this.#host.recovered(m);
+    fold.failing.clear();
   }
 
   /** Lets `settled` go, unless a refold is waiting to start. */
@@ -1017,7 +1047,7 @@ export class PersistenceView {
       inset: INSET,
       traces: () => this.#rowTraces(),
       boxTop: () => this.#overlay.getBoundingClientRect().top,
-      wheelZooms: () => this.#wheelZooms,
+      wheelZooms: () => this.#wheelZooms || this.#host.wheelAtOnce(),
       frozen: () => false,
       pressed: () => (this.#reading.hidden = true),
       set: (ranges, step) => this.#setRanges(ranges, step === "gesture" ? null : step === "step" ? SETTLE_MS : 0),
@@ -1133,7 +1163,8 @@ export class PersistenceView {
         if (!l) return;
         const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? l.width : 1;
         const [dx, dy] = [e.deltaX * unit, e.deltaY * unit];
-        if (e.ctrlKey || e.metaKey || (this.#wheelZooms && !e.shiftKey && Math.abs(dy) >= Math.abs(dx))) {
+        const plain = this.#wheelZooms || (this.#host.wheelAtOnce() && this.#local(e).x >= l.plotLeft);
+        if (e.ctrlKey || e.metaKey || (plain && !e.shiftKey && Math.abs(dy) >= Math.abs(dx))) {
           e.preventDefault();
           this.#zoomBy(Math.exp(dy * 0.004), this.#local(e).x, SETTLE_MS);
           return;

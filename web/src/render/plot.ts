@@ -43,11 +43,11 @@ import {
 } from "./columns.ts";
 import { boxAt, DASH, drawTracks, PALE, sameKey, trackGutter, trackHeight, trackName, NOTHING_DECODED, type Box, type Decoded, type DrawnTrack, type Picked, type TrackRow, type TrackSpec } from "./decoded.ts";
 import { reducedMotion } from "../face.ts";
-import { canvasRatio, LONGEST_SIDE, tallestCanvas } from "./canvas.ts";
+import { LONGEST_SIDE, canvasRatio, onColours, tallestCanvas } from "./canvas.ts";
 import { fitName } from "./fit.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
-import { drawMarks, flagsOf, type Flag } from "./marks.ts";
+import { drawMarks, flagsOf, heldAt, type Flag } from "./marks.ts";
 import { looks } from "./shade.ts";
 import { digitalTrace, FillPen, type Fills, type Pen } from "./trace.ts";
 import { EDGES_AT_MOST, grain, shareOf, Track, type Layer, type Tile } from "./track.ts";
@@ -1318,6 +1318,20 @@ export class Plot {
     return (this.view.end - this.view.start) / Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr));
   }
 
+  /** The plot as it stands over `colours` (`onColours`), without what the pointer adds to it, the
+   * room kept for the view's grips, and a lane that shows no note. */
+  picture(colours: readonly string[]): HTMLCanvasElement {
+    const { hoverRow, hoverNote, pulseMark, trackControls } = this;
+    Object.assign(this, { hoverRow: null, hoverNote: null, pulseMark: null, trackControls: new Map() });
+    this.drawNow();
+    const l = this.layout;
+    const bare = l && l.laneHeight > 0 && this.#notes.length === 0 ? l.laneTop + l.laneHeight : 0;
+    const picture = onColours(this.canvas, colours, Math.round(this.grip * this.#dpr), Math.round(bare * this.#dpr));
+    Object.assign(this, { hoverRow, hoverNote, pulseMark, trackControls });
+    this.drawNow();
+    return picture;
+  }
+
   drawNow(): void {
     const l = this.layout;
     const p = this.palette;
@@ -2479,6 +2493,11 @@ export class Plot {
   /** Where the cursor flags go: an ink fill with page text, in the axis band. */
   #flags(): Flag[] {
     return flagsOf(this, this.layout!, this.#font(AXIS_PX, 600));
+  }
+
+  /** The cursor a press at (x, y) takes hold of (`heldAt`). */
+  cursorAt(x: number, y: number, finger: boolean): "a" | "b" | null {
+    return this.layout && heldAt(this, this.layout, this.#flags(), x, y, finger);
   }
 
   #drawMarks(): void {

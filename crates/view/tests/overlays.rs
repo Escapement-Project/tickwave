@@ -195,14 +195,17 @@ fn a_hosts_sidecar_gives_its_overlays_in_place_of_the_bundles() {
         .with_sidecar(&none, &[] as &[Included<'_>])
         .unwrap();
     assert_eq!(rec.overlays().unwrap(), []);
-    // A host's sidecar is checked whole, as its annotations are: an overlay that breaks a rule
-    // refuses it.
+    // One that breaks a rule is left out and named, as a bundle's is.
     let broken = own.replace("\"V1\"", "\"D\"");
-    let refused = common::open(&file).with_sidecar(&broken, &[] as &[Included<'_>]);
-    let message = refused.err().expect("refused").to_string();
+    let rec = common::open(&file)
+        .with_sidecar(&broken, &[] as &[Included<'_>])
+        .unwrap();
+    assert_eq!(rec.overlays().unwrap(), []);
+    let named = rec.markers_left_out();
     assert!(
-        message.contains("overlay 1: \"D\" is not an analog or derived channel"),
-        "{message}"
+        named.len() == 1
+            && named[0].contains("overlay 1: \"D\" is not an analog or derived channel"),
+        "{named:?}"
     );
 }
 

@@ -923,10 +923,18 @@ impl Bundling {
                     )));
                 }
                 let mut parts = Vec::new();
+                let mut sources: BTreeMap<String, String> = BTreeMap::new();
                 for name in included {
                     let text = files.get_mut(&name).expect("an included file");
                     let source = crate::annotations::generator_source(text)
                         .expect("an included generator file");
+                    // A re-cut carries its input's bundle as it was.
+                    if let Some(first) = sources.insert(source.clone(), name.clone())
+                        && generators.is_empty()
+                    {
+                        let why = crate::annotations::two_files(&source, &first);
+                        return Err(WriteError::Bundle(format!("{name}: {why}")));
+                    }
                     let mut lines = text.lines();
                     let first = lines.next().unwrap_or_default().to_owned();
                     parts.extend(
@@ -1392,7 +1400,7 @@ impl Writer {
             )));
         }
         let mut out = Vec::new();
-        out.extend_from_slice(&Preamble::CURRENT.to_bytes());
+        out.extend_from_slice(&Preamble::stating(&declaration.derived).to_bytes());
         record::write(&mut out, Kind::Declaration, &[&json]);
         let lines = crate::annotations::Lines::declared(&declaration);
         let offload_limit = match options.compression {
@@ -3689,7 +3697,8 @@ impl Writer {
             self.options.level,
         )?;
         let taken = self.taken;
-        record::write_footer(&mut self.out, taken, &footer);
+        let version = Preamble::stating(&self.declaration.derived);
+        record::write_footer(&mut self.out, taken, &footer, version);
         Ok(Finished {
             header,
             tail: std::mem::take(&mut self.out),

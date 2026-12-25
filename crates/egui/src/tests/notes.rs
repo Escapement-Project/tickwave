@@ -32,6 +32,13 @@ fn notes_show_as_the_host_asks_and_annotated_holds_its_first_layout() {
     assert!(drawn(&h).layout.notes.is_some());
     let (h, _gate) = showing_with(&fixture(), None);
     assert!(drawn(&h).layout.notes.is_none());
+    // A sidecar that holds no annotation takes no lane either.
+    let empty = bundled(&fixture(), "1.1", "[view]\ncolour = \"#1baf7a\"\n");
+    let (mut h, _gate) = showing(empty, ViewState::default(), true);
+    wait(&mut h);
+    h.step();
+    assert!(viewer(&h).recording(|r| r.has_markers()));
+    assert!(drawn(&h).layout.notes.is_none());
 
     for notes in [None, Some(Notes::Always)] {
         let mut live = Live::new(fixture());
@@ -289,6 +296,9 @@ channels = ["DIO1"]
     stepped(&mut h, "the words", said);
     let at = texts(&h).into_iter().find(|(t, _)| t == words).unwrap().1;
     assert!(lane(&h).contains_rect(at), "{at:?}");
+    // A picture of the graph leaves the lane out.
+    let picture = |h: &Harness<'_, Host>| drawn(h).picture;
+    assert_eq!(picture(&h).top(), lane(&h).bottom());
     // Elsewhere in the recording, nothing still.
     h.state_mut().state.window = Window::At(0..SECOND);
     answered(&mut h, 0..SECOND);
@@ -296,6 +306,9 @@ channels = ["DIO1"]
     // DIO1 shown again, though its annotation is out of the window: no words.
     h.state_mut().lanes = vec![LANES[0], LANES[1]];
     stepped(&mut h, "no words", |h| !said(h));
+    h.state_mut().state.window = Window::At(4 * SECOND..6 * SECOND);
+    answered(&mut h, 4 * SECOND..6 * SECOND);
+    assert_eq!(picture(&h), drawn(&h).layout.rect, "a note in the window");
 }
 
 /// Where the sub-lanes have no room for a note, the lane says how many it leaves out, beside it in

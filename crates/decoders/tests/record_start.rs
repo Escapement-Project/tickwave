@@ -52,7 +52,10 @@ fn checkpoints_a_unit_apart_wait_for_the_wires_first_input() {
     let jtag = open("web/fixtures/identify-jtag.tickwave");
     let channels: Vec<String> = jtag.channels().iter().map(|c| c.name.clone()).collect();
     let cases = [
-        (jtag, reg.presets[1].recipe.on_channels(&reg, &channels)),
+        (
+            jtag,
+            reg.presets[1].recipe.on_channels(&reg, &channels, |c| c),
+        ),
         (
             open("testdata/decoders/jtag-dap.tickwave"),
             Recipe::parse(DAP).unwrap(),

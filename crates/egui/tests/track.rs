@@ -946,6 +946,14 @@ fn cjtag_frame_times() {
     }
 }
 
+/// The text the last frame copied.
+fn copied(h: &Harness<'_, PanelState>) -> Option<String> {
+    (h.output().platform_output.commands.iter()).find_map(|c| match c {
+        egui::OutputCommand::CopyText(t) => Some(t.clone()),
+        _ => None,
+    })
+}
+
 /// A panel showing `item` as an item of the analysis `decoded[k]`, each analysis stacked on the
 /// one before it. The panel's state is the harness's.
 fn panel<'a>(
@@ -1162,12 +1170,6 @@ fn the_selected_items_citation_and_text_copy() {
         .find(|i| !i.links.is_empty() && i.end.is_some())
         .unwrap();
     let mut h = panel(&decoded, 1, access, map, &fixture());
-    let copied = |h: &Harness<'_, PanelState>| {
-        (h.output().platform_output.commands.iter()).find_map(|c| match c {
-            egui::OutputCommand::CopyText(t) => Some(t.clone()),
-            _ => None,
-        })
-    };
     let cite =
         escapement_tickwave_decode::citation(decoded[1].name, &decoded[1].schema, &access.id);
     let take = |h: &mut Harness<'_, PanelState>, item: &str| {
@@ -1443,12 +1445,6 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
         let t = map.axis_saturating(i.start);
         format!("{}.{:06}", t / 1_000_000, t % 1_000_000)
     };
-    let copied = |h: &Harness<'_, PanelState>| {
-        (h.output().platform_output.commands.iter()).find_map(|c| match c {
-            egui::OutputCommand::CopyText(t) => Some(t.clone()),
-            _ => None,
-        })
-    };
     let t = transfers(&decoded);
     let mut h = panel(&decoded, 0, t[0], map, &fixture());
     h.get_by_label("List").click();
@@ -1570,7 +1566,7 @@ fn text_decoded(
 
 #[test]
 fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item() {
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT as _, Queryable};
     use escapement_tickwave_egui::panel::Tab;
     let text: Vec<Option<u8>> = (b"hi\r\nok\n".iter().map(|&b| Some(b)))
         .chain([None, Some(b'z'), Some(0x15)])
@@ -1583,6 +1579,18 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
     h.run();
     assert_eq!(h.state().tab, Tab::Text);
     h.get_by_label_contains("  hi\\n");
+    // As copied, a line holding a byte its decoder couldn't know ends in a mark.
+    h.get_by_label("⋯").click();
+    h.run();
+    h.get_by_label("Copy the text").click();
+    h.step();
+    let copy = copied(&h).expect("copies the text");
+    let lines: Vec<&str> = copy
+        .lines()
+        .map(|l| l.split_once('\t').unwrap().1)
+        .collect();
+    assert_eq!(lines, ["hi\\n", "ok\\n", "\u{b7}z\\x15\t!"]);
+    h.run();
     let ok = h.get_by_label_contains("  ok\\n").rect();
     h.get_by_label_contains("  \u{b7}z\\x15");
     // Across "ok\n", the pointer lights each character's byte in turn; a click selects one.
@@ -1640,12 +1648,18 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
     choose(&mut h, "Analysis", "frames");
     assert_eq!(h.state().texted, Some(1));
     h.get_by_label_contains("  x\\ry\\n");
-    let wrapped = "a".repeat(escapement_tickwave_egui::panel::LINE_AT_MOST);
-    assert!(
-        h.query_by_label_contains(&format!("  {wrapped}a"))
-            .is_none()
-    );
-    h.get_by_label_contains(&format!("  {wrapped}"));
+    // Its first line ends at `LINE_AT_MOST`, and each row that begins a line has its time.
+    let rows: Vec<String> = (h.query_all_by_label_contains("aa"))
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    let begins: Vec<usize> = (0..rows.len())
+        .filter(|&k| !rows[k].starts_with('a'))
+        .collect();
+    let run = |rows: &[String]| rows.concat().matches('a').count();
+    assert_eq!((begins.len(), begins[0]), (2, 0), "{rows:?}");
+    let first = run(&rows[..begins[1]]);
+    assert_eq!(first, escapement_tickwave_egui::panel::LINE_AT_MOST);
+    assert_eq!(run(&rows), long.len());
     assert!(h.query_by_label_contains("  hi\\n").is_none());
 
     // With no analysis declaring text, a note.

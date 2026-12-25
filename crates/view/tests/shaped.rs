@@ -523,6 +523,10 @@ fn refused(r: &Recording, c: usize, span: &Range<i64>, what: &str) {
         is_trimmed(each, c, &no("each_sample"));
         is_trimmed(r.samples(c, span.clone(), &NEVER), c, &no("samples"));
         is_trimmed(probe::value_at(r, c, a, &NEVER), c, &no("value_at"));
+        let own = r.channel_statistics(c, span.clone(), &NEVER);
+        is_trimmed(own, c, &no("channel_statistics"));
+        let cost = r.statistics_cost(c, span.clone());
+        is_trimmed(cost, c, &no("statistics_cost"));
         if !matches!(r.channels()[c].kind, ChannelKind::Derived { .. }) {
             is_trimmed(AnalogCursor::seek(r, c, a, &NEVER), c, &no("AnalogCursor"));
         }
@@ -725,17 +729,17 @@ fn a_live_recording_refuses_a_trim() {
     assert!(matches!(trimmed, Err(Error::TrimLive)));
 }
 
-/// The public reads the tests above hold to a trim, and those `refused` asks.
+/// The public reads the tests above and in pairs.rs hold to a trim, and those `refused` asks.
 const FOLLOW: &str = "bounds seek seek_timeline next next_in whole_line timeline_map mapping length \
-                      edge_total visit_frames block_ranges trim shaped moved";
+                      edge_total visit_frames block_ranges trim shaped moved pairs new read stretches";
 const REFUSE: &str = "known listed overview query sketch render_columns gaps lost lost_before lost_after edges \
                       edge_count periods edges_and_source source_edges source_edges_along source_gap_ends pulse_at find_edge complete_pulse runs index_at \
-                      each_sample samples value_at statistics extent";
+                      each_sample samples value_at statistics channel_statistics statistics_cost extent";
 /// Reads that give nothing a trim leaves out: what the file or its sidecar states, its bytes, and
 /// those that take an answer, a cursor or a table whose own reads follow or refuse.
-const APART: &str = "open from_footer live update with_sidecar with_persistences check_sidecar \
-                     bundled_sidecar timebase channels channel sources title meta shaping \
-                     marker_count markers_left_out load_markers decoded_aliases has_markers \
+const APART: &str = "open from_footer live update with_sidecar with_persistences with_analyses \
+                     check_sidecar bundled_sidecar timebase channels channel sources title meta shaping \
+                     marker_count markers_left_out load_markers decoded_aliases has_markers annotated \
                      content_id decode_place block_pages stored identity markers marker_after \
                      try_markers try_notes notes_anywhere annotations generators analyses roles \
                      stored_view overlays persistences paints markers_span extend sample step \

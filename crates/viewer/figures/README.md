@@ -58,7 +58,7 @@ inputs, 300 ms apart:
 leaves the plot the keys, so the wheel and the arrows then press nothing, and A stays where it was.
 
 Without it, a click on the plot comes before the wheel and the arrows. `--x` says where across
-the plot the wheel and the clicks go, 0.4 by default. `--annotations` opens a sidecar, one with
+the plot the wheel and the clicks go, 0.4 by default. `--sidecar` opens a sidecar, one with
 `[[decode]]` tables to decode the recording. `followed` writes the recording again at its own pace
 for 30 s (`--seconds`) and leaves the first 5 s out.
 

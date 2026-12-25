@@ -569,7 +569,12 @@ fn with_header(file: &[u8], header: &Header) -> Vec<u8> {
     new.extend_from_slice(&json);
     new.extend_from_slice(&payload[8 + header_len..]);
     let mut out = file[..at].to_vec();
-    escapement_tickwave_format::record::write_footer(&mut out, 0, &new);
+    escapement_tickwave_format::record::write_footer(
+        &mut out,
+        0,
+        &new,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     out
 }
 
@@ -1040,6 +1045,67 @@ fn a_note_on_a_derived_channel_shows_and_paints_where_that_channel_does() {
     }
 }
 
+/// A sidecar beside a recording with something wrong in it shows the rest, and names what it
+/// leaves out, as the same one bundled does (ANNOTATIONS.md, "What a reader leaves out"). One for
+/// another recording shows nothing.
+#[test]
+fn a_sidecar_with_a_problem_shows_the_rest_beside_a_recording_as_in_it() {
+    let plain = three_channels(100_000, &[], None);
+    let id = Footer::parse_file(&plain).unwrap().header.content_id;
+    let head =
+        |id: &str| format!("format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n");
+    let rest = [
+        "include = [\"rec.g.jsonl\"]\n[[role]]\nname = \"r\"\n".to_owned(),
+        note("kept", 100, Some(200)),
+        "paint = \"r\"\n".into(),
+        note("late", 100_000, None),
+        "[[overlay]]\nscale = \"shared\"\ntraces = []\n".into(),
+        "[view]\nchannels = [\"NOPE\"]\n".into(),
+        "[[decode]]\nid = \"d\"\ndecoder = \"swd\"\nversion = 1\ninputs = { A = \"NOPE\" }\n"
+            .into(),
+    ]
+    .concat();
+    let hand = head(&id.to_string()) + &rest;
+    let line = r#"{"id":"one","start":300,"label":"one"}"#.to_owned();
+    let generated = generator_file("g", None, id, &[line]);
+    let included = [Included {
+        name: "rec.g.jsonl",
+        text: &generated,
+    }];
+    let open = |file: &[u8]| Recording::open(Arc::new(file.to_vec()), Cache::new(1 << 20)).unwrap();
+    let beside = open(&plain).with_sidecar(&hand, &included).unwrap();
+    let named: Vec<&str> = beside
+        .markers_left_out()
+        .iter()
+        .map(String::as_str)
+        .collect();
+    for says in ["annotation 2", "overlay 1", "NOPE", "decode \"d\""] {
+        assert!(named.iter().any(|l| l.contains(says)), "{says}: {named:?}");
+    }
+    let lane = NoteLane::new(vec![], 1000, 3);
+    let a = answer(&beside, 0..1000, lane, 100, None);
+    assert_eq!(page_ids(&a.markers.window), ["kept", "g/one"]);
+    assert_eq!(beside.paints(0..1000).unwrap().len(), 1);
+    assert_eq!(beside.overlays().unwrap().len(), 0);
+    let (tables, why) = beside.analyses().unwrap();
+    assert_eq!((tables.len(), why.len()), (0, 1), "{why:?}");
+    let whole = beside
+        .check_sidecar(&hand, &included)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        whole.contains("overlay 1"),
+        "the check still fails: {whole}"
+    );
+
+    let other = format!("blake3:{}", "ab".repeat(32));
+    let refused = open(&plain).with_sidecar(&(head(&other) + &rest), &included);
+    let refused = refused.err().unwrap().to_string();
+    assert!(refused.contains("but the recording is"), "{refused}");
+    let format = hand.replace("annotations/1.3", "annotations/2");
+    assert!(open(&plain).with_sidecar(&format, &included).is_err());
+}
+
 /// The page is the notes the lane places, in its order: the longer of two that start together
 /// first, and a span no sub-lane has room for left out. `total` counts it.
 #[test]
@@ -1444,7 +1510,12 @@ fn parts_repeated(file: &[u8], times: usize) -> Vec<u8> {
     let json = serde_json::to_vec(&header).unwrap();
     let end = footer.trailer.footer_len as usize - record::FRAMING;
     let bytes = record::footer_bytes(&json, &index, &payload[strips..end]).unwrap();
-    record::write_footer(&mut out, 0, &bytes);
+    record::write_footer(
+        &mut out,
+        0,
+        &bytes,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     out
 }
 

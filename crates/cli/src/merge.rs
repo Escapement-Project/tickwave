@@ -45,10 +45,12 @@ pub fn run(args: MergeArgs) -> Result<()> {
     if overlay && fs::symlink_metadata(&hand).is_ok() {
         return Err(there_already(&hand));
     }
+    let (keeps, keep_all) = crate::keeps(&keeps)?;
     let mut settings = merge::Settings {
         inputs: vec![merge::InputSettings::default(); inputs.len()],
         offsets,
         keeps,
+        keep_all,
         units,
         title,
         meta: meta.into_iter().collect(),

@@ -6,7 +6,7 @@
 // alignment. Nothing is resampled: every edge and sample keeps its tick, mapped.
 
 import { periodStats, type PeriodStats } from "./readouts.ts";
-import { channelStart, cut, firstAt, listedOnAxis, mapOf, mulDivFloor, sourceEdges, tickOf, type Channel, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Samples, type Source } from "./source.ts";
+import { channelStart, cut, firstAt, listedOnAxis, mapOf, mulDivFloor, sourceEdges, tickOf, type Channel, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Samples, type Source, type SpanStatistics } from "./source.ts";
 
 export interface MergeInput {
   readonly source: Source;
@@ -258,6 +258,15 @@ export class MergedSource implements Source {
     const { input, c, s, e } = this.#span(channel, Math.ceil(start), Math.ceil(end));
     if (input.source.periods) return input.source.periods(c, s, e, signal);
     return periodStats(await sourceEdges(input.source, c, input.info.channels[c], s, e, signal));
+  }
+
+  /** The input's over the same time, each end to within one of the input's ticks. Only a channel
+   * whose info gives `statistics` is asked. */
+  statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
+    const { input, channel: c } = this.#origins[channel];
+    const { num, den } = this.#ratios[input];
+    const s = Math.max(0, mulDivFloor(Math.floor(start), den, num));
+    return this.#inputs[input].source.statistics!(c, s, Math.max(s, inputAtOrAfter(Math.ceil(end), { num, den })), atMost, signal);
   }
 
   async overview(channel: number, start: number, end: number, maxBucket: number, signal?: AbortSignal): Promise<Overview | null> {

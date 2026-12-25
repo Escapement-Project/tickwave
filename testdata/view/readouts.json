@@ -116,7 +116,14 @@
       "rows": [
         {"fn":"format_value","args":{"value":3.305,"resolution":0.001,"unit":"V"},"expect":"3.305\u00a0V","note":"verge's energy capture: integer mV, read as V; the value is 3305 * 0.001 in f64."},
         {"fn":"format_value","args":{"value":0.032898465,"resolution":1e-9,"unit":"A"},"expect":"32.898465\u00a0mA","note":"integer nA, read as A: 32898465 nA is 32.898465 mA; the value is 32898465 * 1e-9 in f64."},
-        {"fn":"format_value","args":{"value":0.00012345,"resolution":null,"unit":"A"},"expect":"123.5\u00a0µA","note":"An f32 source states no resolution: four significant digits. 0.00012345 A rounds half away from zero to 123.5 uA."}
+        {"fn":"format_value","args":{"value":0.00012345,"resolution":null,"unit":"A"},"expect":"123.5\u00a0µA","note":"An f32 source states no resolution: four significant digits. 0.00012345 A rounds half away from zero to 123.5 uA."},
+        {"fn":"format_value","args":{"value":0.005,"resolution":1e-6,"unit":"mA"},"expect":"5.000\u00a0µA","note":"A unit that has a prefix gives it up: 5 thousandths of a milliamp, at a step of 1 nA."},
+        {"fn":"format_value","args":{"value":1500,"resolution":1,"unit":"mA"},"expect":"1.500\u00a0A","note":"1,500 mA is over an amp, and its step of 1 mA is the third place."},
+        {"fn":"format_value","args":{"value":12,"resolution":0.5,"unit":"uA"},"expect":"12.0\u00a0µA","note":"Micro as typed on a keyboard."},
+        {"fn":"format_value","args":{"value":0.25,"resolution":0.01,"unit":"mm/s"},"expect":"250\u00a0µm/s","note":"A rate's prefix is on its first unit: 0.25 mm/s to 0.01 is 250 µm/s, at 10 µm/s."},
+        {"fn":"format_value","args":{"value":7,"resolution":1,"unit":"kg"},"expect":"7\u00a0kg","note":"The kilogram, whose prefix is the gram's: whole kilograms stay so."},
+        {"fn":"format_value","args":{"value":0.5,"resolution":0.1,"unit":"pH"},"expect":"500\u00a0mpH","note":"Acidity's p isn't pico: the unit is as written, whole."},
+        {"fn":"format_value","args":{"value":0.5,"resolution":0.1,"unit":"psi"},"expect":"500\u00a0mpsi","note":"Nor is the p of a unit prefixes aren't read off."}
       ]
     },
     {

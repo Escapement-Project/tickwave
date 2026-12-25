@@ -259,10 +259,10 @@ fn bundle_check_compares_a_recording_with_its_bundle_but_for_its_decode_record()
     let f = Fixture::new(&format!("{TABLES}{alias}"));
     let bundled = f.path("identify-swd.bundle.tickwave");
     assert_eq!(
-        status(&[&"bundle", &f.rec, &f.sidecar, &"-o", &bundled]).0,
+        status(&[&"bundle", &f.rec, &"--sidecar", &f.sidecar, &"-o", &bundled]).0,
         0
     );
-    let check = || status(&[&"bundle", &"--check", &bundled, &f.sidecar]);
+    let check = || status(&[&"bundle", &"--check", &bundled, &"--sidecar", &f.sidecar]);
     assert_eq!(check().0, 0);
     let (code, err) = status(&[&"decode", &bundled, &"--record"]);
     assert_eq!(code, 0, "{err}");
@@ -276,7 +276,7 @@ fn bundle_check_compares_a_recording_with_its_bundle_but_for_its_decode_record()
     f.sidecar(&format!("{TABLES}{alias}{alias}"));
     assert_eq!(check().0, 1, "an id twice");
     assert_eq!(
-        status(&[&"bundle", &f.rec, &f.sidecar]).0,
+        status(&[&"bundle", &f.rec, &"--sidecar", &f.sidecar]).0,
         2,
         "-o or --check"
     );
@@ -295,13 +295,13 @@ fn bundle_and_check_count_one_annotation_in_the_singular() {
     ] {
         let f = Fixture::new(&body);
         let bundled = f.path("identify-swd.bundle.tickwave");
-        let (code, err) = status(&[&"bundle", &f.rec, &f.sidecar, &"-o", &bundled]);
+        let (code, err) = status(&[&"bundle", &f.rec, &"--sidecar", &f.sidecar, &"-o", &bundled]);
         assert_eq!(code, 0, "{err}");
         assert!(
             err.ends_with(&format!("identify-swd.tickwave with {said}")),
             "{err}"
         );
-        let (code, err) = status(&[&"annotations", &"check", &f.rec, &f.sidecar]);
+        let (code, err) = status(&[&"annotations", &"check", &f.rec, &"--sidecar", &f.sidecar]);
         assert_eq!(code, 0, "{err}");
         let counted = said.trim_end();
         assert!(err.contains(&format!(": {counted}, ")), "{err}");
@@ -349,6 +349,7 @@ fn every_tool_that_writes_the_recording_again_drops_the_record() {
         vec![
             &"bundle" as &dyn AsRef<std::ffi::OsStr>,
             &f.rec,
+            &"--sidecar",
             &f.sidecar,
             &"-o",
             &bundled,
@@ -374,7 +375,16 @@ fn every_tool_that_writes_the_recording_again_drops_the_record() {
 fn annotations_check_resolves_from_a_current_record_and_reports_a_missing_or_stale_one() {
     let alias = "\n[[annotation]]\nid = \"wait\"\nref = \"swd/wait/379057159\"\n";
     let f = Fixture::new(&format!("{TABLES}{alias}"));
-    let check = || status(&[&"annotations", &"check", &f.rec, &f.sidecar, &"--decode"]);
+    let check = || {
+        status(&[
+            &"annotations",
+            &"check",
+            &f.rec,
+            &"--sidecar",
+            &f.sidecar,
+            &"--decode",
+        ])
+    };
     let (code, err) = check();
     assert_eq!(code, 3, "{err}");
     assert!(err.contains("no decode record"), "{err}");
@@ -395,7 +405,16 @@ fn annotations_check_resolves_from_a_current_record_and_reports_a_missing_or_sta
 fn annotations_check_full_compares_a_current_records_item_with_a_pass_from_the_start() {
     let alias = "\n[[annotation]]\nid = \"wait\"\nref = \"swd/wait/379057159\"\n";
     let f = Fixture::new(&format!("{TABLES}{alias}"));
-    let full = || status(&[&"annotations", &"check", &f.rec, &f.sidecar, &"--full"]);
+    let full = || {
+        status(&[
+            &"annotations",
+            &"check",
+            &f.rec,
+            &"--sidecar",
+            &f.sidecar,
+            &"--full",
+        ])
+    };
     let (code, err) = full();
     assert_eq!(code, 3, "{err}");
     assert!(err.contains("no decode record"), "{err}");
@@ -430,16 +449,22 @@ fn bundle_check_compares_a_recorders_file_with_the_copy_bundling_writes_again() 
     let sidecar = dir.path().join("energy.annotations.toml");
     std::fs::write(&sidecar, hand).unwrap();
     std::fs::write(dir.path().join("energy.notes.jsonl"), notes).unwrap();
-    let (code, err) = status(&[&"bundle", &"--check", &rec, &sidecar]);
+    let (code, err) = status(&[&"bundle", &"--check", &rec, &"--sidecar", &sidecar]);
     assert_eq!(code, 3, "{err}");
     assert!(err.contains("in its records"), "{err}");
     let (once, twice) = (
         dir.path().join("once.tickwave"),
         dir.path().join("twice.tickwave"),
     );
-    assert_eq!(status(&[&"bundle", &rec, &sidecar, &"-o", &once]).0, 0);
-    assert_eq!(status(&[&"bundle", &once, &sidecar, &"-o", &twice]).0, 0);
-    let (code, err) = status(&[&"bundle", &"--check", &twice, &sidecar]);
+    assert_eq!(
+        status(&[&"bundle", &rec, &"--sidecar", &sidecar, &"-o", &once]).0,
+        0
+    );
+    assert_eq!(
+        status(&[&"bundle", &once, &"--sidecar", &sidecar, &"-o", &twice]).0,
+        0
+    );
+    let (code, err) = status(&[&"bundle", &"--check", &twice, &"--sidecar", &sidecar]);
     assert_eq!(code, 0, "{err}");
 }
 
@@ -452,11 +477,8 @@ fn a_cut_session_keeps_its_citation_values_and_record() {
     ));
     let run = |cmd: &[&str], flags: &[&str]| {
         let mut c = Command::new(env!("CARGO_BIN_EXE_tickwave"));
-        c.args(cmd).arg(&f.rec);
-        if cmd == ["decode"] {
-            c.arg("--sidecar");
-        }
-        let out = c.arg(&f.sidecar).args(flags).output().unwrap();
+        c.args(cmd).arg(&f.rec).arg("--sidecar").arg(&f.sidecar);
+        let out = c.args(flags).output().unwrap();
         let err = String::from_utf8(out.stderr).unwrap();
         assert!(out.status.success(), "{err}");
         assert!(!err.contains("WARN"), "{err}");
@@ -540,6 +562,7 @@ fn a_check_says_which_persistence_views_it_decoded_for() {
             &"annotations",
             &"check",
             &f.rec,
+            &"--sidecar",
             &f.sidecar,
             &"--persistence",
             &"reads",

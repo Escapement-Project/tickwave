@@ -5,8 +5,10 @@
 // was fetched: GET /__log?tag=X lists the requests whose URL holds X.
 // A request URL with `after=N` makes every Range read past the Nth for its tag wait `stall`
 // milliseconds, then fail with status `fail` or be answered; with `until=M`, only the reads up to
-// the Mth. With `half`, each of them is sent half its bytes at once, and no more. With `then=PATH`,
-// web/PATH takes a recording's place once GET /__replace?tag=X has named its tag, and each of the
+// the Mth, and none once GET /__up?tag=X has named its tag. With `by=decode`, only the decode
+// worker's reads count, and only they wait or fail. With `half`, each of them is sent half its
+// bytes at once, and no more; with `half=cut`, its connection then closes. With `then=PATH`, web/PATH takes a recording's place once
+// GET /__replace?tag=X has named its tag, and each of the
 // two has an ETag and a Last-Modified of its own. With `copies=N`, a tag's
 // recordings come from N copies by turns, each with an ETag and a Last-Modified of its own. `fresh`
 // lets the browser's cache keep the answers for ten minutes, and `fresh=N` for N seconds, after
@@ -30,6 +32,7 @@ interface Entry {
 const log: Entry[] = [];
 const rangeReads = new Map<string, number>();
 const replaced = new Set<string>();
+const up = new Set<string>();
 const turns = new Map<string, number>();
 
 function serve(port: number, acceptRanges: boolean, cors = false): void {
@@ -43,6 +46,11 @@ function serve(port: number, acceptRanges: boolean, cors = false): void {
     }
     if (url.pathname === "/__replace") {
       replaced.add(url.searchParams.get("tag") ?? "");
+      res.end();
+      return;
+    }
+    if (url.pathname === "/__up") {
+      up.add(url.searchParams.get("tag") ?? "");
       res.end();
       return;
     }
@@ -87,12 +95,14 @@ function serve(port: number, acceptRanges: boolean, cors = false): void {
         })
         .pipe(res);
     const after = url.searchParams.get("after");
-    if (after !== null && req.headers.range) {
+    // A worker's requests name its script as their referrer.
+    const counted = url.searchParams.get("by") !== "decode" || (req.headers.referer ?? "").includes("tickwave-decode-worker");
+    if (after !== null && req.headers.range && counted) {
       const tag = url.searchParams.get("tag") ?? "";
       const n = (rangeReads.get(tag) ?? 0) + 1;
       rangeReads.set(tag, n);
       const until = url.searchParams.get("until");
-      if (n > Number(after) && (until === null || n <= Number(until))) {
+      if (n > Number(after) && (until === null || n <= Number(until)) && !up.has(tag)) {
         const fail = url.searchParams.get("fail");
         if (url.searchParams.has("half")) {
           // `send` writes the head with the first piece of the body.
@@ -103,7 +113,10 @@ function serve(port: number, acceptRanges: boolean, cors = false): void {
             sent += piece.length;
             return left > 0 ? write(piece.subarray(0, left)) : true;
           }) as typeof res.write;
-          res.end = (() => res) as typeof res.end;
+          res.end = (() => {
+            if (url.searchParams.get("half") === "cut") res.socket?.end();
+            return res;
+          }) as typeof res.end;
           answer();
           return;
         }

@@ -40,8 +40,8 @@ use escapement_tickwave_bench::{
     cjtag_wires, i2c_wires, jtag_wires, log_text, uart_edges, uart_text,
 };
 use escapement_tickwave_decode::{
-    Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Setting, Source,
-    SourceError, Span, Status, Store, Tick, TickLength, Time, Window, name,
+    Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Schema, Setting, Source, SourceError,
+    Span, Status, Store, Tick, TickLength, Time, Window, name,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};
@@ -136,42 +136,34 @@ impl Wires {
 }
 
 impl Source for Wires {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         let before = self.events.partition_point(|e| e.0 < from);
         let full = self.events.get(before.saturating_add(most));
         let upto = full.map_or(upto, |e| e.0.min(upto));
-        let mut w = Window::new(from, upto);
         let level = |port: u8| {
-            self.events[..before]
-                .iter()
-                .rev()
-                .find(|e| e.1 == port)
-                .is_some_and(|e| e.2)
+            let last = self.events[..before].iter().rev().find(|e| e.1 == port);
+            (from > 0).then(|| last.is_some_and(|e| e.2))
         };
-        for port in 0..self.ports {
-            let known = from > 0;
-            w.events.push(Observed::Start {
-                port,
-                level: known.then(|| level(port)),
-            });
-        }
+        w.begin(upto, (0..self.ports).map(level));
         if from <= 0 {
             for port in 0..self.ports {
-                w.events.push(Observed::Known {
-                    at: 0,
-                    port,
-                    level: false,
-                });
+                w.found(0, port, false);
             }
         }
         let after = self.events.partition_point(|e| e.0 < upto.min(self.end));
         for &(at, port, level) in &self.events[before..after] {
-            w.events.push(Observed::Edge { at, port, level });
+            w.change(at, port, level);
         }
         if self.end < upto {
             w.end = Some(self.end);
         }
-        Ok(w)
+        Ok(())
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -201,31 +193,30 @@ struct Line {
 }
 
 impl Source for Line {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         let before = self.edges.partition_point(|&e| e < from);
         let full = self.edges.get(before.saturating_add(most));
         let upto = full.map_or(upto, |&e| e.min(upto));
-        let mut w = Window::new(from, upto);
-        w.events.push(Observed::Start {
-            port: 0,
-            level: (from > 0).then_some(self.high ^ (before % 2 == 1)),
-        });
+        let level = self.high ^ (before % 2 == 1);
+        w.begin(upto, [(from > 0).then_some(level)]);
         if from <= 0 {
-            w.events.push(Observed::Known {
-                at: 0,
-                port: 0,
-                level: self.high,
-            });
+            w.found(0, 0, self.high);
         }
         let after = self.edges.partition_point(|&e| e < upto.min(self.end));
         for (k, &at) in self.edges[before..after].iter().enumerate() {
             let level = self.high ^ ((before + k) % 2 == 0);
-            w.events.push(Observed::Edge { at, port: 0, level });
+            w.change(at, 0, level);
         }
         if self.end < upto {
             w.end = Some(self.end);
         }
-        Ok(w)
+        Ok(())
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {

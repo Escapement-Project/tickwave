@@ -38,6 +38,19 @@ const at = (el: Locator) =>
     return { x: Math.round(b.x + scrollX), y: Math.round(b.y + scrollY) };
   });
 
+/** The pointer on a label of the lane at the plot's top, halfway along it: where it is on screen. */
+async function laneLabel(page: Page, view: Locator): Promise<[number, number]> {
+  const box = (await view.locator(".plot").boundingBox())!;
+  const x = box.x + box.width / 2;
+  let y = box.y + 2;
+  for (; y < box.y + 40; y += 2) {
+    await page.mouse.move(x, y);
+    if ((await view.locator(".plot").evaluate((p) => (p as HTMLElement).style.cursor)) === "pointer") break;
+  }
+  expect(y).toBeLessThan(box.y + 40);
+  return [x, y];
+}
+
 async function download(page: Page): Promise<{ name: string; text: string }> {
   const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
   return { name: d.suggestedFilename(), text: readFileSync((await d.path())!, "utf8") };
@@ -85,6 +98,26 @@ test("a recording comes into sight in one step as it arrives, so a press after i
   expect(at).toBeGreaterThan(0);
   await page.waitForTimeout(SCROLLED);
   expect(await page.evaluate(() => scrollY)).toBe(at);
+});
+
+test("a new annotation covers the span between the cursors, whichever is first", async ({ page }) => {
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await page.locator("#edit").click();
+  await expect(page.locator("#notes .pick").first()).toBeVisible();
+  const cursors = () => view.evaluate((v) => (v as unknown as { cursors: { a: number | null; b: number | null } }).cursors);
+  const box = (await view.locator(".plot").boundingBox())!;
+  const y = box.y + box.height * 0.6;
+  await page.mouse.click(box.x + box.width * 0.7, y);
+  await expect.poll(async () => (await cursors()).a).not.toBeNull();
+  await page.mouse.click(box.x + box.width * 0.5, y);
+  await expect.poll(async () => (await cursors()).b).not.toBeNull();
+  const { a, b } = await cursors();
+  expect(b!).toBeLessThan(a!);
+  await page.getByRole("button", { name: "New annotation" }).click();
+  const ms = (t: number) => `${(t / 1e6).toFixed(6)} ms`;
+  await expect(page.locator("#note-start")).toHaveValue(ms(b!));
+  await expect(page.locator("#note-end")).toHaveValue(ms(a!));
 });
 
 test("a new annotation over the selection goes at the end of the sidecar, which keeps every byte it had", async ({ page }) => {
@@ -375,14 +408,7 @@ test("the view says where its cursors are, in ticks and as times, and which anno
 
   // A label in the lane at the plot's top: where the pointer turns to a hand.
   await page.locator("#edit").click();
-  const box = (await view.locator(".plot").boundingBox())!;
-  const x = box.x + box.width / 2;
-  let y = box.y + 2;
-  for (; y < box.y + 40; y += 2) {
-    await page.mouse.move(x, y);
-    if ((await view.locator(".plot").evaluate((p) => (p as HTMLElement).style.cursor)) === "pointer") break;
-  }
-  expect(y).toBeLessThan(box.y + 40);
+  const [x, y] = await laneLabel(page, view);
   await next("tickwave-annotation");
   await page.mouse.click(x, y);
   const { id } = (await detail()) as { id: string };
@@ -408,14 +434,7 @@ test("a label clicked while the editor reads its sidecar is the one it opens on"
   await page.locator("#edit").click();
   await reading;
   // A label in the lane at the plot's top, clicked while the read is held.
-  const box = (await view.locator(".plot").boundingBox())!;
-  const x = box.x + box.width / 2;
-  let y = box.y + 2;
-  for (; y < box.y + 40; y += 2) {
-    await page.mouse.move(x, y);
-    if ((await view.locator(".plot").evaluate((p) => (p as HTMLElement).style.cursor)) === "pointer") break;
-  }
-  expect(y).toBeLessThan(box.y + 40);
+  const [x, y] = await laneLabel(page, view);
   // Listening before the click: the event comes as it lands.
   await view.evaluate((v) => {
     (v as unknown as { e2eNamed: Promise<string> }).e2eNamed = new Promise((resolve) => v.addEventListener("tickwave-annotation", (e) => resolve((e as CustomEvent<{ id: string }>).detail.id), { once: true }));
@@ -425,6 +444,34 @@ test("a label clicked while the editor reads its sidecar is the one it opens on"
   await expect(page.locator("#note-title")).toHaveText("");
   release();
   await expect(page.locator("#note-title")).toHaveText(id);
+});
+
+test("a label clicked on the plot while editing fills the form and leaves the page where it is: the panel shows its text where the form is out of sight, and else the form takes the focus", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const note = `${SIDECAR.slice(0, SIDECAR.indexOf("[["))}[[annotation]]\nid = "attach"\nstart = "376.719436 ms"\nend = "377.140560 ms"\nlabel = "The attach"\ntext = "Where the probe takes hold of the target."\n`;
+  await page.route("**/fixtures/identify-swd.annotations.toml", (route) => route.fulfill({ contentType: "text/plain", body: note }));
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(376719436, 377140560));
+  await page.locator("#edit").click();
+  const [title, label] = [page.locator("#note-title"), page.locator("#note-label")];
+  await expect(title).toHaveText("No annotation chosen");
+  for (const [height, seen] of [
+    [600, false],
+    [2400, true],
+  ] as const) {
+    await page.setViewportSize({ width: 1280, height });
+    await view.evaluate((v) => v.scrollIntoView({ block: "center" }));
+    await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+    expect(await label.evaluate((l) => l.getBoundingClientRect().bottom <= innerHeight), `${height}: the form in sight`).toBe(seen);
+    const [x, y] = await laneLabel(page, view);
+    const before = await page.evaluate(() => scrollY);
+    await page.mouse.click(x, y);
+    await expect(title).toHaveText("attach");
+    expect(await page.evaluate(() => scrollY)).toBe(before);
+    if (seen) await expect(label).toBeFocused();
+    else await expect(view.locator(".panel-open")).toHaveAttribute("aria-expanded", "true");
+  }
 });
 
 test("a sidecar's text handed in before the view has loaded is the one it shows", async ({ page }) => {

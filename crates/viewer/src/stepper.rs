@@ -1,6 +1,7 @@
 //! The toolbar's stepper, as the web view's: a kind, ‹, the count, ›. It steps through the
 //! annotations of one kind (`steps`), or, on a selected decoded item's kind, through that kind's
-//! items by the decode (`Decode::step`). Nothing in it moves: the kind dropdown is a fixed width,
+//! items by the decode (`Decode::step`), or through the pairs of edges a figure of theirs was
+//! pressed for (`EveryPair::step`). Nothing in it moves: the kind dropdown is a fixed width,
 //! its kind whole on hover, and the count is as wide as its widest form over every kind.
 //!
 //! What it steps through is read on a worker, again each time the catalog changes: a frame only
@@ -13,10 +14,12 @@ use std::sync::Arc;
 
 use eframe::egui;
 use escapement_tickwave_desktop::Pending;
+use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::{Palette, SelectedItem, Step};
 
 use crate::lines::{Line, NONE, Part};
 use crate::navigation::{Marks, Navigation};
+use crate::pairs::PairSteps;
 use crate::steps::{self, Mark};
 
 /// The kind dropdown's width, in points: a longer kind is cut short, whole on hover.
@@ -31,6 +34,8 @@ pub enum Go {
     Annotation { id: String, span: Range<i64> },
     /// The selected decoded item's previous or next of its kind (`Decode::step`).
     Item(Step),
+    /// The pair before or after in the list walked.
+    Pair(Step),
 }
 
 /// Where an annotation of the list is: a marker's index or an alias's.
@@ -141,12 +146,21 @@ pub struct Decoded {
     pub can: [bool; 2],
 }
 
+/// What the dropdown was moved to.
+enum Choice {
+    Kind(String),
+    Item,
+    Pairs,
+}
+
 #[derive(Default)]
 pub struct Stepper {
     /// The annotation kind it shows: the reader's choice, an annotation shown's, else the first.
     kind: Option<String>,
     /// On the selected decoded item's kind, which ‹ › step through by the decode.
     on_item: bool,
+    /// On the pairs of edges, while there is a list of them to walk.
+    on_pairs: bool,
     /// The annotation it stands at, by id, and its place in step order; none from no place.
     at: Option<String>,
     place: Option<usize>,
@@ -179,10 +193,15 @@ impl Stepper {
         };
         if let Some(kind) = kind {
             self.kind = Some(kind);
-            self.on_item = false;
+            (self.on_item, self.on_pairs) = (false, false);
         }
         self.at = Some(id.to_owned());
         self.settle();
+    }
+
+    /// Steps through the pairs of edges from now on.
+    pub fn show_pairs(&mut self) {
+        self.on_pairs = true;
     }
 
     /// The last reading is of the catalog as it stands.
@@ -275,10 +294,14 @@ impl Stepper {
         let new = (self.item.as_ref())
             .is_none_or(|was| was.citation != item.citation || was.end != item.end);
         self.item = Some(item.clone());
-        if !new || self.on_item {
+        if !new {
             return;
         }
-        let named = self.read.as_ref().and_then(|read| {
+        let pairs = std::mem::take(&mut self.on_pairs);
+        if self.on_item {
+            return;
+        }
+        let named = self.read.as_ref().filter(|_| !pairs).and_then(|read| {
             let order = read.order(self.kind.as_deref());
             let p = steps::named(
                 |i| read.mark(i),
@@ -304,7 +327,7 @@ impl Stepper {
         ui: &mut egui::Ui,
         palette: &Palette,
         navigation: &Navigation,
-        decoded: &Decoded,
+        (decoded, pairs): (&Decoded, Option<&PairSteps>),
         window: &Range<i64>,
     ) -> Option<Go> {
         self.refresh(ui.ctx(), navigation);
@@ -313,12 +336,16 @@ impl Stepper {
         // Off until the catalog is read, and where nothing has a kind: it keeps its room rather
         // than going as the web view's does, so nothing after it moves.
         let kinds = self.read.as_ref().map_or(&[][..], |r| &r.kinds[..]);
-        let live = !kinds.is_empty() || (self.read.is_some() && item_kind.is_some());
-        let on_item = self.on_item && item_kind.is_some();
+        let live =
+            !kinds.is_empty() || (self.read.is_some() && item_kind.is_some()) || pairs.is_some();
+        self.on_pairs &= pairs.is_some();
+        let on_pairs = pairs.filter(|_| self.on_pairs);
+        let on_item = self.on_item && item_kind.is_some() && on_pairs.is_none();
         // A dash before the catalog is read, and where nothing has a kind.
-        let shown = match on_item {
-            true => item_kind.as_deref(),
-            false => self.kind.as_deref(),
+        let shown = match (on_pairs, on_item) {
+            (Some(pairs), _) => Some(pairs.words.as_str()),
+            (None, true) => item_kind.as_deref(),
+            (None, false) => self.kind.as_deref(),
         };
         let shown = shown.unwrap_or(NONE).to_owned();
         let mut choice = None;
@@ -334,15 +361,21 @@ impl Stepper {
                     .selected_text(&shown)
                     .show_ui(ui, |ui| {
                         for k in kinds {
-                            let on = !on_item && self.kind.as_ref() == Some(k);
+                            let on =
+                                !on_item && on_pairs.is_none() && self.kind.as_ref() == Some(k);
                             if ui.selectable_label(on, k).clicked() {
-                                choice = Some(Some(k.clone()));
+                                choice = Some(Choice::Kind(k.clone()));
                             }
                         }
                         if let Some(k) = &item_kind
                             && ui.selectable_label(on_item, k).clicked()
                         {
-                            choice = Some(None);
+                            choice = Some(Choice::Item);
+                        }
+                        if let Some(p) = pairs
+                            && ui.selectable_label(on_pairs.is_some(), &p.words).clicked()
+                        {
+                            choice = Some(Choice::Pairs);
                         }
                     })
                     .response
@@ -359,34 +392,49 @@ impl Stepper {
             });
             match choice.take() {
                 // Another kind starts from no place, as the web view's does.
-                Some(Some(k)) if on_item || self.kind.as_ref() != Some(&k) => {
+                Some(Choice::Kind(k))
+                    if on_item || on_pairs.is_some() || self.kind.as_ref() != Some(&k) =>
+                {
                     self.kind = Some(k);
-                    self.on_item = false;
+                    (self.on_item, self.on_pairs) = (false, false);
                     self.at = None;
                     self.settle();
                 }
-                Some(None) => self.on_item = true,
+                Some(Choice::Item) => (self.on_item, self.on_pairs) = (true, false),
+                Some(Choice::Pairs) => self.on_pairs = true,
                 _ => {}
             }
-            let on_item = self.on_item && item_kind.is_some();
+            let on_pairs = pairs.filter(|_| self.on_pairs);
+            let on_item = self.on_item && item_kind.is_some() && on_pairs.is_none();
             let total = (self.read.as_ref()).map_or(0, |r| r.order(self.kind.as_deref()).len());
+            // Where it stands, of how many, of which it can go to so many.
+            let (place, total, listed) = match on_pairs {
+                Some(p) => (p.at, p.count, p.listed),
+                None => (self.place, total, total),
+            };
             let can = match on_item {
                 true => decoded.can,
                 false => [
-                    total > 0 && self.place != Some(0),
-                    total > 0 && self.place != total.checked_sub(1),
+                    listed > 0 && place != Some(0),
+                    listed > 0 && place != listed.checked_sub(1),
                 ],
             };
             let previous = ui.add_enabled(can[0], egui::Button::new("‹"));
             let previous = previous.on_hover_text("Previous");
-            let text = match on_item {
-                true => NONE.to_owned(),
-                false => steps::count(self.place, total),
-            };
             let widest = [self.room.as_str(), LEAST]
                 .into_iter()
                 .max_by_key(|w| w.chars().count())
                 .unwrap_or(LEAST);
+            // The answer beside them says how many pairs there are: where the count has no room for
+            // that, it is the place alone, as more room would send the toolbar's end to a new row.
+            let last = steps::count(listed.checked_sub(1), total);
+            let bare = on_pairs.is_some() && last.chars().count() > widest.chars().count();
+            let text = match (on_item, place) {
+                (true, _) => NONE.to_owned(),
+                (_, Some(place)) if bare => format_count(place as i64 + 1),
+                _ if bare => NONE.to_owned(),
+                _ => steps::count(place, total),
+            };
             let held = Part::Held {
                 text,
                 widest: widest.to_owned(),
@@ -405,9 +453,10 @@ impl Stepper {
                 (_, true) => Some(Step::Next),
                 _ => None,
             };
-            go = pressed.and_then(|step| match on_item {
-                true => Some(Go::Item(step)),
-                false => self.step(window, step),
+            go = pressed.and_then(|step| match (on_pairs, on_item) {
+                (Some(_), _) => Some(Go::Pair(step)),
+                (None, true) => Some(Go::Item(step)),
+                (None, false) => self.step(window, step),
             });
         });
         go

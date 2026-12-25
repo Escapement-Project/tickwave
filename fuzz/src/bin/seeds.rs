@@ -26,7 +26,7 @@ fn decoded(fixtures: &Path) -> Vec<u8> {
     let rec = Arc::new(rec);
     let reg = escapement_tickwave_decoders::recipe::registry();
     let channels: Vec<String> = rec.channels().iter().map(|c| c.name.clone()).collect();
-    let recipe = reg.presets[0].recipe.on_channels(&reg, &channels);
+    let recipe = reg.presets[0].recipe.on_channels(&reg, &channels, |c| c);
     let w = record::write(&rec, &recipe, &reg).unwrap();
     let f = Footer::parse(&bytes, bytes.len() as u64).unwrap();
     let at = f.trailer.footer_offset as usize;
@@ -902,6 +902,11 @@ fn main() {
             r#"{"op":"decode","recipe":"[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\ninputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\nsettings = { turnaround = 2 }\n"}"#,
         ),
         ("decode-none", r#"{"op":"decode","recipe":""}"#),
+        (
+            "view",
+            r#"{"op":"view","channels":["SWDIO"],"start":"1 ms","end":5}"#,
+        ),
+        ("view-none", r#"{"op":"view","channels":[]}"#),
     ] {
         c.put("edit", name, &[&toml[..], b"\0", op.as_bytes()].concat());
     }

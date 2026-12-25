@@ -817,7 +817,12 @@ fn parts_without_a_bundle_or_a_generator_file_are_refused() {
     let mut payload = payload.to_vec();
     let top = 8 + u32::from_le_bytes(payload[..4].try_into().unwrap()) as usize;
     payload[top + 8..top + 12].copy_from_slice(&len.to_le_bytes());
-    record::write_footer(&mut swapped, 0, &payload);
+    record::write_footer(
+        &mut swapped,
+        0,
+        &payload,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     let footer = Footer::parse_file(&swapped).unwrap();
     assert_eq!(
         footer
@@ -901,7 +906,12 @@ fn a_record_no_part_covers_is_refused_at_the_footer() {
     let mut uncovered = file[..at].to_vec();
     uncovered.extend(&extra);
     uncovered.extend(&file[at..footer_at]);
-    record::write_footer(&mut uncovered, 0, &payload);
+    record::write_footer(
+        &mut uncovered,
+        0,
+        &payload,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     // At random the file reads, without the record.
     Footer::parse_file(&uncovered).unwrap();
     assert_eq!(
@@ -1048,7 +1058,12 @@ fn a_bundled_generator_file_is_its_first_line_alone_naming_each_key_once() {
         payload[top + 8..top + 12].copy_from_slice(&(bundle.len() as u32).to_le_bytes());
         let mut out = file[..bundle_at as usize].to_vec();
         out.extend(&bundle);
-        record::write_footer(&mut out, 0, &payload);
+        record::write_footer(
+            &mut out,
+            0,
+            &payload,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
         out
     };
     let with = |name: &str, text: String| {
@@ -1930,4 +1945,10 @@ fn a_writer_refuses_what_passes_a_readers_limits() {
         refused(generators(257))
             .contains("257 generators' files, more than the 256 a recording has")
     );
+    // And a second file of one generator, which no reader's bundle holds.
+    let mut two = generators(2);
+    let again = two["g0.jsonl"].clone();
+    two.insert("g1.jsonl".into(), again);
+    let why = "g1.jsonl: generator \"g0\" has a file in the sidecar already, g0.jsonl";
+    assert!(refused(two.clone()).contains(why), "{}", refused(two));
 }

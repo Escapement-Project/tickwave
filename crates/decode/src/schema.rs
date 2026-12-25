@@ -487,6 +487,9 @@ pub enum Setting {
     List(Vec<i64>),
     Time(Time),
     Decimal(Decimal),
+    /// A value of a type no setting takes yet, as its JSON: no binding takes it, and a tool that
+    /// writes its table again writes it as it was.
+    Other(String),
 }
 
 /// A setting, by its index in the definition's settings.
@@ -533,6 +536,9 @@ pub struct FieldDecl {
     pub short: Option<Name>,
     /// How a view writes a word's or a bit string's value; None for hex.
     pub notation: Option<Notation>,
+    /// Of a field that takes a name, the one, by its index, that says something is wrong with its
+    /// item, as a parity bit that doesn't fit its byte does: a view marks the item's text.
+    pub wrong: Option<u16>,
 }
 
 /// How a view writes a word's or a bit string's value.
@@ -1214,6 +1220,7 @@ impl FieldDecl {
             ty,
             short: None,
             notation: None,
+            wrong: None,
         }
     }
 
@@ -1224,6 +1231,11 @@ impl FieldDecl {
 
     pub fn in_notation(mut self, notation: Notation) -> Self {
         self.notation = Some(notation);
+        self
+    }
+
+    pub fn with_wrong(mut self, name: u16) -> Self {
+        self.wrong = Some(name);
         self
     }
 }
@@ -1255,6 +1267,7 @@ pub const fn field(name: &'static str, ty: FieldType) -> FieldDecl {
         ty,
         short: None,
         notation: None,
+        wrong: None,
     }
 }
 pub const fn seq(name: &'static str, element: ElementType) -> SeqDecl {
@@ -1325,6 +1338,8 @@ pub enum SchemaError {
     WireTwice,
     #[error("kind {kind}: field {field}'s notation does not write its type")]
     Notation { kind: Name, field: Name },
+    #[error("kind {kind}: what field {field} calls wrong is no name it takes")]
+    Wrong { kind: Name, field: Name },
     #[error("setting {0} is declared twice")]
     DuplicateSetting(Name),
     #[error("setting {0} applies to an input the definition does not declare")]
@@ -1868,8 +1883,8 @@ impl Schema {
         Ok(())
     }
 
-    /// Kind `k`'s fields: each named and its name its own, a notation only on a type it writes, and
-    /// its type within the host's bounds.
+    /// Kind `k`'s fields: each named and its name its own, a notation only on a type it writes, a
+    /// wrong name among its own, and its type within the host's bounds.
     fn check_fields(k: &KindDecl) -> Result<(), SchemaError> {
         let dup = |name: &Name| SchemaError::Duplicate {
             kind: k.name.clone(),
@@ -1895,6 +1910,13 @@ impl Schema {
             };
             if !written {
                 return Err(SchemaError::Notation {
+                    kind: k.name.clone(),
+                    field: f.name.clone(),
+                });
+            }
+            let known = |n: u16| matches!(&f.ty, FieldType::Name(l) if usize::from(n) < l.len());
+            if f.wrong.is_some_and(|n| !known(n)) {
+                return Err(SchemaError::Wrong {
                     kind: k.name.clone(),
                     field: f.name.clone(),
                 });

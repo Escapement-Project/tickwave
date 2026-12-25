@@ -32,6 +32,8 @@ export function recordingFacts(info: RecordingInfo, name: string): [string, stri
   if (info.bytes !== undefined) rows.push(["Size", formatBytes(info.bytes)]);
   for (const source of info.sources ?? []) {
     rows.push(["From", [source.title, source.format, ...source.files].filter(Boolean).join(", ")]);
+    // A capture trimmed at its start: its own time where the recording's 0 is.
+    if (source.origin < 0) rows.push(["Starts", `${formatInterval(-source.origin, info.timebase, readingStep(info))} into the capture`]);
     // A merged recording's source keeps the metadata of the recording it came from.
     for (const [k, v] of Object.entries(source.meta ?? {})) rows.push([k, v]);
     if (source.rate === "inferred") rows.push(["Sample rate", "inferred from the edges"]);

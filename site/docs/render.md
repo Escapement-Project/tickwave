@@ -6,9 +6,10 @@ decoded tracks and the annotations the viewer would show there. It writes an SVG
 it where a page can't run tickwave's elements, such as a README, a paper or a slide, or where a
 still figure says all the reader needs. Where the reader should move along the capture and read
 it, put the capture in the page instead
-([Publishing a recording](converter.md#publishing-a-recording)).
+([Publishing a recording](converter.md#publishing-a-recording)). For a quick picture of what's on
+your screen, both viewers can [save one](viewer.md#saving-a-picture).
 
-![tickwave render's drawing of overlaid.tickwave, the whole 40 ms: the annotation "The load is on" over the rows from 10 ms to 25 ms; the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the I / P row, its key I and P, each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a lane of its own; and the time axis from 5 ms to 35 ms](img/render/rails-day.webp)
+![tickwave render's drawing of overlaid.tickwave, the whole 40 ms: the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the annotation "The load is on" from 10 ms to 25 ms, over the row it's about; that row, I / P, its key I and P, each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a lane of its own; and the time axis from 5 ms to 35 ms](img/render/rails-day.webp)
 
 ```sh
 tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml --width 720 -o rails.svg
@@ -18,9 +19,14 @@ That's the repository's synthetic recording of three supply rails and a load,
 `web/fixtures/overlaid.tickwave`, drawn with the sidecar beside it. The figures on this page are
 `tickwave render`'s own PNGs, taken at the page's width by day and by night.
 
+It draws a capture too, such as a sigrok session, converted in memory for the figure
+([Describing a recording](converter.md#describing-a-recording)).
+
 It draws by the viewer's own rules, so a figure shows what a reader sees when they open the
 recording at that window. The rest of the viewer stays out: there's no pointer,
-toolbar or panel in a figure.
+toolbar or panel in a figure. A figure is also shorter than a view, which holds room so that nothing
+moves as you pan. In a figure, an annotation sits right over the first row it's about, and a decoded
+row with nothing in the window takes only the height of its name.
 
 ## The window and the channels
 
@@ -34,10 +40,11 @@ tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml --window 8
 `--annotation` gives an annotation's id, or a decoded item's citation, and draws the window an
 inset shows it over: its span with 6 % of the span either side, or for a point, the larger of 1,000
 ticks and a two-thousandth of the recording either side. That's tighter than the window the
-viewer's `--at` opens at, which leaves a quarter of the span either side. The lane of
-notes is the inset's too: one row, of the annotations that lie inside this one's span, and no lane
-where none does. A citation is found through the recording's decode record where it's current, and
-by decoding the recording where it isn't.
+viewer's `--at` opens at, which leaves a quarter of the span either side. Over the rows it draws the
+annotation's own label on its span, and the annotations that lie inside that span, and no others. An
+inset on a page leaves that label out, since the words around it say what it shows. A citation is
+found through the recording's decode record where it's current, and by decoding the recording where
+it isn't. It has no label of its own: its item's box in the track says what it is.
 
 With neither, the window is the span the recording's stored view opens at (its sidecar's
 [`[view]`](../../ANNOTATIONS.md#the-stored-view)), else the whole recording.
@@ -47,8 +54,9 @@ render draws the channels the stored view shows, else every channel. That holds 
 `--annotation` too: as with an inset, the annotation's own channels don't choose them.
 
 `--sidecar` draws the recording with a sidecar's hand-written file in place of the one it bundles,
-as the viewer takes one: its annotations, roles, overlays, decoders and stored view all apply, and
-`--annotation` looks in it. Its includes are read from beside it. It's checked against the
+as the viewer takes one: its annotations, overlays, decoders and stored view all apply, and
+`--annotation` looks in it. Render draws no `paint`: a line that an annotation paints in a role's
+look on a page draws in its own. Its includes are read from beside it. It's checked against the
 recording first, and a sidecar with problems stops the render, listing them. A bundled sidecar that
 doesn't read doesn't stop the render, which draws every channel in a row of its own.
 
@@ -65,7 +73,7 @@ where the reader's system asks for dark. So an SVG shown as an image follows its
 night, and one set inline in a page of the project takes that page's tokens. A trace's series
 colour, such as the load current's `verge`, falls back the same way: the page's `--series-verge`,
 else the design system's value of it. A series the design system doesn't name takes the trace's own
-colour instead.
+colour instead. A program that knows no tokens, such as Inkscape, draws the day's colours.
 
 A PNG takes one face's colours, the ones the SVG falls back on: `--face day`, the default, or
 `--face night`. An SVG takes no `--face`, as it carries both. A PNG has a pixel for each device
@@ -74,15 +82,41 @@ pixel, and `--scale` gives how many device pixels make a CSS px, 2 unless you gi
 device pixels a CSS px. Both formats draw from one list of shapes, so a PNG shows what its SVG
 shows on that face.
 
+Both draw on the colour of the design system's pages. `--background` draws on another: `white`, for
+paper, or a colour as `'#rrggbb'`, in quotes, as a shell takes a bare `#` for a comment. The ink is
+the day's or the night's, whichever stands out more on it, so a colour takes no `--face`, and an SVG
+drawn on one looks the same to every reader, by day or by night.
+
+`--background none` draws on nothing, so what the figure lies on shows through. Render can't tell
+what that will be: give a PNG `--face day`, the default, to lie on something light, and
+`--face night` to lie on something dark. An SVG still follows its reader's day or night, so what's
+under it has to follow them too.
+
 ## Width, scale and busy channels
 
 `--width` is the width the image is shown at, in CSS px, 960 unless you give it. Names, axis labels
 and how crowded a channel reads are all decided at it, so give the width the figure will show at.
 The figures here are 720 px wide, this page's column.
 
-A trace is read and drawn a column for each device pixel, `--scale` of them a CSS px. Where a
-digital channel's edges come closer together than a device pixel, its lane shades the band between
-its levels instead, as the viewer's does ([Where edges crowd](viewer.md#where-edges-crowd)).
+For paper, give the width in millimetres, such as a journal's column:
+
+```sh
+tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml \
+    --width 85mm --background white -o rails.png
+```
+
+Names and annotations then print at 9 pt and axis labels at 8.25 pt, whatever the width, as long as
+the figure is placed at the size it was drawn for. The file says that size: an SVG gives it in mm,
+and a PNG gives its pixels an inch. `--dpi` sets how many of those there are, 300 unless you give
+it, so the PNG above is 1,004 pixels wide. `--dpi` goes with a width in millimetres and `--scale`
+with one in CSS px, and render refuses either with the other. It refuses an image more than 65,536
+pixels wide too, and a PNG of more than 536,870,912 pixels in all. An A0 sheet at 600 dpi is just
+over that: draw one so large as an SVG, or give a smaller `--dpi`.
+
+A trace is read and drawn a column for each device pixel, `--scale` of them a CSS px or `--dpi` of
+them an inch. Where a digital channel's edges come closer together than a device pixel, its lane
+shades the band between its levels instead, as the viewer's does
+([Where edges crowd](viewer.md#where-edges-crowd)).
 
 `--oversample` sets how finely a channel is read for those shades: the larger the number, the
 finer, and 64 unless you give one. `--oversample 1` reads as the viewer reads, the quickest.
@@ -100,8 +134,10 @@ A sidecar's `[[overlay]]` tables draw several analog channels in one row
 ([Overlays](../../ANNOTATIONS.md#overlays)), and render draws them as the viewer does. The row's
 names column holds its label, or its channels' names, and a key of each trace's line and name. In
 the figure at the top, the rails share one scale, marked once for all three, and the load's current
-and power each keep their own, their marks stacked beside each trace's line. `--no-overlays` draws
-each channel in a row of its own instead.
+and power each keep their own, their marks stacked beside each trace's line. A figure too narrow for
+the key's names and those lines leaves out the lines beside the marks. The marks at the row's edges
+are then the first trace's, and the next trace's lie inside them. `--no-overlays` draws each channel
+in a row of its own instead.
 
 ## Decoded tracks
 
@@ -110,7 +146,9 @@ render runs them and draws each analysis as a track under the rows, as the viewe
 ([Reading the tracks](viewer.md#reading-the-tracks)). A track is shaded from where its decoder
 stopped, if it broke a rule, and render says on stderr when and why. Here is one SWD transfer of the
 decoders' synthetic fixture, `testdata/decoders/swd-wait-runs.tickwave`, drawn by its citation, with
-a sidecar holding one SWD `[[decode]]` table:
+a sidecar holding one SWD `[[decode]]` table. `-d swd:swclk=SWCLK,swdio=SWDIO` would do in the
+sidecar's place: it gives a decoder as [`tickwave decode`](converter.md#decoding-a-recording) takes
+one, once for each, and render draws those instead of the bundled sidecar's:
 
 ```sh
 tickwave render swd-wait-runs.tickwave --sidecar swd.annotations.toml \

@@ -2,12 +2,13 @@
 //! their extremes, overview sums, derived channels, lost counts, edges at tick 0, the content id,
 //! repair's new length, and the header rules a reader refuses.
 
+use escapement_tickwave_format::bundle::bundle as bundle_files;
 use escapement_tickwave_format::decode::{
     BlockChannel, Footer, Index, derived_values, from_memory,
 };
 use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact, Header,
-    IntCoding, Kept, Offset, SourceFormat, SourceHeader,
+    IntCoding, Kept, Offset, Scale, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::model::{
     Analog, Break, Channel, ChannelData, Digital, Gap, Ratio, Recording, Sample, Samples, Source,
@@ -16,7 +17,7 @@ use escapement_tickwave_format::overview::{AnalogOverview, Columns, DigitalBucke
 use escapement_tickwave_format::reader::{Event, Reader};
 use escapement_tickwave_format::recut::{RecutError, Recutter};
 use escapement_tickwave_format::repair::{Repairer, repair};
-use escapement_tickwave_format::samples::Values;
+use escapement_tickwave_format::samples::{Product, Values};
 use escapement_tickwave_format::verify::verify;
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteError, WriteOptions, Writer};
 
@@ -1605,4 +1606,288 @@ fn a_declaration_a_reader_meets_is_held_to_the_rules_before_anything_relies_on_i
     let doctored = rewritten(&cut, br#"["I","V"]"#, br#"["I","W"]"#);
     let err = repair(&doctored, 3).err().unwrap();
     assert_eq!(err.to_string(), "derived channel P: no channel W");
+}
+
+fn scale(factor: (i64, i64), zero: (i64, i64)) -> Scale {
+    let of = |(n, d)| Exact::new(n, d).unwrap();
+    Scale::new(of(factor), of(zero)).unwrap()
+}
+
+/// 100 mV is 1 mA, and 3 mV is none.
+const SENSOR: ((i64, i64), (i64, i64)) = ((1, 100), (3, 1000));
+
+/// The rule `d` gives operands coded `a` and `b`.
+fn rule(d: &Derived, a: AnalogCoding, b: AnalogCoding) -> Product {
+    Product::rule(d, a, b).unwrap()
+}
+
+/// FORMAT.md, "Derived channels", `"scale"`: an `int` operand's own codes under another scale and
+/// offset, worked by hand; f64 where a term passes 2^53, and of anything else.
+#[test]
+fn a_scaled_channel_keeps_its_operands_codes() {
+    let scaled = |factor, zero, a| {
+        let d = Derived::scale("I", "A", "V", scale(factor, zero));
+        rule(&d, a, a)
+    };
+    let mv = int(16, false, Some((1, 1000)), None);
+    let i = scaled(SENSOR.0, SENSOR.1, mv);
+    // 1/1000 V a code at 1/100 A a volt, less 3/1000 V at the same.
+    assert_eq!(
+        i,
+        Product::Scaled(
+            IntCoding::new(16, false)
+                .with_scale(Exact::new(1, 100_000))
+                .with_offset(Exact::new(-3, 100_000))
+        )
+    );
+    let code = Sample::U64(103);
+    assert_eq!(i.sample(code, code), code);
+    assert_eq!(i.value(code), 103.0 / 1e5 + -3.0 / 1e5);
+    assert_eq!(i.scaled(103.0), i.value(code));
+    assert_eq!(i.step_size(), Some(1e-5));
+    // An operand's own offset counts, and one that comes to 0 is none.
+    let at_3 = int(12, true, Some((1, 500)), Some((3, 1000)));
+    let Product::Scaled(c) = scaled((-2, 1), (3, 1000), at_3) else {
+        panic!("codes")
+    };
+    assert_eq!((c.bits, c.signed, c.offset), (12, true, None));
+    assert_eq!(c.scale, Exact::new(-1, 250));
+    assert_eq!(Product::Scaled(c).step_size(), Some(1.0 / 250.0));
+    let Product::Scaled(c) = scaled((-2, 1), (1, 1000), at_3) else {
+        panic!("codes")
+    };
+    assert_eq!(c.offset, Exact::new(-1, 250), "(3 − 1) / 1000 × −2");
+    // 3 × 2^52 passes 2^53, so each step is in f64: x less zero, times p, over q.
+    let fine = int(16, false, Some((1, 1 << 52)), None);
+    let f = scaled((1, 3), (1, 7), fine);
+    assert!(matches!(f, Product::F64Scaled { .. }), "{f:?}");
+    let x = 5.0 / (1u64 << 52) as f64;
+    assert_eq!(
+        f.sample(Sample::U64(5), Sample::U64(5)),
+        Sample::F64((x - 1.0 / 7.0) / 3.0)
+    );
+    let step = f.step_size().unwrap();
+    assert_eq!(step, 1.0 / (1u64 << 52) as f64 / 3.0);
+    // Terms whose products pass 128 bits.
+    let most = (1i64 << 53) - 1;
+    let wide = int(64, false, Some((most, most - 1)), Some((most, most - 1)));
+    let w = scaled((most - 2, most - 4), (-(most - 6), most - 8), wide);
+    assert!(matches!(w, Product::F64Scaled { .. }), "{w:?}");
+    let float = scaled(SENSOR.0, SENSOR.1, AnalogCoding::F32);
+    assert_eq!(
+        float.sample(Sample::F32(0.1), Sample::F32(0.1)),
+        Sample::F64((f64::from(0.1f32) - 3.0 / 1000.0) * 1.0 / 100.0)
+    );
+    assert_eq!(float.step_size(), None);
+    // A coded f32 has a step to scale.
+    let codes = AnalogCoding::Codes {
+        bits: 12,
+        scale: 0.005,
+        offset: 0.0,
+    };
+    assert_eq!(
+        scaled((-1, 100), (0, 1), codes).step_size(),
+        Some(0.005 / 100.0)
+    );
+}
+
+/// `"multiply-scaled"`: `"multiply"`'s rule on `a` and what `"scale"` makes of `b`.
+#[test]
+fn a_product_with_a_scaled_operand_follows_the_products_rule() {
+    let power = |factor, zero, a, b| {
+        let d = Derived::multiply_scaled("P", "W", "VDD", "VSENSE", scale(factor, zero));
+        rule(&d, a, b)
+    };
+    let vdd = int(16, false, Some((1, 500)), None);
+    let mv = int(16, false, Some((1, 1000)), None);
+    // Without a zero: 1/500 V by 1/100,000 A a code.
+    let p = power((1, 100), (0, 1), vdd, mv);
+    assert_eq!((p.bits(), p.step_size()), (Some(32), Some(1.0 / 5e7)));
+    assert_eq!(
+        p.sample(Sample::U64(1650), Sample::U64(103)),
+        Sample::U64(1650 * 103)
+    );
+    // With one it is an f64 without a step, each operand's value rounded first.
+    let p = power(SENSOR.0, SENSOR.1, vdd, mv);
+    assert_eq!((p.bits(), p.step_size()), (None, None));
+    let amps = 103.0 / 1e5 + -3.0 / 1e5;
+    assert_eq!(
+        p.sample(Sample::U64(1650), Sample::U64(103)),
+        Sample::F64(1650.0 / 500.0 * amps)
+    );
+    // Unless it is the operand's own offset.
+    let at_3 = int(16, false, Some((1, 1000)), Some((3, 1000)));
+    assert_eq!(power(SENSOR.0, SENSOR.1, vdd, at_3).bits(), Some(32));
+    // Past 2^53 it is an f64, still with a step.
+    let fine = int(16, false, Some((1, 1 << 52)), None);
+    let p = power((1, 3), (0, 1), vdd, fine);
+    let step = 1.0 / (1u64 << 52) as f64 / 500.0 / 3.0;
+    assert_eq!((p.bits(), p.step_size()), (None, Some(step)));
+    // Of floats: b scaled in f64, then the product.
+    let p = power(SENSOR.0, SENSOR.1, vdd, AnalogCoding::F32);
+    let volts = f64::from(0.1f32);
+    assert_eq!(
+        p.sample(Sample::U64(1650), Sample::F32(0.1)),
+        Sample::F64(1650.0 / 500.0 * ((volts - 3.0 / 1000.0) * 1.0 / 100.0))
+    );
+}
+
+/// A sensor's volts with the amps and the watts they stand for.
+fn sensed() -> Declaration {
+    let of = |name, scale| analog(name, int(16, false, Some(scale), None), 10);
+    declaration(
+        vec![of("VDD", (1, 500)), of("VSENSE", (1, 1000))],
+        vec![
+            Derived::scale("I", "A", "VSENSE", scale(SENSOR.0, SENSOR.1)),
+            Derived::multiply_scaled("P", "W", "VDD", "VSENSE", scale(SENSOR.0, SENSOR.1)),
+        ],
+        4,
+    )
+}
+
+fn sensed_samples() -> Vec<Vec<Sample>> {
+    let codes = |c: [u64; 3]| c.map(Sample::U64).to_vec();
+    vec![codes([1650, 1640, 1650]), codes([3, 103, 2003])]
+}
+
+/// The minor versions `file`'s preamble and trailer state.
+fn minors(file: &[u8]) -> [u8; 2] {
+    let trailer = file.len() - 24;
+    [file[10], file[trailer + 14]]
+}
+
+/// A recording states 1.1 where it holds one of 1.1's operations, however it was written, and
+/// reads and checks whole.
+#[test]
+fn a_recording_with_a_scaled_channel_is_1_1_and_no_other_is() {
+    let file = write(sensed(), &sensed_samples(), &[], 32);
+    assert_eq!(minors(&file), [1, 1]);
+    let (head, _, _) = decoded(&file);
+    let AnalogOverview::U64(i) = &analog_overview(&head, 2) else {
+        panic!("the operand's codes")
+    };
+    assert_eq!(buckets(i), [(3, 103, 106), (2003, 2003, 2003)]);
+    let AnalogOverview::F64(p) = &analog_overview(&head, 3) else {
+        panic!("an f64 product")
+    };
+    let watts = 1650.0 / 500.0 * (2003.0 / 1e5 + -3.0 / 1e5);
+    assert_eq!(buckets(p)[1], (watts, watts, watts));
+    let index = Index::of_file(&file).unwrap();
+    let volts = index.block_in(&file, 1, 0).unwrap().data;
+    let (a, b, product) = head.products[0].unwrap();
+    assert_eq!((a, b), (1, 1), "its one operand is both");
+    assert_eq!(
+        derived_values(&volts, &volts, product).unwrap(),
+        Values::U64(vec![3, 103, 2003])
+    );
+    verify(&file[..], recording(&file)).unwrap();
+
+    // Cut off and repaired, or its annotations bundled, it states what it did.
+    let cut = &file[..head.trailer.footer_offset as usize];
+    let repaired = repair(cut, 3).unwrap();
+    let mut whole = cut[..repaired.keep as usize].to_vec();
+    whole.extend(&repaired.tail);
+    assert_eq!(minors(&whole), [1, 1]);
+    verify(&whole[..], recording(&whole)).unwrap();
+    let mut plain = sensed();
+    plain.derived = vec![Derived::multiply("P", "W", "VDD", "VSENSE")];
+    for (d, minor) in [(sensed(), 1), (plain, 0)] {
+        let file = write(d, &sensed_samples(), &[], 32);
+        assert_eq!(minors(&file), [minor, minor]);
+        let note = "format = \"tickwave-annotations 1.0\"\n\n[[annotation]]\nid = \"a\"\nlabel = \"A\"\nstart = 1\n";
+        let files = [("r.annotations.toml".to_owned(), note.to_owned())].into();
+        let footer = Footer::parse_file(&file).unwrap();
+        let bundled = bundle_files(&file, &footer, files, 3).unwrap();
+        assert_eq!(minors(&bundled), [minor, minor]);
+        verify(&bundled[..], recording(&bundled)).unwrap();
+    }
+}
+
+/// `params` as FORMAT.md spells them, and every other spelling, which leaves the channel
+/// unavailable.
+#[test]
+fn a_scaled_channels_terms_are_read_as_they_are_spelled() {
+    let with = |params: &[(&str, &str)]| {
+        let mut d = Derived::scale("I", "A", "V", scale((1, 100), (0, 1)));
+        d.params = (params.iter())
+            .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        d
+    };
+    let d = with(&[("factor", "-1/100"), ("zero", "9007199254740991/2")]);
+    assert_eq!(
+        d.terms(),
+        Some(scale((-1, 100), ((1 << 53) - 1, 2))),
+        "as it is stated"
+    );
+    let stated = Derived::scale("I", "A", "V", scale((-2, 200), (6, 4)));
+    assert_eq!(
+        stated.params,
+        with(&[("factor", "-1/100"), ("zero", "3/2")]).params,
+        "in lowest terms"
+    );
+    let none = Derived::scale("I", "A", "V", scale((2, 1), (0, 5)));
+    assert_eq!(none.params, with(&[("factor", "2/1")]).params);
+    let zero = Exact::new(0, 1).unwrap();
+    assert_eq!(Scale::new(zero, zero), None, "a factor of 0");
+    let past = Exact::new(1 << 53, 1).unwrap();
+    assert_eq!(Scale::new(past, zero), None, "a term past 2^53");
+    for factor in [
+        "0/1",
+        "2/4",
+        "1/0",
+        "1/-2",
+        "+1/2",
+        "01/2",
+        "1/02",
+        "1",
+        "1/",
+        "/2",
+        " 1/2",
+        "1/2 ",
+        "1/2/3",
+        "-/2",
+        "--1/2",
+        "1.5/2",
+        "9007199254740992/1",
+        "1/9007199254740992",
+        "99999999999999999999/1",
+        "",
+    ] {
+        assert!(!with(&[("factor", factor)]).known(), "factor {factor:?}");
+        let d = with(&[("factor", "1/2"), ("zero", factor)]);
+        assert!(!d.known(), "zero {factor:?}");
+    }
+    assert!(!with(&[]).known(), "no factor");
+    assert!(!with(&[("zero", "1/2")]).known(), "no factor");
+    let later = with(&[("factor", "1/2"), ("gain", "1/2")]);
+    assert!(!later.known(), "a term of a later version");
+    let mut d = Derived::multiply("P", "W", "A", "B");
+    assert!(d.known());
+    d.params = with(&[("factor", "1/2")]).params;
+    assert!(!d.known(), "a product takes none");
+}
+
+#[test]
+fn a_scaled_channel_of_two_operands_is_refused() {
+    let operands = |d: usize, names: &[&str]| {
+        let mut d = sensed().derived.remove(d);
+        d.operands = names.iter().map(|&n| n.into()).collect();
+        d
+    };
+    for (d, says) in [
+        (
+            operands(0, &["VDD", "VSENSE"]),
+            "derived channel I: scale takes one operand, not 2",
+        ),
+        (
+            operands(1, &["VDD"]),
+            "derived channel P: multiply-scaled takes two operands, not 1",
+        ),
+    ] {
+        let mut declared = sensed();
+        declared.derived = vec![d];
+        let err = Writer::new(declared, options()).err().unwrap();
+        assert!(err.to_string().contains(says), "{err}");
+    }
 }

@@ -91,7 +91,8 @@ elements from there:
 <script type="module" src="https://escapement-project.github.io/tickwave/v0.3.0/tickwave.js"></script>
 ```
 
-To serve them from the page's own host instead, copy the whole directory.
+To serve them from the page's own host instead, unpack the release's `tickwave-web-vX.Y.Z.zip`
+there. Its README says which of its files a page loads, and when.
 [`web/README.md`](web/README.md#the-elements) covers the elements themselves, and what a page with a
 Content-Security-Policy has to allow.
 

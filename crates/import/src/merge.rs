@@ -38,7 +38,9 @@ use serde_json::Value;
 
 use crate::convert::{Pass, Progress, Step, counted_by, stopped, total};
 use crate::recording::{Check, Opened};
-use crate::shape::{self, AnalogCut, Keep, Span, bare_ticks, check_time, exact, off_grid, rounded};
+use crate::shape::{
+    self, AnalogCut, Keep, KeepAll, Span, bare_ticks, check_time, exact, off_grid, rounded,
+};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -312,6 +314,9 @@ pub struct InputSettings {
     /// The channels to take, by the input's names, in order, each renamed where a name is given.
     /// None given takes every channel under its own name.
     pub channels: Vec<(String, Option<String>)>,
+    /// Its derived channels that don't come along under their own names, by those names: each with
+    /// its new name, or None to leave it out.
+    pub derived: Vec<(String, Option<String>)>,
     /// An anchor, which places the input as an alignment does: it moves so its anchor lands where
     /// input 1's lies. Input 1 takes one where any input does.
     pub anchor: Option<Anchor>,
@@ -387,6 +392,8 @@ pub struct Settings {
     pub offsets: Vec<(String, String)>,
     /// Output channels to keep part of, by name, each end in the channel's own input time.
     pub keeps: Vec<Keep>,
+    /// The part to keep of every channel `keeps` leaves out, each end in its own input's time.
+    pub keep_all: KeepAll,
     /// Analog output channels' units, by name.
     pub units: Vec<(String, String)>,
     pub title: Option<String>,
@@ -408,6 +415,7 @@ impl Default for Settings {
             inputs: Vec::new(),
             offsets: Vec::new(),
             keeps: Vec::new(),
+            keep_all: KeepAll::default(),
             units: Vec::new(),
             title: None,
             meta: BTreeMap::new(),
@@ -1025,6 +1033,26 @@ fn compose(stretch: Option<Ratio>, more: Ratio) -> Option<Ratio> {
     )
 }
 
+/// The name in the merge of input `number`'s channel `own`: `new` where one is given, which none
+/// of `taken` may be, else its own, told apart from them.
+fn name_in(
+    new: Option<&str>,
+    own: &str,
+    number: usize,
+    input: &Input,
+    taken: &BTreeSet<String>,
+) -> Result<String, Error> {
+    match new {
+        Some(new) if taken.contains(new) => Err(Error::Clash {
+            input: number,
+            stem: input.stem.clone(),
+            name: new.to_owned(),
+        }),
+        Some(new) => Ok(new.to_owned()),
+        None => Ok(unique(own, &input.stem, taken)),
+    }
+}
+
 /// `name` made unique against `taken`: `<stem>/<name>`, then `<stem>-2/<name>`, and so on, as
 /// web/src/merged-source.ts names them.
 fn unique(name: &str, stem: &str, taken: &BTreeSet<String>) -> String {
@@ -1335,19 +1363,7 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
         );
         let mut names_in: BTreeMap<&str, String> = BTreeMap::new();
         for (c, new) in wanted {
-            let name = match new {
-                Some(new) => {
-                    if taken.contains(new) {
-                        return Err(Error::Clash {
-                            input: number,
-                            stem: input.stem.clone(),
-                            name: new.to_owned(),
-                        });
-                    }
-                    new.to_owned()
-                }
-                None => unique(&r.channels[c].name, &input.stem, &taken),
-            };
+            let name = name_in(new, &r.channels[c].name, number, input, &taken)?;
             taken.insert(name.clone());
             names_in.insert(&r.channels[c].name, name.clone());
             chosen.push((j, c, name));
@@ -1365,7 +1381,29 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
                 });
             }
         }
+        let mut given: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+        for (name, new) in &s.derived {
+            if !r.derived.iter().any(|d| d.name == *name) {
+                return Err(Error::NoChannel {
+                    input: number,
+                    stem: input.stem.clone(),
+                    name: name.clone(),
+                    has: r.derived.iter().map(|d| d.name.clone()).collect(),
+                });
+            }
+            if given.insert(name, new.as_deref()).is_some() {
+                return Err(Error::TakenTwice {
+                    input: number,
+                    stem: input.stem.clone(),
+                    name: name.clone(),
+                });
+            }
+        }
         for d in &r.derived {
+            let new = given.get(d.name.as_str());
+            if new == Some(&None) {
+                continue;
+            }
             let renamed: Vec<Option<&String>> = d
                 .operands
                 .iter()
@@ -1373,7 +1411,7 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
                 .collect();
             match renamed.iter().position(Option::is_none) {
                 None => {
-                    let name = unique(&d.name, &input.stem, &taken);
+                    let name = name_in(new.copied().flatten(), &d.name, number, input, &taken)?;
                     taken.insert(name.clone());
                     derived.push((
                         j,
@@ -1422,6 +1460,22 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
         offsets[c] = Some(on_grid(name, time, source_rate, "source")?);
     }
     let mut keeps = vec![None; chosen.len()];
+    let span = |c: usize, from: &Option<String>, to: &Option<String>| -> Result<_, Error> {
+        let tb = inputs[chosen[c].0].recording.timebase;
+        let tick = |time: &Option<String>| {
+            time.as_deref()
+                .map(|t| exact(t, tb).and_then(|e| rounded(t, &e)))
+                .transpose()
+                .map_err(|problem| Error::Time {
+                    name: chosen[c].2.clone(),
+                    problem,
+                })
+        };
+        Ok(Some(Span {
+            from: tick(from)?,
+            to: tick(to)?,
+        }))
+    };
     for (name, from, to) in &settings.keeps {
         let c = find("a keep", name)?;
         if keeps[c].is_some() {
@@ -1430,20 +1484,13 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
                 name: name.clone(),
             });
         }
-        let tb = inputs[chosen[c].0].recording.timebase;
-        let tick = |time: &Option<String>| {
-            time.as_deref()
-                .map(|t| exact(t, tb).and_then(|e| rounded(t, &e)))
-                .transpose()
-                .map_err(|problem| Error::Time {
-                    name: name.clone(),
-                    problem,
-                })
-        };
-        keeps[c] = Some(Span {
-            from: tick(from)?,
-            to: tick(to)?,
-        });
+        keeps[c] = span(c, from, to)?;
+    }
+    let (from, to) = &settings.keep_all;
+    if from.is_some() || to.is_some() {
+        for (c, keep) in keeps.iter_mut().enumerate().filter(|(_, k)| k.is_none()) {
+            *keep = span(c, from, to)?;
+        }
     }
     let mut units = vec![None; chosen.len()];
     for (name, unit) in &settings.units {
@@ -2572,15 +2619,9 @@ fn carried(
                 }
                 a.insert("channels".into(), channels.into());
                 a.insert("start".into(), (start as i64).into());
-                match end {
-                    Some(e) => {
-                        let e = e.min(i128::from(layout.length));
-                        a.insert("end".into(), (e as i64).into());
-                    }
-                    // A point's may be null.
-                    None => {
-                        a.remove("end");
-                    }
+                if let Some(e) = end {
+                    let e = e.min(i128::from(layout.length));
+                    a.insert("end".into(), (e as i64).into());
                 }
                 if let Some(Value::Object(m)) = a.get_mut("measure") {
                     match m

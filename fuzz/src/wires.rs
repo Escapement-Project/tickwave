@@ -4,8 +4,8 @@
 
 use arbitrary::Arbitrary;
 use escapement_tickwave_decode::{
-    AnalysisId, Factory, Host, InputSpec, Observed, Setting, Source, SourceError, Span, Tick,
-    TickLength, Time, Window,
+    AnalysisId, Factory, Host, InputSpec, Setting, Source, SourceError, Span, Tick, TickLength,
+    Time, Window,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -24,7 +24,7 @@ pub struct LineIn {
 pub struct Case {
     pub lines: Vec<LineIn>,
     pub end: u16,
-    /// The ticks of observations a read gives; 0 for all there are.
+    /// The most ticks a read gives of those at which something happens; 0 for all there are.
     pub window: u16,
     pub local: Option<u16>,
     pub reversed: bool,
@@ -82,31 +82,34 @@ impl Line {
     }
 }
 
-/// The lines as a source, its observations at one tick in port order or in reverse, and the line
-/// of port `without` not read.
+/// The lines as a source, which tells of a tick's ports in order or in reverse, and doesn't read the
+/// line of port `without`.
 #[derive(Clone)]
 pub(crate) struct Wires {
     lines: Vec<Line>,
     end: Tick,
     reversed: bool,
     without: Option<u8>,
-    /// The most ticks of its observations it gives a read, whatever it's asked for.
+    /// The most ticks it gives a read of those at which something happens, whatever it's asked for.
     most: usize,
 }
 
 impl Source for Wires {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
-        let mut w = Window::new(from, upto);
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        let read = |port| self.without != Some(port);
+        let before = |(port, line): (u8, &Line)| {
+            let level = line.level_at(from - 1).filter(|_| from - 1 < self.end);
+            level.filter(|_| read(port))
+        };
+        w.begin(upto, (0..).zip(&self.lines).map(before));
         let mut points = vec![];
-        for (port, line) in self.lines.iter().enumerate() {
-            let port = port as u8;
-            if self.without == Some(port) {
-                continue;
-            }
-            w.events.push(Observed::Start {
-                port,
-                level: line.level_at(from - 1).filter(|_| from - 1 < self.end),
-            });
+        for (port, line) in (0..).zip(&self.lines).filter(|&(port, _)| read(port)) {
             let inside = |t: Tick| from <= t && t < upto && t < self.end;
             if inside(0) && !line.in_gap(0) {
                 points.push((0, port, 0, Some(line.initial)));
@@ -138,14 +141,14 @@ impl Source for Wires {
             w.upto = t;
         }
         for (at, port, what, level) in points {
-            w.events.push(match (what, level) {
-                (0, Some(level)) => Observed::Known { at, port, level },
-                (1, Some(level)) => Observed::Edge { at, port, level },
-                _ => Observed::Unknown { at, port },
-            });
+            match (what, level) {
+                (0, Some(level)) => w.found(at, port, level),
+                (1, Some(level)) => w.change(at, port, level),
+                _ => w.lost(at, port),
+            }
         }
         w.end = (self.end < w.upto).then_some(self.end);
-        Ok(w)
+        Ok(())
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -206,8 +209,8 @@ pub(crate) fn source(lines: &[LineIn], end: u16) -> Wires {
     }
 }
 
-/// The case's wires for `ports` lines, giving as many ticks of observations a read as its window
-/// says, from the local start it asks for.
+/// The case's wires for `ports` lines, giving as many ticks a read as its window says, from the
+/// local start it asks for.
 fn wires(c: &Case, ports: usize, without: Option<u8>) -> InputSpec {
     let mut lines: Vec<Line> = c.lines.iter().take(ports).map(Line::from).collect();
     while lines.len() < ports {

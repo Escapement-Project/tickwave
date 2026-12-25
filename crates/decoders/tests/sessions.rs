@@ -468,9 +468,9 @@ fn its_settings_are_times_its_wires_ticks_convert() {
             from: Tick,
             upto: Tick,
             most: usize,
-        ) -> Result<escapement_tickwave_decode::Window, escapement_tickwave_decode::SourceError>
-        {
-            self.0.window(from, upto, most)
+            w: &mut escapement_tickwave_decode::Window,
+        ) -> Result<(), escapement_tickwave_decode::SourceError> {
+            self.0.window(from, upto, most, w)
         }
         fn binding(&self) -> escapement_tickwave_decode::Binding {
             self.0.binding()

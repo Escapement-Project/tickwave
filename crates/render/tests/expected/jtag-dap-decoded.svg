@@ -1,9 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="364" viewBox="0 0 1920 728" text-rendering="geometricPrecision">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="354" viewBox="0 0 1920 708" text-rendering="geometricPrecision">
 <style>
 @font-face{font-family:"tickwave-text-400";font-weight:400;src:url(data:font/ttf;base64,…10464 bytes…) format("truetype")}
 @font-face{font-family:"tickwave-text-500";font-weight:500;src:url(data:font/ttf;base64,…7408 bytes…) format("truetype")}
 .t400{font-family:"tickwave-text-400","Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;font-weight:400}
 .t500{font-family:"tickwave-text-500","Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;font-weight:500}
+.s-attention-ink{stroke:#924a03}
+.s-hair{stroke:#bccbd3}
+.f-ink{fill:#11171d}
+.f-ink-2{fill:#525f6a}
+.s-ink-2{stroke:#525f6a}
+.f-surface{fill:#eef4f6}
+.f-trace{fill:#11171d}
+.s-trace{stroke:#11171d}
+@supports (color:var(--a)) {
 .s-attention-ink{stroke:var(--attention-ink,#924a03)}
 .s-hair{stroke:var(--hair,#bccbd3)}
 .f-ink{fill:var(--ink,#11171d)}
@@ -12,6 +21,7 @@
 .f-surface{fill:var(--surface,#eef4f6)}
 .f-trace{fill:var(--ink,#11171d)}
 .s-trace{stroke:var(--ink,#11171d)}
+}
 @media (prefers-color-scheme: dark) {
 .s-attention-ink{stroke:var(--attention-ink,#f1710d)}
 .s-hair{stroke:var(--hair,#29333c)}
@@ -23,7 +33,7 @@
 .s-trace{stroke:var(--ink,#e6ebee)}
 }
 </style>
-<rect x="0" y="0" width="1920" height="728" class="f-surface"/>
+<rect x="0" y="0" width="1920" height="708" class="f-surface"/>
 <text x="12" y="48" class="f-ink-2 t500" font-size="24">TCK</text>
 <clipPath id="c1"><rect x="176" y="12" width="1724" height="56"/></clipPath>
 <g clip-path="url(#c1)">
@@ -430,8 +440,8 @@
 <text x="102.656" y="276" class="f-ink-2 t500" font-size="24">scans</text>
 <text x="98.72" y="324" class="f-ink-2 t500" font-size="24">states</text>
 <text x="112.4" y="372" class="f-ink-2 t500" font-size="24">TAPs</text>
-<text x="124.664" y="420" class="f-ink-2 t500" font-size="24">bits</text>
-<clipPath id="c5"><rect x="176" y="244" width="1724" height="192"/></clipPath>
+<text x="124.664" y="410" class="f-ink-2 t500" font-size="24">bits</text>
+<clipPath id="c5"><rect x="176" y="244" width="1724" height="172"/></clipPath>
 <g clip-path="url(#c5)">
 <rect x="177" y="299" width="144.535" height="34" class="s-attention-ink" fill="none" stroke-width="2"/>
 <rect x="323.535" y="299" width="0.689" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
@@ -541,80 +551,80 @@
 <text x="1803.291" y="372" class="f-ink t400" font-size="24">DR</text>
 <text x="1803.291" y="276" class="f-ink t400" font-size="24">DR</text>
 </g>
-<text x="12" y="468" class="f-ink t500" font-size="24">JTAG-DP</text>
-<rect x="168" y="442" width="2" height="84" class="f-ink-2"/>
-<rect x="168" y="442" width="6" height="2" class="f-ink-2"/>
-<rect x="168" y="524" width="6" height="2" class="f-ink-2"/>
-<clipPath id="c6"><rect x="176" y="436" width="1724" height="96"/></clipPath>
+<text x="12" y="448" class="f-ink t500" font-size="24">JTAG-DP</text>
+<rect x="168" y="422" width="2" height="84" class="f-ink-2"/>
+<rect x="168" y="422" width="6" height="2" class="f-ink-2"/>
+<rect x="168" y="504" width="6" height="2" class="f-ink-2"/>
+<clipPath id="c6"><rect x="176" y="416" width="1724" height="96"/></clipPath>
 <g clip-path="url(#c6)">
-<rect x="378.653" y="443" width="84.039" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="523.843" y="443" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="677.1" y="443" width="245.361" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="830.356" y="491" width="312.579" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="940.593" y="443" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="1050.83" y="443" width="202.342" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="1161.067" y="491" width="202.342" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="1271.304" y="443" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="1424.561" y="443" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="1534.798" y="443" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="1645.035" y="443" width="245.361" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<path d="M1899 502L1899 491L1798.291 491L1798.291 525L1899 525L1899 514" class="s-attention-ink" fill="none" stroke-width="2" stroke-miterlimit="10"/>
-<text x="528.843" y="468" class="f-ink t400" font-size="24">DP</text>
-<text x="682.1" y="468" class="f-ink t400" font-size="24">Read AP 0x0C: OK</text>
-<text x="835.356" y="516" class="f-ink t400" font-size="24">Read DP 0x0C: OK</text>
-<text x="945.593" y="468" class="f-ink t400" font-size="24">DP</text>
-<text x="1055.83" y="468" class="f-ink t400" font-size="24">DP</text>
-<text x="1166.067" y="516" class="f-ink t400" font-size="24">DP</text>
-<text x="1276.304" y="468" class="f-ink t400" font-size="24">DP</text>
-<text x="1429.561" y="468" class="f-ink t400" font-size="24">AP</text>
-<text x="1539.798" y="468" class="f-ink t400" font-size="24">AP</text>
-<text x="1650.035" y="468" class="f-ink t400" font-size="24">Read AP 0x0C: OK</text>
-<text x="1883.968" y="516" class="f-ink t400" font-size="24">/</text>
-<text x="1803.291" y="516" class="f-ink t400" font-size="24">DP</text>
+<rect x="378.653" y="423" width="84.039" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="523.843" y="423" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="677.1" y="423" width="245.361" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="830.356" y="471" width="312.579" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="940.593" y="423" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="1050.83" y="423" width="202.342" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="1161.067" y="471" width="202.342" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="1271.304" y="423" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="1424.561" y="423" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="1534.798" y="423" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="1645.035" y="423" width="245.361" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<path d="M1899 482L1899 471L1798.291 471L1798.291 505L1899 505L1899 494" class="s-attention-ink" fill="none" stroke-width="2" stroke-miterlimit="10"/>
+<text x="528.843" y="448" class="f-ink t400" font-size="24">DP</text>
+<text x="682.1" y="448" class="f-ink t400" font-size="24">Read AP 0x0C: OK</text>
+<text x="835.356" y="496" class="f-ink t400" font-size="24">Read DP 0x0C: OK</text>
+<text x="945.593" y="448" class="f-ink t400" font-size="24">DP</text>
+<text x="1055.83" y="448" class="f-ink t400" font-size="24">DP</text>
+<text x="1166.067" y="496" class="f-ink t400" font-size="24">DP</text>
+<text x="1276.304" y="448" class="f-ink t400" font-size="24">DP</text>
+<text x="1429.561" y="448" class="f-ink t400" font-size="24">AP</text>
+<text x="1539.798" y="448" class="f-ink t400" font-size="24">AP</text>
+<text x="1650.035" y="448" class="f-ink t400" font-size="24">Read AP 0x0C: OK</text>
+<text x="1883.968" y="496" class="f-ink t400" font-size="24">/</text>
+<text x="1803.291" y="496" class="f-ink t400" font-size="24">DP</text>
 </g>
-<text x="12" y="564" class="f-ink t500" font-size="24">ADIv5</text>
-<rect x="168" y="538" width="2" height="84" class="f-ink-2"/>
-<rect x="168" y="538" width="6" height="2" class="f-ink-2"/>
-<rect x="168" y="620" width="6" height="2" class="f-ink-2"/>
-<clipPath id="c7"><rect x="176" y="532" width="1724" height="96"/></clipPath>
+<text x="12" y="544" class="f-ink t500" font-size="24">ADIv5</text>
+<rect x="168" y="518" width="2" height="84" class="f-ink-2"/>
+<rect x="168" y="518" width="6" height="2" class="f-ink-2"/>
+<rect x="168" y="600" width="6" height="2" class="f-ink-2"/>
+<clipPath id="c7"><rect x="176" y="512" width="1724" height="96"/></clipPath>
 <g clip-path="url(#c7)">
-<rect x="523.843" y="539" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="677.1" y="539" width="245.361" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="830.356" y="587" width="312.579" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="1050.83" y="539" width="202.342" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="1161.067" y="587" width="202.342" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="1271.304" y="539" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="1424.561" y="539" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="1534.798" y="539" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<rect x="1645.035" y="539" width="245.361" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<path d="M1899 598L1899 587L1798.291 587L1798.291 621L1899 621L1899 610" class="s-ink-2" fill="none" stroke-width="2" stroke-miterlimit="10"/>
-<text x="682.1" y="564" class="f-ink t400" font-size="24">AP read IDR</text>
-<text x="835.356" y="612" class="f-ink t400" font-size="24">DP read RDBUFF</text>
-<text x="1055.83" y="564" class="f-ink t400" font-size="24">CTRL/STAT</text>
-<text x="1166.067" y="612" class="f-ink t400" font-size="24">DP read RDBUFF</text>
-<text x="1429.561" y="564" class="f-ink t400" font-size="24">CSW</text>
-<text x="1539.798" y="564" class="f-ink t400" font-size="24">TAR</text>
-<text x="1650.035" y="564" class="f-ink t400" font-size="24">AP read DRW</text>
-<text x="1883.968" y="612" class="f-ink t400" font-size="24">/</text>
+<rect x="523.843" y="519" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="677.1" y="519" width="245.361" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="830.356" y="567" width="312.579" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="1050.83" y="519" width="202.342" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="1161.067" y="567" width="202.342" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="1271.304" y="519" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="1424.561" y="519" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="1534.798" y="519" width="92.105" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<rect x="1645.035" y="519" width="245.361" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<path d="M1899 578L1899 567L1798.291 567L1798.291 601L1899 601L1899 590" class="s-ink-2" fill="none" stroke-width="2" stroke-miterlimit="10"/>
+<text x="682.1" y="544" class="f-ink t400" font-size="24">AP read IDR</text>
+<text x="835.356" y="592" class="f-ink t400" font-size="24">DP read RDBUFF</text>
+<text x="1055.83" y="544" class="f-ink t400" font-size="24">CTRL/STAT</text>
+<text x="1166.067" y="592" class="f-ink t400" font-size="24">DP read RDBUFF</text>
+<text x="1429.561" y="544" class="f-ink t400" font-size="24">CSW</text>
+<text x="1539.798" y="544" class="f-ink t400" font-size="24">TAR</text>
+<text x="1650.035" y="544" class="f-ink t400" font-size="24">AP read DRW</text>
+<text x="1883.968" y="592" class="f-ink t400" font-size="24">/</text>
 </g>
-<text x="12" y="660" class="f-ink t500" font-size="24">MEM-AP</text>
-<clipPath id="c8"><rect x="176" y="628" width="1724" height="48"/></clipPath>
+<text x="12" y="640" class="f-ink t500" font-size="24">MEM-AP</text>
+<clipPath id="c8"><rect x="176" y="608" width="1724" height="48"/></clipPath>
 <g clip-path="url(#c8)">
-<rect x="1645.035" y="635" width="245.361" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
-<text x="1650.035" y="660" class="f-ink t400" font-size="24">read 0x20000000</text>
+<rect x="1645.035" y="615" width="245.361" height="34" class="s-ink-2" fill="none" stroke-width="2"/>
+<text x="1650.035" y="640" class="f-ink t400" font-size="24">read 0x20000000</text>
 </g>
-<path d="M176 681L1900 681" class="s-hair" fill="none" stroke-width="2" stroke-miterlimit="10"/>
-<path d="M311 680L311 688M445 680L445 688M581 680L581 688M715 680L715 688M849 680L849 688M983 680L983 688M1119 680L1119 688M1253 680L1253 688M1387 680L1387 688M1521 680L1521 688M1655 680L1655 688M1791 680L1791 688" class="s-ink-2" fill="none" stroke-width="2" stroke-miterlimit="10"/>
-<text x="284.068" y="712" class="f-ink-2 t400" font-size="22">50 µs</text>
-<text x="412.344" y="712" class="f-ink-2 t400" font-size="22">100 µs</text>
-<text x="546.779" y="712" class="f-ink-2 t400" font-size="22">150 µs</text>
-<text x="681.215" y="712" class="f-ink-2 t400" font-size="22">200 µs</text>
-<text x="815.65" y="712" class="f-ink-2 t400" font-size="22">250 µs</text>
-<text x="950.086" y="712" class="f-ink-2 t400" font-size="22">300 µs</text>
-<text x="1084.521" y="712" class="f-ink-2 t400" font-size="22">350 µs</text>
-<text x="1218.956" y="712" class="f-ink-2 t400" font-size="22">400 µs</text>
-<text x="1353.392" y="712" class="f-ink-2 t400" font-size="22">450 µs</text>
-<text x="1487.827" y="712" class="f-ink-2 t400" font-size="22">500 µs</text>
-<text x="1622.263" y="712" class="f-ink-2 t400" font-size="22">550 µs</text>
-<text x="1756.698" y="712" class="f-ink-2 t400" font-size="22">600 µs</text>
+<path d="M176 661L1900 661" class="s-hair" fill="none" stroke-width="2" stroke-miterlimit="10"/>
+<path d="M311 660L311 668M445 660L445 668M581 660L581 668M715 660L715 668M849 660L849 668M983 660L983 668M1119 660L1119 668M1253 660L1253 668M1387 660L1387 668M1521 660L1521 668M1655 660L1655 668M1791 660L1791 668" class="s-ink-2" fill="none" stroke-width="2" stroke-miterlimit="10"/>
+<text x="284.068" y="692" class="f-ink-2 t400" font-size="22">50 µs</text>
+<text x="412.344" y="692" class="f-ink-2 t400" font-size="22">100 µs</text>
+<text x="546.779" y="692" class="f-ink-2 t400" font-size="22">150 µs</text>
+<text x="681.215" y="692" class="f-ink-2 t400" font-size="22">200 µs</text>
+<text x="815.65" y="692" class="f-ink-2 t400" font-size="22">250 µs</text>
+<text x="950.086" y="692" class="f-ink-2 t400" font-size="22">300 µs</text>
+<text x="1084.521" y="692" class="f-ink-2 t400" font-size="22">350 µs</text>
+<text x="1218.956" y="692" class="f-ink-2 t400" font-size="22">400 µs</text>
+<text x="1353.392" y="692" class="f-ink-2 t400" font-size="22">450 µs</text>
+<text x="1487.827" y="692" class="f-ink-2 t400" font-size="22">500 µs</text>
+<text x="1622.263" y="692" class="f-ink-2 t400" font-size="22">550 µs</text>
+<text x="1756.698" y="692" class="f-ink-2 t400" font-size="22">600 µs</text>
 </svg>

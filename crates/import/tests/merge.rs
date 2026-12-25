@@ -699,6 +699,7 @@ fn names_clash_apart_and_derived_channels_follow_their_operands() {
             align: None,
             stretch: None,
             anchor: None,
+            derived: Vec::new(),
             channels: vec![
                 ("V".into(), Some("I".into())),
                 ("I".into(), Some("J".into())),
@@ -722,6 +723,7 @@ fn names_clash_apart_and_derived_channels_follow_their_operands() {
             align: None,
             stretch: None,
             anchor: None,
+            derived: Vec::new(),
             channels: vec![("V".into(), Some("V2".into()))],
         },
     ]);
@@ -766,6 +768,50 @@ fn names_clash_apart_and_derived_channels_follow_their_operands() {
     assert_eq!(Footer::parse_file(&out).unwrap().header.derived.len(), 2);
 }
 
+/// A derived channel comes under the name given for it, or not at all, and the annotations naming
+/// it follow. A name another channel has, or a channel the input hasn't, is refused.
+#[test]
+fn a_derived_channel_takes_a_new_name_or_is_left_out() {
+    let a = file(verge("V"));
+    let two = [(a.clone(), "one", None), (a, "two", None)];
+    let given = |derived: &[(&str, Option<&str>)]| {
+        let derived = (derived.iter())
+            .map(|(own, new)| (own.to_string(), new.map(str::to_owned)))
+            .collect();
+        let named = InputSettings {
+            derived,
+            ..InputSettings::default()
+        };
+        run(&two, &settings(vec![named]))
+    };
+    let names = |out: &[u8]| -> Vec<String> {
+        let header = Footer::parse_file(out).unwrap().header;
+        header.derived.iter().map(|d| d.name.clone()).collect()
+    };
+    let (out, merged) = given(&[("P", Some("Load"))]).unwrap();
+    assert_eq!(names(&out), ["Load", "P"]);
+    assert!(merged.notes.is_empty());
+    let (out, merged) = given(&[("P", None)]).unwrap();
+    assert_eq!(names(&out), ["P"]);
+    assert!(merged.notes.is_empty(), "left out as asked");
+    let refused = |given| match given {
+        Err(why) => format!("{why}"),
+        Ok(_) => panic!("merged"),
+    };
+    assert_eq!(
+        refused(given(&[("P", Some("I"))])),
+        "input 1 (one): \"I\" is the name of another channel of the merge"
+    );
+    assert_eq!(
+        refused(given(&[("Q", None)])),
+        "input 1 (one) has no channel \"Q\"; it has [\"P\"]"
+    );
+    assert_eq!(
+        refused(given(&[("P", None), ("P", Some("Q"))])),
+        "input 1 (one): channel \"P\" is taken twice"
+    );
+}
+
 #[test]
 fn every_refusal_says_plainly_what_it_refuses() {
     let a = || (file(analyser()), "analyser", None);
@@ -784,6 +830,7 @@ fn every_refusal_says_plainly_what_it_refuses() {
         align: None,
         stretch: None,
         anchor: None,
+        derived: Vec::new(),
         channels: channels
             .into_iter()
             .map(|(n, m)| (n.to_owned(), m.map(str::to_owned)))
@@ -1293,6 +1340,7 @@ fn generated_annotations_come_over_mapped_and_hand_written_ones_are_counted() {
                 align: Some("1000".into()),
                 stretch: None,
                 anchor: None,
+                derived: Vec::new(),
                 channels: vec![("I".into(), None)],
             },
         ])
@@ -4366,17 +4414,21 @@ fn a_line_that_breaks_a_rule_in_its_input_is_left_out_and_named() {
     );
 }
 
-/// A point whose `end` is null, as `annotations check --json` prints one, checks, so a merge carries
-/// it. No part holds such a line, so it comes in a sidecar beside its recording.
+/// A line whose `end` is null breaks a rule, as no part holds one: a merge leaves it out and names
+/// it. It comes in a sidecar beside its recording.
 #[test]
-fn a_point_with_a_null_end_comes_over() {
+fn a_line_with_a_null_end_is_left_out_and_named() {
     let a = file(analyser());
     let line: &[&str] = &[r#"{"id":"1","start":10,"end":null}"#];
     let sidecar = sidecar_with(&id_of(&a), "", "", &[("gen", serde_json::json!({}), line)]);
     let files = [(a, "a", Some(sidecar)), (file(probe()), "b", None)];
-    let (out, merged) = run(&files, &settings(vec![])).unwrap();
-    let (annotations, _) = checked(&out, &merged);
-    assert_eq!((annotations[0].start, annotations[0].end), (240, None));
+    let (_, merged) = run(&files, &settings(vec![])).unwrap();
+    let notes = said(&merged);
+    assert!(
+        notes[0].starts_with("input 1 (a): 1 generated annotation left out")
+            && notes[0].contains("gen/1: "),
+        "{notes:?}"
+    );
 }
 
 /// A note names the first eight lines left out, and counts the rest.

@@ -306,6 +306,7 @@ impl<'a> Graph<'a> {
             .collect();
         shown.reading = None;
         shown.clicked_note = None;
+        shown.menu_row = None;
         shown.shape_change = None;
         shown.last_trim = None;
         #[cfg(feature = "decode")]

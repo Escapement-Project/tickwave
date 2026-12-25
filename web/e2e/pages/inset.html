@@ -15,7 +15,7 @@
 import { configure } from "../../dist/tickwave.js";
 const q = new URLSearchParams(location.search);
 if (q.get("firstRead")) configure({ firstRead: Number(q.get("firstRead")) });
-const served = new URLSearchParams([...q].filter(([k]) => ["tag", "after", "until", "fail", "stall"].includes(k)));
+const served = new URLSearchParams([...q].filter(([k]) => ["tag", "after", "until", "by", "fail", "stall"].includes(k)));
 const inset = document.createElement("tickwave-inset");
 inset.id = "i";
 inset.setAttribute("src", `../../${q.get("src")}${served.size > 0 ? `?${served}` : ""}`);

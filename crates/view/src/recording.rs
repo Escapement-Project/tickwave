@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 #[cfg(feature = "live")]
 use std::collections::VecDeque;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard};
@@ -109,7 +109,8 @@ pub enum Error {
 pub enum ChannelKind {
     Digital,
     Analog,
-    /// The product of two analog channels, by index (FORMAT.md, "Derived channels").
+    /// Worked out from two analog channels, by index, or from one, which is then both (FORMAT.md,
+    /// "Derived channels").
     Derived {
         operands: (usize, usize),
     },
@@ -121,11 +122,11 @@ pub enum ChannelKind {
 /// The finest a channel's readings show.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Resolution {
-    /// An `int` channel, or a derived channel of two `int` operands (`Product::step`): a value is
+    /// An `int` channel, or a derived channel of `int` operands (`Product::step`): a value is
     /// `code × scale + offset` for a whole code, exactly where it is stored as an integer, and
     /// one code step is |scale|. `readouts::format_code` reads it.
     Code { scale: Exact, offset: Exact },
-    /// A `codes` channel's step, in its unit.
+    /// A `codes` channel's step, in its unit, or that of a channel scaled from one.
     Step(f64),
 }
 
@@ -186,6 +187,7 @@ impl Rule {
                 Exact::new(num as i64, den as i64)?,
                 Exact::new(onum as i64, oden as i64)?,
             )),
+            Self::Product(Product::Scaled(int)) => Some((int.scale(), int.offset())),
             _ => None,
         }
     }
@@ -1298,7 +1300,10 @@ fn derived_info(
         kind: ChannelKind::Derived { operands },
         unit: d.unit.clone(),
         unavailable: None,
-        resolution: (product.step()).map(|(scale, offset)| Resolution::Code { scale, offset }),
+        resolution: match product.step() {
+            Some((scale, offset)) => Some(Resolution::Code { scale, offset }),
+            None => product.step_size().map(Resolution::Step),
+        },
         significant: d.significant,
     }
 }
@@ -1599,11 +1604,12 @@ fn parts_by_origin(rec: &Recording, moves: &[i64]) -> Vec<i64> {
     }
     let mut along: Vec<i64> = moves.iter().enumerate().map(part).collect();
     let stored = rec.places.len() - rec.products.len();
-    let mut by_source: Vec<(u32, usize)> = (0..stored)
+    let by_source: BinaryHeap<(u32, usize)> = (0..stored)
         .filter(|&c| m_of(c).is_some())
         .map(|c| (crate::cursor::source_of(rec, c), c))
         .collect();
-    by_source.sort_unstable();
+    // A heap's sort, a few hundred bytes of the page's module where a slice's is 7 kB.
+    let by_source = by_source.into_sorted_vec();
     for one in by_source.chunk_by(|a, b| a.0 == b.0) {
         let Some(m) = m_of(one[0].1) else { continue };
         if one.iter().all(|&(_, c)| along[c] == 0) {
@@ -1795,7 +1801,10 @@ impl Recording {
     }
 
     /// Markers from a sidecar the host passes, in place of the file's bundled ones: `hand` the
-    /// hand-written file's TOML, and the files it includes. Every problem it finds, joined.
+    /// hand-written file's TOML, and the files it includes. What breaks a rule is left out and
+    /// named among `markers_left_out`, as in a bundle, and `check_sidecar` gives those alone. Err
+    /// with every problem, joined, where none of it is this recording's to show
+    /// (`annotations::Resolved::refused`).
     pub fn with_sidecar(mut self, hand: &str, included: &[Included<'_>]) -> Result<Self, Error> {
         let (resolved, declared) = match &self.store {
             Store::Finished(f) => {
@@ -1803,7 +1812,10 @@ impl Recording {
                 let mut declared = crate::markers::Declared::from_sidecar(hand, included, header);
                 declared.external_analyses = Some(annotations::analyses(hand, included, header));
                 self.given_persistences = Some(annotations::persistences(hand, included, header).0);
-                (annotations::resolve(hand, included, header, None), declared)
+                (
+                    annotations::resolve_lenient(hand, included, header, None),
+                    declared,
+                )
             }
             #[cfg(feature = "live")]
             Store::Live(_) => {
@@ -1814,13 +1826,15 @@ impl Recording {
         };
         // An alias of a decoded item waits for a decode (ANNOTATIONS.md, "Decoded items"), and is
         // no marker until one resolves it.
-        let resolved = resolved.map_err(|problems| Error::Annotations(problems.join("; ")))?;
+        if resolved.refused {
+            return Err(Error::Annotations(resolved.problems.join("; ")));
+        }
         let mut list = markers_of(resolved.annotations);
         self.declared = OnceLock::from(declared);
-        // What a later minor version holds that this one leaves out, as the bundled reading
-        // names it (`every_marker`). The lines and problems that reading also names refuse a
-        // host's sidecar above.
-        let mut left_out = annotations::notes(hand, included);
+        // With what a later minor version holds that this one leaves out, as the bundled reading
+        // names both (`every_marker`).
+        let mut left_out = resolved.problems;
+        left_out.extend(annotations::notes(hand, included));
         self.keep_available(&mut list, &mut left_out);
         let mut markers = Markers::of(list);
         markers.left_out = left_out;
@@ -1849,6 +1863,14 @@ impl Recording {
             ));
         }
         self.given_persistences = Some(tables);
+        Ok(self)
+    }
+
+    /// The analyses `tables`, in place of the `[[decode]]` tables the recording's sidecar holds.
+    pub fn with_analyses(mut self, tables: Vec<annotations::Analysis>) -> Result<Self, Error> {
+        let mut declared = self.declared()?.clone();
+        declared.external_analyses = Some((tables, vec![]));
+        self.declared = OnceLock::from(declared);
         Ok(self)
     }
 
@@ -2427,6 +2449,21 @@ impl Recording {
         match self.bundled {
             Some(bundled) => bundled,
             None => self.read_markers().is_ok_and(|m| !m.list.is_empty()),
+        }
+    }
+
+    /// Whether there is an annotation to show, an alias of a decoded item among them: what a view
+    /// takes room for its notes by. Unlike `has_markers`, it is false for a bundle with none in it,
+    /// as a recorder leaves that writes its notes' file before it has any. It reads the bundle
+    /// where the file has no annotation parts, and one that doesn't resolve counts as annotated.
+    pub fn annotated(&self) -> bool {
+        let parts = (self.finished()).and_then(|f| f.footer().header.annotation_parts);
+        if self.bundled == Some(true) && parts.is_some_and(|n| n > 0) {
+            return true;
+        }
+        match self.read_markers() {
+            Ok(m) => !m.list.is_empty() || !m.decoded.is_empty(),
+            Err(_) => self.has_markers(),
         }
     }
 

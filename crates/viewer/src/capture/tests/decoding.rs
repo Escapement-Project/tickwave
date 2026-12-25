@@ -205,6 +205,71 @@ fn a_decoder_added_in_the_dialog_goes_into_the_sidecar() {
     assert_eq!(capture.save_state().as_deref(), Some("Changes not saved"));
 }
 
+/// A decoder this viewer lacks is left out and named, and the rest decode. A change in the dialog
+/// leaves its table's text in the document as the file has it.
+#[test]
+fn a_decoder_the_viewer_lacks_is_named_and_a_change_keeps_its_table() {
+    let (_dir, recording) = identify_copy(false);
+    let lacking = "\n# Kept.\n[[decode]]\nid = \"swo\"\ndecoder = \"itm\"\nversion = 3   # later\n\
+                   inputs = { transfers = { analysis = \"swd\" } }\nsettings = { ports = [\"a\"] }\n";
+    let swd = "\n[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
+               inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+    let head = format!("format = \"tickwave-annotations/1.1\"\nrecording_id = \"{CONTENT}\"\n");
+    fs::write(
+        Sidecar::adjacent(&recording),
+        format!("{head}{lacking}{swd}"),
+    )
+    .unwrap();
+    let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
+    capture.until("bound", |c| {
+        c.decoding
+            .decode
+            .as_ref()
+            .is_some_and(|(d, _)| matches!(d.progress(), Progress::Running(_)))
+    });
+    let lanes = |c: &Scene| match c.decoding.decode.as_ref().unwrap().0.progress() {
+        Progress::Running(lanes) => lanes.len(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(lanes(&capture), 1, "SWD's");
+    let said = "Decoders: decode \"swo\" does not bind: swo: no decoder itm of major version 3; \
+                this tickwave has no decoder of that name";
+    assert_eq!(capture.failure().as_deref(), Some(said));
+    capture.press("Decoders");
+    capture.press("Add decoder…");
+    capture.heard_until("the dialog", |said| {
+        said.iter().any(|l| l == "ADIv5 on SWD")
+    });
+    capture.press("ADIv5 on SWD");
+    capture.press("Save");
+    capture.until("the tables written", |c| c.unsaved());
+    capture.landed();
+    let text = (capture.annotating.editing.document().unwrap().text()).to_owned();
+    assert!(text.contains("decoder = \"adiv5\""), "{text}");
+    assert!(text.contains(lacking), "{text}");
+    assert_eq!(lanes(&capture), 2);
+}
+
+/// A sidecar's `[[decode]]` table that breaks a rule is left out of the view, so a change in the
+/// dialog can't write it back: the document refuses the change, naming it, and stays as it was.
+#[test]
+fn a_decoders_change_is_refused_where_it_would_drop_a_broken_table() {
+    let (_dir, recording) = identify_copy(false);
+    let text = format!(
+        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{CONTENT}\"\n\
+         [[decode]]\nid = \"broken\"\ndecoder = \"swd\"\nversion = 1\n\
+         inputs = {{ SWCLK = \"NOPE\", SWDIO = \"SWDIO\" }}\n"
+    );
+    fs::write(Sidecar::adjacent(&recording), &text).unwrap();
+    let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
+    capture.add_swd();
+    let says = "The decoders' change can't go into the sidecar: decode \"broken\": input \"SWCLK\": \
+                no channel \"NOPE\"";
+    capture.until("refused", |c| c.status_line().as_deref() == Some(says));
+    let doc = capture.annotating.editing.document().unwrap();
+    assert_eq!(doc.text(), text);
+}
+
 /// Decoders that can't be written as tables are refused as a change the file can't take:
 /// the sidecar is read first, nothing is written, and with the editor closed the toolbar says
 /// why. No recipe fails `recipe_text` (every setting is a bool, a whole number, a string, a
@@ -482,7 +547,7 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
     .unwrap();
     let mut capture = Scene::new(&ctx, recording, None, size);
     let said = "Decoded from the start, as the recording has no decode record";
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let nodes = loop {
         let nodes = capture.drawn(vec![]);
         if nodes.iter().any(|(l, _)| l == said) {

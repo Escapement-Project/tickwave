@@ -372,6 +372,7 @@ struct Entry {
     #[serde(rename = "ref")]
     target: Option<String>,
     start: Option<Time>,
+    #[serde(default, deserialize_with = "end")]
     end: Option<Time>,
     channels: Option<Vec<String>>,
     label: Option<String>,
@@ -380,6 +381,12 @@ struct Entry {
     paint: Option<String>,
     measure: Option<Measure>,
     values: Option<BTreeMap<String, String>>,
+}
+
+/// An `end` given is a time: a null, which an annotation record can't hold, and which a TOML
+/// float that isn't finite becomes as JSON, is refused rather than read as a point.
+fn end<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Time>, D::Error> {
+    Time::deserialize(d).map(Some)
 }
 
 /// Its keys are `HAND_KEYS`: a key added here goes there too, or a file of a later minor version
@@ -508,6 +515,12 @@ fn field_problems(entry: &Entry, generated: bool) -> Vec<String> {
 }
 
 const GENERATED_REF: &str = "only hand-written annotations take a ref";
+
+/// What is wrong with a second file of generator `source`, whose first is `first`: a recording's
+/// parts name their generator alone, so a bundle has room for one file of each.
+pub(crate) fn two_files(source: &str, first: &str) -> String {
+    format!("generator {source:?} has a file in the sidecar already, {first}")
+}
 
 /// The problems with where an annotation lies: its ticks against the recording's length, where
 /// that is known, and its channels and measure against the recording's. `digital` says whether a
@@ -1323,12 +1336,14 @@ impl std::fmt::Display for At<'_> {
 }
 
 /// Whom a problem found while resolving belongs to: one annotation, by its place in sidecar
-/// order, an included file's lines, or the sidecar as a whole.
+/// order, an included file's lines, or the sidecar as a whole, which a reader still shows, or
+/// `Refused`, where its hand-written file isn't one for this reader and this recording.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Owner<'a> {
     Entry(usize),
     File(&'a str),
     Sidecar,
+    Refused,
 }
 
 /// A sidecar resolved as far as it goes: each annotation that resolved and each alias of a decoded
@@ -1378,7 +1393,7 @@ impl Found<'_> {
                 Owner::File(name) => {
                     files.insert(*name);
                 }
-                Owner::Sidecar => {}
+                Owner::Sidecar | Owner::Refused => {}
             }
         }
         let dropped = |p: usize, at: &At<'_>| {
@@ -1459,15 +1474,19 @@ fn resolve_file(
     })
 }
 
-/// A sidecar resolved the way a reader shows one (FORMAT.md, "Annotations"): each annotation that
-/// breaks a rule is left out, and so are an included file's lines where its first line does,
-/// rather than the whole sidecar; the first of an id given twice stays. `problems` names each.
+/// A sidecar resolved the way a reader shows one (ANNOTATIONS.md, "What a reader leaves out"): each
+/// annotation that breaks a rule is left out, and so are an included file's lines where its first
+/// line does, rather than the whole sidecar; the first of an id given twice stays. `problems` names
+/// each.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Resolved {
     pub annotations: Vec<Annotation>,
     /// The aliases of decoded items kept, each with its index, as `Checked`'s.
     pub pending: Vec<(usize, Pending)>,
     pub problems: Vec<String>,
+    /// The hand-written file's TOML doesn't read, its format is another, or it is for another
+    /// recording: a reader of a sidecar beside its recording shows none of it.
+    pub refused: bool,
 }
 
 /// One line of generator `source`'s file resolved alone, as `resolve` resolves it: its fields,
@@ -1697,28 +1716,55 @@ pub fn resolve_lenient(
     recording_file: Option<&str>,
 ) -> Resolved {
     match hand_toml(hand) {
-        Ok(file) => {
-            let found = find(file, included, header, recording_file, None);
-            let Kept {
-                annotations,
-                pending,
-                problems: left_out,
-            } = found.kept();
-            let places: Vec<usize> = annotations.iter().map(|(p, _)| *p).collect();
-            let pending = merged(&places, pending.into_iter().map(|(p, a)| (p, a.clone())));
-            let annotations = annotations.into_iter().map(|(_, a)| a.clone()).collect();
-            let mut problems: Vec<String> = found.problems.into_iter().map(|(_, p)| p).collect();
-            problems.extend(left_out);
-            Resolved {
-                annotations,
-                pending,
-                problems,
-            }
-        }
-        Err(e) => Resolved {
-            problems: vec![format!("the TOML file: {e}")],
-            ..Resolved::default()
-        },
+        Ok(file) => leniently(file, included, header, recording_file),
+        Err(e) => unread(e),
+    }
+}
+
+/// As `resolve_lenient`, with the hand-written file's TOML already parsed and written out as JSON.
+pub fn resolve_lenient_json(
+    hand: &str,
+    included: &[Included<'_>],
+    header: &Header,
+    recording_file: Option<&str>,
+) -> Resolved {
+    match hand_json(hand) {
+        Ok(file) => leniently(file, included, header, recording_file),
+        Err(e) => unread(e),
+    }
+}
+
+fn unread(why: String) -> Resolved {
+    Resolved {
+        problems: vec![format!("the TOML file: {why}")],
+        refused: true,
+        ..Resolved::default()
+    }
+}
+
+fn leniently(
+    file: HandFile,
+    included: &[Included<'_>],
+    header: &Header,
+    recording_file: Option<&str>,
+) -> Resolved {
+    let found = find(file, included, header, recording_file, None);
+    let Kept {
+        annotations,
+        pending,
+        problems: left_out,
+    } = found.kept();
+    let places: Vec<usize> = annotations.iter().map(|(p, _)| *p).collect();
+    let pending = merged(&places, pending.into_iter().map(|(p, a)| (p, a.clone())));
+    let annotations = annotations.into_iter().map(|(_, a)| a.clone()).collect();
+    let refused = found.problems.iter().any(|(o, _)| *o == Owner::Refused);
+    let mut problems: Vec<String> = found.problems.into_iter().map(|(_, p)| p).collect();
+    problems.extend(left_out);
+    Resolved {
+        annotations,
+        pending,
+        problems,
+        refused,
     }
 }
 
@@ -1801,7 +1847,7 @@ fn check_head<'a>(
 ) -> (analyses::Read, persistence::Read) {
     if minor(&file.format).is_none() {
         problems.push((
-            Owner::Sidecar,
+            Owner::Refused,
             format!(
                 "the TOML file's format is {:?}, not {FORMAT:?}",
                 file.format
@@ -1818,7 +1864,7 @@ fn check_head<'a>(
     }
     if file.recording_id != header.content_id {
         problems.push((
-            Owner::Sidecar,
+            Owner::Refused,
             format!(
                 "the TOML file is for {}, but the recording is {}",
                 file.recording_id, header.content_id
@@ -1874,6 +1920,8 @@ fn gather_entries<'a>(
     for (i, entry) in annotation.into_iter().enumerate() {
         entries.push((None, entry, At::Hand(i + 1)));
     }
+    // Each generator's file, the first of it.
+    let mut files: BTreeMap<String, &str> = BTreeMap::new();
     // Sidecar order: the TOML file's annotations, then each included file's in `include` order.
     for inc in in_include_order(include, included) {
         let mut lines = inc
@@ -1910,6 +1958,15 @@ fn gather_entries<'a>(
         }
         if let Some(problem) = check_source(&head.source) {
             problems.push((whole, format!("{}: {problem}", inc.name)));
+        }
+        match files.get(&head.source) {
+            Some(first) => problems.push((
+                whole,
+                format!("{}: {}", inc.name, two_files(&head.source, first)),
+            )),
+            None => {
+                files.insert(head.source.clone(), inc.name);
+            }
         }
         let later = minor(&head.format).is_some_and(|m| m > MINOR);
         for (n, line) in lines {

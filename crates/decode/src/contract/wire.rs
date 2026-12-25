@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
 /// A level for each line, the first line's in the lowest bit.
-pub(super) type Levels = u64;
+pub(crate) type Levels = u64;
 
 /// The most lines a decoder reads.
 pub const LINES_AT_MOST: usize = Levels::BITS as usize;
@@ -23,8 +23,8 @@ const fn level(levels: Levels, line: u8) -> bool {
 pub struct Edge {
     pub at: Tick,
     /// The levels after it.
-    pub(super) levels: Levels,
-    pub(super) changed: Levels,
+    pub(crate) levels: Levels,
+    pub(crate) changed: Levels,
 }
 
 impl Edge {

@@ -260,7 +260,9 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
         let file = std::fs::File::open(root.join(format!("{file}.tickwave"))).unwrap();
         let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap());
         let channels: Vec<String> = rec.channels().iter().map(|c| c.name.clone()).collect();
-        let recipe = reg.presets[preset].recipe.on_channels(&reg, &channels);
+        let recipe = reg.presets[preset]
+            .recipe
+            .on_channels(&reg, &channels, |c| c);
         let mut h = recipe
             .bind(&reg, &rec, &all(), HostOptions::default())
             .unwrap()
@@ -269,6 +271,90 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
         let a = h.index(decodes).unwrap();
         assert!(h.store(a).counts.closes > 0, "{}", reg.presets[preset].name);
     }
+}
+
+/// ANNOTATIONS.md, "Decoding": a table whose decoder or major a reader lacks, or whose input or
+/// setting it doesn't know, is left out and named, with what reads it, and the rest decode as they
+/// do alone.
+#[test]
+fn a_table_that_doesnt_bind_is_left_out_with_what_reads_it_and_the_rest_decode() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures");
+    let file = std::fs::File::open(fixtures.join("identify-swd.tickwave")).unwrap();
+    let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap());
+    let reg = registry();
+    let closes = |text: &str| {
+        let recipe = Recipe::parse(text).unwrap();
+        let mut r = recipe.bind_rest(&reg, &rec, &[], HostOptions::default());
+        r.binding.host.run_until(|_| false).unwrap();
+        let bound = |id: &str| r.binding.host.index(id);
+        let counted: Vec<_> = (r.recipe.analyses.iter())
+            .map(|a| {
+                (
+                    a.id.clone(),
+                    r.binding.host.store(bound(&a.id).unwrap()).counts.closes,
+                )
+            })
+            .collect();
+        let why: Vec<String> = r.left_out.iter().map(|(_, why)| why.clone()).collect();
+        assert_eq!(counted.len() + why.len(), recipe.analyses.len());
+        (counted, why)
+    };
+    let (alone, none) = closes(SWD);
+    assert_eq!(none, [""; 0]);
+    assert!(alone.iter().all(|(_, n)| *n > 0), "{alone:?}");
+    let table = |decoder: &str, version: u32, rest: &str| {
+        format!("[[decode]]\nid = \"x\"\ndecoder = \"{decoder}\"\nversion = {version}\n{rest}\n")
+    };
+    let wires = "inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }";
+    // On it, near and far, and given before it.
+    let above = "[[decode]]\nid = \"far\"\ndecoder = \"mem-ap\"\nversion = 1\n\
+                 inputs = { accesses = { analysis = \"near\" } }\n\
+                 [[decode]]\nid = \"near\"\ndecoder = \"adiv5\"\nversion = 1\n\
+                 inputs = { transfers = { analysis = \"x\" } }\n";
+    for (x, why) in [
+        (
+            table("i3c", 1, "inputs = { SCL = \"SWCLK\" }"),
+            "x: no decoder i3c of major version 1; this tickwave has no decoder of that name",
+        ),
+        (
+            table("swd", 9, wires),
+            "x: no decoder swd of major version 9; this tickwave has major 1",
+        ),
+        (
+            table("swd", 1, &format!("{wires}\nsettings = {{ speed = 3 }}")),
+            "x: the decoder declares no setting speed",
+        ),
+        (
+            table(
+                "swd",
+                1,
+                &format!("{wires}\nsettings = {{ turnaround = [\"a\", 1] }}"),
+            ),
+            "x: setting turnaround does not take that value",
+        ),
+        (
+            table(
+                "swd",
+                1,
+                "inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\", SWO = \"SWDIO\" }",
+            ),
+            "x: swd has no port SWO",
+        ),
+    ] {
+        let (counted, said) = closes(&format!("{above}{x}{SWD}"));
+        assert_eq!(counted, alone, "{x}");
+        assert_eq!(
+            said,
+            [
+                format!("decode \"x\" does not bind: {why}"),
+                "decode \"far\": reads \"x\", which is left out".into(),
+                "decode \"near\": reads \"x\", which is left out".into(),
+            ],
+            "{x}"
+        );
+    }
+    let (counted, said) = closes(&table("i3c", 1, wires));
+    assert_eq!((counted.len(), said.len()), (0, 1), "none left");
 }
 
 /// Each reference decoder has an output and a state version, and the sessions', the UART's and the
@@ -281,7 +367,8 @@ fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
     for e in &r.decoders {
         let d = e.definition();
         let versions = match d.name.as_ref() {
-            "swd" => (4, 3),
+            "swd" => (5, 5),
+            "clock" => (3, 3),
             "uart" | "i2c" => (1, 1),
             "jtag-dp" | "mem-ap" => (2, 2),
             _ => (3, 2),

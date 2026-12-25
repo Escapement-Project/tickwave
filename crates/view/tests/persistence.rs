@@ -285,14 +285,17 @@ fn a_hosts_sidecar_gives_its_tables_in_place_of_the_bundles() {
         .with_sidecar(&none, &[] as &[Included<'_>])
         .unwrap();
     assert_eq!(rec.persistences().unwrap(), []);
-    // A host's sidecar is checked whole, as its annotations are: a table that breaks a rule
-    // refuses it.
+    // One that breaks a rule is left out and named, as a bundle's is.
     let broken = own.replace("C:fall", "V1:fall");
-    let refused = common::open(&file).with_sidecar(&broken, &[] as &[Included<'_>]);
-    let message = refused.err().expect("refused").to_string();
+    let rec = common::open(&file)
+        .with_sidecar(&broken, &[] as &[Included<'_>])
+        .unwrap();
+    assert_eq!(rec.persistences().unwrap(), []);
+    let named = rec.markers_left_out();
     assert!(
-        message.contains("persistence 1 (\"own\"): anchor \"V1:fall\": \"V1\" is analog"),
-        "{message}"
+        named.len() == 1
+            && named[0].contains("persistence 1 (\"own\"): anchor \"V1:fall\": \"V1\" is analog"),
+        "{named:?}"
     );
 }
 
@@ -453,4 +456,61 @@ fn a_table_decodes_where_an_anchor_its_paint_or_its_span_needs_the_decoders() {
     let wire = sidecar(true, &body);
     assert!(!decodes(&wire, "edge"));
     assert!(decodes(&wire, "alias"));
+}
+
+/// An alias of a generated annotation is an annotation of its kind, paints, and has a span
+/// (ANNOTATIONS.md, "Persistence"): a bundle's counts whether or not its markers were read first,
+/// as a sidecar's beside the recording does.
+#[test]
+fn an_alias_counts_paints_and_names_a_span_in_a_bundle_as_beside() {
+    let file = |files: Option<BTreeMap<String, String>>| {
+        let mut w = Writer::new(declaration(), WriteOptions::default()).unwrap();
+        w.edge(0, 10).unwrap();
+        let finish = Finish::default().with_bundle(files.map(Bundle::Files));
+        let mut file = w.take_output();
+        file.extend(w.finish(LENGTH, &[LENGTH, LENGTH], finish).unwrap().tail);
+        file
+    };
+    let plain = file(None);
+    let id = Footer::parse_file(&plain).unwrap().header.content_id;
+    let hand = format!(
+        "format = \"tickwave-annotations/1.3\"\nrecording_id = \"{id}\"\n\
+         include = [\"rec.dec.jsonl\"]\n\n[[role]]\nname = \"probe\"\n\n\
+         [[annotation]]\nid = \"named\"\nref = \"dec/one\"\nkind = \"marked\"\npaint = \"probe\"\n\n\
+         [[persistence]]\nid = \"eye\"\nanchor = \"#marked\"\naround = \"-1ms..1ms\"\n\
+         span = \"@named\"\npaint = {{ channel = \"C\", role = \"probe\" }}\n\
+         traces = [{{ channel = \"D\" }}]\n"
+    );
+    let line = r#"{"id":"one","start":300,"end":400,"kind":"read","channels":["C"]}"#;
+    let head = generator_head("dec", None, id, &[]);
+    let generated = format!("{head}\n{line}\n");
+    let bundled = file(Some(BTreeMap::from([
+        ("rec.annotations.toml".into(), hand.clone()),
+        ("rec.dec.jsonl".into(), generated.clone()),
+    ])));
+    let beside = (common::open(&plain).with_sidecar(
+        &hand,
+        &[Included {
+            name: "rec.dec.jsonl",
+            text: &generated,
+        }],
+    ))
+    .unwrap();
+    let read = common::open(&bundled);
+    read.load_markers().unwrap();
+    // A recording for each question, as the first to ask reads the markers for the next.
+    let (one, other) = (common::open(&bundled), common::open(&bundled));
+    for (spans, given, what) in [
+        (&beside, &beside, "beside"),
+        (&read, &read, "bundled, its markers read"),
+        (&one, &other, "bundled"),
+    ] {
+        let span = persistence::named_span(spans, "named").unwrap();
+        assert_eq!(span, Some(300..400), "{what}");
+        let p = given.persistences().unwrap().remove(0);
+        let given = persistence::annotation_given(given, &p, 300..400).unwrap();
+        assert_eq!(given.occurrences, [(0, vec![300])], "{what}");
+        let painted: Vec<_> = (given.paint.iter()).map(|x| (&x.span, &*x.role)).collect();
+        assert_eq!(painted, [(&(300..400), "probe")], "{what}");
+    }
 }

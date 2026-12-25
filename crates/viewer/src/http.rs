@@ -396,6 +396,11 @@ impl Http {
         &self.name
     }
 
+    /// Whether the server sent the file whole, into a spool file.
+    pub fn spooled(&self) -> bool {
+        self.whole.is_some()
+    }
+
     fn refused(&self, why: &str) -> HttpError {
         HttpError::Refused {
             name: self.name.clone(),
@@ -827,7 +832,8 @@ fn agent(options: &Options) -> ureq::Agent {
 
 /// The sidecar at `url` and the files it includes, each at the same address with its name in
 /// place of the sidecar's: each read whole, together no more than a sidecar holds
-/// (`MAX_BUNDLE`), as a local sidecar's files are read.
+/// (`MAX_BUNDLE`), as a local sidecar's files are read. An include that isn't there, or isn't named
+/// on its own, is left out, for the check to name.
 pub fn sidecar(url: &str, options: &Options) -> Result<Sidecar, HttpError> {
     let uri: Uri = url.parse().map_err(|_| HttpError::Refused {
         name: url.to_owned(),
@@ -873,15 +879,14 @@ pub fn sidecar(url: &str, options: &Options) -> Result<Sidecar, HttpError> {
     let hand = whole(url, &name)?;
     let mut files: Vec<(String, String)> = Vec::new();
     for include in annotations::include_order(&hand).unwrap_or_default() {
-        check_name(&include).map_err(|why| HttpError::Refused {
-            name: name.clone(),
-            why,
-        })?;
-        if files.iter().any(|(n, _)| *n == include) {
+        if check_name(&include).is_err() || files.iter().any(|(n, _)| *n == include) {
             continue;
         }
-        let text = whole(&beside(&uri, &include), &include)?;
-        files.push((include, text));
+        match whole(&beside(&uri, &include), &include) {
+            Ok(text) => files.push((include, text)),
+            Err(HttpError::Status { status: 404, .. }) => {}
+            Err(e) => return Err(e),
+        }
     }
     Ok(Sidecar {
         path: PathBuf::from(&name),
@@ -2589,8 +2594,9 @@ pub(crate) mod tests {
     }
 
     /// A sidecar by its address is read whole with the files it includes, each at the same
-    /// address with its own name, escaped; an include that names another folder is refused, and
-    /// so is a status other than 200.
+    /// address with its own name, escaped. An include that names another folder isn't asked for,
+    /// and it and one that isn't there are left out, for the check to name. A sidecar that isn't
+    /// there is refused.
     #[test]
     fn a_sidecar_by_its_address_reads_its_includes_beside_it() {
         let hand = "format = \"tickwave-annotations/1\"\ninclude = [\"a b.jsonl\", \"c.jsonl\"]\n";
@@ -2599,7 +2605,9 @@ pub(crate) mod tests {
                 "/x/s.annotations.toml?v=2" => hand.as_bytes().to_vec(),
                 "/x/a%20b.jsonl" => b"{\"a\":1}\n".to_vec(),
                 "/x/c.jsonl" => b"{\"c\":1}\n".to_vec(),
-                "/y/bad.toml" => b"include = [\"../c.jsonl\"]\n".to_vec(),
+                "/x/some.toml" => {
+                    b"include = [\"../x/c.jsonl\", \"gone.jsonl\", \"c.jsonl\"]\n".to_vec()
+                }
                 _ => {
                     return Reply::Answer {
                         head: head("404 Not Found", &[("Content-Length", "0".into())]),
@@ -2627,11 +2635,9 @@ pub(crate) mod tests {
                 ("c.jsonl".to_owned(), "{\"c\":1}\n".to_owned())
             ]
         );
-        let bad = sidecar(&server.url("/y/bad.toml"), &options(spools.path())).unwrap_err();
-        assert_eq!(
-            bad.to_string(),
-            "bad.toml: include \"../c.jsonl\" must name a file beside the sidecar"
-        );
+        let some = sidecar(&server.url("/x/some.toml"), &options(spools.path())).unwrap();
+        let read: Vec<&str> = some.files.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(read, ["c.jsonl"]);
         let url = server.url("/z/none.toml");
         assert!(matches!(
             sidecar(&url, &options(spools.path())),

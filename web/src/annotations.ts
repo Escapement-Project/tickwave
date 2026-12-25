@@ -72,8 +72,11 @@ export const NONE_DECLARED: Declared = { roles: [], view: null, overlays: [], pe
 /** A sidecar's annotations as a reader resolves them, and what it declares. */
 export interface Sidecar extends Declared {
   readonly annotations: Annotation[];
-  /** The names its hand-written file includes, in its order, where a reader gives them. */
+  /** The names its hand-written file includes, in its order, where a reader gives them, but for a
+   * file that isn't there. */
   readonly files?: readonly string[];
+  /** What breaks a rule, each left out and named, where a reader gives them. */
+  readonly problems?: readonly string[];
   /** What a sidecar of a later minor version holds that this reader leaves out (ANNOTATIONS.md,
    * "Versions"): not problems, since the rest reads as the file means it. */
   readonly notes?: readonly string[];

@@ -1057,6 +1057,7 @@ mod tests {
             flags: Vec::new(),
             strip: None,
             fallbacks: Vec::new(),
+            measures_window: true,
             selection: None,
             markers: MarkerQuery::default(),
         }

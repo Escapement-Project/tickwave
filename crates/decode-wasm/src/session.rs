@@ -14,13 +14,14 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, NO_SUCH_ANALYSIS,
-    Origin, Record, Running, cite, held, list_empty, not_bound, on_channels, preset_says, settings,
-    tab_added, text_empty,
+    Origin, Record, Running, SpanFor, cite, held, list_empty, not_bound, on_channels, preset_says,
+    settings, tab_added, text_empty,
 };
+use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
     END_UNKNOWN, Found, Index, Kept, Lanes, READ_AT_MOST, Row, candidates, driver_paint,
-    every_cell, hover, label, part_texts, spans, summary_rows, unknown_end,
+    every_cell, hover, label, part_texts, spans, summary_rows, unknown_end, wrapped,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -38,6 +39,9 @@ pub const CACHE: usize = 64 << 20;
 /// A sequence's elements are given once every cell is this many points wide, where the page doesn't
 /// say (`Window::bit`).
 const BIT: f64 = 9.0;
+
+/// The most bytes a find's piece fetches (`BindWith::find_bytes`).
+const FIND_BYTES: u64 = 1 << 20;
 
 /// What a shaped capture's view does to one channel, as the page gives it.
 #[derive(Clone, Debug, Deserialize)]
@@ -61,6 +65,9 @@ pub struct BindWith {
     pub ladders: bool,
     /// The most items a span the List decodes for itself may hold (`DecodeOptions::list_at_most`).
     pub list_at_most: u64,
+    /// The most bytes a find fetches for a piece, where it can read as little: its first matches
+    /// then come soon, and a window's fetch shares the line with little of it.
+    pub find_bytes: u64,
     /// The names of the sidecar's generators, beside its aliases: an analysis a reader adds takes
     /// none of them as its id (`tab_added`).
     pub generators: Vec<String>,
@@ -75,6 +82,7 @@ impl Default for BindWith {
             cache: Cache::new(CACHE),
             ladders: true,
             list_at_most: LIST_ITEMS_AT_MOST,
+            find_bytes: FIND_BYTES,
             generators: vec![],
             shape: vec![],
         }
@@ -101,15 +109,34 @@ pub struct Session {
     indexes: Vec<Index>,
     /// The window last asked for, and the columns to count it in.
     asked: Option<(Asked, Columns)>,
+    /// The analyses changed since, and the window is still to be asked of them, by the next step
+    /// where a read for it failed.
+    owed: bool,
+    /// A step drew something before it failed, which the next one's `changed` tells.
+    changed: bool,
     /// The least width a sequence's cell takes for its value to show, in points (`Window::bit`).
     bit: f64,
     /// The List's reading of the span it decodes for itself: its analysis's place, and its store
     /// as the panel reads it.
     listed: Option<(usize, Index)>,
+    /// What the List's box looks for, where a reader typed there; and how many times a find has
+    /// begun, for it or for a change of the decode, so that the page tells one from the next.
+    looking: Option<Looking>,
+    looked: u64,
     /// The lanes each analysis's items took in the last answer the view drew, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
     /// Whether the view draws the answer for the window last asked for (`Window::drawn`).
     drawn: bool,
+    /// The name the page shows each channel under, by its recorded name, where it shows another.
+    names: BTreeMap<String, String>,
+}
+
+/// What the List's box looks for: the analysis by its id, which a change of the others leaves it,
+/// and the span of the axis it looks in, none for the whole capture.
+struct Looking {
+    analysis: String,
+    span: Option<Range<i64>>,
+    query: Query,
 }
 
 /// Columns over a window, in axis ticks: `count` of them, `per` wide, from `x0`.
@@ -164,7 +191,7 @@ impl From<Id> for Key {
 
 impl Key {
     fn id(self) -> Id {
-        let mut id = Id::new(escapement_tickwave_decode::KindId(self.kind), self.anchor);
+        let mut id = Id::new(KindId(self.kind), self.anchor);
         id.disc = self.disc;
         id
     }
@@ -172,7 +199,7 @@ impl Key {
 
 /// A tick on the axis as a page's number: none for one past every tick.
 fn tick(t: i64) -> Option<f64> {
-    (t != i64::MAX && t != i64::MIN).then_some(t as f64)
+    (t != i64::MAX).then_some(t as f64)
 }
 
 impl Session {
@@ -219,10 +246,15 @@ impl Session {
             running,
             indexes: vec![],
             asked: None,
+            owed: false,
+            changed: false,
             bit: BIT,
             listed: None,
+            looking: None,
+            looked: 0,
             kept: BTreeMap::new(),
             drawn: true,
+            names: BTreeMap::new(),
         };
         s.keep_record();
         // The bind's answer gives every alias (`aliases`).
@@ -265,8 +297,7 @@ impl Session {
             .map(|p| p.name.as_str())
             .collect();
         // A form starts a wire decoder's clock on the channel with clearly the most edges.
-        let started =
-            |recipe: &Recipe| on_channels(recipe, &self.registry, &r.channels, |c| r.edges_of(c));
+        let started = |recipe: &Recipe| self.started(recipe);
         // What the decoder dialog can add: a wire decoder or a preset, each its tables on the
         // recording's channels as a form starts them, and each decoder that reads an analysis
         // here, at once.
@@ -339,6 +370,7 @@ impl Session {
                 .and(self.refused_setting.as_ref())
                 .map(|(table, name)| json!({"table": table, "name": name})),
             "differs": self.differs(),
+            "leftOut": r.left_out().collect::<Vec<_>>(),
             "recordingTables": !self.bound_recipe.analyses.is_empty(),
             "mine": self.mine.is_some(),
             "channels": r.channels,
@@ -348,6 +380,15 @@ impl Session {
             "add": {"wire": wire, "presets": addable, "fits": fits},
             "order": r.stack_order(),
             "tables": self.tables(),
+        })
+    }
+
+    /// `recipe` on the recording's channels as a form starts it, by the names the page shows.
+    fn started(&self, recipe: &Recipe) -> Recipe {
+        let r = &self.running;
+        let shown = |c| self.names.get(c).map_or(c, String::as_str);
+        on_channels(recipe, &self.registry, &r.channels, shown, |c| {
+            r.edges_of(c)
         })
     }
 
@@ -554,7 +595,10 @@ impl Session {
         }
         match afresh {
             Some(to) => self.afresh(to),
-            None => self.ask_again(),
+            None => {
+                self.ask_again();
+                Ok(())
+            }
         }
     }
 
@@ -580,7 +624,9 @@ impl Session {
         // The List's span went with the analyses it was decoded for.
         self.listed = None;
         self.kept.clear();
-        self.ask_again()
+        self.look();
+        self.ask_again();
+        Ok(())
     }
 
     /// Reads the recording with each of `shape`'s channels moved and trimmed, in place of the shape
@@ -591,6 +637,12 @@ impl Session {
         let was = std::mem::replace(&mut self.with.shape, shape);
         let recipe = self.recipe.clone();
         self.afresh(recipe).inspect_err(|_| self.with.shape = was)
+    }
+
+    /// The page shows each channel `names` holds under the name it gives there, by which a form
+    /// starts its ports.
+    pub fn set_names(&mut self, names: BTreeMap<String, String>) {
+        self.names = names;
     }
 
     /// With `on`, every analysis takes the recording's settings again, and the analyses the
@@ -723,6 +775,7 @@ impl Session {
             }
         });
         self.running.ask(&asked)?;
+        self.owed = false;
         self.asked = Some((asked, columns));
         self.drawn = w.drawn;
         self.bit = w.bit.filter(|b| b.is_finite() && *b > 0.0).unwrap_or(BIT);
@@ -781,23 +834,41 @@ impl Session {
 
     /// Steps the host while `more` says to and it has work, taking in what each step closed; then
     /// the panel's indexes read on. `ran` while the host had work; `changed` where a window chain
-    /// was drawn in place of another or a cited marker changed.
+    /// was drawn in place of another or a cited marker changed. One that fails on a read can be
+    /// called again, and goes on from there.
     pub fn step(&mut self, more: &mut dyn FnMut() -> bool) -> Result<Json, String> {
-        let (mut ran, mut changed) = (false, false);
+        self.ask_owed()?;
+        let mut ran = false;
+        let (mut idle, mut failed) = (false, false);
         loop {
-            let did = self.running.host.step().map_err(|e| e.to_string())?;
+            let did = match self.running.host.step() {
+                Ok(did) => did,
+                // A pass's read, which the window's chains don't wait for: they have the next turns,
+                // and where theirs fail too, or none is left, nothing goes on without it.
+                Err(e) => {
+                    if std::mem::replace(&mut failed, true) || !self.deriving() {
+                        return Err(e.to_string());
+                    }
+                    continue;
+                }
+            };
+            failed = false;
             let moved = self.running.after_step();
-            changed |= moved;
+            self.changed |= moved;
             ran |= did;
             // A step with no work may have started some: the aliases' derives, which the bind
-            // leaves to the first step.
-            if !(did || moved) || !more() {
+            // leaves to the first step, or a find's next piece, which waited for a window's.
+            let rested = std::mem::replace(&mut idle, !(did || moved));
+            if rested && idle || !more() {
                 break;
             }
         }
         self.read_indexes();
-        let listing = self.listed.as_ref().is_some_and(|(_, i)| !i.current());
+        // The List's span once it is decoded: one refused has nothing to read.
+        let listing = self.running.listed() == Some(Listing::Listed)
+            && self.listed.as_ref().is_some_and(|(_, i)| !i.current());
         let reading = self.indexes.iter().any(|i| !i.current()) || listing;
+        let changed = std::mem::take(&mut self.changed);
         Ok(json!({"ran": ran, "changed": changed, "reading": reading}))
     }
 
@@ -851,24 +922,29 @@ impl Session {
         }
     }
 
-    /// Has analysis `a`'s chain decode exactly `span` for the List (`Running::list_span`), or with
-    /// none lets the span it decoded go.
-    pub fn list_span(&mut self, a: usize, span: Option<Range<i64>>) -> Result<(), String> {
+    /// Has analysis `a`'s chain decode exactly `span` for the panel's tab `tab`
+    /// (`Running::list_span`), or with none lets the span decoded go.
+    pub fn list_span(
+        &mut self,
+        tab: SpanFor,
+        a: usize,
+        span: Option<Range<i64>>,
+    ) -> Result<(), String> {
         self.listed = None;
         match span {
             None => self.running.drop_list(),
             Some(span) => {
-                self.running.list_span(a, span)?;
+                self.running.list_span(tab, a, span)?;
                 self.listed = Some((a, Index::default()));
             }
         }
         Ok(())
     }
 
-    /// Where the List's span stands: `{state, done, items, says}`, the share done while it
-    /// decodes, about how many items where it holds too many, and what the List says in place of
-    /// its rows until it lists them; null where the List lists the window. Listed once the List
-    /// has read its items too.
+    /// Where the span decoded for the List or the Text stands: `{tab, state, done, items, says}`,
+    /// the share done while it decodes, about how many items where it holds too many, and what the
+    /// tab says in place of its rows until it shows them; null where there is none. Listed once its
+    /// items are read too.
     pub fn listing(&self) -> Json {
         let Some(state) = self.running.listed() else {
             return Json::Null;
@@ -883,7 +959,121 @@ impl Session {
             Listing::Listed => ("listed", None, None),
         };
         let at_most = self.running.list_at_most();
-        json!({"state": state, "done": done, "items": items, "atMost": at_most, "says": says})
+        let tab = match self.running.list_tab() {
+            Some(SpanFor::Text) => "text",
+            _ => "list",
+        };
+        json!({"tab": tab, "state": state, "done": done, "items": items, "atMost": at_most, "says": says})
+    }
+
+    /// Finds what `typed` spells among the items of the analysis `id`, over `span` or the whole
+    /// capture, in place of what it looked for before; or nothing where it spells no word, or the
+    /// decode no longer holds the analysis. Whether it looks for anything. It reads what the worker
+    /// has fetched for it (`find_plan`, `find_on`), a piece at a time, and starts over with any
+    /// change of its decode.
+    pub fn find(&mut self, id: &str, span: Option<Range<i64>>, typed: &str) -> bool {
+        self.looking = Query::parse(typed).map(|query| Looking {
+            analysis: id.to_owned(),
+            span,
+            query,
+        });
+        self.looked += 1;
+        self.look();
+        self.looking.is_some()
+    }
+
+    /// Begins the find `looking` asks for over the analyses as bound; none where they no longer hold
+    /// its own.
+    fn look(&mut self) {
+        self.running.drop_find();
+        let k = self.looking.as_ref().and_then(|l| self.place(&l.analysis));
+        let r = &self.running;
+        let Some((l, k)) = self.looking.as_ref().zip(k) else {
+            self.looking = None;
+            return;
+        };
+        let axis = l.span.clone().unwrap_or(0..r.recording.length());
+        let (query, labels) = (l.query.clone(), r.lanes[k].labels.clone());
+        // It derives nothing yet, so there is nothing to fail.
+        let _ = self.running.find_matches_fetched(k, axis, query, labels);
+    }
+
+    /// Whether the find waits for the bytes its next piece reads.
+    pub fn find_waits(&self) -> bool {
+        self.running.finding().is_some_and(|f| f.waits())
+    }
+
+    /// The bytes the find's next piece reads that the file doesn't hold yet, as `plan` gives a
+    /// window's, and where that piece ends, `to`, for `find_on`: null where no find waits.
+    pub fn find_plan(&self) -> Result<Json, String> {
+        self.held.planning();
+        let held = |o, l| self.held.holds(o, u64::from(l));
+        let planned = self.running.plan_find(self.with.find_bytes, held);
+        let missed = self.held.planned();
+        match planned {
+            Ok(piece) => {
+                let (to, ranges) = piece.unzip();
+                let ranges = self.joined(ranges.unwrap_or_default());
+                Ok(json!({"ready": true, "ranges": ranges, "to": to}))
+            }
+            Err(_) if !missed.is_empty() => {
+                Ok(json!({"ready": false, "ranges": self.joined(missed), "to": null}))
+            }
+            Err(why) => Err(why),
+        }
+    }
+
+    /// The worker has fetched the find's piece that ends at `to`: it reads that.
+    pub fn find_on(&mut self, to: i64) {
+        self.running.find_on(to);
+    }
+
+    /// Where the find stands, for the worker to tell the page as it changes: `{n, found, at,
+    /// over}`, `n` telling one find from the next and `at` how far on the axis it has looked; null
+    /// where there is none.
+    pub fn finding(&self) -> Json {
+        let Some(f) = self.running.finding() else {
+            return Json::Null;
+        };
+        json!({"n": self.looked, "found": f.found().len(), "at": f.through() as f64, "over": f.over()})
+    }
+
+    /// Rows `from..to` of what the find has found, the kinds `hidden` left out, or only those
+    /// marked, as `list` gives an analysis's items, and the `line` over them, its last once it is
+    /// `over`. `says` is why it looked no further, where it fell short. Null where there is no find.
+    pub fn found(
+        &self,
+        hidden: &[u16],
+        conditions: bool,
+        rows: Range<usize>,
+        item: Option<Key>,
+    ) -> Json {
+        let r = &self.running;
+        let Some(f) = r.finding() else {
+            return Json::Null;
+        };
+        let lane = &r.lanes[f.lane()];
+        let hidden: Vec<KindId> = hidden.iter().map(|&k| KindId(k)).collect();
+        let kinds = lane.schema.kinds.len().saturating_sub(hidden.len()) > 1;
+        let shown = f.rows(&hidden, conditions);
+        let tb = r.recording.timebase();
+        let out: Vec<Json> = (shown.iter().skip(rows.start).take(rows.len()))
+            .map(|m| {
+                let row = m.row(&lane.schema, &lane.map, tb, kinds);
+                row_json(m.id, &row, &lane.map, m.start, m.end)
+            })
+            .collect();
+        let at = item.map(Key::id);
+        let page = json!({
+            "reading": false,
+            "total": shown.len(),
+            "row": at.and_then(|id| shown.iter().position(|m| m.id == id)),
+            "header": Row::header(kinds),
+            "line": r.find_line(shown.len()),
+            "over": f.over(),
+            "says": r.find_short(),
+        });
+        joined(page, [("rows", Json::Array(out))])
     }
 
     /// What each analysis draws over the window last asked for: how many of each row's items
@@ -935,6 +1125,7 @@ impl Session {
                     "provisional": src.provisional,
                     "deriving": deriving[k],
                     "skipped": r.skipped.get(lane.root).is_some_and(Option::is_some),
+                    "waits": r.waits_for(k),
                 });
                 let o = out.as_object_mut().expect("an object");
                 let (n_lanes, rows) = lane.schema.layout();
@@ -1075,7 +1266,7 @@ impl Session {
 
     /// Whether analysis `k` still waits on a chain deriving a span that holds `w`.
     fn deriving_lane(&self, k: usize, w: &Range<i64>) -> bool {
-        self.running.deriving(k, w)
+        self.owed || self.running.deriving(k, w)
     }
 
     /// Item `key` of analysis `a` in full, as the Selected tab shows it; null where the store
@@ -1110,8 +1301,14 @@ impl Session {
         };
         let tb = r.recording.timebase();
         let mut sel = selected::selected(&analyses, &found, a, item, tb);
-        if unknown_end(item, r.source(a, &window).provisional) {
+        let src = r.source(a, &window);
+        if unknown_end(item, src.provisional) {
             sel.status = END_UNKNOWN.to_owned();
+        }
+        // An item from the summaries alone isn't among the window's: others may lie between it and
+        // the nearest of those.
+        if !src.items.contains_key(&id) {
+            (sel.previous, sel.next) = (None, None);
         }
         let spanned = item.fields.iter().filter(|f| f.span.is_some());
         let parts: Vec<Json> = (spanned.zip(&sel.parts))
@@ -1263,6 +1460,24 @@ impl Session {
         self.asked.as_ref().map_or(0..1, |(a, _)| a.window.clone())
     }
 
+    /// The reading of the span decoded for `tab` over analysis `a`, where there is one.
+    fn spanned(&self, tab: SpanFor, a: usize) -> Option<&Index> {
+        (self.listed.as_ref())
+            .filter(|(k, _)| *k == a && self.running.list_tab() == Some(tab))
+            .map(|(_, i)| i)
+    }
+
+    /// Whether the window last asked for, zoomed out, counts analysis `a`'s items rather than
+    /// holding them. False for an analysis not held, which a request that crosses a change of
+    /// recipe may name.
+    fn counted(&self, a: usize) -> bool {
+        let asked = self.asked.as_ref().filter(|_| a < self.running.lanes.len());
+        asked.is_some_and(|(asked, _)| {
+            let w = &asked.window;
+            self.running.source(a, w).counted(w, asked.width)
+        })
+    }
+
     /// Rows `from..to` of analysis `a`'s List, its kinds `hidden` left out, or only the items
     /// holding a condition, the row of `item` where it lists it, and why it shows none where it
     /// shows none (`says`): none while its store is still being read.
@@ -1285,9 +1500,9 @@ impl Session {
             return reading;
         };
         let read = match span {
-            true => (self.listed.as_ref())
-                .filter(|(k, _)| *k == a)
-                .and_then(|(_, i)| Some((i, r.listed_store(a)?.items()))),
+            true => {
+                (self.spanned(SpanFor::List, a)).and_then(|i| Some((i, r.listed_store(a)?.items())))
+            }
             false => (self.indexes.get(a)).map(|i| (i, r.source(a, &self.window_asked()).items)),
         };
         let Some((index, items)) = read else {
@@ -1296,11 +1511,13 @@ impl Session {
         if !index.read() {
             return reading;
         }
-        let hidden: Vec<escapement_tickwave_decode::KindId> = hidden
-            .iter()
-            .map(|&k| escapement_tickwave_decode::KindId(k))
-            .collect();
-        let shown = index.shown(&hidden, conditions);
+        let hidden: Vec<KindId> = hidden.iter().map(|&k| KindId(k)).collect();
+        let mut shown = index.shown(&hidden, conditions);
+        if !span {
+            let window = self.window_asked();
+            let store = r.source(a, &window).store;
+            shown = shown.within(index.meeting(store, &lane.map, &window));
+        }
         let kinds = lane.schema.kinds.len().saturating_sub(hidden.len()) > 1;
         let tb = r.recording.timebase();
         let out: Vec<Json> = (shown.rows(rows).into_iter())
@@ -1315,26 +1532,11 @@ impl Session {
                     tb,
                     kinds,
                 );
-                Some(json!({
-                    "key": Key::from(id),
-                    "time": row.time,
-                    "tabbed": row.tabbed(),
-                    "kind": row.kind,
-                    "label": row.label,
-                    "condition": row.marked,
-                    "line": row.line(),
-                    "start": lane.map.axis_saturating(item.start) as f64,
-                    "end": item.end.map(|t| lane.map.axis_saturating(t) as f64),
-                    "frameEnd": lane.map.axis_saturating(item.end.unwrap_or(item.start)) as f64,
-                }))
+                Some(row_json(id, &row, &lane.map, item.start, item.end))
             })
             .collect();
         let row = item.and_then(|k| shown.row(k.id()));
-        // Zoomed out, the window counts its items rather than holding them.
-        let counted = (self.asked.as_ref()).is_some_and(|(asked, _)| {
-            let w = &asked.window;
-            !span && r.source(a, w).counted(w, asked.width)
-        });
+        let counted = !span && self.counted(a);
         let listed = (r.list_axis().filter(|_| span).cloned()).unwrap_or(self.window_asked());
         let says = list_empty(true, shown.len(), span, counted)
             .map(|none| r.stopped_before(a, &listed).unwrap_or(none.into()));
@@ -1350,27 +1552,33 @@ impl Session {
 
     /// Lines `from..to` of analysis `a`'s text, each with its start on the axis and as a time,
     /// and the item each character came from, and why it shows none where it shows none
-    /// (`says`): none while its store is still being read.
+    /// (`says`): none while its store is still being read. `counted` where the window counts its
+    /// items: the lines are then those of the window last decoded for the Text (`list_span`), and
+    /// until that is read, `says` how far it has come, none where it wasn't asked for.
     pub fn text(&self, a: usize, lines: Range<usize>, columns: usize) -> Json {
         let r = &self.running;
-        let reading =
-            json!({"reading": true, "total": 0, "lines": [], "says": text_empty(false, 0)});
-        let (Some(index), Some(lane)) = (self.indexes.get(a), r.lanes.get(a)) else {
-            return reading;
+        let counted = self.counted(a);
+        let index = match counted {
+            true => self.spanned(SpanFor::Text, a),
+            false => self.indexes.get(a),
         };
-        if !index.read() {
-            return reading;
-        }
-        let all = index.lines();
-        // Each line as rows of `columns` characters at most, as the panel is wide: a row is a
-        // line's chunk, by its line and its first character.
+        let (Some(read), Some(lane)) = (index.filter(|i| i.read()), r.lanes.get(a)) else {
+            let (refused, says) = match (counted, index) {
+                (false, _) => (false, text_empty(false, 0).map(str::to_owned)),
+                (true, None) => (false, None),
+                // A window with too many items is never read.
+                (true, Some(_)) => (
+                    matches!(r.listed(), Some(Listing::TooMany(_))),
+                    r.span_line(false),
+                ),
+            };
+            return json!({
+                "reading": !refused, "counted": counted, "total": 0, "lines": [], "says": says,
+            });
+        };
+        let all = read.lines();
         let columns = if columns == 0 { usize::MAX } else { columns };
-        let rows: Vec<(usize, usize)> = (all.iter().enumerate())
-            .flat_map(|(k, l)| {
-                let n = l.text.chars().count();
-                (0..n.div_ceil(columns).max(1)).map(move |c| (k, c * columns))
-            })
-            .collect();
+        let rows = wrapped(all, columns);
         let tb = r.recording.timebase();
         // Asked past the end, or backwards, it answers no lines, as `list` answers no rows.
         let from = lines.start.min(rows.len());
@@ -1385,7 +1593,13 @@ impl Session {
                 let items: Vec<Json> = (items.into_iter())
                     .map(|id| {
                         let (start, end, frame_end) = self.position(a, id, &window);
-                        json!({"key": Key::from(id), "start": start, "end": end, "frameEnd": frame_end})
+                        json!({
+                            "key": Key::from(id),
+                            "start": start,
+                            "end": end,
+                            "frameEnd": frame_end,
+                            "doubted": l.doubted.contains(&id),
+                        })
                     })
                     .collect();
                 // A line's later rows carry no time: they go on from the row above.
@@ -1407,7 +1621,7 @@ impl Session {
             .collect();
         let says = text_empty(true, rows.len())
             .map(|none| r.stopped_before(a, &window).unwrap_or(none.into()));
-        let page = json!({"reading": false, "total": rows.len(), "says": says});
+        let page = json!({"reading": false, "counted": counted, "total": rows.len(), "says": says});
         joined(page, [("lines", Json::Array(out))])
     }
 
@@ -1466,22 +1680,32 @@ impl Session {
             .collect()
     }
 
-    /// Makes a change the reader asked for: `{"settings": {"analysis", "values"}}`,
-    /// `{"edit": {"analysis", "inputs", "values"}}`, `{"add": tables}`, `{"remove": analysis}`,
-    /// `{"move": {"analysis", "to"}}`, its place among its siblings, or `{"preset": name}`. A
-    /// removal, or an edit that moves a port, binds the analyses afresh; a move decodes nothing.
-    /// Why a change was refused shows in `analyses`.
-    pub fn change(&mut self, change: &Json) -> Result<(), String> {
-        self.refused_setting = None;
-        let Some(change) = self.asked(change)? else {
-            return Ok(());
+    /// Makes a change the reader asked for, of an analysis by its id: `{"settings": {"analysis",
+    /// "values"}}`, `{"edit": {"analysis", "inputs", "values"}}`, `{"add": tables}`, `{"remove":
+    /// analysis}`, `{"move": {"analysis", "to"}}`, its place among its siblings, or `{"preset":
+    /// name}`. A removal, or an edit that moves a port, binds the analyses afresh; a move decodes
+    /// nothing. Why a change was refused shows in `analyses`.
+    ///
+    /// False where the decode no longer holds the analysis, as where Remove is pressed twice before
+    /// the page has heard of the first: nothing changes.
+    pub fn change(&mut self, change: &Json) -> Result<bool, String> {
+        let of = (["settings", "edit", "move", "input"].into_iter())
+            .find_map(|op| Some(&change.get(op)?["analysis"]))
+            .or_else(|| change.get("remove"));
+        let k = match of {
+            None => None,
+            Some(id) => {
+                let k = self.place(id.as_str().ok_or("no analysis")?);
+                if k.is_none() {
+                    return Ok(false);
+                }
+                k
+            }
         };
-        if change
-            .analysis()
-            .is_some_and(|k| k >= self.running.lanes.len())
-        {
-            return Err(NO_SUCH_ANALYSIS.into());
-        }
+        self.refused_setting = None;
+        let Some(change) = self.asked(change, k)? else {
+            return Ok(true);
+        };
         // Analyses added are checked whole before any binds, so a preset refused at its second
         // leaves nothing of its first.
         let change = match change {
@@ -1495,14 +1719,14 @@ impl Session {
                     Ok(rest) => rest,
                     Err(why) => {
                         self.refused = Some(why);
-                        return Ok(());
+                        return Ok(true);
                     }
                 };
                 let mut with = self.recipe.clone();
                 with.analyses.extend(added.analyses.iter().cloned());
                 if let Err(why) = self.running.check(&with) {
                     self.refused = Some(why);
-                    return Ok(());
+                    return Ok(true);
                 }
                 Change::Add(added)
             }
@@ -1514,15 +1738,22 @@ impl Session {
         if self.refused.is_none() && !unchanged {
             self.mine = None;
         }
-        Ok(())
+        Ok(true)
     }
 
-    /// The change `change` asks for, read from its JSON: none where it is refused, with why in
-    /// `refused`, as a setting's value its setting doesn't take or tables that don't check are.
-    fn asked(&mut self, change: &Json) -> Result<Option<Change>, String> {
+    /// The place of the analysis `id`, where the decode holds it.
+    fn place(&self, id: &str) -> Option<usize> {
         let r = &self.running;
+        r.lanes.iter().position(|l| r.host.name(l.id) == id)
+    }
+
+    /// The change `change` asks for of the analysis at `k`, read from its JSON: none where it is
+    /// refused, with why in `refused`, as a setting's value its setting doesn't take or tables that
+    /// don't check are.
+    fn asked(&mut self, change: &Json, k: Option<usize>) -> Result<Option<Change>, String> {
+        let k = k.ok_or("no analysis");
         let change = if let Some(s) = change.get("settings") {
-            let k = (s.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
+            let k = k?;
             let values = (s.get("values").and_then(Json::as_object)).ok_or("no values")?;
             // A value the reader gave, typed or not: one its setting doesn't take is refused with
             // what it takes.
@@ -1534,7 +1765,7 @@ impl Session {
                 }
             }
         } else if let Some(e) = change.get("edit") {
-            let k = (e.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
+            let k = k?;
             let none = serde_json::Map::new();
             let values = e.get("values").and_then(Json::as_object).unwrap_or(&none);
             let inputs: Vec<(String, Option<String>)> = (e.get("inputs").and_then(Json::as_object))
@@ -1564,27 +1795,20 @@ impl Session {
                 }
             };
             Change::Add(Recipe::from_tables(&tables).map_err(|e| e.to_string())?)
-        } else if let Some(k) = change.get("remove").and_then(Json::as_u64) {
-            Change::Remove(k as usize)
+        } else if change.get("remove").is_some() {
+            Change::Remove(k?)
         } else if let Some(m) = change.get("move") {
-            let k = (m.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
             let to = (m.get("to").and_then(Json::as_u64)).ok_or("no place to move it to")?;
-            Change::Move(k, usize::try_from(to).unwrap_or(usize::MAX))
+            Change::Move(k?, usize::try_from(to).unwrap_or(usize::MAX))
         } else if let Some(i) = change.get("input") {
-            let k = (i.get("analysis").and_then(Json::as_u64)).ok_or("no analysis")? as usize;
             let port = (i.get("port").and_then(Json::as_str)).ok_or("no port")?;
             let channel = i.get("channel").and_then(Json::as_str).map(str::to_owned);
-            Change::Input(k, port.to_owned(), channel)
+            Change::Input(k?, port.to_owned(), channel)
         } else if let Some(p) = change.get("preset").and_then(Json::as_str) {
             let preset = (self.registry.presets.iter())
                 .find(|x| x.name == p)
                 .ok_or_else(|| format!("no preset {p:?}"))?;
-            Change::Add(on_channels(
-                &preset.recipe,
-                &self.registry,
-                &r.channels,
-                |c| r.edges_of(c),
-            ))
+            Change::Add(self.started(&preset.recipe))
         } else {
             return Err(format!("not a change: {change}"));
         };
@@ -1605,17 +1829,25 @@ impl Session {
         if let Some(without) = removed {
             return self.afresh(without);
         }
-        self.ask_again()
+        self.ask_again();
+        Ok(())
     }
 
-    /// Asks again for the window asked last, so `answer` gives it as a change leaves it; and keeps
-    /// the record's bytes the decode now reads.
-    fn ask_again(&mut self) -> Result<(), String> {
-        if let Some((asked, _)) = &self.asked {
-            let asked = asked.clone();
-            self.running.ask(&asked)?;
-        }
+    /// Asks again for the window asked last, so `answer` gives it as a change leaves it, at the
+    /// next step where that fails; and keeps the record's bytes the decode now reads. A find starts
+    /// over with the decode it reads.
+    fn ask_again(&mut self) {
+        self.looked += 1;
+        self.owed = true;
+        let _ = self.ask_owed();
         self.keep_record();
+    }
+
+    fn ask_owed(&mut self) -> Result<(), String> {
+        if let (true, Some((asked, _))) = (self.owed, &self.asked) {
+            self.running.ask(asked)?;
+        }
+        self.owed = false;
         Ok(())
     }
 }
@@ -1721,6 +1953,24 @@ fn bound(
         Some(aliases.to_vec()),
         with.generators.clone(),
     )
+}
+
+/// Row `row` of a List as the page takes one: the item it selects, and where that starts and ends
+/// on the axis.
+fn row_json(id: Id, row: &Row, map: &Mapping, start: Tick, end: Option<Tick>) -> Json {
+    let axis = |t| map.axis_saturating(t) as f64;
+    json!({
+        "key": Key::from(id),
+        "time": row.time,
+        "tabbed": row.tabbed(),
+        "kind": row.kind,
+        "label": row.label,
+        "condition": row.marked,
+        "line": row.line(),
+        "start": axis(start),
+        "end": end.map(axis),
+        "frameEnd": axis(end.unwrap_or(start)),
+    })
 }
 
 /// An alias's marker as `Session::aliases` gives it.

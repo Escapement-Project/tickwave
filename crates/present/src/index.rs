@@ -4,16 +4,17 @@
 //! says changed. A store it has not read, or one whose log no longer reaches back to where it
 //! read, it reads `READ_AT_MOST` ids a frame, so no frame's work grows with the store.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::ops::Range;
 
 use escapement_tickwave_decode::{
     FieldId, Id, Item, KindId, LinkId, Ref, Revision, Schema, Store, Tick, Value,
 };
+use escapement_tickwave_view::format::mapping::Mapping;
 use indexset::BTreeSet as Ranked;
 
-use crate::condition;
+use crate::{condition, doubted};
 
 /// The most ids the panel reads from its stores in a frame, taking in changes or reading a store
 /// in full, shared between its analyses: a millisecond's work or less where an id costs 100 to
@@ -30,16 +31,35 @@ const READERS_AT_MOST: usize = 32;
 const FIRST: Id = Id::new(KindId(0), Tick::MIN);
 
 /// A line of text: where it starts, the item and the byte in it its first character came from,
-/// and each character with its item.
+/// each character with its item, and which of those items' text is in doubt (`doubted`), in order.
 #[derive(Clone, Debug)]
 pub struct Line {
     pub start: Tick,
     pub at: (Id, usize),
     pub text: String,
     pub from: Vec<Id>,
+    pub doubted: Vec<Id>,
+}
+
+/// `lines` as rows of at most `columns` characters, as a panel that wide shows them: each row's
+/// line, by its place, and which of the line's characters it starts with. An empty line has a row
+/// too.
+pub fn wrapped(lines: &[Line], columns: usize) -> Vec<(usize, usize)> {
+    let columns = columns.max(1);
+    let rows = |(k, l): (usize, &Line)| {
+        let n = l.from.len().div_ceil(columns).max(1);
+        (0..n).map(move |row| (k, row * columns))
+    };
+    lines.iter().enumerate().flat_map(rows).collect()
 }
 
 impl Line {
+    /// Whether the text of any item its characters `part` came from is in doubt.
+    pub fn doubts(&self, part: Range<usize>) -> bool {
+        let part = part.start.min(self.from.len())..part.end.min(self.from.len());
+        !self.doubted.is_empty() && self.from[part].iter().any(|id| self.doubted.contains(id))
+    }
+
     /// The items its characters came from, each once in the order they first come, and each
     /// character's item by its place among them.
     pub fn items(&self) -> (Vec<Id>, Vec<usize>) {
@@ -72,6 +92,11 @@ pub struct Index {
     kinds: Vec<Ranked<Id>>,
     marked: Ranked<Id>,
     marked_kinds: Vec<Ranked<Id>>,
+    /// How far each kind's closed items reach from their anchors: the most one ends after its
+    /// anchor, and the most one starts before it. They only grow.
+    reach: Vec<(i128, i128)>,
+    /// The items taken in open.
+    open: BTreeSet<Id>,
     /// The links its items hold upstream, by the item read: (read, reader, link).
     reads: Ranked<(Id, Id, LinkId)>,
     /// The same by reader, to drop a reader's links when it changes: (reader, link, read).
@@ -150,7 +175,7 @@ impl Index {
             self.read = store.items().range((from, Unbounded)).next().is_none();
         }
         if let Some((first, last)) = joined {
-            self.join(store, &text, first, last);
+            self.join(store, schema, first, last);
         }
         budget - left
     }
@@ -162,9 +187,22 @@ impl Index {
         if self.kinds.len() <= k {
             self.kinds.resize_with(k + 1, Ranked::new);
             self.marked_kinds.resize_with(k + 1, Ranked::new);
+            self.reach.resize(k + 1, (0, 0));
         }
         self.all.insert(id);
         self.kinds[k].insert(id);
+        let anchor = i128::from(id.anchor);
+        let (back, lead) = &mut self.reach[k];
+        *lead = (*lead).max(anchor - i128::from(item.start));
+        match item.end {
+            Some(end) => {
+                *back = (*back).max(i128::from(end) - anchor);
+                self.open.remove(&id);
+            }
+            None => {
+                self.open.insert(id);
+            }
+        }
         if condition(item) {
             self.marked.insert(id);
             self.marked_kinds[k].insert(id);
@@ -190,6 +228,7 @@ impl Index {
         let k = usize::from(id.kind.0);
         self.all.remove(&id);
         self.marked.remove(&id);
+        self.open.remove(&id);
         if let Some(set) = self.kinds.get_mut(k) {
             set.remove(&id);
         }
@@ -242,13 +281,46 @@ impl Index {
             index: self,
             hidden,
             marked,
+            met: None,
+        }
+    }
+
+    /// The items of `store`, as it was last read, that meet `window`, axis ticks `map` places them
+    /// on: each that starts before its end and ends after its start, an open one as though it
+    /// never ended.
+    pub fn meeting(&self, store: &Store, map: &Mapping, window: &Range<i64>) -> Meeting {
+        let least = |t: i128| {
+            let t = t.clamp(i128::from(Tick::MIN), i128::from(Tick::MAX));
+            Id::new(KindId(0), t as Tick)
+        };
+        let (from, to) = (map.first_at(window.start), map.first_at(window.end));
+        let ended = map.first_at(window.start.saturating_add(1));
+        let anchors = least(from.into())..least(to.into());
+        let mut before: Vec<Id> = self.open.range(..anchors.start).copied().collect();
+        let mut after = vec![];
+        for (ids, &(back, lead)) in self.kinds.iter().zip(&self.reach) {
+            let met = |id: &&Id, meets: fn(&Item, Tick) -> bool, at| {
+                store.items().get(id).is_some_and(|i| meets(i, at))
+            };
+            let ends = |i: &Item, at| i.end.is_some_and(|e| e >= at);
+            let near = ids.range(least(i128::from(from) - back)..anchors.start);
+            before.extend(near.filter(|id| met(id, ends, ended)));
+            let near = ids.range(anchors.end..least(i128::from(to) + lead));
+            after.extend(near.filter(|id| met(id, |i, at| i.start < at, to)));
+        }
+        before.sort_unstable();
+        after.sort_unstable();
+        Meeting {
+            before,
+            anchors,
+            after,
         }
     }
 
     /// Joins the text again from the last line starting before `first`, which holds the byte
     /// before `first`'s and so a carriage return that may wait on them, until a line starts past
     /// `last` where one started before: from there the lines are as they were.
-    fn join(&mut self, store: &Store, text: &[(KindId, FieldId)], first: Id, last: Id) {
+    fn join(&mut self, store: &Store, schema: &Schema, first: Id, last: Id) {
         let from = self
             .lines
             .partition_point(|l| l.at.0 < first)
@@ -260,12 +332,7 @@ impl Index {
         let mut after = self.lines.split_off(from);
         let aligned =
             |at: (Id, usize)| at.0 > last && after.binary_search_by(|l| l.at.cmp(&at)).is_ok();
-        let mut j = Joiner {
-            text,
-            lines: Vec::new(),
-            line: None,
-            cr: None,
-        };
+        let mut j = Joiner::new(schema);
         let to = if self.read { None } else { self.read_to };
         let items = store.items().range((Included(start), Unbounded));
         let mut resumed = None;
@@ -300,17 +367,84 @@ fn texts(schema: &Schema) -> Vec<(KindId, FieldId)> {
         .collect()
 }
 
+/// The items that meet a window (`Index::meeting`), in id order: those anchored before it that
+/// reach into it, the ids it holds the anchors of, and those anchored past its end that start in
+/// it.
+#[derive(Clone, Debug)]
+pub struct Meeting {
+    before: Vec<Id>,
+    anchors: Range<Id>,
+    after: Vec<Id>,
+}
+
 /// Joins items' text into lines: a newline ends a line, shown as `\n` with a carriage return
 /// before it dropped, and a line wraps at `LINE_AT_MOST` characters.
 struct Joiner<'a> {
-    text: &'a [(KindId, FieldId)],
+    schema: &'a Schema,
+    text: Vec<(KindId, FieldId)>,
     lines: Vec<Line>,
     line: Option<Line>,
-    /// A carriage return waiting on the next byte: dropped before a newline, else shown.
-    cr: Option<(Id, usize, Tick)>,
+    /// A carriage return waiting on the next byte: dropped before a newline, unless its item's
+    /// text is in doubt, else shown.
+    cr: Option<Byte>,
 }
 
-impl Joiner<'_> {
+/// Where a byte of text came from: its item, its place in it, the item's start, and whether the
+/// item's text is in doubt.
+#[derive(Clone, Copy)]
+struct Byte {
+    id: Id,
+    n: usize,
+    start: Tick,
+    doubted: bool,
+}
+
+/// Items' text joined into the lines `Index::lines` holds, for a reader that keeps no store: it is
+/// given each item in the order of their ids, and gives each line once it ends.
+pub struct Lines<'a>(Joiner<'a>);
+
+impl<'a> Lines<'a> {
+    /// None where `schema` declares no kind's text.
+    pub fn of(schema: &'a Schema) -> Option<Self> {
+        let joiner = Joiner::new(schema);
+        (!joiner.text.is_empty()).then_some(Self(joiner))
+    }
+
+    /// Whether an item of `kind` holds text.
+    pub fn reads(&self, kind: KindId) -> bool {
+        self.0.text.iter().any(|(k, _)| *k == kind)
+    }
+
+    /// Takes the next item, and gives the lines it ends.
+    pub fn push(&mut self, item: &Item) -> Vec<Line> {
+        self.0.item(item, 0, &|_| false);
+        std::mem::take(&mut self.0.lines)
+    }
+
+    /// Where the line under way starts.
+    pub fn under_way(&self) -> Option<Tick> {
+        let cr = self.0.cr.as_ref().map(|b| b.start);
+        self.0.line.as_ref().map(|l| l.start).or(cr)
+    }
+
+    /// The last line, where the items end inside one.
+    pub fn finish(mut self) -> Vec<Line> {
+        self.0.finish();
+        self.0.lines
+    }
+}
+
+impl<'a> Joiner<'a> {
+    fn new(schema: &'a Schema) -> Self {
+        Self {
+            schema,
+            text: texts(schema),
+            lines: Vec::new(),
+            line: None,
+            cr: None,
+        }
+    }
+
     /// Takes `item`'s bytes past the first `skip`. Stops, and returns where, before starting a
     /// line where `aligned` holds.
     fn item(
@@ -320,17 +454,22 @@ impl Joiner<'_> {
         aligned: &impl Fn((Id, usize)) -> bool,
     ) -> Option<(Id, usize)> {
         let &(_, f) = self.text.iter().find(|(k, _)| *k == item.id.kind)?;
-        let (id, start) = (item.id, item.start);
+        let from = Byte {
+            id: item.id,
+            n: 0,
+            start: item.start,
+            doubted: doubted(self.schema, item),
+        };
         match item.field(f).map(|x| &x.value) {
             Some(&Value::Word { value, .. }) if skip == 0 => {
-                self.byte(Some(value as u8), id, 0, start, aligned)
+                self.byte(Some(value as u8), from, aligned)
             }
             Some(Value::Bits { bytes, bits }) => {
                 let whole = (*bits as usize / 8).min(bytes.len());
                 (bytes[..whole].iter().enumerate().skip(skip))
-                    .find_map(|(n, &b)| self.byte(Some(b), id, n, start, aligned))
+                    .find_map(|(n, &b)| self.byte(Some(b), Byte { n, ..from }, aligned))
             }
-            Some(Value::Unknown { .. }) if skip == 0 => self.byte(None, id, 0, start, aligned),
+            Some(Value::Unknown { .. }) if skip == 0 => self.byte(None, from, aligned),
             _ => None,
         }
     }
@@ -338,20 +477,18 @@ impl Joiner<'_> {
     fn byte(
         &mut self,
         b: Option<u8>,
-        id: Id,
-        n: usize,
-        start: Tick,
+        from: Byte,
         aligned: &impl Fn((Id, usize)) -> bool,
     ) -> Option<(Id, usize)> {
-        if let Some((cid, cn, cstart)) = self.cr.take()
-            && b != Some(b'\n')
-            && let Some(at) = self.put("\\r", false, (cid, cn), cstart, aligned)
+        if let Some(cr) = self.cr.take()
+            && (b != Some(b'\n') || cr.doubted)
+            && let Some(at) = self.put("\\r", false, cr, aligned)
         {
             return Some(at);
         }
         let shown = match b {
             Some(b'\r') => {
-                self.cr = Some((id, n, start));
+                self.cr = Some(from);
                 return None;
             }
             Some(b'\n') => "\\n".to_owned(),
@@ -360,29 +497,33 @@ impl Joiner<'_> {
             Some(c) => format!("\\x{c:02x}"),
             None => "\u{b7}".to_owned(),
         };
-        self.put(&shown, b == Some(b'\n'), (id, n), start, aligned)
+        self.put(&shown, b == Some(b'\n'), from, aligned)
     }
 
     fn put(
         &mut self,
         shown: &str,
         ends: bool,
-        at: (Id, usize),
-        start: Tick,
+        from: Byte,
         aligned: &impl Fn((Id, usize)) -> bool,
     ) -> Option<(Id, usize)> {
+        let at = (from.id, from.n);
         if self.line.is_none() && aligned(at) {
             return Some(at);
         }
         let l = self.line.get_or_insert_with(|| Line {
-            start,
+            start: from.start,
             at,
             text: String::new(),
             from: Vec::new(),
+            doubted: Vec::new(),
         });
         for c in shown.chars() {
             l.text.push(c);
             l.from.push(at.0);
+        }
+        if from.doubted && l.doubted.last() != Some(&at.0) {
+            l.doubted.push(at.0);
         }
         if ends || l.from.len() >= LINE_AT_MOST {
             self.lines.extend(self.line.take());
@@ -392,23 +533,54 @@ impl Joiner<'_> {
 
     /// Shows a carriage return still waiting, and ends the last line.
     fn finish(&mut self) {
-        if let Some((id, n, start)) = self.cr.take() {
-            self.put("\\r", false, (id, n), start, &|_| false);
+        if let Some(cr) = self.cr.take() {
+            self.put("\\r", false, cr, &|_| false);
         }
         self.lines.extend(self.line.take());
     }
 }
 
 /// The rows of a list over an index: its ids in order, but for kinds left out, all of them or
-/// only those holding a condition. Rows are found by rank, so a list of any length shows any row
-/// in a few lookups.
+/// only those holding a condition; or those of them that meet a window. Rows are found by rank, so
+/// a list of any length shows any row in a few lookups.
 pub struct Shown<'a> {
     index: &'a Index,
     hidden: &'a [KindId],
     marked: bool,
+    /// The window's items among them (`within`).
+    met: Option<Meeting>,
 }
 
 impl Shown<'_> {
+    /// Only those of its items that `window` holds, which `Index::meeting` gave of the same index.
+    pub fn within(mut self, mut window: Meeting) -> Self {
+        window.before.retain(|&id| self.holds(id));
+        window.after.retain(|&id| self.holds(id));
+        self.met = Some(window);
+        self
+    }
+
+    fn holds(&self, id: Id) -> bool {
+        !self.hidden.contains(&id.kind) && self.base().contains(&id)
+    }
+
+    /// How many of its items come before `id`, wherever they lie.
+    fn place(&self, id: &Id) -> usize {
+        self.base().rank(id) - self.hidden_before(id)
+    }
+
+    /// The items anchored in the window, by their places wherever they lie, after how many it
+    /// lists before them and before how many after.
+    fn runs(&self) -> (&[Id], Range<usize>, &[Id]) {
+        match &self.met {
+            Some(m) => {
+                let anchored = self.place(&m.anchors.start)..self.place(&m.anchors.end);
+                (&m.before, anchored, &m.after)
+            }
+            None => (&[], 0..self.every(), &[]),
+        }
+    }
+
     fn base(&self) -> &Ranked<Id> {
         if self.marked {
             &self.index.marked
@@ -435,6 +607,11 @@ impl Shown<'_> {
     }
 
     pub fn len(&self) -> usize {
+        let (before, anchored, after) = self.runs();
+        before.len() + anchored.len() + after.len()
+    }
+
+    fn every(&self) -> usize {
         let hidden: usize = (self.hidden.iter())
             .filter_map(|&k| self.kind(k))
             .map(|s| s.len())
@@ -448,16 +625,38 @@ impl Shown<'_> {
 
     /// The row `id` is shown in, if it is.
     pub fn row(&self, id: Id) -> Option<usize> {
-        if self.hidden.contains(&id.kind) || !self.base().contains(&id) {
+        if !self.holds(id) {
             return None;
         }
-        Some(self.base().rank(&id) - self.hidden_before(&id))
+        let (before, anchored, after) = self.runs();
+        let place = self.place(&id);
+        if anchored.contains(&place) {
+            return Some(before.len() + place - anchored.start);
+        }
+        let past = before.len() + anchored.len();
+        (before.binary_search(&id).ok()).or_else(|| Some(past + after.binary_search(&id).ok()?))
     }
 
     /// The ids in `rows`.
     pub fn rows(&self, rows: Range<usize>) -> Vec<Id> {
+        let (before, anchored, after) = self.runs();
+        let past = before.len() + anchored.len();
+        // `rows` of the `len` rows from `at` on, counted from there.
+        let part = |at: usize, len: usize| {
+            let from = |row: usize| row.saturating_sub(at).min(len);
+            from(rows.start)..from(rows.end).max(from(rows.start))
+        };
+        let mut out = before[part(0, before.len())].to_vec();
+        let middle = part(before.len(), anchored.len());
+        out.extend(self.of_every(anchored.start + middle.start..anchored.start + middle.end));
+        out.extend(&after[part(past, after.len())]);
+        out
+    }
+
+    /// The ids in `rows` of them all, wherever they lie.
+    fn of_every(&self, rows: Range<usize>) -> Vec<Id> {
         let base = self.base();
-        let want = rows.end.min(self.len()).saturating_sub(rows.start);
+        let want = rows.end.min(self.every()).saturating_sub(rows.start);
         if self.hidden.is_empty() {
             return base
                 .range_idx(rows.start..rows.start + want)
@@ -470,7 +669,7 @@ impl Shown<'_> {
         // The least place in the base past which `rows.start` ids are shown: the first row's.
         let shown_before = |p: usize| match base.get_index(p) {
             Some(id) => p - self.hidden_before(id),
-            None => self.len(),
+            None => self.every(),
         };
         let (mut lo, mut hi) = (0, base.len());
         while lo < hi {
@@ -694,20 +893,18 @@ mod tests {
         }
     }
 
-    fn joined(store: &Store, schema: &Schema) -> Vec<(Tick, (Id, usize), String)> {
-        let text = texts(schema);
-        let mut j = Joiner {
-            text: &text,
-            lines: Vec::new(),
-            line: None,
-            cr: None,
-        };
+    type Joined = (Tick, (Id, usize), String, Vec<Id>);
+
+    fn joined(store: &Store, schema: &Schema) -> Vec<Joined> {
+        let mut j = Lines::of(schema).unwrap();
+        let mut lines = vec![];
         for item in store.items().values() {
-            j.item(item, 0, &|_| false);
+            lines.extend(j.push(item));
         }
-        j.finish();
-        let lines = j.lines;
-        lines.into_iter().map(|l| (l.start, l.at, l.text)).collect()
+        lines.extend(j.finish());
+        (lines.into_iter())
+            .map(|l| (l.start, l.at, l.text, l.doubted))
+            .collect()
     }
 
     /// The index against the store read afresh.
@@ -770,11 +967,36 @@ mod tests {
         if let Some(&id) = all.iter().find(|i| !want.contains(i)) {
             assert_eq!(shown.row(id), None);
         }
+        // The same over a window, each tick 3 of the axis's.
+        let three = escapement_tickwave_view::format::model::Ratio::integer(3).unwrap();
+        let map = Mapping::new(0, 0, three);
+        let last = all.last().map_or(0, |i| i.anchor);
+        let from = rng.below(3 * last.max(0) as u64 + 9) as i64 - 4;
+        let window = from..from + 1 + rng.below(90) as i64;
+        let met: Vec<Id> = (want.iter().copied())
+            .filter(|id| {
+                let i = &items[id];
+                let ends = i.end.map_or(i64::MAX, |e| 3 * e);
+                let within = window.contains(&(3 * id.anchor));
+                within || (3 * i.start < window.end && ends > window.start)
+            })
+            .collect();
+        let shown = shown.within(index.meeting(store, &map, &window));
+        assert_eq!(shown.rows(0..shown.len()), met, "over {window:?}");
+        assert_eq!(shown.len(), met.len());
+        for &id in &all {
+            assert_eq!(shown.row(id), met.iter().position(|m| *m == id));
+        }
+        for a in [0, 1, met.len() / 2, met.len() + 1] {
+            let b = a + rng.below(9) as usize;
+            let end = b.min(met.len());
+            assert_eq!(shown.rows(a..b), met.get(a.min(end)..end).unwrap_or(&[]));
+        }
         assert_eq!(
             index
                 .lines
                 .iter()
-                .map(|l| (l.start, l.at, l.text.clone()))
+                .map(|l| (l.start, l.at, l.text.clone(), l.doubted.clone()))
                 .collect::<Vec<_>>(),
             joined(store, schema)
         );
@@ -808,6 +1030,54 @@ mod tests {
         assert_eq!(text, ["a\\tb\\n", "\\r\\x1b\\x00"]);
     }
 
+    /// A byte whose item holds a value its schema calls wrong is in doubt, and so are a line's
+    /// return that would be dropped and a byte its track marks. One that holds another value isn't.
+    #[test]
+    fn a_byte_with_a_wrong_field_is_in_doubt() {
+        use escapement_tickwave_decode::{FieldDecl, name};
+        let schema = Schema::new(vec![
+            KindDecl::new("a")
+                .with_fields(vec![
+                    FieldDecl::new("b", FieldType::Word { bits: 8 }),
+                    FieldDecl::new("p", FieldType::Name(vec![name("ok"), name("bad")]))
+                        .with_wrong(1),
+                ])
+                .with_text(FieldId(0)),
+        ])
+        .with_reasons(["a reason"]);
+        let mut store = Store::with_keep(vec![Span { start: 0, end: 10 }]);
+        let sent = [
+            (b'a', 0),
+            (b'b', 1),
+            (b'\r', 1),
+            (b'\n', 0),
+            (b'\r', 0),
+            (b'\n', 0),
+        ];
+        let given = store.fill(&schema, None, |out| {
+            let mut marked = out.item(KindId(0), 0);
+            let why = escapement_tickwave_decode::Reason(0);
+            marked
+                .set(FieldId(0), Val::Word(b'?'.into()))
+                .set(FieldId(1), why);
+            marked.close(0);
+            for (at, (b, p)) in (1..).zip(sent) {
+                let mut item = out.item(KindId(0), at);
+                item.set(FieldId(0), Val::Word(u64::from(b)))
+                    .set(FieldId(1), Val::Name(p));
+                item.close(at);
+            }
+        });
+        given.unwrap();
+        let lines = joined(&store, &schema);
+        let of = |at| Id::new(KindId(0), at);
+        let said: Vec<_> = lines.iter().map(|l| (l.2.as_str(), &l.3[..])).collect();
+        assert_eq!(
+            said,
+            [("?ab\\r\\n", &[of(0), of(2), of(3)][..]), ("\\n", &[])]
+        );
+    }
+
     /// A line of two items, the first again at its end: each once, in the order they first come.
     #[test]
     fn a_lines_items_are_each_once_and_each_character_names_its_own() {
@@ -817,8 +1087,27 @@ mod tests {
             at: (a, 0),
             text: "abcd".into(),
             from: vec![a, a, b, a],
+            doubted: vec![],
         };
         assert_eq!(line.items(), (vec![a, b], vec![0, 0, 1, 0]));
+    }
+
+    /// A line longer than a row goes on in the rows under it, one that just fits has the one row,
+    /// and an empty line keeps its own.
+    #[test]
+    fn a_long_line_goes_on_in_the_rows_under_it() {
+        let id = Id::new(KindId(0), 10);
+        let line = |text: &str| Line {
+            start: 10,
+            at: (id, 0),
+            text: text.into(),
+            from: vec![id; text.chars().count()],
+            doubted: vec![],
+        };
+        let lines = [line("abcdefg"), line("abc"), line("")];
+        let rows = [(0, 0), (0, 3), (0, 6), (1, 0), (2, 0)];
+        assert_eq!(wrapped(&lines, 3), rows);
+        assert_eq!(wrapped(&lines, usize::MAX), [(0, 0), (1, 0), (2, 0)]);
     }
 
     #[test]
