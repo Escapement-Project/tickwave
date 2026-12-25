@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Share on the Open page gives a link to the stretch on screen. It gave the address the page was
+opened with.
+
 `tickwave convert csv` converts a table of text with a column of times, as oscilloscopes, Logic 2
 and many other tools export. A column of 0s, 1s and Xs is a digital channel, and one of other
 numbers at even times an analog channel, with its values as they're written. A table that can't be

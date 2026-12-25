@@ -12,7 +12,7 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::view::format::annotations::{self, Analysis};
 use escapement_tickwave_egui::view::format::header::Header;
 use escapement_tickwave_egui::view::shape::ChannelShape;
-use escapement_tickwave_egui::{Folded, SelectedItem, Window};
+use escapement_tickwave_egui::{Folded, SelectedItem};
 use escapement_tickwave_format::edit::{self, Fields};
 use escapement_tickwave_viewing::{
     Channel, Decoding, Item, Persistence, Shown, Times, Viewer, Viewing, decoding, stamp,
@@ -63,9 +63,10 @@ enum Saved {
 impl Capture {
     /// What it shows, as its last frame left it, the reader last at it at `used`.
     pub fn showing(&self, at: SystemTime, used: Option<SystemTime>) -> Showing {
-        let (id, length) = self
-            .viewer
-            .recording(|r| (r.content_id().map(|id| id.to_string()), r.length()));
+        let (id, extent) = self.viewer.recording(|r| {
+            let id = r.content_id().map(|id| id.to_string());
+            (id, r.extent().unwrap_or(0..r.length()))
+        });
         let document = self.annotating.editing.document();
         let shaping = self.stage.shaping();
         let decode = self.decoding.decode.as_ref();
@@ -85,10 +86,8 @@ impl Capture {
             },
             recording: self.shown_recording(id),
             path: self.source.file().map(Path::to_path_buf),
-            window: match &self.state.window {
-                Window::At(window) => window.clone(),
-                Window::Follow { span } => length.saturating_sub(*span).max(0)..length,
-            },
+            // As the plot draws it: the data's extent can end before the recording's length.
+            window: self.state.window.resolve(Some(&extent), None),
             selection: self.state.selection.clone(),
             item: decode
                 .filter(|(_, state)| state.panel.selected.is_some())
