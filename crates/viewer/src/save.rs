@@ -95,6 +95,7 @@ impl Chosen {
             units: self.units.clone(),
             offsets: self.offsets.clone(),
             keeps: self.keeps.clone(),
+            keep_all: Default::default(),
             keeps_begin_s: self.keeps_begin_s,
             derived: self.derived.clone(),
         }

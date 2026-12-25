@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
-use escapement_tickwave_import::convert::Keep;
+use escapement_tickwave_import::convert::{Keep, KeepAll};
 use escapement_tickwave_import::derive::{Derive, Rule};
 use escapement_tickwave_import::merge::{Anchor, check_mark, parse_stretch};
 use escapement_tickwave_import::saleae::SampleRate;
@@ -235,10 +235,11 @@ struct MergeArgs {
     /// of them, or a decimal with a unit, within 0.01 of one. Positive is later.
     #[arg(long = "offset", value_name = "NAME=TIME", value_parser = offset)]
     offsets: Vec<(String, String)>,
-    /// Keep only part of an output channel, as `<name>=<from>..<to>`, in its input's own
-    /// time, before any alignment or --offset moves it. Both times take a unit, or neither.
-    #[arg(long = "keep", value_name = "NAME=FROM..TO", value_parser = keep)]
-    keeps: Vec<Keep>,
+    /// Keep only part of each input, as `<from>..<to>`, or of an output channel, as
+    /// `<name>=<from>..<to>`, in the input's own time, before any alignment or --offset moves it.
+    /// Both times take a unit, or neither. A channel named takes its own in place of the other.
+    #[arg(long = "keep", value_name = "[NAME=]FROM..TO", value_parser = keep)]
+    keeps: Vec<(Option<String>, KeepAll)>,
     /// An analog output channel's unit, as `<name>=<unit>`.
     #[arg(long = "unit", value_name = "NAME=UNIT", value_parser = named)]
     units: Vec<(String, String)>,
@@ -631,12 +632,13 @@ struct Common {
     /// tick.
     #[arg(long = "offset", value_name = "NAME=TIME", value_parser = offset)]
     offsets: Vec<(String, String)>,
-    /// Keep only part of a channel, as `<name>=<from>..<to>`, such as `SWCLK=1.2ms..2ms`; either
-    /// end may be left open, as in `SWCLK=1.2ms..`. Both take a unit, or neither. The times are
-    /// the channel's own in the source, before any --offset moves it, and round to the nearest
-    /// tick.
-    #[arg(long = "keep", value_name = "NAME=FROM..TO", value_parser = keep)]
-    keeps: Vec<Keep>,
+    /// Keep only part of the capture, as `<from>..<to>`, such as `1.2ms..2ms`, or of one channel,
+    /// as `<name>=<from>..<to>`, such as `SWCLK=1.2ms..2ms`; a channel named takes its own in
+    /// place of the other. Either end may be left open, as in `1.2ms..`. Both take a unit, or
+    /// neither. The times are the source's own, before any --offset moves a channel, and round to
+    /// the nearest tick.
+    #[arg(long = "keep", value_name = "[NAME=]FROM..TO", value_parser = keep)]
+    keeps: Vec<(Option<String>, KeepAll)>,
     /// Add what a sensor measures, worked out from the channel that records its output, as
     /// `<name>=<channel>:<output>=<reading>`: `I=VSENSE:100mV=1mA` for a current sensor that gives
     /// 100 mV for each mA. Where it gives something at 0, say what: `I=VSENSE:100mV=1mA,0=3mV`.
@@ -801,12 +803,14 @@ fn offset(s: &str) -> Result<(String, String), String> {
     Ok((name, time))
 }
 
-fn keep(s: &str) -> Result<Keep, String> {
-    let wrong = || format!("expected <name>=<from>..<to>, got {s:?}");
-    let (name, span) = s
-        .rsplit_once('=')
-        .filter(|(name, _)| !name.is_empty())
-        .ok_or_else(wrong)?;
+/// A `--keep`: of the channel it names, or of all.
+fn keep(s: &str) -> Result<(Option<String>, KeepAll), String> {
+    let wrong = || format!("expected <from>..<to>, or <name>=<from>..<to>, got {s:?}");
+    let (name, span) = match s.rsplit_once('=') {
+        Some(("", _)) => return Err(wrong()),
+        Some((name, span)) => (Some(name.to_owned()), span),
+        None => (None, s),
+    };
     // A third dot would read as the point of a time below 1.
     if span.contains("...") {
         return Err(format!(
@@ -828,7 +832,25 @@ fn keep(s: &str) -> Result<Keep, String> {
     {
         return Err(format!("{span:?}: give both times a unit, or neither"));
     }
-    Ok((name.to_owned(), from, to))
+    Ok((name, (from, to)))
+}
+
+/// The `--keep`s `given`: those that name a channel, and the one of all the others.
+fn keeps(given: &[(Option<String>, KeepAll)]) -> anyhow::Result<(Vec<Keep>, KeepAll)> {
+    let named = |(name, (from, to)): &(Option<String>, KeepAll)| {
+        Some((name.clone()?, from.clone(), to.clone()))
+    };
+    let mut all = given.iter().filter(|(name, _)| name.is_none());
+    let keep_all = all.next().map(|(_, span)| span.clone()).unwrap_or_default();
+    if let Some((_, (from, to))) = all.next() {
+        anyhow::bail!(
+            "a second --keep without a channel's name, {}..{}: give one for the whole file, and \
+             <name>=<from>..<to> for a channel that differs",
+            from.as_deref().unwrap_or_default(),
+            to.as_deref().unwrap_or_default()
+        );
+    }
+    Ok((given.iter().filter_map(named).collect(), keep_all))
 }
 
 fn main() -> std::process::ExitCode {
@@ -1143,7 +1165,10 @@ mod tests {
         assert_eq!(args.offsets, [text("A=B", "-5ns")]);
         assert_eq!(
             args.keeps,
-            [("A=B".to_owned(), Some("1ms".into()), Some("2ms".into()))]
+            [(
+                Some("A=B".to_owned()),
+                (Some("1ms".into()), Some("2ms".into()))
+            )]
         );
         assert_eq!(args.units, [text("A=B", "V")]);
         assert_eq!(args.meta, [text("url", "x?a=b")]);
@@ -1164,7 +1189,10 @@ mod tests {
 
     #[test]
     fn a_kept_span_has_two_dots_and_a_unit_on_both_ends_or_neither() {
-        let kept = |span: &str| merge_args(&[&format!("--keep=CLK={span}")]).map(|a| a.keeps);
+        let kept = |span: &str| {
+            let flags = ["CLK=", ""].map(|name| format!("--keep={name}{span}"));
+            merge_args(&flags.each_ref().map(String::as_str)).map(|a| a.keeps)
+        };
         for (span, from, to) in [
             ("1ms..2ms", Some("1ms"), Some("2ms")),
             ("1000..2000", Some("1000"), Some("2000")),
@@ -1173,8 +1201,10 @@ mod tests {
             ("7..", Some("7"), None),
             ("..2ms", None, Some("2ms")),
         ] {
-            let want = ("CLK".to_owned(), from.map(Into::into), to.map(Into::into));
-            assert_eq!(kept(span).unwrap(), [want], "{span}");
+            let want: KeepAll = (from.map(Into::into), to.map(Into::into));
+            let named = Some("CLK".to_owned());
+            let all = [(named, want.clone()), (None, want)];
+            assert_eq!(kept(span).unwrap(), all, "{span}");
         }
         for (span, why) in [
             ("1..2ms", "give both times a unit, or neither"),

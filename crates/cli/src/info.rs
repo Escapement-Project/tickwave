@@ -6,12 +6,14 @@ use std::path::Path;
 
 use anyhow::Result;
 use escapement_tickwave_format::decode::{DecodeError, Footer, Index};
-use escapement_tickwave_format::header::{AnalogCoding, ChannelKind, Derived, Exact, Header, Op};
+use escapement_tickwave_format::header::{
+    AnalogCoding, ChannelKind, Derived, Exact, Header, Kept, Op,
+};
 use escapement_tickwave_format::model::{Break, Gap};
 use escapement_tickwave_format::samples::coding_name;
 use escapement_tickwave_import::drift;
 
-use crate::words::{describe_drift, origins, seconds};
+use crate::words::{describe_drift, origins, seconds, source_seconds};
 
 /// Describes the recording at `file` on standard output.
 pub fn run(file: &Path, json: bool, drift: bool) -> Result<()> {
@@ -287,6 +289,15 @@ fn write_info(
         for (k, v) in &s.meta {
             writeln!(out, "    {k} = {v}")?;
         }
+        for (kept, channels) in kept_of(h, i) {
+            let time = |t| source_seconds(t, s.timebase);
+            writeln!(
+                out,
+                "    holds {} to {} of the original{channels}",
+                time(kept.from),
+                time(kept.to)
+            )?;
+        }
     }
     let several = h.sources.len() > 1;
     // Why this version can't read channel `o`, where it can't.
@@ -495,6 +506,30 @@ fn losses(breaks: &[Break], before: u64, after: u64) -> String {
         out += &format!(" ({})", parts.join(", "));
     }
     out
+}
+
+/// The part of source `s` the channels taken from it hold, in its own ticks, where they state it:
+/// one for them all, else one for each part, with the channels that hold it.
+fn kept_of(h: &Header, s: usize) -> Vec<(Kept, String)> {
+    let mut parts: Vec<(Kept, Vec<&str>)> = vec![];
+    for c in h.channels.iter().filter(|c| c.source as usize == s) {
+        let Some(kept) = c.shaping.kept else {
+            continue;
+        };
+        match parts.iter_mut().find(|(k, _)| *k == kept) {
+            Some((_, names)) => names.push(&c.name),
+            None => parts.push((kept, vec![&c.name])),
+        }
+    }
+    let several = parts.len() > 1;
+    let named = |names: Vec<&str>| match several {
+        true => format!(": {}", names.join(", ")),
+        false => String::new(),
+    };
+    parts
+        .into_iter()
+        .map(|(k, names)| (k, named(names)))
+        .collect()
 }
 
 /// A coding as `info` shows it.

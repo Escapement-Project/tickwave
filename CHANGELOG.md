@@ -117,6 +117,11 @@ analyses in place of the bundled sidecar's.
 the others an item a line, with its start, its kind and its label. Several decoders share one list,
 in the order of time. For Rust hosts, `present::Lines` joins items' text into lines without a store.
 
+`--keep` without a channel's name keeps that part of the whole capture, on `tickwave convert` and
+`merge`: `--keep ..2.6s`. A channel you also name keeps its own part. `tickwave info` says in seconds
+which part of the original a cut recording holds. For Rust hosts, both `Settings` have a `keep_all`,
+and `Plan::new` takes it.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 

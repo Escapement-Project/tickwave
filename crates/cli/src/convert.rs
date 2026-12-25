@@ -89,22 +89,24 @@ pub fn report_rate(header: &Header) {
 }
 
 impl Common {
-    fn settings(&self) -> Settings {
-        Settings {
+    fn settings(&self) -> Result<Settings> {
+        let (keeps, keep_all) = crate::keeps(&self.keeps)?;
+        Ok(Settings {
             title: self.title.clone(),
             meta: self.meta.iter().cloned().collect(),
             level: self.level,
             block_kib: self.block_kib,
             units: self.units.clone(),
             offsets: self.offsets.clone(),
-            keeps: self.keeps.clone(),
+            keeps,
+            keep_all,
             keeps_begin_s: None,
             derived: [&self.sensors, &self.powers, &self.differences]
                 .into_iter()
                 .flatten()
                 .cloned()
                 .collect(),
-        }
+        })
     }
 }
 
@@ -129,7 +131,7 @@ pub fn convert(
     common: &Common,
 ) -> Result<()> {
     let started = Instant::now();
-    let settings = common.settings();
+    let settings = common.settings()?;
     let converted = write_atomically(output, |file| {
         let converted = capture.convert(channels, rate, &settings, &Bars::default(), file);
         converted.map_err(|e| match e {
@@ -200,7 +202,7 @@ pub(crate) mod tests {
         }
     }
 
-    const SHAPING: [&str; 10] = [
+    const SHAPING: [&str; 12] = [
         "--offset",
         "CLK=-40ns",
         "--offset",
@@ -211,6 +213,8 @@ pub(crate) mod tests {
         "D=..2ms",
         "--keep",
         "E=1 us..3us",
+        "--keep",
+        "..5ms",
     ];
 
     #[test]
@@ -220,7 +224,7 @@ pub(crate) mod tests {
             &["sigrok", "x.sr", "-o", "x.tickwave"],
             &["vcd", "x.vcd", "-o", "x.tickwave", "--open"],
         ] {
-            let settings = common(&[source, &SHAPING].concat()).settings();
+            let settings = common(&[source, &SHAPING].concat()).settings().unwrap();
             let owned = |s: &str| s.to_owned();
             assert_eq!(
                 settings.offsets,
@@ -234,8 +238,11 @@ pub(crate) mod tests {
                     (owned("E"), Some(owned("1 us")), Some(owned("3us"))),
                 ]
             );
+            assert_eq!(settings.keep_all, (None, Some(owned("5ms"))));
         }
-        let settings = common(&["vcd", "x.vcd", "-o", "x.tickwave"]).settings();
+        let settings = common(&["vcd", "x.vcd", "-o", "x.tickwave"])
+            .settings()
+            .unwrap();
         assert!(settings.offsets.is_empty() && settings.keeps.is_empty());
     }
 
@@ -250,9 +257,9 @@ pub(crate) mod tests {
                 r#""40 parsecs": unknown unit "parsecs""#,
             ),
             ("--offset=CLK=1.5", r#""1.5": no unit"#),
-            ("--keep=CLK=1ms", "expected <name>=<from>..<to>"),
-            ("--keep==1ms..", "expected <name>=<from>..<to>"),
-            ("--keep=CLK", "expected <name>=<from>..<to>"),
+            ("--keep=CLK=1ms", "expected <from>..<to>, or <name>="),
+            ("--keep==1ms..", "expected <from>..<to>, or <name>="),
+            ("--keep=CLK", "expected <from>..<to>, or <name>="),
             (
                 "--keep=CLK=1ms..2 fortnights",
                 r#"unknown unit "fortnights""#,

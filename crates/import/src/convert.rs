@@ -17,7 +17,7 @@ use crate::derive::{self, Derive};
 use crate::shape::{self, Plan};
 use crate::{codes, saleae, sigrok, vcd};
 
-pub use crate::shape::Keep;
+pub use crate::shape::{Keep, KeepAll};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -66,6 +66,8 @@ pub struct Settings {
     pub offsets: Vec<(String, String)>,
     /// Channels to keep only part of, by name.
     pub keeps: Vec<Keep>,
+    /// The part to keep of every channel `keeps` leaves out.
+    pub keep_all: KeepAll,
     /// The source's own time the keeps' times count from, in seconds: the `begin_s` of another
     /// conversion of the capture, on whose axis they were chosen. None counts them from this
     /// conversion's tick 0, which lies later in a Saleae export where a channel left out began
@@ -85,6 +87,7 @@ impl Default for Settings {
             units: Vec::new(),
             offsets: Vec::new(),
             keeps: Vec::new(),
+            keep_all: KeepAll::default(),
             keeps_begin_s: None,
             derived: Vec::new(),
         }
@@ -419,6 +422,7 @@ pub fn convert<F: Write + Seek>(
         &whole,
         &settings.offsets,
         &settings.keeps,
+        &settings.keep_all,
         settings.keeps_begin_s,
     )?;
     // A cut digital channel's edges kept are counted before any pass writes its declaration.

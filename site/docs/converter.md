@@ -120,7 +120,7 @@ The volts stay in the recording as they were captured, and the file stores the r
 
 `--offset <name>=<time>` moves a channel along the time axis, later when the time is positive, so `--offset SWDIO=-40ns` moves SWDIO 40 ns earlier. Use it to correct a known delay in a channel's path, such as a longer probe lead. The time has to be a whole number of the capture's ticks.
 
-`--keep <name>=<from>..<to>` keeps only that part of a channel, in the capture's time before any move: `--keep SWCLK=1.2ms..9.8ms`. Leave out either end to keep from the channel's start or to its end. Give both ends a unit, or neither: `1..2ms` is refused, and only `0` goes with either.
+`--keep <name>=<from>..<to>` keeps only that part of a channel, in the capture's time before any move: `--keep SWCLK=1.2ms..9.8ms`. Without a name it keeps that part of the whole capture, every channel: `--keep ..2.6s`. A channel you also name keeps its own part instead. Leave out either end to keep from the start or to the end. Give both ends a unit, or neither: `1..2ms` is refused, and only `0` goes with either.
 
 Here `<name>` is the name the channel takes in the recording, and it ends at the last `=`, since a name can hold one. A time is ticks or a decimal with a unit, as a sidecar writes it. The recording says how far each channel was moved and, for every channel, where it holds the capture's data, so nobody takes a move or a cut for what the instrument recorded. A recording with a channel moved or trimmed starts where its earliest kept data does. Every edge and sample in the part you keep stays where it was, and an analog channel starts at the cut itself, whether or not a sample falls there.
 
@@ -133,7 +133,7 @@ Here `<name>` is the name the channel takes in the recording, and it ends at the
 | `--meta <key>=<value>` | free metadata, such as `--meta firmware=verge`, as often as you like |
 | `--sensor`, `--power`, `--difference` | add a channel worked out from others ([above](#a-current-a-power-or-a-difference)) |
 | `--offset <name>=<time>` | move a channel, later when the time is positive (above) |
-| `--keep <name>=<from>..<to>` | keep only that part of a channel (above) |
+| `--keep [<name>=]<from>..<to>` | keep only that part of a channel, or of every channel (above) |
 | `--level <n>` | the zstd compression level, 19 by default |
 | `--block-kib <n>` | how much decoded data each of a channel's blocks aims to hold, 1024 KiB by default and at most 2048 |
 | `--open` | open the recording in your browser once it's written, as [`tickwave open`](#opening-a-recording) does |
@@ -224,7 +224,7 @@ The first recording needs an anchor whenever another has one, and a recording ta
 | `--anchor [<n>=]<anchor>` | move every recording, or recording `n`, so its anchor lands on the first recording's: `@<id>`, or `<channel>:rise` or `<channel>:fall`, then `@<time>` if given |
 | `--overlay` | overlay each analog or derived channel name the recordings share, in a sidecar beside the merged recording that holds its annotations too |
 | `--offset <name>=<time>` | move a channel, later when the time is positive, by a whole number of its own instrument's ticks |
-| `--keep <name>=<from>..<to>` | keep only that part of a channel, in its own recording's time before any move |
+| `--keep [<name>=]<from>..<to>` | keep only that part of a channel, or of every channel, in its own recording's time before any move |
 | `--unit <name>=<unit>` | an analog channel's unit |
 
 Here `<name>` is the name the channel takes in the merged recording, up to the last `=`. `-o`, `--title`, `--meta` and `--open` work as they do for a conversion. Each recording's own title and metadata stay with its sources, where `tickwave info` and the Open page's details list them.
@@ -256,7 +256,7 @@ identify-swd
   SWDIO        overview strip at 2^24
 ```
 
-Times are in seconds to one tick, here a nanosecond, and never have more digits than the recording carries. Each channel has an overview of its own, which a view draws from when it's zoomed out: levels of buckets of 2^n ticks, from finer ones in the file to the strip in the footer. Where a channel has gaps, its line says how many and for how long its level is unknown, such as `known to 0.010000 s but for 2 gaps, 0.009800 s in all`. An analog channel's line counts its breaks and the samples lost before the first sample, at the breaks and after the last. `--json` prints the header, each channel's gaps or losses and the block statistics as JSON, for a script. `info` reads the recording's footer, at its end, and its index a page at a time, so it holds little however large the recording.
+Times are in seconds to one tick, here a nanosecond, and never have more digits than the recording carries. Where the recording holds only part of a capture, a line below the source says which: `holds 0.250000000 s to 0.400000000 s of the original`. Each channel has an overview of its own, which a view draws from when it's zoomed out: levels of buckets of 2^n ticks, from finer ones in the file to the strip in the footer. Where a channel has gaps, its line says how many and for how long its level is unknown, such as `known to 0.010000 s but for 2 gaps, 0.009800 s in all`. An analog channel's line counts its breaks and the samples lost before the first sample, at the breaks and after the last. `--json` prints the header, each channel's gaps or losses and the block statistics as JSON, for a script. `info` reads the recording's footer, at its end, and its index a page at a time, so it holds little however large the recording.
 
 `info`, `decode` and `render` also take a capture as it is: a sigrok session, a VCD file or the folder of a Saleae export. They convert it in memory as `convert` would with no options, write nothing, and give the `convert` line that keeps the recording:
 
