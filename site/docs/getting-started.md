@@ -15,8 +15,8 @@ First get it out of the program you captured it with:
 - **Logic 2:** click Options at the bottom right, then Export Raw Data, and choose the binary
   format. You get a folder with a file for each channel. Logic 2's own `.sal` files won't open.
 - **PulseView:** use the `.sr` session it saves. sigrok-cli writes the same kind.
-- **Anything else:** save a VCD file, which can only hold digital channels, or a CSV file with a
-  column of times.
+- **Anything else:** save a VCD file, or a CSV file with a column of times. From a VCD, tickwave
+  takes the digital channels only.
 - **A recorder you built yourself:** have it write one of those, or tickwave's own files, with the
   [Rust crate](../../crates/format/README.md) for them.
 
