@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Share on the Open page gives a link to the stretch on screen. It gave the address the page was
+opened with.
+
 `tickwave convert csv` converts a table of text with a column of times, as oscilloscopes, Logic 2
 and many other tools export. A column of 0s, 1s and Xs is a digital channel, and one of other
 numbers at even times an analog channel, with its values as they're written. A table that can't be
@@ -254,11 +257,27 @@ bundled sidecar that no `ref` names too. The view is no longer called a problem.
 On a phone, a note's name in the Open page's list of notes keeps room for its words, and its times go
 under it. The names ran one letter to a line.
 
+Pages built with React, Vue or Solid can write every attribute the documentation lists. In React, a
+page with an inset came out blank. A script can set a view's properties before `tickwave.js` has
+loaded, and they hold.
+
+A view stays where the page or the reader has put it. It went back to the sidecar's span as a slow
+sidecar arrived, and to the whole recording when the page showed other channels. A view that shows
+another recording and comes back opens at the sidecar's span again.
+
+A reference, an inset and a chart work in a shadow root. A chart on a page that the server rendered
+draws again if the page's framework takes the drawing out, and an inset's `settled()` waits for the
+recording just set. A persistence view that had waited for its decoder no longer keeps an empty line
+in the toolbar.
+
 A page with a view on it starts a little sooner. A chart whose file can't be read names the file, as a
 view does, and on a page that sets no `--font-text` its axes take the page's font.
 
 On the command line, `-d cjtag -d jtag` decodes JTAG over cJTAG. It was refused, as JTAG was given a
 clock channel of its own.
+
+`tickwave render` draws a recording with the sidecar beside it, as `tickwave open` shows it, and says
+so. It left the sidecar out unless you gave `--sidecar`.
 
 `tickwave merge` and both viewers say how many decoders, overlays and persistence views of each
 recording a merge leaves out.
@@ -277,6 +296,10 @@ no empty strip over its rows, as on a page.
 A decode goes on by itself after a read fails, in both viewers. It tries again every three seconds
 and says why until then. Before, one failed read stopped it until you changed something. In the
 native viewer, a slow server no longer holds up the window while it decodes.
+
+In the native viewer, a problem that doesn't fit the toolbar shows whole in a box under it, with
+Repair a copy… where that helps, until you press Dismiss. It was cut to "…", and the button could lie
+past the window's edge. The count of notes that have no room keeps all its digits.
 
 In the native viewer, a channel that doesn't read no longer stops the decoders on other channels, and
 the message names the decoder. A read that fails as a recording opens no longer loses its decode

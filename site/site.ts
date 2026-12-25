@@ -298,15 +298,30 @@ function openPage(): void {
    * for the persistence view, which `relink` adds as the view shows it. Null for files from this
    * computer. */
   let linked: URLSearchParams | null = null;
-  const relink = () => {
-    if (!linked) return;
-    const q = new URLSearchParams(linked);
+  /** The window the view opened at by itself, which its address needn't name. */
+  let stood: { start: number; end: number } | null = null;
+  const address = () => {
+    const q = new URLSearchParams(linked!);
     const shown = here.querySelector("tickwave-view")?.getAttribute("persistence");
     if (shown) q.set("persistence", shown);
-    history.replaceState(null, "", `?${q}${local ? "&local" : ""}`);
-    share.textContent = "";
-    share.append("A link to this view: ", Object.assign(document.createElement("a"), { href: location.href, textContent: location.href }));
+    return q;
   };
+  const relink = () => {
+    if (!linked) return;
+    history.replaceState(null, "", `?${address()}${local ? "&local" : ""}`);
+    shareLink();
+  };
+  /** Share's link: the page's address over the stretch the view shows now. */
+  function shareLink(): void {
+    if (!linked) return;
+    const q = address();
+    const at = here.querySelector<TickwaveView>("tickwave-view")?.window;
+    if (at && stood && (at.start !== stood.start || at.end !== stood.end)) q.set("window", `${Math.round(at.start)} ${Math.round(at.end)}`);
+    const href = new URL(`?${q}${local ? "&local" : ""}`, location.href).href;
+    share.replaceChildren("A link to this view: ", Object.assign(document.createElement("a"), { href, textContent: href }));
+  }
+  const shareBy = share.closest("details")!;
+  shareBy.addEventListener("toggle", () => shareBy.open && shareLink());
 
   // The view's persistence view, chosen among its sidecar's tables, or none: the timeline.
   table.addEventListener("change", () => {
@@ -389,6 +404,9 @@ function openPage(): void {
     byId("shown-name").textContent = name;
     byId("shown-facts").textContent = byId("took").textContent = "";
     view.addEventListener("tickwave-summary", named);
+    stood = null;
+    view.addEventListener("tickwave-ready", () => (stood = (view as TickwaveView).window), { once: true });
+    view.addEventListener("tickwave-window", () => shareBy.open && shareLink());
     here.append(view);
     // The sidecar's tables, as it is read and each time they change, where it holds any: one
     // dropdown, None its first choice.
