@@ -14,8 +14,6 @@ use crate::capture::{Capture, Showing};
 pub const READ: &str = "A program on this computer has read what this viewer shows";
 /// The details' label for the same.
 pub const READ_BY: &str = "Read by programs";
-/// The room the mark has on the toolbar, there or not.
-const MARK: f32 = 16.0;
 
 type Waiting = Mutex<Vec<SyncSender<Option<Box<Showing>>>>>;
 
@@ -113,11 +111,18 @@ impl Asking {
     }
 
     /// The toolbar's mark that a program has read what's shown: from the first time until the
-    /// window closes. Its room is kept from the start, so no control moves as it comes.
-    pub fn mark(&self, ui: &mut egui::Ui) {
-        let size = egui::vec2(MARK, ui.spacing().interact_size.y);
-        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    /// window closes. It stands in the toolbar's right `margin`, beside its first row, so no
+    /// control moves as it comes.
+    pub fn mark(&self, ui: &mut egui::Ui, margin: f32) {
         let Some(last) = &self.last else { return };
+        let button =
+            ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+        let rect = egui::Rect::from_min_size(
+            ui.max_rect().right_top(),
+            egui::vec2(margin, button.max(ui.spacing().interact_size.y)),
+        );
+        let id = ui.scope_id().with("read mark");
+        let response = ui.interact(rect, id, egui::Sense::hover());
         // An eye: two arcs that meet at the corners, and the pupil.
         let stroke = egui::Stroke::new(1.25, ui.visuals().weak_text_color());
         let (c, half) = (rect.center(), egui::vec2(6.5, 4.0));

@@ -1422,6 +1422,7 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(16, 8)),
             )
             .show(ui, |ui| {
+                self.asking.mark(ui, 16.0);
                 ui.horizontal_wrapped(|ui| {
                     group(ui, "open", |ui| {
                         pressed.pick = ui
@@ -1480,7 +1481,6 @@ impl App {
                     }
                     ui.separator();
                     self.face_choice(ui);
-                    self.asking.mark(ui);
                     // Last, after the face chooser: as it comes and goes with the sidecar's
                     // tables, no control moves.
                     if let Some(capture) = &mut self.capture {
