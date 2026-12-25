@@ -1,6 +1,6 @@
 // The converter on the site's Open page, built into dist/site/. A capture converts at once with every
 // channel, and Save converts it again with the table's settings when they change anything. Each conversion's saved file must be the CLI's, byte
-// for byte, from the same capture and settings; the CLI runs through cargo.
+// for byte, from the same capture and settings (../test/cli.ts).
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fromMenu, fromPageMenu, menuButton, menuItems, openTimes, pick as pickFrom } from "./menus.ts";
@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tickwaveCommand } from "../test/cli.ts";
 import { v0Copy } from "../test/saleae-v0.ts";
 import { timeText } from "../../site/editor-fields.ts";
 import { SIDECAR_ALONE } from "../../site/files.ts";
@@ -20,7 +21,7 @@ function cli(args: string[]): Buffer {
   const dir = mkdtempSync(join(tmpdir(), "escapement-tickwave-cli-"));
   try {
     const out = join(dir, "out.tickwave");
-    execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "convert", ...args, "-o", out], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync(...tickwaveCommand("convert", ...args, "-o", out), { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
     return readFileSync(out);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -521,7 +522,7 @@ function cliBundle(recording: Buffer, name: string, text: string): Buffer {
   writeFileSync(join(dir, name), recording);
   writeFileSync(hand, text);
   const out = join(dir, "out.tickwave");
-  execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "bundle", join(dir, name), "--sidecar", hand, "-o", out], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+  execFileSync(...tickwaveCommand("bundle", join(dir, name), "--sidecar", hand, "-o", out), { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
   return readFileSync(out);
 }
 
@@ -850,7 +851,7 @@ test("Save, for a recorder's file, its annotation parts among its data, writes t
   // fixtures/energy.tickwave is written through the writer a live recorder uses (crates/format/examples/energy.rs):
   // its annotation part lies before its data's last index pages, so bundling can't keep its bytes and append.
   const recording = readFileSync(join(REPO, "web/fixtures/energy.tickwave"));
-  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "info", join(REPO, "web/fixtures/energy.tickwave")], { cwd: REPO, encoding: "utf8" }))![0];
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(...tickwaveCommand("info", join(REPO, "web/fixtures/energy.tickwave")), { cwd: REPO, encoding: "utf8" }))![0];
   const text = `format = "tickwave-annotations/1.1"\nrecording = "energy.tickwave"\nrecording_id = "${id}"\n\n[[annotation]]\nid = "kept"\nstart = 100\nlabel = "Kept"\n`;
   const dir = scratch("escapement-tickwave-recorded-");
   writeFileSync(join(dir, "energy.tickwave"), recording);

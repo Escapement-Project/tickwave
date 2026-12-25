@@ -20,6 +20,7 @@ import { formatLevels, MemorySource } from "../src/memory-source.ts";
 import { isAbort, sourceEdges, sourceGapEnds, type Source } from "../src/source.ts";
 import { formatInterval, formatValue, measureReading, ONE as STEP_ONE, periodStats } from "../src/readouts.ts";
 import { openTickwave, wasm } from "../scripts/node-wasm.ts";
+import { tickwaveCommand } from "./cli.ts";
 import { blockRows, layout as tables, leaves, levelRows, range } from "./layout.ts";
 import { sortedStats } from "./sorted-periods.ts";
 
@@ -926,8 +927,7 @@ function cliCheck(toml: string, jsonl: string): { status: number | null; out: st
     copyFileSync(at("fixtures/identify-swd.tickwave"), join(dir, "identify-swd.tickwave"));
     writeFileSync(join(dir, "identify-swd.swd.jsonl"), jsonl);
     writeFileSync(join(dir, "hand.toml"), toml);
-    const args = ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "annotations", "check", join(dir, "identify-swd.tickwave"), "--sidecar", join(dir, "hand.toml")];
-    const run = spawnSync("cargo", args, { cwd: new URL("../..", import.meta.url).pathname, encoding: "utf8" });
+    const run = spawnSync(...tickwaveCommand("annotations", "check", join(dir, "identify-swd.tickwave"), "--sidecar", join(dir, "hand.toml")), { cwd: new URL("../..", import.meta.url).pathname, encoding: "utf8" });
     return { status: run.status, out: `${run.stdout}${run.stderr}` };
   } finally {
     rmSync(dir, { recursive: true, force: true });

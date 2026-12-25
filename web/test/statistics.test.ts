@@ -15,12 +15,13 @@ import { MergedSource } from "../src/merged-source.ts";
 import { ShapedSource } from "../src/shaped-source.ts";
 import { isAbort, type RecordingInfo, type Source, type SpanStatistics } from "../src/source.ts";
 import { MemoryBytes } from "../src/wasm/bytes.ts";
+import { tickwaveCommand } from "./cli.ts";
 import { fours, saleaeAnalog } from "./saleae.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
 const OUT = mkdtempSync(join(tmpdir(), "tickwave-statistics-"));
 after(() => rmSync(OUT, { recursive: true, force: true }));
-const tickwave = (...args: string[]) => execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", ...args], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+const tickwave = (...args: string[]) => execFileSync(...tickwaveCommand(...args), { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
 
 /** As many samples as a test's span could hold, and more. */
 const ANY = 1e9;

@@ -10,13 +10,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromPageMenu, menuItems, openTimes } from "./menus.ts";
+import { tickwaveCommand } from "../test/cli.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
 const FIXTURES = join(REPO, "web/fixtures");
 const DATA = join(REPO, "testdata");
 
 function tickwave(args: string[]): string {
-  return execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", ...args], { cwd: REPO, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+  return execFileSync(...tickwaveCommand(...args), { cwd: REPO, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
 }
 
 /** Folders a test made, removed after it. */

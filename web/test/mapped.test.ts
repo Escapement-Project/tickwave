@@ -12,14 +12,14 @@ import { join } from "node:path";
 import { openTickwave } from "../scripts/node-wasm.ts";
 import { channelSampleTick, channelStart, readingStep, sampleTick, type AnalogChannel } from "../src/source.ts";
 import { formatInterval } from "../src/readouts.ts";
+import { tickwaveCommand } from "./cli.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
 const OUT = mkdtempSync(join(tmpdir(), "tickwave-mapped-"));
 after(() => rmSync(OUT, { recursive: true, force: true }));
 const MERGED = join(OUT, "merged.tickwave");
 execFileSync(
-  "cargo",
-  ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "merge", "web/fixtures/identify-swd.tickwave", "web/fixtures/swd50-cut.tickwave", "-o", MERGED, "--stretch", "2=+1000ppm", "--align", "2=1000"],
+  ...tickwaveCommand("merge", "web/fixtures/identify-swd.tickwave", "web/fixtures/swd50-cut.tickwave", "-o", MERGED, "--stretch", "2=+1000ppm", "--align", "2=1000"),
   { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] },
 );
 

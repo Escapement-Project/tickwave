@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromPageMenu } from "./menus.ts";
+import { tickwaveCommand } from "../test/cli.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
 const EXPORT = join(REPO, "testdata/saleae/session50-cut");
@@ -65,7 +66,7 @@ test("a sensor's reading shows as soon as it's added, and Save writes what the c
     const out = join(dir, "out.tickwave");
     const channels = names.filter(([source]) => source !== "I").flatMap(([source, to]) => ["--channel", `${source}=${to}`]);
     const args = ["convert", "saleae", EXPORT, "-o", out, ...channels, "--sensor", "I=SHUNT:100mV=1mA,0=3mV"];
-    execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", ...args], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync(...tickwaveCommand(...args), { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
     expect(saved.equals(readFileSync(out))).toBe(true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -208,7 +209,7 @@ test("a recording added takes a channel's new name along, leaves out one not tak
   expect(await shown(page)).toMatch(/\bI\b/);
   expect(await shown(page)).not.toContain("SPARE");
   const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
-  const info = execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "info", await download.path()], { cwd: REPO, encoding: "utf8" });
+  const info = execFileSync(...tickwaveCommand("info", await download.path()), { cwd: REPO, encoding: "utf8" });
   expect(info).toMatch(/^ {2}AMPS +derived, .*VSENSE/m);
   expect(info).not.toMatch(/^ {2}(I|SPARE) /m);
 

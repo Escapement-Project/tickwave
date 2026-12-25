@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tickwaveCommand } from "../test/cli.ts";
 
 const VIEW = "/e2e/pages/view.html?open&shaping";
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -20,7 +21,7 @@ function cli(args: string[]): Buffer {
   const dir = mkdtempSync(join(tmpdir(), "escapement-tickwave-cli-"));
   try {
     const out = join(dir, "out.tickwave");
-    execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "convert", ...args, "-o", out], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync(...tickwaveCommand("convert", ...args, "-o", out), { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
     return readFileSync(out);
   } finally {
     rmSync(dir, { recursive: true, force: true });

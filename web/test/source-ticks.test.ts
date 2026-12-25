@@ -17,6 +17,7 @@ import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type Pulse } fr
 import { measureReading } from "../src/readouts.ts";
 import { ShapedSource } from "../src/shaped-source.ts";
 import { axisTick, inChannel, mapOf, sourceEdges, spanned, type DigitalChannel, type RecordingInfo, type Source } from "../src/source.ts";
+import { tickwaveCommand } from "./cli.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
 const OUT = mkdtempSync(join(tmpdir(), "tickwave-source-ticks-"));
@@ -33,7 +34,7 @@ const FAST = 1_370_000_003;
 function stretched(fixture: string, ppm: number, ...more: string[]): string {
   const out = join(OUT, `${fixture}${ppm}${more.length}.tickwave`);
   const args = ["merge", "web/fixtures/identify-swd.tickwave", `web/fixtures/${fixture}.tickwave`, "-o", out, "--stretch", `2=${ppm > 0 ? "+" : ""}${ppm}ppm`, ...more];
-  execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", ...args], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+  execFileSync(...tickwaveCommand(...args), { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
   return out;
 }
 
