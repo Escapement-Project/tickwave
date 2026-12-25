@@ -1211,3 +1211,26 @@ for (const first of ["the text", "the file"])
     await view.evaluate((v) => (v as View).settled());
     expect(await said.jsonValue()).toEqual(["tickwave-ready "]);
   });
+
+test("the key goes back to the toolbar's line once its words fit there", async ({ page }) => {
+  const view = await open(page);
+  const toolbar = () => view.evaluate((v) => v.shadowRoot!.querySelector(".toolbar")!.getBoundingClientRect().height);
+  await view.evaluate((v) => ((v as View).persistence = "clock"));
+  await view.evaluate((v) => (v as View).settled());
+  const line = await toolbar();
+  // As a long wait on the decoder leaves it, which passes too quickly here to be waited for: words
+  // that need a line of their own, and have it.
+  await view.locator(".key").evaluate(async (k) => {
+    const words = document.createElement("span");
+    words.textContent = "waiting for the decode";
+    words.style.minWidth = `${k.clientWidth + 40}px`;
+    k.replaceChildren(words);
+    k.classList.add("alone");
+    for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+  });
+  expect(await toolbar()).toBeGreaterThan(line);
+  await view.evaluate((v) => ((v as View).persistence = "data"));
+  await expect(view.locator(".key")).toContainText("share of");
+  await view.evaluate((v) => (v as View).settled());
+  expect(await toolbar()).toBe(line);
+});

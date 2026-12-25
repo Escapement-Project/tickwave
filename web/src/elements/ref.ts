@@ -14,6 +14,7 @@ import { REF_ATTRIBUTES } from "../attributes.ts";
 import { CITE, pointTokens, type Cited, type CitedPoint, type CitedSetting, type Citing } from "../chart/cite.ts";
 import { escapeHtml } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
+import { byId } from "../host.ts";
 import { browserKey } from "../keys.ts";
 import { absolute, annotationsFor, BUNDLE_ONLY, bundledIn, prefetch } from "../registry.ts";
 import { TickwaveElement } from "./base.ts";
@@ -231,8 +232,7 @@ export class TickwaveRef extends TickwaveElement {
   /** The chart this reference cites, and the chart's table. */
   #chartParts(): Element[] {
     const chart = this.#chart;
-    const id = chart?.getAttribute("table");
-    const table = id ? document.getElementById(id) : null;
+    const table = chart && byId(chart, chart.getAttribute("table"));
     return [chart, table].filter((p): p is HTMLElement => p !== null);
   }
 
@@ -247,15 +247,13 @@ export class TickwaveRef extends TickwaveElement {
 
   /** The view named by `for`, if any. */
   get #view(): TickwaveView | null {
-    const id = this.getAttribute("for");
-    const el = id ? document.getElementById(id) : null;
+    const el = byId(this, this.getAttribute("for"));
     return el?.localName === "tickwave-view" ? (el as TickwaveView) : null;
   }
 
   /** The chart named by `for`, if any, defined or not. */
   get #chart(): (HTMLElement & Cited) | null {
-    const id = this.getAttribute("for");
-    const el = id ? document.getElementById(id) : null;
+    const el = byId(this, this.getAttribute("for"));
     return el?.localName === "tickwave-chart" ? el : null;
   }
 
@@ -264,7 +262,7 @@ export class TickwaveRef extends TickwaveElement {
     return this.getAttribute(name) ?? this.#view?.getAttribute(name) ?? null;
   }
 
-  protected override get series(): string | null {
+  protected override get seriesNamed(): string | null {
     return this.#borrowed("series");
   }
 
