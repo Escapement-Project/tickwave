@@ -1,0 +1,57 @@
+// What an element meets in a page it doesn't control: properties set on it before its class was
+// defined, and trees of shadow roots between it and what it names.
+
+/** Takes the properties a page set on `el` before its class defined them. They are the element's
+ * own, so each hides the accessor of its name for good: this sets them again through it. One with
+ * no setter is dropped, and what a setter throws goes to `fail`. */
+export function takeEarly(el: HTMLElement, fail: (e: unknown) => void): void {
+  const own = el as unknown as Record<string, unknown>;
+  for (const name of Object.getOwnPropertyNames(el)) {
+    const accessor = accessorOf(el, name);
+    if (!accessor) continue;
+    const value = own[name];
+    delete own[name];
+    if (!accessor.set) continue;
+    try {
+      own[name] = value;
+    } catch (e) {
+      fail(e);
+    }
+  }
+}
+
+/** The accessor an element's own classes give `name`; null for what HTMLElement has, and for a
+ * method or a field. */
+function accessorOf(el: HTMLElement, name: string): PropertyDescriptor | null {
+  for (let p = Object.getPrototypeOf(el); p && p !== HTMLElement.prototype; p = Object.getPrototypeOf(p)) {
+    const d = Object.getOwnPropertyDescriptor(p, name);
+    if (d) return d.get || d.set ? d : null;
+  }
+  return null;
+}
+
+/** The tree `el` stands in, then each around it, out to the page's. */
+function treesOf(el: Element): (Document | ShadowRoot)[] {
+  const trees: (Document | ShadowRoot)[] = [];
+  let root = el.getRootNode();
+  while (root instanceof ShadowRoot) {
+    trees.push(root);
+    root = root.host.getRootNode();
+  }
+  return [...trees, document];
+}
+
+/** The element `id` names for `from`: the nearest tree's, as each has ids of its own. */
+export function byId(from: Element, id: string | null | undefined): HTMLElement | null {
+  if (!id) return null;
+  for (const tree of treesOf(from)) {
+    const el = tree.getElementById(id);
+    if (el) return el;
+  }
+  return null;
+}
+
+/** Every element `selector` matches in the trees around `from`, the nearest tree's first. */
+export function around(from: Element, selector: string): Element[] {
+  return treesOf(from).flatMap((tree) => [...tree.querySelectorAll(selector)]);
+}

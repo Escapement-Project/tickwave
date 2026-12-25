@@ -20,6 +20,7 @@ import type { Resolved } from "../annotations.ts";
 import { DEFAULT_PAD, INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep, unreadPad } from "../attributes.ts";
 import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
+import { byId } from "../host.ts";
 import { Prober, ZOOM_IN, type Probed } from "../prober.ts";
 import { formatInterval, measureReading, type SourceEdges } from "../readouts.ts";
 import { laidOut, NOTHING_DECODED, windowLayout, type KeptAnswers, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
@@ -344,6 +345,8 @@ export class TickwaveInset extends TickwaveElement {
       // An inset never shapes its recording.
       shaped: () => false,
       shownName: (name) => this.#plot.shownName({ name }),
+      // Its foot's line holds the key alone, on as many lines as it needs.
+      fitKey: () => {},
       timelineKey: () => this.#renderKey(),
       label: (said) => {
         this.#tableSaid = said;
@@ -476,7 +479,7 @@ export class TickwaveInset extends TickwaveElement {
       sidecarAhead(src, annotations);
       const head = loadHead(src);
       this.opening(head);
-      head
+      this.#loading = head
         .then(async (head) => ({ ...head, annotations: await this.#annotated(head.src, annotations) }))
         .then(
           (l) => {
@@ -498,6 +501,9 @@ export class TickwaveInset extends TickwaveElement {
     }
     this.#show();
   }
+
+  /** The load under way, or the last one; it never rejects. */
+  #loading: Promise<void> = Promise.resolve();
 
   /** The ticks a bundled sidecar's annotations are read for while some are still to read. */
   #readSpans: [number, number][] = [];
@@ -571,6 +577,9 @@ export class TickwaveInset extends TickwaveElement {
   /** Resolves after the next frame drawn with every row's data, and for an alias of a decoded
    * item, its track's. */
   async settled(): Promise<void> {
+    // What the page set in this task is taken up in a microtask queued before this one.
+    await Promise.resolve();
+    await this.#loading;
     await this.#finding;
     // A table shown in place of the timeline: its fold, and any refold a move asked for.
     if (this.#persistence.id !== null) return this.#persistence.settled();
@@ -584,8 +593,7 @@ export class TickwaveInset extends TickwaveElement {
   }
 
   set persistence(v: string | null) {
-    if (v === null) this.removeAttribute("persistence");
-    else this.setAttribute("persistence", v);
+    this.reflect("persistence", v);
   }
 
   /** The persistence views the sidecar declares that hold to the rules, in file order, each its id
@@ -640,9 +648,14 @@ export class TickwaveInset extends TickwaveElement {
     return this.#zoomed && { ...this.#zoomed };
   }
 
-  /** The annotation shown, once the recording is here. */
+  /** The annotation shown, once the recording is here. Setting it, to an id or an annotation, sets
+   * the `annotation` attribute. */
   get annotation(): Annotation | null {
     return this.#annotation;
+  }
+
+  set annotation(v: string | { readonly id: string } | null) {
+    this.reflect("annotation", typeof v === "object" ? v?.id : v);
   }
 
   #show(): void {
@@ -1209,8 +1222,7 @@ export class TickwaveInset extends TickwaveElement {
 
   /** The view `for` names, if it is one. */
   get #view(): TickwaveView | null {
-    const id = this.getAttribute("for");
-    const el = id ? document.getElementById(id) : null;
+    const el = byId(this, this.getAttribute("for"));
     return el?.localName === "tickwave-view" ? (el as TickwaveView) : null;
   }
 
@@ -1220,8 +1232,7 @@ export class TickwaveInset extends TickwaveElement {
     const root = this.closest("[popover]")?.getRootNode();
     const owner = root instanceof ShadowRoot ? root.host : null;
     if (owner?.localName !== "tickwave-ref") return null;
-    const id = owner.getAttribute("for");
-    return id && document.getElementById(id)?.localName === "tickwave-view" ? owner : null;
+    return byId(owner, owner.getAttribute("for"))?.localName === "tickwave-view" ? owner : null;
   }
 
   /** The note lit by the pointer or the keys, if any. */

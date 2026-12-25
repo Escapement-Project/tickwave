@@ -243,11 +243,14 @@ fn local_socket() -> Result<OwnedFd, Errno> {
     )
 }
 
+fn errno(e: &io::Error) -> Errno {
+    Errno::from_raw(e.raw_os_error().unwrap_or(0))
+}
+
 /// Connects to the socket at `path` without waiting.
 fn connect_to(path: &Path) -> Result<UnixStream, Errno> {
     let stream = UnixStream::from(local_socket()?);
-    let errno = |e: io::Error| Errno::from_raw(e.raw_os_error().unwrap_or(0));
-    stream.set_nonblocking(true).map_err(errno)?;
+    stream.set_nonblocking(true).map_err(|e| errno(&e))?;
     connect(stream.as_raw_fd(), &UnixAddr::new(path)?)?;
     Ok(stream)
 }
@@ -274,8 +277,14 @@ impl Stream {
         if left.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        self.0.set_read_timeout(Some(left))?;
-        self.0.set_write_timeout(Some(left))
+        let set = (self.0.set_read_timeout(Some(left)))
+            .and_then(|()| self.0.set_write_timeout(Some(left)));
+        match set {
+            // macOS sets nothing on a socket whose other end has closed. Neither a read nor a write
+            // waits there, and what was written before is still to be read.
+            Err(e) if cfg!(target_vendor = "apple") && errno(&e) == Errno::EINVAL => Ok(()),
+            set => set,
+        }
     }
 
     /// What was written stays for the asker to read once this end is closed.
@@ -295,5 +304,26 @@ impl Write for Stream {
 
     fn flush(&mut self) -> io::Result<()> {
         self.0.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_end_wrote_before_it_closed_is_still_read() {
+        let (mut viewer, asker) = UnixStream::pair().unwrap();
+        viewer.write_all(b"an answer").unwrap();
+        drop(viewer);
+        let mut asker = Stream(asker);
+        let mut read = Vec::new();
+        for _ in 0..2 {
+            (asker.wait_until(Instant::now() + Duration::from_secs(5))).unwrap();
+            let mut part = [0; 32];
+            let n = asker.read(&mut part).unwrap();
+            read.extend_from_slice(&part[..n]);
+        }
+        assert_eq!(read, b"an answer");
     }
 }

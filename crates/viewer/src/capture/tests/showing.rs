@@ -313,3 +313,20 @@ fn a_persistence_view_is_given_with_its_own_marks() {
     assert_eq!(view.cursors.a.unwrap().tick, -7);
     assert_eq!(view.cursors.b.unwrap().tick, 8);
 }
+
+/// A view nobody has moved is told as the plot draws it: over the analog samples, where the
+/// recording's length goes on for as long as its digital channels do.
+#[test]
+fn an_untouched_view_is_told_as_it_is_drawn() {
+    let recording = crate::testing::fixtures().join("swd50-cut.tickwave");
+    let mut scene = Scene::desktop(recording, None, egui::vec2(1200.0, 700.0));
+    let told = |scene: &Scene| {
+        let window = viewing(scene).window;
+        window.start.tick..window.end.tick
+    };
+    let untouched = told(&scene);
+    assert_eq!(untouched, 0..50_000);
+    // The same stretch, once it's the reader's own.
+    scene.capture.state.window = Window::At(untouched.clone());
+    assert_eq!(told(&scene), untouched);
+}

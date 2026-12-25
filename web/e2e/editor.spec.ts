@@ -237,6 +237,7 @@ test("Add pressed twice adds one annotation, and refuses nothing", async ({ page
   const view = await viewReady(page);
   await page.locator("#edit").click();
   await select(page, view, 0.3, 0.6);
+  await expect(page.locator("#notes li")).not.toHaveCount(0);
   const notes = await page.locator("#notes li").count();
   await page.getByRole("button", { name: "New annotation" }).click();
   await page.locator("#note-label").fill("Pressed twice");
@@ -648,3 +649,22 @@ test("a note's channels are one list filtered as typed, its measure one dropdown
   expect(await menuItems(body, "note").evaluateAll((es) => es.map((e) => e.getAttribute("aria-disabled")))).toEqual([null, "true", null]);
   await page.keyboard.press("Escape");
 });
+
+for (const width of [390, 1280]) {
+  test(`at ${width} px a note's name in the list keeps room for its words, and its times go under it`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(IDENTIFY);
+    await viewReady(page);
+    await page.locator("#edit").click();
+    await expect(page.locator("#notes .move").nth(1)).toBeVisible();
+    const cramped = await page.locator("#notes li").evaluateAll((all) =>
+      all.filter((li) => {
+        const box = (of: string) => li.querySelector(of)?.getBoundingClientRect();
+        const [pick, what, when, move] = [box(".pick")!, box(".what")!, box(".when")!, box(".move")];
+        const row = li.getBoundingClientRect();
+        return what.width < 120 || when.right > pick.right + 0.5 || row.height > pick.height + 1 || (move && move.width < 24);
+      }).length,
+    );
+    expect(cramped).toBe(0);
+  });
+}
