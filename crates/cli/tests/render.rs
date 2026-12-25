@@ -859,6 +859,36 @@ fn a_sidecar_beside_the_recording_is_drawn_with() {
     assert!(ok, "{err}");
 }
 
+/// One beside the recording never keeps it from being drawn: what resolves of it is, and the rest
+/// is said. Of one for another recording, that is all.
+#[test]
+fn a_sidecar_beside_the_recording_with_a_problem_leaves_that_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let (kept, sidecar) = rails(dir.path());
+    let path = dir.path().join("overlaid.tickwave");
+    std::fs::copy(kept, &path).unwrap();
+    let text = std::fs::read_to_string(&sidecar).unwrap();
+    let lost = "\n[[annotation]]\nid = \"lost\"\nkind = \"note\"\nref = \"swd/read/1\"\n";
+    std::fs::write(&sidecar, format!("{text}{lost}")).unwrap();
+    let render = |recording: &Path| tickwave(&["render", recording.to_str().unwrap()]);
+    let (ok, svg, said) = render(&path);
+    assert!(ok && svg.contains("I / P"), "{said}");
+    assert!(said.contains("swd/read/1"), "{said}");
+    let given = render_all(&path, 40_000, &["--sidecar", sidecar.to_str().unwrap()]);
+    assert!(given.unwrap_err().contains("swd/read/1"));
+
+    let other = alone("web/fixtures/energy.tickwave");
+    let bare = render(&other).1;
+    std::fs::copy(&sidecar, other.with_extension("annotations.toml")).unwrap();
+    let (ok, svg, said) = render(&other);
+    assert!(ok && svg == bare, "{said}");
+    let why = [
+        "the TOML file is for",
+        "drawn without the sidecar beside it",
+    ];
+    assert!(why.iter().all(|w| said.contains(w)), "{said}");
+}
+
 #[test]
 fn a_sidecar_for_another_recording_is_refused_with_its_problem() {
     let dir = tempfile::tempdir().unwrap();

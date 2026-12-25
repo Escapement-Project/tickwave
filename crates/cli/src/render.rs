@@ -13,6 +13,7 @@ use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result, anyhow, bail};
 use escapement_tickwave_decode::recipe::Registry;
+use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_render::{Ask, Background, Colours, Decode, Scene, render_with};
 use escapement_tickwave_view::notes::{Pad, inset_window};
@@ -462,6 +463,38 @@ fn check_output(output: &Path, reads: [Option<&PathBuf>; 2]) -> Result<()> {
     })
 }
 
+/// The files of the sidecar `sidecar`, found beside the recording at `path`: what of it resolves is
+/// drawn, as a viewer shows it, and the rest is said. None where none of it is this recording's.
+fn beside(path: &Path, sidecar: &Path, footer: &Footer) -> Option<SidecarFiles> {
+    let without = |why: &dyn std::fmt::Display| {
+        warn!("{}: {why}", sidecar.display());
+        warn!("{}: drawn without the sidecar beside it", path.display());
+    };
+    let files = match crate::sidecar::read_sidecar(sidecar) {
+        Ok(files) => files,
+        Err(e) => {
+            without(&format!("{e:#}"));
+            return None;
+        }
+    };
+    let included = crate::sidecar::included(&files);
+    let resolved = annotations::resolve_lenient(&files[0].1, &included, &footer.header, None);
+    if resolved.refused {
+        without(&resolved.problems.join("; "));
+        return None;
+    }
+    crate::sidecar::say_later(sidecar, &files);
+    info!(
+        "{}: drawn with the sidecar beside it, {}",
+        path.display(),
+        sidecar.display()
+    );
+    for problem in &resolved.problems {
+        warn!("{}: {problem}", sidecar.display());
+    }
+    Some(files)
+}
+
 /// Runs `tickwave render`.
 pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
     // `-` is standard output, as no -o is.
@@ -484,16 +517,10 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         _ => Colours::Day,
     };
     let size = Size::of(asked.width, asked.scale, asked.dpi)?;
-    if asked.sidecar.is_none() && crate::recording::is_recording(&asked.recording) {
+    let found = asked.sidecar.is_none() && crate::recording::is_recording(&asked.recording);
+    if found {
         let beside = crate::sidecar::sidecar_beside(&asked.recording);
-        if beside.is_file() {
-            info!(
-                "{}: drawn with the sidecar beside it, {}",
-                asked.recording.display(),
-                beside.display()
-            );
-            asked.sidecar = Some(beside);
-        }
+        asked.sidecar = Some(beside).filter(|b| b.is_file());
     }
     let path = &asked.recording;
     if let Some(output) = &asked.output {
@@ -501,15 +528,11 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
     }
     let (mut file, _, footer) = crate::input::open(path)?;
     let sidecar = match &asked.sidecar {
-        Some(s) => {
-            let files = crate::sidecar::read_sidecar(s)?;
-            crate::sidecar::say_later(s, &files);
-            crate::sidecar::reported(
-                s,
-                crate::sidecar::resolve_files(&footer.header, path, &files),
-            )?;
-            Some((s.as_path(), files))
-        }
+        Some(s) if found => beside(path, s, &footer).map(|files| (s.as_path(), files)),
+        Some(s) => Some((
+            s.as_path(),
+            crate::sidecar::load_sidecar(&footer.header, path, s)?.1,
+        )),
         None => {
             record::say_later(path, &mut file, &footer);
             None
