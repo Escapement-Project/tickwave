@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
+use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::format::annotations;
@@ -27,7 +28,7 @@ use self::folding::Folding;
 use self::navigating::Navigating;
 pub use self::stage::Stage;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
-use crate::capture_list::{First, Pressed, Shaping, TableFields};
+use crate::capture_list::{self, First, Pressed, Shaping, TableFields};
 use crate::convert::Progress;
 use crate::explain::Failure;
 use crate::facts;
@@ -78,6 +79,8 @@ pub struct Capture {
     length: i64,
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     press: Option<egui::Key>,
+    /// The channel whose trim Clear takes back: the one trimmed last, as the graph drew last.
+    last_trim: Option<usize>,
     /// View → Keep values fitted: every trace fits the values in view, and no scale takes a
     /// gesture.
     fitted: bool,
@@ -312,6 +315,7 @@ impl Capture {
             folding: Folding::default(),
             length,
             press: None,
+            last_trim: None,
             fitted: false,
             details,
             details_open: false,
@@ -407,7 +411,6 @@ impl Capture {
                 }
             }
             Some(Landed::Discarded { aliases, tables }) => {
-                self.annotating.carried_in = None;
                 self.navigating
                     .navigation
                     .reload(ui.ctx(), Arc::clone(&self.viewer));
@@ -422,7 +425,6 @@ impl Capture {
                 );
             }
             Some(Landed::Saved(sidecar)) => {
-                self.annotating.carried_in = None;
                 self.annotating.sidecar = Some(sidecar);
                 self.annotating.placed = true;
                 *self.annotating.viewed() = self.annotating.read_sidecar();
@@ -484,7 +486,6 @@ impl Capture {
                 annotation_edit::Mode {
                     placed: self.annotating.placed,
                     held: self.stage.shaping().is_some(),
-                    carried: self.annotating.carried_in.clone(),
                 },
             );
         }
@@ -503,29 +504,12 @@ impl Capture {
     }
 
     /// The annotation document has changes not saved: on a capture shaped, there are notes or
-    /// decoders on it; on a recording, a sidecar carried into it isn't saved yet.
+    /// decoders on it.
     pub fn editing_changed(&self) -> bool {
         match self.annotating.editing.document() {
             Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
-            None => self.annotating.carried_in.is_some(),
-        }
-    }
-
-    /// This recording opens with `text`, a sidecar Save carried into it from the capture it was
-    /// written from: shown from the first frame, beside the recording once saved, and not saved
-    /// yet.
-    pub fn carry_in(&mut self, text: String) {
-        self.annotating.sidecar = None;
-        self.annotating.placed = true;
-        self.annotating.carried_in = Some(text);
-    }
-
-    /// Reads a sidecar carried into the recording into the editor at once, so it counts as not
-    /// saved from the first frame on.
-    pub fn read_carried(&mut self, ctx: &egui::Context) {
-        if self.annotating.carried_in.is_some() {
-            self.open_document(ctx, None);
+            None => false,
         }
     }
 
@@ -721,9 +705,20 @@ impl Capture {
     }
 
     pub fn controls(&mut self, ui: &mut egui::Ui, palette: &Palette) {
-        ui.menu_button("Channels", |ui| {
+        let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
+        // The menu stays open as channels are ticked, and takes the window's height where it needs it.
+        let stays = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        MenuButton::new("Channels").config(stays).ui(ui, |ui| {
+            let mut names: Vec<String> = self.channels.iter().map(|c| c.name.clone()).collect();
+            for (c, name) in typed {
+                names[c] = name;
+            }
+            let below = ui.ctx().content_rect().bottom() - ui.cursor().top();
+            let most = (below - 24.0).max(280.0);
             egui::ScrollArea::vertical()
-                .max_height(280.0)
+                .max_height(most)
+                // A menu offers its contents less than the window has.
+                .min_scrolled_height(most)
                 .show(ui, |ui| {
                     let (trace_order, lane_order) = (self.ordered(analog), self.ordered(lane));
                     if !trace_order.is_empty() {
@@ -733,7 +728,7 @@ impl Capture {
                             .filter_map(|&index| {
                                 let shown = self.traces.iter().find(|row| row.channel == index);
                                 let mut visible = shown.is_some();
-                                ui.checkbox(&mut visible, &self.channels[index].name);
+                                ui.checkbox(&mut visible, &names[index]);
                                 visible.then(|| {
                                     shown.copied().unwrap_or_else(|| TraceState::new(index))
                                 })
@@ -760,7 +755,7 @@ impl Capture {
                         listed = true;
                         ui.label(title);
                         for (&index, visible) in kept {
-                            ui.checkbox(visible, &self.channels[index].name);
+                            ui.checkbox(visible, &names[index]);
                         }
                     }
                     self.lanes = (lane_order.iter().zip(shown))
@@ -984,11 +979,8 @@ impl Capture {
     /// was pressed on it.
     pub fn capture_bar(&mut self, ui: &mut egui::Ui) -> Option<Pressed> {
         let selection = self.state.selection.clone();
-        let carries = self.carried().is_some();
         match &mut self.stage {
-            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => {
-                shaping.bar(ui, selection, carries)
-            }
+            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => shaping.bar(ui, selection),
             Stage::Saved(saved) => saved.bar(ui),
             Stage::Recording => None,
         }
@@ -1024,15 +1016,14 @@ impl Capture {
     }
 
     /// Saves the shaped capture to `destination` on a worker, `progress` counting its passes, with
-    /// the sidecar it carries bundled in it where `bundle`: the list's settings, or, where they
-    /// are what the first conversion took, a copy of its recording. A merge's recordings are
+    /// the notes and decoders on it: the list's settings, or, where they are what the first
+    /// conversion took, a copy of its recording. A merge's recordings are
     /// merged with the list's settings, the generator files it bundles named after
     /// `destination`, as `tickwave merge` names them after its output.
     pub fn start_save(
         &mut self,
         ctx: &egui::Context,
         destination: PathBuf,
-        bundle: bool,
         progress: Arc<Progress>,
     ) {
         if let Stage::Merge { merging, shaping } = &mut self.stage {
@@ -1063,7 +1054,6 @@ impl Capture {
                 let carry = carried.map(|carrying| Carry {
                     carrying,
                     kept: shaping.kept(&chosen),
-                    bundle,
                 });
                 shaping.save(ctx, chosen, carry, first, destination, progress)
             }
@@ -1125,8 +1115,11 @@ impl Capture {
     /// The list under the view while the capture is shaped. A channel taken shows in the view,
     /// one not taken doesn't. The recording of a merge whose Remove was pressed, by its place.
     pub fn capture_list(&mut self, ui: &mut egui::Ui, palette: &Palette) -> Option<usize> {
+        // The view's height, over the list as it stands.
+        let list = capture_list::Drawn::load(ui.ctx()).height;
+        let measured = self.measurements_space(ui, palette, ui.available_height() - list);
         let shaping = self.stage.shaping_mut()?;
-        let (taken, remove) = shaping.list(ui, palette);
+        let (taken, remove) = shaping.list(ui, palette, measured);
         let changed = !taken.is_empty();
         for (channel, taken) in taken {
             self.set_shown(channel, taken);
@@ -1319,6 +1312,15 @@ impl Capture {
         self.decoding.decode.as_mut()?.1.panel.take_export()
     }
 
+    /// The room the Measurements panel takes under the plot in a view `height` tall: none closed.
+    fn measurements_space(&self, ui: &egui::Ui, palette: &Palette, height: f32) -> f32 {
+        if !self.measurements.open {
+            return 0.0;
+        }
+        let line = measurements::row_height(ui, palette);
+        self.measurements.height(line, MOST * height) + ui.spacing().item_spacing.y
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         self.watch_busy(ui.ctx());
         if let Some(shaping) = self.stage.shaping() {
@@ -1329,12 +1331,7 @@ impl Capture {
             ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
         );
         let most = MOST * ui.available_height();
-        let measurements_space = if self.measurements.open {
-            let line = measurements::row_height(ui, palette);
-            self.measurements.height(line, most) + ui.spacing().item_spacing.y
-        } else {
-            0.0
-        };
+        let measurements_space = self.measurements_space(ui, palette, ui.available_height());
         let readout_space = readout_height + ui.spacing().item_spacing.y + measurements_space;
         // With no channel shown there is no graph to take it.
         let press = self.press.take();
@@ -1421,6 +1418,7 @@ impl Capture {
                 };
                 let shown = Graph::shown(&response);
                 self.folding.folded = shown.as_ref().and_then(|s| s.persistence.clone());
+                self.last_trim = shown.as_ref().and_then(|s| s.last_trim);
                 if let Some(shown) = shown {
                     scroll_names(ui, &shown);
                     if let Some(change) = shown.shape_change {
@@ -1539,6 +1537,13 @@ impl Capture {
             Some(v) => (v.cursor.is_some(), v.span.is_some()),
             None => (a.is_some(), self.state.selection.is_some()),
         };
+        // The trim just made, which Clear takes back before the marks.
+        let trim = self.last_trim.map(|c| {
+            let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
+            let name = (typed.into_iter().find(|n| n.0 == c))
+                .map_or_else(|| self.channels[c].name.clone(), |n| n.1);
+            format!("Clear the trim of {name}")
+        });
         // Whether `copied` will hold a line: the cursor line needs A, and with A unplaced the
         // panel's only line is the selection's.
         let copyable = cursor || (open && span);
@@ -1588,16 +1593,17 @@ impl Capture {
             }
             if ui
                 .add_enabled(
-                    cursor || span,
+                    cursor || span || trim.is_some(),
                     egui::Button::new("Clear").min_size(egui::vec2(button_width, height)),
                 )
-                .on_hover_text("Clear cursors and selection")
+                .on_hover_text(trim.as_deref().unwrap_or("Clear cursors and selection"))
                 .clicked()
             {
-                match view {
-                    // The view's own marks, which the graph clears as it takes the key (E4).
-                    Some(_) => self.press = Some(egui::Key::Escape),
-                    None => {
+                match (&view, &trim) {
+                    // The view's own marks, which the graph clears as it takes the key (E4), or the
+                    // trim just made, which it takes back.
+                    (Some(_), _) | (_, Some(_)) => self.press = Some(egui::Key::Escape),
+                    (None, None) => {
                         self.cursors.clear();
                         self.state.selection = None;
                     }

@@ -81,12 +81,13 @@ fn unit_of<'h>(header: &'h Header, name: &str) -> Result<Option<&'h str>, String
     }
 }
 
-/// Whether `name` can name a series: lower-case ASCII letters, digits and `_`, starting with a
-/// letter, at most `NAME_BYTES`, as a role's name.
+/// Whether `name` can name a series: lower-case ASCII letters, digits, `_` and `-`, starting with a
+/// letter, at most `NAME_BYTES`. A page's `series` and a chart's `colour` take the same letters
+/// (web/src/tokens.ts).
 fn series_fits(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
         && name.len() <= NAME_BYTES
 }
 
@@ -133,8 +134,8 @@ pub(super) fn look(fields: &serde_json::Map<String, Value>, channel: &str) -> Re
         Some(Value::String(s)) if series_fits(s) => Some(s.clone()),
         Some(_) => {
             return Err(who(&format!(
-                "a series is lower-case letters, digits and '_', starting with a letter, at most \
-                 {NAME_BYTES} bytes"
+                "a series is lower-case letters, digits, '_' and '-', starting with a letter, at \
+                 most {NAME_BYTES} bytes"
             )));
         }
     };

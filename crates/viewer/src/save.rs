@@ -28,7 +28,7 @@ use crate::carry::{self, Axis, Kept, Note, Saved};
 use crate::convert::Progress;
 use crate::merge::Input;
 use crate::sidecar::Sidecar;
-use crate::source::{Hand, Item, Source};
+use crate::source::{Item, Source};
 
 /// The capture a recording was converted from, kept for Save to convert again: its reader, and
 /// the files it reads.
@@ -114,17 +114,15 @@ pub struct Carrying {
     pub header: Arc<Header>,
 }
 
-/// What Save carries, the channels it keeps, by their names in the capture, and whether the
-/// recording it writes bundles the sidecar (Save with its sidecar).
+/// What Save carries, and the channels it keeps, by their names in the capture.
 pub struct Carry {
     pub carrying: Carrying,
     pub kept: Vec<(String, Kept)>,
-    pub bundle: bool,
 }
 
 /// What Save writes: `chosen` from `origin`, or, where `first` holds the first conversion's
 /// recording and what it found, that recording as it is; with the notes and decoders `carry`
-/// carries, where there are any, in a new sidecar beside it or bundled in it.
+/// carries, where there are any, in a sidecar bundled in it.
 pub struct Plan {
     pub origin: Arc<Origin>,
     pub chosen: Chosen,
@@ -182,51 +180,35 @@ pub fn save(
         return Err(Error::Stopped.to_string());
     }
     let written = Source::File(out.path().to_owned());
-    let bundle = carry.as_ref().is_some_and(|c| c.bundle);
     // Notes that can't be carried leave the recording saved, and the bar says why.
-    let (text, said) = match carry {
-        Some(carry) => {
-            let bytes = written.bytes().map_err(|e| could_not(&e))?;
-            let header = (annotation_bundle::footer(&*bytes).map_err(|e| could_not(&e))?).header;
-            carried_or_said(carry, &header, &name)
-        }
-        None => (None, None),
-    };
-    let sidecar = Sidecar::adjacent(&destination);
-    match (&text, bundle) {
-        (Some(text), true) => {
-            let bytes = written.bytes().map_err(|e| could_not(&e))?;
-            let id = (annotation_bundle::footer(&*bytes).map_err(|e| could_not(&e))?)
-                .header
-                .content_id;
-            let files = BTreeMap::from([(crate::source::filename(&sidecar), text.clone())]);
+    let mut said = None;
+    let mut sidecar = None;
+    if let Some(carry) = carry {
+        let bytes = written.bytes().map_err(|e| could_not(&e))?;
+        let header = (annotation_bundle::footer(&*bytes).map_err(|e| could_not(&e))?).header;
+        let (text, words) = carried_or_said(carry, &header, &name);
+        said = words;
+        sidecar = text.map(|text| (header.content_id, text));
+    }
+    match sidecar {
+        Some((id, text)) => {
+            let sidecar = crate::source::filename(&Sidecar::adjacent(&destination));
             let bundled = Staged::replacing(&destination)
                 .map_err(Into::into)
-                .and_then(|out| annotation_bundle::bundled(&written, out, id, files))
-                .map_err(|e| format!("{name} couldn't be saved with its sidecar: {e}"))?;
+                .and_then(|out| {
+                    let files = BTreeMap::from([(sidecar, text)]);
+                    annotation_bundle::bundled(&written, out, id, files)
+                })
+                .map_err(|e| format!("{name} couldn't be saved with what's on it: {e}"))?;
             if cancelled.load(Ordering::Relaxed) {
                 return Err(Error::Stopped.to_string());
             }
             bundled.place().map_err(|e| could_not(&e))?;
         }
-        _ => out.place().map_err(|e| could_not(&e))?,
+        None => out.place().map_err(|e| could_not(&e))?,
     }
-    // A sidecar carried and not bundled opens with the recording, saved nowhere yet; a bundled
-    // one is the recording's own.
-    let open = |hand| Capture::open_source(ctx, Source::File(destination.clone()), hand);
-    let capture = match text.filter(|_| !bundle) {
-        Some(text) => {
-            let hand = Hand::Read(Arc::new(Sidecar {
-                path: sidecar,
-                hand: text.clone(),
-                files: Vec::new(),
-            }));
-            let mut capture = open(Some(hand)).map_err(|f| f.words())?;
-            capture.carry_in(text);
-            capture
-        }
-        None => open(None).map_err(|f| f.words())?,
-    };
+    let capture =
+        Capture::open_source(ctx, Source::File(destination), None).map_err(|f| f.words())?;
     Ok(Written {
         capture,
         took: took_words,
@@ -321,7 +303,7 @@ fn carried_or_said(
     })
 }
 
-/// The new sidecar of the recording `header` describes, named `recording`, holding what `carry`
+/// The sidecar of the recording `header` describes, named `recording`, holding what `carry`
 /// carries of the capture's notes and decoders, and what Save says of them; no sidecar where
 /// nothing was carried.
 fn carried(
@@ -329,11 +311,7 @@ fn carried(
     header: &Header,
     recording: &str,
 ) -> Result<(Option<String>, Option<String>), String> {
-    let Carry {
-        carrying,
-        kept,
-        bundle,
-    } = carry;
+    let Carry { carrying, kept } = carry;
     let Carrying { hand, header: from } = carrying;
     let resolved = annotations::resolve_lenient(&hand, &[], &from, None);
     let own = |id: &str| (resolved.annotations.iter()).find(|a| a.source.is_none() && a.id == id);
@@ -372,7 +350,7 @@ fn carried(
         length: header.length,
     };
     let c = carry::carry(&notes, &tables, &saved);
-    let said = carry::carried_text(&c, bundle);
+    let said = carry::carried_text(&c);
     if c.fields.is_empty() && c.decode.is_empty() {
         return Ok((None, said));
     }
@@ -411,7 +389,6 @@ mod tests {
         let carry = Carry {
             carrying,
             kept: Vec::new(),
-            bundle: false,
         };
         let said = "The notes on the capture couldn't be carried: `annotation` is not an array of \
                     `[[annotation]]` tables, which is what the editor edits";

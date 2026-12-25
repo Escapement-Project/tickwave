@@ -141,7 +141,8 @@ page shares one source per URL.
 `tickwave.js` registers a loader for `.tickwave` URLs, in any case, and for local files made into
 URLs with `registerFile(file)`. A loader registered later is asked first. While the page loads, a
 URL no loader takes waits for one; after that, it's refused (`TickwaveNoLoader`). Each recording is
-opened once, in one worker that holds the WASM module.
+opened once, in the page's one worker, which compiles the WASM module once and gives each recording
+an instance of its own.
 
 - The footer comes first, by HTTP Range: the file's last 32 KiB (`bytes=-32768`), then the rest of
   the footer if it's longer. It holds the header, the top of each channel's index, and each
@@ -183,10 +184,17 @@ opened once, in one worker that holds the WASM module.
 - An address on the page's own site can lead to a recording on another site. A read from the end
   then fails, as it takes a preflight, and the file is read from its start, as any on another site.
 - A local file reads through `File.slice`.
-- The recordings on a page keep 192 MiB between them. Seven eighths hold what they decoded, blocks
-  and index pages, in one cache that lets go of the least recently used first, whichever
-  recording's it is. The last eighth holds the bytes they read, an even share each, so what the
-  cache let go of decodes again without another request while its bytes are still there.
+- The recordings on a page keep 192 MiB between them (`src/wasm/instances.ts`). Each may keep up to
+  one level, the highest at which they fit, so a small one keeps all it needs and the large ones
+  share the rest evenly. Seven eighths of a recording's part hold what it decoded, blocks and index
+  pages, and the least recently used goes first. The last eighth holds the bytes it read, so what was
+  let go of decodes again without another request while its bytes are still there.
+- An instance's memory only grows, and comes back when the instance is dropped. A recording that no
+  element has shown for 10 s drops its own. Where a page's instances take more than twice what the
+  recordings may keep, or number more than 64, those used longest ago are dropped too. The worker
+  keeps each recording's footer, so the next read makes a new instance without asking for it again.
+- A fault inside the decoder ends the read it happens in (`TickwaveFault`), and that recording's
+  instance. The next read of the recording has a new one, and the page's others go on as they were.
 - An aborted request stops at once. A read it started goes on, and its bytes are kept, so a request
   that takes its place, as a view's next window takes its last one's, finds them there, or shares
   the read while it's under way. Bytes that don't decode are let go of, and the next request reads
@@ -197,9 +205,10 @@ opened once, in one worker that holds the WASM module.
 The module reads a span through `crates/view`, as the native viewer does, and a bundled sidecar's
 annotations with it. A request asks it for an answer; where it lacks bytes it names every range it
 can tell it needs, and the worker (`src/wasm/opened.ts`) reads those, hands them in and asks again.
-It keeps each annotation part it has read for as long as the recording is open, outside
-`cacheBytes`, and refuses a read that would take them past 256 MiB. Each answer for annotations
-holds all of those read so far.
+An instance keeps each annotation part it has read, outside `cacheBytes`, and refuses a read that
+would take them past 256 MiB; a new instance reads them again when annotations are next asked for.
+Each answer for annotations holds all of those read so far, and the page has one list of them for
+every element that shows the recording.
 
 `scripts/answers.ts` records what one build answers over a set of recordings, with the ranges and
 round trips each answer took, and checks another build against the record:
@@ -215,16 +224,16 @@ Of annotations asked for together, a request may also answer as it would after a
 since each finds the parts another has read.
 
 An element's `annotations` attribute names a sidecar's TOML file. The worker fetches it and the
-files it includes, relative to its URL, while the recording's footer comes, and resolves them with
-the Rust core once both are in. Without the attribute, a recording with a bundled sidecar uses that,
-read from the file when a view first asks for it. A view draws before its annotations come, with
-room kept for their lane, and once they've come, a lane with none on the channels shown says so. A
-sidecar's problems go to the console and to a short notice in the element, and the recording still
-draws. Past 100 of them, the console gets the rest in one message. A sidecar of a later minor
-version than this reader knows (ANNOTATIONS.md, "Versions") reads as far as this reader can, and
-what it leaves out goes to the console and to the notice too, without a `tickwave-error`. A notice
-shows a problem before a note. A notice goes with its cause, so a new recording or sidecar starts
-without the last one's.
+files it includes, each by its name beside that file, while the recording's footer comes, and
+resolves them with the Rust core once both are in. Without the attribute, a recording with a bundled
+sidecar uses that, read from the file when a view first asks for it. A view draws before its
+annotations come, with room kept for their lane, and once they've come, a lane with none on the
+channels shown says so. A sidecar's problems go to the console and to a short notice in the element,
+and the recording still draws. Past 100 of them, the console gets the rest in one message. A sidecar
+of a later minor version than this reader knows (ANNOTATIONS.md, "Versions") reads as far as this
+reader can, and what it leaves out goes to the console and to the notice too, without a
+`tickwave-error`. A notice shows a problem before a note. A notice goes with its cause, so a new
+recording or sidecar starts without the last one's.
 
 Resolved annotations keep the sidecar's order: the hand-written file's, then each included file's.
 That order says which kind a view steps through first, while the lane and the stepping sort by time
@@ -437,10 +446,10 @@ tell a match from a view whose footer never came.
 |---|---|
 | `src` | the recording's URL |
 | `annotations` | its sidecar's TOML file. Without it, a recording with a bundled sidecar shows that |
-| `channels` | the channels to show, by name, in order. Without it, those the sidecar's stored view names (ANNOTATIONS.md, "The stored view"), or else all of them. The view then goes as far as the furthest of them ends |
-| `window` | what an open view shows first: two times (`"317.8 ms 318.0 ms"`), an annotation's id, or a decoded item's citation. Without it, the stored view's span, or else the whole capture |
+| `channels` | the channels to show, by name, in order: the names with spaces between them (`"SWCLK SWDIO"`), or a JSON list of them, which a name that holds a space needs (`'["CLK", "I (verge)"]'`). A name that starts with `[` goes in a list too. Without it, those the sidecar's stored view names (ANNOTATIONS.md, "The stored view"), or else all of them. The view then goes as far as the furthest of them ends |
+| `window` | what an open view shows first: two times (`"317.8 ms 318.0 ms"`), an annotation's id, or a decoded item's citation. A text that's none of these changes nothing, and the view's notice says so, as it says that a window starts past the recording's end. Without it, the stored view's span, or else the whole capture |
 | `open` | open the view |
-| `series` | a series name, such as `verge`: the traces take `--series-verge`. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
+| `series` | a series name, such as `verge`: the traces take `--series-verge`. Lower-case letters, digits, `_` and `-`, starting with a letter. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
 | `download` | a Download control in the summary: a link to the recording, or, with `annotations`, a button that lists the recording and its sidecar's files to download (below) |
 | `values` | `fit`: each analog row's scale fits the values in view, and follows them as the window moves or data arrives. The scales take no wheel, pinch, drag, double click or key, and aren't Tab stops; a drag on a trace moves along the capture only, and Fit the whole capture fits time only. Without it, or with any other value, the scales take the gestures below. Set or removed at any time; removed, each scale keeps the range it shows |
 | `shaping` | the reader can move, trim and reorder the channels, as on the Open page ([Shaping a recording](#shaping-a-recording)). Without it, there are no grips or bars, and no room kept for them |
@@ -595,11 +604,13 @@ at each. That value is the sample whose time holds the cursor, to the digit one 
 Where samples were lost or the instrument paused there is none, and the readout shows a dash. Where
 the recording gives the channel no unit, its line says "no unit". The readout also gives each
 digital channel's pulse at cursor A, with the figures the pointer gives. With B placed, it gives
-each digital channel's periods between the cursors, with the figures a selection gives for one
-channel (below). From the view's first layout, the readout keeps room for cursor A's line, with
-Clear and a tap's words. The lines a cursor or a selection adds under it grow the readout the first
-time they come, and it keeps the most it has been, so after that no readout, and no Clear, moves
-anything under the view. In a view the page gives a height, that first line comes out of the plot's.
+how far each analog channel's value at B lies from its value at A, to the coarser of the two
+readings' last digits, and each digital channel's periods between the cursors, with the figures a
+selection gives for one channel (below). A period that ends on the later cursor counts. From the
+view's first layout, the readout keeps room for cursor A's line, with Clear and a tap's words. The
+lines a cursor or a selection adds under it grow the readout the first time they come, and it keeps
+the most it has been, so after that no readout, and no Clear, moves anything under the view. In a
+view the page gives a height, that first line comes out of the plot's.
 
 A drag along the time axis, or a Shift-drag anywhere on the plot, selects a span, and a plain drag
 on the plot moves along the capture. A Shift-press that moves less than a drag's few pixels is a
@@ -1020,7 +1031,7 @@ hiding, it doesn't sweep again. A reader who prefers reduced motion sees it draw
 | `src`, `annotations`, `channels`, `series` | as for `<tickwave-view>` |
 | `annotation` | the annotation to show, by id, or a decoded item's citation. Set it to switch |
 | `persistence` | the id of one of the sidecar's persistence views, to show in place of the annotation (below). It wins over `annotation`. Set, changed or removed at any time |
-| `pad` | room either side of the span: a share of it (`"10%"`, `6%` by default) or a time. None with `persistence` |
+| `pad` | room either side of the span: a share of it (`"10%"`, `6%` by default) or a time. A text that's neither leaves the default, and the inset's notice says so. None with `persistence` |
 | `scale` | a fixed time scale, such as `"50 ns/px"`, so insets side by side compare. With `persistence`, the window the inset shows first: as much time as the plot's width holds at that scale, centred on the anchor, or slid along to lie inside the table's `around` where centring would cross it. Where `around` is shorter than that, the inset shows all of `around`, at the scale it fits |
 | `sweep` | `off` to draw at once. A persistence view never sweeps |
 | `for` | the id of a `<tickwave-view>` to open at a note |

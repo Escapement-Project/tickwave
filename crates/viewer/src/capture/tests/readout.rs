@@ -195,19 +195,24 @@ fn the_readouts_lines_on_energy() {
         )
         .unwrap()
     };
-    let analog = |c: &ChannelInfo, at: f64, to: f64| {
-        let (fa, fb, fd) = (figure(at, c), figure(to, c), figure(to - at, c));
-        format!("{} A {fa} B {fb} Δ {fd}", c.name)
+    let analog = |c: &ChannelInfo, at: f64, to: f64, delta: &str| {
+        let (fa, fb) = (figure(at, c), figure(to, c));
+        format!("{} A {fa} B {fb} Δ {delta}", c.name)
     };
     let power = |(v, i): (u64, u64)| (v * i) as f64 * 1e-12;
     let mut want = vec![
         "A 500.00\u{a0}µs B 1.00000\u{a0}ms Δt 500.00\u{a0}µs (2.00000\u{a0}kHz)".to_owned(),
-        analog(&v, a.0 as f64 * 1e-3, b.0 as f64 * 1e-3),
-        analog(&i, a.1 as f64 * 1e-9, b.1 as f64 * 1e-9),
-        analog(&p, power(a), power(b)),
+        // 3,297 and 3,291 mV. 1,250,950 and 1,500,900 nA read to four figures, 1 µA, and so does
+        // what lies between them. P states no figures, so it reads to its step.
+        analog(&v, a.0 as f64 * 1e-3, b.0 as f64 * 1e-3, "−6\u{a0}mV"),
+        analog(&i, a.1 as f64 * 1e-9, b.1 as f64 * 1e-9, "250\u{a0}µA"),
+        analog(&p, power(a), power(b), "815.079750\u{a0}µW"),
         "range low at least 5.00000\u{a0}ms".into(),
         "under_range low at least 3.12500\u{a0}ms".into(),
-        "DIO0 low at least 1.04167\u{a0}ms".into(),
+        // From the second edge of its pulse at tick 0.
+        "DIO0 low 1.04167\u{a0}ms 1/width 960.000\u{a0}Hz period 2.08333\u{a0}ms 480.000\u{a0}Hz \
+         duty 50.0000\u{a0}%"
+            .into(),
         "range from A to B fewer than two rising edges".into(),
         "under_range from A to B fewer than two rising edges".into(),
         "DIO0 from A to B fewer than two rising edges".into(),
@@ -525,7 +530,7 @@ fn each_readout_line_is_a_live_region() {
 /// Over a span holding a gap, the readout says so beside the lane's edges, its periods and its
 /// periods from A to B: middle-gap's A, a 10 µs clock from 400 µs not known from 600 to
 /// 700 µs, holds 20 edges from 500 µs to the gap and 39 from 705 µs to 900 µs, and 9 periods
-/// before the gap and 18 after.
+/// before the gap and 18 after, or 19 with the one that ends on cursor B.
 #[test]
 fn a_gap_in_the_span_is_said() {
     let mut capture = Scene::measured(
@@ -534,19 +539,61 @@ fn a_gap_in_the_span_is_said() {
         500_000..900_000,
         egui::vec2(1400.0, 900.0),
     );
-    let a = "count 27 min 10.000\u{a0}µs median 10.000\u{a0}µs max 10.000\u{a0}µs clock \
-        100.0000\u{a0}kHz mean of 27 periods 1 gap in span";
+    let a = |n: u32| {
+        format!(
+            "count {n} min 10.000\u{a0}µs median 10.000\u{a0}µs max 10.000\u{a0}µs clock \
+             100.0000\u{a0}kHz mean of {n} periods 1 gap in span"
+        )
+    };
     let lines = capture.settled();
     assert_eq!(
         lines[3..],
         [
-            format!("A from A to B {a}"),
+            format!("A from A to B {}", a(28)),
             "B from A to B fewer than two rising edges".into(),
             "Selection 500.000\u{a0}µs to 900.000\u{a0}µs Δt 400.000\u{a0}µs".into(),
             "A 59 edges, 1 gap in span B 0 edges".into(),
-            format!("Periods of A {a}"),
+            format!("Periods of A {}", a(27)),
         ]
     );
+    // Cursors on two rises ten periods apart, then one with B where the gap starts: it isn't
+    // between them, and A's last rise before it is at 590 µs.
+    let mut between = |a, b| {
+        capture.cursors.clear();
+        capture.cursors.place_at(a);
+        capture.cursors.place_at(b);
+        capture.settled().swap_remove(3)
+    };
+    let line = between(410_000, 510_000);
+    assert!(
+        line.contains("count 10 min") && line.ends_with("mean of 10 periods"),
+        "{line}"
+    );
+    let line = between(500_000, 600_000);
+    assert!(
+        line.contains("count 9 min") && line.ends_with("mean of 9 periods"),
+        "{line}"
+    );
+}
+
+/// Over a pause nothing is measured: no charge, energy or integral, as no least or mean.
+#[test]
+fn an_integral_over_nothing_measured_reads_none() {
+    let mut capture = Scene::energy(egui::vec2(1400.0, 1200.0));
+    capture.measurements.open = true;
+    capture.cursors.clear();
+    capture.state.selection = Some(1_800_000..1_900_000);
+    let lines = capture.settled();
+    let analog: Vec<&String> = lines.iter().filter(|l| l.contains(" samples ")).collect();
+    let none = |name: &str, integral: &str| {
+        format!("{name} samples 0 min {NONE} mean {NONE} max {NONE} {integral} {NONE}")
+    };
+    let want = [
+        none("V", "integral"),
+        none("I", "charge"),
+        none("P", "energy"),
+    ];
+    assert_eq!(analog, want.iter().collect::<Vec<_>>());
 }
 
 /// paged-gaps' A has 100 gaps, its list in pages: from 10 µs to 50 µs it rises at 12 µs to

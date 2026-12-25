@@ -298,6 +298,56 @@ fn a_name_typed_shows_in_the_view() {
     assert!(top(&quiet(&mut app, &ctx), "Move analog_0").is_some());
 }
 
+/// The Channels menu lists a capture's channels under the names typed for them, and stays open as
+/// they're ticked.
+#[test]
+fn the_channels_menu_lists_the_names_typed_and_stays_open() {
+    let (ctx, mut app) = shaped();
+    type_into(&mut app, &ctx, "Name for analog_0", "VTREF");
+    press(&mut app, &ctx, "Channels");
+    let boxes = |app: &mut App| -> Vec<String> {
+        (nodes(app, &ctx).into_iter())
+            .filter(|n| n.role == egui::accesskit::Role::CheckBox && !n.label.starts_with("Take "))
+            .map(|n| n.label)
+            .collect()
+    };
+    let listed = boxes(&mut app);
+    assert!(listed.contains(&"VTREF".into()), "{listed:?}");
+    assert!(!listed.contains(&"analog_0".into()), "{listed:?}");
+    for name in ["analog_1", "digital_4_0"] {
+        let tick = (nodes(&mut app, &ctx).into_iter())
+            .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == name)
+            .unwrap();
+        click(&mut app, &ctx, tick.rect.center());
+        assert_eq!(boxes(&mut app), listed, "open after {name}");
+    }
+    press(&mut app, &ctx, "Channels");
+    let seen = quiet(&mut app, &ctx);
+    assert_eq!(top(&seen, "Move digital_4_0"), None, "ticked off");
+}
+
+/// Opening Measurements over a capture takes its room from the list under the view, and the rows
+/// stay where they were; closed, the list has it back.
+#[test]
+fn measurements_take_their_room_from_the_list() {
+    let (ctx, mut app) = shaped();
+    let places = |app: &mut App| -> Vec<f32> {
+        let seen = quiet(app, &ctx);
+        (["Move analog_0", "Move analog_1", "Move digital_4_0"].iter())
+            .map(|m| top(&seen, m).unwrap())
+            .collect()
+    };
+    let height = || crate::capture_list::Drawn::load(&ctx).height;
+    let before = places(&mut app);
+    let list = height();
+    press(&mut app, &ctx, "Measurements");
+    assert_eq!(places(&mut app), before, "open");
+    assert!(height() < list);
+    press(&mut app, &ctx, "Measurements");
+    assert_eq!(places(&mut app), before, "closed");
+    assert_eq!(height(), list);
+}
+
 /// Trim to the selection with nothing selected says to select a span first; with a span
 /// selected, every channel keeps the span where the view draws it, a moved channel's moved with
 /// it, and the Time fields show it.
@@ -683,6 +733,47 @@ fn trimming(
     }
     kept.dedup();
     kept
+}
+
+/// Clear, off with nothing to clear, takes back the trim a bar just made, and the channel's Time in
+/// the list with it.
+#[test]
+fn clear_takes_back_the_trim_just_made() {
+    const BAR: &str = "Start of what is kept of digital_4_0";
+    let (ctx, mut app) = shaped();
+    let c = channel(&app, "digital_4_0");
+    let clear = |app: &mut App| {
+        let nodes = nodes(app, &ctx);
+        let clear = node(&nodes, "Clear");
+        (clear.rect.center(), clear.off)
+    };
+    assert!(clear(&mut app).1, "nothing to clear");
+    quiet(&mut app, &ctx);
+    let bar = node(&nodes(&mut app, &ctx), BAR).rect.center();
+    let button = |at, pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let to = bar + egui::vec2(80.0, 0.0);
+    for events in [
+        vec![egui::Event::PointerMoved(bar)],
+        vec![button(bar, true)],
+        vec![egui::Event::PointerMoved(to)],
+        vec![button(to, false)],
+    ] {
+        frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+    }
+    assert!(shape(&app).keep(c).is_some());
+    let (at, off) = clear(&mut app);
+    assert!(!off);
+    crate::testing::click(at)
+        .into_iter()
+        .for_each(|e| frame(&mut app, &ctx, e, false, None).drop_without_applying_deltas());
+    quiet(&mut app, &ctx);
+    assert_eq!(shape(&app).keep(c), None);
+    assert!(clear(&mut app).1, "and nothing left to clear");
 }
 
 /// A trim bar's drag starts the decode again once, at its let-go, and its keys held once, at their

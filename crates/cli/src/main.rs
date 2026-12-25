@@ -167,8 +167,8 @@ enum Command {
     },
     /// Write a recording again with blocks of the usual size, as one a recorder flushed often
     /// needs. The copy holds the same content, with the same id, and is checked before it is
-    /// written. A recording cut off before its end is finished as `repair` would finish it, and
-    /// each annotation generator's file goes beside the copy.
+    /// written. A recording cut off before its end is finished as `repair` would finish it, but the
+    /// copy alone holds its annotations: `repair` also writes each generator's file beside it.
     Recut {
         input: PathBuf,
         #[arg(short, long)]

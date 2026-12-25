@@ -2,6 +2,7 @@
 // holds the WASM module. The worker starts when something first needs a recording.
 
 import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type CoreAnnotation, type DeclaredOverlay, type DeclaredPersistence, type Sidecar, type StoredView, type Waiting } from "../annotations.ts";
+import { fileNameOf } from "../names.ts";
 import type { Role } from "../roles.ts";
 import type { PeriodStats } from "../readouts.ts";
 import type { BundledRead, Loader } from "../registry.ts";
@@ -117,8 +118,7 @@ export class WasmSource implements Source {
   /** The recording's file name, for the sidecar's `recording` check. */
   get fileName(): string | null {
     if (this.#file) return this.#file.name;
-    const last = new URL(this.#url!).pathname.split("/").pop();
-    return last ? decodeURIComponent(last) : null;
+    return fileNameOf(new URL(this.#url!)) || null;
   }
 
   /** Opens the recording in the worker once; a failed open is tried again on the next call. */
@@ -138,6 +138,11 @@ export class WasmSource implements Source {
 
   info(signal?: AbortSignal): Promise<RecordingInfo> {
     return signal ? Promise.race([this.#open(), abortOf(signal)]) : this.#open();
+  }
+
+  close(): void {
+    // Of one never opened, or whose open failed, there is nothing to let go of.
+    if (this.#info) call<void>({ op: "close", key: this.#key }).catch(() => {});
   }
 
   prefetch(): Promise<void> {

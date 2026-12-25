@@ -197,7 +197,10 @@ reads the recording takes the measure over each item's span, on the channel boun
 same way an inset takes an annotation's `measure` ([ANNOTATIONS.md,
 "Measures"](ANNOTATIONS.md#measures)). The same fences leave out a stretched period, and the figure
 keeps to the digits the recording supports, so an item and an annotation over the same span read the
-same figure.
+same figure. An item's span is in the ticks of the source its analysis reads, and its edges are
+those in that span. On a source shortened by a stretch, two of those ticks can share one of the
+recording's, and an annotation, whose span is in the recording's ticks, can hold an edge more or
+less.
 
 A kind of a stacked analysis measures a port of the wire analysis at its chain's root, as SWD's
 sessions measure SWCLK. Binding it is refused where that analysis has no such port, or leaves it
