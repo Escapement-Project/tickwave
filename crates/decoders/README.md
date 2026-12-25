@@ -460,6 +460,6 @@ cargo run --release -p escapement-tickwave-decoders --example cjtag_check -- cap
   pass.
 
 The tests run every stack, the UART, I2C and CAN on seeded random wires and through the host, and
-`fuzz/` has a target for each stack, one for the UART and one for I2C. CAN has none yet. I2C's and
-CAN's wires are all synthetic: their tests hold them to what the nodes were told to send. CAN rests
-on ISO 11898-1 alone, and has read no real bus.
+`fuzz/` has a target for each stack, the UART, I2C and CAN. I2C's and CAN's wires are all synthetic:
+their tests hold them to what the nodes were told to send. CAN rests on ISO 11898-1 alone, and has
+read no real bus.

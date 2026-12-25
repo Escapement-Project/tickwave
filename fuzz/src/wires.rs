@@ -32,10 +32,10 @@ pub struct Case {
 }
 
 #[derive(Clone)]
-struct Line {
-    initial: bool,
-    edges: Vec<Tick>,
-    gaps: Vec<Span>,
+pub(crate) struct Line {
+    pub initial: bool,
+    pub edges: Vec<Tick>,
+    pub gaps: Vec<Span>,
 }
 
 impl Line {
@@ -86,12 +86,12 @@ impl Line {
 /// line of port `without`.
 #[derive(Clone)]
 pub(crate) struct Wires {
-    lines: Vec<Line>,
-    end: Tick,
-    reversed: bool,
-    without: Option<u8>,
+    pub lines: Vec<Line>,
+    pub end: Tick,
+    pub reversed: bool,
+    pub without: Option<u8>,
     /// The most ticks it gives a read of those at which something happens, whatever it's asked for.
-    most: usize,
+    pub most: usize,
 }
 
 impl Source for Wires {
@@ -167,6 +167,10 @@ impl Source for Wires {
             .collect()
     }
 
+    fn fork(&self) -> Option<Box<dyn Source>> {
+        Some(Box::new(self.clone()))
+    }
+
     /// Ticks of a nanosecond, so time settings bind.
     fn tick(&self) -> Option<TickLength> {
         Some(TickLength {
@@ -211,7 +215,7 @@ pub(crate) fn source(lines: &[LineIn], end: u16) -> Wires {
 
 /// The case's wires for `ports` lines, giving as many ticks a read as its window says, from the
 /// local start it asks for.
-fn wires(c: &Case, ports: usize, without: Option<u8>) -> InputSpec {
+pub(crate) fn wires(c: &Case, ports: usize, without: Option<u8>) -> InputSpec {
     let mut lines: Vec<Line> = c.lines.iter().take(ports).map(Line::from).collect();
     while lines.len() < ports {
         lines.push(Line {
@@ -379,7 +383,7 @@ pub fn swd_with(c: &Case, mode: &Mode) {
 
 /// Chains a JTAG case is cut by: none, one TAP, a few short ones, and two with a 4-bit TAP
 /// nearest TDO, which JTAG-DP and ADIv5 are stacked on.
-const CHAINS: [&[u8]; 6] = [&[], &[1], &[2, 1], &[1, 1, 1], &[4], &[4, 1]];
+pub(crate) const CHAINS: [&[u8]; 6] = [&[], &[1], &[2, 1], &[1, 1, 1], &[4], &[4, 1]];
 
 /// The analyses `jtag_with` adds at most, in order.
 pub const JTAG_STACK: usize = 3;

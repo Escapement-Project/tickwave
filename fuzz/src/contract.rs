@@ -8,11 +8,12 @@
 use crate::wires::{self, LineIn, Wires};
 use arbitrary::{Arbitrary, Result, Unstructured};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Refusal, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element,
+    AnalysisId, Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element,
     ElementType, Factory, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, Keeping,
     KindDecl, KindId, LinkDecl, LinkId, LinkTo, Mode, Need, Out, PULSE_AT_LEAST, Raw, Reason, Ref,
-    Role, Schema, SeqId, Setting, Source, SourceError, Span, StackedDecoder, Status, Stop, Tick,
-    TickLength, Time, UpstreamDecl, Val, Window, WindowId, Wire, WireDecoder, field, name, seq,
+    Refusal, Role, Schema, SeqId, Setting, Source, SourceError, Span, StackedDecoder, Status, Stop,
+    Tick, TickLength, Time, UpstreamDecl, Val, Window, WindowId, Wire, WireDecoder, field, name,
+    seq,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -738,7 +739,7 @@ fn items(h: &Host, a: AnalysisId) -> Vec<String> {
 }
 
 /// All that a run came to.
-fn came_to(h: &Host, a: AnalysisId) -> impl PartialEq + std::fmt::Debug + use<> {
+pub(crate) fn came_to(h: &Host, a: AnalysisId) -> impl PartialEq + std::fmt::Debug + use<> {
     let (left, total) = h.left_open(a);
     let left = (left.to_vec(), total);
     let stopped = h.stopped(a).cloned();
@@ -767,7 +768,7 @@ pub fn run(case: &Case) {
 }
 
 /// Holds the items of window chain `w`, over `window`, to those `whole`'s pass has there: how many.
-fn holds_the_passs(
+pub(crate) fn holds_the_passs(
     h: &Host,
     w: WindowId,
     window: Span,

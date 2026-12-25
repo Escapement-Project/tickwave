@@ -519,6 +519,13 @@ fn main() {
     for k in 0..48 {
         c.put("contract", &format!("noise-{k}"), &noise(k + 1, 4096));
     }
+    // Those that send something, from streams short enough that a part of them is no more of it.
+    for target in ["decode_can", "decode_swd_sent", "decode_windows"] {
+        for k in 0..64 {
+            let len = [100, 200, 400][k as usize % 3];
+            c.put(target, &format!("noise-{k}"), &noise(k + 1, len));
+        }
+    }
     // The structured targets', from no fixture: a few lengths of a fixed stream each.
     let noise: Vec<(String, Vec<u8>)> = (NOISE.iter().enumerate())
         .map(|(k, &len)| (format!("noise-{len}"), noise(k as u64 + 1, len)))
