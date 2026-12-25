@@ -581,8 +581,13 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     };
     let channels = (names.iter())
         .map(|n| {
-            rec.channel(n)
-                .with_context(|| format!("{}: no channel {n:?}", path.display()))
+            rec.channel(n).with_context(|| {
+                let has: Vec<&str> = rec.channels().iter().map(|c| &*c.name).collect();
+                format!(
+                    "{}: no channel {n:?}; the recording has {has:?}",
+                    path.display()
+                )
+            })
         })
         .collect::<Result<Vec<_>>>()?;
     // Ctrl-C ends the process, before anything is written: the image goes out whole once drawn.

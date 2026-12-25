@@ -680,6 +680,9 @@ For Rust hosts, `Recipe::bind_rest` binds what it can and says what it left out,
 
 `tickwave convert` and `tickwave verify --against` name the `.sr` or `.vcd` file they can't read.
 
+`tickwave render --channel`, given a name the recording has no channel by, lists the channels it
+has.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a
