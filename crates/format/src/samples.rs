@@ -251,36 +251,44 @@ pub fn decode_from(
                     .collect(),
             )
         }
-        AnalogCoding::Int(int) => {
-            let width = int.planes();
-            let codes = from_planes(section, count, width, from)?;
-            if int.signed {
-                // Sign-extended from the top stored bit, then held to the coding's bits.
-                let spare = 64 - 8 * width as u32;
-                let codes: Vec<i64> = codes
-                    .into_iter()
-                    .map(|c| ((c << spare) as i64) >> spare)
-                    .collect();
-                // A code its bits hold has the sign bit's value in every bit above them, so
-                // with a negative one's bits turned over none is set from the top bit up.
-                let all = codes.iter().fold(0, |a, &c| a | (c ^ (c >> 63)));
-                if all >> (int.bits - 1) != 0
-                    && let Some(c) = codes.iter().find(|&&c| !int.holds(i128::from(c)))
-                {
-                    return Err(format!("code {c} lies outside {} signed bits", int.bits));
-                }
-                Values::I64(codes)
-            } else {
-                let all = codes.iter().fold(0, |a, &c| a | c);
-                if all.checked_shr(u32::from(int.bits)).unwrap_or(0) != 0
-                    && let Some(c) = codes.iter().find(|&&c| !int.holds(i128::from(c)))
-                {
-                    return Err(format!("code {c} is wider than {} bits", int.bits));
-                }
-                Values::U64(codes)
-            }
-        }
+        AnalogCoding::Int(int) => whole_numbers(section, count, int, from)?,
     })
+}
+
+/// `decode_from` where the samples are whole numbers.
+fn whole_numbers(
+    section: &[u8],
+    count: usize,
+    int: IntCoding,
+    from: usize,
+) -> Result<Values, String> {
+    let width = int.planes();
+    let codes = from_planes(section, count, width, from)?;
+    if int.signed {
+        // Sign-extended from the top stored bit, then held to the coding's bits.
+        let spare = 64 - 8 * width as u32;
+        let codes: Vec<i64> = codes
+            .into_iter()
+            .map(|c| ((c << spare) as i64) >> spare)
+            .collect();
+        // A code its bits hold has the sign bit's value in every bit above them, so
+        // with a negative one's bits turned over none is set from the top bit up.
+        let all = codes.iter().fold(0, |a, &c| a | (c ^ (c >> 63)));
+        if all >> (int.bits - 1) != 0
+            && let Some(c) = codes.iter().find(|&&c| !int.holds(i128::from(c)))
+        {
+            return Err(format!("code {c} lies outside {} signed bits", int.bits));
+        }
+        Ok(Values::I64(codes))
+    } else {
+        let all = codes.iter().fold(0, |a, &c| a | c);
+        if all.checked_shr(u32::from(int.bits)).unwrap_or(0) != 0
+            && let Some(c) = codes.iter().find(|&&c| !int.holds(i128::from(c)))
+        {
+            return Err(format!("code {c} is wider than {} bits", int.bits));
+        }
+        Ok(Values::U64(codes))
+    }
 }
 
 /// How a derived channel's samples follow from its operands' (FORMAT.md, "Derived channels"):
