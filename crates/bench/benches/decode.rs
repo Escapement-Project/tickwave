@@ -1,5 +1,6 @@
 //! Decoding and drawing decoded output, as instructions and estimated cycles under Callgrind, on
-//! synthetic lines: no recording, no file and no query thread, so a count is the pattern's alone.
+//! synthetic lines: no recording, no file and no query thread, so a count is the pattern's alone. The
+//! one that reads recordings is `recording_session`.
 //!
 //! - `swd_session`: SWD, ADIv5 and MEM-AP over 2,000 transfers through the host, from windows already
 //!   built: the per-transfer path from framing to admission and what is stacked on it.
@@ -23,6 +24,10 @@
 //! - `i2c_session`: I2C over 400 reads of eight registers, 4,400 bytes, at 400 kHz and 1 MHz, with
 //!   pulses under 50 ns passed over and with none: per byte, its edges and its item. And with a
 //!   short pulse at each of SCL's rises, so that every frame is read again for the edges that count.
+//! - `recording_session`: a whole forward pass over a recording in memory, its blocks read and its
+//!   channels' edges merged as in a viewer: SWD, ADIv5 and MEM-AP over 2,000 transfers, JTAG, JTAG-DP,
+//!   ADIv5 and MEM-AP over 400 accesses, and a UART over 4,000 bytes. The sessions above take windows
+//!   already built, so this one alone shows what reading the edges costs.
 //! - `track_frame`: one egui frame, its shapes built and tessellated, of an SWD track over those
 //!   transfers, zoomed in on six of them with labels and parts, on half of one with its bits, and
 //!   zoomed out on all of them as density bins; and of the cJTAG track over its session, zoomed in
@@ -34,21 +39,26 @@
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::ops::Range;
+use std::sync::Arc;
 
 use egui::{Pos2, RawInput, Rect, vec2};
 use escapement_tickwave_bench::{
-    cjtag_wires, i2c_wires, jtag_wires, log_text, uart_edges, uart_text,
+    SWD_WIRES_HZ, cjtag_wires, digital_declaration, digital_file, i2c_wires, jtag_wires, log_text,
+    swd_wires, uart_edges, uart_text,
 };
+use escapement_tickwave_decode::recipe::{Binding, Recipe};
 use escapement_tickwave_decode::{
     Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Schema, Setting, Source, SourceError,
     Span, Status, Store, Tick, TickLength, Time, Window, name,
 };
+use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
 use escapement_tickwave_present as present;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::{Cache, Recording};
 use gungraun::prelude::*;
 use gungraun::{Callgrind, FlamegraphConfig};
 
@@ -770,6 +780,70 @@ fn summary_rows(
     (schema, items)
 }
 
+/// A UART's line at the decoder's own rate, 115,200 baud.
+const UART: &str = r#"
+[[decode]]
+id = "uart"
+decoder = "uart"
+version = 1
+inputs = { line = "TX" }
+"#;
+
+/// `recipe` over a recording at `hz` of the lines `names`, their edges `lines` up to `end`, keeping
+/// no items and tallying them, as a viewer's pass does. Only the recording's index is read yet.
+fn over_recording(
+    names: &[&str],
+    hz: u64,
+    lines: &[Vec<Tick>],
+    end: Tick,
+    recipe: &str,
+) -> Binding {
+    let file = digital_file(digital_declaration(names, hz, "t", 6), lines, end);
+    let r = Arc::new(Recording::open(Arc::new(file), Cache::new(8 << 20)).unwrap());
+    let recipe = Recipe::parse(recipe).unwrap();
+    let bound = recipe.bind(&registry(), &r, &[], HostOptions::default());
+    let mut bound = bound.unwrap();
+    for a in &bound.analyses {
+        bound.host.tally(a.id);
+    }
+    bound
+}
+
+fn swd_recording(_: ()) -> Binding {
+    let (lines, end) = swd_wires(2_000);
+    let recipe = include_str!("../../decoders/recipes/swd.toml");
+    over_recording(&["SWCLK", "SWDIO"], SWD_WIRES_HZ, &lines, end, recipe)
+}
+
+fn jtag_recording(_: ()) -> Binding {
+    let (lines, end) = jtag_wires(400);
+    let names = ["TCK", "TMS", "TDI", "TDO"];
+    let recipe = include_str!("../../decoders/recipes/jtag-adi.toml");
+    over_recording(&names, TICKS_A_SECOND, &lines, end, recipe)
+}
+
+fn uart_recording(_: ()) -> Binding {
+    let (edges, end) = uart_text(4_000);
+    // A recording's line is low at its start, and a UART's idles high.
+    let edges = [vec![0], edges].concat();
+    over_recording(&["TX"], TICKS_A_SECOND, &[edges], end, UART)
+}
+
+#[library_benchmark]
+#[bench::swd(args = ((),), setup = swd_recording, teardown = decoded::<1_990>)]
+#[bench::jtag(args = ((),), setup = jtag_recording, teardown = decoded::<390>)]
+#[bench::uart(args = ((),), setup = uart_recording, teardown = decoded::<4_000>)]
+fn recording_session(mut b: Binding) -> Binding {
+    b.host.run_until(|_| false).unwrap();
+    black_box(b)
+}
+
+/// That the wires' own decoder gave at least `LEAST` items, so the count is of a pass that decoded.
+fn decoded<const LEAST: usize>(mut b: Binding) {
+    let items = b.host.closed(b.analyses[0].id).len();
+    assert!(items >= LEAST, "{items} items");
+}
+
 library_benchmark_group!(
     name = decode,
     benchmarks = [
@@ -784,6 +858,7 @@ library_benchmark_group!(
         uart_measured,
         uart_sparse,
         i2c_session,
+        recording_session,
         track_frame,
         driver_paint,
         summary_rows

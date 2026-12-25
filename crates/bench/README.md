@@ -23,6 +23,8 @@ has cost a round of measurement on full-size captures:
   rate measured, and over 2,000 single bytes far apart, read as a viewer reads;
 - I2C over 4,400 bytes at 400 kHz and 1 MHz, with short pulses passed over and with none, and with
   one to pass over at each clock;
+- a whole decode of a recording in memory, its blocks read and its edges merged: SWD, JTAG and a
+  UART, SWD and JTAG with what stacks on them;
 - the same 4,000 bytes read by a small UART on the decoder contract alone, with no host behind it;
 - the rows of summary kinds a crowded track draws among 100,000 summaries;
 - a frame of egui's graph, a decode's tracks and the paint of who drives each wire included, that
