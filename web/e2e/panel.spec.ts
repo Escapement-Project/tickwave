@@ -1534,6 +1534,65 @@ test("the List's span is decoded again for the analysis it lists once the select
   await expect(body.locator(".tab-note")).toHaveText("");
 });
 
+/** A page's change of a view: another recipe, or its channels moved. */
+type Changing = { recipe?: string; shape?: Record<string, { offset: number }> };
+
+/** The rows tab `tab` shows over `src` once `first`, then `change` where given, are made, scrolled to
+ * `top` in between; the List's over a selection. The rows before the change, and what reads them. */
+async function rowsAfter(page: Page, src: string, tab: "list" | "text", top: number, first: Changing, change: Changing | null) {
+  const make = (view: Locator, c: Changing) =>
+    view.evaluate((v, c) => {
+      const w = v as unknown as { recipe: string; shape: unknown };
+      if (c.recipe !== undefined) w.recipe = c.recipe;
+      if (c.shape !== undefined) w.shape = c.shape;
+    }, c);
+  const view = await open(page, `src=${src}&shaping`);
+  await make(view, first);
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length), { timeout: 20_000 }).toBeGreaterThan(0);
+  await settled(view);
+  const box = (await view.locator(".plot").boundingBox())!;
+  await page.keyboard.down("Shift");
+  await page.mouse.move(box.x + box.width * 0.2, box.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.9, box.y + 20, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await panelButton(view).click();
+  await view.locator(`[role=tab][data-tab=${tab}]`).click();
+  const body = view.locator(".panel .body");
+  if (tab === "list") await body.locator("select[data-key=span]").selectOption("selection");
+  await expect(body.locator(".rows .row").nth(3)).toBeVisible({ timeout: 20_000 });
+  await expect(body.locator(".tab-note")).toHaveText("");
+  const rows = body.locator(".rows");
+  await rows.evaluate((r, top) => void (r.scrollTop = top), top);
+  const read = () => rows.evaluate((r) => ({ rows: [...r.querySelectorAll(".row")].map((x) => x.textContent!), note: r.parentElement!.querySelector(".tab-note")!.textContent, top: r.scrollTop }));
+  // The rows are drawn for where it is scrolled to at its next frame.
+  await expect.poll(() => rows.evaluate((r) => Math.floor(r.scrollTop / 18) * 18 - r.querySelector<HTMLElement>(".row")!.offsetTop)).toBe(0);
+  const before = await read();
+  expect(before.top).toBe(top);
+  if (change) await make(view, change);
+  return { before, read };
+}
+
+const uart = (data: number) => `[[decode]]\nid = "tx"\ndecoder = "uart"\nversion = 1\ninputs = { line = "TX" }\nsettings = { data = ${data} }\n`;
+const MEM =
+  '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n' +
+  '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n\n' +
+  '[[decode]]\nid = "mem"\ndecoder = "mem-ap"\nversion = 1\ninputs = { accesses = { analysis = "adi" } }\n';
+for (const [what, src, tab, first, change] of [
+  ["the List over the selection is read again after a setting changes", "fixtures/uart.tickwave", "list", { recipe: uart(8) }, { recipe: uart(7) }],
+  ["the List over the selection is read again after a channel moves", "fixtures/uart.tickwave", "list", { recipe: uart(8) }, { shape: { TX: { offset: 50_000 } } }],
+  // Its tracks count the items there, so the decode holds the window for the Text alone.
+  ["the Text of a window too full to draw is read again after its channels move", LONG, "text", { recipe: MEM }, { shape: { SWCLK: { offset: 1_000_000 }, SWDIO: { offset: 1_000_000 } } }],
+] as [string, string, "list" | "text", Changing, Changing][])
+  test(`${what}, as in a view opened so, and stays where it was scrolled to`, async ({ page, context }) => {
+    test.skip(!existsSync(src), "scripts/generate.ts writes the recording");
+    const fresh = await rowsAfter(await context.newPage(), src, tab, 60, { ...first, ...change }, null);
+    const live = await rowsAfter(page, src, tab, 60, first, change);
+    expect(live.before.rows).not.toEqual(fresh.before.rows);
+    await expect.poll(live.read, { timeout: 10_000 }).toEqual(fresh.before);
+  });
+
 test("on a view with no annotations, the stepper comes with a selection and holds its width as the selected item's kind changes", async ({ page }) => {
   const view = await open(page, `src=fixtures/identify-swd.tickwave&window=${READ.start}%20${READ.end}`);
   const swd = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';

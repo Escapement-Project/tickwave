@@ -63,8 +63,8 @@ export type DecodeTarget = { readonly url: string; readonly tail?: FileTail } | 
 export interface DecodeHooks {
   /** What the tracks draw changed. */
   changed(): void;
-  /** The analyses as bound changed, or every pass is over. */
-  decoders?(): void;
+  /** The recipe or the shape changed (`changed`), or every pass is over. */
+  decoders?(changed: boolean): void;
   /** The passes' progress, or the line on the decode record, changed. */
   progressed?(): void;
   /** An alias's state changed. */
@@ -367,11 +367,11 @@ export class ViewDecode {
       this.#listing = p.listing;
       this.#finding = p.finding;
       this.#hooks.progressed?.();
-      if (!was && this.over) this.#hooks.decoders?.();
+      if (!was && this.over) this.#hooks.decoders?.(false);
       this.#askAgain();
     } else if (p.push === "decoders") {
       this.#setAnalyses(p.analyses);
-      this.#hooks.decoders?.();
+      this.#hooks.decoders?.(true);
     } else if (p.push === "aliases") {
       if (this.#aliases) this.#aliases = withChanged(this.#aliases, p.changed);
       this.#hooks.aliased?.();
@@ -487,7 +487,7 @@ export class ViewDecode {
       this.#setAnalyses(analyses);
       // The settings arrive before the worker pushes the window it decoded with them.
       this.#awaitingRedraw = true;
-      this.#hooks.decoders?.();
+      this.#hooks.decoders?.(true);
       return true;
     } finally {
       this.#changes--;

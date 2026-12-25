@@ -300,12 +300,12 @@ export class Decoding {
         this.#panel.progressed();
         this.#dialog.refresh();
       },
-      decoders: () => {
+      decoders: (changed) => {
         if (this.#decode !== decode) return;
         // What was drawn before a change of the analyses stands for none of them now, and a track
         // being moved was placed among analyses that may be others now.
         plot.decoded = { ...plot.decoded, kept: decode.kept, paint: decode.paint, preview: null };
-        this.#tracksOf(decode);
+        this.#tracksOf(decode, changed);
         this.placeTrackNames();
         void this.#reselect(decode);
         this.#panel.analysesChanged();
@@ -396,10 +396,13 @@ export class Decoding {
   /** The tracks laid out again where the analyses changed: one added, left out or bound afresh,
    * as `recipe` can make them. The selection and the panel's analyses keep what they stood for,
    * at its place now, where it is still bound; the panel keeps its tab. */
-  #tracksOf(decode: ViewDecode): void {
+  #tracksOf(decode: ViewDecode, changed: boolean): void {
     const plot = this.#plot;
     const specs = decode.specs;
-    if (JSON.stringify([specs, decode.order]) === JSON.stringify([plot.decoded.specs, plot.decoded.order])) return;
+    if (JSON.stringify([specs, decode.order]) === JSON.stringify([plot.decoded.specs, plot.decoded.order])) {
+      if (changed) this.#panel.decodeChanged();
+      return;
+    }
     const ids = (decode.analyses?.analyses ?? []).map((a) => a.id);
     const was = this.#trackIds;
     const place = (k: number): number | null => {

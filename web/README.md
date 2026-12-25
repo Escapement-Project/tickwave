@@ -773,12 +773,13 @@ string or a log read from the target reads as it is. So do a UART's bytes, in th
 sent them. A line ends at a newline, shown as `\n` with a carriage return before it left out. Any
 other byte that doesn't print shows as an escape: `\r`, `\t` or its hex, as `\x1b`. A line longer
 than the panel is wide goes on in the rows under it, which give no time. Where the tracks count the
-window's items, the decode decodes the window for the Text alone, once it has stood still for 250 ms,
-as it does a span for the List and within the same bound. It decodes for one of the two at a time:
-the List's span is decoded again when its tab comes back. Text's ⋯ menu copies the
-text whole, a line a line, its start's time then its text, tab-separated, or downloads the same as
-`mem.txt`, named after the analysis's id. What the tabs say of the items comes from the decode, as
-the native renderer's panel has it.
+window's items, the decode decodes the window for the Text alone, once it has stood still for 250
+ms, as it does a span for the List and within the same bound. It decodes for one of the two at a
+time: the List's span is decoded again when its tab comes back. After a change in the decoder
+dialog, or of a channel's place in time, both are read again, and keep their rows until the new ones
+are in. Text's ⋯ menu copies the text whole, a line a line, its start's time then its text,
+tab-separated, or downloads the same as `mem.txt`, named after the analysis's id. What the tabs say
+of the items comes from the decode, as the native renderer's panel has it.
 
 The decoders are set in the decoder dialog, which opens over the page. The toolbar's ⋯ menu holds
 Add decoder…, after Fit and the zoom steps, and a decoded track's name opens its analysis's dialog.

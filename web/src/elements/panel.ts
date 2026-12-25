@@ -484,6 +484,16 @@ export class DecodePanel {
     if (!this.el.hidden) this.#render();
   }
 
+  /** The recipe or the shape changed with the same analyses bound: the decode let go of the List's
+   * span and the Text's window, and decodes them again. What the List and the Text show is read
+   * again under the rows drawn, which keep their place; a find starts over by itself. */
+  decodeChanged(): void {
+    this.#spanFor = null;
+    this.#noWindow();
+    if (this.#spanAt && this.#listShown() && this.#box.value === "") this.#askSpan(true);
+    else if (!this.#found) this.#again();
+  }
+
   /** The analyses as bound changed: Selected says where to add a decoder while none is bound. */
   analysesChanged(): void {
     if (this.#tab === "selected" && !this.el.hidden && !this.#selected) this.#renderSelected();
@@ -976,8 +986,8 @@ export class DecodePanel {
   }
 
   /** Asks the decode for the List's span over the analysis listed; once it is listed, or too
-   * large, the List shows it. */
-  #askSpan(): void {
+   * large, the List shows it: where it is `kept`, under the rows drawn until then. */
+  #askSpan(kept = false): void {
     const at = this.#spanAt;
     if (!at) return;
     const seq = ++this.#spanSeq;
@@ -988,7 +998,8 @@ export class DecodePanel {
         if (seq !== this.#spanSeq) return;
         this.#spanState = got;
         if (got?.state === "dropped") this.#toWindow();
-        if (this.#listShown()) this.#relist();
+        if (kept && got?.state === "listed") this.#again();
+        else if (this.#listShown()) this.#relist();
       },
       () => {
         if (seq !== this.#spanSeq) return;
