@@ -328,6 +328,9 @@ channel in a capture's list, or the one a page's `names` gives it, and the last 
 counts: `top.SDA` is SDA. Where one input still needs a channel and one channel is left, it starts
 there. For Rust hosts, `Recipe::on_channels` takes the name each channel shows under.
 
+In the native viewer, "Add decoder…" puts the keyboard in its find field, so you can type a decoder's
+name at once, and its box is as tall as its list, where Cancel stood far below it.
+
 In the native viewer, the panel's List and Text stay inside the panel. A label too long for its row
 ends in "…", and a long line of text goes on in the rows under it. Beside the plot, the panel takes a
 third of the window, from 360 to 480 points, as a page's does. For Rust hosts, `Panel::width_beside`

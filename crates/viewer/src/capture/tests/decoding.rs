@@ -500,6 +500,19 @@ fn add_decoder_with_no_decode_opens_the_dialog_in_one_press() {
         );
         std::thread::sleep(Duration::from_millis(2));
     }
+    // What is typed goes to the list, with no press on its field, and Cancel stays by the list.
+    capture.drawn(vec![]);
+    let nodes = capture.drawn(vec![]);
+    let last = at(&nodes, "Clock").y;
+    let cancel = at(&nodes, "Cancel").y;
+    assert!(
+        cancel - last < 200.0,
+        "Cancel at {cancel}, a choice at {last}"
+    );
+    capture.drawn(vec![egui::Event::Text("uart".to_owned())]);
+    let nodes = capture.drawn(vec![]);
+    assert!(nodes.iter().any(|(l, _)| l == "UART"), "{nodes:?}");
+    assert!(nodes.iter().all(|(l, _)| l != "Clock"), "{nodes:?}");
 }
 
 /// identify-swd with its decoders and no decode record: the line above the plot says so in

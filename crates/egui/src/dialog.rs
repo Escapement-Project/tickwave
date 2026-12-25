@@ -314,6 +314,7 @@ impl<'a> Dialog<'a> {
             }
         }
         let mut opening = std::mem::take(&mut self.state.opening);
+        let was_opening = opening;
         let screen = ctx.content_rect();
         let width = (screen.width() - 2.0 * GUTTER).min(WIDTH);
         let frame = Frame::popup(&ctx.global_style())
@@ -339,7 +340,8 @@ impl<'a> Dialog<'a> {
                 // The room under its top, not the height it last had, which an area keeps for its
                 // content: else a page taller than the one before scrolls in the old one's height.
                 ui.set_max_height(room);
-                ScrollArea::vertical()
+                let measures = ui.is_sizing_pass();
+                let act = ScrollArea::vertical()
                     .max_height(room)
                     .auto_shrink([false, true])
                     .show(ui, |ui| match self.state.form.take() {
@@ -350,13 +352,16 @@ impl<'a> Dialog<'a> {
                         }
                         None => self.add_page(ui, stack, add, &mut opening),
                     })
-                    .inner
+                    .inner;
+                (act, measures)
             });
+        // A pass that only measured it drew nothing to take the focus: the next one gives it.
+        self.state.opening |= was_opening && shown.inner.1;
         // A dropdown open as the frame began takes Escape itself; else Escape cancels.
         let escaped = shown.is_top_modal
             && !shown.any_popup_open
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        match shown.inner {
+        match shown.inner.0 {
             Act::Cancel => self.state.close(),
             Act::Keep if escaped => self.state.close(),
             Act::Keep => {}
@@ -501,10 +506,13 @@ impl<'a> Dialog<'a> {
             .collect();
         self.cited(ui, &orphans);
         let mut act = Act::Keep;
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("Cancel").clicked() {
-                act = Act::Cancel;
-            }
+        // In a row of its own: laid out from the right alone, it would take all the room left.
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Cancel").clicked() {
+                    act = Act::Cancel;
+                }
+            });
         });
         act
     }
