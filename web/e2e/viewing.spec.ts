@@ -125,7 +125,8 @@ test("tells the span selected and the cursors placed, and none before", async ({
   const { server, view } = await served(page);
   const before = await server.shows();
   expect([before.selection, before.cursors, before.item]).toEqual([null, [null, null], null]);
-  const box = (await view.locator(".plot").boundingBox())!;
+  // Its canvas ends with the time axis.
+  const box = (await view.locator(".plot canvas").boundingBox())!;
   const x = (part: number) => box.x + box.width * part;
   await page.mouse.click(x(0.5), box.y + 30);
   await expect.poll(async () => (await server.shows()).cursors[0]).not.toBeNull();
