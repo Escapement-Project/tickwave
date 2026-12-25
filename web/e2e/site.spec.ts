@@ -995,22 +995,23 @@ test("a doc's links to the site's own pages and files are relative, so they work
   }
 });
 
-test("the page Elements opens with draws all four elements, from the release's files", async ({ page }) => {
+test("the page Elements opens with works as it's copied, from the release's files and the site's recording", async ({ page }) => {
   await page.goto(`${SITE}docs/elements.html`);
   const shown = await page.locator(".doc pre > code.language-html").first().textContent();
-  // The doc names the files of the version built, which this build's stand in for here.
+  // The doc names the files of the version built and a recording of the site's, which this build's
+  // stand in for here.
+  const PUBLISHED = "https://escapement-project.github.io/tickwave/";
   const version = /^version = "(.*)"$/m.exec(readFileSync("../crates/cli/Cargo.toml", "utf8"))![1];
-  const release = `https://escapement-project.github.io/tickwave/v${version}/`;
+  const release = `${PUBLISHED}v${version}/`;
   expect(shown).toContain(release);
-  await page.route(`**${SITE}fixtures/example.html`, (r) => r.fulfill({ contentType: "text/html", body: shown!.replaceAll(release, "/dist/") }));
-  await page.route(`**${SITE}fixtures/figure1.chart.json`, (r) => r.fulfill({ path: "fixtures/figure1.chart.json" }));
-  await page.goto(`${SITE}fixtures/example.html`);
+  const body = shown!.replaceAll(release, "/dist/").replaceAll(PUBLISHED, SITE);
+  expect(body).not.toContain("https://");
+  await page.route(`**${SITE}example.html`, (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.goto(`${SITE}example.html`);
   await expect(page.locator("tickwave-view .facts")).toContainText("SWCLK, SWDIO");
-  await expect(page.locator("body > tickwave-inset")).toContainText("Reading the debug port's ID register");
-  await expect(page.locator("tickwave-chart svg").first()).toBeVisible();
   const reference = page.locator("tickwave-ref");
   await reference.hover();
-  await expect(reference.locator(".pop")).toBeVisible();
+  await expect(reference.locator("tickwave-inset")).toContainText("Reading the debug port's ID register");
   await reference.click();
   await expect(page.locator("tickwave-view")).toHaveAttribute("open", "");
 });

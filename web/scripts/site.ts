@@ -252,7 +252,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "in-your-page",
     name: "Elements",
     markdown: section("web/README.md", "The elements"),
-    description: "tickwave's elements: attributes, methods, events, parts and custom properties.",
+    description: "Putting a recording in a page you're writing: a page to copy, what to do when nothing shows, and every attribute, style and event.",
     source: "web/README.md#the-elements",
   },
   {
