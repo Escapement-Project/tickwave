@@ -1,4 +1,4 @@
-// Makes what the figures of site/how-it-works/ draw from a real recording, and holds the
+// Makes what the figures of site/docs/how-it-works.md draw from real recordings, and holds the
 // fetching figure's rules to what the web reader asks for. Run from web/, with the WebAssembly
 // built, giving the folder that holds the recordings of
 // https://github.com/Escapement-Project/mculink-recordings:
@@ -40,6 +40,10 @@ function example(crate: string, files: string[], args: (dir: string) => string[]
 const OSCAN1 = join(from, "gcc-oscan1-probe-rs.tickwave");
 const [drawn] = example("escapement-tickwave-format", ["oscan1.bin"], (dir) => [OSCAN1, "TCKC", join(dir, "oscan1.bin"), "652ms", "14885ms", "22090ms", "26690ms", "28720ms"]);
 writeFileSync(join(data, "oscan1.bin.gz"), gzipSync(drawn, { level: 9 }));
+
+const SWD = join(from, "gcc-swd-reads.tickwave");
+const [passage] = example("escapement-tickwave-decoders", ["stack.json"], (dir) => [SWD, dir, "392705800", "392727950"]);
+writeFileSync(join(data, "stack.json.gz"), gzipSync(passage, { level: 9 }));
 
 // ---- What the reader asks for, view by view ----
 

@@ -1297,6 +1297,10 @@ async function howItWorks(page: Page, face: Face): Promise<void> {
     // Its requests land over the simulated link.
     await page.waitForTimeout(2000);
   }, ["The whole file would take 10.7 s"]);
+  await figure("stack", (f) => f.locator("input").evaluate((e: HTMLInputElement) => {
+    e.value = String(Math.round(0.8 * Number(e.max)));
+    e.dispatchEvent(new Event("input"));
+  }), ["No address was on the wire"]);
 }
 
 /** Each page's figures, by its name under site/docs/img. Name pages after the script's arguments to

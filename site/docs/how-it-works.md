@@ -2,12 +2,12 @@
 
 A logic capture can hold hundreds of millions of edges. tickwave opens one in a web page, shows all
 of it at once, zooms to a single edge, and decodes any moment of it, without reading most of the
-file. This page is about the ideas behind that: summaries at every scale, and an index at the end
-of the file.
+file. This page is about the ideas behind that: summaries at every scale, an index at the end of
+the file, and decoders that read each other's items.
 
 Each figure here draws a real recording, and you can take hold of it. On GitHub the figures are
-stills, and each leads to the live one. [The recording format](../../FORMAT.md) is
-the exact account.
+stills, and each leads to the live one. [The recording format](../../FORMAT.md) and
+[Decoding](../../DECODING.md) are the exact accounts.
 
 ## Drawing 200 million edges
 
@@ -57,12 +57,34 @@ index's page, and one for what it points to. The reader also takes a view's widt
 which is why a short pan asks for nothing. Ranges within 512 bytes of each other share a request, as
 the bytes between them cost less than another trip.
 
+## Decoders that read each other
+
+A protocol is often several, one on top of another. A debug probe reading a target's memory sends
+SWD transfers. Some of those are accesses to a debug port, as ADIv5 defines them, and some of those
+accesses, through a memory access port, are reads and writes of memory.
+
+tickwave has a decoder for each. SWD's decoder reads the wires and gives transfers. ADIv5's never
+sees a wire: it reads the transfers, and gives accesses. MEM-AP's reads the accesses, and gives
+memory reads and writes. A decoder keeps in mind only what its own layer needs. Slide along the wire,
+and watch each one wait for the one above it.
+
+[![Two wires, SWCLK and SWDIO, with rows under them for SWD's transfers, ADIv5's accesses and MEM-AP's memory reads, and what each decoder holds at that moment](img/how-it-works/stack-day.webp)](https://escapement-project.github.io/tickwave/docs/how-it-works.html#figure-stack)
+
+Two things here are invisible on the wire. A read of memory gets its value in the *next* transfer,
+so an access stays open until that one ends. And the later reads carry no address at all: the target
+steps it by 4 after each, because of a setting written milliseconds earlier. A layer that only
+remembers such things can stay small.
+
+Each item keeps links to what it was made from. Select one in the figure to follow them back down to
+the bits. The viewer does the same with a decoded item, and
+[Writing a decoder](../../DECODING.md#writing-a-decoder) shows how one is made.
+
 ## Where the figures' data comes from
 
-The recording is gcc-oscan1-probe-rs, from the Escapement Project's
+The recordings are gcc-oscan1-probe-rs and gcc-swd-reads, from the Escapement Project's
 [mculink-recordings](https://github.com/Escapement-Project/mculink-recordings), under CC BY 4.0. The
-figures carry cut-down copies: overview levels and a few short stretches of edges. tickwave's
-own reader made them, with
+figures carry cut-down copies: overview levels and a few short stretches of edges from the first, and
+decoded items from the second. tickwave's own reader and decoders made them, with
 [`web/scripts/how-it-works.ts`](../../web/scripts/how-it-works.ts). That script also checks that the
 fetching figure asks for the same bytes as the real web reader. Where a figure simplifies something,
 it says so under itself.

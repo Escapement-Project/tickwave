@@ -897,7 +897,7 @@ test("the page Elements opens with draws all four elements, from the release's f
   await expect(page.locator("tickwave-view")).toHaveAttribute("open", "");
 });
 
-const EXPLORERS = ["drawing", "fetching"];
+const EXPLORERS = ["drawing", "fetching", "stack"];
 
 /** The page of the interactive figures, each of them started. */
 async function explorers(page: Page): Promise<(name: string) => Locator> {
@@ -960,6 +960,16 @@ test("How it works: each figure answers the reader, and a plain wheel scrolls th
   for (let i = 0; i < 6; i++) await page.keyboard.press("+");
   await expect(part("fetching", "total")).not.toHaveText("36.2 KB");
   await expect(part("fetching", "open-n")).toHaveText("0");
+
+  // Decoders: nothing decoded at the start, a memory read further on.
+  const scrub = (share: number) => part("stack", "scrub").evaluate((e: HTMLInputElement, share) => {
+    e.value = String(Math.round(share * Number(e.max)));
+    e.dispatchEvent(new Event("input"));
+  }, share);
+  await scrub(0);
+  await expect(part("stack", "why")).toContainText("Nothing decoded yet");
+  await scrub(0.8);
+  await expect(part("stack", "why")).toContainText("read 0x00001C08 = 21014798");
 });
 
 test("How it works: nothing in a figure moves as its values change", async ({ page }) => {
@@ -987,6 +997,45 @@ test("How it works: nothing in a figure moves as its values change", async ({ pa
     for (let i = 0; i < 9; i++) for (const name of ["drawing", "fetching"]) await still(name, `zoom ${i}`, () => figure(name).getByRole("button", { name: "Zoom in" }).click());
     for (const [name, canvas] of [["drawing", "trace"], ["fetching", "view"]]) for (const k of ["ArrowRight", "ArrowLeft", "-"]) await still(name, k, () => key(name, canvas, k));
     await still("fetching", "opened again", () => figure("fetching").getByRole("button", { name: "Open it again" }).click());
+    for (let share = 0; share <= 20; share++) {
+      await still("stack", `${share} of 20 along`, () => figure("stack").locator('[data-part="scrub"]').evaluate((e: HTMLInputElement, share) => {
+        e.value = String((share / 20) * Number(e.max));
+        e.dispatchEvent(new Event("input"));
+        return new Promise((done) => requestAnimationFrame(done));
+      }, share));
+    }
+  }
+});
+
+test("How it works: the wires follow the pointer, pixel for pixel, and don't step from item to item", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const figure = await explorers(page);
+  for (const [name, canvas, y] of [["stack", "tracks", 34]] as const) {
+    const wires = figure(name).locator(`[data-part="${canvas}"]`);
+    await wires.scrollIntoViewIfNeeded();
+    /** A row of the clock's wire. */
+    const row = () => wires.evaluate((el: HTMLCanvasElement, y) => new Promise<number[]>((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const scale = el.width / el.clientWidth;
+      const { data } = el.getContext("2d")!.getImageData(0, Math.round(y * scale), el.width, 1);
+      done(Array.from({ length: el.width }, (_, x) => data[4 * x]));
+    }))), y);
+    const box = (await wires.boundingBox())!;
+    await page.mouse.move(box.x + 300, box.y + y);
+    await page.mouse.down();
+    // Past what tells a drag from a tap.
+    await page.mouse.move(box.x + 305, box.y + y);
+    let before = await row();
+    for (let k = 1; k <= 8; k++) {
+      await page.mouse.move(box.x + 305 + 3 * k, box.y + y);
+      const after = await row();
+      const by = Math.round((3 * after.length) / box.width);
+      const [from, to] = [Math.round(after.length * 0.1), Math.round(after.length * 0.6)];
+      const off = (shift: number) => after.slice(from, to).filter((v, x) => Math.abs(v - before[from + x - shift]) > 40).length;
+      expect(off(by), `${name}, move ${k}`).toBeLessThan((to - from) * 0.05);
+      expect(off(0), `${name}, move ${k}`).toBeGreaterThan((to - from) * 0.05);
+      before = after;
+    }
+    await page.mouse.up();
   }
 });
 
@@ -1045,7 +1094,7 @@ test("How it works: a still stands in for each figure without scripts, or where 
   const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
   const plain = await context.newPage();
   await plain.goto(`${SITE}docs/how-it-works.html`);
-  await expect(plain.locator(stills)).toHaveCount(2);
+  await expect(plain.locator(stills)).toHaveCount(3);
   await expect(plain.locator(".explorer").first()).toBeHidden();
   await context.close();
   await page.route("**/how-it-works/*.gz", (r) => r.fulfill({ status: 404 }));

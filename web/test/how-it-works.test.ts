@@ -7,12 +7,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
+import type { Passage } from "../../site/how-it-works/decoded.ts";
 import { needs, reads, requests, type Part } from "../../site/how-it-works/reader.ts";
 import { Recording } from "../../site/how-it-works/trace.ts";
 
 const at = (path: string) => new URL(`../../${path}`, import.meta.url);
 const inflated = (name: string) => gunzipSync(readFileSync(at(`site/how-it-works/data/${name}`)));
 const recording = new Recording(new Uint8Array(inflated("oscan1.bin.gz")));
+const stack = JSON.parse(inflated("stack.json.gz").toString()) as Passage;
 const recorded = JSON.parse(readFileSync(at("web/fixtures/how-it-works-requests.json"), "utf8")) as { view: [number, number, number]; asked: [number, number][] }[];
 
 test("the figure asks for what the web reader asked for, view after view", () => {
@@ -45,4 +47,12 @@ test("the edges at the flags are the ones the overview counts there, on every wi
   assert.ok(held > 1000);
   // Where the button zooms to, every wire has something to show.
   for (const t of recording.channels) assert.ok(t.spots[1].ticks.length > 1000, t.name);
+});
+
+test("each item's links and parents are in the passage, or said to lie before it", () => {
+  const ids = new Set([...stack.items.map((i) => i.id), ...Object.keys(stack.elsewhere)]);
+  for (const i of stack.items) {
+    if (i.parent) assert.ok(ids.has(i.parent), `${i.id}'s parent ${i.parent}`);
+    for (const [, id] of i.what.links) assert.ok(ids.has(id), `${i.id} links to ${id}`);
+  }
 });

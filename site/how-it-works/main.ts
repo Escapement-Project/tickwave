@@ -2,14 +2,18 @@
 
 import { drawing } from "./drawing.ts";
 import { fetching } from "./fetching.ts";
+import type { Passage } from "./decoded.ts";
+import { stack } from "./stack.ts";
 import { inflated, Recording } from "./trace.ts";
 
 const here = new URL(".", import.meta.url);
 let recording: Promise<Recording> | null = null;
 const oscan1 = () => (recording ??= inflated(new URL("how-it-works/oscan1.bin.gz", here)).then((b) => new Recording(b)));
+const json = async (name: string): Promise<unknown> => JSON.parse(new TextDecoder().decode(await inflated(new URL(`how-it-works/${name}.json.gz`, here))));
 
 const FIGURES: Record<string, (root: HTMLElement) => Promise<void>> = {
   fetching: async (root) => fetching(root, await oscan1()),
+  stack: async (root) => stack(root, (await json("stack")) as Passage),
   drawing: async (root) => drawing(root, (await oscan1()).spotted),
 };
 

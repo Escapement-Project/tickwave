@@ -164,9 +164,9 @@ rounds to, such as "52083 ps" for 50 ns.
 For Rust hosts, a decoder's time setting declared with `SettingDecl::at_least` binds to the fewest
 ticks that last as long as the time.
 
-The docs have a new page, [How tickwave works](site/docs/how-it-works.md). Two interactive figures, drawn
-from a real recording, show how a view stays quick to draw at any zoom, and which bytes of the file
-it asks for.
+The docs have a new page, [How tickwave works](site/docs/how-it-works.md). Three interactive figures,
+drawn from real recordings, show how a view stays quick to draw at any zoom, which bytes of the
+file it asks for, and how stacked decoders build a memory read.
 
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.

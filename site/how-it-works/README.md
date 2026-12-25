@@ -6,6 +6,7 @@ Each figure stands apart from the text it's in. `<name>.html` is its markup, wit
 | --- | --- | --- |
 | `drawing` | why a view is quick to draw at any zoom | `data/oscan1.bin.gz` |
 | `fetching` | which bytes of the file a view asks for | `data/oscan1.bin.gz` |
+| `stack` | SWD, ADIv5 and MEM-AP reading each other's items | `data/stack.json.gz` |
 
 A document has one as a still that leads to it, alone in a paragraph:
 
@@ -18,4 +19,4 @@ GitHub shows the still. `web/scripts/site.ts` puts the figure in its place, with
 Colours and faces come from the page's tokens, in `stage.ts`. A figure keeps its height from the first paint: its canvas has it in the markup, and words that change have room for their longest.
 
 - `npm run figures -- how-it-works`, in `web/`, takes the stills.
-- `node scripts/how-it-works.ts <folder>`, in `web/`, makes the data again from the published recordings. Run it after a change to the format or to what the web reader asks for.
+- `node scripts/how-it-works.ts <folder>`, in `web/`, makes the data again from the published recordings. Run it after a change to the format, to what the web reader asks for or to a decoder's items.
