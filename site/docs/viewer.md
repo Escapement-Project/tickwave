@@ -419,8 +419,8 @@ reads what that one decodes. If the recording's sidecar has `[[decode]]` tables
 the start. Otherwise it decodes nothing until you add a decoder, and nothing of decoding loads
 before then. Selected, in the panel, then tells you to add one with Add decoder… in the ⋯ menu
 beside Panel. If you have a serial line to read, [Reading a UART](#reading-a-uart) takes you through
-it, and [Reading an I2C bus](#reading-an-i2c-bus) and [Reading an SPI bus](#reading-an-spi-bus) do the
-same for a bus.
+it, [Reading an I2C bus](#reading-an-i2c-bus) and [Reading an SPI bus](#reading-an-spi-bus) do the
+same for a bus, and [Reading an SMBus](#reading-an-smbus) for the messages on one.
 
 ### Adding a decoder
 
@@ -823,6 +823,61 @@ capture at 20 MS/s or slower, every edge counts already.
 The other setting, Clock held for, is how long SCL stays low before a note says so. If your devices
 are meant to stretch the clock, set it to the longest they should take, and only a longer wait gets
 a note.
+
+### Reading an SMBus
+
+SMBus is I2C with rules on top, and batteries, power supplies and board sensors often speak it. The
+SMBus decoder reads the I2C decoder's transfers, so a register read shows as one message in place of
+two transfers.
+
+1. Choose Add decoder… and type `smbus`.
+2. Choose the preset "I2C, SMBus". If the view decodes I2C already, choose SMBus on it instead.
+3. Press Save, with every setting as it is.
+
+- **messages** names each message's protocol, its device and its command, then what it moves: "Read
+  Word 0x0B, command 0x0D: 0x005F".
+- **parts** takes the message apart: the command, a block's count, the data and the packet error
+  code (PEC). A block that's text shows as text.
+- **notes** says where a code is wrong and where the clock is low for too long.
+
+A message that says "Not SMBus" fits no protocol. If most do, the bus is likely plain I2C, so read
+the transfers.
+
+#### When a message could be two things
+
+Nothing on the wire names a protocol. A device's address, a command and two more bytes can be a
+Write Word, or a Write Byte with a PEC, so the message says both: "0x48, command 0x01: Write Word or
+Write Byte with PEC". Two settings tell the decoder which it is:
+
+- **Packet error codes** says whose messages end in a PEC: none, all, or those of the devices you
+  list. Look for "PEC" or "packet error checking" in the device's datasheet. Select a message, and
+  Selected says whether its last byte would be right as a PEC. If it's right in message after
+  message from a device, that device sends them.
+- **Block commands** says which commands move a block, whose first byte is its count. List each as
+  the device's address and the command: `0x0B20` is command 0x20 of device 0x0B.
+
+A setting chooses only where a message could be either, so none can hide what the wire does show.
+
+Some messages stay open whatever you set. If a device refuses a byte, the controller stops there, and
+what it meant to send doesn't show: "0x48, command 0x99: Send Byte or a longer message cut short". If
+the capture starts with a read, that may be the end of a message that began before it.
+
+#### What an SMBus's notes say
+
+- **"Wrong PEC"** The code doesn't match the bytes before it. Select the code, and Selected gives
+  what it should be. If every message of a device has the note, it may send no codes at all, so check
+  the setting. If a few do, look for a glitch in those messages.
+- **"Clock low past the time-out"** SCL stayed low for over 25 ms, after which devices may let go of
+  the bus and wait for a new START (SMBus 3.3.1, section 4.2.2).
+- **"Clock stretched by …"** The clock's long lows add up to over 10 ms in one byte, the most a
+  controller may add, or over 25 ms in one message, the most a device may (sections 4.2.3 and
+  4.2.4). The lines don't show who holds the clock, so the note names the limit and nobody.
+
+These come from the I2C decoder's "SCL held low" notes. If you raise its setting Clock held for, the
+shorter lows no longer count.
+
+The decoder follows the specification, and has been tested on made-up buses only. If it reads your
+bus wrong, a capture of it would help.
 
 ### Reading an SPI bus
 
