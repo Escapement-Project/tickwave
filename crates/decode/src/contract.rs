@@ -10,9 +10,9 @@ use std::sync::Arc;
 mod decoder;
 mod feed;
 #[cfg(feature = "external")]
-#[expect(
-    dead_code,
-    reason = "the run in a module reads and writes these, and is a change to come"
+#[cfg_attr(
+    feature = "guest",
+    expect(dead_code, reason = "a module's own side comes in the next change")
 )]
 pub(crate) mod flat;
 mod out;

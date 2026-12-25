@@ -84,6 +84,14 @@ pub struct Input<'a> {
     pub(super) origin: Option<&'a Origin>,
 }
 
+impl Input<'_> {
+    /// How far the frames so far took the input.
+    #[cfg(feature = "external")]
+    pub(crate) fn at(&self) -> Tick {
+        self.at
+    }
+}
+
 /// Where a call left a wire run.
 #[derive(Clone, Debug)]
 pub struct Answer {

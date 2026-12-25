@@ -548,6 +548,10 @@ pub(crate) fn starts_from(b: &Batch, floor: Tick) -> bool {
     })
 }
 
+pub(crate) fn room_of(b: &Batch) -> usize {
+    b.room
+}
+
 // ---- A stacked run's items ----------------------------------------------------------------------
 
 /// The upstream's items as a stacked run is given them, and which of the upstream's each was.

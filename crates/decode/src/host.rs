@@ -19,9 +19,9 @@ mod carried;
 #[cfg(feature = "record")]
 mod data;
 #[cfg(feature = "external")]
-#[expect(
-    dead_code,
-    reason = "the run in a module reads and writes these, and is a change to come"
+#[cfg_attr(
+    feature = "guest",
+    expect(dead_code, reason = "a module's own side comes in the next change")
 )]
 mod flat;
 mod lines;
@@ -29,6 +29,8 @@ mod steady;
 mod window;
 
 use carried::Hand;
+#[cfg(feature = "external")]
+pub(crate) use carried::Made;
 #[cfg(feature = "record")]
 pub(crate) use data::item_data;
 

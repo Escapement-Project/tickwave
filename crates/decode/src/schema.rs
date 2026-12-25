@@ -294,6 +294,14 @@ impl LinesDecl {
         self.first..self.first + self.ports.len()
     }
 
+    /// Whether its ports are among the `ports` a definition declares, as `with_lines` puts them. One
+    /// that came as data may say otherwise.
+    #[cfg(feature = "external")]
+    pub(crate) fn is_among(&self, ports: usize) -> bool {
+        let end = self.first.checked_add(self.ports.len());
+        end.is_some_and(|end| end <= ports)
+    }
+
     /// The least count that gives any.
     fn least(&self) -> usize {
         let least = self.counts.iter().find(|&&n| n > 0);
