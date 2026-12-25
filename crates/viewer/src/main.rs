@@ -1728,10 +1728,11 @@ fn settings_problem(what: &str, path: &Path, error: &io::Error) -> String {
 
 impl Drop for App {
     /// A Save under way when the window closes is cancelled, and its partial file goes before
-    /// the process does.
+    /// the process does, as the capture's spool file does.
     fn drop(&mut self) {
         if let Some(capture) = &mut self.capture {
             capture.stop_save();
+            capture.let_go();
         }
     }
 }

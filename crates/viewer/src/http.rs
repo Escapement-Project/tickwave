@@ -396,6 +396,11 @@ impl Http {
         &self.name
     }
 
+    /// Whether the server sent the file whole, into a spool file.
+    pub fn spooled(&self) -> bool {
+        self.whole.is_some()
+    }
+
     fn refused(&self, why: &str) -> HttpError {
         HttpError::Refused {
             name: self.name.clone(),
