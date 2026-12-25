@@ -96,9 +96,8 @@ impl Grid {
     #[inline]
     pub fn column(&self, t: i64) -> usize {
         let (t, edge) = (t as f64, |k: usize| self.x0 + k as f64 * self.per);
-        let mut k = ((t - self.x0) / self.per)
-            .floor()
-            .clamp(0.0, self.count as f64) as usize;
+        // At or above 0 once clamped, so the cast rounds down: `floor` would be a call on x86-64.
+        let mut k = ((t - self.x0) / self.per).clamp(0.0, self.count as f64) as usize;
         while k > 0 && edge(k) > t {
             k -= 1;
         }
@@ -885,6 +884,30 @@ mod tests {
                 widen(&mut lo, &mut hi, v.into(), v.into());
             }
             assert_eq!(bits(extremes(&narrow)), bits((lo, hi)), "{narrow:?}");
+        }
+    }
+
+    /// `Grid::column`'s first guess, before it is held against the columns' edges, needs no
+    /// `floor`: clamped first and then cut to a whole number, it is the same.
+    #[test]
+    fn a_place_clamped_and_cut_is_one_floored_and_clamped() {
+        for count in [0.0, 1.0, 7.0, 1920.0] {
+            let near = (-40..40).map(|k| f64::from(k) / 8.0 + count);
+            let far = [
+                f64::NAN,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                -0.0,
+                1e300,
+                -1e300,
+            ];
+            for x in near.chain((-40..40).map(|k| f64::from(k) / 8.0)).chain(far) {
+                assert_eq!(
+                    x.clamp(0.0, count) as usize,
+                    x.floor().clamp(0.0, count) as usize,
+                    "{x} of {count}"
+                );
+            }
         }
     }
 }
