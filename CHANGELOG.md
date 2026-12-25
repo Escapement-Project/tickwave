@@ -312,6 +312,19 @@ decoders are in the recording. Save left them in a sidecar you had to save too. 
 Save on a recording you've just saved takes in what you've added since. Save with its sidecar is
 gone from Save's menu, as Save does it.
 
+A recording you save on the Open page or in the native viewer opens on the stretch of time you were
+looking at, in any viewer and in `tickwave render`. One saved in the native viewer also opens without
+the channels you'd hidden, and so does the capture that Save a copy writes. They opened on the whole
+capture with every channel shown. A sidecar you save in its place keeps the `[view]` table it has.
+Where a recording opens with channels hidden, the line over the native viewer's plot says how many,
+and the web viewer's ⋯ menu shows them and hides them again. For Rust hosts, `edit::Op::View` sets
+that table.
+
+A capture can take the setup of a recording you've saved: its channels' names, units and order, the
+ones it hides, and its decoders. On the Open page, choose Use the setup of a recording… from the menu
+beside Save. In the native viewer it's under the ▾ beside Open…. It goes by the instrument's own name
+for each channel.
+
 A drag that starts at the very end of a row no longer trims the channel, and a click there places a
 cursor. The bars that trim lie just outside the data, and Escape or Clear takes back the trim you
 just made.
