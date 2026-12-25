@@ -597,6 +597,11 @@ focus it and press the up and down arrows (Shift for bigger steps). Home and End
 least and greatest height, and Enter or a double click its default. The view grows and shrinks with
 its rows, and another recording starts every row at its default height.
 
+Give the view a height, or a box that gives it one, and the rows share what they leave of it: a
+digital row up to 84 px and an analog one up to 320. A row whose height the reader has set stays as
+it is, and as they set it, so do the rows over it. A click or a drag under the rows does what it
+does on them.
+
 A click places cursor A, and the next click cursor B. A tap does the same, and until B is placed,
 the readout's first line after a tap says the next tap places B. With the view focused, Enter
 places them at the middle of the view. On a view with decoded tracks, Enter selects the decoded item

@@ -174,6 +174,36 @@ fn a_drag_on_a_lanes_handle_sets_its_height() {
     assert_eq!(h.state().state.heights.get(&DIO[0]), Some(&24.0));
 }
 
+/// Lanes that fill a height share it, up to 84 points each. A drag on one's handle moves its edge by
+/// the drag, the lanes over it staying and those under it sharing what is left; the least height
+/// counts them unfilled.
+#[test]
+fn lanes_fill_a_height_and_a_drag_holds_those_over_it() {
+    let (mut h, _gate) = lanes_alone();
+    let least = h.state().least;
+    let heights = |h: &Harness<'_, Host>| -> Vec<f32> {
+        (rows(h).iter())
+            .map(|r| (r.height() * 100.0).round() / 100.0)
+            .collect()
+    };
+    h.state_mut().lanes_fill = Some(least + 400.0);
+    h.run_steps(2);
+    assert_eq!(heights(&h), [84.0; 4]);
+    // The wave grows with its lane, and the name keeps to its middle.
+    let (name, lane) = (painted(&h, "DIO0")[0], rows(&h)[0]);
+    assert!(
+        (name.center().y - lane.center().y).abs() < 4.0,
+        "{name:?} in {lane:?}"
+    );
+    h.state_mut().lanes_fill = Some(least + 80.0);
+    h.run_steps(2);
+    assert_eq!(heights(&h), [44.0; 4]);
+    assert_eq!(h.state().least, least);
+    drag_handle(&mut h, "DIO1", 20.0);
+    assert_eq!(heights(&h), [44.0, 64.0, 34.0, 34.0]);
+    assert!(stacked(&rows(&h)));
+}
+
 /// A focused handle: ↓ and ↑ move its edge four points, sixteen with Shift; Home and End give the
 /// row its least and greatest height; Enter its default, as a double click does.
 #[test]

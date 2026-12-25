@@ -461,7 +461,7 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await expect(page.locator("#channels tr[data-source]").first()).toHaveAttribute("data-source", "digital_3_1");
   // Every channel to the selection, each in its own time.
   await show(view, 376_700_000, 376_760_000);
-  const box = (await view.locator(".plot").boundingBox())!;
+  const box = (await view.locator(".plot canvas").boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.3, box.y + box.height - 10);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.6, box.y + box.height - 10, { steps: 6 });

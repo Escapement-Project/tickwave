@@ -20,7 +20,7 @@ async function viewReady(page: Page): Promise<Locator> {
 
 /** Drags along the time axis from `from` to `to`, as fractions of the plot's width. */
 async function select(page: Page, view: Locator, from: number, to: number): Promise<void> {
-  const box = (await view.locator(".plot").boundingBox())!;
+  const box = (await view.locator(".plot canvas").boundingBox())!;
   const y = box.y + box.height - 10;
   await page.mouse.move(box.x + box.width * from, y);
   await page.mouse.down();
@@ -93,6 +93,8 @@ test("a press held on Edit annotations as the recording arrives is taken: the pa
 });
 
 test("a recording comes into sight in one step as it arrives, so a press after it lands where it was aimed", async ({ page }) => {
+  // Low enough that the recording comes in under the window's foot.
+  await page.setViewportSize({ width: 390, height: 300 });
   const arrive = await arriving(page);
   const at = await arrive();
   expect(at).toBeGreaterThan(0);
@@ -389,11 +391,13 @@ test("a recording with no sidecar starts one, and its annotation lane is there b
   await page.goto(`${SITE}open.html?src=fixtures/session50-cut.tickwave`);
   const view = await viewReady(page);
   const plot = view.locator(".plot");
-  const before = (await plot.boundingBox())!.height;
+  // The lane goes in over the rows.
+  const rows = async () => (await view.locator(".plot > .scale").first().boundingBox())!.y;
+  const before = await rows();
   await page.locator("#edit").click();
   await expect(page.locator("#editor")).toBeVisible();
   await expect(page.locator("#notes li")).toHaveCount(0);
-  const withLane = (await plot.boundingBox())!.height;
+  const withLane = await rows();
   expect(withLane).toBeGreaterThan(before);
 
   // A point at cursor A, which Enter places at the middle of the view.
@@ -407,7 +411,7 @@ test("a recording with no sidecar starts one, and its annotation lane is there b
   await page.locator("#note-apply").click();
   await expect(page.locator("#notes li")).toHaveCount(1);
   // Firefox's box can be off by 2^-15 px from one measure to the next; a lane is whole pixels.
-  expect((await plot.boundingBox())!.height).toBeCloseTo(withLane, 2);
+  expect(await rows()).toBeCloseTo(withLane, 2);
 
   const contentId = await page.locator("#facts dd").last().textContent();
   expect(await download(page)).toEqual({
@@ -486,10 +490,11 @@ test("a label clicked on the plot while editing fills the form and leaves the pa
   const [title, label] = [page.locator("#note-title"), page.locator("#note-label")];
   await expect(title).toHaveText("No annotation chosen");
   for (const [height, seen] of [
-    [600, false],
+    [420, false],
     [2400, true],
   ] as const) {
-    await page.setViewportSize({ width: 1280, height });
+    // Narrow enough that the form comes under the plot.
+    await page.setViewportSize({ width: 800, height });
     await view.evaluate((v) => v.scrollIntoView({ block: "center" }));
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     expect(await label.evaluate((l) => l.getBoundingClientRect().bottom <= innerHeight), `${height}: the form in sight`).toBe(seen);

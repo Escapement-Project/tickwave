@@ -68,7 +68,7 @@ ${CONTROLS_SHOWN.flatMap((s) => [`.track-name${s} > .track-grip`, `.track-name${
 .split, .main { display: contents; }
 .viewer.beside .split { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel-width, 400px); align-items: start;
   flex: 1 1 auto; min-height: 0; }
-.viewer.beside .main { display: flex; flex-direction: column; min-width: 0; }
+.viewer.beside .main { display: flex; flex-direction: column; min-width: 0; align-self: stretch; }
 .viewer.beside .panel { position: sticky; top: var(--panel-top, 0px); margin: 6px 10px 0 4px; }
 /* Why the decode record doesn't give every analysis, and the passes' progress: one line, its
    figures tabular so a count going up moves nothing. */
@@ -1166,11 +1166,24 @@ export class Decoding {
     const top = parseFloat(getComputedStyle(bar).top);
     const under = (Number.isFinite(top) ? top : 0) + bar.offsetHeight;
     this.#viewer.style.setProperty("--panel-top", `${under}px`);
-    const screen = (window.visualViewport?.height ?? window.innerHeight) - under;
+    const box = scroller(this.#host.element);
+    const screen = (box === null || box === document.scrollingElement ? (window.visualViewport?.height ?? window.innerHeight) : box.clientHeight) - under;
+    // The column's own height: it stretches to the panel's.
+    const back = this.panelApart();
     const column = this.#root.querySelector<HTMLElement>(".main")!.getBoundingClientRect().height;
+    back?.();
     const body = this.#panel.el.querySelector<HTMLElement>(".body")!;
     const chrome = this.#panel.el.getBoundingClientRect().height - body.getBoundingClientRect().height + 6;
     this.#panel.layout(Math.max(BESIDE_LINES * PANEL_ROW, Math.min(column, screen) - chrome));
+  }
+
+  /** Takes the panel beside the plot out of the layout, without its focus leaving it, and gives what
+   * puts it back. Null where it isn't beside it. */
+  panelApart(): (() => void) | null {
+    if (!this.#beside) return null;
+    const { style } = this.#panel.el;
+    style.position = "absolute";
+    return () => (style.position = "");
   }
 
   /** The item under the pointer, if any. */

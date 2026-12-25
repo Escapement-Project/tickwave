@@ -4,6 +4,7 @@
 
 import { test, expect, type Download, type Locator, type Page } from "@playwright/test";
 import { fromMenu, fromPageMenu, menuButton, menuItems, openTimes, pick as pickFrom } from "./menus.ts";
+import { channelsBeside, notesBeside } from "./lists.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -115,7 +116,7 @@ test("a version 0 Saleae export: the page asks for the rate it doesn't record, i
   expect(given.equals(cli(["saleae", v0, ...channels, "--rate", "1G"])), "the given rate's recording is the CLI's").toBe(true);
   await expect(page.locator("#facts")).toContainText("Sample rategiven when it was converted");
   // An export that records its rate asks for none.
-  await page.getByText("Open another recording").click();
+  await page.locator("#opener > summary").click();
   await page.locator("#folder").setInputFiles(join(DATA, "saleae/swd50-cut"));
   await converted(page);
   await expect(page.locator("#source")).toHaveText("swd50-cut");
@@ -128,14 +129,14 @@ test("one chooser: a capture converts and shows the converter's settings, and a 
   await converted(page);
   await expect(page.locator("#source")).toHaveText("demo-logic.vcd");
   await expect(page.locator("#settings")).toBeVisible();
-  await page.getByText("Open another recording").click();
+  await page.locator("#opener > summary").click();
   await page.locator("#files").setInputFiles("fixtures/identify-swd.tickwave");
   await expect(page.locator("#stage tickwave-view")).toBeVisible();
   await expect(page.locator("#facts")).toContainText("SWCLK, SWDIO");
   await expect(page.locator("#settings")).toBeHidden();
   await expect(page.locator("#saving")).toBeHidden();
   // And a capture after a recording puts the recording away.
-  await page.getByText("Open another recording").click();
+  await page.locator("#opener > summary").click();
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
   await converted(page);
   await expect(page.locator("#settings")).toBeVisible();
@@ -474,6 +475,7 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
     await expect(d).toBeHidden();
   }
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
+  await channelsBeside(page);
   await page.getByLabel("Take libsigrok.D7", { exact: true }).uncheck();
 
   // D1 moved 1 µs earlier, which starts the recording there; D2 kept from 200 µs. Both renamed
@@ -494,6 +496,7 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
   await expect(page.locator("#note-end")).toHaveValue(t(5990));
   // With only its label changed, its times stay as they were typed.
   const file = () => view.evaluate((v) => (v as unknown as { annotationsText: string }).annotationsText);
+  await notesBeside(page);
   await page.locator("#note-label").fill("On D1 alone");
   await page.locator("#note-apply").click();
   await expect.poll(file).toContain('id = "on-d1"\nstart = 5000\nend = 6000\nchannels = ["libsigrok.D1"]\nlabel = "On D1 alone"\n');
@@ -633,6 +636,7 @@ test("Save without the channel that began first keeps the trim and the notes whe
   await page.locator("#note-end").fill("114.001 µs");
   await page.locator("#note-apply").click();
   await expect(page.locator("#notes li")).toHaveCount(1);
+  await channelsBeside(page);
   await page.getByLabel("Take analog_0", { exact: true }).uncheck();
   const saved = await save(page);
   const native = cli(["saleae", mso, "--channel", "digital_0=digital_0", "--keep", "digital_0=100us..110us"]);
@@ -811,7 +815,7 @@ test("Save gives one file with the notes in it, as tickwave bundle writes it, on
   // From this computer as anywhere.
   const dir = scratch("escapement-tickwave-bundled-");
   writeFileSync(join(dir, "demo-logic.tickwave"), kept);
-  await page.getByText("Open another recording").click();
+  await page.locator("#opener > summary").click();
   await page.locator("#files").setInputFiles(join(dir, "demo-logic.tickwave"));
   await page.locator("#edit").click();
   await expect(page.locator("#notes .pick .what")).toHaveText([/^kept · Kept$/]);
@@ -916,7 +920,7 @@ test("a decoder alone on a capture is asked about before another is opened or ad
   await d.locator("select").first().selectOption({ index: 1 });
   await d.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(decoders).toEqual(["clock"]);
-  await page.getByText("Open another recording").click();
+  await page.locator("#opener > summary").click();
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
   await page.locator("#add-files").setInputFiles(join(REPO, "web/fixtures/energy.tickwave"));
   await expect.poll(() => said).toEqual([
@@ -943,7 +947,7 @@ test("a recording from this computer with a sidecar beside it, as it came: Save 
   const dir = scratch("escapement-tickwave-bundled-");
   writeFileSync(join(dir, "plain.tickwave"), recording);
   writeFileSync(join(dir, "plain.annotations.toml"), text);
-  await page.getByText("Open another recording").click();
+  await page.locator("#opener > summary").click();
   await page.locator("#files").setInputFiles([join(dir, "plain.tickwave"), join(dir, "plain.annotations.toml")]);
   await expect(page.locator("#saving")).toBeHidden();
   await page.locator("#edit").click();
@@ -976,7 +980,7 @@ test("Save, for a recorder's file, its annotation parts among its data, writes t
   expect(bytes.equals(cliBundle(recording, "energy.tickwave", text)), "the page's bundle is the CLI's").toBe(true);
   // It opens with the note, its id the recording's.
   writeFileSync(join(dir, "bundled.tickwave"), bytes);
-  await page.getByText("Open another recording").click();
+  await page.locator("#opener > summary").click();
   await page.locator("#files").setInputFiles(join(dir, "bundled.tickwave"));
   await page.locator("#edit").click();
   await expect(page.locator("#notes .pick .what")).toHaveText([/^kept · Kept$/]);

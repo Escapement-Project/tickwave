@@ -790,7 +790,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     swap(toggle, opening);
   });
 
-  toggle.parentElement!.hidden = false;
+  toggle.hidden = false;
   panel.hidden = true;
   toggle.setAttribute("aria-expanded", "false");
   swap(toggle, false);
