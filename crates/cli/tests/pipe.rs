@@ -27,6 +27,7 @@ fn a_reader_that_stops_early_ends_the_output_quietly() {
             "annotations".as_ref(),
             "check".as_ref(),
             recording.as_ref(),
+            "--sidecar".as_ref(),
             sidecar.as_ref(),
             "--json".as_ref(),
         ],

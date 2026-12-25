@@ -104,9 +104,9 @@ struct Args {
     /// What to open: a finished .tickwave recording, a file or an http:// or https:// address; or
     /// a capture to convert, a folder or a zip, as Open… takes them.
     capture: Option<PathBuf>,
-    /// Open with this annotation sidecar: a file, or an address.
-    #[arg(long, requires = "capture")]
-    annotations: Option<PathBuf>,
+    /// Open with this sidecar's hand-written TOML file: a file, or an address.
+    #[arg(long, requires = "capture", value_name = "FILE")]
+    sidecar: Option<PathBuf>,
     /// Open at an annotation ID or decoded citation.
     #[arg(long, requires = "capture", value_name = "ID")]
     at: Option<String>,
@@ -392,7 +392,7 @@ impl App {
         };
         let target = args.target();
         if let Some(capture) = args.capture {
-            app.open_given(ctx, capture, args.annotations, target);
+            app.open_given(ctx, capture, args.sidecar, target);
         }
         app
     }

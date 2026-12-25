@@ -430,11 +430,11 @@ carried, left out or renamed. Shape again goes back to the merge as you left it.
 
 ## The command line
 
-On the command line, the recording and `--annotations` each take a path or an address:
+On the command line, the recording and `--sidecar` each take a path or an address:
 
 ```sh
 tickwave-viewer https://example.org/capture.tickwave
-tickwave-viewer --annotations notes.toml capture.tickwave
+tickwave-viewer --sidecar notes.toml capture.tickwave
 tickwave-viewer --at first-read capture.tickwave
 tickwave-viewer --window '377.09 ms..377.25 ms' capture.tickwave
 tickwave-viewer --persistence rises capture.tickwave
@@ -448,7 +448,7 @@ toolbar says so. Given on its own, a capture converts, and a folder or a zip ope
 would, as Open… takes them. Any other file opens as a recording, whatever its name.
 
 With the CLI installed, `tickwave open --native capture.tickwave` starts the viewer and hands it
-`--annotations`, `--persistence`, `--at` and `--window`. Place `tickwave-viewer` beside `tickwave`
+`--sidecar`, `--persistence`, `--at` and `--window`. Place `tickwave-viewer` beside `tickwave`
 or on PATH. `--native` works with any build of `tickwave`, one without the browser viewer included.
 
 ## Installing the Linux launcher

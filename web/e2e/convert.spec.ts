@@ -535,7 +535,7 @@ function cliBundle(recording: Buffer, name: string, text: string): Buffer {
   writeFileSync(join(dir, name), recording);
   writeFileSync(hand, text);
   const out = join(dir, "out.tickwave");
-  execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "bundle", join(dir, name), hand, "-o", out], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+  execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "bundle", join(dir, name), "--sidecar", hand, "-o", out], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
   return readFileSync(out);
 }
 

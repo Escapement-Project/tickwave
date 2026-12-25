@@ -61,12 +61,12 @@ else {
   // A converter older than the sidecar's fields refuses it; that skips the bundle test, loudly,
   // rather than failing every other test.
   try {
-    run(cli, ["bundle", "fixtures/identify-swd.tickwave", "fixtures/identify-swd.annotations.toml", "-o", "fixtures/identify-swd.bundle.tickwave"]);
+    run(cli, ["bundle", "fixtures/identify-swd.tickwave", "--sidecar", "fixtures/identify-swd.annotations.toml", "-o", "fixtures/identify-swd.bundle.tickwave"]);
     console.log("fixtures/identify-swd.bundle.tickwave");
     // A third role, stored looks and a stored view, as a downloaded copy carries them.
-    run(cli, ["bundle", "fixtures/identify-swd.tickwave", "fixtures/roles.annotations.toml", "-o", "fixtures/roles.bundle.tickwave"]);
+    run(cli, ["bundle", "fixtures/identify-swd.tickwave", "--sidecar", "fixtures/roles.annotations.toml", "-o", "fixtures/roles.bundle.tickwave"]);
     console.log("fixtures/roles.bundle.tickwave");
-    run(cli, ["bundle", "fixtures/overlaid.tickwave", "fixtures/overlaid.annotations.toml", "-o", "fixtures/overlaid.bundle.tickwave"]);
+    run(cli, ["bundle", "fixtures/overlaid.tickwave", "--sidecar", "fixtures/overlaid.annotations.toml", "-o", "fixtures/overlaid.bundle.tickwave"]);
     console.log("fixtures/overlaid.bundle.tickwave");
     // The sidecar, and the file it includes, beside each other where nothing is committed.
     const later = mkdtempSync(resolve(tmpdir(), "tickwave-later-"));
@@ -74,7 +74,7 @@ else {
       const toml = readFileSync(resolve(web, "fixtures/identify-swd.annotations.toml"), "utf8").replace('format = "tickwave-annotations/1"', 'format = "tickwave-annotations/1.9"');
       writeFileSync(resolve(later, "identify-swd.annotations.toml"), `${toml}\n[[chart]]\nid = "swd"\n`);
       copyFileSync(resolve(web, "fixtures/identify-swd.swd.jsonl"), resolve(later, "identify-swd.swd.jsonl"));
-      run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/later.bundle.tickwave"]);
+      run(cli, ["bundle", "fixtures/identify-swd.tickwave", "--sidecar", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/later.bundle.tickwave"]);
       console.log("fixtures/later.bundle.tickwave");
       const [head, ...lines] = readFileSync(resolve(web, "fixtures/identify-swd.swd.jsonl"), "utf8")
         .split("\n")
@@ -83,7 +83,7 @@ else {
       const jsonl = [{ ...head, format: "tickwave-annotations/1.9" }, ...lines.map((l) => ({ ...l, confidence: "0.9" }))];
       copyFileSync(resolve(web, "fixtures/identify-swd.annotations.toml"), resolve(later, "identify-swd.annotations.toml"));
       writeFileSync(resolve(later, "identify-swd.swd.jsonl"), jsonl.map((l) => `${JSON.stringify(l)}\n`).join(""));
-      run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/later-lines.bundle.tickwave"]);
+      run(cli, ["bundle", "fixtures/identify-swd.tickwave", "--sidecar", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/later-lines.bundle.tickwave"]);
       console.log("fixtures/later-lines.bundle.tickwave");
       const decoding =
         toml.replace('format = "tickwave-annotations/1.9"', 'format = "tickwave-annotations/1.1"') +
@@ -91,7 +91,7 @@ else {
         '\n[[annotation]]\nid = "first-read"\nref = "wire/transfer/377095057"\nlabel = "The first read"\n';
       writeFileSync(resolve(later, "identify-swd.annotations.toml"), decoding);
       copyFileSync(resolve(web, "fixtures/identify-swd.swd.jsonl"), resolve(later, "identify-swd.swd.jsonl"));
-      run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/decoding.bundle.tickwave"]);
+      run(cli, ["bundle", "fixtures/identify-swd.tickwave", "--sidecar", resolve(later, "identify-swd.annotations.toml"), "-o", "fixtures/decoding.bundle.tickwave"]);
       console.log("fixtures/decoding.bundle.tickwave");
       const rails = readFileSync(resolve(web, "fixtures/overlaid.annotations.toml"), "utf8").replace('format = "tickwave-annotations/1.2"', 'format = "tickwave-annotations/1.3"');
       writeFileSync(
@@ -102,7 +102,7 @@ else {
           '[[persistence]]\nid = "load"\nlabel = "The load"\nanchor = "#load"\naround = "-2ms..8ms"\nscale = "own"\n' +
           'traces = [{ channel = "I", series = "verge" }, { channel = "P" }]\n',
       );
-      run(cli, ["bundle", "fixtures/overlaid.tickwave", resolve(later, "overlaid.annotations.toml"), "-o", "fixtures/persistence-analog.bundle.tickwave"]);
+      run(cli, ["bundle", "fixtures/overlaid.tickwave", "--sidecar", resolve(later, "overlaid.annotations.toml"), "-o", "fixtures/persistence-analog.bundle.tickwave"]);
       console.log("fixtures/persistence-analog.bundle.tickwave");
     } finally {
       rmSync(later, { recursive: true, force: true });
@@ -124,7 +124,7 @@ else {
         resolve(vcd + ".toml"),
         `format = "tickwave-annotations/1.1"\nrecording = "swd-long.tickwave"\nrecording_id = "${id}"\n\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n`,
       );
-      run(cli, ["bundle", "fixtures/swd-long.tickwave", vcd + ".toml", "-o", "fixtures/swd-long.bundle.tickwave"]);
+      run(cli, ["bundle", "fixtures/swd-long.tickwave", "--sidecar", vcd + ".toml", "-o", "fixtures/swd-long.bundle.tickwave"]);
       console.log("fixtures/swd-long.bundle.tickwave");
       run(cli, ["decode", "fixtures/swd-long.bundle.tickwave", "--record", "-o", "fixtures/swd-long.record.tickwave"]);
       console.log("fixtures/swd-long.record.tickwave");
@@ -145,7 +145,7 @@ else {
           `[[annotation]]\nid = "late-read"\nref = "${late}"\nlabel = "A late read"\n\n[[annotation]]\nid = "no-item"\nref = "wire/transfer/1"\nlabel = "No such item"\n` +
           `\n[[annotation]]\nid = "late-none"\nref = "wire/transfer/${Number(late.split("/")[2]) + 1}"\nlabel = "No item late"\n`,
       );
-      run(cli, ["bundle", "fixtures/swd-long.tickwave", vcd + ".toml", "-o", "fixtures/swd-long-aliases.bundle.tickwave"]);
+      run(cli, ["bundle", "fixtures/swd-long.tickwave", "--sidecar", vcd + ".toml", "-o", "fixtures/swd-long-aliases.bundle.tickwave"]);
       console.log("fixtures/swd-long-aliases.bundle.tickwave");
       run(cli, ["decode", "fixtures/swd-long-aliases.bundle.tickwave", "--record", "-o", "fixtures/swd-long-aliases.record.tickwave"]);
       console.log("fixtures/swd-long-aliases.record.tickwave");
@@ -157,13 +157,13 @@ else {
           '[[persistence]]\nid = "data"\nanchor = "SWDIO:edge"\naround = "-300ns..300ns"\ntraces = [{ channel = "SWCLK" }]\n\n' +
           '[[persistence]]\nid = "transfers"\nanchor = "wire/transfer"\naround = "-1us..12us"\ntraces = [{ channel = "SWDIO" }]\n',
       );
-      run(cli, ["bundle", "fixtures/swd-long.tickwave", vcd + ".toml", "-o", "fixtures/persistence.bundle.tickwave"]);
+      run(cli, ["bundle", "fixtures/swd-long.tickwave", "--sidecar", vcd + ".toml", "-o", "fixtures/persistence.bundle.tickwave"]);
       console.log("fixtures/persistence.bundle.tickwave");
       writeFileSync(resolve(vcd, "longer.vcd"), swdVcd(16_000));
       run(cli, ["convert", "vcd", resolve(vcd, "longer.vcd"), "-o", resolve(vcd, "swd-longer.tickwave"), "--channel", "top.SWCLK=SWCLK", "--channel", "top.SWDIO=SWDIO", "--block-kib", "16", "--level", "3"]);
       const longer = /blake3:[0-9a-f]{64}/.exec(execFileSync(cli, ["info", resolve(vcd, "swd-longer.tickwave")], { encoding: "utf8" }))![0];
       writeFileSync(resolve(vcd + ".toml"), `format = "tickwave-annotations/1.1"\nrecording = "swd-longer.tickwave"\nrecording_id = "${longer}"\n\n${wire}`);
-      run(cli, ["bundle", resolve(vcd, "swd-longer.tickwave"), vcd + ".toml", "-o", resolve(vcd, "swd-longer.bundle.tickwave")]);
+      run(cli, ["bundle", resolve(vcd, "swd-longer.tickwave"), "--sidecar", vcd + ".toml", "-o", resolve(vcd, "swd-longer.bundle.tickwave")]);
       run(cli, ["decode", resolve(vcd, "swd-longer.bundle.tickwave"), "--record", "-o", "fixtures/swd-longer.record.tickwave"]);
       console.log("fixtures/swd-longer.record.tickwave");
       run(cli, ["decode", "fixtures/decoding.bundle.tickwave", "--record", "-o", "fixtures/decoding.record.tickwave"]);
@@ -177,7 +177,7 @@ else {
           '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "swd" } }\n\n' +
           '[[annotation]]\nid = "member"\nref = "sessions/transfer/377278181"\nlabel = "A transfer of the session"\n',
       );
-      run(cli, ["bundle", "fixtures/identify-swd.tickwave", resolve(sessions, "identify-swd.annotations.toml"), "-o", "fixtures/sessions.bundle.tickwave"]);
+      run(cli, ["bundle", "fixtures/identify-swd.tickwave", "--sidecar", resolve(sessions, "identify-swd.annotations.toml"), "-o", "fixtures/sessions.bundle.tickwave"]);
       console.log("fixtures/sessions.bundle.tickwave");
       run(cli, ["decode", "fixtures/sessions.bundle.tickwave", "--record", "-o", "fixtures/sessions.record.tickwave"]);
       console.log("fixtures/sessions.record.tickwave");

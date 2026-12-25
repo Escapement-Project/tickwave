@@ -141,7 +141,7 @@ Give the check each citation the page makes with a `--cite` of its own, as
 `<analysis>/<kind>/<anchor>`:
 
 ```sh
-tickwave annotations check gcc-oscan1-probe-rs.tickwave gcc-oscan1-probe-rs.annotations.toml \
+tickwave annotations check gcc-oscan1-probe-rs.tickwave \
     --decode --full --cite cjtag/frame/28412491163 --cite cjtag/tdo/28412491210 \
     --cite cjtag/frame/28420785224
 ```
@@ -162,7 +162,7 @@ With `--json`, the check prints the alias as it resolves, and each citation's ki
 ticks:
 
 ```sh
-tickwave annotations check gcc-oscan1-probe-rs.tickwave gcc-oscan1-probe-rs.annotations.toml \
+tickwave annotations check gcc-oscan1-probe-rs.tickwave \
     --cite cjtag/frame/28412491163 --cite cjtag/tdo/28412491210 --cite cjtag/frame/28420785224 --json
 ```
 

@@ -284,7 +284,7 @@ fn render_draws_the_decoders_given() {
     fs::write(sidecar, head + note + &clock).unwrap();
     let bundled = dir.path().join("bundled.tickwave");
     let bundled = bundled.to_str().unwrap();
-    succeeds(&["bundle", rec, sidecar, "-o", bundled]);
+    succeeds(&["bundle", rec, "--sidecar", sidecar, "-o", bundled]);
     let window = ["--window", "0.8ms..1.6ms"];
     let own = svg(&[&[bundled][..], &window].concat());
     let given = svg(&[&[bundled, "-d", "uart:line=RX"][..], &window].concat());

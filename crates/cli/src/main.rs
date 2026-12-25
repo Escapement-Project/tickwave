@@ -25,6 +25,7 @@ mod sidecar;
 mod verify;
 mod words;
 
+use std::convert::Infallible;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
@@ -108,8 +109,12 @@ enum Command {
     /// sidecar is checked first. The copy holds no decode record.
     Bundle {
         recording: PathBuf,
-        /// The hand-written TOML file. Its includes are read from beside it.
-        sidecar: PathBuf,
+        /// The sidecar's hand-written TOML file. Its includes are read from beside it. Defaults to
+        /// `<name>.annotations.toml` beside the recording.
+        #[arg(long, value_name = "FILE")]
+        sidecar: Option<PathBuf>,
+        #[arg(hide = true, value_name = "SIDECAR", value_parser = moved_to_sidecar)]
+        _sidecar: Option<Infallible>,
         #[arg(
             short,
             long,
@@ -451,8 +456,10 @@ struct OpenArgs {
     native: bool,
     /// The sidecar's hand-written TOML file; with --native, a file or an address. Defaults
     /// to `<name>.annotations.toml` beside the recording if it exists.
-    #[arg(long)]
-    annotations: Option<PathBuf>,
+    #[arg(long, value_name = "FILE")]
+    sidecar: Option<PathBuf>,
+    #[arg(long, hide = true, value_name = "FILE", value_parser = moved_to_sidecar)]
+    _annotations: Option<Infallible>,
     /// Open at an annotation's ID or a decoded citation, such as swd/read/377094557.
     #[arg(long, value_name = "ID")]
     at: Option<String>,
@@ -520,8 +527,12 @@ enum AnnotationsCommand {
     /// recording id. Exits non-zero, listing every problem, if any is found.
     Check {
         recording: PathBuf,
-        /// The hand-written TOML file. Its includes are read from beside it.
-        sidecar: PathBuf,
+        /// The sidecar's hand-written TOML file. Its includes are read from beside it. Defaults to
+        /// `<name>.annotations.toml` beside the recording.
+        #[arg(long, value_name = "FILE")]
+        sidecar: Option<PathBuf>,
+        #[arg(hide = true, value_name = "SIDECAR", value_parser = moved_to_sidecar)]
+        _sidecar: Option<Infallible>,
         /// Print the resolved annotations as JSON.
         #[arg(long)]
         json: bool,
@@ -803,6 +814,14 @@ fn offset(s: &str) -> Result<(String, String), String> {
     Ok((name, time))
 }
 
+/// Refuses a sidecar given as it was before `--sidecar`.
+fn moved_to_sidecar(s: &str) -> Result<Infallible, String> {
+    let sidecar = words::quoted(s);
+    Err(format!(
+        "the sidecar goes after its option: --sidecar {sidecar}"
+    ))
+}
+
 /// A `--keep`: of the channel it names, or of all.
 fn keep(s: &str) -> Result<(Option<String>, KeepAll), String> {
     let wrong = || format!("expected <from>..<to>, or <name>=<from>..<to>, got {s:?}");
@@ -922,7 +941,11 @@ fn execute(command: Command, max: usize) -> Result<()> {
             sidecar,
             output,
             check,
-        } => bundle::run(&recording, &sidecar, output.as_deref(), check),
+            ..
+        } => {
+            let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
+            bundle::run(&recording, &sidecar, output.as_deref(), check)
+        }
         Command::Annotations {
             command:
                 AnnotationsCommand::Check {
@@ -933,17 +956,21 @@ fn execute(command: Command, max: usize) -> Result<()> {
                     cite,
                     full,
                     persistence,
+                    ..
                 },
-        } => annotations::check_annotations(
-            &recording,
-            &sidecar,
-            json,
-            decode || full,
-            full,
-            &cite,
-            &persistence,
-            &mut std::io::stdout(),
-        ),
+        } => {
+            let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
+            annotations::check_annotations(
+                &recording,
+                &sidecar,
+                json,
+                decode || full,
+                full,
+                &cite,
+                &persistence,
+                &mut std::io::stdout(),
+            )
+        }
         Command::Decode(args) => decode::run(args),
         Command::Decoders { name } => decoders::list(
             &escapement_tickwave_decoders::recipe::registry(),
@@ -1090,43 +1117,29 @@ mod tests {
     }
 
     #[test]
-    fn each_cite_takes_one_citation_so_the_paths_may_follow_it() {
+    fn each_cite_takes_one_citation_so_the_recording_may_follow_it() {
         let parsed = |args: &[&str]| {
             let all = [&["tickwave", "annotations", "check"], args].concat();
             match Cli::try_parse_from(all).map(|c| c.command) {
                 Ok(Command::Annotations {
                     command:
                         AnnotationsCommand::Check {
-                            recording,
-                            sidecar,
-                            cite,
-                            ..
+                            recording, cite, ..
                         },
-                }) => Some((recording, sidecar, cite)),
+                }) => Some((recording, cite)),
                 _ => None,
             }
         };
         let want = |cite: &[&str]| {
             Some((
                 PathBuf::from("r.tickwave"),
-                PathBuf::from("r.annotations.toml"),
                 cite.iter().map(|c| c.to_string()).collect::<Vec<_>>(),
             ))
         };
         let (one, two) = ("swd/transfer/100", "adi/dp-read/100");
+        assert_eq!(parsed(&["--cite", one, "r.tickwave"]), want(&[one]));
         assert_eq!(
-            parsed(&["--cite", one, "r.tickwave", "r.annotations.toml"]),
-            want(&[one])
-        );
-        assert_eq!(
-            parsed(&[
-                "r.tickwave",
-                "--cite",
-                one,
-                "r.annotations.toml",
-                "--cite",
-                two
-            ]),
+            parsed(&["--cite", one, "r.tickwave", "--cite", two]),
             want(&[one, two])
         );
     }

@@ -912,7 +912,7 @@ function cliCheck(toml: string, jsonl: string): { status: number | null; out: st
     copyFileSync(at("fixtures/identify-swd.tickwave"), join(dir, "identify-swd.tickwave"));
     writeFileSync(join(dir, "identify-swd.swd.jsonl"), jsonl);
     writeFileSync(join(dir, "hand.toml"), toml);
-    const args = ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "annotations", "check", join(dir, "identify-swd.tickwave"), join(dir, "hand.toml")];
+    const args = ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "annotations", "check", join(dir, "identify-swd.tickwave"), "--sidecar", join(dir, "hand.toml")];
     const run = spawnSync("cargo", args, { cwd: new URL("../..", import.meta.url).pathname, encoding: "utf8" });
     return { status: run.status, out: `${run.stdout}${run.stderr}` };
   } finally {

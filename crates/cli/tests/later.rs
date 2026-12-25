@@ -459,17 +459,26 @@ fn every_command_that_reads_a_sidecar_names_what_it_leaves_out_of_a_later_one() 
     let given = "r.annotations.toml";
     let bundled = "b.tickwave (bundled r.annotations.toml)";
     for (args, name) in [
-        ("annotations check r.tickwave r.annotations.toml", given),
         (
-            "annotations check r.tickwave r.annotations.toml --json",
+            "annotations check r.tickwave --sidecar r.annotations.toml",
             given,
         ),
         (
-            "annotations check r.tickwave r.annotations.toml --decode --json",
+            "annotations check r.tickwave --sidecar r.annotations.toml --json",
             given,
         ),
-        ("bundle r.tickwave r.annotations.toml -o b.tickwave", given),
-        ("bundle --check b.tickwave r.annotations.toml", given),
+        (
+            "annotations check r.tickwave --sidecar r.annotations.toml --decode --json",
+            given,
+        ),
+        (
+            "bundle r.tickwave --sidecar r.annotations.toml -o b.tickwave",
+            given,
+        ),
+        (
+            "bundle --check b.tickwave --sidecar r.annotations.toml",
+            given,
+        ),
         (
             "render r.tickwave --sidecar r.annotations.toml --annotation a",
             given,
@@ -503,7 +512,7 @@ fn a_later_sidecar_with_a_problem_names_what_it_leaves_out_too() {
     std::fs::write(&hand, text.replace("end = 20000", "end = 7000")).unwrap();
     let (status, _, said) = run_in(
         dir.path(),
-        "annotations check r.tickwave r.annotations.toml",
+        "annotations check r.tickwave --sidecar r.annotations.toml",
     );
     assert_eq!(status, Some(1), "{said}");
     assert_eq!(left_out(&said), notes_of("r.annotations.toml"));
@@ -519,7 +528,7 @@ fn a_later_sidecar_with_a_problem_names_what_it_leaves_out_too() {
 #[test]
 fn a_merge_names_what_it_leaves_out_of_a_hand_written_file_and_what_it_carries() {
     let dir = with_sidecar(true);
-    let bundle = "bundle r.tickwave r.annotations.toml -o b.tickwave";
+    let bundle = "bundle r.tickwave --sidecar r.annotations.toml -o b.tickwave";
     assert_eq!(run_in(dir.path(), bundle).0, Some(0));
     let merge = "merge r.tickwave b.tickwave --channel 2:SWCLK=C --channel 2:SWDIO=D -o m.tickwave";
     for args in [merge.to_owned(), format!("{merge} --anchor @a")] {

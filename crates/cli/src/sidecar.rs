@@ -12,6 +12,7 @@ use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::Capture;
 use tracing::warn;
 
+use crate::input::needs_recording;
 use crate::{TARGET, record};
 
 /// A sidecar's files: the hand-written TOML file's name and text, then each file it includes.
@@ -22,6 +23,23 @@ pub fn sidecar_beside(path: &Path) -> PathBuf {
     let mut name = path.file_stem().unwrap_or_default().to_owned();
     name.push(".annotations.toml");
     path.with_file_name(name)
+}
+
+/// The sidecar `given` for the recording at `path`, else the one beside it, which has to be there.
+pub fn given_or_beside(path: &Path, given: Option<PathBuf>) -> Result<PathBuf> {
+    needs_recording(path, "a sidecar goes with a recording")?;
+    if let Some(given) = given {
+        return Ok(given);
+    }
+    let beside = sidecar_beside(path);
+    if !beside.is_file() {
+        bail!(
+            "{}: it has no sidecar beside it, {}. Name one with --sidecar <FILE>",
+            path.display(),
+            beside.display()
+        );
+    }
+    Ok(beside)
 }
 
 /// The files a sidecar includes, after its hand-written file, as the readers take them.

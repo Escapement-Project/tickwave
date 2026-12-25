@@ -285,6 +285,7 @@ fn an_annotation_anchor_is_resolved_as_annotations_check_resolves_it() {
     let (ok, _, err) = tickwave(&[
         "bundle",
         s(&one),
+        "--sidecar",
         s(&one.with_file_name("clock.annotations.toml")),
         "-o",
         s(&bundled),
@@ -333,7 +334,7 @@ fn overlay_writes_a_new_sidecar_beside_the_merge_and_refuses_where_one_is_there(
     };
     let (ok, _, err) = merge(&[]);
     assert!(ok, "{err}");
-    let (ok, _, err) = tickwave(&["annotations", "check", s(&m), s(&sidecar)]);
+    let (ok, _, err) = tickwave(&["annotations", "check", s(&m), "--sidecar", s(&sidecar)]);
     assert!(ok, "{err}");
     // A second merge to the same place refuses before it writes anything.
     fs::remove_file(&m).unwrap();
@@ -406,7 +407,7 @@ fn overlay_puts_the_whole_sidecar_with_the_carried_annotations_beside_the_merge(
     for name in ["m.marks.jsonl", "m.b-marks.jsonl"] {
         assert!(beside(name).exists(), "{name}");
     }
-    let (ok, _, err) = tickwave(&["annotations", "check", s(&m), s(&hand)]);
+    let (ok, _, err) = tickwave(&["annotations", "check", s(&m), "--sidecar", s(&hand)]);
     assert!(ok, "{err}");
     // Read as a view reads it: both inputs' annotations, and the overlays of I, V and P.
     let text = |name: &str| fs::read_to_string(beside(name)).unwrap();

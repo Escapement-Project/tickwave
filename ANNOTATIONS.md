@@ -494,9 +494,10 @@ analysis leaves out each alias of its items too, and says so.
 
 ## Checks
 
-`tickwave annotations check rec.tickwave rec.annotations.toml` reports every problem it finds, then
-exits non-zero if there was any. A page's build runs it, so a decoder rerun that drops an annotation
-the prose cites breaks the build instead of the page. It checks that:
+`tickwave annotations check rec.tickwave` checks `rec.annotations.toml` beside the recording, or the
+sidecar `--sidecar` names. It reports every problem it finds, then exits non-zero if there was any.
+A page's build runs it, so a decoder rerun that drops an annotation the prose cites breaks the build
+instead of the page. It checks that:
 
 - both files declare format `tickwave-annotations/1`, or a later minor version of it (see
   Versions), and their `recording_id` matches the recording;
@@ -598,12 +599,13 @@ them still leaves out, and names, a line that breaks a rule on a key it knows.
 
 ## Bundling
 
-`tickwave bundle rec.tickwave rec.annotations.toml -o shared.tickwave` checks the sidecar, then
-writes a copy of the recording with the sidecar's files in it, so you can share a single file. The
-hand-written file and each generator file's first line go in its annotation bundle, and each
-generator file's other lines in annotation parts (FORMAT.md, "Annotations"). The content id stays
-the same. The roles, the stored view and the `[[decode]]`, `[[overlay]]` and `[[persistence]]`
-tables are in the bundle, so a reader has them before it reads any part.
+`tickwave bundle rec.tickwave -o shared.tickwave` checks the sidecar beside the recording, or the
+one `--sidecar` names, then writes a copy of the recording with the sidecar's files in it, so you
+can share a single file. The hand-written file and each generator file's first line go in its
+annotation bundle, and each generator file's other lines in annotation parts (FORMAT.md,
+"Annotations"). The content id stays the same. The roles, the stored view and the `[[decode]]`,
+`[[overlay]]` and `[[persistence]]` tables are in the bundle, so a reader has them before it reads
+any part.
 
 ## Merging
 

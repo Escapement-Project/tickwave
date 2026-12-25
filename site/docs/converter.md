@@ -300,7 +300,7 @@ serving the viewer until Ctrl-C
 
 `open` shows the recording in your browser, on [the Open page](https://escapement-project.github.io/tickwave/open.html), with its sidecar's annotations. A page can't read a file from your disk, so `tickwave open` serves the recording and the viewer itself. It serves them to your own computer only, at 127.0.0.1, and from your disk it only serves the recording, its sidecar and the files the sidecar includes. The viewer reads the recording as you move through it, so `open` keeps serving until you stop it with Ctrl-C.
 
-It takes the sidecar beside the recording by its name, `identify-swd.annotations.toml` for `identify-swd.tickwave`, and `--annotations <file>` names another. It checks the sidecar first and lists any problems, and the viewer then shows the recording without its annotations. A recording cut off before its end is refused, and `tickwave repair` finishes it.
+It takes the sidecar beside the recording by its name, `identify-swd.annotations.toml` for `identify-swd.tickwave`, and `--sidecar <file>` names another. It checks the sidecar first and lists any problems, and the viewer then shows the recording without its annotations. A recording cut off before its end is refused, and `tickwave repair` finishes it.
 
 It prints the viewer's address and starts your browser on it. `--no-browser` only prints the address, for a browser you start yourself. `--port <n>` serves on that port, where otherwise the system chooses one.
 
@@ -322,11 +322,11 @@ tickwave open --native capture.tickwave
 
 It starts the separate program `tickwave-viewer`, so put that beside `tickwave` or on PATH ([Getting
 it](native-viewer.md#getting-it), in the native viewer's guide). The command returns once it starts
-the app. `--annotations`, `--at`, `--window` and `--persistence` go to the app as they go to the
+the app. `--sidecar`, `--at`, `--window` and `--persistence` go to the app as they go to the
 page, and the recording and its sidecar can each be a file or an address, such as
-`https://example.org/capture.tickwave`. Without `--annotations`, the app reads the annotations and
+`https://example.org/capture.tickwave`. Without `--sidecar`, the app reads the annotations and
 decoder settings bundled in the capture or, for a file, in the sidecar beside it. It looks for no
-sidecar beside an address: name one with `--annotations`. `--port` and `--no-browser` are the
+sidecar beside an address: name one with `--sidecar`. `--port` and `--no-browser` are the
 browser's alone.
 
 ## Checking a recording against its capture
@@ -370,10 +370,10 @@ It first checks that each one's sources are the ones the merged recording names 
 
 ## Checking a sidecar
 
-A recording's annotations live beside it, in a sidecar: one hand-written TOML file, and the JSON Lines files of any programs that generated annotations. [The sidecar](../../ANNOTATIONS.md) describes them. `tickwave annotations check` checks a sidecar against its recording: its ids, its refs, its included files, its channels, its times and the recording id it names.
+A recording's annotations live beside it, in a sidecar: one hand-written TOML file, and the JSON Lines files of any programs that generated annotations. [The sidecar](../../ANNOTATIONS.md) describes them. `tickwave annotations check` checks a sidecar against its recording: its ids, its refs, its included files, its channels, its times and the recording id it names. It takes the sidecar beside the recording by its name, `identify-swd.annotations.toml` for `identify-swd.tickwave`, and `--sidecar <file>` names another.
 
 ```sh
-tickwave annotations check identify-swd.tickwave identify-swd.annotations.toml
+tickwave annotations check identify-swd.tickwave
 ```
 
 ```text
@@ -416,7 +416,7 @@ label = "the debug port powered up"
 `--decode` runs the decoders over the whole recording and resolves each alias with its item. The alias takes the item's span, channels and measure, its label comes before the item's, and its values join the item's fields:
 
 ```sh
-tickwave annotations check identify-swd.tickwave identify-swd.annotations.toml --decode --json
+tickwave annotations check identify-swd.tickwave --decode --json
 ```
 
 ```text
@@ -457,7 +457,7 @@ The check resolves aliases from the recording's decode record, which `tickwave d
 `--cite` checks a citation a page makes directly, with or without an alias, and you give it once for each citation. Each has to name an item of the kind it gives:
 
 ```sh
-tickwave annotations check identify-swd.tickwave identify-swd.annotations.toml --cite swd/transfer/377536228 --cite adi/dp-write/377536228
+tickwave annotations check identify-swd.tickwave --cite swd/transfer/377536228 --cite adi/dp-write/377536228
 ```
 
 ```text
@@ -478,7 +478,7 @@ The decode holds only the items an alias or a citation names, and the items thei
 A sidecar's `[[persistence]]` tables declare persistence views ([Persistence](../../ANNOTATIONS.md#persistence)), and a page shows one by its id ([Persistence views](viewer.md#persistence-views)). The check holds every table to the sidecar's rules. A view with no occurrence in its span breaks no rule of the file, but a page shouldn't publish one. `--persistence` checks a view a page shows: the sidecar has the table and keeps it, and each of its anchors has an occurrence in its span. Give it once for each view. Here the sidecar holds the `rises` table from the viewer's doc:
 
 ```sh
-tickwave annotations check identify-swd.tickwave identify-swd.annotations.toml --persistence rises --persistence nope
+tickwave annotations check identify-swd.tickwave --persistence rises --persistence nope
 ```
 
 ```text
@@ -494,19 +494,19 @@ For a view whose anchor has none, it says "no occurrence in its span", or "no oc
 Here the sidecar is the one in [Checking what a sidecar decodes](#checking-what-a-sidecar-decodes), whose tables the decode below reads:
 
 ```sh
-tickwave bundle identify-swd.tickwave identify-swd.annotations.toml -o identify-swd.bundle.tickwave
+tickwave bundle identify-swd.tickwave -o identify-swd.bundle.tickwave
 ```
 
 ```text
 identify-swd.bundle.tickwave: identify-swd.tickwave with 1 annotation
 ```
 
-`bundle` writes a copy of the recording with the sidecar's files inside, so one file carries both. It checks the sidecar first, and names any annotation the recording already held that this sidecar doesn't. The copy's content id is the recording's, because a bundle holds the same capture. A view of a bundled recording shows its annotations when the page names no sidecar.
+`bundle` writes a copy of the recording with the sidecar's files inside, so one file carries both. It takes the sidecar beside the recording, as `annotations check` does, or the one `--sidecar <file>` names. It checks the sidecar first, and names any annotation the recording already held that this sidecar doesn't. The copy's content id is the recording's, because a bundle holds the same capture. A view of a bundled recording shows its annotations when the page names no sidecar.
 
 Bundling drops a recording's decode record, so bundle a recording first and decode it after.
 
 ```sh
-tickwave bundle --check identify-swd.bundle.tickwave identify-swd.annotations.toml
+tickwave bundle --check identify-swd.bundle.tickwave --sidecar identify-swd.annotations.toml
 ```
 
 ```text
