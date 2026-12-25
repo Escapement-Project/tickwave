@@ -24,6 +24,19 @@ the edges in no pair. Press a figure to go to that pair, and step through the re
 For Rust hosts, `Recording::pairs` and the view crate's `pairs` module read them, and
 `Cursors::channels` gives the channel each cursor was put on an edge of.
 
+Volts from a sensor can show as what the sensor measures. Say that 100 mV stands for 1 mA, and the
+recording has the current as a channel of its own, in amps, beside the volts as captured. In both
+viewers it's "Add a channel worked out from these", under the list of a capture's channels, and in
+`tickwave convert` it's `--sensor`. `--power` and `--difference`, and the same form, multiply a
+voltage by a current and take one channel from another. A recording with a sensor's reading states
+format 1.1: tickwave 0.3 opens it and shows its other channels, but not that one. For Rust hosts,
+`import::derive` has the rules, `import`'s `Settings` takes `derived`, `header::Derived` has `scale`
+and `multiply_scaled`, `Reader::version` gives a file's version, and `Product` and `Op` have
+variants for a scaled channel.
+
+A channel whose own unit has a prefix, such as mA, reads as 5 µA or 5 A where it read as 5 mmA or
+5 kmA.
+
 Both viewers save a picture of the plot as it stands, cursors and selection included, as a PNG:
 "Save a picture" in the page's ⋯ menu, and in the native viewer's View menu.
 
