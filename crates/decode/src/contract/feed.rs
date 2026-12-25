@@ -15,7 +15,7 @@ use std::cell::Cell;
 /// The most edges one frame holds.
 const FRAME_HOLDS: usize = 1 << 16;
 /// The edges a read asks for, where no frame needs more.
-const FILL: usize = 256;
+pub(crate) const FILL: usize = 256;
 /// The calls in a row that may end full and take nothing: more than an honest run makes, whose frames
 /// that take nothing are `STILL_AT_MOST` in a row.
 const FULL_AT_MOST: u32 = 2 * STILL_AT_MOST;
@@ -173,6 +173,14 @@ impl Feed {
     #[inline]
     pub fn edges(&mut self, edges: &[Edge]) {
         self.edges.extend_from_slice(edges);
+    }
+
+    /// As `edges`, of all that `edges` holds. It's left empty.
+    pub fn take(&mut self, edges: &mut Vec<Edge>) {
+        match self.edges.is_empty() {
+            true => std::mem::swap(&mut self.edges, edges),
+            false => self.edges.append(edges),
+        }
     }
 
     /// Every edge before `to` has been given, and none at or after it.

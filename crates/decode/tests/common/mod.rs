@@ -70,8 +70,9 @@ impl Default for Nothing {
 }
 
 impl Source for Nothing {
-    fn window(&mut self, _: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
-        Ok(Window::new(upto, self.0.iter().map(|_| None)))
+    fn window(&mut self, _: Tick, upto: Tick, _: usize, w: &mut Window) -> Result<(), SourceError> {
+        w.begin(upto, self.0.iter().map(|_| None));
+        Ok(())
     }
 
     fn binding(&self) -> Binding {
@@ -255,18 +256,24 @@ pub fn tell(w: &mut Window, port: u8, (at, what, level): Point) {
 }
 
 impl Source for Line {
-    fn window(&mut self, from: Tick, mut upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        mut upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         let mut points = self.points(from, upto);
         if let Some(t) = cut_at(&points, |p| p.0, most) {
             points.retain(|p| p.0 < t);
             upto = t;
         }
-        let mut w = Window::new(upto, [self.level_at(from.saturating_sub(1))]);
+        w.begin(upto, [self.level_at(from.saturating_sub(1))]);
         for point in points {
-            tell(&mut w, 0, point);
+            tell(w, 0, point);
         }
         w.end = (self.end < upto).then_some(self.end);
-        Ok(w)
+        Ok(())
     }
 
     fn binding(&self) -> Binding {
@@ -304,8 +311,14 @@ pub fn cut_at<T>(points: &[T], tick: impl Fn(&T) -> Tick, most: usize) -> Option
 pub struct Few(pub Line, pub usize);
 
 impl Source for Few {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
-        self.0.window(from, upto, most.min(self.1))
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        self.0.window(from, upto, most.min(self.1), w)
     }
 
     fn binding(&self) -> Binding {

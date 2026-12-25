@@ -1,17 +1,17 @@
 //! A wire decoder's input from its source's windows: stretches in which every line is known, and what
 //! lies between them.
 
-use super::window::{Known, Seam, Window};
+use super::{
+    SourceError,
+    window::{Known, Seam, Window},
+};
 use crate::{
     contract::{
         Broke, Cut, LINES_AT_MOST, Levels,
-        run::{Batch, Feed, Step, WireRun},
+        run::{Batch, FILL, Feed, Step, WireRun},
     },
     output::{CutBy, Span, Tick},
 };
-
-/// About how many edges to read where no stretch is under way.
-const FILL: usize = 256;
 
 /// What a wire run's input came to, in the order it did. Each comes with what the decoder emitted.
 #[derive(Clone, Copy, Debug)]
@@ -100,8 +100,23 @@ impl Lines {
         }
     }
 
-    /// Takes in `w`, which begins where `wants` said, for `step` to give the decoder.
-    pub fn read(&mut self, w: Window) {
+    /// Takes in what `tell` makes of a window that begins where `wants` said, for `step` to give the
+    /// decoder.
+    pub fn read(
+        &mut self,
+        tell: impl FnOnce(&mut Window) -> Result<(), SourceError>,
+    ) -> Result<(), SourceError> {
+        (self.edge, self.seam) = (0, 0);
+        let (from, _) = self.wants();
+        let w = &mut self.window;
+        w.begin(from, []);
+        if let Err(why) = tell(w) {
+            // A checkpoint may be taken before the next read.
+            w.begin(from, []);
+            return Err(why);
+        }
+        w.clip(from);
+        w.only(self.bound);
         if self.place == Place::Ended {
             // The host reads no run past its end but one from a state that no run left. It ends
             // again where the input does.
@@ -109,7 +124,7 @@ impl Lines {
         }
         self.reached = w.end.unwrap_or(w.upto);
         self.known = w.starts;
-        (self.window, self.edge, self.seam) = (w, 0, 0);
+        Ok(())
     }
 
     /// Does the next thing there is to do with what was read.
@@ -161,7 +176,9 @@ impl Lines {
         let rest = &self.window.edges[self.edge..];
         // The edges at the seam's own tick come after it.
         let before = seam.map_or(rest.len(), |s| rest.partition_point(|e| e.at < s.at));
-        if let Some(last) = rest[..before].last() {
+        if self.place == Place::Known && before == self.window.edges.len() {
+            self.feed.take(&mut self.window.edges);
+        } else if let Some(last) = rest[..before].last() {
             match self.place {
                 Place::Known => self.feed.edges(&rest[..before]),
                 _ => self.known.levels = last.levels,

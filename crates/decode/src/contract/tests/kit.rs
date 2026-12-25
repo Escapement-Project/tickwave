@@ -33,7 +33,8 @@ impl Stretch {
     /// Its edges, of so many lines.
     pub fn edges(&self, lines: usize) -> Vec<Edge> {
         let level = |line| Some(self.levels >> line & 1 == 1);
-        let mut w = Window::new(self.end, (0..lines).map(level));
+        let mut w = Window::default();
+        w.begin(self.end, (0..lines).map(level));
         for &(at, line, level) in &self.changes {
             w.change(at, line, level);
         }

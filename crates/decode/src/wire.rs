@@ -214,7 +214,13 @@ impl Source for WireSource {
         })
     }
 
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         let rec = &*self.recording;
         let keep = self.keep;
         let merge = match &mut self.merge {
@@ -237,7 +243,7 @@ impl Source for WireSource {
         // The merge has only the ports with a channel, in their order.
         let mut merged = 0..;
         let level = |c: &Option<usize>| c.and_then(|_| merge.level(merged.next()?));
-        let mut w = Window::new(upto, self.ports.iter().map(level));
+        w.begin(upto, self.ports.iter().map(level));
         self.groups.clear();
         // A group is what happens at a tick.
         let budget = Budget {
@@ -271,6 +277,6 @@ impl Source for WireSource {
         }
         self.at = w.upto;
         w.end = self.end.filter(|&e| e < w.upto);
-        Ok(w)
+        Ok(())
     }
 }

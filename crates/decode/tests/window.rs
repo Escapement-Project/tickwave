@@ -74,7 +74,8 @@ fn the_ports_of_a_tick_may_come_in_any_order() {
         for (&p, now) in PORTS.iter().zip(&now) {
             starts[usize::from(p)] = *now;
         }
-        let mut in_order = Window::new(100, starts.iter().copied());
+        let mut in_order = Window::default();
+        in_order.begin(100, starts.iter().copied());
         let mut mixed = in_order.clone();
         let mut want = vec![];
         for at in 0..r.i64(1..8) {
@@ -117,7 +118,8 @@ fn the_ports_of_a_tick_may_come_in_any_order() {
 fn a_port_that_does_not_change_makes_no_edge() {
     let last = LINES_AT_MOST as u8 - 1;
     let starts = (0..=u8::MAX).map(|port| (port != 1).then_some(false));
-    let mut w = Window::new(100, starts);
+    let mut w = Window::default();
+    w.begin(100, starts);
     for port in [1, last + 1, u8::MAX] {
         w.change(3, port, true);
     }

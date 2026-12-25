@@ -470,14 +470,20 @@ impl StackedDecoder for Adi {
             let item = unread(&s.classes, p, out);
             item.cut(cut.at, Status::Incomplete(cause), cut.by);
         }
-        if let Some(id) = s.context.take() {
-            let status = match gap {
-                true => Status::Incomplete(GAP_CUT),
-                false => Status::Complete,
-            };
-            out.again(id).cut(cut.at, status, cut.by);
-        }
+        cut_context(&mut s.context, cut, GAP_CUT, out);
         (s.select, s.blind) = (None, Some(LOST_SELECT));
+    }
+}
+
+/// Ends the item that says SELECT isn't known at `cut`: a gap leaves it incomplete for `lost`, and
+/// the recording's end whole.
+fn cut_context(context: &mut Option<Id>, cut: Cut, lost: Cause, out: &mut Out<'_>) {
+    if let Some(id) = context.take() {
+        let status = match cut.by {
+            CutBy::Gap => Status::Incomplete(lost),
+            _ => Status::Complete,
+        };
+        out.again(id).cut(cut.at, status, cut.by);
     }
 }
 
@@ -919,13 +925,7 @@ impl StackedDecoder for Mem {
             let status = Status::Incomplete(cause);
             out.again(w.id).cut(cut.at, status, cut.by);
         }
-        if let Some(id) = s.context.take() {
-            let status = match gap {
-                true => Status::Incomplete(MEM_GAP_CUT),
-                false => Status::Complete,
-            };
-            out.again(id).cut(cut.at, status, cut.by);
-        }
+        cut_context(&mut s.context, cut, MEM_GAP_CUT, out);
         s.no_tar = LOST_TAR;
     }
 

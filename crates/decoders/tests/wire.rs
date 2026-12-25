@@ -23,6 +23,13 @@ use std::{collections::BTreeSet, sync::Arc};
 
 const P: Tick = 10;
 
+/// What `source` tells of `from..upto`.
+fn window(source: &mut impl Source, from: Tick, upto: Tick, most: usize) -> Window {
+    let mut w = Window::default();
+    source.window(from, upto, most, &mut w).unwrap();
+    w
+}
+
 /// `w`'s lines written as a recording's digital channels, in small blocks.
 fn recording(w: &Wires) -> Vec<u8> {
     written(w, [w.end; 2], [0, 0])
@@ -127,8 +134,14 @@ struct AtATime {
 }
 
 impl Source for AtATime {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
-        self.of.window(from, upto, most.min(self.most))
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        self.of.window(from, upto, most.min(self.most), w)
     }
 
     fn binding(&self) -> Binding {
@@ -176,12 +189,12 @@ fn a_read_holds_at_most_its_bound_of_ticks_and_the_next_carries_on_from_it() {
     let mut w = wires(&b, P);
     let rec = Arc::new(Recording::open(Arc::new(recording(&w)), Cache::new(8 << 20)).unwrap());
     let mut whole = WireSource::new(rec.clone(), vec![0, 1]).unwrap();
-    let want = whole.window(0, Tick::MAX, usize::MAX).unwrap();
+    let want = window(&mut whole, 0, Tick::MAX, usize::MAX);
     let mut source = WireSource::new(rec, vec![0, 1]).unwrap();
     let (mut from, mut got) = (0, vec![]);
     loop {
-        let r = source.window(from, Tick::MAX, 3).unwrap();
-        assert_eq!(r, w.window(from, Tick::MAX, 3).unwrap(), "from {from}");
+        let r = window(&mut source, from, Tick::MAX, 3);
+        assert_eq!(r, window(&mut w, from, Tick::MAX, 3), "from {from}");
         let ticks: BTreeSet<Tick> = r.edges().iter().map(|e| e.at).collect();
         assert!(ticks.len() <= 3, "{} ticks from {from}", ticks.len());
         assert!(ticks.iter().all(|&t| from <= t && t < r.upto));
@@ -271,22 +284,22 @@ fn a_port_left_out_is_not_read_and_the_others_keep_their_numbers() {
     let rec = Arc::new(Recording::open(Arc::new(recording(&w)), Cache::new(8 << 20)).unwrap());
     let read = |ports: Vec<Option<usize>>| {
         let mut s = WireSource::with_ports(rec.clone(), ports).unwrap();
-        let w = s.window(0, Tick::MAX, usize::MAX).unwrap();
+        let w = window(&mut s, 0, Tick::MAX, usize::MAX);
         (s.ports(), s.binding(), w)
     };
     let (both, key, all) = read(vec![Some(0), Some(1)]);
     let (bound, without, only) = read(vec![None, Some(1)]);
     assert_eq!((both, bound), (vec![true, true], vec![false, true]));
-    assert_eq!(all, w.window(0, Tick::MAX, usize::MAX).unwrap());
+    assert_eq!(all, window(&mut w, 0, Tick::MAX, usize::MAX));
     let mut data = Without { wires: w, port: 0 };
-    let first = data.window(0, Tick::MAX, usize::MAX).unwrap();
+    let first = window(&mut data, 0, Tick::MAX, usize::MAX);
     assert!(first.edges().len() > 2, "SWDIO changes");
     assert_eq!(only, first, "what port 1 does, still numbered 1");
     // Where a window begins has the levels of the ports read, by their numbers.
     let high = first.edges()[0].at + 1;
     let mut s = WireSource::with_ports(rec.clone(), vec![None, Some(1)]).unwrap();
-    let later = s.window(high, Tick::MAX, usize::MAX).unwrap();
-    assert_eq!(later, data.window(high, Tick::MAX, usize::MAX).unwrap());
+    let later = window(&mut s, high, Tick::MAX, usize::MAX);
+    assert_eq!(later, window(&mut data, high, Tick::MAX, usize::MAX));
     assert_ne!(key, without, "a port left out is another binding");
     assert!(matches!(
         WireSource::with_ports(rec.clone(), vec![None, None]),
@@ -361,8 +374,8 @@ fn gaps_reach_the_decoder_as_unknown_then_known_input() {
     w.lines[1].gaps.push(gap);
     let rec = open(recording(&w));
     let mut source = WireSource::new(rec.clone(), vec![0, 1]).unwrap();
-    let all = source.window(0, Tick::MAX, usize::MAX).unwrap();
-    assert_eq!(all, w.window(0, Tick::MAX, usize::MAX).unwrap());
+    let all = window(&mut source, 0, Tick::MAX, usize::MAX);
+    assert_eq!(all, window(&mut w, 0, Tick::MAX, usize::MAX));
     let (items, lost) = swd_items(Box::new(WireSource::new(rec, vec![0, 1]).unwrap()));
     assert!(!lost.is_empty(), "the gap is lost input");
     assert_eq!(
@@ -376,7 +389,7 @@ fn gaps_reach_the_decoder_as_unknown_then_known_input() {
 fn a_window_that_does_not_follow_on_from_the_last_seeks_and_reads_the_same() {
     let w = session();
     let rec = open(recording(&w));
-    let read = |s: &mut WireSource, from, upto| s.window(from, upto, usize::MAX).unwrap();
+    let read = |s: &mut WireSource, from, upto| window(s, from, upto, usize::MAX);
     let mut source = WireSource::new(rec.clone(), vec![0, 1]).unwrap();
     read(&mut source, 0, 200);
     let next = read(&mut source, 200, 400);
@@ -413,12 +426,12 @@ fn a_live_recordings_window_ends_where_it_is_settled_and_its_input_has_no_end_ye
     let rec = Recording::live(wr.snapshot(), Arc::new(file), Cache::new(8 << 20)).unwrap();
     let mut source = WireSource::new(Arc::new(rec), vec![0, 1]).unwrap();
     assert_eq!(source.end(), None);
-    let got = source.window(0, Tick::MAX, usize::MAX).unwrap();
+    let got = window(&mut source, 0, Tick::MAX, usize::MAX);
     assert!(got.end.is_none(), "not finished");
     assert!(got.upto > 0 && got.upto <= half, "settled at {}", got.upto);
     let finished = open(recording(&w));
     let mut whole = WireSource::new(finished, vec![0, 1]).unwrap();
-    let want = whole.window(0, got.upto, usize::MAX).unwrap();
+    let want = window(&mut whole, 0, got.upto, usize::MAX);
     assert_eq!(got, want, "the finished recording's, up to there");
 }
 
@@ -509,7 +522,7 @@ fn a_ticks_changes_come_port_by_port_and_make_edges_in_that_order() {
             let mut from = 1;
             while from < end {
                 let most = r.usize(1..40);
-                let w = source.window(from, end, most).unwrap();
+                let w = window(&mut source, from, end, most);
                 read.extend(w.edges().iter().map(|e| {
                     let both = |f: &dyn Fn(u8) -> bool| u64::from(f(0)) | u64::from(f(1)) << 1;
                     (e.at, both(&|p| e.changed(p)), both(&|p| e.after(p)))

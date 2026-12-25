@@ -180,8 +180,8 @@ fn holds(
             let d = h.derive(ids[0], s).unwrap();
             in_windows += window_agrees(&mut h, &d, &ids, s, &pass);
             let at = data.partition_point(|(consumed, ..)| *consumed <= start);
-            if let Some((consumed, observed, cut)) = at.checked_sub(1).map(|k| &data[k]) {
-                let cut = h.checkpoint_from_data(ids[0], *consumed, *observed, cut);
+            if let Some((consumed, edges, cut)) = at.checked_sub(1).map(|k| &data[k]) {
+                let cut = h.checkpoint_from_data(ids[0], *consumed, *edges, cut);
                 let d = h.derive_from(ids[0], s, &cut.unwrap()).unwrap();
                 in_windows += window_agrees(&mut h, &d, &ids, s, &pass);
             }
@@ -483,10 +483,10 @@ fn a_records_checkpoints_give_what_its_pass_does() {
         .map(|n| h.index(n).unwrap())
         .to_vec();
     let mut n = 0;
-    for (k, (consumed, observed, bytes)) in checkpoints.iter().enumerate() {
+    for (k, (consumed, edges, bytes)) in checkpoints.iter().enumerate() {
         let data = decode_record::decode_checkpoint(bytes, *consumed).unwrap();
         let cut = h
-            .checkpoint_from_data(ids[0], *consumed, *observed, &data)
+            .checkpoint_from_data(ids[0], *consumed, *edges, &data)
             .unwrap();
         for ahead in [0, 700, 9_000] {
             let start = consumed + ahead;

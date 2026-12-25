@@ -56,14 +56,14 @@ pub struct Wires {
 }
 
 impl Wires {
-    /// Its window, with nothing of port `without`.
-    fn read(&self, from: Tick, upto: Tick, most: usize, without: Option<u8>) -> Window {
+    /// Makes `w` its window, with nothing of port `without`.
+    fn read(&self, from: Tick, upto: Tick, most: usize, without: Option<u8>, w: &mut Window) {
         let read = |port| without != Some(port);
         let before = |(port, line): (u8, &Line)| {
             let level = line.level_at(from - 1).filter(|_| from - 1 < self.end);
             level.filter(|_| read(port))
         };
-        let mut w = Window::new(upto, (0..).zip(&self.lines).map(before));
+        w.begin(upto, (0..).zip(&self.lines).map(before));
         let mut points = vec![];
         for (port, line) in (0..).zip(&self.lines).filter(|&(port, _)| read(port)) {
             let inside = |t: Tick| from <= t && t < upto && t < self.end;
@@ -104,13 +104,19 @@ impl Wires {
             }
         }
         w.end = (self.end < w.upto).then_some(self.end);
-        w
     }
 }
 
 impl Source for Wires {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
-        Ok(self.read(from, upto, most, None))
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        self.read(from, upto, most, None, w);
+        Ok(())
     }
     fn binding(&self) -> escapement_tickwave_decode::Binding {
         // Each line's edges after their count.
@@ -148,8 +154,14 @@ pub struct Few<S> {
 }
 
 impl<S: Source + Clone + 'static> Source for Few<S> {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
-        self.of.window(from, upto, most.min(self.most))
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        self.of.window(from, upto, most.min(self.most), w)
     }
     fn binding(&self) -> escapement_tickwave_decode::Binding {
         self.of.binding()
@@ -173,8 +185,15 @@ pub struct Without {
 }
 
 impl Source for Without {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
-        Ok(self.wires.read(from, upto, most, Some(self.port)))
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        self.wires.read(from, upto, most, Some(self.port), w);
+        Ok(())
     }
     fn binding(&self) -> escapement_tickwave_decode::Binding {
         let wires = self.wires.binding();

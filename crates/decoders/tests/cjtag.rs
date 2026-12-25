@@ -6,7 +6,8 @@ use common::cjtag_wire::*;
 use common::*;
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Cut, Definition, Factory, Got, Host, InputSpec, Item, KindDecl, KindId,
-    Mode, Out, Schema, Setting, Span, StackedDecoder, Status, Tick, UpstreamDecl, Value, name,
+    Mode, Out, Schema, Setting, Source, Span, StackedDecoder, Status, Tick, UpstreamDecl, Value,
+    name,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 
@@ -14,7 +15,7 @@ use escapement_tickwave_decoders::{cjtag, jtag};
 
 /// cJTAG on `w` from `local`, and JTAG on it.
 fn host(
-    w: Few<Wires>,
+    w: impl Source + 'static,
     local: Option<Tick>,
     settings: &[(&str, Setting)],
 ) -> (Host, [AnalysisId; 2]) {
@@ -36,12 +37,7 @@ fn finish(h: &mut Host, a: [AnalysisId; 2]) {
 }
 
 fn run(w: Wires) -> (Host, [AnalysisId; 2]) {
-    run_few(w, usize::MAX)
-}
-
-/// `run`, with reads of at most `most` ticks.
-fn run_few(w: Wires, most: usize) -> (Host, [AnalysisId; 2]) {
-    let (mut h, a) = host(Few { of: w, most }, None, &[cjtag::assume_qualified(true)]);
+    let (mut h, a) = host(w, None, &[cjtag::assume_qualified(true)]);
     finish(&mut h, a);
     (h, a)
 }
@@ -105,18 +101,6 @@ fn long_scan(h: &Host, j: AnalysisId, after: Tick) -> Item {
 }
 
 // ---- Tests --------------------------------------------------------------------------------------
-
-#[test]
-fn reads_of_a_few_ticks_do_not_change_the_output() {
-    for w in [synth(), gapped().0] {
-        let (h, a) = run(w.clone());
-        let want = everything(&h, a);
-        for most in [1, 2, 5, 64] {
-            let (h, a) = run_few(w.clone(), most);
-            assert_eq!(everything(&h, a), want, "reads of {most} ticks");
-        }
-    }
-}
 
 #[test]
 fn the_activation_and_the_packets_decode() {
@@ -619,41 +603,6 @@ fn lost_input_reaches_jtag_and_is_declared_again() {
         end: lost.end,
     };
     assert_eq!((h.lost(c), h.lost(j)), (&[rest][..], &[rest][..]));
-}
-
-#[test]
-fn a_restored_chain_resumes_inside_a_gap_a_command_and_a_scan() {
-    let (w, lost, start) = gapped();
-    let (h, a) = run(w.clone());
-    let want = everything(&h, a);
-    let command = &of(&h, a[0], &[cjtag::COMMAND])[0];
-    let later = long_scan(&h, a[1], lost.end);
-    let cuts = [
-        ("a gap", lost.start + 350),
-        (
-            "a command",
-            command.start + (command.end.unwrap() - command.start) / 2,
-        ),
-        ("a scan", start + (lost.start - start) / 2),
-        (
-            "a scan after the loss",
-            later.start + (later.end.unwrap() - later.start) / 2,
-        ),
-    ];
-    for (inside, at) in cuts {
-        let few = Few {
-            of: w.clone(),
-            most: 5,
-        };
-        let (mut h, a) = host(few, None, &[cjtag::assume_qualified(true)]);
-        h.run_until(|h| h.consumed(a[0]) >= at).unwrap();
-        let cut = h.checkpoint(a[0]).unwrap();
-        h.run_until(|_| false).unwrap();
-        assert_eq!(everything(&h, a), want, "forward past {inside}");
-        assert_eq!(h.restore(&cut).unwrap().len(), 2);
-        h.run_until(|_| false).unwrap();
-        assert_eq!(everything(&h, a), want, "restored inside {inside}");
-    }
 }
 
 /// The session with the TMSC edge before bit `k`'s rise moved back onto the TCKC fall before it.
@@ -1863,7 +1812,7 @@ fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
                 let (mut got, _) = cjtag_stack(few, set);
                 let written = run_restored(&mut got, a[0], every);
                 let case = format!("{most} ticks a read, every {every}, {set:?}");
-                assert!(all_items(&got, &a) == all_items(&want, &a), "{case}");
+                assert!(everything(&got, a) == everything(&want, a), "{case}");
                 assert!(written[0].len() > 10, "{case}: {}", written[0].len());
             }
         }
