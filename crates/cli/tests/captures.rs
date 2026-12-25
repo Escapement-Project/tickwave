@@ -68,6 +68,7 @@ fn a_capture_reads_as_the_recording_its_convert_line_makes() {
         ("saleae/identify-swd", "rig.v2", "digital_3_0"),
         ("import/demo-logic.sr", "b.tickwave", "D1"),
         ("import/demo-logic.vcd", "b.sr", "libsigrok.D1"),
+        ("import/marker.csv", "c.csv", "dio3"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let capture = copied(from, dir.path(), name);

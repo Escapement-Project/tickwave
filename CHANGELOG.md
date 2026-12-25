@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+`tickwave convert csv` converts a table of text with a column of times, as oscilloscopes, Logic 2
+and many other tools export. A column of 0s, 1s and Xs is a digital channel, and one of other
+numbers at even times an analog channel, with its values as they're written. A table that can't be
+read is refused with the row and column that stopped it, and a column that can't be a channel, such
+as one with uneven times, is left out by its name. `tickwave verify --against` checks a recording
+against the table. For Rust hosts, `import::csv` reads one, and `capture::Capture` has a variant for
+it.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,
@@ -104,7 +112,7 @@ the List. For Rust hosts, `present::find` has the rule, and `Running::find_match
 decode with it.
 
 `tickwave info`, `decode` and `render` take a capture without converting it first: a sigrok session, a
-VCD file or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps
+VCD file, a CSV table or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps
 the recording. The commands that work on recordings alone, such as `verify`, `merge` and `open`, say
 what a capture is and give that line too, where they called it a recording cut off. For Rust hosts,
 `Capture::at` in the import crate tells what a file or folder holds.

@@ -14,6 +14,28 @@ use escapement_tickwave_fuzz::{self as fz, RAW};
 use escapement_tickwave_import::convert::{self, Pass, Progress, Settings, Step};
 use escapement_tickwave_import::{merge, recording, vcd};
 
+/// Tables as several tools lay them out: digital and analog, sampled and by transitions.
+const SHEETS: [(&str, &str); 4] = [
+    (
+        "transitions",
+        "Time [s],Channel 0,D1\n-0.001000000,0,X\n-0.000999980,1,1\n0.125000000,0,0\n",
+    ),
+    (
+        "two-rates",
+        "Trigger [s],Time [s],Ch0,Ch1\n-0.0625,0.0000,1.4000,\n-0.0312,0.0313,-0.5,3.1e2\n\
+         0.0000,0.0625,1.5,\n0.0312,0.0938,0.0,25\n",
+    ),
+    (
+        "semicolons",
+        "Model;X\nTime;A0;D\n(ms);(mV);\n0,00;0,5;1\n0,25;-1,5;0\n0,50;2,0;1\n",
+    ),
+    (
+        "tabs",
+        "#Sample rate: 8000Hz\nTime (s)\tChannel 1 (V)\n-0.5119944736842106\t-0.07884120513254622\n\
+         -0.5118694736842105\t0.9852008429664028\n",
+    ),
+];
+
 /// The SWD fixture with the SWD preset's decode record in it, as `tickwave decode --record`
 /// places one: a header that states `auxiliary`, for the targets that read a header.
 fn decoded(fixtures: &Path) -> Vec<u8> {
@@ -958,6 +980,14 @@ fn main() {
             "convert",
             &format!("{name}-vcd"),
             &[&[2u8, 0][..], &bytes].concat(),
+        );
+    }
+    for (name, text) in SHEETS {
+        c.put("csv", name, text.as_bytes());
+        c.put(
+            "convert",
+            &format!("{name}-csv"),
+            &[&[3u8, 0][..], text.as_bytes()].concat(),
         );
     }
     for dir in ["identify-swd", "swd50-cut"] {

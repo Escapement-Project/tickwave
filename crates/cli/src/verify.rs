@@ -12,7 +12,7 @@ use escapement_tickwave_import::convert::{Pass, Progress, counted, set_units};
 use escapement_tickwave_import::input::map;
 use escapement_tickwave_import::saleae::{self, SampleRate};
 use escapement_tickwave_import::shape::Plan;
-use escapement_tickwave_import::{drift, merge};
+use escapement_tickwave_import::{csv, drift, merge};
 use tracing::info;
 
 use crate::TARGET;
@@ -49,6 +49,10 @@ fn capture(h: &Header, source: usize, against: &Path) -> Result<Recording> {
         SourceFormat::Vcd => {
             let (name, input) = capture_file(against)?;
             (Capture::Vcd { name, input }, None)
+        }
+        SourceFormat::Other(name) if name == csv::FORMAT => {
+            let (name, input) = capture_file(against)?;
+            (Capture::Csv { name, input }, None)
         }
         SourceFormat::Other(name) => bail!(
             "{}: verifying against {name} sources is not supported; give its .tickwave",

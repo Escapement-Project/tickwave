@@ -8,7 +8,7 @@ and analog channels share one time axis.
 ## Rules
 
 **tickwave owns its recording format, and other tools depend on it.** Readers for Saleae Logic 2's
-binary export, sigrok `.sr` and VCD convert into it, and the Escapement Project's pages publish
+binary export, sigrok `.sr`, VCD and CSV convert into it, and the Escapement Project's pages publish
 recordings in it. Give the format a version and a written specification in this repository, and
 change either deliberately: a change that breaks published recordings needs a reader for the old
 version.

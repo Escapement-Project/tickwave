@@ -170,6 +170,7 @@ fn line(capture: &Capture, described: &Described, path: &Path) -> String {
     let from = match capture {
         Capture::Saleae(_) => "saleae",
         Capture::Sigrok { .. } => "sigrok",
+        Capture::Csv { .. } => "csv",
         _ => "vcd",
     };
     let mut line = format!("tickwave convert {from} {}", word(path));

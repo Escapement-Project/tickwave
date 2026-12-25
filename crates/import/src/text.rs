@@ -101,6 +101,28 @@ impl<R: Read> Text<R> {
         }
     }
 
+    /// The next line, without its end, and whether it had one; None at the text's end.
+    pub(crate) fn line_of_text(&mut self) -> io::Result<Option<(&[u8], bool)>> {
+        let mut looked = 0;
+        loop {
+            let held = &self.buf[self.at + looked..self.len];
+            if let Some(n) = held.iter().position(|&b| b == b'\n') {
+                let from = self.at;
+                self.at += looked + n + 1;
+                self.line += 1;
+                let line = &self.buf[from..self.at - 1];
+                return Ok(Some((line.strip_suffix(b"\r").unwrap_or(line), true)));
+            }
+            looked += held.len();
+            if !self.fill()? {
+                let from = self.at;
+                self.at = self.len;
+                self.line += 1;
+                return Ok((from < self.len).then_some((&self.buf[from..self.len], false)));
+            }
+        }
+    }
+
     /// Everything up to `end` where a blank or the text's end follows it. Takes both; None where the
     /// text ends first.
     pub(crate) fn until(&mut self, end: &[u8]) -> io::Result<Option<Vec<u8>>> {
@@ -163,6 +185,20 @@ mod tests {
             );
             assert!(matches!(t.token().unwrap(), Token::End));
             assert!(t.until(b"$end").unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn lines_cross_chunks_as_they_lie() {
+        let text = b"one,two\r\n\nthree\nfour";
+        for chunk in 1..text.len() + 2 {
+            let mut t = Text::with_chunk(&text[..], chunk);
+            for line in [&b"one,two"[..], b"", b"three"] {
+                assert_eq!(t.line_of_text().unwrap(), Some((line, true)), "{chunk}");
+            }
+            assert_eq!(t.line(), 4);
+            assert_eq!(t.line_of_text().unwrap(), Some((&b"four"[..], false)));
+            assert_eq!(t.line_of_text().unwrap(), None);
         }
     }
 

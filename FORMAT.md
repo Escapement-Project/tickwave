@@ -317,8 +317,9 @@ the same rule.
 
 An entry has:
 
-- `format`: `saleae-binary-0`, `saleae-binary-1`, `sigrok-sr` or `vcd` for a capture tickwave
-  converts, or the name a recorder gives its own stream. A reader keeps a name it doesn't know.
+- `format`: `saleae-binary-0`, `saleae-binary-1`, `sigrok-sr`, `vcd` or `csv` for a capture
+  tickwave converts, or the name a recorder gives its own stream. A reader keeps a name it doesn't
+  know.
 - `files`: an array of names, no directories. A recorder's own stream reads no file, and lists
   none: `[]`.
 - `timebase`: the source's tick rate, `[num, den]`. It can be any exact ratio: a recorder that
