@@ -982,7 +982,7 @@ fn a_short_pause_between_two_runs_keeps_its_gap_and_its_line_takes_the_larger_ba
         answered(&mut h, window);
         let p = h.state().palette.clone();
         let lane = drawn(&h).layout.lanes[3];
-        // The low level: draw.rs's LANE_PAD and LANE_SWING under the lane's top.
+        // The low level: draw.rs's LANE_FOOT over the foot, 17 points under the lane's top.
         let low = lane.top() + 3.0 + 14.0;
         let (a, b) = (x_of(&h, last), x_of(&h, first));
         let inside = |x: f32| x > a + 1.5 && x < b - 1.5;

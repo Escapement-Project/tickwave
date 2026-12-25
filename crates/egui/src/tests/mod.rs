@@ -615,6 +615,8 @@ pub struct Host {
     pub value_gestures: bool,
     /// The graph's height, where the host gives one.
     pub height: Option<f32>,
+    /// What `lanes_fill` gives the lanes to share.
+    pub lanes_fill: Option<f32>,
     /// What `Graph::least_height` said in the last frame.
     pub least: f32,
     /// When the graph shows its lane of notes, where the test sets it (`Graph::notes`).
@@ -702,6 +704,7 @@ pub fn harness_sized(
         handles: true,
         value_gestures: true,
         height: None,
+        lanes_fill: None,
         least: 0.0,
         notes: None,
         empty_notes: None,
@@ -774,6 +777,9 @@ pub fn harness_sized(
             }
             if !host.value_gestures {
                 graph = graph.value_gestures(false);
+            }
+            if let Some(height) = host.lanes_fill {
+                graph = graph.lanes_fill(height);
             }
             if let Some(height) = host.height {
                 graph = graph.height(height);

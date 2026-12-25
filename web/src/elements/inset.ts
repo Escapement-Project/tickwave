@@ -329,6 +329,7 @@ export class TickwaveInset extends TickwaveElement {
       readout: () => null,
       // The annotation's, where the inset showed one; else the table's rows' own.
       height: () => (this.#annotation && this.#plot.layout ? this.#frame.getBoundingClientRect().height : null),
+      given: () => false,
       home: (around, width) => this.#persistHome(around, width),
       loaded: () => this.#loaded,
       palette: () => this.palette,

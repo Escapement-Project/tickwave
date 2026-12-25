@@ -109,12 +109,12 @@ impl<'a> Graph<'a> {
             Some((v, shown)) if v == self.viewer.id() => shown,
             _ => self.notes_now(&facts),
         };
-        let rows_least = self.plan((label_row, figure_row), &facts, notes).least;
+        let rows = self.plan((label_row, figure_row), &facts, notes);
         let rows_height = match self.fixed() {
             true => self.height.unwrap_or_else(|| ui.available_height()),
-            false => rows_least,
+            false => rows.natural,
         }
-        .max(rows_least);
+        .max(rows.least);
         // A host that shapes the rows while a table shows reads its fold moved, refused.
         self.give_moves(&facts, &mut memory);
         let folding = self.viewer.fold_shown();
