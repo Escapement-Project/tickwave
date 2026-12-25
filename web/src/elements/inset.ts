@@ -20,6 +20,7 @@ import type { Resolved } from "../annotations.ts";
 import { DEFAULT_PAD, INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep, unreadPad } from "../attributes.ts";
 import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
+import { byId } from "../host.ts";
 import { Prober, ZOOM_IN, type Probed } from "../prober.ts";
 import { formatInterval, measureReading, type SourceEdges } from "../readouts.ts";
 import { laidOut, NOTHING_DECODED, windowLayout, type KeptAnswers, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
@@ -1211,8 +1212,7 @@ export class TickwaveInset extends TickwaveElement {
 
   /** The view `for` names, if it is one. */
   get #view(): TickwaveView | null {
-    const id = this.getAttribute("for");
-    const el = id ? document.getElementById(id) : null;
+    const el = byId(this, this.getAttribute("for"));
     return el?.localName === "tickwave-view" ? (el as TickwaveView) : null;
   }
 
@@ -1222,8 +1222,7 @@ export class TickwaveInset extends TickwaveElement {
     const root = this.closest("[popover]")?.getRootNode();
     const owner = root instanceof ShadowRoot ? root.host : null;
     if (owner?.localName !== "tickwave-ref") return null;
-    const id = owner.getAttribute("for");
-    return id && document.getElementById(id)?.localName === "tickwave-view" ? owner : null;
+    return byId(owner, owner.getAttribute("for"))?.localName === "tickwave-view" ? owner : null;
   }
 
   /** The note lit by the pointer or the keys, if any. */

@@ -5,7 +5,7 @@ import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/d
 import { escapeHtml } from "../escape.ts";
 import { browserKey } from "../keys.ts";
 import { onFaceChange, onFontsLoaded, reducedMotion } from "../face.ts";
-import { takeEarly } from "../host.ts";
+import { around, byId, takeEarly } from "../host.ts";
 import { normalise } from "../palette.ts";
 import { CITE, pointTokens, type CitedPoint, type CitedSetting, type Citing } from "./cite.ts";
 import { parseChart, type ChartData, type Evidence, type Pattern, type Series } from "./data.ts";
@@ -87,10 +87,18 @@ interface Pointed {
   readonly evidence: Evidence;
 }
 
-let styled = false;
-function addStyle(): void {
-  if (styled) return;
-  styled = true;
+const styled = new WeakSet<Node>();
+/** Gives the chart's rules to the tree it stands in, once each. */
+function addStyle(tree: Node): void {
+  if (styled.has(tree)) return;
+  styled.add(tree);
+  // Not a <style>, which a framework that renders into the root would take out.
+  if (tree instanceof ShadowRoot) {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(CSS);
+    tree.adoptedStyleSheets = [sheet, ...tree.adoptedStyleSheets];
+    return;
+  }
   const style = document.createElement("style");
   style.dataset.tickwaveChart = "";
   style.textContent = CSS;
@@ -215,7 +223,7 @@ export class TickwaveChart extends HTMLElement {
 
   connectedCallback(): void {
     this.#connected = true;
-    addStyle();
+    addStyle(this.getRootNode());
     if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
     this.setAttribute("role", "group");
     this.setAttribute("aria-roledescription", "chart");
@@ -1131,7 +1139,7 @@ export class TickwaveChart extends HTMLElement {
       annotation: evidence.annotation,
     };
     const go = this.dispatchEvent(new CustomEvent("tickwave-evidence", { bubbles: true, composed: true, cancelable: true, detail }));
-    const view = [...document.querySelectorAll("tickwave-view")].find((v) => {
+    const view = around(this, "tickwave-view").find((v) => {
       const src = v.getAttribute("src");
       return src !== null && new URL(src, document.baseURI).href === recording;
     }) as (HTMLElement & { reveal(id: string): Promise<void> }) | undefined;
@@ -1198,8 +1206,7 @@ export class TickwaveChart extends HTMLElement {
    * `data-ref`, or the focus on one, picks what it names. A mouse leaving the table, or the focus,
    * lets the pick go; a finger lifting doesn't. The table's cells stay out of the tab order. */
   #bindTable(): void {
-    const id = this.getAttribute("table");
-    const table = this.#connected && id ? document.getElementById(id) : null;
+    const table = this.#connected ? byId(this, this.getAttribute("table")) : null;
     if (table === this.#table) return;
     this.#unbindTable();
     if (!table) return;

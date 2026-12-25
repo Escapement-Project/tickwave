@@ -208,3 +208,22 @@ test.describe("where a view stands", () => {
     expect(await span(view)).toEqual({ start: 1000, end: 9000 });
   });
 });
+
+test("in a shadow root, a reference finds its view, and a chart its table and its styles", async ({ page }) => {
+  await host(page, `<div id="host"></div>`);
+  await page.evaluate((src) => {
+    const root = document.getElementById("host")!.attachShadow({ mode: "open" });
+    root.innerHTML = `<p>See <tickwave-ref id="r" for="v" annotation="dpidr-read">the first read</tickwave-ref>.</p>
+      <tickwave-view id="v" src="${src}" annotations="/fixtures/identify-swd.annotations.toml"></tickwave-view>
+      <tickwave-chart id="c" src="/fixtures/figure1.chart.json" legend="above" table="t"></tickwave-chart>
+      <table id="t"><tbody><tr><td data-ref="clang@1" id="cell">1</td></tr></tbody></table>`;
+  }, SWD);
+  await expect(page.locator("#r")).toHaveAttribute("role", "button");
+  await page.locator("#r").click();
+  await expect(page.locator("#v")).toHaveAttribute("open", "");
+  const legend = page.locator("#c .tw-legend");
+  await expect(legend).toHaveCSS("list-style-type", "none");
+  await expect(page.locator("#c .tw-readout")).not.toContainText("1 MHz");
+  await page.locator("#cell").hover();
+  await expect(page.locator("#c .tw-readout")).toContainText("1 MHz");
+});
