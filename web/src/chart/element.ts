@@ -503,11 +503,15 @@ export class TickwaveChart extends HTMLElement {
     if (!src || src === this.#loadedSrc) return;
     this.#loadedSrc = src;
     try {
-      const response = await fetch(new URL(src, document.baseURI));
+      const url = new URL(src, document.baseURI);
+      const response = await fetch(url).catch((e: unknown) => {
+        // In a view's words: the browser's own name no file.
+        throw new Error(`${src}: no answer from ${url.host || "the server"}`, { cause: e });
+      });
       if (!response.ok) throw new Error(`${src}: HTTP ${response.status}`);
       const json: unknown = await response.json();
       if (this.#loadedSrc !== src) return;
-      this.#base = response.url || new URL(src, document.baseURI).href;
+      this.#base = response.url || url.href;
       this.#take(() => parseChart(json));
     } catch (e) {
       if (this.#loadedSrc !== src) return;
@@ -627,7 +631,7 @@ export class TickwaveChart extends HTMLElement {
       ink: paints("var(--ink, CanvasText)"),
       captureWidth: parseFloat(token("--capture-width", "1.5")) || 1.5,
       captureOpacity: opacity(token("--capture-opacity", "60%")),
-      fontText: token("--font-text", "system-ui, sans-serif"),
+      fontText: token("--font-text", style.fontFamily),
     };
     const c = this.#colours;
     this.#tokens = JSON.stringify([Object.values(dashes), c.captureWidth, c.captureOpacity, c.fontText]);

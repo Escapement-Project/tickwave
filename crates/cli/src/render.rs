@@ -25,6 +25,7 @@ use tracing::{info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::sidecar::SidecarFiles;
+use crate::words::seconds;
 use crate::{RenderArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
@@ -545,6 +546,12 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
             }
             if from > to {
                 bail!("--window {from}..{to}: it ends before it starts, in ticks");
+            }
+            if to <= 0 || from >= rec.length() {
+                bail!(
+                    "--window: none of the recording is in it. It runs from 0 to {}",
+                    seconds(rec.length(), &footer.header)
+                );
             }
             Window::Given(from..to, None)
         }

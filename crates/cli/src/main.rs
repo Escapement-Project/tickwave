@@ -232,8 +232,8 @@ enum Command {
         /// The finished copy to write.
         #[arg(short, long)]
         output: PathBuf,
-        /// The zstd level for the overview repair writes.
-        #[arg(long, default_value_t = 19)]
+        /// The zstd level for the overview repair writes, from 1 to 22.
+        #[arg(long, default_value_t = 19, value_parser = clap::value_parser!(i32).range(1..=22))]
         level: i32,
     },
     /// Write a recording again with blocks of the usual size.
@@ -252,8 +252,8 @@ enum Command {
         /// holds.
         #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]
         block_kib: u32,
-        /// The zstd level.
-        #[arg(long, default_value_t = 19)]
+        /// The zstd level, from 1 to 22.
+        #[arg(long, default_value_t = 19, value_parser = clap::value_parser!(i32).range(1..=22))]
         level: i32,
     },
     /// Open a recording in the browser or the native viewer.
@@ -352,8 +352,8 @@ struct MergeArgs {
     /// Free metadata, as `<key>=<value>`.
     #[arg(long = "meta", value_parser = pair)]
     meta: Vec<(String, String)>,
-    /// The zstd level of the channels the merge encodes again.
-    #[arg(long, default_value_t = 19)]
+    /// The zstd level of the channels the merge encodes again, from 1 to 22.
+    #[arg(long, default_value_t = 19, value_parser = clap::value_parser!(i32).range(1..=22))]
     level: i32,
     /// The decoded size each block of a channel the merge encodes again aims for, in KiB: at
     /// most 2048, half the most a block holds.
@@ -437,7 +437,7 @@ struct DecodeArgs {
 
 #[derive(Args)]
 struct RenderArgs {
-    /// The recording.
+    /// The recording, or a capture to convert first.
     recording: PathBuf,
     /// A decoder to draw the track of, in place of those the sidecar's [[decode]] tables give, as
     /// `tickwave decode` takes one, such as `uart:line=D0,baud=115200`. Give it once for each.
@@ -751,8 +751,8 @@ struct Common {
     /// Free metadata, as `<key>=<value>`, such as `firmware=verge`.
     #[arg(long = "meta", value_parser = pair)]
     meta: Vec<(String, String)>,
-    /// The zstd level.
-    #[arg(long, default_value_t = 19)]
+    /// The zstd level, from 1 to 22.
+    #[arg(long, default_value_t = 19, value_parser = clap::value_parser!(i32).range(1..=22))]
     level: i32,
     /// The decoded size each block aims for, in KiB: at most 2048, half the most a block holds.
     #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u32).range(1..=MAX_BLOCK_KIB))]

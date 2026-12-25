@@ -450,6 +450,13 @@ pub enum Note {
         stem: String,
         count: usize,
     },
+    /// What else a hand-written file holds, which is the input's too: how many of each, by what
+    /// they're called.
+    TablesLeftOut {
+        input: usize,
+        stem: String,
+        counts: Vec<(usize, &'static str)>,
+    },
     /// A sidecar file that doesn't read, left out.
     Unread {
         input: usize,
@@ -540,6 +547,20 @@ impl std::fmt::Display for Note {
                  times are the input's",
                 if *count == 1 { "" } else { "s" }
             ),
+            Note::TablesLeftOut {
+                input,
+                stem,
+                counts,
+            } => {
+                let each: Vec<String> = (counts.iter())
+                    .map(|&(n, what)| format!("{n} {what}{}", if n == 1 { "" } else { "s" }))
+                    .collect();
+                write!(
+                    f,
+                    "input {input} ({stem}): {} left out: add what you need to the merge again",
+                    each.join(", ")
+                )
+            }
             Note::Unread { input, stem, file } => write!(
                 f,
                 "input {input} ({stem}): its sidecar's {file} does not read, and is left out"
@@ -2476,6 +2497,22 @@ fn carried(
                             input: number,
                             stem: stem(),
                             count,
+                        });
+                    }
+                    let tables = [
+                        ("decode", "decoder"),
+                        ("overlay", "overlay"),
+                        ("persistence", "persistence view"),
+                    ];
+                    let counts: Vec<_> = (tables.iter())
+                        .filter_map(|&(key, what)| Some((keys.get(key)?.as_array()?.len(), what)))
+                        .filter(|&(n, _)| n > 0)
+                        .collect();
+                    if !counts.is_empty() {
+                        notes.push(Note::TablesLeftOut {
+                            input: number,
+                            stem: stem(),
+                            counts,
                         });
                     }
                     include = annotations::include_order(text).unwrap_or_default();
