@@ -3729,7 +3729,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         };
         let error = app.error.clone().expect("the open failed");
-        let line = at(&after, &error);
+        // The box under the row says it too, whole.
+        let said = after.iter().filter(|(l, _)| *l == error).map(|(_, r)| *r);
+        let line = said.min_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
         let open = at(&after, "Open…");
         assert_eq!(line.center().y, open.center().y, "on the controls' row");
         assert!(line.right() <= size.x, "cut to the window: {line:?}");
