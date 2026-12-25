@@ -96,7 +96,7 @@ impl Bus {
                 b.put(IO + k, level, late);
             }
         };
-        if self.mode % 2 == 0 {
+        if self.mode.is_multiple_of(2) {
             launch(self);
             self.half();
             self.put(SCK, !rest, 0);
