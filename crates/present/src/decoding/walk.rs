@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use super::reads::NotYet;
 use super::{Lane, NO_SUCH_ANALYSIS, Running};
 use escapement_tickwave_decode::{Id, Item, KindId, Span, WindowId};
 
@@ -299,11 +300,11 @@ impl Running {
             start: map.first_at(p.at),
             end: map.first_at(end),
         };
-        let derived = match self.checkpoints(root).is_some() {
-            true => self.derive_recorded(root, span)?,
-            false => (self.host.derive(self.lanes[root].id, span)).map_err(|e| e.to_string())?,
-        };
-        p.deriving = Some((derived.window, end));
+        match self.derive_chain(root, span) {
+            Ok(derived) => p.deriving = Some((derived.window, end)),
+            Err(NotYet::Unread) => {}
+            Err(NotYet::Failed(why)) => return Err(why),
+        }
         Ok(())
     }
 

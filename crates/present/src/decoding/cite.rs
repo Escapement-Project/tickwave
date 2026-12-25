@@ -10,6 +10,7 @@
 
 use std::ops::Range;
 
+use super::reads::NotYet;
 use super::{Record, Running};
 use escapement_tickwave_decode::{AnalysisId, Host, Id, Item, Span, StoppedAt, Tick, WindowId};
 use escapement_tickwave_view::format::annotations::{Annotation, Citation, Pending};
@@ -25,6 +26,8 @@ pub struct Cite {
     pub state: Cited,
     /// The window chain deriving its item and the span it reads.
     deriving: Option<(WindowId, Span)>,
+    /// The span to derive it over next, where its item ran on past the one before.
+    longer: Option<Span>,
     /// A citation a page watches (`Running::watch`) rather than an alias of the sidecar: resolved
     /// as one, and drawn nowhere.
     watched: bool,
@@ -132,6 +135,7 @@ impl Running {
                 at: Err(String::new()),
                 state: Cited::Pending("not resolved yet".into()),
                 deriving: None,
+                longer: None,
                 watched: false,
                 late_read: LateRead::Off,
                 changed: true,
@@ -162,6 +166,7 @@ impl Running {
             at: Err(String::new()),
             state: Cited::Pending("not resolved yet".into()),
             deriving: None,
+            longer: None,
             watched: true,
             late_read: LateRead::Off,
             changed: false,
@@ -243,6 +248,7 @@ impl Running {
             if let Some((w, _)) = c.deriving.take() {
                 self.host.retire(w);
             }
+            c.longer = None;
             c.state = Cited::Pending("not resolved yet".into());
             if c.late_read == LateRead::Finished {
                 c.late_read = LateRead::Requested;
@@ -304,11 +310,17 @@ impl Running {
         if reading.latest_at(root, id.anchor).is_none() && !self.host.held(root) {
             return None;
         }
-        let span = Span {
+        Some((lane.root, self.cited_span(c, k, id)))
+    }
+
+    /// The span to derive alias `c`'s item `id` of lane `k` over next.
+    fn cited_span(&self, c: &Cite, k: usize, id: Id) -> Span {
+        c.longer.unwrap_or_else(|| Span {
             start: id.anchor,
-            end: id.anchor.saturating_add(self.host.reads_past(lane.id)),
-        };
-        Some((lane.root, span))
+            end: id
+                .anchor
+                .saturating_add(self.host.reads_past(self.lanes[k].id)),
+        })
     }
 
     /// Where alias `c` stands now, a derive started or carried on where it needs one.
@@ -398,23 +410,20 @@ impl Running {
             )
         };
         let Some((w, span)) = self.cites[c].deriving else {
-            let span = if record {
-                self.derive_due(&self.cites[c])?.1
-            } else {
-                Span {
-                    start: id.anchor,
-                    end: (id.anchor).saturating_add(self.host.reads_past(self.lanes[k].id)),
-                }
+            let cite = &self.cites[c];
+            let span = match record {
+                true => self.derive_due(cite)?.1,
+                false => self.cited_span(cite, k, id),
             };
-            return match self.derive_item(k, span, record) {
-                Ok(Some(w)) => {
-                    self.cites[c].deriving = Some((w, span));
-                    Some(pending())
-                }
-                Ok(None) => None,
+            let derived = match self.derive_item(k, span, record) {
+                Ok(w) => w,
+                Err(NotYet::Unread) => return Some(pending()),
                 // A checkpoint that broke leaves the chain to its pass.
-                Err(_) => None,
+                Err(NotYet::Failed(_)) => None,
             };
+            self.cites[c].longer = None;
+            self.cites[c].deriving = Some((derived?, span));
+            return Some(pending());
         };
         if self.host.window_run(w, a).is_none() {
             // Retired, as a change decoding the chain again retires it.
@@ -450,17 +459,11 @@ impl Running {
             return state;
         }
         // Open across the window's end: twice as long a window from the same checkpoint.
-        let longer = Span {
+        self.cites[c].longer = Some(Span {
             start: span.start,
             end: (span.end).saturating_add(span.end.saturating_sub(span.start)),
-        };
-        match self.derive_item(k, longer, record) {
-            Ok(Some(again)) => {
-                self.cites[c].deriving = Some((again, longer));
-                Some(pending())
-            }
-            _ => None,
-        }
+        });
+        self.derived(c, k, id, record)
     }
 
     fn derive_item(
@@ -468,9 +471,10 @@ impl Running {
         k: usize,
         span: Span,
         record: bool,
-    ) -> Result<Option<WindowId>, String> {
+    ) -> Result<Option<WindowId>, NotYet> {
         if record {
-            return self.derive_cited(k, span);
+            let derived = self.derive_kept(self.lanes[k].root, span)?;
+            return Ok(derived.map(|d| d.window));
         }
         let root = self.lanes[self.lanes[k].root].id;
         let derived = self
@@ -482,44 +486,6 @@ impl Running {
             return Ok(None);
         }
         Ok(Some(derived.window))
-    }
-
-    /// Derives `span` of lane `k`'s chain from the record's latest checkpoint before its start, or
-    /// from the chain's start where it is held there: the window chain, or None where neither
-    /// gives it. A checkpoint that doesn't restore leaves the chain without the record's
-    /// checkpoints, its pass going on from its start.
-    fn derive_cited(&mut self, k: usize, span: Span) -> Result<Option<WindowId>, String> {
-        let root = self.lanes[k].root;
-        let id = self.lanes[root].id;
-        let Record::Read { place, reading, .. } = &self.record else {
-            return Ok(None);
-        };
-        let derived = match reading.latest_at(id, span.start) {
-            Some(at) => {
-                let frame = (reading.opened.frame_at(at.frame))
-                    .ok_or_else(|| "its head lists a frame the record lacks".to_owned())
-                    .and_then(|(offset, len)| {
-                        let at = place.offset.saturating_add(offset);
-                        (self.recording.stored(at, len as usize)).map_err(|e| e.to_string())
-                    });
-                frame.and_then(|f| {
-                    (reading.derive(&mut self.host, id, span, at, &f)).map_err(|e| e.to_string())
-                })
-            }
-            None if self.host.held(id) => (self.host.checkpoint(id))
-                .and_then(|start| self.host.derive_from(id, span, &start))
-                .map_err(|e| e.to_string()),
-            None => return Ok(None),
-        };
-        match derived {
-            Ok(d) => Ok(Some(d.window)),
-            Err(why) => {
-                self.broken
-                    .insert(self.host.name(id).to_owned(), why.clone());
-                let _ = self.host.hold(id, false);
-                Err(why)
-            }
-        }
     }
 
     /// Alias `c`'s item `id` of lane `k` from the forward pass under the view's settings, which
