@@ -101,7 +101,8 @@ test("typed from the whole capture, which only counts its items, text finds its 
   await expect(row).toBeVisible();
   const label = (await row.locator(".label").textContent())!;
   expect(label).toMatch(/^Read DP 0x0C: OK, 0x/);
-  const place = () => row.evaluate((r) => r.getBoundingClientRect().top - r.closest(".rows")!.getBoundingClientRect().top);
+  // Found and measured in one go: the List can draw its rows afresh between the two.
+  const place = () => view.locator(".panel .rows").evaluate((rows) => rows.querySelector(".row[aria-posinset='104']")!.getBoundingClientRect().top - rows.getBoundingClientRect().top);
   const at = await place();
   await row.click();
   await expect.poll(async () => (await item(view))?.label).toBe(label);
