@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::Bytes;
 
 /// Where a read the held ranges don't cover goes: a synchronous range request, or a local file's
-/// synchronous read.
+/// synchronous read. An error of kind `WouldBlock` says the bytes aren't here yet, as a plan's does:
+/// the host reads them ahead, and asks again.
 pub trait Fetch: Send + Sync {
     fn fetch(&self, offset: u64, len: usize) -> io::Result<Vec<u8>>;
 }

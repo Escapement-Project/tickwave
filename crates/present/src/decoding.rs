@@ -33,7 +33,7 @@ pub use walk::Walked;
 
 use crate::{Density, Labels, Reach, condition, time};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
-use escapement_tickwave_decode::record::{At, Reading};
+use escapement_tickwave_decode::record::Reading;
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Decimal, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId,
     PortDecl, ReadError, RunId, Schema, Setting, SettingDecl, SettingId, SettingType, Span,
@@ -1872,18 +1872,28 @@ impl Running {
     /// Derives `span` of wire analysis lane `root`'s chain from the record's latest checkpoint
     /// before its start, or from the chain's start where it is held there; None where neither gives
     /// it. A checkpoint that doesn't restore leaves the chain without the record's, its pass going
-    /// on from its start.
+    /// on from its start. A read that fails says nothing of the record: the pass goes on too, for
+    /// what is derived meanwhile, and the next derive reads the checkpoint again.
     fn derive_kept(&mut self, root: usize, span: Span) -> Result<Option<Derived>, NotYet> {
         let id = self.lanes[root].id;
-        let Record::Read { reading, .. } = &self.record else {
+        let Record::Read { place, reading, .. } = &self.record else {
             return Ok(None);
         };
         let derived = match reading.latest_at(id, span.start) {
-            Some(at) => match self.checkpoint_frame(at) {
-                Ok(frame) => (reading.derive(&mut self.host, id, span, at, &frame))
-                    .map_err(|e| e.to_string()),
-                Err(NotYet::Failed(why)) => Err(why),
-                Err(NotYet::Unread) => return Err(NotYet::Unread),
+            Some(at) => match reading.opened.frame_at(at.frame) {
+                Some((offset, len)) => {
+                    let frame = match self.frame(place.offset.saturating_add(offset), len) {
+                        Ok(frame) => frame,
+                        Err(NotYet::Unread) => return Err(NotYet::Unread),
+                        Err(NotYet::Failed(why)) => {
+                            let _ = self.host.hold(id, false);
+                            return Err(NotYet::Failed(why));
+                        }
+                    };
+                    (reading.derive(&mut self.host, id, span, at, &frame))
+                        .map_err(|e| e.to_string())
+                }
+                None => Err("its head lists a frame the record lacks".to_owned()),
             },
             None if self.host.held(id) => (self.host.checkpoint(id))
                 .and_then(|start| self.host.derive_from(id, span, &start))
@@ -1894,18 +1904,9 @@ impl Running {
             self.broken
                 .insert(self.host.name(id).to_owned(), why.clone());
             let _ = self.host.hold(id, false);
+            self.end_cited_derives(root);
             NotYet::Failed(why)
         })
-    }
-
-    /// The bytes of the record's frame that holds checkpoint `at`.
-    fn checkpoint_frame(&self, at: At) -> Result<Arc<[u8]>, NotYet> {
-        let Record::Read { place, reading, .. } = &self.record else {
-            unreachable!("the record gave the checkpoint");
-        };
-        let (offset, len) = (reading.opened.frame_at(at.frame))
-            .ok_or_else(|| "its head lists a frame the record lacks".to_owned())?;
-        self.frame(place.offset.saturating_add(offset), len)
     }
 
     /// After a step: the tally of what each forward run closed, and each chain's density; a
