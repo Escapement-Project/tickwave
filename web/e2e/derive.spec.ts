@@ -1,7 +1,7 @@
 // A channel worked out from others, added to a capture on the Open page: it shows at once, and Save
 // writes what `tickwave convert` does.
 
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Route } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -133,6 +133,62 @@ test("the window, a trim, a note and a decoder stay as a channel is added", asyn
   await expect(page.locator("#notes")).toContainText("here");
   await expect(page.locator("#problem")).toBeHidden();
 });
+
+/** Add pressed, with the conversion it starts held at its worker's script: `go` answers that. */
+async function heldAdding(page: Page): Promise<(how: "continue" | "abort") => Promise<void>> {
+  await amps(page);
+  // The first worker works out the unit; the second converts.
+  let asked = 0;
+  let arrived!: (r: Route) => void;
+  const held = new Promise<Route>((done) => (arrived = done));
+  await page.route("**/tickwave-convert-worker.js", (r) => (++asked === 2 ? arrived(r) : r.continue()));
+  await form(page).getByRole("button", { name: "Add" }).click();
+  await expect(row(page, "I")).toBeVisible({ timeout: 30_000 });
+  const r = await held;
+  return (how) => r[how]();
+}
+
+test("Save waits while a channel is being added, then writes the capture with it", async ({ page }) => {
+  test.setTimeout(120_000);
+  await open(page);
+  const go = await heldAdding(page);
+  let saved = 0;
+  page.on("download", () => saved++);
+  const save = page.locator("#save");
+  await expect(save).toHaveAttribute("aria-disabled", "true");
+  await save.click({ force: true });
+  await expect(page.locator("#running")).toBeVisible();
+  await go("continue");
+  await expect(save).toBeFocused({ timeout: 30_000 });
+  await expect(save).not.toHaveAttribute("aria-disabled");
+  await expect.poll(() => shown(page)).toMatch(/analog_1 I\b/);
+  expect(saved).toBe(0);
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), save.click()]);
+  expect(readFileSync(await download.path()).length).toBeGreaterThan(0);
+  await expect(page.locator("#problem")).toBeHidden();
+});
+
+for (const how of ["another capture is opened", "the converter stops"]) {
+  test(`where ${how} while a channel is being added, its row goes and the next Save writes a file`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await open(page);
+    const go = await heldAdding(page);
+    let source = "analog_0";
+    if (how === "the converter stops") {
+      await go("abort");
+      await expect(page.locator("#problem")).toContainText("The converter stopped");
+    } else {
+      source = "libsigrok.D0";
+      await page.locator("#files").setInputFiles(join(REPO, "testdata/import/demo-logic.vcd"));
+      await expect(row(page, source)).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator("#save")).toBeFocused({ timeout: 30_000 });
+    }
+    await expect(row(page, "I")).toHaveCount(0);
+    await name(page, source, "RENAMED");
+    const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
+    expect(readFileSync(await download.path()).includes("RENAMED")).toBe(true);
+  });
+}
 
 test("a capture without voltages offers nothing to work out", async ({ page }) => {
   await page.goto("/dist/site/open.html");
