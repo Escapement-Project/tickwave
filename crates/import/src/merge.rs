@@ -649,7 +649,7 @@ pub struct Merged {
     pub sidecar: Option<Vec<(String, String)>>,
 }
 
-fn gcd(mut a: u128, mut b: u128) -> u128 {
+pub(crate) fn gcd(mut a: u128, mut b: u128) -> u128 {
     while b != 0 {
         (a, b) = (b, a % b);
     }
