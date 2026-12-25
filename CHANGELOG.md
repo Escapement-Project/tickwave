@@ -274,6 +274,10 @@ A decode goes on by itself after a read fails, in both viewers. It tries again e
 and says why until then. Before, one failed read stopped it until you changed something. In the
 native viewer, a slow server no longer holds up the window while it decodes.
 
+In the native viewer, a problem that doesn't fit the toolbar shows whole in a box under it, with
+Repair a copy… where that helps, until you press Dismiss. It was cut to "…", and the button could lie
+past the window's edge. The count of notes that have no room keeps all its digits.
+
 In the native viewer, a channel that doesn't read no longer stops the decoders on other channels, and
 the message names the decoder. A read that fails as a recording opens no longer loses its decode
 record or its references to decoded items, and a persistence view starts again by itself.
