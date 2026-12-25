@@ -128,6 +128,12 @@ Choose "JTAG, JTAG-DP, ADIv5, MEM-AP" for an Arm chip's debug port, or JTAG for 
 - **states** follows the TAP controller, from TMS.
 - **TAPs** gives each TAP its part of a scan, such as "TAP 0 IR 0A".
 
+![The JTAG and JTAG-DP tracks under TCK, TMS, TDI and TDO. The scans row goes IR, DR, IR, DR, and the states row names Shift-IR and Shift-DR under them. In the TAPs row each IR scan is cut into two parts, the second "IR 3F", and each DR scan starts with "TAP 0 DR 0000000007". Under them JTAG-DP says "Read AP 0x0C: OK, 0x24770011", over both DR scans](img/decoders/jtag-day.webp)
+
+That's two devices on one chain, a debug port and one that's kept out of the way with an instruction
+of all ones. The debug port's answer comes in the scan after the one that asked for it, so the box in
+JTAG-DP goes over both.
+
 A TAP is one device on the chain. JTAG sends a scan through all of them, so to cut it up the decoder
 has to know how long each one's instruction register is. You give it those under IR lengths,
 starting from the TAP nearest TDO. The form starts with a single TAP of 4 bits, which is an Arm
@@ -445,6 +451,10 @@ faults. For CAN FD, set CAN FD data rate too, which starts at 2,000,000.
 - **faults** says what is wrong with a frame.
 - **flags** has the error flag a node sends after a fault, and overload flags.
 - **bits** has the frame's bits, with the stuffed ones marked.
+
+![The CAN track under its line. On the left a frame breaks off: it's outlined in orange and says "0x123 data", its faults row says "stuff error", and its flags row "Error flag". After a pause the frame comes again, and says "0x123 [5] 68 65 6C 6C 6F"](img/decoders/can-day.webp)
+
+Here a node found a fault and broke the frame off, so the sender sent it again.
 
 What the faults mean:
 

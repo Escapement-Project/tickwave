@@ -28,6 +28,8 @@ const check = process.argv.includes("--check");
 const IDENTIFY_SWD_ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 /** And of the decoders' UART lines, testdata/decoders/uart.tickwave. */
 const UART_LINES_ID = "blake3:489cbd8318126d5ddd84b07b238e00850ad88899ff18fb5f0b9dd188968dc5d9";
+const JTAG_DAP_ID = "blake3:d04329d8f8ebdc8db1b57c72402dfa4c91596c612c0ab2269b09b309fd9605b4";
+const CAN_ID = "blake3:a59270d9e5ff16e409a22fa28828fee705935c511b4c920e8dc71a98ae92aa17";
 
 /** The viewport every figure is taken in, and its pixel ratio: a figure shows at the size it was
  * taken at, the docs' column width (720 px) at most, so a 900 px page keeps the UI's text close to
@@ -562,9 +564,65 @@ async function decoders(page: Page, face: Face): Promise<void> {
   const dir = join(imgRoot, "decoders");
   mkdirSync(dir, { recursive: true });
   const f = (name: string) => join(dir, `${name}-${face}.webp`);
+  await jtag(page, f);
   await uart(page, f);
   await i2c(page, f);
   await spi(page, f);
+  await can(page, f);
+}
+
+/** The decoders' own recording `name`, of content id `id`, opened with `tables` as its decoders. */
+async function ownRecording(page: Page, name: string, id: string, tables: string): Promise<Locator> {
+  writeFileSync(join(scratch, `${name}.tickwave`), readFileSync(join(web, "..", "testdata", "decoders", `${name}.tickwave`)));
+  writeFileSync(join(scratch, `${name}.annotations.toml`), `format = "tickwave-annotations/1.1"\nrecording = "${name}.tickwave"\nrecording_id = "${id}"\n\n${tables}`);
+  const view = await openPage(page, `src=scratch/${name}.tickwave&annotations=scratch/${name}.annotations.toml`);
+  await decoded(view);
+  return view;
+}
+
+/** The view's window alone, with nothing selected and the panel away. */
+async function windowOnly(page: Page, view: Locator, start: number, end: number, file: string): Promise<void> {
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
+  if (await view.locator('[part~="panel"]').isVisible()) await view.locator(".panel-open").click();
+  await setWindow(view, start, end);
+  await settled(view);
+  await still(page, page.locator("#view"), file);
+}
+
+/** JTAG (site/docs/decoders.md, "JTAG"): two TAPs, and an access through the one nearest TDO. */
+async function jtag(page: Page, f: (name: string) => string): Promise<void> {
+  const view = await ownRecording(page, "jtag-dap", JTAG_DAP_ID, `[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+label = "JTAG"
+inputs = { TCK = "TCK", TMS = "TMS", TDI = "TDI", TDO = "TDO" }
+settings = { chain = [4, 6] }
+
+[[decode]]
+id = "jtag-dp"
+decoder = "jtag-dp"
+version = 1
+label = "JTAG-DP"
+inputs = { scans = { analysis = "jtag" } }
+`);
+  const read = await selected(view, "jtag-dp/transfer/186000");
+  if (!read.includes("Read AP 0x0C: OK, 0x24770011")) fail(`the DP's read says "${read}"`);
+  await windowOnly(page, view, 166_000, 283_000, f("jtag"));
+}
+
+/** CAN (site/docs/decoders.md, "CAN"): a frame an error flag ends, and the same frame sent again. */
+async function can(page: Page, f: (name: string) => string): Promise<void> {
+  const view = await ownRecording(page, "can", CAN_ID, `[[decode]]
+id = "can"
+decoder = "can"
+version = 1
+label = "CAN"
+inputs = { RX = "CAN" }
+`);
+  await says(view, "can/fault/1078000", "stuff error");
+  await says(view, "can/frame/1118000", "0x123 [5] 68 65 6C 6C 6F");
+  await windowOnly(page, view, 1_050_000, 1_170_000, f("can"));
 }
 
 /** Stops unless a quote in the decoders' doc begins with `words`. */
