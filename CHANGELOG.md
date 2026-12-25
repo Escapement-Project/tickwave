@@ -55,7 +55,7 @@ Both viewers save a picture of the plot as it stands, cursors and selection incl
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
 
-In a window under 960 points wide, the native viewer puts the buttons below the plot on a line of
+Where the plot is narrow, the native viewer puts the buttons below it on a line of
 their own, where the window's edge cut Measurements off. Measurements itself leaves every channel in
 sight, and scrolls what doesn't fit.
 

@@ -47,12 +47,11 @@ use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 use crate::stepper::Go;
 
-/// The readout's buttons: Clear and Copy, Measurements, and the one that finds every pair.
-const SMALL: f32 = 56.0;
-const MEASUREMENTS: f32 = 110.0;
-const EVERY_PAIR: f32 = 146.0;
-/// The least width that holds the cursors' times beside the buttons: under it they take two lines.
-const ONE_LINE: f32 = 960.0;
+/// The readout's buttons, in order.
+const READOUT_BUTTONS: [&str; 4] = ["Clear", "Copy", "Measurements", "Every pair like this"];
+/// The least that holds a cursor's time in the readout, and the most it takes. Δt takes twice that,
+/// for its rate.
+const TIME_SLOT: std::ops::RangeInclusive<f32> = 136.0..=164.0;
 const STRIP_HEIGHT: f32 = 64.0;
 const DECODE_PANEL_WIDTH: f32 = 360.0;
 /// The View menu's items: each with the key it presses for the plot, and how the menu shows it.
@@ -115,6 +114,23 @@ pub struct Capture {
     /// many it shows, for the timing log.
     #[cfg(feature = "figures")]
     reads: Option<(usize, usize)>,
+}
+
+/// What a cursor's time takes beside the readout's buttons on one line of `ui`; None where the
+/// line is too short for both, and the buttons go under the times.
+fn readout_slot(ui: &egui::Ui) -> Option<f32> {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let (pad, gap) = (ui.spacing().button_padding.x, ui.spacing().item_spacing.x);
+    let ink = ui.visuals().text_color();
+    // Each rounded up, as egui places a button on whole pixels.
+    let width = |text: &str| {
+        let text = (ui.painter()).layout_no_wrap(text.to_owned(), font.clone(), ink);
+        (text.size().x + 2.0 * pad).ceil()
+    };
+    let buttons: f32 = READOUT_BUTTONS.into_iter().map(width).sum();
+    // A, B and Δt, which counts for two, and the gaps between the three and the four buttons.
+    let slot = ((ui.available_width() - buttons - 6.0 * gap) / 4.0).floor();
+    (slot >= *TIME_SLOT.start()).then_some(slot)
 }
 
 /// The hand-written file of the sidecar `r` has bundled, where it has one.
@@ -1503,10 +1519,9 @@ impl Capture {
         let most = self.measurements_most(ui.available_height());
         let measurements_space = self.measurements_space(ui, palette, ui.available_height());
         let gap = ui.spacing().item_spacing.y;
-        let lines = if ui.available_width() < ONE_LINE {
-            2.0
-        } else {
-            1.0
+        let lines = match readout_slot(ui) {
+            Some(_) => 1.0,
+            None => 2.0,
         };
         let readout_space = lines * (readout_height + gap) + measurements_space;
         // With no channel shown there is no graph to take it.
@@ -1834,16 +1849,10 @@ impl Capture {
         // The timeline's plot, where there is one: under a persistence view no time is typed.
         let plot = plot.filter(|_| view.is_none());
         ui.horizontal_wrapped(|ui| {
-            let (button_width, toggle_width) = (SMALL, MEASUREMENTS);
-            let narrow = ui.available_width() < ONE_LINE;
-            let buttons = match narrow {
-                true => 0.0,
-                false => 2.0 * SMALL + MEASUREMENTS + EVERY_PAIR,
-            };
-            // Δt takes twice as much as A or B, for its rate.
-            let width = ((ui.available_width() - buttons - 6.0 * ui.spacing().item_spacing.x)
-                / 4.0)
-                .clamp(0.0, 164.0);
+            let slot = readout_slot(ui);
+            // On a line of their own, the times take what there is.
+            let own = || (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 4.0;
+            let width = slot.unwrap_or_else(own).clamp(0.0, *TIME_SLOT.end());
             for ((name, time), width) in slots.into_iter().zip([width, width, 2.0 * width]) {
                 let b = name == "B";
                 if let Some(plot) = plot.filter(|_| name == "A" || (b && a.is_some())) {
@@ -1869,14 +1878,13 @@ impl Capture {
                     label.on_hover_text("Click the plot to place A, then B");
                 }
             }
-            if narrow {
+            if slot.is_none() {
                 ui.end_row();
             }
+            let [clear, copy_lines, toggle, every_pair] = READOUT_BUTTONS;
+            let button = |text| egui::Button::new(text).min_size(egui::vec2(0.0, height));
             if ui
-                .add_enabled(
-                    cursor || span || trim.is_some(),
-                    egui::Button::new("Clear").min_size(egui::vec2(button_width, height)),
-                )
+                .add_enabled(cursor || span || trim.is_some(), button(clear))
                 .on_hover_text(trim.as_deref().unwrap_or("Clear cursors and selection"))
                 .clicked()
             {
@@ -1892,17 +1900,11 @@ impl Capture {
                 ui.request_repaint();
             }
             copy = ui
-                .add_enabled(
-                    copyable,
-                    egui::Button::new("Copy").min_size(egui::vec2(button_width, height)),
-                )
+                .add_enabled(copyable, button(copy_lines))
                 .on_hover_text("Copy the readout's lines")
                 .clicked();
             if ui
-                .add(
-                    egui::Button::selectable(open, "Measurements")
-                        .min_size(egui::vec2(toggle_width, height)),
-                )
+                .add(egui::Button::selectable(open, toggle).min_size(egui::vec2(0.0, height)))
                 .clicked()
             {
                 measurements.open = !open;
@@ -1912,9 +1914,9 @@ impl Capture {
             every = ui
                 .add_enabled(
                     can_pair,
-                    egui::Button::selectable(pairs, "Every pair like this")
+                    egui::Button::selectable(pairs, every_pair)
                         .frame_when_inactive(true)
-                        .min_size(egui::vec2(EVERY_PAIR, height)),
+                        .min_size(egui::vec2(0.0, height)),
                 )
                 .on_hover_text("Find every pair of edges like the two the cursors are on")
                 .on_disabled_hover_text("Place A and B on edges first")
