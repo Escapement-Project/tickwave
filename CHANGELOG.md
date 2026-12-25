@@ -258,6 +258,14 @@ In the native viewer, a channel that doesn't read no longer stops the decoders o
 the message names the decoder. A read that fails as a recording opens no longer loses its decode
 record or its references to decoded items, and a persistence view starts again by itself.
 
+On a page, a decoder whose channel can't be read for a while no longer holds up the others, or other
+views of the recording, and the decode record stays in use. Remove that decoder, and its reads stop.
+A view taken off the page frees its decode after ten seconds, and shows what it did when it comes
+back.
+
+On the Open page, Save has every change you made before pressing it, and quick changes to notes are
+all kept. A List filled while its view was hidden shows all its rows.
+
 Pressing Remove twice in a row removes that decoder alone. It could remove the next one too, or stop
 decoding on the page. A stretch ahead of the decode fills in once the decode reaches it, and the List
 and the Text follow a changed decoder or a moved channel. A panel opened before the decode is ready
