@@ -650,6 +650,9 @@ export interface Selected {
   readonly beyond: { readonly previous: boolean; readonly next: boolean };
   /** Its readers, previous and next are still being read. */
   readonly reading: boolean;
+  /** Read from a window decoded ahead of the pass, which knows nothing before that window: once the
+   * pass has come to it, the item can say more. */
+  readonly provisional: boolean;
   /** What the tab shows, as lines of text. */
   readonly text: string;
 }
