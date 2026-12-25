@@ -267,10 +267,10 @@ Committed, in `fixtures/`:
 the SWD decoder's annotations of `identify-swd.tickwave` with its `recording_id`, which the TOML
 files include. Where the converter is built, it writes `identify-swd.bundle.tickwave` and
 `roles.bundle.tickwave`, the recording with each sidecar bundled. It also writes, where the
-converter is built, `swd-long.tickwave`: 48 ms of synthetic SWD converted from a VCD in blocks of
-4 KiB, 381 KB, so that its blocks lie past an open's first read. From another VCD it writes
+converter is built, `swd-long.tickwave`: 48 ms of synthetic SWD converted from a VCD in blocks of 4
+KiB, 381 KB, so that its blocks lie past an open's first read. From another VCD it writes
 `uart.tickwave`, a UART's two directions at 115,200 baud: two lines of text on TX, and an answer on
-RX with one framing error in it. And it writes decode records into recordings with
+RX with one framing error in it. From a third it writes `i2c.tickwave`, a synthetic I2C bus at 400 kHz: a memory's text read back, a sensor that holds the clock, an address nobody answers and a byte refused. And it writes decode records into recordings with
 `tickwave decode --record`: `decoding.record.tickwave` with `decoding.bundle.tickwave`'s own table,
 `swd-long.record.tickwave` with SWD, and `jtag-dap.record.tickwave` and `cjtag.record.tickwave` with
 the recipes above. `swd-longer.record.tickwave` is 384 ms of the same SWD, 2.9 MB, which a find in
@@ -826,7 +826,7 @@ zoom in to list them.
 Text shows the lines an analysis's text kind declares, where one does, the analysis chosen from a
 dropdown where several do. MEM-AP's reads give theirs, each read's bytes in memory order, so a
 string or a log read from the target reads as it is. So do a UART's bytes, in the order its line
-sent them. A line ends at a newline, shown as `\n` with a carriage return before it left out. Any
+sent them, and the data bytes on an I2C bus, those written among those read. A line ends at a newline, shown as `\n` with a carriage return before it left out. Any
 other byte that doesn't print shows as an escape: `\r`, `\t` or its hex, as `\x1b`. A line longer
 than the panel is wide goes on in the rows under it, which give no time. Where the tracks count the
 window's items, the decode decodes the window for the Text alone, once it has stood still for 250 ms,
@@ -860,12 +860,12 @@ recording's channels, each named with its edges in all. Each setting is one cont
 as "Turnaround cycles", with the key a recipe names it by on hover: a flag is a checkbox, a choice a
 dropdown, and a whole number, a decimal, a time and each of a list's rows a field, each with its
 default and what it does beside it. A preset's form has a section for each decoder. A form starts
-each port on the channel of its name. A decoder's clock (SWCLK, TCK, TCKC or clock) that no channel
-is named for starts on the channel with clearly the most edges, at least twice any other's. Save
-adds it, and so does Enter in a field, but Save waits for every port that needs a channel. Cancel or
-Escape closes the dialog, and Reset puts every setting at its default. One added that's there
-already, the same decoder on the same inputs, is refused, saying so. A preset adds those of its
-analyses that aren't there yet, and in a stack they read the ones that are.
+each port on the channel of its name. A decoder's clock (SWCLK, TCK, TCKC, SCL or clock) that no
+channel is named for starts on the channel with clearly the most edges, at least twice any other's.
+Save adds it, and so does Enter in a field, but Save waits for every port that needs a channel.
+Cancel or Escape closes the dialog, and Reset puts every setting at its default. One added that's
+there already, the same decoder on the same inputs, is refused, saying so. A preset adds those of
+its analyses that aren't there yet, and in a stack they read the ones that are.
 
 A track's name opens the dialog on its analysis's form. The form also says the decoder and what it
 reads, and what the analysis takes from the decode record, in plain words with the worker's on

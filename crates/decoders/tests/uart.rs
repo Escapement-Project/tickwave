@@ -6,8 +6,8 @@ mod common;
 use common::uart_wire::{Format, N81, PARITIES, Sender, baud, from_tick};
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, Binding, CutBy, Decimal, FieldId, Host, Id, Item, Keeping, KindId, Reason, Setting,
-    Source, SourceError, Span, Status, Tick, TickLength, Value, Window,
+    AnalysisId, CutBy, Decimal, FieldId, Host, Id, Item, Keeping, KindId, Reason, Setting, Source,
+    Span, Status, Tick, TickLength, Value,
 };
 use escapement_tickwave_decoders::uart::{self};
 
@@ -205,31 +205,6 @@ fn a_rate_off_by_less_than_the_frames_tolerance_reads_every_byte() {
     assert_eq!((at(8.68), at(10.0 / 3.0)), (41.0, 21.0), "4.1% and 2.1%");
     for off in [0.03, -0.03] {
         assert!(reads_at(N81, 8.68, off), "3% off at 8.68 ticks a bit");
-    }
-}
-
-/// Wires on a timeline of other ticks than a nanosecond, or of ticks nobody knows the length of.
-#[derive(Clone)]
-struct Ticked(Wires, Option<TickLength>);
-
-impl Source for Ticked {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        w: &mut Window,
-    ) -> Result<(), SourceError> {
-        self.0.window(from, upto, most, w)
-    }
-    fn binding(&self) -> Binding {
-        self.0.binding()
-    }
-    fn ports(&self) -> Vec<bool> {
-        self.0.ports()
-    }
-    fn tick(&self) -> Option<TickLength> {
-        self.1
     }
 }
 
@@ -1413,31 +1388,6 @@ fn a_rate_item_says_what_its_bytes_are_read_at_or_why_none_are() {
         let why = "the recording doesn't say how long a tick is".to_owned();
         assert_eq!(rates(&items)[0].1, Some(why));
         assert_eq!(items.len(), 1, "and nothing is decoded");
-    }
-}
-
-/// A source that gives no more than 1,000 ticks a read, though nothing happens in them.
-#[derive(Clone)]
-struct Slow(Wires);
-
-impl Source for Slow {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        w: &mut Window,
-    ) -> Result<(), SourceError> {
-        self.0.window(from, upto.min(from + 1_000), most, w)
-    }
-    fn binding(&self) -> Binding {
-        self.0.binding()
-    }
-    fn ports(&self) -> Vec<bool> {
-        self.0.ports()
-    }
-    fn tick(&self) -> Option<TickLength> {
-        self.0.tick()
     }
 }
 

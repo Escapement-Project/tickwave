@@ -15,7 +15,7 @@ use escapement_tickwave_decode::{Setting, SettingId};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_view::{Cache, Recording};
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -397,8 +397,99 @@ struct Painting {
     decoded: DecodeState,
     lanes: Vec<usize>,
     painted: Option<Vec<String>>,
-    /// The lanes' rects the graph drew last frame.
+    /// The lanes' rects the graph drew last frame, and the plot across it.
     drawn: Vec<egui::Rect>,
+    plot: Range<f32>,
+}
+
+/// The recording at `path` over `window`, `recipe` decoded over it and its analysis `analysis` drawn,
+/// each role of `looks` in its colour, on the channels the decode paints or on `painted`.
+fn painting(
+    path: &Path,
+    (recipe, analysis): (&str, &str),
+    lanes: Vec<usize>,
+    window: Range<i64>,
+    looks: [(&'static str, egui::Color32); 2],
+    painted: Option<Vec<String>>,
+) -> Harness<'static, Painting> {
+    let ctx = egui::Context::default();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1000.0, 600.0))
+        .build_ui_state(
+            move |ui, v: &mut Painting| {
+                let mut palette = palette();
+                for (name, colour) in looks {
+                    let look = escapement_tickwave_view::roles::Host {
+                        colour: Some(colour),
+                        ..Default::default()
+                    };
+                    palette.roles.insert(name.into(), look);
+                }
+                let graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                    .lanes(&v.lanes)
+                    .decoded(&v.decode, &mut v.decoded);
+                let r = match &v.painted {
+                    Some(on) => ui.add(graph.painted(on)),
+                    None => ui.add(graph),
+                };
+                if let Some(s) = Graph::shown(&r) {
+                    (v.drawn, v.plot) = (s.layout.lanes, s.plot);
+                }
+            },
+            Painting {
+                viewer: Viewer::open(&ctx, path).unwrap(),
+                state: ViewState {
+                    window: Window::At(window),
+                    ..ViewState::default()
+                },
+                decode: Decode::start(
+                    &ctx,
+                    DecodeOptions::default(),
+                    registry(),
+                    Recipe::parse(recipe).unwrap(),
+                    opening(path.to_owned()),
+                ),
+                decoded: DecodeState::default(),
+                lanes,
+                painted,
+                drawn: vec![],
+                plot: 0.0..0.0,
+            },
+        );
+    let t = Instant::now();
+    loop {
+        h.step();
+        let drawn = {
+            let g = h.state().decode.lock();
+            let of = |r: &Running| r.lanes.iter().position(|l| r.host.name(l.id) == analysis);
+            matches!(&g.phase, Phase::Running(r) if of(r).is_some_and(|k| r.chains[k].drawn.is_some()))
+        };
+        if drawn && finished(&h.state().decode) {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "drawn");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(3);
+    h
+}
+
+/// The stretches of lane `k` that the graph drew in `colour`, along the plot: each a shape's part
+/// that its clip shows.
+fn drawn_in(h: &Harness<'_, Painting>, colour: egui::Color32, k: usize) -> Vec<Range<f32>> {
+    let lane = h.state().drawn[k];
+    (h.output().shapes.iter())
+        .filter_map(|s| {
+            let egui::Shape::Mesh(m) = &s.shape else {
+                return None;
+            };
+            let lies = |v: &&egui::epaint::Vertex| v.color == colour && lane.contains(v.pos);
+            let mut drawn = egui::Rect::NOTHING;
+            (m.vertices.iter().filter(lies)).for_each(|v| drawn.extend_with(v.pos));
+            let shown = drawn.intersect(s.clip_rect);
+            (shown.width() > 0.0).then(|| shown.left()..shown.right())
+        })
+        .collect()
 }
 
 /// `SWD` after a clock on SWCLK, which paints nothing.
@@ -437,73 +528,13 @@ fn the_decoded_graph_paints_swdio_by_who_drives_it_unless_the_host_names_other_c
         (SWD, Some(vec![])),
     ];
     for (recipe, painted) in cases {
-        let mut h = Harness::builder()
-            .with_size(egui::vec2(1000.0, 600.0))
-            .build_ui_state(
-                |ui, v: &mut Painting| {
-                    let mut palette = palette();
-                    for (name, colour) in [("probe", PROBE), ("target", TARGET)] {
-                        let look = escapement_tickwave_view::roles::Host {
-                            colour: Some(colour),
-                            ..Default::default()
-                        };
-                        palette.roles.insert(name.into(), look);
-                    }
-                    let graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
-                        .lanes(&v.lanes)
-                        .decoded(&v.decode, &mut v.decoded);
-                    let r = match &v.painted {
-                        Some(on) => ui.add(graph.painted(on)),
-                        None => ui.add(graph),
-                    };
-                    v.drawn = Graph::shown(&r).map_or(vec![], |s| s.layout.lanes);
-                },
-                {
-                    let ctx = egui::Context::default();
-                    Painting {
-                        viewer: Viewer::open(&ctx, &fixture()).unwrap(),
-                        state: ViewState {
-                            window: Window::At(first - 20_000..first + 80_000),
-                            ..ViewState::default()
-                        },
-                        decode: decoding(&ctx, recipe),
-                        decoded: DecodeState::default(),
-                        lanes: lanes.clone(),
-                        painted: painted.clone(),
-                        drawn: vec![],
-                    }
-                },
-            );
-        let t = Instant::now();
-        loop {
-            h.step();
-            let drawn = {
-                let g = h.state().decode.lock();
-                let swd = |r: &Running| r.lanes.iter().position(|l| r.host.name(l.id) == "swd");
-                matches!(&g.phase, Phase::Running(r) if swd(r).is_some_and(|k| r.chains[k].drawn.is_some()))
-            };
-            if drawn && finished(&h.state().decode) {
-                break;
-            }
-            assert!(t.elapsed() < Duration::from_secs(20), "drawn");
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        h.run_steps(3);
-        // How many of each role's vertices lie in each lane.
-        let count = |colour, lane: egui::Rect| {
-            (h.output().shapes.iter())
-                .filter_map(|s| match &s.shape {
-                    egui::Shape::Mesh(m) => Some(&m.vertices),
-                    _ => None,
-                })
-                .flatten()
-                .filter(|v| v.color == colour && lane.contains(v.pos))
-                .count()
-        };
-        let lanes = &h.state().drawn;
-        assert_eq!(lanes.len(), 2);
-        let painted = |lane| [PROBE, TARGET].map(|c| count(c, lane) > 0);
-        seen.push((painted(lanes[0]), painted(lanes[1])));
+        let window = first - 20_000..first + 80_000;
+        let looks = [("probe", PROBE), ("target", TARGET)];
+        let of = (recipe, "swd");
+        let h = painting(&fixture(), of, lanes.clone(), window, looks, painted);
+        assert_eq!(h.state().drawn.len(), 2);
+        let painted = |k| [PROBE, TARGET].map(|c| !drawn_in(&h, c, k).is_empty());
+        seen.push((painted(0), painted(1)));
     }
     let (both, none) = ([true, true], [false, false]);
     assert_eq!(
@@ -512,6 +543,52 @@ fn the_decoded_graph_paints_swdio_by_who_drives_it_unless_the_host_names_other_c
         "SWCLK's and SWDIO's paint, by the probe and the target: by default, after a clock, on \
          SWCLK, on none"
     );
+}
+
+/// The decoders' I2C bus (testdata/decoders/README.md), and its channels SCL and SDA.
+fn i2c_bus() -> (PathBuf, Vec<usize>) {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/decoders/i2c.tickwave");
+    (path, vec![0, 1])
+}
+
+/// I2C's SDA is painted by who should drive it: in a read, the controller up to the address's last
+/// bit, the device from its acknowledge to its byte's last bit, and the controller again to
+/// acknowledge that.
+#[test]
+fn a_decoded_i2c_bus_paints_sda_by_who_drives_it() {
+    const CONTROLLER: egui::Color32 = egui::Color32::from_rgb(0, 0, 230);
+    const DEVICE: egui::Color32 = egui::Color32::from_rgb(230, 0, 0);
+    const I2C: &str = r#"
+[[decode]]
+id = "i2c"
+decoder = "i2c"
+version = 1
+inputs = { SCL = "SCL", SDA = "SDA" }
+"#;
+    let (path, lanes) = i2c_bus();
+    let window = 78_000..126_000;
+    let looks = [("controller", CONTROLLER), ("device", DEVICE)];
+    let h = painting(&path, (I2C, "i2c"), lanes, window.clone(), looks, None);
+    let plot = h.state().plot.clone();
+    let x = |tick: i64| {
+        let along = (tick - window.start) as f32 / (window.end - window.start) as f32;
+        plot.start + along * (plot.end - plot.start)
+    };
+    // The window starts in the clock of the repeated START, which is the controller's too.
+    let controller = [(window.start, 100_000), (122_500, 125_000)];
+    let device = [(100_000, 122_500), (125_000, window.end)];
+    for (colour, stretches) in [(CONTROLLER, controller), (DEVICE, device)] {
+        let drawn = drawn_in(&h, colour, 1);
+        assert_eq!(drawn.len(), 2, "{drawn:?}");
+        for (at, (from, to)) in drawn.iter().zip(stretches) {
+            let near = (at.start - x(from)).abs() < 1.5 && (at.end - x(to)).abs() < 1.5;
+            assert!(near, "{at:?} for {from}..{to}");
+        }
+    }
+    for colour in [CONTROLLER, DEVICE] {
+        assert!(drawn_in(&h, colour, 0).is_empty(), "SCL");
+    }
 }
 
 /// The bits of SWD writing SELECT, CSW and TAR, then reading DRW `reads` times, idle before and
@@ -6260,4 +6337,33 @@ fn a_cursor_is_drawn_and_dragged_across_the_decodes_tracks() {
     };
     assert_eq!(over(line + 6.0), egui::CursorIcon::ZoomIn);
     assert_eq!(over(line + 1.0), egui::CursorIcon::ResizeHorizontal);
+}
+
+/// I2C's form starts on the channels named SCL and SDA with each setting at its default, and once it's
+/// saved the Text tab reads what the bus carried.
+#[test]
+fn an_i2c_bus_is_added_as_its_form_starts_and_its_text_read() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    let (path, lanes) = i2c_bus();
+    let options = DecodeOptions::default();
+    let mut h = configured_on(path, lanes, "", 28_000..332_000, options, 1.0 / 4.0);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    super::take_from_list(&mut h, "I2C");
+    let holds = |role, name| h.get(by().label(name).role(role)).accesskit_node().value();
+    for port in ["SCL", "SDA"] {
+        assert_eq!(holds(Role::ComboBox, port).as_deref(), Some(port));
+    }
+    let pulse = holds(Role::TextInput, "Ignore pulses shorter than");
+    let held = holds(Role::TextInput, "Clock held for");
+    assert_eq!(
+        (pulse.as_deref(), held.as_deref()),
+        (Some("50 ns"), Some("50 us"))
+    );
+    h.get_by_label("Save").click();
+    stepped(&mut h, "decoded", finished);
+    reads_as(&mut h, &["tickwave\\n"]);
 }

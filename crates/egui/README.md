@@ -837,7 +837,8 @@ The side panel holds the decode's results, in three tabs:
   its label, and "!" where its track marks it, tab-separated, as the web viewer's List copies them.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
   analysis chosen from a dropdown where there are several: MEM-AP's reads give theirs, each read's
-  bytes in memory order, and so do a UART's bytes, in the order its line sent them. The
+  bytes in memory order, and so do a UART's bytes, in the order its line sent them, and an I2C bus's
+  data bytes, those written among those read. The
   characters of an item whose track marks it, or with a field at the name its declaration calls
   wrong (`FieldDecl::with_wrong`), are underlined in the attention ink, and their row marked with
   "!". Where the tracks count the window's items, the window is decoded for the Text alone once it

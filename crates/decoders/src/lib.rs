@@ -1,13 +1,14 @@
 //! tickwave's reference protocol decoders, written against `escapement-tickwave-decode`'s public
 //! contract alone, as a decoder loaded at run time would be: SWD, with ADIv5 and MEM-AP stacked on
 //! it and its sessions summarised on it, JTAG, with JTAG-DP stacked on it and ADIv5 on that,
-//! cJTAG, one direction of a UART, and a clock on any channel. With the `recipe` feature,
+//! cJTAG, one direction of a UART, I2C, and a clock on any channel. With the `recipe` feature,
 //! `recipe::registry` holds them, for a host binding `[[decode]]` tables, with presets of whole
 //! stacks and of a UART's two directions.
 
 pub mod adiv5;
 pub mod cjtag;
 pub mod clock;
+pub mod i2c;
 pub mod jtag;
 pub mod jtagdp;
 #[cfg(feature = "recipe")]
@@ -112,6 +113,7 @@ mod tests {
             adiv5::mem_factory(),
             sessions::factory(),
             uart::factory(),
+            i2c::factory(),
             clock::factory(),
         ];
         for d in defs.iter().map(|f| f.definition()) {

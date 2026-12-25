@@ -50,6 +50,18 @@ as it opened, which over http fetched the whole file. It reads what it draws. Fo
 `Graph::window_statistics(false)` does the same for a host whose panel doesn't show the window's
 statistics.
 
+tickwave decodes I2C, in both viewers and in `tickwave decode`. It gives each transfer with its
+address, of 7 or 10 bits, its direction and its bytes, each with its acknowledge. Notes mark an
+address nobody answers, a written byte the device refuses and a clock held low for 50 µs. Pulses
+under 50 ns don't count, and a note says where they were. Two settings change those times. The Text
+tab shows the data bytes as text.
+
+In a decoder's form, a time left at its default reads as that default. It could read as the ticks it
+rounds to, such as "52083 ps" for 50 ns.
+
+For Rust hosts, a decoder's time setting declared with `SettingDecl::at_least` binds to the fewest
+ticks that last as long as the time.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 

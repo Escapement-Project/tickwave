@@ -21,6 +21,8 @@ has cost a round of measurement on full-size captures:
   at one tick;
 - a UART over 4,000 bytes of text, some back to back and some spaced, at a given rate and with the
   rate measured, and over 2,000 single bytes far apart, read as a viewer reads;
+- I2C over 4,400 bytes at 400 kHz and 1 MHz, with short pulses passed over and with none, and with
+  one to pass over at each clock;
 - the same 4,000 bytes read by a small UART on the decoder contract alone, with no host behind it;
 - the rows of summary kinds a crowded track draws among 100,000 summaries;
 - a frame of egui's graph, a decode's tracks and the paint of who drives each wire included, that

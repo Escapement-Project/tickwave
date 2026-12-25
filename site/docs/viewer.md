@@ -403,15 +403,15 @@ The sidecar declares its roles, each with a label and a look of its own, which a
 
 ## Decoding
 
-A view decodes the protocols on a recording's channels, such as SWD, JTAG, cJTAG and UART, and draws
-what they carried as tracks under the channels. Each decoder the view runs is an analysis. One that
-reads the wire, such as SWD, reads channels, and one stacked on another, such as ADIv5 on SWD, reads
-what that one decodes. If the recording's sidecar has `[[decode]]` tables
+A view decodes the protocols on a recording's channels, such as SWD, JTAG, cJTAG, UART and I2C, and
+draws what they carried as tracks under the channels. Each decoder the view runs is an analysis. One
+that reads the wire, such as SWD, reads channels, and one stacked on another, such as ADIv5 on SWD,
+reads what that one decodes. If the recording's sidecar has `[[decode]]` tables
 ([Decoding](../../ANNOTATIONS.md#decoding) in the sidecar's doc), the view decodes as they say from
 the start. Otherwise it decodes nothing until you add a decoder, and nothing of decoding loads
 before then. Selected, in the panel, then tells you to add one with Add decoder… in the ⋯ menu
 beside Panel. If you have a serial line to read, [Reading a UART](#reading-a-uart) takes you through
-it.
+it, and [Reading an I2C bus](#reading-an-i2c-bus) does the same for a bus.
 
 ### Adding a decoder
 
@@ -539,7 +539,7 @@ its kind, its label, and ! where its track marks it.
 
 Text shows the bytes of an analysis that gives text, joined into lines. MEM-AP gives each read's
 bytes in memory order, so a string or a log read from the target reads as it is. A UART gives the
-bytes its line carried, so a console reads as text. If the view has several such analyses, a
+bytes its line carried, so a console reads as text, and an I2C bus gives its data bytes, written and read alike. If the view has several such analyses, a
 dropdown chooses one. A line ends at a newline, shown as `\n`, and one longer than the panel goes on
 in the rows under it. Any other byte that doesn't print shows as an escape, such as `\t` for a tab
 or `\x1b`, and one the decoder couldn't know as ·. Text you shouldn't trust, such as a byte with
@@ -607,9 +607,10 @@ dialog.
 
 Each decoded item has a citation, `<analysis>/<kind>/<anchor>`, such as `swd/transfer/377095057`.
 The anchor is the tick of the clock edge the decoder read the item's first bit on. A UART has no
-clock, so its byte's anchor is the edge its start bit begins at. Decode the recording again and the
-same item gets the same citation. Selected shows an item's citation, and Copy the citation, in its ⋯
-menu, copies it.
+clock, so its byte's anchor is the edge its start bit begins at. An item with no bits of its own is
+anchored at the edge it starts at, as an I2C transfer is at its START. Decode the recording again
+and the same item gets the same citation. Selected shows an item's citation, and Copy the citation,
+in its ⋯ menu, copies it.
 
 A page cites the item by its citation, as it cites an annotation by its id: in a view's `window`,
 an inset's `annotation` or a reference's ([Elements](../../web/README.md#the-elements)). For that,
@@ -711,6 +712,93 @@ one direction at a time, so choose UART TX or UART RX from its dropdown. Click a
 its byte. Bytes marked on the track are underlined here, and so are those with a framing error or
 wrong parity. A carriage return that is underlined shows as `\r`, where one before a newline is
 otherwise left out.
+
+### Reading an I2C bus
+
+One I2C decoder reads the whole bus. SCL is its clock, so there's no rate to set.
+
+1. Choose Add decoder… and type `i2c`.
+2. SCL and SDA start on the channels of those names. If yours have other names, SCL starts on the
+   channel with clearly the most edges, and you choose SDA's.
+3. Press Save. Leave the two settings as they are to begin with ([Short pulses and the
+   settings](#short-pulses-and-the-settings)).
+
+If the transfers row fills with short boxes that say "?", check that SCL and SDA aren't the wrong
+way round in the form. If the capture starts partway through a transfer, nothing shows until the
+next START, because only a START says where a byte begins.
+
+Here, on a made-up bus, a controller reads two bytes from a sensor's register, and the sensor keeps
+it waiting for the first:
+
+![The I2C track under SCL and SDA. The transfers row holds "Write 0x48, 1 byte" and, right after it, "Read 0x48, 2 bytes". Under the first, the bytes row has the address and 0x00, and under the second the address, then "0x19, ACK" and "0x80, NACK". SCL stays low through most of the 0x19, and the notes row says "SCL held low" there](img/viewer/i2c-day.webp)
+
+- **transfers** has a box from each START to its STOP or the next START, so reading a register takes
+  two. The controller writes the register's number, here 0x00, then sends another START with no STOP
+  before it, and reads. Select the first box, and Selected says "ended by repeated START".
+- **bytes** gives the address, then each data byte, with its acknowledge: ACK or NACK. The address
+  leaves out the direction bit, so a datasheet that counts it in would give this sensor's as 0x90 to
+  write and 0x91 to read.
+- **notes** says where something went wrong, or may have ([What the notes
+  say](#what-the-notes-say)).
+- **bits** takes each byte apart.
+
+The last byte of a read says NACK, as 0x80 does here, and nothing is wrong with it. That's how the
+controller tells the device to stop sending (UM10204, the I2C specification, section 3.1.6), so it
+gets no note.
+
+The Text tab joins the data bytes into lines. The ones written are in there with the ones read, so
+text read from a memory comes after the place it was read from: `\x00hello from 0x50\n`.
+
+If the sidecar declares the roles `controller` and `device` ([Roles](../../ANNOTATIONS.md#roles)),
+SDA is drawn in the look of whichever should be driving it by the protocol. The lines don't show who
+does, so an acknowledge that nobody gave is drawn as the device's all the same.
+
+#### What the notes say
+
+A little later on the same bus, one address gets no answer, and then a device turns down a byte:
+
+![The I2C track over two writes. Under "Write 0x2C, 0 bytes", the notes row says "No answer from 0x2C". Under "Write 0x50, 2 bytes", the last byte is "0xEE, NACK", and the notes row says "Byte refused". In the lane above it, a thin line stands under a pulse on SCL too short to have a width here](img/viewer/i2c-notes-day.webp)
+
+- **"No answer from 0x2C"** Nobody pulled SDA low to acknowledge the address. Check it against the
+  datasheet, and whether that one counts the direction bit. Then check that the device has power and
+  is out of reset. If the same address answers elsewhere in the capture, the device is there, and
+  may just have been busy. A controller that scans the bus for devices gets this note at every
+  address nobody has.
+- **"Byte refused"** The device answered to its address, then didn't acknowledge a byte written to
+  it. Either it doesn't know what to do with that byte, or it can't take any more. Select the byte,
+  and Selected gives its place in the transfer. The first is often a register's number, so the
+  device may have no such register. If it's a later one, count how many the device takes in one
+  write.
+- **"SCL held low"** The clock stayed low inside a transfer for 50 µs or longer. A device can do
+  that while it gets its answer ready (clock stretching: UM10204, section 3.1.9), but a controller
+  that pauses looks the same. Most devices can't hold the clock at all, so if the datasheet doesn't
+  mention stretching, look at the controller first. If the note runs to the recording's end, SCL was
+  still low there, as it is on a bus that hangs.
+- **"Short pulses ignored"** A line changed and changed back too fast to count, so the decoder read
+  the bus as if it hadn't. Often all you see is a thin line, so double-click it to go to the pulses,
+  then zoom out to see what's around them. If they're right at an edge, the line is slow enough to
+  cross the threshold more than once, so look at its pull-up (UM10204, section 7.1). If they're
+  anywhere else, look for another channel that switches at the same moment.
+
+To go through a long capture, select a note and step to the next of its kind ([Stepping through
+items](#stepping-through-items)). The notes aren't outlined in the attention ink, so marked only in
+the List leaves them out.
+
+#### Short pulses and the settings
+
+A level has to last 50 ns to count, because Fast-mode devices filter out anything shorter (UM10204,
+section 6.1). The pulse in the figure lasts 20 ns. If it counted, it would be a clock too many, and
+the byte the device refused, 0xEE, would read as 0xF7, acknowledged, with a stray bit after it.
+
+That time is the setting Ignore pulses shorter than. If a line chatters for longer as it changes,
+raise the time, but keep it under the bus's shortest clock pulse, or real clocks go too. A
+Standard-mode device needn't have the filter, so it may see pulses that the decoder passes over.
+Type `0 ns` to have every edge count. In a recording whose ticks are 50 ns or longer, such as a
+capture at 20 MS/s or slower, every edge counts already.
+
+The other setting, Clock held for, is how long SCL stays low before a note says so. If your devices
+are meant to stretch the clock, set it to the longest they should take, and only a longer wait gets
+a note.
 
 ### How a view decodes
 
@@ -967,7 +1055,7 @@ Each case gives what you see, why it happens, and what to do.
 - **A decoder's track with nothing in it.** Its dialog says why, where the channels tell: two of its
   inputs on one channel, or an input's channel with no edges. Choose the right channels in its form.
   A UART that reads no bytes at all says why in its rate row ([Measuring the baud
-  rate](#measuring-the-baud-rate)).
+  rate](#measuring-the-baud-rate)). An I2C bus shows nothing before its first START.
 - **"The decoders' change can't go into the sidecar: …"** This shows on the Open page, beside Edit
   annotations. The view decodes as you changed it, but the sidecar's file can't take the tables,
   and the rest of the line says why, such as where the file writes its `decode` tables as an inline

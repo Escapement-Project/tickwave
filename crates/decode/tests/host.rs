@@ -1401,6 +1401,8 @@ fn a_time_is_the_nearest_whole_number_of_ticks_half_up() {
         for t in [0, 1, 7, 8, 1000, 3_000_000] {
             let back = Time::from_ticks(t, tick).and_then(|x| x.ticks(tick));
             assert_eq!(back, Some(t), "{t} ticks of {tick:?}");
+            let back = Time::from_ticks_at_most(t, tick).and_then(|x| x.ticks_at_least(tick));
+            assert_eq!(back, Some(t), "{t} ticks of {tick:?}, rounded up");
         }
     }
     assert_eq!(Time::from_ticks(8, MHZ_150), Some(Time::ps(53_333)));
@@ -1410,6 +1412,37 @@ fn a_time_is_the_nearest_whole_number_of_ticks_half_up() {
         den: 1,
     };
     assert_eq!(Time::from_ticks(i64::MAX, huge), None, "past 2^64 ps");
+}
+
+/// So many ticks last as long as the time, and one fewer don't.
+#[test]
+fn a_time_is_at_least_the_fewest_ticks_that_last_as_long() {
+    let mhz = |n: u64| TickLength {
+        num: 1,
+        den: n * 1_000_000,
+    };
+    // 50 ns is 1.2, 1.25, 2.4 and 7.5 ticks, and a whole number at the others.
+    for (rate, ticks) in [
+        (24, 2),
+        (25, 2),
+        (48, 3),
+        (150, 8),
+        (20, 1),
+        (100, 5),
+        (1_000, 50),
+    ] {
+        let got = Time::ns(50).ticks_at_least(mhz(rate));
+        assert_eq!(got, Some(ticks), "{rate} MHz");
+    }
+    assert_eq!(Time::ps(1).ticks_at_least(mhz(1)), Some(1));
+    assert_eq!(Time::ZERO.ticks_at_least(mhz(1)), Some(0));
+    let fs = TickLength {
+        num: 1,
+        den: 1_000_000_000_000_000,
+    };
+    assert_eq!(Time::ps(u64::MAX).ticks_at_least(fs), None);
+    let none = TickLength { num: 0, den: 1 };
+    assert_eq!(Time::ns(1).ticks_at_least(none), None);
 }
 
 /// A pause and a gap, the gap zero unless given.
@@ -1435,6 +1468,12 @@ fn a_time_setting_binds_in_ticks_of_the_sources_timeline() {
     ];
     let b = at(&given, Some(MHZ_150)).unwrap();
     assert_eq!((b.time(pause), b.time(gap)), (Some(750), Some(8)));
+    // 43 ns is 6.45 ticks: 6 to the nearest, and 7 last as long.
+    let short = [("gap", Setting::Time(Time::ns(43)))];
+    assert_eq!(at(&short, Some(MHZ_150)).unwrap().time(gap), Some(6));
+    let up: Vec<_> = timed().into_iter().map(SettingDecl::at_least).collect();
+    let b = bound_at(configured(up), vec![true; 2], &short, Some(MHZ_150)).unwrap();
+    assert_eq!(b.time(gap), Some(7));
     // Without a tick length, zero binds and nothing else does.
     let zero = [("pause", Setting::Name(name("0 ms")))];
     assert!(at(&zero, None).is_ok());

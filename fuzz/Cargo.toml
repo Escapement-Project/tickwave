@@ -231,6 +231,14 @@ doc = false
 bench = false
 required-features = ["fuzz"]
 
+[[bin]]
+name = "decode_i2c"
+path = "fuzz_targets/decode_i2c.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzz"]
+
 # As the workspace's: rc-zip from the fork.
 [patch.crates-io]
 rc-zip = { git = "https://github.com/CordlessCoder/rc-zip", rev = "ab4f462cd290a7aea2a4c0262bf13d710aec188b" }

@@ -4,10 +4,11 @@
 
 mod common;
 
+use common::i2c_wire::Bus;
 use common::uart_wire::{Format, PARITIES, Sender, baud};
 use common::*;
 use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Setting, Span, Tick, Time};
-use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, swd, uart};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, swd, uart};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const CASES: u64 = 2000;
@@ -156,6 +157,12 @@ fn uart_host(
     (h, u)
 }
 
+fn i2c_host(input: InputSpec, settings: &[(&str, Setting)]) -> (Host, AnalysisId) {
+    let mut h = Host::default();
+    let a = add(&mut h, "i2c", i2c::factory(), input, settings);
+    (h, a)
+}
+
 /// JTAG, and where `dap` JTAG-DP and ADIv5 on it.
 fn jtag_stack(
     input: InputSpec,
@@ -204,6 +211,7 @@ fn a_local_start_past_the_end_of_the_input_finishes_cleanly() {
     let (h, a) = cjtag_host(wire(empty(2), Some(65_535)), &[]);
     hosts.push((h, a[0]));
     hosts.push(uart_host(empty(1), 256, Some(1_279), &[]));
+    hosts.push(i2c_host(wire(empty(2), Some(9_735)), &[]));
     hosts.push(clock_host(wire(empty(1), Some(1_279)), &[]));
     for (mut h, root) in hosts {
         h.run_until(|_| false).unwrap();
@@ -312,6 +320,35 @@ fn uart_never_panics_and_never_breaks_a_rule() {
         (h, vec![u])
     });
     assert!(reached.items[0] > 0, "{reached:?}");
+}
+
+#[test]
+fn i2c_never_panics_and_never_breaks_a_rule() {
+    let reached = cases(0x12_0006, |r| {
+        let w = if r.bool() {
+            clocked(r, 1)
+        } else {
+            let mut b = Bus::new(r.i64(1..50), r.i64(1..=20));
+            b.after = r.i64(0..=2 * b.quarter);
+            for _ in 0..r.usize(0..=6) {
+                b.start();
+                (0..r.usize(0..=4)).for_each(|_| b.byte(r.u8(..), r.bool()));
+                (0..r.usize(0..=8) / 4).for_each(|_| b.bit(r.bool()));
+                if r.bool() {
+                    b.stop();
+                }
+            }
+            perturb(r, b.wires(20))
+        };
+        let (most, local) = reading(r, &w);
+        let ns = |t: u64| Setting::Time(Time::ns(t));
+        let settings = [("pulse", ns(r.u64(0..12))), ("held", ns(r.u64(0..100)))];
+        let (h, a) = i2c_host(wire(Few { of: w, most }, local), &settings);
+        (h, vec![a])
+    });
+    assert!(reached.items[0] > 20_000, "{reached:?}");
+    assert!(reached.incomplete[0] > 1_000, "{reached:?}");
+    assert!(reached.lost[0] > 500, "{reached:?}");
 }
 
 #[test]

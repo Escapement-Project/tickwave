@@ -579,6 +579,8 @@ settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true
 
 `parity` and `stop` are choices, so they go in quotes: `stop = 2` is refused. `measure = true` has the decoder measure the rate instead ([Measuring the baud rate](viewer.md#measuring-the-baud-rate)).
 
+An I2C bus takes one table for both its lines, with `inputs = { SCL = "SCL", SDA = "SDA" }`, and decodes without settings. `pulse` is how long a level has to last to count, 50 ns by default, and `held` how long SCL stays low before a note says so, 50 µs by default ([Reading an I2C bus](viewer.md#reading-an-i2c-bus)). Both are times, so they go in quotes with a unit, a pulse of 0 too: `settings = { pulse = "0 ns", held = "1 ms" }`.
+
 If a decoder breaks a rule of how decoders work, tickwave stops it there. `decode` writes the items that came before, says which decoder stopped, when and why, and exits with status 1. Decoders that read other channels, or other items, go on to the end. With `--json`, the last lines say it too: each is an object whose one key is `stopped`. The decoders that come with tickwave shouldn't stop, so if one does, [report it](https://github.com/Escapement-Project/tickwave/issues) with the recording. If it's a decoder you're writing, [What the host checks](../../DECODING.md#what-the-host-checks) lists the rules.
 
 ### Writing the decode into the recording

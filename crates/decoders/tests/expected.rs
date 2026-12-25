@@ -14,6 +14,7 @@
 mod canon;
 mod common;
 
+use common::i2c_wire::{self, Bus, SCL, SDA};
 use common::uart_wire::{Format, N81, Sender, from_tick};
 use common::{
     T, Wires, ap_read, ap_write, bits, cjtag_wire, dp_read, jtag_wire, tickwave_file, wires,
@@ -181,6 +182,25 @@ decoder = "uart"
 version = 1
 inputs = { line = "RX" }
 settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true }
+"#,
+        spacing: 1 << 6,
+    },
+    Case {
+        name: "i2c",
+        fixture: "testdata/decoders/i2c.tickwave",
+        recipe: r#"
+[[decode]]
+id = "i2c"
+decoder = "i2c"
+version = 1
+inputs = { SCL = "SCL", SDA = "SDA" }
+
+[[decode]]
+id = "i2c-unfiltered"
+decoder = "i2c"
+version = 1
+inputs = { SCL = "SCL", SDA = "SDA" }
+settings = { pulse = "0 ns", held = "70 us" }
 "#,
         spacing: 1 << 6,
     },
@@ -602,9 +622,9 @@ fn each_decoders_output_is_its_expected_output_at_its_versions() {
 
 /// Writes the synthetic fixtures where `TICKWAVE_FIXTURES=write`, from the tests' encoders: a JTAG
 /// wire of a DAP's accesses through JTAG-DP at a 1 µs period, two cJTAG OScan1 sessions at a
-/// third of the encoder's rate, SWD's runs of WAITs at a 1 µs period, and two UART lines at 115,200
-/// and 57,600 baud. Each is long enough for a decode record's pass to read it in several steps, so
-/// the record takes checkpoints between them.
+/// third of the encoder's rate, SWD's runs of WAITs at a 1 µs period, two UART lines at 115,200 and
+/// 57,600 baud, and an I2C bus at 400 kHz. Each is long enough for a decode record's pass to read it
+/// in several steps, so the record takes checkpoints between them.
 #[test]
 fn the_synthetic_fixtures_are_written_on_request() {
     if std::env::var("TICKWAVE_FIXTURES").as_deref() != Ok("write") {
@@ -634,6 +654,8 @@ fn the_synthetic_fixtures_are_written_on_request() {
     std::fs::write(dir.join("swd-wait-runs.tickwave"), swd).unwrap();
     let uart = tickwave_file(&uart_lines(), &["TX", "RX"]);
     std::fs::write(dir.join("uart.tickwave"), uart).unwrap();
+    let i2c = tickwave_file(&i2c_bus(), &["SCL", "SDA"]);
+    std::fs::write(dir.join("i2c.tickwave"), i2c).unwrap();
 }
 
 /// SWD's runs of WAITs: one the recording starts in, one of three retried OK, one ended by a FAULT,
@@ -711,4 +733,82 @@ fn uart_lines() -> Wires {
     rx.hold(false, 1.0);
     wires.lines.append(&mut rx.wires(0.0).lines);
     wires
+}
+
+/// An I2C bus. The recording starts inside a read, which shows nothing. Then a memory's text, its
+/// place written first; a sensor that holds the clock; an address nobody answers; a byte refused; a
+/// 10-bit address written and read; a general call; a START byte before an address; a transfer of no
+/// byte; one that a STOP cuts in a byte; chatter as SCL rises and a glitch on SDA; a byte a gap cuts;
+/// longer text; and a write whose clock is held as the recording ends.
+fn i2c_bus() -> Wires {
+    let mut b = Bus::new(5_000, 625);
+    let read = |b: &mut Bus, address: u8, bytes: &[u8]| {
+        b.start();
+        b.address(address, true);
+        let (last, rest) = bytes.split_last().unwrap();
+        b.bytes(rest);
+        b.byte(*last, false);
+    };
+    let write = |b: &mut Bus, address: u8, bytes: &[u8]| {
+        b.start();
+        b.address(address, false);
+        b.bytes(bytes);
+    };
+    read(&mut b, 0x50, b"unseen");
+    let from = b.at - 40 * 625;
+    b.stop();
+
+    write(&mut b, 0x50, &[0x00]);
+    read(&mut b, 0x50, b"tickwave\r\n");
+    b.stop();
+    write(&mut b, 0x48, &[0x01]);
+    b.hold = 80_000;
+    read(&mut b, 0x48, &[0x19, 0x80]);
+    b.stop();
+    b.start();
+    b.byte(0x2C << 1, false);
+    b.stop();
+    write(&mut b, 0x50, &[0x10]);
+    b.byte(0xEE, false);
+    b.stop();
+    b.start();
+    b.bytes(&[0b1111_0100, 0xA5, 0x07]);
+    read(&mut b, 0b111_1010, &[0x12, 0x34]);
+    b.stop();
+    write(&mut b, 0x00, &[0x06]);
+    b.stop();
+    b.start();
+    b.byte(0x01, false);
+    write(&mut b, 0x50, &[]);
+    b.stop();
+    b.start();
+    b.stop();
+    write(&mut b, 0x50, &[0x20]);
+    b.bits(&[1, 0, 1]);
+    b.stop();
+    let at = b.at;
+    write(&mut b, 0x50, &[0x30, 0x31]);
+    b.stop();
+    // SCL's rise in the address's third bit, and SDA high as SCL is in its first.
+    for k in 0..3 {
+        b.pulse(SCL, at + 11 * 625 + 1_250 + 15 * k, 5);
+    }
+    b.pulse(SDA, at + 2 * 625 + 1_250 + 600, 40);
+    write(&mut b, 0x50, &[0x40]);
+    let gap = b.at + 9_000;
+    b.bytes(&[0x41, 0x42]);
+    b.stop();
+    write(&mut b, 0x50, &[0x00]);
+    read(&mut b, 0x50, LONGER.repeat(3).as_bytes());
+    b.stop();
+    write(&mut b, 0x50, &[0x50]);
+    b.bits(&[0, 1]);
+
+    let mut w = i2c_wire::from_tick(&b.wires(60_000), from);
+    for l in &mut w.lines {
+        let start = gap - from;
+        let end = start + 30_000;
+        l.gaps.push(Span { start, end });
+    }
+    w
 }

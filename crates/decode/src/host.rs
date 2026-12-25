@@ -7,7 +7,7 @@ use crate::{
     output::{FieldId, Id, SeqId, Span, Tick},
     schema::{
         CONTRACT, Decimal, Definition, InputId, Name, PortDecl, Resolved, SchemaError, Setting,
-        SettingId, SettingType, TickLength, Time, UpstreamDecl,
+        SettingDecl, SettingId, SettingType, TickLength, Time, UpstreamDecl,
     },
     store::{Closed, Item, Seen, Store},
 };
@@ -186,7 +186,7 @@ impl Bound {
                 (&SettingType::Int { default, .. }, None) => Some(Held::Int(default)),
                 (&SettingType::Choice { default, .. }, None) => Some(Held::Choice(default)),
                 (SettingType::List { default, .. }, None) => Some(Held::List(default.clone())),
-                (&SettingType::Time { default }, None) => Some(ticks(&d.name, default, tick)?),
+                (&SettingType::Time { default }, None) => Some(ticks(d, default, tick)?),
                 (SettingType::Flag { .. }, Some(&Setting::Flag(f))) => Some(Held::Flag(f)),
                 (&SettingType::Int { min, max, .. }, Some(&Setting::Int(i))) => {
                     (min..=max).contains(&i).then_some(Held::Int(i))
@@ -201,11 +201,9 @@ impl Bound {
                     Some(Setting::List(v)),
                 ) => (v.len() <= at_most && v.iter().all(|x| (min..=max).contains(x)))
                     .then(|| Held::List(v.clone())),
-                (SettingType::Time { .. }, Some(&Setting::Time(t))) => {
-                    Some(ticks(&d.name, t, tick)?)
-                }
+                (SettingType::Time { .. }, Some(&Setting::Time(t))) => Some(ticks(d, t, tick)?),
                 (SettingType::Time { .. }, Some(Setting::Name(n))) => match Time::parse(n) {
-                    Some(t) => Some(ticks(&d.name, t, tick)?),
+                    Some(t) => Some(ticks(d, t, tick)?),
                     None => None,
                 },
                 (&SettingType::Decimal { default, .. }, None) => Some(Held::Decimal(default)),
@@ -276,7 +274,8 @@ impl Bound {
         }
     }
 
-    /// The time setting `s` holds, in the nearest whole number of the timeline's ticks.
+    /// The time setting `s` holds, in whole ticks of the timeline: the nearest number of them, or the
+    /// fewest that last at least as long where it's declared so (`SettingDecl::at_least`).
     pub fn time(&self, s: SettingId) -> Option<i64> {
         match self.settings.get(usize::from(s.0))? {
             &Held::Ticks(t) => Some(t),
@@ -574,15 +573,15 @@ pub enum BindError {
     NoTick(Name),
 }
 
-/// Time `t` as setting `name` holds it, in ticks `tick` long: zero needs no tick length.
-fn ticks(name: &Name, t: Time, tick: Option<TickLength>) -> Result<Held, BindError> {
+/// Time `t` as setting `decl` holds it, in ticks `tick` long: zero needs no tick length.
+fn ticks(decl: &SettingDecl, t: Time, tick: Option<TickLength>) -> Result<Held, BindError> {
     if t == Time::ZERO {
         return Ok(Held::Ticks(0));
     }
-    let tick = tick.ok_or_else(|| BindError::NoTick(name.clone()))?;
-    t.ticks(tick)
+    let tick = tick.ok_or_else(|| BindError::NoTick(decl.name.clone()))?;
+    decl.ticks(t, tick)
         .map(Held::Ticks)
-        .ok_or_else(|| BindError::SettingValue(name.clone()))
+        .ok_or_else(|| BindError::SettingValue(decl.name.clone()))
 }
 
 #[non_exhaustive]

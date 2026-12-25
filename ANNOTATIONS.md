@@ -280,7 +280,8 @@ source's ticks. Those are the axis's ticks where the recording has one source st
 tick 0, and the anchor doesn't move when a merge moves the source on the axis. The anchor is the
 clock edge the decoder reads the item's first bit on, such as the rise that samples an SWD
 transfer's start bit. A UART has no clock, so its byte is anchored at the edge its start bit begins
-at. An item with no bits of its own, such as one clock period, is anchored at the edge it starts at.
+at. An item with no bits of its own, such as one clock period, is anchored at the edge it starts at:
+an I2C transfer's bits are its bytes', so it's anchored at its START.
 A span's padding never moves an anchor.
 
 A decoder gives a discriminator only where two items of one kind can share an anchor, and takes it

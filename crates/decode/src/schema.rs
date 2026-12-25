@@ -202,6 +202,9 @@ pub struct SettingDecl {
     /// name, in whichever of the schema's kinds have them, besides who drives. It never reaches
     /// what the decoder saves as its state. None for a setting that may.
     pub output_only: Option<Vec<Name>>,
+    /// Whether a time binds to the fewest ticks that last at least as long, rather than to the
+    /// nearest whole number of them.
+    pub at_least: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,8 +231,9 @@ pub enum SettingType {
         at_most: usize,
         default: Vec<i64>,
     },
-    /// A length of time, given with its unit ("20 ms"). A binding converts it to the nearest
-    /// whole number of ticks of the analysis's timeline, which the decoder reads (`Bound::time`).
+    /// A length of time, given with its unit ("20 ms"). A binding converts it to ticks of the
+    /// analysis's timeline, which the decoder reads (`Bound::time`): the nearest whole number of
+    /// them, or the fewest that last at least as long (`SettingDecl::at_least`).
     Time {
         default: Time,
     },
@@ -394,24 +398,48 @@ impl Time {
     }
 
     /// `ticks` ticks `tick` long, to the nearest picosecond: where a tick is a picosecond or
-    /// longer, a time that converts back to them. None for a negative count, or past 2^64 ps.
+    /// longer, a time that converts back to them (`ticks`). None for a negative count, or past
+    /// 2^64 ps.
     pub fn from_ticks(ticks: i64, tick: TickLength) -> Option<Self> {
-        let n = (u128::try_from(ticks).ok()?)
-            .checked_mul(u128::from(tick.num))?
-            .checked_mul(1_000_000_000_000)?;
-        u64::try_from(nearest(n, u128::from(tick.den))?)
-            .ok()
-            .map(Self)
+        let (n, d) = in_ps(ticks, tick)?;
+        u64::try_from(nearest(n, d)?).ok().map(Self)
+    }
+
+    /// `ticks` ticks `tick` long, in whole picoseconds rounded down: where a tick is a picosecond
+    /// or longer, a time that converts back to them rounded up (`ticks_at_least`). None as
+    /// `from_ticks`.
+    pub fn from_ticks_at_most(ticks: i64, tick: TickLength) -> Option<Self> {
+        let (n, d) = in_ps(ticks, tick)?;
+        u64::try_from(n.checked_div(d)?).ok().map(Self)
     }
 
     /// The nearest whole number of ticks `tick` long, half away from zero; None past `Tick`.
     pub fn ticks(self, tick: TickLength) -> Option<i64> {
+        let (n, d) = self.over(tick);
+        i64::try_from(nearest(n, d)?).ok()
+    }
+
+    /// The fewest whole ticks `tick` long that last at least as long; None past `Tick`.
+    pub fn ticks_at_least(self, tick: TickLength) -> Option<i64> {
+        let (n, d) = self.over(tick);
+        i64::try_from(n.checked_div(d)? + u128::from(n % d > 0)).ok()
+    }
+
+    /// It over `tick`, as a fraction.
+    fn over(self, tick: TickLength) -> (u128, u128) {
         // ps / (num / den s) = ps * den / (num * 10^12). Each product is of two u64s, and the
         // second's factors are below 2^64 and 2^40: neither overflows.
         let n = u128::from(self.0) * u128::from(tick.den);
-        let d = u128::from(tick.num) * 1_000_000_000_000;
-        i64::try_from(nearest(n, d)?).ok()
+        (n, u128::from(tick.num) * 1_000_000_000_000)
     }
+}
+
+/// `ticks` ticks `tick` long in picoseconds, as a fraction; None for a negative count.
+fn in_ps(ticks: i64, tick: TickLength) -> Option<(u128, u128)> {
+    let n = (u128::try_from(ticks).ok()?)
+        .checked_mul(u128::from(tick.num))?
+        .checked_mul(1_000_000_000_000)?;
+    Some((n, u128::from(tick.den)))
 }
 
 /// `n / d` to the nearest whole number, half up; None where `d` is zero.
@@ -957,6 +985,29 @@ impl SettingDecl {
         self
     }
 
+    /// Binds a time to the fewest ticks that last at least as long, for a decoder that asks whether
+    /// something lasted the setting: anything of fewer ticks is shorter.
+    pub fn at_least(mut self) -> Self {
+        self.at_least = true;
+        self
+    }
+
+    /// `t` in the ticks `tick` long that a binding gives it as this setting; None past a tick count.
+    pub fn ticks(&self, t: Time, tick: TickLength) -> Option<i64> {
+        match self.at_least {
+            true => t.ticks_at_least(tick),
+            false => t.ticks(tick),
+        }
+    }
+
+    /// `ticks` ticks `tick` long, as a time that this setting binds to as many (`ticks`).
+    pub fn time_of(&self, ticks: i64, tick: TickLength) -> Option<Time> {
+        match self.at_least {
+            true => Time::from_ticks_at_most(ticks, tick),
+            false => Time::from_ticks(ticks, tick),
+        }
+    }
+
     pub fn applies_to(&self, input: InputId) -> bool {
         self.inputs.is_empty() || self.inputs.contains(&input)
     }
@@ -971,6 +1022,7 @@ impl SettingDecl {
             notation: None,
             entries: None,
             output_only: None,
+            at_least: false,
         }
     }
 
@@ -1002,7 +1054,8 @@ impl SettingDecl {
         )
     }
 
-    /// A length of time, `default` where a binding leaves it out.
+    /// A length of time, `default` where a binding leaves it out. It binds to the nearest whole number
+    /// of ticks, or with `at_least`, to the fewest that last as long.
     pub fn time(name: impl Into<Name>, default: Time) -> Self {
         Self::new(name, SettingType::Time { default })
     }
