@@ -48,8 +48,8 @@
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, Factory,
     FieldDecl, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure,
-    Notation, Out, PortDecl, Reason, Ref, Role, Schema, SeqId, Setting, SettingDecl, SettingId,
-    Span, Status, Tick, TickLength, Val, field, name, seq,
+    Notation, Out, PortDecl, Reason, Ref, Refusal, Role, Schema, SeqId, Setting, SettingDecl,
+    SettingId, Span, Status, Tick, TickLength, Val, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -510,12 +510,12 @@ impl EdgeDecoder for Swd {
             ])
     }
 
-    fn bind(b: &Bound) -> Self {
-        Self {
-            turnaround: b.int(TURNAROUND).map_or(1, |t| t.clamp(1, 4) as u8),
-            orundetect: b.flag(ORUNDETECT).unwrap_or(false),
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self {
+            turnaround: b.int(TURNAROUND)?.clamp(1, 4) as u8,
+            orundetect: b.flag(ORUNDETECT)?,
             tick: b.tick(),
-        }
+        })
     }
 
     fn start(&self, from: Option<Tick>) -> Link {

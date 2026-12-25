@@ -122,6 +122,11 @@ pass to end asks `Host::over`, which is true of both.
 Both viewers show where a decoder stopped ("Checkpoints and windows"), and `tickwave decode` says so
 and fails ("From the command line").
 
+A decoder can also stop itself. Its `bind` may refuse the input as it's bound, as the UART's does at
+a rate too fast to read. It then stops where the input begins, with the decoder's own sentence as the
+reason, figures and all: "at 3,000,000 baud a bit is 1.33 ticks long, and reading one takes 2, so
+capture faster". It stops there too where its `bind` reads a setting as another type than it declares.
+
 Two things break no rule:
 
 - **A frame of more than 65,536 edges.** The host ends the read there, as a gap would, and says that
@@ -746,8 +751,9 @@ The traits share most of what they ask:
 
 - `definition` gives the `Definition`: the name, the versions, the ports or inputs, the settings and
   the schema.
-- `bind` makes the decoder of its settings (`Bound`), which the host has checked. The decoder never
-  changes after that.
+- `bind` makes the decoder of its settings (`Bound`), which the host has checked, with `?` on each.
+  The decoder never changes after that. Or it refuses (`Refusal`): a decoder that can't read its
+  input as it's bound, such as at a rate that leaves too few ticks a bit, says so in a sentence.
 - `start` gives the `State` a run begins in: at the recording's start, or in the middle of it
   without what came before.
 - `begin` and `cut` tell it where known input begins and where it ends, and why.

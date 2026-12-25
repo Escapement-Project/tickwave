@@ -1,7 +1,8 @@
 //! What a decoder is written against, and in [`run`] a host's side of it. The crate's own
 //! documentation says how the parts fit.
 
-use crate::output::Tick;
+use crate::{output::Tick, schema::SettingId};
+use std::sync::Arc;
 
 mod decoder;
 mod feed;
@@ -25,15 +26,16 @@ pub use wire::{Cut, Edge, LINES_AT_MOST, Stop, Wire};
 /// stacked decoder that's the frame or edge its upstream gave the item at, however long before the
 /// item began. It's the same whatever reads the input came in. The decoder is run no more. What it
 /// emitted before there stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("at tick {at}, {why}")]
 pub struct Broke {
     pub at: Tick,
     pub why: Breach,
 }
 
-/// A rule of the contract.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+/// A rule of the contract that a decoder broke, or why its `bind` refused its input
+/// ([`Self::Unreadable`]), which breaks none.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Breach {
     #[error("more than {} frames in a row took no input", run::STILL_AT_MOST)]
@@ -56,4 +58,34 @@ pub enum Breach {
     TooMuch,
     #[error("the run answered for input it wasn't given")]
     Lied,
+    /// It asked the binding for another type than its definition gives the setting, or for one past
+    /// those it declares.
+    #[error("it reads setting {} as what it isn't", .0.0)]
+    Misread(SettingId),
+    /// The decoder says so itself: it can't read this input as it's bound.
+    #[error("{0}")]
+    Unreadable(Arc<str>),
+}
+
+/// Why a decoder's `bind` gave none, so that it stops where its input begins, and what is stacked on
+/// it too. A reader sees the reason where the decoder's items would be.
+///
+/// It's made of a sentence that says what's wrong with the input as it's bound and what would help,
+/// with the figures that show it, or by [`Bound`](crate::Bound) where the decoder misreads a setting.
+/// `?` turns either into one. The sentence comes after "stopped at 0 ms: ", so it begins in lower
+/// case and has no full stop.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(transparent)]
+pub struct Refusal(pub(crate) Breach);
+
+impl From<&str> for Refusal {
+    fn from(why: &str) -> Self {
+        Self(Breach::Unreadable(why.into()))
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(why: String) -> Self {
+        Self(Breach::Unreadable(why.into()))
+    }
 }

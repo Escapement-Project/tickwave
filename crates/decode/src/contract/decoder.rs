@@ -1,7 +1,7 @@
 //! The three kinds of decoder, and what each keeps between two calls.
 
 use super::{
-    Cut, Edge, Out, Stop, Val, Wire,
+    Cut, Edge, Out, Refusal, Stop, Val, Wire,
     out::{Batch, FieldRec, ItemRec, Range},
     run::Reads,
 };
@@ -42,8 +42,10 @@ pub trait WireDecoder: Send + Sync + Sized + 'static {
 
     fn definition() -> Definition;
 
-    /// The decoder with its settings and ports bound, which the host has checked.
-    fn bind(bound: &Bound) -> Self;
+    /// The decoder with its settings and ports bound, which the host has checked. `?` on each setting
+    /// is enough. A decoder that can't read its input as it's bound says why instead, such as a
+    /// UART's whose bits would be shorter than two ticks.
+    fn bind(bound: &Bound) -> Result<Self, Refusal>;
 
     /// The state a run begins in: at the recording's start, or at `from`, in the middle of it and
     /// without what came before.
@@ -87,7 +89,7 @@ pub trait EdgeDecoder: Send + Sync + Sized + 'static {
 
     fn definition() -> Definition;
 
-    fn bind(bound: &Bound) -> Self;
+    fn bind(bound: &Bound) -> Result<Self, Refusal>;
 
     fn start(&self, from: Option<Tick>) -> Self::State;
 
@@ -121,7 +123,7 @@ pub trait StackedDecoder: Send + Sync + Sized + 'static {
 
     fn definition() -> Definition;
 
-    fn bind(bound: &Bound) -> Self;
+    fn bind(bound: &Bound) -> Result<Self, Refusal>;
 
     fn start(&self, from: Option<Tick>) -> Self::State;
 

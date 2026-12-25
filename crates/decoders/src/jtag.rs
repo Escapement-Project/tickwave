@@ -27,7 +27,7 @@ use crate::cjtag;
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, Factory,
     FieldId, FieldType, Got, Id, InputDecl, InputId, KindDecl, KindId, Label, MAX_BITS, Mode, Need,
-    Notation, Out, PortDecl, Reason, Schema, SeqId, Setting, SettingDecl, SettingId, Span,
+    Notation, Out, PortDecl, Reason, Refusal, Schema, SeqId, Setting, SettingDecl, SettingId, Span,
     StackedDecoder, Status, Tick, UpstreamDecl, Val, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
@@ -258,10 +258,10 @@ impl TdoEdge {
     const NAMES: [&'static str; 3] = ["rise", "fall", "ir-capture"];
 
     /// The edge a binding's choice names: its index into `NAMES`.
-    fn chosen(index: Option<usize>) -> Self {
+    fn chosen(index: usize) -> Self {
         match index {
-            Some(0) => Self::Rise,
-            Some(1) => Self::Fall,
+            0 => Self::Rise,
+            1 => Self::Fall,
             _ => Self::IrCapture,
         }
     }
@@ -578,14 +578,14 @@ struct Chain {
 
 impl Chain {
     /// `edge` is where TDO is read, where a clock gives it at its fall as well as at its rise.
-    fn bind(b: &Bound, has_tdo: bool, edge: TdoEdge) -> Self {
+    fn bind(b: &Bound, has_tdo: bool, edge: TdoEdge) -> Result<Self, Refusal> {
         // Bound, each length is from 1 to `IR_AT_MOST`.
-        let irs = b.list(CHAIN).unwrap_or(&[]).iter().map(|&l| l as u8);
-        Self {
+        let irs = b.list(CHAIN)?.iter().map(|&l| l as u8);
+        Ok(Self {
             has_tdo,
             edge,
             irs: irs.collect(),
-        }
+        })
     }
 
     fn start(&self) -> Tap {
@@ -956,11 +956,11 @@ impl EdgeDecoder for Jtag {
         definition()
     }
 
-    fn bind(b: &Bound) -> Self {
-        let edge = TdoEdge::chosen(b.choice(TDO_EDGE));
-        Self {
-            chain: Chain::bind(b, b.port(TDO), edge),
-        }
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        let edge = TdoEdge::chosen(b.choice(TDO_EDGE)?);
+        Ok(Self {
+            chain: Chain::bind(b, b.port(TDO), edge)?,
+        })
     }
 
     fn start(&self, from: Option<Tick>) -> Wired {
@@ -1059,10 +1059,10 @@ impl StackedDecoder for OnCjtag {
         definition()
     }
 
-    fn bind(b: &Bound) -> Self {
-        Self {
-            chain: Chain::bind(b, true, TdoEdge::Rise),
-        }
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self {
+            chain: Chain::bind(b, true, TdoEdge::Rise)?,
+        })
     }
 
     fn start(&self, _: Option<Tick>) -> Tap {

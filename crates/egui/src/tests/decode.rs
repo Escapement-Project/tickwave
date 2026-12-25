@@ -3290,7 +3290,7 @@ fn a_setting_changed_in_the_dialog_decodes_its_chain_again() {
         [("turnaround".to_owned(), Setting::Int(2))]
     );
     let bound = |d: &Decode| match &d.lock().phase {
-        Phase::Running(r) => r.host.settings(r.lanes[0].id).int(SettingId(0)),
+        Phase::Running(r) => r.host.settings(r.lanes[0].id).int(SettingId(0)).ok(),
         _ => None,
     };
     assert_eq!(bound(&h.state().decode), Some(2));
@@ -3415,7 +3415,7 @@ fn a_time_setting_is_typed_with_its_unit_and_kept_in_ticks() {
     let pause = |d: &Decode| match &d.lock().phase {
         Phase::Running(r) => {
             let b = r.host.settings(r.lanes[1].id);
-            b.time(SettingId(0)).zip(b.tick())
+            b.time(SettingId(0)).ok().zip(b.tick())
         }
         _ => None,
     };
@@ -4117,7 +4117,7 @@ fn use_the_recordings_settings_and_use_mine_put_each_back() {
     );
     let bound = |d: &Decode| match &d.lock().phase {
         Phase::Running(r) => (
-            r.host.settings(r.lanes[0].id).int(SettingId(0)),
+            r.host.settings(r.lanes[0].id).int(SettingId(0)).ok(),
             r.lanes.len(),
         ),
         _ => (None, 0),

@@ -126,7 +126,7 @@ fn a_setting_changed_while_a_reopen_binds_is_decoded_with() {
         panic!("running");
     };
     let bound = r.host.settings(r.lanes[0].id);
-    assert_eq!(bound.int(TURNAROUND), Some(2));
+    assert_eq!(bound.int(TURNAROUND), Ok(2));
 }
 
 /// A restart that comes while a `reopen` binds is the one decoded: its opener may give another

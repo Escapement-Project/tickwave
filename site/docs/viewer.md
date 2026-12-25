@@ -478,10 +478,11 @@ A track outlines an item in the attention ink where decoding cut it short, or wh
 value the decoder couldn't know. Input that isn't decoded yet is hatched, and input the instrument
 lost is shaded, as it is on the channels.
 
-A track is also shaded from where its decoder stopped, if it broke a rule of how decoders work.
-Nothing more is decoded there. Point at the shading to see when it stopped and why. The line above
-the plot says so too, and so does the decoder's dialog. The decoders that come with tickwave
-shouldn't stop, so if one does,
+A track is also shaded from where its decoder stopped. Nothing more is decoded there. Point at the
+shading to see when it stopped and why. The line above the plot says so too, and so does the
+decoder's dialog. A decoder stops where the recording starts if it can't read the line with the
+settings you gave, as a UART can't at a baud rate too fast for the recording's ticks. The decoders
+that come with tickwave shouldn't stop for any other reason, so if one does,
 [report it](https://github.com/Escapement-Project/tickwave/issues) with the recording.
 
 ### Selecting an item
@@ -712,7 +713,8 @@ its box, and Selected says why:
   or type the rate.
 - **"the line has fewer than 4 ticks a bit"** The recording's ticks are too coarse for a line this
   fast. Capture it at a higher sample rate, or type the rate: a rate you type reads down to 2 ticks
-  a bit.
+  a bit. At a faster one the decoder stops where the recording starts, and says how many ticks a bit
+  has.
 
 To find the rate by hand, point at the shortest pulse on the line. If that's a single bit, its
 1/width is the baud rate ([Reading a channel](#reading-a-channel)).

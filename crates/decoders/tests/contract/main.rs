@@ -673,8 +673,8 @@ impl WireDecoder for Stops {
         (**swd::factory().definition()).clone()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, escapement_tickwave_decode::Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> u64 {

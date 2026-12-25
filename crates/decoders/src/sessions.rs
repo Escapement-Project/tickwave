@@ -17,9 +17,9 @@
 use crate::swd;
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Factory, FieldId, FieldType, Got, Id, KindDecl, KindId,
-    Label, LinkDecl, LinkId, LinkTo, Measure, Mode, Notation, Out, Ref, Schema, SettingDecl,
-    SettingId, Span, StackedDecoder, Status, Tick, TickLength, Time, UpstreamDecl, Val, field,
-    grouped, name,
+    Label, LinkDecl, LinkId, LinkTo, Measure, Mode, Notation, Out, Ref, Refusal, Schema,
+    SettingDecl, SettingId, Span, StackedDecoder, Status, Tick, TickLength, Time, UpstreamDecl,
+    Val, field, grouped, name,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -329,13 +329,13 @@ impl StackedDecoder for Sessions {
             ])
     }
 
-    fn bind(b: &Bound) -> Self {
-        Self {
-            pause: b.time(PAUSE).unwrap_or(0),
-            stretch: b.time(STRETCH_BY).unwrap_or(0).max(1),
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self {
+            pause: b.time(PAUSE)?,
+            stretch: b.time(STRETCH_BY)?.max(1),
             tick: b.tick(),
             swd: swd::schema(),
-        }
+        })
     }
 
     fn start(&self, _: Option<Tick>) -> Open {

@@ -442,7 +442,7 @@ pub fn uart(c: &Case) {
     uart_with(c, &Mode::Plain)
 }
 
-/// A UART of any format, at 1 to 9 ticks a bit or measured. A case's line starts at either level, so
+/// A UART of any format, at 2 to 9 ticks a bit or measured. A case's line starts at either level, so
 /// it is read uninverted.
 pub fn uart_with(c: &Case, mode: &Mode) {
     let digit = |place: u8, of: usize| usize::from(c.setting / place) % of;
@@ -451,7 +451,7 @@ pub fn uart_with(c: &Case, mode: &Mode) {
         0 => ("measure", Setting::Flag(true)),
         k => (
             "baud",
-            Setting::Int([300_000_000, 115_200_000, 1_000_000_000][k - 1]),
+            Setting::Int([300_000_000, 115_200_000, 500_000_000][k - 1]),
         ),
     };
     let settings = [

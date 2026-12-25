@@ -525,7 +525,7 @@ impl<'a> Giving<'a> {
         if records - self.records > FRAME_GIVES {
             self.out.broke.get_or_insert(Breach::TooMuch);
         }
-        if let Some(why) = self.out.broke {
+        if let Some(why) = self.out.broke.take() {
             self.out.batch.items.truncate(self.items);
             return Err(Broke { at, why });
         }

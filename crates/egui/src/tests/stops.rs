@@ -10,7 +10,8 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::{
-    Bound, Cut, Definition, Factory, KindDecl, KindId, Out, Schema, Stop, Tick, Wire, WireDecoder,
+    Bound, Cut, Definition, Factory, KindDecl, KindId, Out, Refusal, Schema, Stop, Tick, Wire,
+    WireDecoder,
 };
 use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
@@ -35,8 +36,8 @@ impl WireDecoder for Beats {
             .with_ports(["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, from: Option<Tick>) -> Tick {

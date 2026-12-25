@@ -53,8 +53,8 @@ impl<const RULE: u8> WireDecoder for Breaks<RULE> {
         blank()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self(Mutex::new(None))
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self(Mutex::new(None)))
     }
 
     fn start(&self, _: Option<Tick>) -> Count {

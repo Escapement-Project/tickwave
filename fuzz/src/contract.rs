@@ -8,7 +8,7 @@
 use crate::wires::{self, LineIn, Wires};
 use arbitrary::{Arbitrary, Result, Unstructured};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element,
+    AnalysisId, Bound, Refusal, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element,
     ElementType, Factory, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, Keeping,
     KindDecl, KindId, LinkDecl, LinkId, LinkTo, Mode, Need, Out, Raw, Reason, Ref, Role, Schema,
     SeqId, Source, SourceError, Span, StackedDecoder, Status, Stop, Tick, TickLength, UpstreamDecl,
@@ -466,8 +466,8 @@ impl WireDecoder for ByFrames {
         definition("wire", 4).with_ports(["a", "b", "c"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self(program(0))
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self(program(0)))
     }
 
     fn start(&self, from: Option<Tick>) -> Playing {
@@ -518,8 +518,8 @@ impl EdgeDecoder for ByEdges {
         ByFrames::definition()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self(program(0))
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self(program(0)))
     }
 
     fn start(&self, from: Option<Tick>) -> Playing {
@@ -561,8 +561,8 @@ impl StackedDecoder for OnItems {
         definition("stacked", 4)
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self(program(1))
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self(program(1)))
     }
 
     fn start(&self, from: Option<Tick>) -> Playing {

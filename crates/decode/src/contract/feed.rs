@@ -215,8 +215,8 @@ impl Feed {
     /// rule it does no more, and `out` holds what came before.
     pub fn step(&mut self, out: &mut Batch) -> Result<Step, Broke> {
         out.clear();
-        if let Some(why) = self.broke {
-            return Err(why);
+        if let Some(broke) = &self.broke {
+            return Err(broke.clone());
         }
         let step = match self.stage {
             Stage::Between | Stage::Wants => Ok(Step::Wants),
@@ -224,10 +224,12 @@ impl Feed {
             Stage::Reads => self.reads(out),
             Stage::Cuts { from, clear } => self.cuts(from, clear, out),
         };
-        if step.is_err_and(|broke| broke.why == Breach::Lied) {
-            out.clear();
+        if let Err(broke) = &step {
+            if broke.why == Breach::Lied {
+                out.clear();
+            }
+            self.broke = Some(broke.clone());
         }
-        self.broke = step.err();
         step
     }
 

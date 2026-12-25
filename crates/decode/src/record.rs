@@ -91,16 +91,16 @@ fn entry(
     for (k, d) in def.settings.iter().enumerate() {
         let s = SettingId(k as u16);
         let v = match &d.ty {
-            SettingType::Flag { .. } => rec::Setting::Flag(b.flag(s)?),
-            SettingType::Int { .. } => rec::Setting::Int(b.int(s)?),
+            SettingType::Flag { .. } => rec::Setting::Flag(b.flag(s).ok()?),
+            SettingType::Int { .. } => rec::Setting::Int(b.int(s).ok()?),
             SettingType::Choice { names, .. } => {
-                rec::Setting::Choice(names.get(b.choice(s)?)?.to_string())
+                rec::Setting::Choice(names.get(b.choice(s).ok()?)?.to_string())
             }
-            SettingType::List { .. } => rec::Setting::List(b.list(s)?.to_vec()),
-            SettingType::Time { .. } => rec::Setting::Time(b.time(s)?),
+            SettingType::List { .. } => rec::Setting::List(b.list(s).ok()?.to_vec()),
+            SettingType::Time { .. } => rec::Setting::Time(b.time(s).ok()?),
             &SettingType::Decimal { places, .. } => rec::Setting::Decimal {
                 places,
-                value: b.decimal(s)?,
+                value: b.decimal(s).ok()?,
             },
         };
         settings.push((d.name.to_string(), v));

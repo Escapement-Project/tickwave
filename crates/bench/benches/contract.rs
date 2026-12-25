@@ -12,8 +12,8 @@ use std::hint::black_box;
 
 use escapement_tickwave_bench::{swd_wires, uart_text};
 use escapement_tickwave_decode::{
-    Bound, Cut, CutBy, Definition, Edge, Element, Host, HostOptions, InputSpec, Out, Source,
-    SourceError, Span, Stop, Tick, TickLength, Val, Window, Wire, WireDecoder, name,
+    Bound, Cut, CutBy, Definition, Edge, Element, Host, HostOptions, InputSpec, Out, Refusal,
+    Source, SourceError, Span, Stop, Tick, TickLength, Val, Window, Wire, WireDecoder, name,
     run::{Batch, Feed, OnFrames, Step},
 };
 use escapement_tickwave_decoders::uart::{BITS, BYTE, CHAR, DATA, LINE, START, STOP, STOP_BAD};
@@ -41,10 +41,10 @@ impl WireDecoder for Uart {
         (**uart::factory().definition()).clone()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self {
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self {
             borders: std::array::from_fn(|bit| bit as Tick * 1_000_000_000 / 115_200),
-        }
+        })
     }
 
     fn start(&self, _: Option<Tick>) {}
@@ -141,7 +141,7 @@ fn pass(bytes: usize) -> Pass {
     let mut line = Lines::new(&[edges], true, end);
     let mut w = Window::default();
     line.window(0, Tick::MAX, usize::MAX, &mut w).unwrap();
-    let mut feed = Feed::new(Box::new(OnFrames::<Uart>::new(&bound(), None)), 1);
+    let mut feed = Feed::new(Box::new(OnFrames::<Uart>::new(&bound(), None).unwrap()), 1);
     feed.begin(0, 1);
     Pass {
         feed,

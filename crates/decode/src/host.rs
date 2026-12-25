@@ -11,7 +11,7 @@ use crate::{
     },
     store::{Closed, Item, Seen, Store},
 };
-use contract::run::Reads;
+use contract::{Breach, Refusal, run::Reads};
 use std::sync::Arc;
 
 mod carried;
@@ -135,8 +135,9 @@ pub fn citation(analysis: &str, schema: &crate::Schema, id: &Id) -> String {
 }
 
 /// What an analysis was bound with: each setting's value, checked against its definition, and
-/// which of its ports have a channel. A decoder reading its own settings by their index gets the
-/// type it declared, so None means it asked for another.
+/// which of its ports have a channel. Reading a setting by its index fails where it's of another type
+/// than asked for, or isn't declared: a mistake of the decoder's, which `?` in its `bind` hands to
+/// the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bound {
     settings: Vec<Held>,
@@ -239,57 +240,67 @@ impl Bound {
         })
     }
 
+    /// What setting `s` holds, as `of` reads it.
+    fn held<'a, T>(
+        &'a self,
+        s: SettingId,
+        of: impl FnOnce(&'a Held) -> Option<T>,
+    ) -> Result<T, Refusal> {
+        let held = self.settings.get(usize::from(s.0)).and_then(of);
+        held.ok_or(Refusal(Breach::Misread(s)))
+    }
+
     /// The input the binding picked.
     pub fn input(&self) -> InputId {
         self.input
     }
 
-    pub fn flag(&self, s: SettingId) -> Option<bool> {
-        match self.settings.get(usize::from(s.0))? {
+    pub fn flag(&self, s: SettingId) -> Result<bool, Refusal> {
+        self.held(s, |held| match held {
             &Held::Flag(f) => Some(f),
             _ => None,
-        }
+        })
     }
 
-    pub fn int(&self, s: SettingId) -> Option<i64> {
-        match self.settings.get(usize::from(s.0))? {
+    pub fn int(&self, s: SettingId) -> Result<i64, Refusal> {
+        self.held(s, |held| match held {
             &Held::Int(i) => Some(i),
             _ => None,
-        }
+        })
     }
 
     /// The index of the name setting `s` holds, in its declaration's names.
-    pub fn choice(&self, s: SettingId) -> Option<usize> {
-        match self.settings.get(usize::from(s.0))? {
+    pub fn choice(&self, s: SettingId) -> Result<usize, Refusal> {
+        self.held(s, |held| match held {
             &Held::Choice(c) => Some(c),
             _ => None,
-        }
+        })
     }
 
     /// The whole numbers list setting `s` holds.
-    pub fn list(&self, s: SettingId) -> Option<&[i64]> {
-        match self.settings.get(usize::from(s.0))? {
-            Held::List(l) => Some(l),
+    pub fn list(&self, s: SettingId) -> Result<&[i64], Refusal> {
+        self.held(s, |held| match held {
+            Held::List(l) => Some(l.as_slice()),
             _ => None,
-        }
+        })
     }
 
     /// The time setting `s` holds, in whole ticks of the timeline: the nearest number of them, or the
     /// fewest that last at least as long where it's declared so (`SettingDecl::at_least`).
-    pub fn time(&self, s: SettingId) -> Option<i64> {
-        match self.settings.get(usize::from(s.0))? {
+    pub fn time(&self, s: SettingId) -> Result<i64, Refusal> {
+        self.held(s, |held| match held {
             &Held::Ticks(t) => Some(t),
             _ => None,
-        }
+        })
     }
 
     /// The decimal setting `s` holds, in 10^-places units of its declaration's places: 0.5 with 2
     /// places is 50.
-    pub fn decimal(&self, s: SettingId) -> Option<i64> {
-        match self.settings.get(usize::from(s.0))? {
+    pub fn decimal(&self, s: SettingId) -> Result<i64, Refusal> {
+        self.held(s, |held| match held {
             &Held::Decimal(d) => Some(d),
             _ => None,
-        }
+        })
     }
 
     /// How long one tick of the analysis's timeline is, where its wire source says: a stacked

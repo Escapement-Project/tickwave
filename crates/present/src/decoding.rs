@@ -2548,7 +2548,7 @@ pub fn setting_time(
     decl: &SettingDecl,
     default: Time,
 ) -> Option<Time> {
-    let ticks = bound.time(id)?;
+    let ticks = bound.time(id).ok()?;
     if bound.tick().and_then(|t| decl.ticks(default, t)) == Some(ticks) {
         return Some(default);
     }
@@ -2565,17 +2565,17 @@ pub fn held(def: &Definition, bound: &Bound) -> Vec<(String, Setting)> {
         .filter_map(|(s, d)| {
             let id = SettingId(u16::try_from(s).ok()?);
             let value = match &d.ty {
-                SettingType::Flag { .. } => Setting::Flag(bound.flag(id)?),
-                SettingType::Int { .. } => Setting::Int(bound.int(id)?),
+                SettingType::Flag { .. } => Setting::Flag(bound.flag(id).ok()?),
+                SettingType::Int { .. } => Setting::Int(bound.int(id).ok()?),
                 SettingType::Choice { names, .. } => {
-                    Setting::Name(names.get(bound.choice(id)?)?.clone())
+                    Setting::Name(names.get(bound.choice(id).ok()?)?.clone())
                 }
-                SettingType::List { .. } => Setting::List(bound.list(id)?.to_vec()),
+                SettingType::List { .. } => Setting::List(bound.list(id).ok()?.to_vec()),
                 &SettingType::Time { default } => {
                     Setting::Time(setting_time(bound, id, d, default)?)
                 }
                 &SettingType::Decimal { places, .. } => {
-                    Setting::Decimal(Decimal::new(bound.decimal(id)?, places)?)
+                    Setting::Decimal(Decimal::new(bound.decimal(id).ok()?, places)?)
                 }
                 _ => return None,
             };

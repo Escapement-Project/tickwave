@@ -219,12 +219,9 @@ impl Source for Without {
 
 /// Wires on a timeline of other ticks than a nanosecond, or of ticks nobody knows the length of.
 #[derive(Clone, Debug)]
-pub struct Ticked(
-    pub Wires,
-    pub Option<escapement_tickwave_decode::TickLength>,
-);
+pub struct Ticked<S = Wires>(pub S, pub Option<escapement_tickwave_decode::TickLength>);
 
-impl Source for Ticked {
+impl<S: Source> Source for Ticked<S> {
     fn window(
         &mut self,
         from: Tick,

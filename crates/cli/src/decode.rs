@@ -906,7 +906,7 @@ pub(crate) mod tests {
     use escapement_tickwave_decode::recipe::Entry;
     use escapement_tickwave_decode::{
         Bound, Cut, Definition, Factory, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl,
-        LinkId, LinkTo, Notation, Out, State, Stop, Val, Wire, WireDecoder, field, name,
+        LinkId, LinkTo, Notation, Out, Refusal, State, Stop, Val, Wire, WireDecoder, field, name,
     };
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, Kept, Shaping, SourceFormat, SourceHeader,
@@ -939,8 +939,8 @@ pub(crate) mod tests {
             H::definition()
         }
 
-        fn bind(_: &Bound) -> Self {
-            Self(std::marker::PhantomData)
+        fn bind(_: &Bound) -> Result<Self, Refusal> {
+            Ok(Self(std::marker::PhantomData))
         }
 
         fn start(&self, from: Option<Tick>) -> Self::State {

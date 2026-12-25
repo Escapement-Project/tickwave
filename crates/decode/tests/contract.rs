@@ -8,9 +8,9 @@ use escapement_tickwave_decode::{
     AnalysisId, BindError, Binding, Bound, Breach, Cause, Checkpoint, CheckpointError, Cut, CutBy,
     Definition, Edge, EdgeDecoder, Element, Factory, FieldId, Got, Host, HostOptions, Id,
     InputSpec, ItemFault, Keeping, KindId, LINES_AT_MOST, LinkId, Mismatch, Mode, Need, Out,
-    PortDecl, Reason, Ref, Refused, Role, SeqId, SettingDecl, SettingId, Source, SourceError, Span,
-    StackedDecoder, Status, Stop, StopReason, Tick, UpstreamDecl, Val, Value, Window, Wire,
-    WireDecoder, name,
+    PortDecl, Reason, Ref, Refusal, Refused, Role, SeqId, SettingDecl, SettingId, Source,
+    SourceError, Span, StackedDecoder, Status, Stop, StopReason, Tick, UpstreamDecl, Val, Value,
+    Window, Wire, WireDecoder, name,
 };
 use std::sync::{Arc, Mutex};
 
@@ -196,8 +196,8 @@ impl WireDecoder for Wrongs {
         definition("wrongs", &["line"])
     }
 
-    fn bind(b: &Bound) -> Self {
-        Self(does_what(b))
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self(does_what(b)))
     }
 
     fn start(&self, _: Option<Tick>) -> Self::State {
@@ -464,8 +464,8 @@ impl StackedDecoder for Counts {
             .with_settings(vec![does()])
     }
 
-    fn bind(b: &Bound) -> Self {
-        Self(does_what(b))
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self(does_what(b)))
     }
 
     fn start(&self, _: Option<Tick>) -> u64 {
@@ -585,8 +585,8 @@ impl EdgeDecoder for Late {
         definition("late", &["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> u32 {
@@ -633,8 +633,8 @@ impl EdgeDecoder for Long {
         definition("long", &["line"])
     }
 
-    fn bind(b: &Bound) -> Self {
-        Self(does_what(b))
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self(does_what(b)))
     }
 
     fn start(&self, _: Option<Tick>) -> Self::State {
@@ -678,8 +678,8 @@ impl StackedDecoder for AtBits {
             .with_settings(vec![does()])
     }
 
-    fn bind(b: &Bound) -> Self {
-        Self(does_what(b))
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self(does_what(b)))
     }
 
     fn start(&self, _: Option<Tick>) -> u32 {
@@ -731,8 +731,8 @@ impl EdgeDecoder for Hoards {
         definition("hoards", &["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> Self::State {
@@ -804,8 +804,8 @@ impl StackedDecoder for Waits {
         Counts::definition()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> Self::State {
@@ -871,8 +871,8 @@ impl WireDecoder for Forgets {
         definition("forgets", &["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> bool {
@@ -949,8 +949,8 @@ fn a_frame_of_too_many_edges_is_cut_and_a_tick_of_as_many_is_lost() {
             definition("marks", &["clock", "mark"])
         }
 
-        fn bind(_: &Bound) -> Self {
-            Self
+        fn bind(_: &Bound) -> Result<Self, Refusal> {
+            Ok(Self)
         }
 
         fn start(&self, _: Option<Tick>) {}
@@ -1047,8 +1047,8 @@ impl WireDecoder for Builds {
         definition("builds", &["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> Self::State {
@@ -1115,8 +1115,8 @@ impl<const FOLLOWS: bool> StackedDecoder for Says<FOLLOWS> {
             .with_settings(vec![does()])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}
@@ -1193,8 +1193,8 @@ impl WireDecoder for Spans {
         definition("spans", &["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> Self::State {
@@ -1260,8 +1260,8 @@ impl StackedDecoder for Follows {
             .with_settings(vec![does()])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}
@@ -1322,8 +1322,8 @@ impl WireDecoder for Pairs {
         definition("pairs", &["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}
@@ -1360,8 +1360,8 @@ impl StackedDecoder for Joins {
         .with_settings(vec![does()])
     }
 
-    fn bind(b: &Bound) -> Self {
-        Self(does_what(b) == WIDE)
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self(does_what(b) == WIDE))
     }
 
     fn start(&self, _: Option<Tick>) -> Self::State {
@@ -1467,8 +1467,8 @@ impl EdgeDecoder for Tells {
         definition("tells", &["a", "b"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}
@@ -1511,8 +1511,8 @@ impl WireDecoder for TellsFrames {
         Tells::definition()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}
@@ -1758,8 +1758,8 @@ impl WireDecoder for Twos {
         Tells::definition()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}
@@ -1994,8 +1994,8 @@ impl WireDecoder for Shifts {
         definition("shifts", &["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> Kept {
@@ -2068,8 +2068,8 @@ impl EdgeDecoder for Repeats {
         definition("repeats", &["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> Self::State {
@@ -2125,8 +2125,8 @@ impl WireDecoder for Reaches {
         definition("reaches", &["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}

@@ -822,8 +822,8 @@ mod tests {
             Definition::new("never", 1, Schema::new(vec![KindDecl::new("k")]))
         }
 
-        fn bind(_: &crate::Bound) -> Self {
-            Self
+        fn bind(_: &crate::Bound) -> Result<Self, crate::Refusal> {
+            Ok(Self)
         }
 
         fn start(&self, _: Option<Tick>) {}

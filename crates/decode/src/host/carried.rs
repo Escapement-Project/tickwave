@@ -7,8 +7,8 @@ use super::{
 };
 use crate::{
     contract::{
-        Breach, Broke, Cut, EdgeDecoder, StackedDecoder, WireDecoder,
-        run::{Batch, ItemRun, OnEdges, OnFrames, OnItems, Reads, WireRun},
+        Breach, Broke, Cut, EdgeDecoder, Refusal, StackedDecoder, WireDecoder,
+        run::{Batch, ItemRun, OnEdges, OnFrames, OnItems, Reads, Unfit, WireRun},
     },
     output::{Id, KindId, Span, Tick},
     schema::{Definition, InputId, Schema, Time},
@@ -53,22 +53,27 @@ pub struct Factory {
 /// Makes a run from the recording's start, or from the middle of it.
 type Make = dyn Fn(&Bound, Option<Tick>) -> Hand + Send + Sync;
 
+type MakeWire = fn(&Bound, Option<Tick>) -> Result<Box<dyn WireRun>, Refusal>;
+
 impl Factory {
     pub fn frames<D: WireDecoder>() -> Self {
         Self::on_wire(D::definition(), |bound, from| {
-            Box::new(OnFrames::<D>::new(bound, from))
+            Ok(Box::new(OnFrames::<D>::new(bound, from)?))
         })
     }
 
     pub fn edges<D: EdgeDecoder>() -> Self {
         Self::on_wire(D::definition(), |bound, from| {
-            Box::new(OnEdges::<D>::new(bound, from))
+            Ok(Box::new(OnEdges::<D>::new(bound, from)?))
         })
     }
 
     pub fn items<D: StackedDecoder>() -> Self {
         Self::new(D::definition(), |bound, from| {
-            Hand::Items(Box::new(OnItems::<D>::new(bound, from)))
+            match OnItems::<D>::new(bound, from) {
+                Ok(run) => Hand::Items(Box::new(run)),
+                Err(why) => Hand::Items(Box::new(Unfit(why))),
+            }
         })
     }
 
@@ -93,9 +98,9 @@ impl Factory {
         }
     }
 
-    fn on_wire(definition: Definition, run: fn(&Bound, Option<Tick>) -> Box<dyn WireRun>) -> Self {
+    fn on_wire(definition: Definition, run: MakeWire) -> Self {
         Self::new(definition, move |bound, from| {
-            let run = run(bound, from);
+            let run = run(bound, from).unwrap_or_else(|why| Box::new(Unfit(why)));
             Hand::Wire(Box::new(Lines::new(run, &bound.ports, from.unwrap_or(0))))
         })
     }
@@ -519,7 +524,7 @@ impl Host {
             loop {
                 batch.clear();
                 let took = run.items(&reads, items, from, &mut batch);
-                let last = took.is_ok_and(|to| to >= items.items.len());
+                let last = matches!(took, Ok(to) if to >= items.items.len());
                 // An item it has yet to take may start before its upstream's frontier.
                 let floor = last.then(|| self.floor_on(up, &reads, run.holds()));
                 self.admit_items(id, &mut batch, floor, false);

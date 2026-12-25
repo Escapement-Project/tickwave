@@ -310,7 +310,8 @@ fn uart_never_panics_and_never_breaks_a_rule() {
         };
         let rate = match r.u8(0..8) {
             0 => Setting::Int(1),
-            _ if bit < 1.0 => Setting::Int(1_000_000_000),
+            // The fastest it takes.
+            _ if bit < 2.0 => Setting::Int(500_000_000),
             _ => baud(bit),
         };
         let mut settings = f.settings(rate);

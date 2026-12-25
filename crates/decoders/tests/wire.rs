@@ -5,8 +5,8 @@ mod common;
 use common::*;
 use escapement_tickwave_decode::{
     Binding, Bound, Counts, Cut, Definition, Edge, EdgeDecoder, Factory, FieldId, FieldType, Host,
-    InputSpec, Item, KindDecl, KindId, Out, Schema, Source, SourceError, Span, Tick, TickLength,
-    Val, Value, Window, field, name,
+    InputSpec, Item, KindDecl, KindId, Out, Refusal, Schema, Source, SourceError, Span, Tick,
+    TickLength, Val, Value, Window, field, name,
     wire::{BindWire, WireSource},
 };
 use escapement_tickwave_decoders::{adiv5, swd};
@@ -447,8 +447,8 @@ impl EdgeDecoder for Edges {
         Definition::new("edges", 1, Schema::new(vec![edge])).with_ports(["a", "b"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}

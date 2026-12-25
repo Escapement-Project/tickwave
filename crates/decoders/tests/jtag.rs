@@ -7,7 +7,7 @@ use common::jtag_wire::*;
 use common::*;
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Cut, Definition, Edge, EdgeDecoder, Element, Factory, Host, InputSpec, Item,
-    KindId, Out, Setting, Source, Span, Status, Tick, Val, Value, name,
+    KindId, Out, Refusal, Setting, Source, Span, Status, Tick, Val, Value, name,
 };
 use escapement_tickwave_decoders::jtag::{self, TdoEdge};
 use escapement_tickwave_decoders::{adiv5, jtagdp, swd};
@@ -1180,8 +1180,8 @@ impl EdgeDecoder for Uneven {
         Definition::new("jtag", 1, jtag::schema()).with_ports(["n"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> u64 {

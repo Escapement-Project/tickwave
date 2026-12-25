@@ -196,12 +196,15 @@ Where no rate reads the line, the `rate` item covers the whole stretch, its `byt
 
 | Reason | When |
 | --- | --- |
-| the rate given leaves fewer than 2 ticks a bit | with `measure` off. In fewer, not even the exact rate is sure to read |
 | the recording doesn't say how long a tick is | whether the rate is given or measured |
 | the line has fewer than 4 ticks a bit | with `measure` on, where only a bit that short fits. In fewer, an edge anywhere lies near a border |
 | no one rate fits the line in this format | with `measure` on, where none or several do |
 | too little of the line comes before a gap or the recording's end | with `measure` on, where fewer than 192 edges came and gave no rate |
 | it is measured from the recording's start, which the decode hasn't reached here yet | with `measure` on, in a window ahead of the pass |
+
+A rate given that leaves fewer than 2 ticks a bit is refused, since in fewer not even the exact rate
+is sure to read. The decoder stops where its input begins, and says how long a bit is: "at 3,000,000
+baud a bit is 1.33 ticks long, and reading one takes 2, so capture faster".
 
 A line that repeats a few values can fit several rates. 0x55 over and over is a square wave, and so
 is 0x1C three times as fast. A line of nothing but 0x00 or 0xFF has no fall inside a frame, so it

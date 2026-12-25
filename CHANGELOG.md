@@ -383,6 +383,11 @@ For Rust hosts that run decoders:
 - `Host::stopped` says where and why the host stopped a decoder that broke a rule, and
   `Host::left_open` which items it closed for one. `Got::heading` gives the label of an item a
   decoder reads.
+- A decoder's `bind` gives a `Result`. Where the decoder can't read its input as it's bound, it gives a
+  `Refusal`, made of a sentence, and the host stops that decoder where the input begins and shows the
+  sentence as the reason. `Bound`'s settings each give a `Result` too, for `?`. One read as another
+  type than it's declared stops the decoder, where it gave None. `Breach` has two more variants for
+  these, and isn't `Copy`.
 - `Host::over` says whether an analysis gives nothing more: it has finished, or the host stopped it.
   Wait for a pass to end by that, as one that was stopped never finishes.
 - The host's calls for turns, requests and replies are gone, and so is `interrupt`. `Host::step`

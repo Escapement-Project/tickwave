@@ -132,8 +132,8 @@ impl WireDecoder for Frames {
         blank()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self { seed: SEED.get() }
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self { seed: SEED.get() })
     }
 
     fn start(&self, _: Option<Tick>) -> State {
@@ -229,8 +229,8 @@ impl EdgeDecoder for Edges {
         blank()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self { seed: SEED.get() }
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self { seed: SEED.get() })
     }
 
     fn start(&self, _: Option<Tick>) -> Held {

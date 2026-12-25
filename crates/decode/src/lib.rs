@@ -38,8 +38,8 @@ mod store;
 pub mod wire;
 
 pub use contract::{
-    Breach, Cut, Draft, Edge, EdgeDecoder, Got, LINES_AT_MOST, Out, Raw, StackedDecoder, State,
-    Stop, Val, Wire, WireDecoder, run, writes_the_same,
+    Breach, Cut, Draft, Edge, EdgeDecoder, Got, LINES_AT_MOST, Out, Raw, Refusal, StackedDecoder,
+    State, Stop, Val, Wire, WireDecoder, run, writes_the_same,
 };
 pub use host::{
     AnalysisId, BindError, Binding, Bound, Checkpoint, CheckpointError, Derived, Factory, Host,
