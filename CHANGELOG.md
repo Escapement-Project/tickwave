@@ -18,6 +18,10 @@ left out, with why.
 are `x` and reals `nan` where samples were lost. `--channel` and `--window` pick a part, which keeps
 the recording's times. For Rust hosts, `import::export_vcd` writes one.
 
+`tickwave export` writes a sigrok session file too, for PulseView and sigrok-cli. It takes the lowest
+rate that has a sample at every edge, or the one you give with `--rate`, and says what fell between
+two samples. For Rust hosts, `import::export_sr` writes one.
+
 In both viewers, what was left out of a capture shows above its list of channels, where it came
 after them, and a capture you add to a merge says what was left out of it too.
 
