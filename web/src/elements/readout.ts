@@ -9,6 +9,7 @@ import type { Plot } from "../render/plot.ts";
 import { channelM, channelSampleTick, gapsMeeting, inChannel, isAbort, readingStep, sampleHolding, sourceEdges, spanned, type Ratio } from "../source.ts";
 import type { Loaded } from "./base.ts";
 import type { Trimmed } from "./shaping.ts";
+import { toTicks, typedTime } from "../time.ts";
 
 /** An analog channel's line where the recording gives its values no unit. */
 export const NO_UNIT = "no unit";
@@ -26,6 +27,11 @@ export interface ReadoutHost {
   trimmed(): Trimmed | null;
   /** Gives the focus back to the plot. */
   back(): void;
+  /** Moves a cursor to `tick` and shows it there; or where the recording doesn't reach it, says so
+   * and gives false. */
+  moveCursor(which: "a" | "b", tick: number): boolean;
+  /** Says `text` over the plot. */
+  say(text: string): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
 }
@@ -143,6 +149,11 @@ export class Readout {
   #room = 0;
   /** Its room was taken before the recording's footer came, with a stand-in time. */
   #early = false;
+  /** A cursor's time is being typed: the lines stay as they are until it is done. */
+  #typing = false;
+  /** A cursor is being dragged: whether it has moved since the lines now being read were asked for,
+   * or null where none are. */
+  #moved: boolean | null = null;
 
   constructor(el: HTMLElement, host: ReadoutHost) {
     this.el = el;
@@ -157,6 +168,7 @@ export class Readout {
   /** Empties it, and stops any readout under way. */
   clear(): void {
     this.#seq++;
+    this.#typing = false;
     this.#set([]);
   }
 
@@ -201,6 +213,29 @@ export class Readout {
     if (this.#room === 0) return;
     this.#room = Math.max(this.#room, Math.ceil(this.el.getBoundingClientRect().height));
     this.el.style.minHeight = `${this.#room}px`;
+  }
+
+  /** The lines while a cursor is dragged: read again for where it is each time the last ones are
+   * in, and not read out until `rest`. */
+  follow(): void {
+    this.el.setAttribute("aria-busy", "true");
+    if (this.#moved !== null) {
+      this.#moved = true;
+      return;
+    }
+    void (async () => {
+      do {
+        this.#moved = false;
+        await this.render();
+      } while (this.#moved);
+      this.#moved = null;
+    })();
+  }
+
+  /** The dragged cursor is let go. */
+  rest(): void {
+    this.el.removeAttribute("aria-busy");
+    void this.render();
   }
 
   /** The lines for the cursors and the selection, read from the recording; with `announce`,
@@ -263,9 +298,9 @@ export class Readout {
     const tb = l.info.timebase;
     // Cursors are tied to no channel: the finest source's tick.
     const free = readingStep(l.info);
-    const parts: (string | Node)[] = [item("A", formatInterval(a, tb, free))];
+    const parts: (string | Node)[] = [item("A", this.#time("a", formatInterval(a, tb, free), tb))];
     if (b !== null) {
-      parts.push(item("B", formatInterval(b, tb, free)));
+      parts.push(item("B", this.#time("b", formatInterval(b, tb, free), tb)));
       const dt = b - a;
       const rate = formatRate(1, Math.abs(dt), tb, 1, free);
       parts.push(item("Δt", formatInterval(dt, tb, free) + (rate ? ` (${rate})` : "")));
@@ -338,6 +373,52 @@ export class Readout {
       line(`${this.#host.plot.shownName(t.channel)} from A to B`, ...(s ? periodItems(s, tb, channelM(t.channel)) : ["fewer than two rising edges"]), ...gapNote(gaps[i]));
     });
     return true;
+  }
+
+  /** Cursor `which`'s time, `shown`: a button that turns into a box to type another in, which moves
+   * the cursor there. */
+  #time(which: "a" | "b", shown: string, tb: Ratio): HTMLElement {
+    const button = Object.assign(document.createElement("button"), { type: "button", className: "time", textContent: shown, title: "Type a time" });
+    button.setAttribute("part", "cursor-time");
+    button.addEventListener("click", () => {
+      const box = Object.assign(document.createElement("input"), { type: "text", className: "time", value: shown, spellcheck: false, autocomplete: "off" });
+      box.setAttribute("part", "cursor-time");
+      box.setAttribute("aria-label", `Time of cursor ${which.toUpperCase()}`);
+      box.style.width = `${button.getBoundingClientRect().width}px`;
+      const close = (back: boolean) => {
+        if (!this.#typing) return;
+        this.#typing = false;
+        void this.render();
+        if (back) this.#host.back();
+      };
+      /** Whether the cursor went where the box says. */
+      const take = (): boolean => {
+        const t = typedTime(box.value, shown);
+        if (!t) this.#host.say('Write a time as "12.4 ms"');
+        return t !== null && this.#host.moveCursor(which, toTicks(t, tb));
+      };
+      box.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") close(true);
+        else if (e.key === "Enter") {
+          if (box.value === shown || take()) close(true);
+          else box.setAttribute("aria-invalid", "true");
+        } else return;
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      box.addEventListener("input", () => box.removeAttribute("aria-invalid"));
+      // A phone's keyboard put away takes the time as Enter does. The focus going to something else
+      // leaves the cursor where it is: a press on the plot has its own place in mind.
+      box.addEventListener("blur", (e) => {
+        if (this.#typing && e.relatedTarget === null && box.value !== shown) take();
+        close(false);
+      });
+      this.#typing = true;
+      button.replaceWith(box);
+      box.focus();
+      box.select();
+    });
+    return button;
   }
 
   /** The selection's span, then its edge counts by channel and the periods of the one chosen,
@@ -415,6 +496,7 @@ export class Readout {
   }
 
   #set(lines: HTMLElement[]): void {
+    if (this.#typing) return;
     this.el.replaceChildren(...lines);
     this.#hold();
   }

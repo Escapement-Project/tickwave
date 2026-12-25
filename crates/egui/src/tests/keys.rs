@@ -441,7 +441,7 @@ fn the_keys_hint_shows_on_the_keyboards_focus_not_a_clicks() {
     h.state_mut().cursors = Some(Cursors::default());
     h.step();
     key(&mut h, Modifiers::NONE, Key::Tab);
-    let said = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, Esc clears";
+    let said = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes it to the next edge, Esc clears";
     assert_eq!(hint(&h).as_deref(), Some(said));
     h.run_steps(60 * 4);
     assert_eq!(hint(&h).as_deref(), Some(said), "four seconds on");

@@ -9,6 +9,14 @@ such as the first ones of a capture that starts inside a byte. The panel's Text 
 as text, with a tab character as `\t`. The preset "UART, both directions" adds one for TX and one
 for RX. In the list of decoders to add, each preset says what it is: "a stack", or "2 decoders".
 
+In both viewers, cursors move. Drag one by its line or its flag, and it snaps to edges as it goes.
+With the plot focused, full stop and comma take cursor A to the next edge and the one before, and
+`>` and `<` do it for cursor B, however far away the edge is. Click a cursor's time in the readout
+to type another, and the view goes there. On a page, a drag along the time axis that starts on a
+cursor's flag moves the cursor, where it selected a span. For Rust hosts, `Graph::cursors` brings
+the drags and the keys, `Cursors` has `place_a_at`, `place_b_at`, `bring_into_view` and `moving`,
+and `Graph::say` shows a line over the plot.
+
 In both viewers, the List finds decoded items. Type what they say in its Find box, and it shows each
 place that says so in the whole capture, or in the span it lists, while the decoder reads on.
 `0x1A 0x20` finds a 0x1A with a 0x20 right after it on the same row, and `"login"` the five bytes

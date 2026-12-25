@@ -152,6 +152,13 @@ Enter selects the decoded item under A. Read A, B and their time delta below the
 one period that long makes. Use Clear or press Escape with the plot focused to remove the cursors
 and selection.
 
+Drag a cursor by its line or its flag to move it. It snaps to the edges of the lane the pointer is
+on, or of any lane when you hold it by the flag, and Escape puts it back. With the plot focused,
+full stop takes A to the next edge and comma to the one before, and `>` and `<` do the same for B.
+They follow the lane you last placed or dragged a cursor on, and the window moves along when the
+edge is outside it. To go to a time, click A or B below the plot, type one, such as `12.4 ms`, and
+press Enter.
+
 ### Selecting a span
 
 Drag along the time axis, or Shift-drag on the plot or the decoded tracks, to select a span. With

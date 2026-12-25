@@ -1,4 +1,5 @@
 mod annotating;
+mod cursor_time;
 mod decoding;
 mod folding;
 mod navigating;
@@ -23,6 +24,7 @@ use escapement_tickwave_egui::{
 };
 
 use self::annotating::{Annotating, PROBLEMS_LEAD, SidecarProblems};
+use self::cursor_time::{Typed, Typing};
 use self::decoding::Decoding;
 use self::folding::Folding;
 use self::navigating::Navigating;
@@ -60,6 +62,8 @@ pub struct Capture {
     viewer: Arc<Viewer>,
     state: ViewState,
     cursors: Cursors,
+    /// The time being typed for a cursor, in the readout.
+    typing: Option<Typing>,
     measurements: Measurements,
     timebase: Ratio,
     cursor_step: Ratio,
@@ -302,6 +306,7 @@ impl Capture {
             viewer: Arc::new(viewer),
             state,
             cursors: Cursors::default(),
+            typing: None,
             measurements: Measurements::default(),
             timebase,
             cursor_step,
@@ -1444,7 +1449,7 @@ impl Capture {
                 egui::Layout::centered_and_justified(egui::Direction::TopDown),
                 |ui| ui.label("Choose a channel to display."),
             );
-            self.cursor_readout(ui, palette, readout_height, most);
+            self.cursor_readout(ui, palette, readout_height, most, None);
             return;
         }
         let hidden = match self.folding.persistence {
@@ -1463,7 +1468,7 @@ impl Capture {
         let height = (ui.available_height() - strip_space - readout_space).max(0.0);
         // The graph takes the wheel over its plot for time; over the names column the wheel
         // scrolls the rows (`scroll_names`), and so does the scrollbar.
-        egui::ScrollArea::both()
+        let plot = egui::ScrollArea::both()
             .id_salt(self.path())
             .max_height(height)
             .auto_shrink([true, false])
@@ -1551,6 +1556,7 @@ impl Capture {
                         let _ = write!(self.drawn, " ; {} {} {top} {foot}", p.start, p.end);
                     }
                 }
+                response
             });
         // Under a persistence view the strip keeps its room: it moves the timeline's window.
         match (has_trace, self.folding.persistence.is_some()) {
@@ -1562,7 +1568,7 @@ impl Capture {
             }
             (false, _) => {}
         }
-        self.cursor_readout(ui, palette, readout_height, most);
+        self.cursor_readout(ui, palette, readout_height, most, Some(&plot.inner));
     }
 
     /// What the measurements panel reads of the capture this frame.
@@ -1581,6 +1587,7 @@ impl Capture {
             lanes: &self.lanes,
             cursors: self.cursors.resolved_ticks(),
             placed: self.cursors.ticks()[0].is_some(),
+            moving: self.cursors.moving(),
             selection,
             statistics,
         }
@@ -1621,7 +1628,69 @@ impl Capture {
         lines.join("\n")
     }
 
-    fn cursor_readout(&mut self, ui: &mut egui::Ui, palette: &Palette, height: f32, most: f32) {
+    /// Cursor A's slot of the readout, or `b`, B's, in `rect`: its time as a button, or the box it
+    /// opens, over a timeline whose graph gave `plot`.
+    fn time_slot(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        rect: egui::Rect,
+        (b, time): (bool, Option<&str>),
+        plot: &egui::Response,
+    ) {
+        let Some(typing) = self.typing.as_mut().filter(|t| t.b == b) else {
+            let button = cursor_time::button(ui, palette, rect, if b { "B" } else { "A" }, time);
+            let button = button.on_hover_text(match time {
+                Some(_) => "Type a time",
+                None => "Type a time, or click the plot to place A, then B",
+            });
+            self.live_slot(ui, button.id);
+            if button.clicked() {
+                self.typing = Some(Typing::new(b, time));
+                ui.ctx().request_repaint();
+            }
+            return;
+        };
+        let clock = (self.timebase, self.cursor_step, self.length);
+        let Some(ended) = typing.show(ui, palette, rect, clock) else {
+            return;
+        };
+        match &ended {
+            Typed::Wrong(why) => return Graph::say(plot, why),
+            &Typed::Taken(Some(tick)) => {
+                match b {
+                    true => self.cursors.place_b_at(tick),
+                    false => self.cursors.place_a_at(tick),
+                }
+                self.cursors.bring_into_view(tick);
+            }
+            Typed::Taken(None) | Typed::Escaped | Typed::Left => {}
+        }
+        if !matches!(ended, Typed::Left) {
+            plot.request_focus();
+        }
+        self.typing = None;
+        ui.ctx().request_repaint();
+    }
+
+    /// A slot of the readout, read out as it changes, but not at each move of a drag.
+    fn live_slot(&self, ui: &egui::Ui, id: egui::Id) {
+        live(ui, id);
+        if self.cursors.moving() {
+            ui.ctx().accesskit_node_builder(id, |node| node.set_busy());
+        }
+    }
+
+    /// The readout: the cursors' times, which the reader can type over where the graph drew the
+    /// timeline and gave `plot`, Clear, Copy and the Measurements panel.
+    fn cursor_readout(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        height: f32,
+        most: f32,
+        plot: Option<&egui::Response>,
+    ) {
         let [a, b] = self.cursors.ticks();
         let delta = a.zip(b).and_then(|(a, b)| b.checked_sub(a));
         let open = self.measurements.open;
@@ -1666,6 +1735,8 @@ impl Capture {
             }
         };
         let mut copy = false;
+        // The timeline's plot, where there is one: under a persistence view no time is typed.
+        let plot = plot.filter(|_| view.is_none());
         ui.horizontal(|ui| {
             let button_width = 56.0;
             let toggle_width = 110.0;
@@ -1677,6 +1748,12 @@ impl Capture {
                 / 4.0)
                 .clamp(0.0, 164.0);
             for ((name, time), width) in slots.into_iter().zip([width, width, 2.0 * width]) {
+                let b = name == "B";
+                if let Some(plot) = plot.filter(|_| name == "A" || (b && a.is_some())) {
+                    let (_, rect) = ui.allocate_space(egui::vec2(width, height));
+                    self.time_slot(ui, palette, rect, (b, time.as_deref()), plot);
+                    continue;
+                }
                 let time = time.unwrap_or_else(|| NONE.into());
                 let text =
                     egui::RichText::new(format!("{name}  {time}")).font(palette.figures.clone());
@@ -1690,7 +1767,7 @@ impl Capture {
                         },
                     )
                     .inner;
-                live(ui, label.id);
+                self.live_slot(ui, label.id);
                 if view.is_none() && a.is_none() {
                     label.on_hover_text("Click the plot to place A, then B");
                 }

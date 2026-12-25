@@ -56,7 +56,7 @@ test("the keyboard bringing the focus to the plot shows its keys over it until a
     await expect(plot).not.toBeFocused();
     await page.keyboard.press("Tab");
     await expect(plot).toBeFocused();
-    await expect(hint).toHaveText("← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, Esc clears");
+    await expect(hint).toHaveText("← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes it to the next edge, Esc clears");
     await expect(hint).toHaveClass(/shown/);
     // Inside the plot, as wide as it is at most, its words wrapped inside it.
     const [h, p] = [(await hint.boundingBox())!, (await plot.boundingBox())!];

@@ -70,6 +70,20 @@ pub fn parse_time(text: &str) -> Option<TimeSpec> {
     }))
 }
 
+/// A time typed in place of `shown`, a readout's: as `parse_time` reads it, but a number alone is in
+/// the unit `shown` has, not in ticks. None too for a number alone where `shown` has none.
+pub fn typed_time(text: &str, shown: &str) -> Option<TimeSpec> {
+    let t = text.trim_matches(js::is_space).replace('\u{2212}', "-");
+    let number = t.strip_prefix('-').unwrap_or(&t);
+    if !number.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return parse_time(&t);
+    }
+    let unit = shown.trim_start_matches(|c: char| !c.is_alphabetic());
+    (!unit.is_empty())
+        .then(|| parse_time(&format!("{t} {unit}")))
+        .flatten()
+}
+
 /// Parses a span "START..END", each end as `parse_time` reads it, as both binaries' `--window`
 /// takes one. None where either end is missing or unreadable: `START..` and `..END` are refused.
 /// None too where one end has a unit and the other is ticks other than 0, as in `1..2ms`, which

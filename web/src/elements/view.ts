@@ -8,9 +8,10 @@ import { reducedMotion } from "../face.ts";
 import { fileNameOf } from "../names.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
 import { formatInterval, formatMarksSaid } from "../readouts.ts";
+import { findEdge, knownSpan } from "../probe.ts";
 import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
-import { channelIndex, channelIndices, EASE_MS, Plot, type Row, type RowRange } from "../render/plot.ts";
+import { channelIndex, channelIndices, EASE_MS, Plot, type Hit, type Row, type RowRange } from "../render/plot.ts";
 import type { Track } from "../render/track.ts";
 import type { ValueRange } from "../render/scale.ts";
 import { moveEach, overlaysIn } from "../render/overlay.ts";
@@ -85,6 +86,13 @@ canvas { display: block; }
 /* Set as text, so the line it ends grows no taller; the padding widens what a finger can hit. */
 .readout .clear { margin: -6px -4px -6px auto; padding: 6px 4px; border: 0; background: none; font: inherit;
   color: var(--ink, CanvasText); text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+/* A cursor's time, set as the text it is: pressed, it is a box in the same place. */
+.readout .time { margin: -3px -2px; padding: 3px 2px; border: 0; min-height: 0; background: none; font: inherit; color: inherit;
+  text-decoration: underline dotted; text-underline-offset: .2em; cursor: text; }
+.readout button.time:hover { background: none; text-decoration-style: solid; }
+.readout input.time { box-sizing: border-box; }
+.readout .time:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -2px; border-radius: 4px; }
+.readout .time[aria-invalid] { text-decoration: underline wavy; }
 .readout .clear:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -2px; border-radius: 4px; }
 .steps { display: flex; gap: 4px; align-items: center; }
 /* As wide as the widest kind it can show, so the stepper holds its width as the selection moves. */
@@ -176,7 +184,10 @@ const EMPTY_LANE = "No annotations on the channels shown";
 
 /** What the plot says as the keyboard brings the focus to it, until a key is pressed there: the
  * keys its label names. */
-const KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, Esc clears";
+const KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes it to the next edge, Esc clears";
+/** The most steps from edge to edge that wait their turn, so a key held down stops soon after it is
+ * let go. */
+const STEPS_DUE = 8;
 
 /** What the plot says where the time axis is, until a reader has selected there on this page. */
 const AXIS_SELECTS = "Drag along the time axis, or Shift-drag on the plot, to select a span";
@@ -203,6 +214,8 @@ interface Drag {
   readonly view: { start: number; end: number };
   /** The values of a zoomed-in analog row's traces under a mouse or pen, which the drag moves too. */
   readonly values: ValueRange[] | null;
+  /** The cursor it moves: which, where it was, and how far from it the press was, CSS px. */
+  readonly cursor: { readonly which: "a" | "b"; readonly was: number; readonly off: number } | null;
   moved: boolean;
 }
 
@@ -306,6 +319,14 @@ export class TickwaveView extends TickwaveElement {
   /** The frame that looks at whether the toolbar is stuck, once asked for. */
   #stuckFrame = 0;
   #nextCursor: "a" | "b" = "a";
+  /** The digital channel whose edges the keys step a cursor along: the last one a cursor was placed
+   * or dragged on, or stepped along; -1 for the first shown. */
+  #along = -1;
+  /** The channel the last step went along, named over the plot as another takes its place. */
+  #steppedAlong = -1;
+  /** The steps asked for, each after the one before: how many are due, and the `run` they are of,
+   * which clearing the cursors ends, as another recording does. */
+  readonly #stepping = { last: Promise.resolve(), due: 0, run: 0 };
   #stepIndex = -1;
   #windowEventQueued = false;
   #readyFired = false;
@@ -509,7 +530,7 @@ export class TickwaveView extends TickwaveElement {
       },
       hideProbe: () => this.#prober.hide(),
       local: (e) => this.#local(e),
-      snapped: (x, row) => this.#snapped(x, row),
+      snapped: (x, row) => this.#snapped(x, [this.#plot.trackOf(row)]).tick,
       layout: () => this.#layout(true),
       pan: (ticks) => this.#panBy(ticks),
       channels: () => this.getAttribute("channels"),
@@ -528,6 +549,8 @@ export class TickwaveView extends TickwaveElement {
       clearMarks: () => this.#clearMarks(),
       trimmed: () => this.#editor.trimmed,
       back: () => this.#plotBox.focus(),
+      moveCursor: (which, tick) => this.#goTo(which, tick),
+      say: (text) => this.#say(text),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });
@@ -1194,7 +1217,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plotBox.setAttribute(
       "aria-label",
       this.#persistenceSaid ??
-        `${shownTitle(l.info.title)}. Left and right arrows pan, up and down zoom, Home fits the capture, as the menu beside Panel does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them; a double click on a decoded item zooms to it.`,
+        `${shownTitle(l.info.title)}. Left and right arrows pan, up and down zoom, Home fits the capture, as the menu beside Panel does; Enter or a click places a cursor, and full stop and comma take it to the next edge and the one before; Shift-drag on the plot or drag on the time axis to select a span, Escape clears them; a double click on a decoded item zooms to it.`,
     );
   }
 
@@ -1275,6 +1298,8 @@ export class TickwaveView extends TickwaveElement {
     this.#decoding.selectItem(null);
     this.#panel.reset();
     this.#setCursors(null, null);
+    this.#stepping.run++;
+    this.#along = this.#steppedAlong = -1;
     this.#plot.selection = null;
     this.#plot.focus = null;
     this.#plot.heights.clear();
@@ -1911,6 +1936,7 @@ export class TickwaveView extends TickwaveElement {
       // A drag or a pinch during an ease starts from where the ease was going.
       if (this.#plot.easing) this.#plot.view = { ...this.#plot.target };
       if (this.#pointers.size === 2) {
+        if (this.#drag?.cursor && this.#drag.moved) this.#letCursorGo();
         this.#drag = null;
         const [a, b] = [...this.#pointers.values()];
         this.#pinch = { distance: Math.abs(a.x - b.x) || 1, mid: (a.x + b.x) / 2, view: { ...this.#plot.view } };
@@ -1921,15 +1947,19 @@ export class TickwaveView extends TickwaveElement {
       const values = hit.area === "row" && e.pointerType !== "touch" && !this.#valuesFit ? this.#zoomedIn(hit.row) : null;
       const l = this.#plot.layout;
       const inPlot = p.x >= l.plotLeft && p.x <= l.plotRight;
+      const selects = e.shiftKey && inPlot && hit.area !== "axis";
+      const which = selects ? null : this.#plot.cursorAt(p.x, p.y, e.pointerType === "touch");
+      const was = which && this.#plot.cursors[which];
       this.#drag = {
         id: e.pointerId,
         x: p.x,
         y: p.y,
         area: hit.area,
-        selects: e.shiftKey && inPlot && hit.area !== "axis",
+        selects,
         row: hit.area === "row" ? hit.row : -1,
         view: { ...this.#plot.view },
         values,
+        cursor: which && was !== null ? { which, was, off: p.x - this.#plot.xAt(was) } : null,
         moved: false,
       };
     });
@@ -1957,7 +1987,8 @@ export class TickwaveView extends TickwaveElement {
         if (!d.moved && Math.hypot(p.x - d.x, p.y - d.y) < DRAG_PX) return;
         d.moved = true;
         this.#prober.hide();
-        if (d.area === "axis" || d.selects) {
+        if (d.cursor) this.#dragCursor(d.cursor.which, p.x - d.cursor.off, this.#plot.hit(p.x, p.y));
+        else if (d.area === "axis" || d.selects) {
           const l = this.#plot.layout!;
           const inside = (x: number) => Math.max(l.plotLeft, Math.min(l.plotRight, x));
           this.#plot.selection = { start: this.#plot.tickAt(inside(d.x)), end: this.#plot.tickAt(inside(p.x)) };
@@ -1985,10 +2016,14 @@ export class TickwaveView extends TickwaveElement {
       if (!d || d.id !== e.pointerId) return;
       this.#drag = null;
       box.classList.remove("panning");
-      if (e.type === "pointercancel") return;
+      if (e.type === "pointercancel") {
+        if (d.moved && d.cursor) this.#letCursorGo(d.cursor);
+        return;
+      }
       const p = this.#local(e);
       if (d.moved) {
-        if (d.area === "axis" || d.selects) {
+        if (d.cursor) this.#letCursorGo();
+        else if (d.area === "axis" || d.selects) {
           axisSelected = true;
           this.#selected();
         } else if (d.view.start === this.#plot.view.start && d.view.end === this.#plot.view.end && !d.values) {
@@ -2097,8 +2132,17 @@ export class TickwaveView extends TickwaveElement {
           if (e.shiftKey) this.#placeB();
           else void this.#decoding.enter();
           break;
+        case ".":
+        case ">":
+        case ",":
+        case "<":
+          this.#stepCursor(".,".includes(e.key) ? "a" : "b", ".>".includes(e.key) ? 1 : -1, this.#handles.indexOf(e.target as HTMLElement));
+          break;
         case "Escape":
-          this.#clearMarks();
+          if (this.#drag?.cursor && this.#drag.moved) {
+            this.#letCursorGo(this.#drag.cursor);
+            this.#drag = null;
+          } else this.#clearMarks();
           break;
         default:
           return;
@@ -2133,8 +2177,9 @@ export class TickwaveView extends TickwaveElement {
 
   #hover(x: number, y: number): void {
     const hit = this.#plot.hit(x, y);
+    const cursor = this.#plot.cursorAt(x, y, false);
     // Coming onto the time axis, the plot says what a drag there does.
-    if (hit.area === "axis" && !this.#onAxis && !axisSelected) this.#say(AXIS_SELECTS);
+    if (hit.area === "axis" && !this.#onAxis && !axisSelected && !cursor) this.#say(AXIS_SELECTS);
     this.#onAxis = hit.area === "axis";
     const row = hit.area === "row" ? hit.row : null;
     const note = hit.area === "lane" ? (hit.note?.id ?? null) : null;
@@ -2144,7 +2189,7 @@ export class TickwaveView extends TickwaveElement {
     this.#hoverBox = box;
     const said = hit.area === "track" && !box && !column ? this.#decoding.stoppedAt(hit.analysis, x) : null;
     this.#hoverStop = said !== null && hit.area === "track" ? { analysis: hit.analysis, said } : null;
-    this.#plotBox.style.cursor = note || box ? "pointer" : column ? "zoom-in" : hit.area === "axis" ? "col-resize" : "";
+    this.#plotBox.style.cursor = cursor ? "ew-resize" : note || box ? "pointer" : column ? "zoom-in" : hit.area === "axis" ? "col-resize" : "";
     const was = this.#decoding.hoverItem;
     const item = box && { analysis: box.analysis, key: box.key, start: box.start };
     const wasColumn = this.#hoverColumn;
@@ -2179,29 +2224,135 @@ export class TickwaveView extends TickwaveElement {
 
   /** A cursor snaps to the nearest edge of the clicked row within a few pixels, else to a tick. */
   #placeCursor(x: number, row: number, tap: boolean): void {
-    this.#placeCursorAt(this.#snapped(x, row), tap);
+    const track = this.#plot.trackOf(row);
+    if (track?.channel.kind === "digital") this.#along = track.index;
+    this.#placeCursorAt(this.#snapped(x, [track]).tick, tap);
   }
 
-  /** The tick at `x`, or the nearest edge of row `row` within a few pixels of it. */
-  #snapped(x: number, row: number): number {
-    let tick = Math.round(this.#plot.tickAt(x));
-    const tile = this.#plot.trackOf(row)?.tile;
-    if (tile?.kind === "edges") {
-      const t = tile.data.ticks;
-      const i = lowerBound(t, this.#plot.tickAt(x));
-      let best = -1;
+  /** The nearest edge that `tracks` draw within a few pixels of `x`, and the channel it is `on`, or
+   * the tick at `x`. */
+  #snapped(x: number, tracks: readonly (Track | undefined)[]): { tick: number; on: number | null } {
+    const at = this.#plot.tickAt(x);
+    const snapped: { tick: number; on: number | null } = { tick: Math.round(at), on: null };
+    let least = SNAP_PX;
+    for (const t of tracks) {
+      if (t?.tile?.kind !== "edges") continue;
+      const edges = t.tile.data.ticks;
+      const i = lowerBound(edges, at);
       for (const j of [i - 1, i]) {
-        if (j >= 0 && j < t.length && (best < 0 || Math.abs(t[j] - this.#plot.tickAt(x)) < Math.abs(t[best] - this.#plot.tickAt(x)))) best = j;
+        const away = j >= 0 && j < edges.length ? Math.abs(this.#plot.xAt(edges[j]) - x) : Infinity;
+        if (away > least || (away === least && snapped.on !== null)) continue;
+        least = away;
+        snapped.tick = edges[j];
+        snapped.on = t.index;
       }
-      if (best >= 0 && Math.abs(this.#plot.xAt(t[best]) - x) <= SNAP_PX) tick = t[best];
     }
-    return tick;
+    return snapped;
+  }
+
+  /** Moves cursor `which` to `x` as a drag does: to a near edge of the row the pointer is on, or on
+   * the axis, of any row. */
+  #dragCursor(which: "a" | "b", x: number, hit: Hit): void {
+    const l = this.#plot.layout!;
+    const inside = Math.max(l.plotLeft, Math.min(l.plotRight, x));
+    const under = hit.area === "row" ? this.#plot.trackOf(hit.row) : undefined;
+    const { tick, on } = this.#snapped(inside, hit.area === "axis" ? this.#plot.drawn : [under]);
+    this.#along = on ?? (under?.channel.kind === "digital" ? under.index : this.#along);
+    if (this.#moveCursor(which, tick, false)) this.#readout.follow();
+  }
+
+  /** Ends a cursor's drag, putting back the cursor `back` gives where it was. */
+  #letCursorGo(back?: { readonly which: "a" | "b"; readonly was: number }): void {
+    if (back) this.#moveCursor(back.which, back.was, false);
+    this.#panel.marksChanged();
+    this.#readout.rest();
+  }
+
+  /** Moves cursor `which` to `tick`, the other where it is, a drag `settled` or still under way.
+   * Whether that moved it. */
+  #moveCursor(which: "a" | "b", tick: number, settled = true): boolean {
+    const { a, b } = this.#plot.cursors;
+    if ((which === "a" ? a : b) === tick) return false;
+    this.#setCursors(which === "a" ? tick : a, which === "b" ? tick : b, settled);
+    this.#nextCursor = this.#plot.cursors.b === null ? "b" : "a";
+    this.#plot.invalidate();
+    return true;
+  }
+
+  /** Moves a cursor to a `tick` typed in and shows it there, or says how far the capture goes. */
+  #goTo(which: "a" | "b", tick: number): boolean {
+    const info = this.#loaded?.info;
+    if (!info) return false;
+    const [start, end] = [this.#start(), this.#extent()];
+    if (tick < start || tick > end) {
+      const time = (t: number) => formatInterval(t, info.timebase, readingStep(info));
+      this.#say(`The capture goes from ${time(start)} to ${time(end)}`);
+      return false;
+    }
+    this.#moveCursor(which, tick);
+    this.#reveal(tick);
+    return true;
+  }
+
+  /** Pans `tick` to the window's middle where it is outside it. */
+  #reveal(tick: number): void {
+    const { start, end } = this.#plot.target;
+    if (tick < start || tick > end) this.#panBy(tick - (start + end) / 2, true);
+  }
+
+  /** Steps cursor `which` to the next edge (`dir` 1) or the last one before it, along row `row`'s
+   * channel, or where that is -1, the channel the cursors were last on. */
+  #stepCursor(which: "a" | "b", dir: 1 | -1, row: number): void {
+    const s = this.#stepping;
+    if (s.due >= STEPS_DUE) return;
+    const on = this.#plot.trackOf(row);
+    if (on?.channel.kind === "digital") this.#along = on.index;
+    const run = s.run;
+    s.due++;
+    s.last = s.last
+      .then(() => (run === s.run ? this.#stepOnce(which, dir, () => run === s.run) : undefined))
+      .catch((e: unknown) => this.fail(e))
+      .finally(() => s.due--);
+  }
+
+  /** One step (`#stepCursor`), taken unless it is no longer `wanted` once its edge is found. It goes
+   * from the cursor, B's from A where B isn't placed, or where that isn't in view, from the
+   * window's middle. As with Shift+Enter, B's places A where that isn't placed. */
+  async #stepOnce(which: "a" | "b", dir: 1 | -1, wanted: () => boolean): Promise<void> {
+    const digital = this.#plot.drawn.filter((t) => t.channel.kind === "digital");
+    const on = digital.find((t) => t.index === this.#along) ?? digital[0];
+    const c = on?.channel;
+    const l = this.#loaded;
+    if (!l || c?.kind !== "digital") {
+      this.#say("No digital channel to step along");
+      return;
+    }
+    const { a, b } = this.#plot.cursors;
+    const { start, end } = this.#plot.target;
+    const to = a === null ? "a" : which;
+    const at = to === "a" ? a : (b ?? a);
+    const from = at !== null && at >= start && at <= end ? at : Math.round((start + end) / 2);
+    const known = knownSpan(c);
+    const edge = await findEdge(l.source, on.index, c, dir > 0 ? from + 1 : known.start.axis, dir > 0 ? known.end.axis : from, dir);
+    if (!wanted()) return;
+    const name = this.#plot.shownName(c);
+    if (!edge) {
+      this.#say(`No edge of ${name} ${dir > 0 ? "after" : "before"} this`);
+      return;
+    }
+    if (on.index !== this.#steppedAlong) this.#say(`Along ${name}`);
+    this.#steppedAlong = on.index;
+    this.#along = on.index;
+    this.#moveCursor(to, edge.axis);
+    this.#reveal(edge.axis);
+    await this.#readout.render();
   }
 
   /** Takes back the trim just made, where one was, else removes both cursors and the selection. */
   #clearMarks(): void {
     if (this.#editor.takeBack()) return;
     this.#setCursors(null, null);
+    this.#stepping.run++;
     this.#plot.selection = null;
     this.#nextCursor = "a";
     this.#plot.invalidate();
@@ -2225,13 +2376,14 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** Moves the cursors, and tells the page with `tickwave-cursor` when they change: each cursor's
-   * tick, and its time at the recording's resolution; null where one is not placed. */
-  #setCursors(a: number | null, b: number | null): void {
+   * tick, and its time at the recording's resolution; null where one is not placed. The panel, which
+   * may list what lies between them, waits until a drag has `settled`. */
+  #setCursors(a: number | null, b: number | null, settled = true): void {
     const was = this.#plot.cursors;
     this.#plot.cursors = { a, b };
     if (was.a === a && was.b === b) return;
     this.#editor.forgetTrim();
-    this.#panel.marksChanged();
+    if (settled) this.#panel.marksChanged();
     const info = this.#loaded?.info;
     // A cursor is tied to no channel: it reads at the finest source's tick.
     const time = (t: number | null) => (t === null || !info ? null : formatInterval(t, info.timebase, readingStep(info)));

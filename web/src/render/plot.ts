@@ -47,7 +47,7 @@ import { canvasRatio, LONGEST_SIDE, tallestCanvas } from "./canvas.ts";
 import { fitName } from "./fit.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
-import { drawMarks, flagsOf, type Flag } from "./marks.ts";
+import { drawMarks, flagsOf, heldAt, type Flag } from "./marks.ts";
 import { looks } from "./shade.ts";
 import { digitalTrace, FillPen, type Fills, type Pen } from "./trace.ts";
 import { EDGES_AT_MOST, grain, shareOf, Track, type Layer, type Tile } from "./track.ts";
@@ -2479,6 +2479,11 @@ export class Plot {
   /** Where the cursor flags go: an ink fill with page text, in the axis band. */
   #flags(): Flag[] {
     return flagsOf(this, this.layout!, this.#font(AXIS_PX, 600));
+  }
+
+  /** The cursor a press at (x, y) takes hold of (`heldAt`). */
+  cursorAt(x: number, y: number, finger: boolean): "a" | "b" | null {
+    return this.layout && heldAt(this, this.layout, this.#flags(), x, y, finger);
   }
 
   #drawMarks(): void {

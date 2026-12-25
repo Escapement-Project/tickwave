@@ -5,6 +5,7 @@
 mod annotate;
 #[cfg(feature = "decode")]
 mod cite;
+mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
 mod ease;
