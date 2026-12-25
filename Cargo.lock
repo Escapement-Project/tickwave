@@ -1766,6 +1766,7 @@ dependencies = [
  "lru",
  "num-bigint",
  "num-traits",
+ "once_cell",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",

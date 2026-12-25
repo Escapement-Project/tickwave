@@ -34,7 +34,7 @@ async function noGitHub(page: Page): Promise<string[]> {
 test("a zip opens as its files would, its files stored or deflated", async ({ page }) => {
   await page.goto(PAGE);
   for (const zip of ["stored.zip", "deflated.zip"]) {
-    if (await page.locator("#opener").evaluate((d: HTMLDetailsElement) => !d.open)) await page.getByText("Open another recording").click();
+    if (await page.locator("#opener").evaluate((d: HTMLDetailsElement) => !d.open)) await page.locator("#opener > summary").click();
     await page.locator("#files").setInputFiles(join(ZIPS, zip));
     const f = await facts(page);
     expect(f, zip).toMatchObject({ Recording: "identify-swd.tickwave", "Content id": IDENTIFY_ID });

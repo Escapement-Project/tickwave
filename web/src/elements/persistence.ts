@@ -63,6 +63,8 @@ export interface PersistenceHost {
   /** The height the plot's box keeps while a table shows, CSS px; null keeps the height the rows
    * first lay out at, each its kind's own. */
   height(): number | null;
+  /** Whether the page gives the plot's box its height: a table then follows it. */
+  given(): boolean;
   /** The window a table shows first and fits to, inside which it zooms and pans: `around`, or
    * the host's part of it for a plot `width` CSS px wide. */
   home(around: { start: number; end: number }, width: number): { start: number; end: number };
@@ -373,7 +375,8 @@ export class PersistenceView {
     if (this.#id === null) {
       // The box keeps its height for as long as a table is shown (`#layout`).
       const height = this.#host.height();
-      if (height !== null) box.style.height = `${height}px`;
+      this.#follows = this.#host.given();
+      if (height !== null && !this.#follows) box.style.height = `${height}px`;
       const before = this.#host.readout();
       this.#marks = before !== null;
       if (before) {
@@ -437,7 +440,7 @@ export class PersistenceView {
     this.#overlay.remove();
     this.#readout.remove();
     const box = this.#host.plotBox;
-    box.style.height = "";
+    box.style.height = box.style.minHeight = "";
     box.classList.remove("persisting");
     this.#host.viewer.classList.remove("persisting");
     this.#readout.replaceChildren();
@@ -529,15 +532,20 @@ export class PersistenceView {
     });
   }
 
-  /** Lays the plot out in the box at its kept height, or with none yet, at the rows' own, which
-   * the box keeps from then on. */
+  /** Whether the box has the height the page gives it, rather than one it keeps. */
+  #follows = false;
+
+  /** Lays the plot out in the box at its kept height or the page's, or with none yet, at the rows'
+   * own, which the box keeps from then on. */
   #layout(): void {
     const box = this.#host.plotBox;
-    const kept = parseFloat(box.style.height);
-    let l = this.#plot.resize(box.clientWidth, Number.isFinite(kept) ? kept : null);
+    if (this.#follows) box.style.minHeight = "";
+    const kept = this.#follows ? box.getBoundingClientRect().height : parseFloat(box.style.height);
+    // Whole pixels, as the layout's own height is: rounded up past the box, it wouldn't fit it.
+    let l = this.#plot.resize(box.clientWidth, Number.isFinite(kept) ? Math.floor(kept) : null);
     // The box keeps its height, but for a table it can't hold, which it grows to.
     if (Number.isFinite(kept) && l.height > kept) l = this.#plot.resize(box.clientWidth, null);
-    if (!Number.isFinite(kept) || l.height > kept) box.style.height = `${l.height}px`;
+    if (!Number.isFinite(kept) || l.height > kept) box.style[this.#follows ? "minHeight" : "height"] = `${l.height}px`;
     this.#plot.view = this.#atHome ? this.#home() : this.#clamped(this.#plot.view);
     this.#placeScale();
   }

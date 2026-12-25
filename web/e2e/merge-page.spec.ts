@@ -331,6 +331,8 @@ test("a recording's grip snaps it onto the other's edges when let go within 24 p
   await expect(page.locator("#channels tr.input")).toHaveCount(2);
   for (const tr of await page.locator("#channels tr[data-source]").all()) if (!(await tr.getAttribute("data-source"))!.endsWith("DIO0")) await tr.locator("input.take").uncheck();
   const view = page.locator("tickwave-view");
+  // Room to drag the grip to the left: Firefox tells of no move past the window's edge.
+  await page.addStyleTag({ content: "#view { position: relative; left: 80px; }" });
   await drawn(view);
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(0, 1_200_000));
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());

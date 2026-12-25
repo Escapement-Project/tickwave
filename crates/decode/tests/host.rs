@@ -13,6 +13,7 @@ use escapement_tickwave_decode::{
     WindowId, WireRead, field, name, seq,
 };
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 /// A decoder of `def` that gives nothing, on a wire with nothing on it, added to a host of its own.
@@ -1229,7 +1230,7 @@ fn noted() -> (Noted, Reads) {
 
 /// The next read of `h`, out of it.
 fn lent(h: &mut Host) -> WireRead {
-    h.next_read().expect("there is input to read")
+    h.next_read(|_| true).expect("there is input to read")
 }
 
 /// A read made out of its host gives what a step does, in as many reads, whatever is asked of the
@@ -1259,7 +1260,7 @@ fn a_host_is_free_while_its_read_is_out() {
                 h.run_id(p),
                 "the window's, as the pass's is out"
             );
-            assert!(h.next_read().is_none(), "both are out");
+            assert!(h.next_read(|_| true).is_none(), "both are out");
             assert!(!h.step().unwrap());
             read.read();
             assert!(h.take(read).unwrap());
@@ -1267,7 +1268,7 @@ fn a_host_is_free_while_its_read_is_out() {
             other.read();
             assert!(h.take(other).unwrap());
         }
-        while let Some(mut read) = h.next_read() {
+        while let Some(mut read) = h.next_read(|_| true) {
             read.read();
             assert!(h.take(read).unwrap());
         }
@@ -1306,7 +1307,7 @@ fn another_line_is_read_while_a_read_is_out() {
     let mut out = [first.run().analysis, second.run().analysis];
     out.sort_unstable();
     assert_eq!(out, lines);
-    assert!(h.next_read().is_none(), "both are out");
+    assert!(h.next_read(|_| true).is_none(), "both are out");
 }
 
 /// What a read gave is dropped where the run it was for is gone, and its source reads on for the
@@ -1331,7 +1332,7 @@ fn a_read_of_a_run_replaced_while_it_was_out_is_dropped() {
             "replaced" => drop(h.replace(p, None).unwrap()),
             _ => drop(h.rebind(q, settings).unwrap()),
         }
-        assert!(h.next_read().is_none(), "its source is still out");
+        assert!(h.next_read(|_| true).is_none(), "its source is still out");
         read.read();
         assert_eq!(read.run(), old);
         assert!(!h.take(read).unwrap(), "{replaced}");
@@ -1364,6 +1365,124 @@ fn a_read_that_fails_is_made_again_where_its_run_still_is() {
     read.read();
     h.replace(p, None).unwrap();
     assert!(!h.take(read).unwrap());
+}
+
+/// `Few1` whose reads fail while `.1` says so, and how many did.
+#[derive(Clone)]
+struct Cut(Line, Arc<AtomicBool>, Arc<AtomicUsize>);
+
+impl Source for Cut {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        if self.1.load(Relaxed) {
+            self.2.fetch_add(1, Relaxed);
+            return Err(SourceError::new(std::io::Error::other("no bytes")));
+        }
+        self.0.window(from, upto, most.min(1), w)
+    }
+
+    fn binding(&self) -> escapement_tickwave_decode::Binding {
+        self.0.binding()
+    }
+
+    fn ports(&self) -> Vec<bool> {
+        self.0.ports()
+    }
+
+    fn fork(&self) -> Option<Box<dyn Source>> {
+        Some(Box::new(self.clone()))
+    }
+}
+
+/// Analyses that each read a `Cut` of `line(80, 3, 20)`, with the sources.
+fn cuts<const N: usize>() -> (Host, [(AnalysisId, Cut); N]) {
+    let mut h = Host::default();
+    let of = std::array::from_fn(|k| {
+        let cut = Cut(line(80, 3, 20, vec![]), Arc::default(), Arc::default());
+        let input = on_wire(cut.clone());
+        let pulses = Factory::edges::<Pulses>();
+        let a = h.add(format!("of{k}").into(), pulses, input, &[], all());
+        (a.unwrap(), cut)
+    });
+    (h, of)
+}
+
+/// A line that doesn't read leaves the others to be decoded whole, whichever it is, and is tried
+/// only now and then meanwhile. Once nothing else can read, every step tries it, and says why.
+#[test]
+fn a_run_whose_read_fails_is_passed_over_while_another_can_run() {
+    let whole = {
+        let (mut h, [(a, _)]) = cuts();
+        run_all(&mut h);
+        widths(h.store(a))
+    };
+    for broken in 0..3 {
+        let (mut h, of) = cuts::<3>();
+        let (a, cut) = &of[broken];
+        cut.1.store(true, Relaxed);
+        let mut steps = 0;
+        let why = loop {
+            match h.step() {
+                Ok(ran) => assert!(ran, "{broken}: it still has input to read"),
+                Err(why) => break why,
+            }
+            steps += 1;
+        };
+        assert_eq!(why.run, h.run_id(*a));
+        for (other, _) in of.iter().filter(|(other, _)| other != a) {
+            assert_eq!(widths(h.store(*other)), whole, "{broken}");
+        }
+        let tried = cut.2.swap(0, Relaxed);
+        assert!(tried * 20 < steps, "{broken}: {tried} of {steps} steps");
+        for _ in 0..3 {
+            assert_eq!(h.step().unwrap_err().run, h.run_id(*a));
+        }
+        assert_eq!(cut.2.load(Relaxed), 3, "{broken}");
+        cut.1.store(false, Relaxed);
+        run_all(&mut h);
+        assert_eq!(widths(h.store(*a)), whole, "{broken}");
+    }
+}
+
+/// Where no line reads, a step tries each and says why, and the first to read again goes on.
+#[test]
+fn every_run_whose_read_fails_has_its_turn() {
+    let (mut h, of) = cuts::<3>();
+    of.iter().for_each(|(_, cut)| cut.1.store(true, Relaxed));
+    for _ in 0..4 {
+        h.step().unwrap_err();
+    }
+    for (_, cut) in &of {
+        assert_eq!(cut.2.load(Relaxed), 4);
+    }
+    for (a, cut) in &of {
+        cut.1.store(false, Relaxed);
+        while h.finished(*a).is_none() {
+            assert!(h.step().unwrap());
+        }
+    }
+}
+
+/// A window whose read failed is derived beside the passes, not after them.
+#[test]
+fn a_window_whose_read_failed_does_not_wait_for_the_passes() {
+    let (mut h, [(a, cut), (other, _)]) = cuts();
+    let window = Span {
+        start: 300,
+        end: 400,
+    };
+    let w = h.derive(a, window).unwrap().window;
+    cut.1.store(true, Relaxed);
+    assert!(h.step().unwrap());
+    assert!(cut.2.load(Relaxed) > 0, "the window's read is the first");
+    cut.1.store(false, Relaxed);
+    h.run_until(|h| h.window_settled(w)).unwrap();
+    assert!(h.finished(other).is_none(), "its pass has far to go");
 }
 
 /// A window chain retired while its read is out takes the source with it, and the pass goes on.

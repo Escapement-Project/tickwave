@@ -20,6 +20,20 @@ after them, and a capture you add to a merge says what was left out of it too.
 Drop a DSView `.dsl` file on either viewer, or give it to a command, and it says how to export one
 that tickwave reads, or what to ask whoever sent it for.
 
+On the Open page, a recording takes the whole window once it's open, under one bar: Open…, Add…,
+Save, its name, Edit annotations, Details and Share. A capture's channels and the notes' editor open
+beside the plot, one at a time, and rows that don't fit scroll. On a phone they stay under it. Press
+elsewhere, or Escape, and what a button of the bar dropped down goes.
+
+In a page that gives a view a height, digital rows share what is left over, up to 84 px each, and
+analog rows up to 320 px. Drag a row's edge, and the rows over it stay as they are. A persistence
+view fills the height too. Under the rows, a click places a cursor and a drag moves along time, as
+on them.
+
+In the native viewer, digital rows share the height that's left over, up to 84 px each, and a row's
+wave grows with it, where it stayed small in a tall row. For Rust hosts, `Graph::lanes_fill` gives
+the lanes a height to grow into.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,
@@ -233,6 +247,10 @@ no empty strip over its rows, as on a page.
 A decode goes on by itself after a read fails, in both viewers. It tries again every three seconds
 and says why until then. Before, one failed read stopped it until you changed something. In the
 native viewer, a slow server no longer holds up the window while it decodes.
+
+In the native viewer, a channel that doesn't read no longer stops the decoders on other channels, and
+the message names the decoder. A read that fails as a recording opens no longer loses its decode
+record or its references to decoded items, and a persistence view starts again by itself.
 
 Pressing Remove twice in a row removes that decoder alone. It could remove the next one too, or stop
 decoding on the page. A stretch ahead of the decode fills in once the decode reaches it, and the List

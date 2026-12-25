@@ -81,6 +81,11 @@ the lanes give way, each in proportion to what it holds above 24, down to 24 poi
 their heights again as the graph grows. A handle moved while they give way keeps each lane at the
 height it is drawn. A graph with no trace and no height given is as tall as its rows, and a handle
 makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
+
+`Graph::lanes_fill` gives the lanes a height to grow into. Those the reader hasn't sized share what
+the rows leave of it, as much each as an unset trace, up to 84 points. A handle moved then keeps the
+lanes over it at the height they are drawn.
+
 `Graph::least_height` gives the least the graph draws at: its rows, each lane at 24 points where
 the graph's height is fixed, the head bands of a shaped graph's groups ([Shaping](#shaping)), the
 time axis, the key, and the lane of notes where it shows.
@@ -772,11 +777,12 @@ is drawn in the look of the role that drives each part of its analysis's items;
 plot, or under it where the plot would be left too narrow. `Decode::release` and `Decode::reopen`
 let go of the file and open it again, as the viewer's do, and dropping a `Decode` waits for no read
 either. A read that fails is made again as a failed query is: three seconds later, or at once for
-another window. `Decode::failure` says why until one succeeds, and the tracks stay as they were.
-`Decode::restart` opens the recording and binds the analyses again on the worker, as the reader has
-them, for an opener that now opens it otherwise, such as moved (`Recording::moved`). What the decode
-started with, the reader's analyses kept for "Use my settings", the window asked for and the
-`DecodeState` stay. The selection is read again as after a change of the decoders (below).
+another window. What doesn't need those bytes decodes on. `Decode::failure` says why until one
+succeeds, and the tracks stay as they were. `Decode::restart` opens the recording and binds the
+analyses again on the worker, as the reader has them, for an opener that now opens it otherwise,
+such as moved (`Recording::moved`). What the decode started with, the reader's analyses kept for
+"Use my settings", the window asked for and the `DecodeState` stay. The selection is read again as
+after a change of the decoders (below).
 
 Nothing in the graph or the side panel adds a decoder, so place `Decode::menu` in a menu of your
 own, as the demo does in its top bar. It adds "Add decoder…" and "Use the recording's settings" to

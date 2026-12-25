@@ -197,6 +197,25 @@ test("a persistence view keeps its height while the page changes the timeline un
   expect(await view.evaluate((v) => v.shadowRoot!.querySelectorAll('[part="row-handle"]').length)).toBe(1);
 });
 
+test("in a view the page gives a height, a persistence view fills it, and follows it", async ({ page }) => {
+  const view = await open(page);
+  const high = (px: number) => view.evaluate((v, h) => void ((v as HTMLElement).style.height = `${h}px`), px);
+  const canvas = view.locator(".persistence canvas");
+  const box = view.locator(".plot");
+  const height = async (of: Locator) => (await of.boundingBox())!.height;
+  // Not a whole number of pixels, as a share of a window seldom is.
+  await high(600.6);
+  await view.evaluate((v) => v.setAttribute("persistence", "data"));
+  await view.evaluate((v) => (v as View).settled());
+  for (const px of [600.6, 420.3, 520.5]) {
+    await high(px);
+    await expect.poll(() => height(box)).toBeLessThan(px);
+    // A change of less than a pixel lays nothing out again.
+    await expect.poll(async () => Math.abs((await height(box)) - (await height(canvas)))).toBeLessThanOrEqual(1);
+    expect(await height(box)).toBeGreaterThan(px - 180);
+  }
+});
+
 test("a view lists its sidecar's persistence tables, and an id it doesn't have says so and leaves the timeline", async ({ page }) => {
   const view = await open(page);
   expect(await view.evaluate((v) => (v as View).persistences)).toEqual([

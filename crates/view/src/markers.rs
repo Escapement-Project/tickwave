@@ -22,9 +22,7 @@ use crate::overlay::Overlay;
 use crate::persistence::Persistence;
 use crate::query::NoteLane;
 use crate::read::NotHere;
-use crate::recording::{
-    ChannelKind, Error, Markers, Recording, annotations_cause, bundled, marked, widen,
-};
+use crate::recording::{ChannelKind, Error, Markers, Recording, bundled, marked, read_once, widen};
 
 /// Where a marker sits in the order markers are listed: its start tick, then its arrival. A
 /// finished file's arrival is its place in the sidecar's order: the hand-written file's
@@ -464,7 +462,7 @@ impl Recording {
         limit: usize,
     ) -> Result<Page, Error> {
         if let Some(m) = self.markers_held() {
-            let m = m.as_ref().map_err(|e| Error::Annotations(e.clone()))?;
+            let m = m?;
             return Ok(page(&m.list, interval, after, limit));
         }
         let file = self.file_annotations()?;
@@ -513,7 +511,7 @@ impl Recording {
         let meets =
             |a: &Annotation| a.start < window.end && a.end.unwrap_or(a.start) >= window.start;
         if let Some(m) = self.markers_held() {
-            let m = m.as_ref().map_err(|e| Error::Annotations(e.clone()))?;
+            let m = m?;
             let named: HashSet<&str> = m.named.iter().map(String::as_str).collect();
             let before = m.list.partition_point(|x| x.cursor.tick < window.end);
             let mut list: Vec<(MarkerCursor, &Annotation)> = m.list[..before]
@@ -553,7 +551,7 @@ impl Recording {
     /// (`MarkerAnswer::notes_anywhere`); None until every marker is read, or where they don't
     /// read.
     pub fn notes_anywhere(&self, channels: &[String]) -> Option<bool> {
-        let m = self.markers_held()?.as_ref().ok()?;
+        let m = self.markers_held()?.ok()?;
         Some(m.list.iter().any(|x| {
             let c = &x.annotation.channels;
             c.is_empty() || c.iter().any(|c| channels.contains(c))
@@ -854,7 +852,7 @@ impl Recording {
             channels: a.channels.clone(),
         };
         let mut out: Vec<Paint> = if let Some(m) = self.markers_held() {
-            let m = m.as_ref().map_err(|e| Error::Annotations(e.clone()))?;
+            let m = m?;
             m.list
                 .iter()
                 .filter(|m| meets(&m.annotation))
@@ -896,7 +894,7 @@ impl Recording {
     /// read (`try_markers` says why).
     pub fn markers_span(&self) -> Option<Range<i64>> {
         if self.bundled.is_none() || self.is_shaped() {
-            return self.markers_held()?.as_ref().ok()?.span.clone();
+            return self.markers_held()?.ok()?.span.clone();
         }
         let file = self.file_annotations().ok()?;
         let mut span = None;
@@ -914,10 +912,7 @@ impl Recording {
     /// A finished file's bundle as reading markers needs it, read the first time: Err on every
     /// call while it doesn't read.
     fn file_annotations(&self) -> Result<&FileAnnotations, Error> {
-        self.bundle
-            .get_or_init(|| self.read_file_annotations().map_err(annotations_cause))
-            .as_ref()
-            .map_err(|e| Error::Annotations(e.clone()))
+        read_once(&self.bundle, || self.read_file_annotations())
     }
 
     fn read_file_annotations(&self) -> Result<FileAnnotations, Error> {

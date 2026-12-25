@@ -356,9 +356,10 @@ impl Bound {
     }
 }
 
-/// A source's read failed. The next step makes it again.
+/// A source's read failed. It's made again (`Host::step`). Whoever shows it knows the name its
+/// reader has for the analysis.
 #[derive(Clone, Debug, thiserror::Error)]
-#[error("run {run:?}'s read failed: {why}: {}", .why.inner())]
+#[error("a decoder's input doesn't read: {}", .why.inner())]
 pub struct ReadError {
     pub run: RunId,
     pub why: SourceError,
@@ -880,7 +881,16 @@ pub struct Host {
     generation: u64,
     /// Batches between uses, for their room.
     batches: Vec<contract::Batch>,
+    /// The runs whose reads failed, which `step` passes over, and how many reads it has made since
+    /// the last of them did.
+    failed: Vec<RunId>,
+    read_since: usize,
 }
+
+/// How many reads other runs make before a step tries a run whose read failed again: often enough
+/// for a window whose bytes read again not to wait for a pass, and seldom enough that a block that
+/// never decodes costs the rest little.
+const READS_BETWEEN: usize = 64;
 
 impl Default for Host {
     fn default() -> Self {
@@ -898,6 +908,8 @@ impl Host {
             window_streak: 0,
             generation: 0,
             batches: vec![],
+            failed: vec![],
+            read_since: 0,
         }
     }
 
@@ -1155,29 +1167,76 @@ impl Host {
     }
 
     /// One scheduling step: reads on for one wire analysis, and has its decoder and everything
-    /// stacked on it take what that gives. Returns whether anything ran.
+    /// stacked on it take what that gives. Returns whether anything ran. A run whose read fails is
+    /// passed over while another can run, and tried again now and then. The error comes back only
+    /// where no run could read.
     pub fn step(&mut self) -> Result<bool, ReadError> {
-        let Some(mut read) = self.next_read() else {
+        if !self.failed.is_empty() {
+            return self.step_past(None);
+        }
+        self.read_on(|_| true).or_else(|why| {
+            self.failed.push(why.run);
+            self.read_since = 0;
+            self.step_past(Some(why))
+        })
+    }
+
+    /// Makes the next read of the runs that `may`, and has its run take it.
+    fn read_on(&mut self, may: impl FnMut(RunId) -> bool) -> Result<bool, ReadError> {
+        let Some(mut read) = self.next_read(may) else {
             return Ok(false);
         };
         read.read();
         self.take(read)
     }
 
-    /// The read a step makes next, for a host that is shared to make while others use it: `take`
-    /// takes it back. Until then its run takes no step, and everything else may change. None where
-    /// nothing can run.
-    pub fn next_read(&mut self) -> Option<WireRead> {
-        // The newest window chain's before older ones'. A chain whose window has settled is done.
-        let window = (self.analyses.iter())
-            .flat_map(|a| a.windows.iter().map(move |r| (a, r)))
-            .filter(|&(a, r)| a.reads_on(r) && !self.window_done(r.id))
-            .filter(|(_, r)| self.chain_of(r.id).is_some_and(|c| c.source.is_some()))
-            .map(|(_, r)| r.id)
-            .max_by_key(|id| id.generation);
-        let forward = (self.analyses.iter().rev())
-            .find(|a| a.reads_on(&a.run) && a.has_source())
-            .map(|a| a.run.id);
+    /// A step past the runs in `failed`; `why`, where this step has tried one.
+    #[cold]
+    fn step_past(&mut self, mut why: Option<ReadError>) -> Result<bool, ReadError> {
+        let mut failed = std::mem::take(&mut self.failed);
+        if self.read_since >= READS_BETWEEN {
+            failed.clear();
+        }
+        let ran = loop {
+            match self.read_on(|run| !failed.contains(&run)) {
+                // None is left but those.
+                Ok(false) if why.is_none() && !failed.is_empty() => failed.clear(),
+                Ok(false) => break why.map_or(Ok(false), Err),
+                Ok(true) => {
+                    self.read_since += 1;
+                    break Ok(true);
+                }
+                Err(e) => {
+                    failed.push(e.run);
+                    self.read_since = 0;
+                    why.get_or_insert(e);
+                }
+            }
+        };
+        self.failed = failed;
+        ran
+    }
+
+    /// The read a step makes next, of the runs that the caller `may` read for now, for a host that
+    /// is shared to make while others use it: `take` takes it back. Until then its run takes no
+    /// step, and everything else may change. `may` is asked of every run that has input to read
+    /// and whose last read is back. None where it allows none.
+    pub fn next_read(&mut self, mut may: impl FnMut(RunId) -> bool) -> Option<WireRead> {
+        // The newest window chain's before older ones', and the last analysis's pass before the
+        // others'. A chain whose window has settled is done.
+        let (mut window, mut forward) = (None::<RunId>, None);
+        for a in &self.analyses {
+            for r in a.windows.iter().filter(|r| a.reads_on(r)) {
+                let here = self.chain_of(r.id).is_some_and(|c| c.source.is_some());
+                let reads = here && !self.window_done(r.id) && may(r.id);
+                if reads && window.is_none_or(|w| w.generation < r.id.generation) {
+                    window = Some(r.id);
+                }
+            }
+            if a.reads_on(&a.run) && a.has_source() && may(a.run.id) {
+                forward = Some(a.run.id);
+            }
+        }
         let next = match (window, forward) {
             (Some(w), Some(_)) if self.window_streak < self.options.window_steps => {
                 self.window_streak += 1;

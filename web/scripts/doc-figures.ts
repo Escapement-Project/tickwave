@@ -30,11 +30,12 @@ const IDENTIFY_SWD_ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e07
 const UART_LINES_ID = "blake3:489cbd8318126d5ddd84b07b238e00850ad88899ff18fb5f0b9dd188968dc5d9";
 
 /** The viewport every figure is taken in, and its pixel ratio: a figure shows at the size it was
- * taken at, the docs' column width (720 px) at most, so a 960 px page keeps the UI's text close to
- * the size it reads at. site.ts sizes a WebP by SCALE, its FIGURE_SCALE. A clip's frames are taken
+ * taken at, the docs' column width (720 px) at most, so a 900 px page keeps the UI's text close to
+ * the size it reads at. On the Open page a view keeps its own height at 900, where from 901 it has
+ * the window's. site.ts sizes a WebP by SCALE, its FIGURE_SCALE. A clip's frames are taken
  * from a page rendered at CLIP_SCALE, as a page rendered at 3x gives too few for a smooth clip
  * (about 10 a second, against 20 at 2x); its poster is a still, from the stills' pass. */
-const VIEWPORT = { width: 960, height: 640 };
+const VIEWPORT = { width: 900, height: 640 };
 const SCALE = 3;
 const CLIP_SCALE = 2;
 const FACES = ["day", "night"] as const;
@@ -796,13 +797,14 @@ async function persistenceViews(page: Page, f: (name: string, ext?: string) => s
 
   // The table chosen from the dropdown, the view folding in the timeline's place, then a zoom in
   // about the rise at 0, which stretches what it showed and folds again.
-  await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await page.evaluate(() => scrollTo(0, 0));
   await unfocus(page);
   await hintGone(page);
   const height = (await boxOf(view.locator(".plot"))).height;
+  // The bar, which holds the dropdown, and the view under it.
   const region = async () => {
-    const [v, t] = [await boxOf(page.locator("#view")), await boxOf(page.locator("#tables"))];
-    return { x: v.x, y: v.y, width: v.width, height: Math.min(t.y + t.height - v.y + 8, VIEWPORT.height - v.y) };
+    const [b, v] = [await boxOf(page.locator(".bar:has(#bar-open)")), await boxOf(page.locator("#view"))];
+    return { x: v.x, y: b.y, width: v.width, height: Math.min(v.y + v.height, VIEWPORT.height) - b.y };
   };
   await clip(page, region, f("persistence-open", "mp4"), async () => {
     const t = await boxOf(picker);
@@ -895,7 +897,10 @@ async function converter(page: Page, face: Face): Promise<void> {
   await settled(view);
   await unfocus(page);
   await hintGone(page);
-  await still(page, [page.locator("#saving"), page.locator("#view"), page.locator("#settings .table")], f("convert"), 1);
+  // Wide enough for the list to stand beside the plot.
+  await page.setViewportSize({ width: 960, height: 600 });
+  await settled(view);
+  await still(page, [page.locator(".bar:has(#bar-open)"), page.locator("#stage")], f("convert"));
 
   // SWDIO moved later by its grip, then SWCLK's start trimmed by its bar.
   await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));

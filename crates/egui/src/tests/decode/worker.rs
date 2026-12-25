@@ -265,6 +265,20 @@ fn a_bind_whose_read_failed_is_made_again() {
     assert_eq!(d.failure(), None);
 }
 
+/// So is one that a `reopen` made, whose caller has the failure.
+#[test]
+fn a_reopen_whose_read_failed_is_made_again() {
+    let gate: Arc<Gate> = Arc::default();
+    let d = started(&egui::Context::default(), &gate);
+    until("the pass finishes", || finished(&d));
+    gate.fail(true);
+    let why = d.reopen().unwrap_err().to_string();
+    assert_eq!(d.progress(), Progress::Refused(why));
+    gate.fail(false);
+    until("the pass finishes again", || finished(&d));
+    assert_eq!(d.failure(), None);
+}
+
 /// A file replaced under the reader is not read again by itself, as the plot leaves it. Another
 /// window has what failed read again, the pass's read too.
 #[test]
@@ -451,14 +465,14 @@ fn a_checkpoint_that_fails_to_read_is_read_again_and_the_record_stays() {
     let (d, at) = recorded(&gate, Arc::clone(&file));
     let said = with(&d, |r| r.recorded(0));
     // The recording ends with its footer: the frames lie before it.
-    *file.fails.lock().unwrap() = Some(place.offset..place.offset + place.length);
+    (file.fails.lock().unwrap()).push(place.offset..place.offset + place.length);
     let window = at[1_000]..at[1_004];
     d.show(window.clone(), 1_400.0, 1e9);
     until("the failure is said", || d.failure().is_some());
     let first = Instant::now();
     assert!(!with(&d, |r| draws(r, &window)));
     assert_eq!(with(&d, |r| r.recorded(0)), said);
-    *file.fails.lock().unwrap() = None;
+    file.fails.lock().unwrap().clear();
     until("the window is decoded", || with(&d, |r| draws(r, &window)));
     assert!(first.elapsed().as_secs_f64() > RETRY - 0.5);
     assert_eq!(d.failure(), None);
@@ -477,7 +491,7 @@ fn a_pass_goes_on_while_a_checkpoint_fails_to_read() {
     let file = Noted::new(paged());
     let place = super::super::record::placed(file.bytes()).0;
     let (d, at) = recorded(&gate, Arc::clone(&file));
-    *file.fails.lock().unwrap() = Some(place.offset..place.offset + place.length);
+    (file.fails.lock().unwrap()).push(place.offset..place.offset + place.length);
     d.show(at[1_000]..at[1_004], 1_400.0, 1e9);
     until("the failure is said", || d.failure().is_some());
     let mut recipe = d.recipe();
@@ -495,4 +509,81 @@ fn a_pass_goes_on_while_a_checkpoint_fails_to_read() {
         with(&d, |r| r.host.over(r.lanes[2].id))
     });
     assert!(d.failure().is_some(), "the frame still fails");
+}
+
+/// A decoder on each line of `paged`.
+const EACH: &str = r#"
+[[decode]]
+id = "clock"
+decoder = "uart"
+version = 1
+inputs = { line = "SWCLK" }
+settings = { baud = 4000000 }
+
+[[decode]]
+id = "data"
+decoder = "uart"
+version = 1
+inputs = { line = "SWDIO" }
+settings = { baud = 4000000 }
+"#;
+
+/// Where the blocks of channel `name` lie in `file`, but for those opening it reads.
+fn blocks(file: &[u8], name: &str) -> Vec<Range<u64>> {
+    let bytes: Arc<dyn Bytes> = Arc::new(file.to_vec());
+    let rec = Recording::open(bytes, Cache::new(0)).unwrap();
+    let mut out = vec![];
+    rec.visit_frames(rec.channel(name).unwrap(), 0..rec.length(), |f| {
+        out.push(f.row.offset..f.row.offset + u64::from(f.row.length));
+        std::ops::ControlFlow::Continue(())
+    })
+    .unwrap();
+    out.retain(|b| b.end + (32 << 10) < file.len() as u64);
+    assert!(out.len() > 10, "{name}: {}", out.len());
+    out
+}
+
+/// A channel that doesn't read leaves the other's decoder its window and its whole pass, whichever
+/// of them comes first. Meanwhile it's tried again no sooner than after the plot's wait, and once
+/// it reads its decoder has all of it too.
+#[test]
+fn a_channel_that_doesnt_read_stops_no_other_channels_decoder() {
+    let ctx = egui::Context::default();
+    let gate: Arc<Gate> = Arc::default();
+    let start =
+        |file: &Arc<Noted>| started_over(&ctx, Arc::clone(file) as _, EACH, &gate, Arc::default());
+    let whole = {
+        let d = start(&Noted::new(paged()));
+        until("an unbroken pass finishes", || finished(&d));
+        counted(&d)
+    };
+    for (broken, name) in [(0, "SWCLK"), (1, "SWDIO")] {
+        let file = Noted::new(paged());
+        *file.fails.lock().unwrap() = blocks(file.bytes(), name);
+        let since = Instant::now();
+        let d = start(&file);
+        let other = 1 - broken;
+        until("bound", || matches!(d.lock().phase, Phase::Running(_)));
+        let window = with(&d, |r| r.recording.length() / 2);
+        let window = window..window + 20_000;
+        until("the other channel is decoded", || {
+            d.show(window.clone(), 1_400.0, 1e9);
+            with(&d, |r| {
+                let drawn = r.chains[other].drawn.as_ref();
+                r.host.over(r.lanes[other].id) && drawn.is_some_and(|c| !c.provisional)
+            })
+        });
+        assert_eq!(counted(&d)[other], whole[other]);
+        assert!(!with(&d, |r| r.host.over(r.lanes[broken].id)));
+        let lane = with(&d, |r| r.lanes[broken].name.clone());
+        let says = format!("{lane}'s input doesn't read: unreadable");
+        assert_eq!(d.failure(), Some(says), "{name} still fails");
+        // Its window's read, and its pass's, which the window's coming has made once more.
+        let waits = since.elapsed().as_secs_f64() / RETRY;
+        let failed = file.failed();
+        assert!(failed as f64 <= 2.0 * waits + 3.0, "{failed} in {waits}");
+        file.fails.lock().unwrap().clear();
+        until("the pass finishes", || finished(&d));
+        assert_eq!((d.failure(), counted(&d)), (None, whole.clone()));
+    }
 }
