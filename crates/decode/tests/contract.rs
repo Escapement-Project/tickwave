@@ -7,14 +7,14 @@ use common::{BITS, CHILD, FRAME, N, P, V, all, defined, frame, stacked, toy_sche
 use escapement_tickwave_decode::{
     AnalysisId, BindError, Binding, Bound, Breach, Cause, Checkpoint, CheckpointError, Cut, CutBy,
     Definition, Edge, EdgeDecoder, Element, Factory, FieldId, Got, Host, HostOptions, Id,
-    InputSpec, ItemFault, Keeping, KindId, LINES_AT_MOST, LinkId, Mismatch, Mode, Need, Observed,
-    Out, PortDecl, Reason, Ref, Refused, Role, SeqId, SettingDecl, SettingId, Source, SourceError,
-    Span, StackedDecoder, Status, Stop, StopReason, Tick, UpstreamDecl, Val, Value, Window, Wire,
+    InputSpec, ItemFault, Keeping, KindId, LINES_AT_MOST, LinkId, Mismatch, Mode, Need, Out,
+    PortDecl, Reason, Ref, Refused, Role, SeqId, SettingDecl, SettingId, Source, SourceError, Span,
+    StackedDecoder, Status, Stop, StopReason, Tick, UpstreamDecl, Val, Value, Window, Wire,
     WireDecoder, name,
 };
 use std::sync::{Arc, Mutex};
 
-/// Some lines, each with its edges and gaps, read so many ticks of observations at a time.
+/// Some lines, each with its edges and gaps, read so many ticks at a time.
 #[derive(Clone)]
 struct Lines {
     lines: Vec<common::Line>,
@@ -22,41 +22,32 @@ struct Lines {
 }
 
 impl Source for Lines {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        mut upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         let most = most.min(self.most);
         // Each line's window ends where it has `most` ticks. The least of them is all lines'.
-        let mut ends = upto;
-        for l in &mut self.lines {
-            let w = l.window(from, upto, most)?;
-            ends = ends.min(w.upto);
+        for l in &self.lines {
+            upto = common::cut_at(&l.points(from, upto), |p| p.0, most).unwrap_or(upto);
         }
-        let mut w = Window::new(from, ends);
-        for (port, l) in (0..).zip(&mut self.lines) {
-            let one = l.window(from, ends, usize::MAX)?;
-            w.end = one.end;
-            w.events.extend(one.events.into_iter().map(|mut e| {
-                match &mut e {
-                    Observed::Start { port: p, level } => {
-                        // A line isn't known before its channel starts.
-                        (*p, *level) = (port, level.filter(|_| from > 0));
-                    }
-                    Observed::Edge { port: p, .. }
-                    | Observed::Known { port: p, .. }
-                    | Observed::Unknown { port: p, .. } => *p = port,
-                    _ => {}
-                }
-                e
-            }));
-            if from == 0 {
-                w.events.push(Observed::Known {
-                    at: 0,
-                    port,
-                    level: l.initial,
-                });
-            }
+        let mut points = vec![];
+        for (port, l) in (0..).zip(&self.lines) {
+            // A line isn't known before its channel starts.
+            points.extend((from == 0).then_some((port, (0, 2, Some(l.initial)))));
+            points.extend(l.points(from, upto).into_iter().map(|p| (port, p)));
         }
-        w.events.sort_by_key(Observed::at);
-        Ok(w)
+        points.sort_by_key(|&(_, (at, ..))| at);
+        let before = |l: &common::Line| l.level_at(from - 1).filter(|_| from > 0);
+        w.begin(upto, self.lines.iter().map(before));
+        for (port, point) in points {
+            common::tell(w, port, point);
+        }
+        w.end = self.lines.last().map(|l| l.end).filter(|&end| end < upto);
+        Ok(())
     }
 
     fn binding(&self) -> Binding {
@@ -72,14 +63,20 @@ impl Source for Lines {
     }
 }
 
-/// Lines, and how many ticks of observations each read asked for.
+/// Lines, and how many ticks each read asked for.
 #[derive(Clone)]
 struct Asked(Lines, Arc<Mutex<Vec<usize>>>);
 
 impl Source for Asked {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         self.1.lock().unwrap().push(most);
-        self.0.window(from, upto, most)
+        self.0.window(from, upto, most, w)
     }
 
     fn binding(&self) -> Binding {
@@ -112,7 +109,7 @@ fn clock(n: Tick, gaps: &[(Tick, Tick)]) -> common::Line {
     line((1..=n).map(|k| 10 * k), gaps, 10 * n + 10)
 }
 
-/// How many ticks of observations the host is given at a time.
+/// How many ticks at which something happens the host is given at a time.
 const READS: [usize; 4] = [1, 3, 50, 1 << 20];
 
 /// `factory`'s decoder over `lines` in host `h`.
@@ -777,6 +774,24 @@ fn ids_held_ahead_of_the_frontier_have_a_bound() {
     let a = wire(&mut h, wrongs, lines(), 16, 99).unwrap();
     run_all(&mut h);
     assert_eq!((h.stopped(a), h.store(a).items().len()), (None, 1000));
+}
+
+#[test]
+fn a_run_stopped_at_a_loss_took_its_input_no_further() {
+    let mut options = HostOptions::default();
+    options.recent_at_most = 0;
+    let mut h = Host::new(options);
+    let lines = vec![line(vec![120], &[(45, 55), (85, 95)], 200)];
+    let hoards = Factory::edges::<Hoards>();
+    let a = wire(&mut h, hoards, lines, 64, 0).unwrap();
+    run_all(&mut h);
+    let stopped = h.stopped(a).unwrap();
+    let why = StopReason::TooManyLosses {
+        held: 1,
+        at_most: 0,
+    };
+    assert_eq!((stopped.at, &stopped.why), (45, &why));
+    assert_eq!(h.consumed(a), 55, "it had been read to the end");
 }
 
 /// Gives nothing, and holds back the first item it got.
@@ -1465,7 +1480,7 @@ impl EdgeDecoder for Tells {
     }
 
     fn edge(&self, (): &mut (), e: &Edge, out: &mut Out<'_>) {
-        let of = |f: &dyn Fn(u8) -> bool| u64::from(f(0)) | u64::from(f(1)) << 1;
+        let of = |f: &dyn Fn(u8) -> bool| (0..4).map(|l| u64::from(f(l)) << l).sum::<u64>();
         let mut item = out.item(FRAME, e.at);
         item.set(
             V,
@@ -1553,6 +1568,234 @@ fn told(lines: &[common::Line]) -> Vec<String> {
     said
 }
 
+/// What `Tells` said it was told.
+fn said(h: &Host, a: AnalysisId) -> Vec<String> {
+    let mut said: Vec<(Tick, u8, String)> = (h.store(a).items().values())
+        .map(|i| {
+            let word = match i.field(V).map(|f| &f.value) {
+                Some(Value::Word { value, .. }) => Some(*value),
+                _ => None,
+            };
+            match (i.id.kind == CHILD, word) {
+                (true, _) => (i.start, 0, format!("cut {}", i.start)),
+                (_, None) => (i.start, 1, format!("begins {}", i.start)),
+                (_, Some(v)) => (i.start, 2, format!("edge {}: {v}", i.start)),
+            }
+        })
+        .collect();
+    said.sort_by_key(|s| (s.0, s.1));
+    said.into_iter().map(|s| s.2).collect()
+}
+
+/// Lines that do as they're told in a recording that ends at `end`.
+struct Script {
+    starts: Vec<Option<bool>>,
+    /// The decoder's ports.
+    ports: Vec<bool>,
+    points: Vec<(u8, common::Point)>,
+    end: Tick,
+}
+
+impl Script {
+    /// Two lines low from before the first tick.
+    fn low(points: Vec<(u8, common::Point)>, end: Tick) -> Self {
+        Self {
+            starts: vec![Some(false); 2],
+            ports: vec![true; 2],
+            points,
+            end,
+        }
+    }
+
+    /// What a decoder of them is told.
+    fn told<D: EdgeDecoder>(self) -> Vec<String> {
+        self.told_by(D::definition(), Factory::edges::<D>())
+    }
+
+    fn told_by(self, def: Definition, by: Factory) -> Vec<String> {
+        let mut h = Host::default();
+        let end = self.end;
+        let input = common::on_wire(self);
+        let a = h
+            .add(name("tells"), defined(def, by), input, &[], all())
+            .unwrap();
+        h.run_until(|_| false).unwrap();
+        assert_eq!((h.stopped(a), h.finished(a)), (None, Some(end)));
+        said(&h, a)
+    }
+}
+
+impl Source for Script {
+    fn window(&mut self, _: Tick, upto: Tick, _: usize, w: &mut Window) -> Result<(), SourceError> {
+        w.begin(upto, self.starts.iter().copied());
+        for &(port, point) in &self.points {
+            common::tell(w, port, point);
+        }
+        w.end = Some(self.end);
+        Ok(())
+    }
+
+    fn binding(&self) -> Binding {
+        Binding::new([])
+    }
+
+    fn ports(&self) -> Vec<bool> {
+        self.ports.clone()
+    }
+}
+
+/// A source may tell of ports that have no channel, or that the decoder doesn't declare.
+#[test]
+fn a_decoder_sees_nothing_of_a_port_it_does_not_read() {
+    let mut r = fastrand::Rng::with_seed(11);
+    let mut hidden = 0;
+    for case in 0..1_000 {
+        let starts: Vec<_> = (0..4).map(|_| r.bool().then(|| r.bool())).collect();
+        let mut points: Vec<(u8, common::Point)> = vec![];
+        for at in 0..r.i64(1..20) {
+            for port in 0..4 {
+                match r.u8(..12) {
+                    0 => points.push((port, (at, 0, None))),
+                    1..=2 => points.push((port, (at, 2, Some(r.bool())))),
+                    _ => {}
+                }
+                points.extend((0..r.usize(..3)).map(|_| (port, (at, 1, Some(r.bool())))));
+            }
+        }
+        // The second has no channel, and the fourth no port.
+        let read = |port: usize| port == 0 || port == 2;
+        let ports = vec![true, false, true];
+        let mut fewer = Script {
+            starts: starts.clone(),
+            ports: ports.clone(),
+            points: points.clone(),
+            end: 25,
+        };
+        (fewer.points).retain(|&(port, _)| read(port.into()));
+        for port in (0..4).filter(|&p| !read(p)) {
+            fewer.starts[port] = None;
+        }
+        hidden += points.len() - fewer.points.len();
+        let all = Script {
+            starts,
+            ports,
+            points,
+            end: 25,
+        };
+        let def = || {
+            Definition::new("tells", 1, toy_schema())
+                .with_versions(1, 1)
+                .with_optional_ports(["a", "b", "c"])
+        };
+        let told = all.told_by(def(), Factory::edges::<Tells>());
+        let want = fewer.told_by(def(), Factory::edges::<Tells>());
+        assert_eq!(told, want, "case {case}");
+    }
+    assert!(hidden > 1_000, "{hidden}");
+}
+
+#[test]
+fn a_line_lost_and_found_at_one_tick_cuts_the_input_there() {
+    let points = vec![
+        (0, (10, 1, Some(true))),
+        (1, (20, 0, None)),
+        (1, (20, 2, Some(true))),
+        (0, (30, 1, Some(false))),
+    ];
+    let want = [
+        "begins 0",
+        "edge 10: 17",
+        "cut 20",
+        "begins 20",
+        "edge 30: 33",
+        "cut 40",
+    ];
+    assert_eq!(Script::low(points, 40).told::<Tells>(), want);
+}
+
+#[test]
+fn what_a_source_tells_of_the_recordings_end_and_after_is_not_read() {
+    let after = [
+        (0, (20, 1, Some(false))),
+        (1, (21, 0, None)),
+        (1, (22, 2, Some(true))),
+        (0, (23, 1, Some(true))),
+    ];
+    for skip in 0..after.len() {
+        let mut points = vec![(0, (10, 1, Some(true)))];
+        points.extend(&after[skip..]);
+        let told = Script::low(points, 20).told::<Tells>();
+        assert_eq!(told, ["begins 0", "edge 10: 17", "cut 20"]);
+    }
+}
+
+#[test]
+fn a_run_is_told_of_its_first_tick_as_it_is() {
+    let starts = |starts: [_; 2], points, end| {
+        let starts = starts.to_vec();
+        let low = Script::low(points, end);
+        Script { starts, ..low }.told::<Tells>()
+    };
+    let up = |at| (at, 1, Some(true));
+    let found = |at| (1, (at, 2, Some(false)));
+    // A line's edge at the tick where the other is found is one the run is given.
+    let at_the_first = starts([Some(false), None], vec![found(0), (0, up(0))], 20);
+    assert_eq!(at_the_first, ["begins 0", "edge 0: 17", "cut 20"]);
+    let in_a_gap = starts([Some(false), None], vec![found(10), (0, up(15))], 20);
+    assert_eq!(in_a_gap, ["cut 0", "begins 10", "edge 15: 17", "cut 20"]);
+    let at_the_end = starts([Some(false); 2], vec![], 0);
+    assert_eq!(at_the_end, ["cut 0"]);
+}
+
+/// Says the levels before each two edges.
+struct Twos;
+
+impl WireDecoder for Twos {
+    type State = ();
+    type Frame<'a> = (Tick, u64);
+
+    fn definition() -> Definition {
+        Tells::definition()
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) {}
+
+    fn read(&self, (): &(), wire: &mut Wire<'_>) -> Result<Self::Frame<'_>, Stop> {
+        let levels = u64::from(wire.high(0)) | u64::from(wire.high(1)) << 1;
+        let at = wire.next()?.at;
+        wire.next()?;
+        Ok((at, levels))
+    }
+
+    fn take(&self, (): &mut (), (at, levels): Self::Frame<'_>, out: &mut Out<'_>) {
+        let mut item = out.item(FRAME, at);
+        item.set(V, Val::Word(levels));
+        item.close(at);
+    }
+
+    fn cut(&self, (): &mut (), _: Cut, _: &mut Out<'_>) {}
+}
+
+#[test]
+fn a_stretch_begins_at_the_levels_its_lines_have_there() {
+    // Line 0 goes up in a frame of its own, or in one that line 1's gap cuts, or in the gap, or
+    // where the gap ends.
+    for ups in [vec![5, 6, 7], vec![7], vec![15], vec![20]] {
+        let mut points = vec![(1, (10, 0, None)), (1, (20, 2, Some(true)))];
+        let level = |k: usize| Some(k.is_multiple_of(2));
+        points.extend((0..).zip(&ups).map(|(k, &at)| (0, (at, 1, level(k)))));
+        points.extend([(0, (30, 1, Some(false))), (0, (31, 1, Some(true)))]);
+        points.sort_by_key(|p| p.1.0);
+        let told = Script::low(points, 40).told_by(Twos::definition(), Factory::frames::<Twos>());
+        let last = told.last().map(String::as_str);
+        assert_eq!(last, Some("edge 30: 3"), "up at {ups:?}: {told:?}");
+    }
+}
+
 #[test]
 fn a_decoder_is_given_its_lines_where_all_are_known() {
     let mut r = fastrand::Rng::with_seed(9);
@@ -1604,23 +1847,8 @@ fn a_decoder_is_given_its_lines_where_all_are_known() {
                     h.restore(&cut).unwrap();
                 }
             }
-            let mut said: Vec<(Tick, u8, String)> = (h.store(a).items().values())
-                .map(|i| {
-                    let word = match i.field(V).map(|f| &f.value) {
-                        Some(Value::Word { value, .. }) => Some(*value),
-                        _ => None,
-                    };
-                    match (i.id.kind == CHILD, word) {
-                        (true, _) => (i.start, 0, format!("cut {}", i.start)),
-                        (_, None) => (i.start, 1, format!("begins {}", i.start)),
-                        (_, Some(v)) => (i.start, 2, format!("edge {}: {v}", i.start)),
-                    }
-                })
-                .collect();
-            said.sort();
-            let said: Vec<String> = said.into_iter().map(|s| s.2).collect();
             assert_eq!(
-                said,
+                said(&h, a),
                 want,
                 "case {case}, {most} at a time, by frames {frames}, restored {restored}: {:?}",
                 lines_text(&lines)
@@ -1634,16 +1862,29 @@ fn lines_text(lines: &[common::Line]) -> Vec<(&[Tick], &[Span])> {
     lines.iter().map(|l| (&l.edges[..], &l.gaps[..])).collect()
 }
 
-/// `Lines` whose every third read fails.
+/// `Lines` that tells nothing the first and the third time it's asked for each read, and fails the
+/// second, once it has told of a loss and an end that aren't there.
 #[derive(Clone)]
 struct Fails(Lines, usize);
 
 impl Source for Fails {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         self.1 += 1;
-        match self.1 % 3 {
-            0 => Err(SourceError::new(std::io::Error::other("no bytes"))),
-            _ => self.0.window(from, upto, most),
+        match self.1 % 4 {
+            1 | 3 => Ok(()),
+            2 => {
+                w.begin(from + 2, [Some(true)]);
+                w.lost(from + 1, 0);
+                w.end = Some(from + 2);
+                Err(SourceError::new(std::io::Error::other("no bytes")))
+            }
+            _ => self.0.window(from, upto, most, w),
         }
     }
 
@@ -1657,10 +1898,10 @@ impl Source for Fails {
 }
 
 #[test]
-fn a_read_that_fails_is_made_again() {
+fn a_read_that_fails_or_tells_nothing_is_made_again() {
     let lines = Lines {
         lines: vec![clock(40, &[(105, 125)])],
-        most: 1,
+        most: 3,
     };
     let of = |source: Box<dyn Source>| {
         let mut h = Host::default();
@@ -1675,9 +1916,13 @@ fn a_read_that_fails_is_made_again() {
         while h.finished(a).is_none() {
             steps += 1;
             assert!(steps < 1000, "a read isn't made again");
+            let before = h.checkpoint_data(a);
             match h.step() {
                 Ok(_) => {}
-                Err(e) if e.to_string().contains("no bytes") => failed += 1,
+                Err(e) if e.to_string().contains("no bytes") => {
+                    failed += 1;
+                    assert_eq!(h.checkpoint_data(a), before);
+                }
                 Err(e) => panic!("{e}"),
             }
         }
@@ -1805,8 +2050,8 @@ fn checkpoints(h: &Host, a: AnalysisId) -> Vec<Checkpoint> {
     let kept = h.checkpoint(a).unwrap();
     #[cfg(feature = "record")]
     {
-        let (consumed, observed, data) = h.checkpoint_data(a).unwrap();
-        let read = h.checkpoint_from_data(a, consumed, observed, &data);
+        let (consumed, edges, data) = h.checkpoint_data(a).unwrap();
+        let read = h.checkpoint_from_data(a, consumed, edges, &data);
         vec![kept, read.unwrap()]
     }
     #[cfg(not(feature = "record"))]
@@ -1935,15 +2180,15 @@ fn a_checkpoint_kept_as_data_says_where_its_input_stands_once() {
     let lines = vec![clock(100, &[])];
     let a = wire(&mut h, Factory::frames::<Wrongs>(), lines, 3, 99).unwrap();
     h.run_until(|h| h.consumed(a) > 300).unwrap();
-    let (consumed, observed, data) = h.checkpoint_data(a).unwrap();
-    assert!(h.checkpoint_from_data(a, consumed, observed, &data).is_ok());
-    let e = h.checkpoint_from_data(a, consumed + 10, observed, &data);
+    let (consumed, edges, data) = h.checkpoint_data(a).unwrap();
+    assert!(h.checkpoint_from_data(a, consumed, edges, &data).is_ok());
+    let e = h.checkpoint_from_data(a, consumed + 10, edges, &data);
     assert!(matches!(e.err(), Some(CheckpointError::Broken(_))));
     // In a stretch by one half of the bytes, and past the input's end by the other.
     let mut two = data.clone();
     assert_eq!(two.analyses[0].decoder[0], 1);
     two.analyses[0].decoder[0] = 3;
-    let e = h.checkpoint_from_data(a, consumed, observed, &two);
+    let e = h.checkpoint_from_data(a, consumed, edges, &two);
     assert!(matches!(
         e.err(),
         Some(CheckpointError::Broken(_) | CheckpointError::State { .. })
@@ -1951,7 +2196,7 @@ fn a_checkpoint_kept_as_data_says_where_its_input_stands_once() {
     let mut twice = data.clone();
     let id = twice.analyses[0].recent.first().cloned().unwrap();
     twice.analyses[0].recent.push(id);
-    let e = h.checkpoint_from_data(a, consumed, observed, &twice);
+    let e = h.checkpoint_from_data(a, consumed, edges, &twice);
     assert!(matches!(e.err(), Some(CheckpointError::Broken(_))));
 }
 
@@ -1964,7 +2209,7 @@ fn an_item_read_back_as_data_is_held_to_its_schema() {
     let lines = vec![clock(100, &[])];
     let a = wire(&mut h, Factory::frames::<Wrongs>(), lines, 3, 99).unwrap();
     h.run_until(|h| h.consumed(a) > 300).unwrap();
-    let (consumed, observed, data) = h.checkpoint_data(a).unwrap();
+    let (consumed, edges, data) = h.checkpoint_data(a).unwrap();
     let id = |kind: KindId, anchor| rec::Id {
         anchor,
         kind: kind.0,
@@ -1994,7 +2239,7 @@ fn an_item_read_back_as_data_is_held_to_its_schema() {
         let (mut item, mut data) = (whole.clone(), data.clone());
         change(&mut item);
         data.analyses[0].items.push(item);
-        h.checkpoint_from_data(a, consumed, observed, &data)
+        h.checkpoint_from_data(a, consumed, edges, &data)
     };
     assert!(taken(&|_| {}).is_ok());
     let link = |link, to| rec::Link {
@@ -2047,15 +2292,13 @@ fn a_state_whose_input_had_ended_ends() {
     let mut h = Host::default();
     let lines = vec![clock(100, &[])];
     let a = wire(&mut h, Factory::frames::<Wrongs>(), lines, 3, 99).unwrap();
-    let (consumed, observed, mut data) = h.checkpoint_data(a).unwrap();
+    let (consumed, edges, mut data) = h.checkpoint_data(a).unwrap();
     // It stands at the start, from tick 0, having taken nothing. Then as ended at tick 2,000, which
     // is past where the input does.
     let bytes = &mut data.analyses[0].decoder;
     assert_eq!(bytes[..4], [0; 4]);
     bytes.splice(..3, [3, 0xC0, 0x3E]);
-    let cut = h
-        .checkpoint_from_data(a, consumed, observed, &data)
-        .unwrap();
+    let cut = h.checkpoint_from_data(a, consumed, edges, &data).unwrap();
     h.restore(&cut).unwrap();
     let steps = (0..1_000).take_while(|_| h.step().unwrap()).count();
     assert!(steps < 1_000);

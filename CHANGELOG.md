@@ -142,7 +142,16 @@ For Rust hosts that run decoders:
 - `Host::over` says whether an analysis gives nothing more: it has finished, or the host stopped it.
   Wait for a pass to end by that, as one that was stopped never finishes.
 - The host's calls for turns, requests and replies are gone, and so is `interrupt`. `Host::step`
-  reads and decodes. `Source::window` takes no flag to cancel it, and always gives a window.
+  reads and decodes. `Source::window` takes no flag to cancel it.
+- The host lends `Source::window` a `Window` to fill, where the source made one. `Window::begin`
+  gives it each port's level at its start, and `change`, `found` and `lost` tell it what comes
+  after. `Window::new`, `Observed`, `Window::events` and `Window::from` are gone.
+- A decoder sees nothing of a port that `Source::ports` says the source has no channel for, whatever
+  the source tells of it.
+- `Host::observed` is `edges_taken`, and counts edges. `Keeping::with_events` and `events` are
+  `with_edges` and `edges`, `Checkpoint::observed` is `edges`, and `Kept::widest_observed` is
+  `widest_edges`. `Host::stats` and `Stats` are gone.
+- The decoders 0.3.0 had have new state versions: SWD's is 4, the clock's 3 and the others' 2.
 - `HostOptions` holds `recent_at_most`, `open_at_most` and `window_steps`.
 - An analysis you add to a chain that you have just restored to a checkpoint gets the chain's items
   from the start. It got only those past the checkpoint.

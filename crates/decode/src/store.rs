@@ -337,6 +337,14 @@ impl Store {
         }
     }
 
+    /// Keeps, tallies and hands over what `was` did, whose place it takes.
+    pub(crate) fn take_over(&mut self, was: Self) {
+        self.keep = was.keep;
+        self.tally = was.tally.map(|_| vec![]);
+        self.handed = was.handed.map(|_| vec![]);
+        self.handed_kinds = was.handed_kinds;
+    }
+
     /// Every item held: those open, and those closed that it keeps.
     pub fn items(&self) -> &BTreeMap<Id, Item> {
         &self.items
@@ -387,8 +395,8 @@ impl Store {
     /// (`open_state`), and those closed, which it drops once a pass goes past their ends, as it
     /// does those it closes. Each item's parent and children are held as its open ones give them.
     #[cfg(feature = "record")]
-    pub(crate) fn restored(items: Vec<(Item, Option<OpenState>)>, keep: Vec<Span>) -> Self {
-        let mut s = Self::with_keep(keep);
+    pub(crate) fn restored(items: Vec<(Item, Option<OpenState>)>) -> Self {
+        let mut s = Self::default();
         for (item, open) in items {
             let id = item.id;
             match open {

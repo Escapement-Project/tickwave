@@ -505,18 +505,17 @@ impl<'a> Giving<'a> {
     }
 
     /// Has `f` emit what the frame, edge or item at `at` means, none of it from before `floor`. `f`
-    /// gives what its decoder then holds back, which starts no earlier either. Whether the call has
-    /// given enough; where a rule was broken, nothing `f` emitted stays.
+    /// gives where what its decoder then holds back may start, which is no earlier either. Whether
+    /// the call has given enough; where a rule was broken, nothing `f` emitted stays.
     #[inline]
     pub fn frame(
         &mut self,
         at: Tick,
         floor: Tick,
-        f: impl FnOnce(&mut Out<'_>) -> Option<Tick>,
+        f: impl FnOnce(&mut Out<'_>) -> Tick,
     ) -> Result<bool, Broke> {
         (self.out.at, self.out.floor) = (at, floor);
-        let held = f(&mut self.out);
-        if held.is_some_and(|t| t < floor) {
+        if f(&mut self.out) < floor {
             self.out.broke.get_or_insert(Breach::Back);
         }
         if self.out.broke.is_none() && self.out.batch.items.len() == self.items {

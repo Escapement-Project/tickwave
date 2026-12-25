@@ -281,7 +281,8 @@ fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
     for e in &r.decoders {
         let d = e.definition();
         let versions = match d.name.as_ref() {
-            "swd" => (4, 3),
+            "swd" => (4, 4),
+            "clock" => (3, 3),
             "uart" => (1, 1),
             "jtag-dp" | "mem-ap" => (2, 2),
             _ => (3, 2),
