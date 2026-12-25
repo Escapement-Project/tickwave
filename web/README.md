@@ -600,6 +600,24 @@ B at the middle of the view, or A where none is placed, on any view. A click's c
 edge within 6 pixels on the row clicked. A click on the annotation lane, between its notes, places a
 cursor too, on no row's edges.
 
+A drag that starts within 4 pixels of a cursor's rule, or on its flag in the axis band, moves the
+cursor. It snaps as a click does, to the edges of the row the pointer is on, and on the axis band to
+those of any row. Escape puts it back. A finger takes only the flag, within 14 pixels, as it pans
+over the rows. `tickwave-cursor` fires as the cursor goes, and the readout follows, read out only once
+it's let go. The panel's List of what lies between the cursors waits for that too.
+
+With the view focused, `.` and `,` take cursor A to the next edge and the one before, and `>` and `<`
+cursor B. They go along the digital channel a cursor was last placed or dragged on, or the first one
+shown, and with the focus on a row's lower edge, along that row. The plot names the channel as it
+changes. A step starts from the cursor, or from A where B isn't placed, and from the middle of the
+view where that isn't in it. The view pans to an edge outside it. The search reads the overview
+first, so a long quiet stretch downloads little.
+
+A cursor's time in the readout is a button (`::part(cursor-time)`) that turns into a box in the same
+place. Enter takes a time such as `12.4 ms`, or a number alone in the unit the time had, moves the
+cursor there and pans to it. The box stays, with `aria-invalid`, for what isn't a time or lies
+outside the capture.
+
 The readout gives both cursors' times, the interval between them, and each analog channel's value
 at each. That value is the sample whose time holds the cursor, to the digit one code step carries.
 Where samples were lost or the instrument paused there is none, and the readout shows a dash. Where
@@ -613,7 +631,8 @@ lines a cursor or a selection adds under it grow the readout the first time they
 the most it has been, so after that no readout, and no Clear, moves anything under the view. In a
 view the page gives a height, that first line comes out of the plot's.
 
-A drag along the time axis, or a Shift-drag anywhere on the plot, selects a span, and a plain drag
+A drag along the time axis that doesn't start on a cursor's flag, or a Shift-drag anywhere on the
+plot, selects a span, and a plain drag
 on the plot moves along the capture. A Shift-press that moves less than a drag's few pixels is a
 click, and places a cursor. As the pointer comes onto the axis, the plot says that a drag there
 selects, until the reader has selected there once on the page. A plain drag that can't move, with
@@ -631,6 +650,32 @@ is the mean of every period, the pauses included, and the note says so. `tickwav
 `periods` carries the same figures. Its `min`, `median`, `max` and `span` are in the recording's
 ticks, and need not be whole: a period is a whole number of its source's ticks, and in a merged or
 stretched recording one of those may not last a whole number of the recording's.
+
+Each analog channel has a line of its own: how many samples the span holds, their minimum, mean and
+maximum, and their integral over time, which is the charge of a channel in A and the energy of one in
+W. A sample counts for as long as it lasts inside the span, and time the recording lost or the
+instrument paused counts in neither the mean nor the integral. A channel stored as whole numbers, or
+a product of two, keeps sums in its overview, so a span of any length takes few reads. Any other,
+which is what most captures convert to, takes every sample of the span. The view reads at most
+4,000,000 of them for a selection, shared evenly between the analog channels shown. Past that the
+line gives how many samples the span holds, and says how many to select at most, and nothing is
+fetched for it. In a preview of a merge, each end of the span is taken to the tick of the channel's
+own recording.
+
+With both cursors placed and at rest, the readout has a button, "Every pair like this"
+(`::part(pairs-button)`). It finds the digital edge each cursor is on, of the channel the cursor was
+put on or else of the first shown with an edge there, and reads every pair of such edges in the
+recording, or in the selection. Where a cursor is on no edge, the plot says which. The rule for a pair
+is in `crates/view/src/pairs.rs`, which the native viewer reads them with too. The answer
+(`::part(pairs)`) opens under the readout's lines and stays as the cursors move. It gives the count,
+the least, the median and the greatest time, the pairs under and over a typed limit, those exactly at
+it in neither, and the edges in no pair. With a rise or a fall chosen for an end, a line gives the
+count and the least time with both, where that finds more pairs. The median is a dash past
+2,097,152 different times. The reading goes a stretch of the recording at a time in the worker, and
+the first line says how much is read. A figure pressed takes the cursors and the view to its pair,
+and the toolbar's stepper then goes through that list, whose first 1,000 it holds. The page scrolls
+by a row the toolbar takes for it, so the figure stays under the pointer. While a capture is shaped,
+the pairs are those of the shaped channels. The preview of a merge says to save it first.
 
 The stepper at the toolbar's end, a dropdown of kinds, ‹, a count and ›, steps through one kind of
 annotation, as "3 of 16". It starts with the kind of the annotation the view opened at, or else the
@@ -1002,8 +1047,8 @@ and again as it ends, not each count between, and the keys.
 |---|---|
 | `tickwave-open` | the view opens: `{src}` |
 | `tickwave-window` | the span shown changes: `{start, end}` |
-| `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel, in ticks that need not be whole |
-| `tickwave-cursor` | a cursor is placed or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
+| `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel, in ticks that need not be whole, and `statistics` by analog channel: `samples`, `min`, `mean`, `max` and `integral`, in the channel's unit, the integral times seconds. The last four are null where the span holds too many samples to read, and the three before the integral where it holds none. It fires once they are all read |
+| `tickwave-cursor` | a cursor is placed, moved or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
 | `tickwave-annotation` | an annotation's label is clicked: `{id}` |
 | `tickwave-persistence` | a persistence view's fold starts, with none folded, once the annotations and the decode it waits for are in; its first fold is complete; or the view goes back to the timeline: `{id, folded, total, complete}`, the table's id, or null on the timeline, and for each anchor, in the key's order, the occurrences folded and how many there are, null until that's known. A fold that a move or a resize starts fires no event |
 | `tickwave-persistences` | the view has read its sidecar, and again whenever its persistence views change: `{persistences}`, each `{id, label}` in the sidecar's order. The `persistences` property holds the same list as the event fires, so a page that listens late reads it there. The first read fires it even where the sidecar declares none, which tells "no tables" from "not read yet". A change is any change to the ids, the labels or their order, a channel's shown name in a label included. A read that fails, such as a sidecar part-way through an edit, empties the list where the view stops showing the tables, and fires it then |
@@ -1327,7 +1372,7 @@ Each element exposes its pieces to `::part()`. On the view: `summary`, `title`, 
 Download button), `download-menu-button` (the Download button), `download-menu` (the list it opens),
 `download-link` (each link in the list), `download-note` (why the list holds the hand-written file
 alone), `viewer`, `toolbar`, `key`, `plot`, `hint`, `reading` (the label at the pointer),
-`row-handle`, `readout`, `steps`, `notice`, `record-line` (the line on the decode record), `panel`,
+`row-handle`, `readout`, `pairs-button`, `pairs`, `steps`, `notice`, `record-line` (the line on the decode record), `panel`,
 `panel-bar` (its tabs), `panel-body` and `button` (each button, and the Download link). Each ⋯
 button is a `menu-button`, and its list a `menu`, each also named for its place:
 `toolbar-menu-button` and `toolbar-menu`, and likewise `selected-`, `list-`, `text-` and `track-` (a
@@ -1370,12 +1415,13 @@ breaks anywhere it must. To change that, or the facts' colour, a page styles its
 Nothing moves under the reader. A readout's figures are tabular, and an inset's reading sets a
 pulse's level as wide as "high" either way, so what follows it holds still as the pointer crosses
 edges. A line of a readout, or of an inset's foot, is as tall from the first as once its figures
-come, so a selection's counts and periods show "…" in the figures' font, and so does the periods'
-menu, while they're worked out. The label at a view's pointer keeps off the row it reads, and stays
-beside it, on screen. An inset takes its final height once its footer and sidecar are in, so the
-data arriving moves nothing below it. A control stays where the reader pressed it. One that opens
-or switches something undoes it when pressed again, so a view's Open button reads Close while the
-view is open, and it's as wide either way.
+come, so a selection's counts, periods and analog figures show "…" in the figures' font, and so does
+the periods' menu, while they're worked out. The analog figures keep their places too. The label at
+a view's pointer keeps off the row it reads, and stays beside it, on screen. An inset takes its
+final height once its footer and sidecar are in, so the data arriving moves nothing below it. A
+control stays where the reader pressed it. One that opens or switches something undoes it when
+pressed again, so a view's Open button reads Close while the view is open, and it's as wide either
+way.
 
 ### From the module
 

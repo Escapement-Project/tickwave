@@ -17,6 +17,39 @@ you click in a find or a span stays where it is, where the native viewer moved i
 the List. For Rust hosts, `present::find` has the rule, and `Running::find_matches` looks through a
 decode with it.
 
+In both viewers, cursors move. Drag one by its line or its flag, and it snaps to edges as it goes.
+With the plot focused, full stop and comma take cursor A to the next edge and the one before, and
+`>` and `<` do it for cursor B, however far away the edge is. Click a cursor's time in the readout
+to type another, and the view goes there. On a page, a drag along the time axis that starts on a
+cursor's flag moves the cursor, where it selected a span. For Rust hosts, `Graph::cursors` brings
+the drags and the keys, `Cursors` has `place_a_at`, `place_b_at`, `bring_into_view` and `moving`,
+and `Graph::say` shows a line over the plot.
+
+Both viewers measure from one channel's edge to another's over a whole recording. Put cursor A on
+one edge and B on the other, and press "Every pair like this". You get how many such pairs there are,
+the shortest, median and longest time between them, how many are under and over a limit you type, and
+the edges in no pair. Press a figure to go to that pair, and step through the rest from the toolbar.
+For Rust hosts, `Recording::pairs` and the view crate's `pairs` module read them, and
+`Cursors::channels` gives the channel each cursor was put on an edge of.
+
+Both viewers save a picture of the plot as it stands, cursors and selection included, as a PNG:
+"Save a picture" in the page's ⋯ menu, and in the native viewer's View menu.
+
+On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
+
+In a window under 960 points wide, the native viewer puts the buttons below the plot on a line of
+their own, where the window's edge cut Measurements off.
+
+A selection on a page gives each analog channel's least, mean and greatest value, and its charge,
+energy or integral, as the native viewer does. A span that needs more than 4,000,000 samples read
+says so and fetches none of them. `tickwave-select` carries the figures as `statistics`, and fires
+once they're in.
+
+The native viewer read every analog sample of a recording converted from Logic 2, and of some others,
+as it opened, which over http fetched the whole file. It reads what it draws. For Rust hosts,
+`Graph::window_statistics(false)` does the same for a host whose panel doesn't show the window's
+statistics.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 

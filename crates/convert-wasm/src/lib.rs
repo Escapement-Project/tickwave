@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{Keep, Pass, Progress, Settings, Step};
+use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::saleae::SampleRate;
 use serde::{Deserialize, Serialize};
@@ -200,6 +201,10 @@ struct Request {
     /// one.
     #[serde(default)]
     keeps_begin_s: Option<f64>,
+    /// Channels to add, each `{name, rule: "sensor", from, output, reading, zero}`, or `{name,
+    /// rule: "power" | "difference", from: [name, name]}`.
+    #[serde(default)]
+    derived: Vec<Derive>,
 }
 
 struct Report;
@@ -330,6 +335,7 @@ pub fn convert(request: &str) -> Result<Converted, JsError> {
         offsets: r.offsets,
         keeps: r.keeps,
         keeps_begin_s: r.keeps_begin_s,
+        derived: r.derived,
     };
     let rate = (r.rate.as_deref())
         .map(str::parse::<SampleRate>)

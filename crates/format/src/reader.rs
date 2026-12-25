@@ -437,9 +437,9 @@ impl Reader {
         self.next_start.get(c).copied()
     }
 
-    /// The file's minor version, once the preamble is read.
-    pub fn minor(&self) -> Option<u16> {
-        self.preamble.map(|p| p.minor)
+    /// The file's version, once the preamble is read.
+    pub fn version(&self) -> Option<Preamble> {
+        self.preamble
     }
 
     /// The latest known-through record's tick.
@@ -963,7 +963,8 @@ impl Reader {
                 // The footer parses as a random-access reader parses it: from its own bytes and
                 // a trailer made for them, which the real one is checked against next.
                 let mut bytes = Vec::with_capacity(len + TRAILER_LEN);
-                record::write_footer(&mut bytes, record_at, payload);
+                let version = self.preamble.expect("the preamble comes first");
+                record::write_footer(&mut bytes, record_at, payload, version);
                 let file_len = record_at + bytes.len() as u64;
                 let footer = Footer::parse(&bytes, file_len)?;
                 self.check_footer(&footer, record_at)?;

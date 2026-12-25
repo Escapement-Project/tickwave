@@ -154,6 +154,11 @@ fn with_header(file: &[u8], json: &[u8]) -> Vec<u8> {
     footer.extend_from_slice(json);
     footer.extend_from_slice(&payload[8 + header_len..]);
     let mut out = file[..at].to_vec();
-    write_footer(&mut out, 0, &footer);
+    write_footer(
+        &mut out,
+        0,
+        &footer,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     out
 }

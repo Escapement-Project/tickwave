@@ -22,13 +22,15 @@ import {
   traceDash,
   wholes,
 } from "../render/overlay.ts";
+import { onColours } from "../render/canvas.ts";
 import { INSET, PersistencePlot, type PersistTrace } from "../render/persistence.ts";
 import { KEY_SWATCH, leastSpan } from "../render/plot.ts";
 import { clampRange, edgePlace, fitRange, type Rounded, type ScaleLimits, type ValueRange } from "../render/scale.ts";
 import { readingStep } from "../source.ts";
 import { browserKey } from "../keys.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
-import { held, item, lineOf, TAP_AGAIN } from "./readout.ts";
+import { held, lineOf } from "./dom.ts";
+import { item, TAP_AGAIN } from "./readout.ts";
 import { valueScale } from "./value-scale.ts";
 
 export const PERSISTENCE_CSS = `
@@ -215,6 +217,11 @@ export class PersistenceView {
       return;
     }
     this.#enter(id, table, l);
+  }
+
+  /** The plot as it stands over `colours` (`onColours`): the pointer adds nothing to its canvas. */
+  picture(colours: readonly string[]): HTMLCanvasElement {
+    return onColours(this.#plot.canvas, colours);
   }
 
   /** Resolves once the fold shown, and any refold a move has asked for, can go no further; at once

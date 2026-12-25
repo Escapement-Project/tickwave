@@ -20,7 +20,7 @@ use escapement_tickwave_view::{
     Answer, ChannelKind, Drawn, MarkerCursor, MarkerQuery, NoteLane, Resolution, StripAnswer,
 };
 
-use crate::cursors::Cursors;
+use crate::cursors::{Cursors, Hold, Step, Stepped};
 use crate::draw::{self, Trace};
 use crate::keyboard;
 use crate::notes;
@@ -57,6 +57,16 @@ const AXIS_SELECTS: &str = "Drag along the time axis, or Shift-drag on the plot,
 /// What the plot says after a drag that moved neither the window nor a trace's values, as the web
 /// view's `SHIFT_SELECTS`.
 const SHIFT_SELECTS: &str = "Shift-drag to select a span";
+/// What the plot says of a step where no digital channel shows, as the web view does.
+const NO_DIGITAL: &str = "No digital channel to step along";
+/// The characters that step a cursor from edge to edge, as typed, whichever keys they are on: each
+/// with whether it is B's, and whether it goes on or back.
+const STEP_KEYS: [(&str, bool, bool); 4] = [
+    (".", false, true),
+    (",", false, false),
+    (">", true, true),
+    ("<", true, false),
+];
 /// The closest zoom: this many points a tick.
 const MAX_POINTS_PER_TICK: f64 = 40.0;
 const MAX_TICKS: f64 = (1u64 << 62) as f64;
@@ -155,12 +165,16 @@ pub struct Graph<'a> {
     glide: bool,
     /// A key the host presses for the reader this frame (`press`).
     press: Option<Key>,
+    /// The steps the reader's keys ask of the cursors this frame.
+    steps: Vec<Step>,
     /// Enter selects the decoded item under cursor A, for a decode view that wraps the graph.
     items_on_enter: bool,
     decoded: Decoded<'a>,
     lit: Option<Range<i64>>,
     gutter: f32,
     probe: bool,
+    /// The answer holds the window's statistics (`window_statistics`).
+    measures_window: bool,
     flag_word: Option<&'a str>,
     cursors: Option<&'a mut Cursors>,
     wheel_after_press: bool,
@@ -278,11 +292,13 @@ impl<'a> Graph<'a> {
             zoomed: false,
             glide: false,
             press: None,
+            steps: Vec::new(),
             items_on_enter: false,
             decoded: Decoded::default(),
             lit: None,
             gutter: 0.0,
             probe: true,
+            measures_window: true,
             flag_word: None,
             cursors: None,
             wheel_after_press: false,
@@ -329,8 +345,11 @@ impl<'a> Graph<'a> {
 
     /// Place A/B cursors on clicks on the plot's rows, not the time axis, snapping to a nearby
     /// transition on the clicked digital lane, and by Enter at the window's middle, Shift and Enter
-    /// placing B. Escape clears the marks and selection when the graph has focus. A cursor change
-    /// marks the response as changed.
+    /// placing B. A drag on a cursor's line or its tag moves it, snapping the same way, and Escape
+    /// puts it back. "." and "," take A to the next edge and the one before, and ">" and "<" take B,
+    /// along the digital channel a cursor was last placed or dragged on; the window pans where the
+    /// edge is outside it. Escape clears the marks and selection when the graph has focus. A cursor
+    /// change marks the response as changed.
     pub fn cursors(mut self, cursors: &'a mut Cursors) -> Self {
         self.cursors = Some(cursors);
         self
@@ -495,6 +514,14 @@ impl<'a> Graph<'a> {
     /// reading and no marks, gives no reading in `Graph::shown` and AccessKit none.
     pub fn probe(mut self, on: bool) -> Self {
         self.probe = on;
+        self
+    }
+
+    /// Whether each answer holds the statistics of the window drawn, before the selection's
+    /// (`Viewer::answer`); on by default. Turn it off where no panel shows them: a float channel's
+    /// take every sample of the window, so the whole capture is read as it opens.
+    pub fn window_statistics(mut self, on: bool) -> Self {
+        self.measures_window = on;
         self
     }
 
@@ -955,7 +982,8 @@ pub struct Shown {
     /// What the probe read under the pointer in that frame; None where it read nothing, while a
     /// drag held the graph, and with the probe off.
     pub reading: Option<Reading>,
-    /// The span between two distinct cursors once both placements are resolved.
+    /// The span between two distinct cursors once both placements are resolved. While the reader
+    /// drags one, it stays as the drag found it.
     pub cursor_span: Option<Range<i64>>,
     /// Where each trace row's value scale lay, in the traces' order, an overlaid row's in its
     /// first trace's place: the wheel over one zooms its values, so a host that scrolls with the
@@ -972,6 +1000,14 @@ pub struct Shown {
     /// The channel whose trim Escape takes back, on the plot or pressed by the host
     /// (`Graph::press`): the one a bar trimmed last, until a channel moves or a mark changes.
     pub last_trim: Option<usize>,
+    /// Cursors A and B as drawn, which a decode's tracks draw on.
+    pub(crate) marks: [Option<i64>; 2],
+    /// The pointer is on a cursor it could take hold of, or drags one.
+    #[cfg_attr(
+        not(feature = "decode"),
+        expect(dead_code, reason = "a decode's tracks read it")
+    )]
+    pub(crate) on_cursor: bool,
     /// Enter on the plot this frame, with `Graph::items_on_enter`: the tick a decode view selects
     /// the item under.
     #[cfg_attr(
@@ -1005,6 +1041,8 @@ impl Shown {
             clicked_note: None,
             shape_change: None,
             last_trim: None,
+            marks: [None, None],
+            on_cursor: false,
             entered: None,
             persistence: None,
             #[cfg(test)]
@@ -1101,6 +1139,8 @@ enum Drag {
     Pan { from: Window },
     /// Selects from this tick.
     Select(i64),
+    /// Moves the cursor its press took hold of (`Cursors::take`).
+    Cursor,
     /// Started on the Live toggle: the press stays the toggle's, and the graph takes nothing from
     /// it.
     Live,
@@ -1985,9 +2025,9 @@ impl<'a> Graph<'a> {
     /// or a pinch, zooms about the pointer anywhere but on a value scale. Right of the names
     /// column, the wheel turned up or down zooms, unless `wheel_after_press` holds it until a
     /// press, and turned sideways, or with Shift, pans; over the names column it is left to the
-    /// `Ui`. A drag on the graph, or on a decode's tracks across the plot (`tracks`), pans, or
-    /// selects as `selects_from` says; `drag` is the two's response. `toggle` is the Live toggle,
-    /// there while the recording is being written.
+    /// `Ui`. A drag on the graph, or on a decode's tracks across the plot (`tracks`), moves
+    /// the cursor it started on (`hold`), selects as `selects_from` says, or pans; `drag` is the
+    /// two's response. `toggle` is the Live toggle, there while the recording is being written.
     fn gestures(
         &mut self,
         ui: &Ui,
@@ -2028,15 +2068,22 @@ impl<'a> Graph<'a> {
         if !drag.dragged_by(PointerButton::Primary) {
             memory.drag = None;
         } else if drag.drag_started() || memory.drag.is_none() {
-            let (origin, shift) = ui.input(|i| (i.pointer.press_origin(), i.modifiers.shift));
-            memory.drag = origin.map(|o| match toggle.is_some_and(|t| t.contains(o)) {
-                true => Drag::Live,
-                false => match self.selects_from(o, shift, layout, tracks) {
-                    true => Drag::Select(tick(o.x)),
-                    false => Drag::Pan {
+            let origin = ui.input(|i| i.pointer.press_origin());
+            memory.drag = origin.map(|o| {
+                if toggle.is_some_and(|t| t.contains(o)) {
+                    Drag::Live
+                } else if let Some(hold) = self.hold(ui, frame, view, o)
+                    && let Some(cursors) = &mut self.cursors
+                {
+                    cursors.take(hold, o, view);
+                    Drag::Cursor
+                } else if self.selects_from(o, ui.input(|i| i.modifiers.shift), layout, tracks) {
+                    Drag::Select(tick(o.x))
+                } else {
+                    Drag::Pan {
                         from: self.state.window.clone(),
-                    },
-                },
+                    }
+                }
             });
         }
         if let Some(Drag::Select(a)) = memory.drag
@@ -2052,12 +2099,15 @@ impl<'a> Graph<'a> {
                 }
             }
         }
-        // Coming onto the time axis anywhere but on Live, the plot says how to select, until a
-        // drag has.
+        // Coming onto the time axis anywhere but on Live or a cursor's tag, the plot says how to
+        // select, until a drag has.
         if !drag.dragged() {
             let on = ui.rect_contains_pointer(layout.axis);
-            let live = pointer.is_some_and(|p| toggle.is_some_and(|t| t.contains(p)));
-            if on && !memory.on_axis && !live && !selected_by_drag(ui.ctx()) {
+            let taken = |p: Pos2| {
+                toggle.is_some_and(|t| t.contains(p)) || self.hold(ui, frame, view, p).is_some()
+            };
+            let taken = pointer.is_some_and(taken);
+            if on && !memory.on_axis && !taken && !selected_by_drag(ui.ctx()) {
                 memory.hint = Some(Hint::said(AXIS_SELECTS, time, HINT_SHOWN));
             }
             memory.on_axis = on;
@@ -2112,6 +2162,18 @@ impl<'a> Graph<'a> {
             }
         }
         (zooms, sideways)
+    }
+
+    /// The cursor a press at `at` takes hold of: none where a drag there would select whatever lies
+    /// under it, with Shift or in `select_mode`.
+    fn hold(&self, ui: &Ui, frame: &Frame, view: &View, at: Pos2) -> Option<Hold> {
+        let cursors = self.cursors.as_ref()?;
+        let (shift, finger) = ui.input(|i| (i.modifiers.shift, i.any_touches()));
+        if shift || self.state.select_mode {
+            return None;
+        }
+        let places = (view, frame.layout, frame.tracks);
+        cursors.hold(ui, places, self.palette, at, finger)
     }
 
     /// Whether a drag from `origin` selects: along the time axis, with Shift on the plot's rows or
@@ -2381,12 +2443,15 @@ impl<'a> Graph<'a> {
             ..
         } = *frame;
         let (plot, live) = (layout.plot, facts.live);
-        let mut keys = match response.has_focus() {
-            true => take_keys(ui, &PLOT_KEYS),
-            false => Vec::new(),
-        };
+        let mut keys = Vec::new();
+        if response.has_focus() {
+            keys = take_keys(ui, &PLOT_KEYS);
+            self.take_steps(ui, None);
+        }
         keys.extend(self.press.take().map(|key| (key, false)));
-        if !keys.is_empty() && memory.hint.as_ref().is_some_and(|h| h.keys) {
+        if !(keys.is_empty() && self.steps.is_empty())
+            && memory.hint.as_ref().is_some_and(|h| h.keys)
+        {
             memory.hint = None;
         }
         let mut enter = None;
@@ -2412,6 +2477,26 @@ impl<'a> Graph<'a> {
             }
         }
         enter
+    }
+
+    /// Takes the characters typed this frame that step a cursor (`STEP_KEYS`), for a graph with
+    /// cursors: along `row`, the channel of the row whose handle has the focus, where it has.
+    fn take_steps(&mut self, ui: &Ui, row: Option<usize>) {
+        if self.cursors.is_none() {
+            return;
+        }
+        ui.input_mut(|i| {
+            i.events.retain(|e| {
+                let egui::Event::Text(typed) = e else {
+                    return true;
+                };
+                let Some(&(_, b, forward)) = STEP_KEYS.iter().find(|k| k.0 == typed) else {
+                    return true;
+                };
+                self.steps.push(Step { b, forward, row });
+                false
+            });
+        });
     }
 
     /// The whole recording, followed, and each trace's channel's whole range where the answer held
@@ -2574,6 +2659,11 @@ impl<'a> Graph<'a> {
                         _ => to,
                     };
                 }
+                let row = match r {
+                    Row::Lane(k) => Some(self.lanes[k]),
+                    Row::Trace(_) => None,
+                };
+                self.take_steps(ui, row);
             }
             shown.push((
                 rect,
@@ -2750,6 +2840,7 @@ impl<'a> Graph<'a> {
                 .collect(),
             strip: first.map(|t| (t, columns)),
             fallbacks,
+            measures_window: self.measures_window,
             selection: self.state.selection.clone(),
             markers,
         }
@@ -2838,7 +2929,8 @@ impl Widget for Graph<'_> {
             false => Vec::new(),
         };
         let before = (self.state.window.clone(), self.state.selection.clone());
-        let marks = self.cursors.as_ref().map(|c| c.ticks());
+        // As last drawn, so a change the host has made since counts too.
+        let marks = memory.shown.as_ref().map(|s| s.marks);
         let extent = held.as_ref().and_then(|h| h.answer.extent.clone());
         let time = ui.input(|i| i.time);
         // The host set a window other than the one the ease is going to: it jumps there.
@@ -2951,8 +3043,14 @@ impl Widget for Graph<'_> {
             self.show_note(c, &view, extent.as_ref(), &mut memory, time);
         }
         let on_note = clicked_note.is_some();
-        let entered = self.cursor_input(ui, &mut response, &layout, &view, enter, on_note);
-        if self.cursors.as_ref().map(|c| c.ticks()) != marks || self.state.selection != before.1 {
+        let (entered, cursors_changed) =
+            self.cursor_input(ui, &frame, &view, (enter, on_note), &mut memory);
+        let on_cursor = self.on_cursor(ui, &frame, &view, &memory);
+        if on_cursor {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
+        let ticks = (self.cursors.as_ref()).map_or([None, None], |c| c.ticks());
+        if marks.is_some_and(|m| m != ticks) || self.state.selection != before.1 {
             memory.last_trim = None;
         }
         self.hint_and_name(ui, &response, &layout, &mut memory, time);
@@ -3209,6 +3307,8 @@ impl Widget for Graph<'_> {
             clicked_note,
             shape_change,
             last_trim: memory.last_trim.as_ref().map(|t| t.channel),
+            marks: ticks,
+            on_cursor,
             entered,
             persistence: None,
             y: traces.first().map_or_else(
@@ -3255,7 +3355,8 @@ impl Widget for Graph<'_> {
         if easing || (facts.live && matches!(self.state.window, Window::Follow { .. })) {
             ui.request_repaint();
         }
-        if (self.state.window.clone(), self.state.selection.clone()) != before {
+        let now = (self.state.window.clone(), self.state.selection.clone());
+        if cursors_changed || now != before {
             response.mark_changed();
         }
         response
@@ -3322,9 +3423,45 @@ impl Graph<'_> {
             length,
             closest,
         );
+        self.glide_to(to, view, extent, memory, time);
+        self.state.note = Some(c.id.clone());
+    }
+
+    /// Pans until `tick` is in the window's middle, or as near it as the recording's ends let it
+    /// be, where it is outside the window.
+    fn reveal(
+        &mut self,
+        tick: i64,
+        view: &View,
+        extent: Option<&Range<i64>>,
+        memory: &mut Memory,
+        time: f64,
+    ) {
+        let w = self.state.window.resolve(extent, self.now);
+        if !(w.start..=w.end).contains(&tick) {
+            let span = w.end - w.start;
+            let start = tick.saturating_sub(span / 2);
+            self.glide_to(
+                start..start.saturating_add(span),
+                view,
+                extent,
+                memory,
+                time,
+            );
+        }
+    }
+
+    /// Moves the window to `to`, held inside the recording so far, eased there from `view`'s.
+    fn glide_to(
+        &mut self,
+        to: Range<i64>,
+        view: &View,
+        extent: Option<&Range<i64>>,
+        memory: &mut Memory,
+        time: f64,
+    ) {
         let held = self.recorded(extent);
         self.moved(inside(to, held.as_ref()));
-        self.state.note = Some(c.id.clone());
         memory.ease = self.motion.then(|| Ease {
             from: view.window.clone(),
             to: self.state.window.clone(),
@@ -3349,58 +3486,123 @@ impl Graph<'_> {
         self.zoomed = true;
     }
 
-    /// The cursors' input: Escape on the plot, as it lets the focus go, clears them and the
-    /// selection; a click on the plot places one, snapped to a lane's edge on a lane; Enter places
-    /// A at the middle of the window, Shift+Enter B. Gives the tick Enter selects a decoded item
-    /// at, where it does.
+    /// The cursors' input: a drag moves the one it holds, until Escape puts it back; Escape on the
+    /// plot else, as it lets the focus go, clears them and the selection; a click on the plot
+    /// places one, snapped to a lane's edge on a lane; Enter places A at the middle of the window,
+    /// Shift+Enter B; and the keys' steps take one from edge to edge. Gives the tick Enter selects a
+    /// decoded item at, where it does, and whether the cursors have changed.
     fn cursor_input(
         &mut self,
         ui: &Ui,
-        response: &mut Response,
-        layout: &Layout,
+        frame: &Frame,
         view: &View,
-        enter: Option<bool>,
-        on_note: bool,
-    ) -> Option<i64> {
+        (enter, on_note): (Option<bool>, bool),
+        memory: &mut Memory,
+    ) -> (Option<i64>, bool) {
+        let Frame {
+            layout,
+            facts,
+            extent,
+            response,
+            ..
+        } = *frame;
         let middle = view.window.start + (view.window.end - view.window.start) / 2;
         // Enter selecting a decoded item reads at cursor A, or the middle with no cursors.
         let mut entered = (enter == Some(false) && self.items_on_enter).then_some(middle);
-        if let Some(cursors) = &mut self.cursors {
-            let before = (cursors.ticks(), cursors.span());
-            cursors.poll();
-            if response.lost_focus()
-                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-            {
-                cursors.clear();
-                self.state.selection = None;
-            } else if response.clicked_by(PointerButton::Primary)
-                && !on_note
-                && let Some(p) = response.interact_pointer_pos()
-                && layout.plot.contains(p)
-            {
-                let lane = layout
-                    .lanes
-                    .iter()
-                    .position(|r| r.contains(p))
-                    .map(|i| self.lanes[i]);
-                cursors.place(p.x, view, lane, self.viewer);
+        let Some(cursors) = self.cursors.as_deref_mut() else {
+            return (entered, false);
+        };
+        let digital = |c: usize| {
+            let channel = facts.channels.get(c);
+            channel.is_some_and(|i| i.kind == ChannelKind::Digital)
+        };
+        let rows: Vec<usize> = (layout.order.iter())
+            .filter_map(|&r| match r {
+                Row::Lane(k) => Some(self.lanes[k]).filter(|&c| digital(c)),
+                Row::Trace(_) => None,
+            })
+            .collect();
+        let before = (cursors.ticks(), cursors.span());
+        cursors.of(self.viewer);
+        cursors.poll();
+        // A drag has given the plot the focus.
+        let escaped = response.lost_focus()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if escaped && cursors.dragged() {
+            cursors.put_back();
+            response.request_focus();
+        } else if escaped {
+            cursors.clear();
+            self.state.selection = None;
+        } else if cursors.dragged() {
+            // Where it was let go too: its last move may come in the same frame.
+            if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+                cursors.drag(p, view, layout, (self.lanes, &rows), self.viewer);
             }
-            match enter {
-                Some(true) => cursors.place_b_at(middle),
-                Some(false) if self.items_on_enter => {
-                    if cursors.ticks()[0].is_none() {
-                        cursors.place_at(middle);
-                    }
-                    entered = cursors.ticks()[0];
-                }
-                Some(false) => cursors.place_at(middle),
-                None => {}
+            if memory.drag != Some(Drag::Cursor) {
+                cursors.let_go();
             }
-            if (cursors.ticks(), cursors.span()) != before {
-                response.mark_changed();
-            }
+        } else if response.clicked_by(PointerButton::Primary)
+            && !on_note
+            && let Some(p) = response.interact_pointer_pos()
+            && layout.plot.contains(p)
+        {
+            let lane = (layout.lanes.iter().position(|r| r.contains(p)))
+                .map(|i| self.lanes[i])
+                .filter(|&c| digital(c));
+            cursors.place(p.x, view, lane, self.viewer);
         }
-        entered
+        match enter {
+            Some(true) => cursors.place_b_at(middle),
+            Some(false) if self.items_on_enter => {
+                if cursors.ticks()[0].is_none() {
+                    cursors.place_at(middle);
+                }
+                entered = cursors.ticks()[0];
+            }
+            Some(false) => cursors.place_at(middle),
+            None => {}
+        }
+        for step in self.steps.drain(..) {
+            cursors.step(step);
+        }
+        let name = |c: usize| shown_name(self.names, facts, c);
+        let mut said = match cursors.stepped() {
+            Some(Stepped::To { channel, new }) => new.then(|| format!("Along {}", name(channel))),
+            Some(Stepped::NoEdge { channel, forward }) => {
+                let side = if forward { "after" } else { "before" };
+                Some(format!("No edge of {} {side} this", name(channel)))
+            }
+            Some(Stepped::Failed(why)) => Some(format!("Data did not load: {why}")),
+            None => None,
+        };
+        let time = ui.input(|i| i.time);
+        if let Some(tick) = cursors.take_showing() {
+            self.reveal(tick, view, extent, memory, time);
+            ui.ctx().request_repaint();
+        }
+        let window = self.state.window.resolve(extent, self.now);
+        let Some(cursors) = self.cursors.as_deref_mut() else {
+            return (entered, false);
+        };
+        if !cursors.start_step(&rows, &window, self.viewer) {
+            said = Some(NO_DIGITAL.into());
+        }
+        if let Some(said) = said {
+            memory.hint = Some(Hint::said(&said, time, HINT_SHOWN));
+        }
+        (entered, (cursors.ticks(), cursors.span()) != before)
+    }
+
+    /// Whether the pointer drags a cursor, or is where a press would take hold of one.
+    fn on_cursor(&self, ui: &Ui, frame: &Frame, view: &View, memory: &Memory) -> bool {
+        if frame.drag.dragged() {
+            let dragged = self.cursors.as_ref().is_some_and(|c| c.dragged());
+            return dragged && memory.drag == Some(Drag::Cursor);
+        }
+        frame.drag.hovered()
+            && (ui.input(|i| i.pointer.hover_pos()))
+                .is_some_and(|p| self.hold(ui, frame, view, p).is_some())
     }
 
     /// The hint a click on the time axis gives, and the keys' hint when the plot takes the focus
@@ -3576,17 +3778,20 @@ impl Graph<'_> {
     /// where the host gave it cursors, or Enter where it selects a decoded item; the arrows drawn
     /// as arrows where `arrows`, else in words.
     fn keys_said(&self, arrows: bool) -> String {
-        self.keys_said_home(arrows, "fits")
+        self.keys_said_with(arrows, "fits", ", . takes it to the next edge")
     }
 
-    /// `keys_said`, with what Home does in `home`'s words.
-    fn keys_said_home(&self, arrows: bool, home: &str) -> String {
+    /// `keys_said`, with what Home does in `home`'s words, and those of the keys that step a
+    /// cursor, `step`.
+    fn keys_said_with(&self, arrows: bool, home: &str, step: &str) -> String {
         let mut said = match arrows {
             true => format!("← → pan, ↑ ↓ zoom, Home {home}"),
             false => format!("left and right arrows pan, up and down zoom, Home {home}"),
         };
         if self.cursors.is_some() {
-            said.push_str(", Enter places a cursor, Esc clears");
+            said.push_str(", Enter places a cursor");
+            said.push_str(step);
+            said.push_str(", Esc clears");
         } else if self.items_on_enter {
             said.push_str(", Enter selects the item in the middle");
         }
@@ -3685,6 +3890,12 @@ impl Graph<'_> {
     pub fn shown(response: &Response) -> Option<Shown> {
         shown(&response.ctx, response.id)
     }
+
+    /// Has the graph whose response `response` is say `text` over its rows for two seconds, from
+    /// its next frame, as it says what a key of its own did.
+    pub fn say(response: &Response, text: &str) {
+        say(&response.ctx, response.id, text, HINT_SHOWN);
+    }
 }
 
 /// What the graph with id `id` drew last.
@@ -3693,7 +3904,6 @@ pub(crate) fn shown(ctx: &egui::Context, id: egui::Id) -> Option<Shown> {
 }
 
 /// The graph with id `id` says `text` over its rows for `secs`, from its next frame.
-#[cfg(feature = "decode")]
 pub(crate) fn say(ctx: &egui::Context, id: egui::Id, text: &str, secs: f64) {
     let time = ctx.input(|i| i.time);
     ctx.data_mut(|d| {
@@ -3726,6 +3936,7 @@ mod wholes {
             flags: Vec::new(),
             strip: Some((V5, 64)),
             fallbacks: vec![(V3, 64), (POWER, 64)],
+            measures_window: true,
             selection: None,
             markers: MarkerQuery::default(),
         };

@@ -30,6 +30,7 @@ use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
 use escapement_tickwave_import::convert::Keep;
+use escapement_tickwave_import::derive::{Derive, Rule};
 use escapement_tickwave_import::merge::{Anchor, check_mark, parse_stretch};
 use escapement_tickwave_import::saleae::SampleRate;
 use escapement_tickwave_import::shape::{bare_ticks, check_time};
@@ -581,6 +582,74 @@ struct Common {
     /// tick.
     #[arg(long = "keep", value_name = "NAME=FROM..TO", value_parser = keep)]
     keeps: Vec<Keep>,
+    /// Add what a sensor measures, worked out from the channel that records its output, as
+    /// `<name>=<channel>:<output>=<reading>`: `I=VSENSE:100mV=1mA` for a current sensor that gives
+    /// 100 mV for each mA. Where it gives something at 0, say what: `I=VSENSE:100mV=1mA,0=3mV`.
+    /// The channel stays as it was recorded. Names here are the ones stored, after --channel.
+    #[arg(
+        long = "sensor",
+        value_name = "NAME=CHANNEL:OUTPUT=READING[,0=OUTPUT]",
+        value_parser = sensor
+    )]
+    sensors: Vec<Derive>,
+    /// Add the power of a voltage and a current, as `<name>=<channel>,<channel>`, such as
+    /// `P=VDD,I`. One of the two may be a --sensor's.
+    #[arg(long = "power", value_name = "NAME=CHANNEL,CHANNEL", value_parser = power)]
+    powers: Vec<Derive>,
+    /// Add the first of two channels less the second, as `<name>=<channel>,<channel>`, such as
+    /// `D=DP,DN`.
+    #[arg(long = "difference", value_name = "NAME=CHANNEL,CHANNEL", value_parser = difference)]
+    differences: Vec<Derive>,
+}
+
+/// `<name>=<channel>:<output>=<reading>`, with `,0=<output>` after it or not. A channel's name can
+/// hold a `:` or a `=`, and a new name or a figure can't.
+fn sensor(s: &str) -> Result<Derive, String> {
+    let read = || {
+        let (name, rest) = s.split_once('=')?;
+        let (from, figures) = rest.rsplit_once(':')?;
+        let (figures, zero) = match figures.split_once(',') {
+            Some((figures, zero)) => (figures, Some(zero.trim().strip_prefix("0=")?.to_owned())),
+            None => (figures, None),
+        };
+        let (output, reading) = figures.split_once('=')?;
+        let given = ![name, from, output, reading].contains(&"") && zero.as_deref() != Some("");
+        given.then(|| Derive {
+            name: name.to_owned(),
+            rule: Rule::Sensor {
+                from: from.to_owned(),
+                output: output.to_owned(),
+                reading: reading.to_owned(),
+                zero,
+            },
+        })
+    };
+    read().ok_or_else(|| {
+        format!(
+            "expected <name>=<channel>:<output>=<reading>, such as I=VSENSE:100mV=1mA, got {s:?}"
+        )
+    })
+}
+
+/// `<name>=<channel>,<channel>`, a channel worked out from two.
+fn two(s: &str) -> Result<(String, [String; 2]), String> {
+    s.split_once('=')
+        .and_then(|(name, of)| Some((name, of.split_once(',')?)))
+        .filter(|(name, (a, b))| !name.is_empty() && !a.is_empty() && !b.is_empty())
+        .map(|(name, (a, b))| (name.to_owned(), [a.to_owned(), b.to_owned()]))
+        .ok_or_else(|| format!("expected <name>=<channel>,<channel>, got {s:?}"))
+}
+
+fn power(s: &str) -> Result<Derive, String> {
+    let (name, from) = two(s)?;
+    let rule = Rule::Power { from };
+    Ok(Derive { name, rule })
+}
+
+fn difference(s: &str) -> Result<Derive, String> {
+    let (name, from) = two(s)?;
+    let rule = Rule::Difference { from };
+    Ok(Derive { name, rule })
 }
 
 fn pair(s: &str) -> Result<(String, String), String> {

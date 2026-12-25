@@ -5,6 +5,7 @@
 mod annotate;
 #[cfg(feature = "decode")]
 mod cite;
+mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
 mod ease;
@@ -578,6 +579,8 @@ pub struct Host {
     pub now: Option<i64>,
     /// Whether a zoom step eases: off but in the tests of the ease.
     pub motion: bool,
+    /// Whether an answer holds the window's statistics; on, as a graph's does by default.
+    pub window_statistics: bool,
     /// What the graph's response said it drew, through `Graph::shown`.
     pub shown: Option<crate::Shown>,
     /// A span lit from elsewhere, in axis ticks.
@@ -677,6 +680,7 @@ pub fn harness_sized(
         strip_changed: false,
         now: None,
         motion: false,
+        window_statistics: true,
         shown: None,
         decoded: Default::default(),
         lit: None,
@@ -737,6 +741,7 @@ pub fn harness_sized(
                 .extras(host.extras)
                 .now(host.now)
                 .motion(host.motion)
+                .window_statistics(host.window_statistics)
                 .decoded_paint(&decoded)
                 .lit(host.lit.clone())
                 .probe(host.probe)

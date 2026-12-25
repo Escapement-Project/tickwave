@@ -675,8 +675,8 @@ impl Repairer {
         while let Some(event) = self.reader.next_event()? {
             let at = self.reader.record_at();
             if let Event::Declaration(d) = &event {
-                let minor = self.reader.minor().expect("the preamble comes first");
-                if let Some(why) = Rewrite::of_minor(minor, DOING) {
+                let version = self.reader.version().expect("the preamble comes first");
+                if let Some(why) = Rewrite::of_minor(version.minor, DOING) {
                     return Err(why.into());
                 }
                 self.hold = Some(Hold::new(d));
@@ -1606,7 +1606,8 @@ impl Repairer {
         )?;
         let at = tail.at();
         let mut end = Vec::new();
-        record::write_footer(&mut end, at, &footer);
+        let version = self.reader.version().expect("the preamble comes first");
+        record::write_footer(&mut end, at, &footer, version);
         tail.bytes.extend_from_slice(&end);
         Ok(Repaired {
             keep: tail.keep,

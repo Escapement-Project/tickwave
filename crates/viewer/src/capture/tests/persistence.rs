@@ -199,6 +199,9 @@ fn the_readout_and_panel_say_the_views_marks_from_the_anchor() {
         scene.cursors.ticks().iter().all(Option::is_none),
         "the rows' cursors unplaced"
     );
+    // The view keeps its cursors as they are: no time there is a button to type over.
+    let typed = |n: &Node| n.role == egui::accesskit::Role::Button && n.label.contains("  ");
+    assert!(!scene.seen().0.iter().any(typed));
     // A selection by a Shift-drag across the plot: its line in the panel.
     scene.whole(vec![egui::Event::ModifiersChanged(egui::Modifiers::SHIFT)]);
     let (from, to) = (egui::pos2(1400.0 * 0.4, y), egui::pos2(1400.0 * 0.5, y));

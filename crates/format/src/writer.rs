@@ -1392,7 +1392,7 @@ impl Writer {
             )));
         }
         let mut out = Vec::new();
-        out.extend_from_slice(&Preamble::CURRENT.to_bytes());
+        out.extend_from_slice(&Preamble::stating(&declaration.derived).to_bytes());
         record::write(&mut out, Kind::Declaration, &[&json]);
         let lines = crate::annotations::Lines::declared(&declaration);
         let offload_limit = match options.compression {
@@ -3689,7 +3689,8 @@ impl Writer {
             self.options.level,
         )?;
         let taken = self.taken;
-        record::write_footer(&mut self.out, taken, &footer);
+        let version = Preamble::stating(&self.declaration.derived);
+        record::write_footer(&mut self.out, taken, &footer, version);
         Ok(Finished {
             header,
             tail: std::mem::take(&mut self.out),

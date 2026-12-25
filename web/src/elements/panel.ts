@@ -9,7 +9,7 @@
 import type { AnalysisInfo, Finding, FoundPage, ItemAt, ItemKey, ListPage, Ranked, Selected, SpanListed, TextPage } from "../decode/protocol.ts";
 import { CUT_WORDS } from "./ends.ts";
 import { sameKey } from "../render/decoded.ts";
-import { el, held } from "./dom.ts";
+import { download, el, held } from "./dom.ts";
 import { Menu, Picker, type Choice } from "./menu.ts";
 
 /** A list row's and a line of text's height, CSS pixels: what `--tickwave-panel-lines` counts. */
@@ -219,15 +219,6 @@ function moved(s: Selected, place: (k: number) => number | null): Selected | nul
     previous: at(s.previous),
     next: at(s.next),
   };
-}
-
-/** Saves `text` as a file named `name`, as a download, from a link put in `into` for the click. */
-function download(into: HTMLElement, name: string, text: string, type: string): void {
-  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type })), download: name });
-  into.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 0);
 }
 
 /** A dropdown of a tab's bar, named for assistive tech, its options `[value, words]`. */
@@ -1118,7 +1109,7 @@ export class DecodePanel {
   async #saveRows(name: string): Promise<void> {
     const t = await this.#rowsText();
     if (t === null) return;
-    download(this.#body, name, t, "text/tab-separated-values");
+    download(this.#body, name, new Blob([t], { type: "text/tab-separated-values" }));
     this.#say(`Saved ${name}`);
   }
 
@@ -1401,7 +1392,7 @@ export class DecodePanel {
   async #saveText(name: string): Promise<void> {
     const t = await this.#textText();
     if (t === null) return;
-    download(this.#body, name, t, "text/plain");
+    download(this.#body, name, new Blob([t], { type: "text/plain" }));
     this.#say(`Saved ${name}`);
   }
 

@@ -6163,3 +6163,101 @@ fn the_list_over_the_window_leaves_out_what_lies_outside_it() {
     let rows: Vec<usize> = (0..transfers.len()).filter(listed).collect();
     assert_eq!(rows, (10..=16).collect::<Vec<_>>());
 }
+
+/// Two graph cursors, which a decode's tracks draw on through and let the reader drag there.
+#[test]
+fn a_cursor_is_drawn_and_dragged_across_the_decodes_tracks() {
+    struct Dragging {
+        viewer: Viewer,
+        state: ViewState,
+        decode: Decode,
+        decoded: DecodeState,
+        cursors: crate::Cursors,
+        rect: egui::Rect,
+    }
+    let rec = open();
+    let lanes = vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()];
+    let ctx = egui::Context::default();
+    let window = 377_000_000..377_600_000;
+    let mut h = Harness::builder()
+        .with_step_dt(1.0 / 60.0)
+        .with_size(egui::vec2(1000.0, 500.0))
+        .build_ui_state(
+            |ui, v: &mut Dragging| {
+                let palette = palette();
+                let g = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                    .lanes(&lanes)
+                    .cursors(&mut v.cursors)
+                    .decoded(&v.decode, &mut v.decoded);
+                v.rect = ui.add(g).rect;
+            },
+            Dragging {
+                viewer: Viewer::open(&ctx, &fixture()).unwrap(),
+                state: ViewState {
+                    window: Window::At(window.clone()),
+                    ..ViewState::default()
+                },
+                decode: decoding(&ctx, SWD),
+                decoded: DecodeState::default(),
+                cursors: crate::Cursors::default(),
+                rect: egui::Rect::NOTHING,
+            },
+        );
+    let t = Instant::now();
+    while !finished(&h.state().decode) || h.state().viewer.answer().is_none() {
+        assert!(t.elapsed() < Duration::from_secs(20), "decoded");
+        h.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.state_mut().cursors.place_at(377_300_000);
+    h.run_steps(3);
+    // Under the graph's own rect.
+    let top = h.state().rect.bottom();
+    let tracks = top..top + h.state().decode.tracks_height();
+    assert!(tracks.end - tracks.start > 20.0, "{tracks:?}");
+    // The line's dashes in the tracks, by their x.
+    let ink = palette().ink;
+    let dashes = |h: &Harness<'_, Dragging>| -> Vec<f32> {
+        (h.output().shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { points, stroke } if stroke.color == ink => {
+                    let y = points[0].y;
+                    let in_tracks = tracks.contains(&y) && s.clip_rect.y_range().contains(y);
+                    (in_tracks && points[0].x == points[1].x).then_some(points[0].x)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let xs = dashes(&h);
+    assert!(xs.len() > 2 && xs.iter().all(|x| *x == xs[0]), "{xs:?}");
+    let at = egui::pos2(xs[0], tracks.end - 6.0);
+    h.event(egui::Event::PointerMoved(at));
+    h.run_steps(3);
+    let icon = |h: &Harness<'_, Dragging>| h.output().platform_output.cursor_icon;
+    assert_eq!(icon(&h), egui::CursorIcon::ResizeHorizontal);
+    super::drag(&mut h, at, egui::vec2(60.0, 0.0), 6);
+    h.run_steps(3);
+    let to = h.state().cursors.ticks()[0].unwrap();
+    assert!(to > 377_310_000, "{to}");
+    assert_eq!(h.state().state.window, Window::At(window));
+    let moved = dashes(&h);
+    assert!(
+        (moved[0] - xs[0] - 60.0).abs() < 1.0,
+        "{} {}",
+        xs[0],
+        moved[0]
+    );
+    // Zoomed out, where a track counts its items and shows the pointer that zooms in on them, the
+    // cursor's is over it.
+    h.state_mut().state.window = Window::At(376_000_000..390_000_000);
+    h.run_steps(5);
+    let line = dashes(&h)[0];
+    let mut over = |x: f32| {
+        h.event(egui::Event::PointerMoved(egui::pos2(x, tracks.end - 6.0)));
+        h.run_steps(3);
+        icon(&h)
+    };
+    assert_eq!(over(line + 6.0), egui::CursorIcon::ZoomIn);
+    assert_eq!(over(line + 1.0), egui::CursorIcon::ResizeHorizontal);
+}

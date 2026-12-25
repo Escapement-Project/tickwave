@@ -152,6 +152,13 @@ Enter selects the decoded item under A. Read A, B and their time delta below the
 one period that long makes. Use Clear or press Escape with the plot focused to remove the cursors
 and selection.
 
+Drag a cursor by its line or its flag to move it. It snaps to the edges of the lane the pointer is
+on, or of any lane when you hold it by the flag, and Escape puts it back. With the plot focused,
+full stop takes A to the next edge and comma to the one before, and `>` and `<` do the same for B.
+They follow the lane you last placed or dragged a cursor on, and the window moves along when the
+edge is outside it. To go to a time, click A or B below the plot, type one, such as `12.4 ms`, and
+press Enter.
+
 ### Selecting a span
 
 Drag along the time axis, or Shift-drag on the plot or the decoded tracks, to select a span. With
@@ -175,6 +182,19 @@ somewhere in the span, in a gap, says how many gaps the span holds, since its co
 leave them out. A figure still being read shows "…". The panel stays as tall as its lines have made
 it until you close the recording, up to almost half the window, and scrolls past that. Copy, beside
 Clear, copies every line the readout shows.
+
+### From one channel's edge to another's
+
+With A on one edge and B on another, press "Every pair like this" beside Measurements. It finds every
+pair of edges like those two and gives how many there are, their shortest, median and longest time,
+and the edges in no pair, at the top of Measurements. It works as in the
+[web viewer](viewer.md#from-one-channels-edge-to-anothers), and in a merge you haven't saved too.
+
+### Saving a picture
+
+View → Save a picture… writes the plot as a PNG, with its decoded tracks, your cursors and the
+selection. It holds the rows the window shows, so make the window taller first if you want more of
+them. The panel beside the tracks and what the pointer adds are left out.
 
 ### Day and night
 

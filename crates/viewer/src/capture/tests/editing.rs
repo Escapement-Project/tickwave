@@ -592,7 +592,8 @@ fn a_notes_click_fills_the_form_and_a_rows_click_shows_it_in_the_plot() {
     );
 }
 
-const PLOT: &str = "Plot. ← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, Esc clears";
+const PLOT: &str = "Plot. ← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes it to the \
+    next edge, Esc clears";
 
 /// Edit opens the editor beside the plot and, pressed again, closes it; the Annotations
 /// panel has no Edit annotations… of its own.

@@ -676,7 +676,7 @@ test.describe("the identify view", () => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
     const readout = view.locator(".readout");
-    // The last row's middle, and the axis: every edge is between them, as in the drag below.
+    // The last row's middle: every edge is between them, as in the drag below.
     const row = box.y + box.height - 26 - 14;
     const [left, right] = [box.x + 70, box.x + box.width - 12];
     await page.mouse.click(left, row);
@@ -685,12 +685,14 @@ test.describe("the identify view", () => {
     // 7643 rising SWCLK edges, so 7642 periods; SWDIO's too.
     await expect(between("SWCLK")).toContainText("count 7,642");
     for (const name of ["SWCLK", "SWDIO"]) for (const word of ["count", "min", "median", "max", "clock"]) await expect(between(name)).toContainText(word);
-    // The selection over the same span gives SWCLK's figures alike.
-    const y = box.y + box.height - 10;
-    await page.mouse.move(left, y);
+    // The selection over the same span gives SWCLK's figures alike: with Shift, as a drag from a
+    // cursor moves it.
+    await page.keyboard.down("Shift");
+    await page.mouse.move(left, row);
     await page.mouse.down();
-    await page.mouse.move(right, y, { steps: 8 });
+    await page.mouse.move(right, row, { steps: 8 });
     await page.mouse.up();
+    await page.keyboard.up("Shift");
     const periods = readout.locator(".line", { hasText: "Periods of" });
     await expect(periods).toContainText("count 7,642");
     const figures = async (l: typeof periods) => {

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use escapement_tickwave_format::decode::{DecodeError, Footer, Index};
-use escapement_tickwave_format::header::{AnalogCoding, ChannelKind, Header, Op};
+use escapement_tickwave_format::header::{AnalogCoding, ChannelKind, Derived, Exact, Header, Op};
 use escapement_tickwave_format::model::{Break, Gap};
 use escapement_tickwave_format::samples::coding_name;
 use escapement_tickwave_import::drift;
@@ -143,6 +143,30 @@ impl Sizes {
 }
 
 /// What `info` prints of the recording `head` ends, `len` bytes long. It reads the index from
+/// Operand `a` as the scaled channel `d` takes it: its zero, then its factor.
+fn scaled(a: &str, d: &Derived) -> String {
+    let Some(terms) = d.terms() else {
+        return a.to_owned();
+    };
+    let ratio = |r: Exact| {
+        let sign = if r.num() < 0 { "−" } else { "" };
+        let num = r.num().unsigned_abs();
+        match r.den() {
+            1 => format!("{sign}{num}"),
+            den => format!("{sign}{num}/{den}"),
+        }
+    };
+    let (zero, factor) = (terms.zero(), ratio(terms.factor()));
+    match zero.num() {
+        0 => format!("{a} × {factor}"),
+        n if n < 0 => {
+            let up = Exact::new(-n, zero.den()).expect("positive");
+            format!("({a} + {}) × {factor}", ratio(up))
+        }
+        _ => format!("({a} − {}) × {factor}", ratio(zero)),
+    }
+}
+
 /// `input` a page at a time, and only `drift` reads blocks, holding the index whole to do so.
 fn write_info(
     out: &mut impl Write,
@@ -350,6 +374,10 @@ fn write_info(
         let of = match (&d.op, d.operands.as_slice()) {
             (Op::Multiply, [a, b]) if d.params.is_empty() => format!("{a} × {b}"),
             (Op::Subtract, [a, b]) if d.params.is_empty() => format!("{a} − {b}"),
+            (Op::Scale, [a]) if d.declared().known() => scaled(a, &d.declared()),
+            (Op::MultiplyScaled, [a, b]) if d.declared().known() => {
+                format!("{a} × {}", scaled(b, &d.declared()))
+            }
             (op, operands) => format!("{op}({})", operands.join(", ")),
         };
         writeln!(
@@ -493,7 +521,7 @@ fn describe_coding(coding: AnalogCoding) -> String {
 mod tests {
     use std::fs;
 
-    use escapement_tickwave_format::header::SourceHeader;
+    use escapement_tickwave_format::header::{Scale, SourceHeader};
     use escapement_tickwave_format::model::{Recording, SourceFormat};
     use escapement_tickwave_format::writer::WriteOptions;
     use escapement_tickwave_import::merge;
@@ -564,6 +592,19 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    /// A scaled channel reads as what works it out, its zero in its operand's unit.
+    #[test]
+    fn a_scaled_channel_reads_as_what_works_it_out() {
+        let by = |zero: (i64, i64), factor: (i64, i64)| {
+            let of = |(n, d)| Exact::new(n, d).unwrap();
+            let scale = Scale::new(of(factor), of(zero)).unwrap();
+            scaled("VSENSE", &Derived::scale("I", "A", "VSENSE", scale))
+        };
+        assert_eq!(by((0, 1), (1, 100)), "VSENSE × 1/100");
+        assert_eq!(by((5, 2), (-20, 1)), "(VSENSE − 5/2) × −20");
+        assert_eq!(by((-3, 1000), (1, 1)), "(VSENSE + 3/1000) × 1");
     }
 
     #[test]
@@ -647,7 +688,12 @@ mod tests {
         new.extend_from_slice(&json);
         new.extend_from_slice(&payload[8 + header_len..]);
         let mut edited = input.bytes[..at].to_vec();
-        escapement_tickwave_format::record::write_footer(&mut edited, 0, &new);
+        escapement_tickwave_format::record::write_footer(
+            &mut edited,
+            0,
+            &new,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
         let input = Counted {
             bytes: edited,
             reads: Default::default(),
@@ -990,7 +1036,12 @@ mod tests {
         new.extend_from_slice(&json);
         new.extend_from_slice(&payload[8 + header_len..]);
         let mut edited = file[..at].to_vec();
-        escapement_tickwave_format::record::write_footer(&mut edited, 0, &new);
+        escapement_tickwave_format::record::write_footer(
+            &mut edited,
+            0,
+            &new,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
 
         let input = Counted {
             bytes: edited,
@@ -1116,7 +1167,12 @@ mod tests {
         new.extend_from_slice(&json);
         new.extend_from_slice(&payload[8 + header_len..]);
         let mut edited = file[..at].to_vec();
-        record::write_footer(&mut edited, 0, &new);
+        record::write_footer(
+            &mut edited,
+            0,
+            &new,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
         let input = Counted {
             bytes: edited,
             reads: Default::default(),

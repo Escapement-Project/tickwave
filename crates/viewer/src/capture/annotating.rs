@@ -229,7 +229,7 @@ impl Annotating {
         }
         let (ask, name) = ask.unzip();
         let ctx = ui.ctx().clone();
-        (self.measure).ask(&ctx, viewer, ask, "tickwave measure", read_measure);
+        (self.measure).ask(&ctx, viewer, (ask, false), "tickwave measure", read_measure);
         let Some(name) = name else {
             return;
         };

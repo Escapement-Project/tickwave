@@ -250,8 +250,8 @@ impl Recutter {
         while let Some(event) = self.reader.next_event()? {
             let at = self.reader.record_at();
             if let Event::Declaration(d) = event {
-                let minor = self.reader.minor().expect("the preamble comes first");
-                if let Some(why) = Rewrite::of_minor(minor, DOING) {
+                let version = self.reader.version().expect("the preamble comes first");
+                if let Some(why) = Rewrite::of_minor(version.minor, DOING) {
                     return Err(why.into());
                 }
                 self.declare(*d)?;

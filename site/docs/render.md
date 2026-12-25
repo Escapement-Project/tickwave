@@ -6,7 +6,8 @@ decoded tracks and the annotations the viewer would show there. It writes an SVG
 it where a page can't run tickwave's elements, such as a README, a paper or a slide, or where a
 still figure says all the reader needs. Where the reader should move along the capture and read
 it, put the capture in the page instead
-([Publishing a recording](converter.md#publishing-a-recording)).
+([Publishing a recording](converter.md#publishing-a-recording)). For a quick picture of what's on
+your screen, both viewers can [save one](viewer.md#saving-a-picture).
 
 ![tickwave render's drawing of overlaid.tickwave, the whole 40 ms: the annotation "The load is on" over the rows from 10 ms to 25 ms; the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the I / P row, its key I and P, each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a lane of its own; and the time axis from 5 ms to 35 ms](img/render/rails-day.webp)
 

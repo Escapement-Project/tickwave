@@ -6,7 +6,9 @@ mod decoding;
 mod editing;
 mod navigating;
 mod opening;
+mod pairs;
 mod persistence;
+mod picture;
 mod readout;
 mod viewing;
 
@@ -152,12 +154,13 @@ impl Scene {
     /// Annotations panel, the capture.
     fn whole_output(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
         let palette = Palette::from_visuals(&self.ctx.style_of(egui::Theme::Light).visuals);
-        let input = egui::RawInput {
+        let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
             events,
             ..Default::default()
         };
         let (capture, ctx) = (&mut self.capture, &self.ctx);
+        capture.picture.before(&mut input);
         annotation_edit::tests::as_frame(|| {
             capture.poll_navigation();
             ctx.run_ui(input, |ui| {

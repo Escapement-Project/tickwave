@@ -22,7 +22,9 @@ use crate::model::{Break, Gap, Ratio};
 pub const MAGIC: [u8; 8] = *b"\x89TKW\r\n\x1a\n";
 pub const TRAILER_MAGIC: [u8; 8] = *b"\x89TKWEND\n";
 pub const MAJOR: u16 = 1;
-pub const MINOR: u16 = 0;
+/// The latest minor version this library reads. A writer states the least one that has what a
+/// recording holds (`Preamble::stating`).
+pub const MINOR: u16 = 1;
 pub const PREAMBLE_LEN: usize = 12;
 pub const TRAILER_LEN: usize = 24;
 pub const LEVEL_BIT: u32 = 1 << 31;
@@ -51,10 +53,14 @@ pub struct Preamble {
 }
 
 impl Preamble {
-    pub const CURRENT: Preamble = Preamble {
-        major: MAJOR,
-        minor: MINOR,
-    };
+    /// The version of a recording of these derived channels: 1.0, which every reader reads whole,
+    /// where they need no later one.
+    pub fn stating(derived: &[Derived]) -> Self {
+        Self {
+            major: MAJOR,
+            minor: derived.iter().map(|d| d.op.minor()).max().unwrap_or(0),
+        }
+    }
 
     pub fn to_bytes(self) -> [u8; PREAMBLE_LEN] {
         let mut out = [0; PREAMBLE_LEN];
@@ -283,6 +289,10 @@ pub enum Op {
     Multiply,
     /// `a − b`.
     Subtract,
+    /// `(a − zero) × factor`, of `Scale`'s terms.
+    Scale,
+    /// `a ×` what `Scale` makes of `b`.
+    MultiplyScaled,
     Other(String),
 }
 
@@ -291,7 +301,26 @@ impl Op {
         match self {
             Op::Multiply => "multiply",
             Op::Subtract => "subtract",
+            Op::Scale => "scale",
+            Op::MultiplyScaled => "multiply-scaled",
             Op::Other(name) => name,
+        }
+    }
+
+    /// The minor version that defines it; 0 for one this version doesn't know.
+    fn minor(&self) -> u16 {
+        match self {
+            Op::Multiply | Op::Subtract | Op::Other(_) => 0,
+            Op::Scale | Op::MultiplyScaled => 1,
+        }
+    }
+
+    /// How many operands it takes, for one this version defines.
+    pub fn takes(&self) -> Option<usize> {
+        match self {
+            Op::Scale => Some(1),
+            Op::Multiply | Op::Subtract | Op::MultiplyScaled => Some(2),
+            Op::Other(_) => None,
         }
     }
 }
@@ -301,6 +330,8 @@ impl From<String> for Op {
         match name.as_str() {
             "multiply" => Op::Multiply,
             "subtract" => Op::Subtract,
+            "scale" => Op::Scale,
+            "multiply-scaled" => Op::MultiplyScaled,
             _ => Op::Other(name),
         }
     }
@@ -321,6 +352,99 @@ impl fmt::Display for Op {
     }
 }
 
+/// What `"scale"` does to an operand: `(x − zero) × factor`, as a sensor's output in volts gives
+/// the current it measures. Both are in lowest terms of magnitudes below 2^53, and neither is 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scale {
+    factor: Exact,
+    zero: Option<Exact>,
+}
+
+const FACTOR: &str = "factor";
+const ZERO: &str = "zero";
+
+impl Scale {
+    /// None where `factor` is 0, or a term passes 2^53 in lowest terms. A `zero` of 0 is none.
+    pub fn new(factor: Exact, zero: Exact) -> Option<Self> {
+        let of = |e: Exact| Exact::lowest(e.num.into(), e.den.into());
+        let (factor, zero) = (of(factor)?, of(zero)?);
+        (factor.num != 0).then_some(Self {
+            factor,
+            zero: (zero.num != 0).then_some(zero),
+        })
+    }
+
+    /// The result's unit for one of the operand's; negative where they run opposite ways.
+    pub fn factor(&self) -> Exact {
+        self.factor
+    }
+
+    /// The operand's value that gives 0, in its unit.
+    pub fn zero(&self) -> Exact {
+        self.zero.unwrap_or(Exact::ZERO)
+    }
+
+    /// The terms `params` state; None where one is missing, malformed or not `"scale"`'s.
+    fn read(params: &BTreeMap<String, String>) -> Option<Self> {
+        let known = params.keys().all(|k| k == FACTOR || k == ZERO);
+        let factor = Exact::read(params.get(FACTOR)?)?;
+        let zero = params.get(ZERO).map(|z| Exact::read(z).ok_or(()));
+        known.then_some(Self {
+            factor,
+            zero: zero.transpose().ok()?,
+        })
+    }
+
+    fn params(&self) -> BTreeMap<String, String> {
+        let text = |e: Exact| format!("{}/{}", e.num, e.den);
+        let zero = self.zero.map(|z| (ZERO.to_owned(), text(z)));
+        ([(FACTOR.to_owned(), text(self.factor))]
+            .into_iter()
+            .chain(zero))
+        .collect()
+    }
+
+    /// `x`, an operand's value, scaled: each step in f64, rounded once.
+    #[inline]
+    pub fn value(&self, x: f64) -> f64 {
+        self.factor.times(match self.zero {
+            Some(z) => x - z.num as f64 / z.den as f64,
+            None => x,
+        })
+    }
+
+    /// An `int` channel's codes under the scaled channel's scale and offset, exactly; None where a
+    /// term passes 2^53.
+    pub fn of_codes(&self, int: IntCoding) -> Option<IntCoding> {
+        let wide = |e: Exact| (i128::from(e.num), i128::from(e.den));
+        let ((p, q), (o, od), (z, zd)) = (wide(self.factor), wide(int.offset()), wide(self.zero()));
+        let (s, sd) = wide(int.scale());
+        let from_zero = lowest(o * zd - z * od, od * zd);
+        let offset = times((from_zero.0, from_zero.1), (p, q))?;
+        Some(IntCoding {
+            scale: Some(times((s, sd), (p, q))?),
+            offset: (offset.num != 0).then_some(offset),
+            ..int
+        })
+    }
+}
+
+/// `num / den`, `den` positive, in lowest terms.
+fn lowest(num: i128, den: i128) -> (i128, i128) {
+    let (mut a, mut b) = (num.unsigned_abs(), den.unsigned_abs());
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    (num / a as i128, den / a as i128)
+}
+
+/// The product of two ratios, reduced across before it is multiplied, since the terms' own product
+/// can pass 128 bits; None where a term of the result passes 2^53.
+fn times((a, b): (i128, i128), (c, d): (i128, i128)) -> Option<Exact> {
+    let ((a, d), (c, b)) = (lowest(a, d), lowest(c, b));
+    Exact::lowest(a.checked_mul(c)?, b.checked_mul(d)?)
+}
+
 /// A channel computed from analog channels, which blocks do not store: FORMAT.md's derived
 /// channels.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,10 +454,9 @@ pub struct Derived {
     #[serde(default)]
     pub unit: String,
     pub op: Op,
-    /// The channels it is computed from, by name, in order: two for the operations this version
-    /// defines.
+    /// The channels it is computed from, by name, in order: as many as `Op::takes`.
     pub operands: Vec<String>,
-    /// An operation's further terms; none for the operations this version defines.
+    /// An operation's further terms: `Scale`'s, for one that takes them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, String>,
     #[serde(
@@ -349,20 +472,37 @@ pub struct Derived {
 impl Derived {
     /// `a × b`, as power is current times voltage.
     pub fn multiply(name: &str, unit: &str, a: &str, b: &str) -> Self {
-        Self::of(Op::Multiply, name, unit, a, b)
+        Self::of(Op::Multiply, name, unit, &[a, b])
     }
 
     /// `a − b`, as a differential probe's two inputs give one signal.
     pub fn subtract(name: &str, unit: &str, a: &str, b: &str) -> Self {
-        Self::of(Op::Subtract, name, unit, a, b)
+        Self::of(Op::Subtract, name, unit, &[a, b])
     }
 
-    fn of(op: Op, name: &str, unit: &str, a: &str, b: &str) -> Self {
+    /// `a` through `scale`, as a sensor's output gives what it measures.
+    pub fn scale(name: &str, unit: &str, a: &str, scale: Scale) -> Self {
+        Self {
+            params: scale.params(),
+            ..Self::of(Op::Scale, name, unit, &[a])
+        }
+    }
+
+    /// `a × b` with `b` through `scale` first, as power is a voltage times the current a sensor
+    /// gives as another voltage.
+    pub fn multiply_scaled(name: &str, unit: &str, a: &str, b: &str, scale: Scale) -> Self {
+        Self {
+            params: scale.params(),
+            ..Self::of(Op::MultiplyScaled, name, unit, &[a, b])
+        }
+    }
+
+    fn of(op: Op, name: &str, unit: &str, operands: &[&str]) -> Self {
         Self {
             name: name.into(),
             unit: unit.into(),
             op,
-            operands: vec![a.into(), b.into()],
+            operands: operands.iter().map(|&o| o.into()).collect(),
             params: BTreeMap::new(),
             significant: None,
             requires: Vec::new(),
@@ -377,19 +517,37 @@ impl Derived {
     }
 
     /// Whether this version knows how to compute it, from its own entry: an operation it
-    /// defines, given no `params`, and no `requires`. Its operands must be available too.
+    /// defines, given the `params` it takes and no other, and no `requires`. Its operands must be
+    /// available too.
     pub fn known(&self) -> bool {
-        matches!(self.op, Op::Multiply | Op::Subtract)
-            && self.params.is_empty()
-            && self.requires.is_empty()
+        self.requires.is_empty()
+            && match self.op {
+                Op::Multiply | Op::Subtract => self.params.is_empty(),
+                Op::Scale | Op::MultiplyScaled => self.terms().is_some(),
+                Op::Other(_) => false,
+            }
     }
 
-    /// Its two operands, for an operation this version defines.
-    pub fn pair(&self) -> Option<[&str; 2]> {
-        match self.operands.as_slice() {
-            [a, b] => Some([a, b]),
-            _ => None,
+    /// The terms its `params` state, for an operation that takes `Scale`'s.
+    pub fn terms(&self) -> Option<Scale> {
+        match self.op {
+            Op::Scale | Op::MultiplyScaled => Scale::read(&self.params),
+            Op::Multiply | Op::Subtract | Op::Other(_) => None,
         }
+    }
+
+    /// Its operands, for an operation this version defines: one alone is both, as a channel
+    /// multiplied by itself is.
+    pub fn pair(&self) -> Option<[&str; 2]> {
+        pair(&self.op, &self.operands)
+    }
+}
+
+fn pair<'a>(op: &Op, operands: &'a [String]) -> Option<[&'a str; 2]> {
+    match (op.takes()?, operands) {
+        (1, [a]) => Some([a, a]),
+        (2, [a, b]) => Some([a, b]),
+        _ => None,
     }
 }
 
@@ -417,6 +575,11 @@ pub struct DerivedHeader {
 }
 
 impl DerivedHeader {
+    /// `Derived::pair`.
+    pub fn pair(&self) -> Option<[&str; 2]> {
+        pair(&self.op, &self.operands)
+    }
+
     pub fn declared(&self) -> Derived {
         Derived {
             name: self.name.clone(),
@@ -879,6 +1042,36 @@ impl Exact {
         crate::mapping::gcd(self.num.unsigned_abs(), self.den as u64) == 1
     }
 
+    /// `num / den` in lowest terms; None unless `den` is positive and both terms' magnitudes are
+    /// below 2^53.
+    pub fn lowest(num: i128, den: i128) -> Option<Self> {
+        if den <= 0 {
+            return None;
+        }
+        let (num, den) = lowest(num, den);
+        let safe = |t: i128| t.unsigned_abs() < u128::from(JSON_SAFE);
+        (safe(num) && safe(den)).then_some(Self {
+            num: num as i64,
+            den: den as i64,
+        })
+    }
+
+    /// A ratio as `params` hold one, `"p/q"`: decimal integers in lowest terms and below 2^53,
+    /// neither 0 nor with a leading zero, and no sign but `p`'s `-`.
+    fn read(text: &str) -> Option<Self> {
+        let (p, q) = text.split_once('/')?;
+        let term = |t: &str| {
+            let digits = t.bytes().all(|b| b.is_ascii_digit()) && !t.starts_with('0');
+            digits.then(|| t.parse::<i64>().ok()).flatten()
+        };
+        let num = match p.strip_prefix('-') {
+            Some(p) => -term(p)?,
+            None => term(p)?,
+        };
+        let read = Self::new(num, term(q)?)?;
+        (Self::lowest(num.into(), read.den.into()) == Some(read)).then_some(read)
+    }
+
     /// `x × num / den` in f64, each step rounded once: multiplied by the numerator, then divided
     /// by the denominator.
     #[inline]
@@ -972,7 +1165,13 @@ impl IntCoding {
     /// of a derived channel multiplies them.
     #[inline]
     pub fn value(&self, code: i128) -> f64 {
-        let scaled = self.scale().times(code as f64);
+        self.scaled(code as f64)
+    }
+
+    /// `x`, a code or a mean of them, as `value` takes a code.
+    #[inline]
+    pub fn scaled(&self, x: f64) -> f64 {
+        let scaled = self.scale().times(x);
         match self.offset {
             Some(o) => scaled + o.num as f64 / o.den as f64,
             None => scaled,
