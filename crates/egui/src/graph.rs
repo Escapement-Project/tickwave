@@ -997,6 +997,9 @@ pub struct Shown {
     pub persistence: Option<Folded>,
     /// The note clicked in the lane of notes in that frame, which the graph shows.
     pub clicked_note: Option<ClickedNote>,
+    /// The channels of the row clicked with the secondary button in that frame, on its name, its
+    /// scale or its plot, for a menu of the host's: one, or an overlaid row's in its order.
+    pub menu_row: Option<Vec<usize>>,
     /// What a grip, a bar or a key changed in that frame, with `Graph::shaping`: a frame that
     /// both moves a row's channel and its row says it reordered it.
     pub shape_change: Option<ShapeChange>,
@@ -1043,6 +1046,7 @@ impl Shown {
             cursor_span: None,
             scales: Vec::new(),
             clicked_note: None,
+            menu_row: None,
             shape_change: None,
             last_trim: None,
             marks: [None, None],
@@ -2078,6 +2082,21 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// The channels of the row at `y`.
+    fn channels_at(&self, layout: &Layout, y: f32) -> Option<Vec<usize>> {
+        let row = (layout.order.iter()).find(|&&r| layout.row(r).y_range().contains(y))?;
+        Some(match *row {
+            Row::Lane(k) => vec![self.lanes[k]],
+            Row::Trace(i) => {
+                let channels: Vec<usize> = self.trace_channels().collect();
+                match layout.overlaid_of(i) {
+                    Some(o) => o.traces.iter().map(|&(t, _)| channels[t]).collect(),
+                    None => vec![channels[i]],
+                }
+            }
+        })
+    }
+
     /// The digital channels shown, in the order drawn.
     fn digital_rows(&self, layout: &Layout, facts: &Facts) -> Vec<usize> {
         let digital =
@@ -3047,6 +3066,9 @@ impl Widget for Graph<'_> {
             self.scale_gestures(ui, &frame, &scales, &traces, &view, &mut memory);
         }
         let axis_drag = scales.iter().position(|(_, s)| s.dragged());
+        let menu_row = (scales.iter().map(|(_, s)| s).chain([&response]))
+            .find(|r| r.secondary_clicked())
+            .and_then(|r| self.channels_at(&layout, r.interact_pointer_pos()?.y));
         // A press takes the focus, as a browser gives it, so the keys work after a click. A drag
         // from the tracks is the plot's too; a click there is the track's (`decode::tracked`).
         let from_live = matches!(memory.drag, Some(Drag::Live));
@@ -3361,6 +3383,7 @@ impl Widget for Graph<'_> {
                 .map(|(_, s)| s.rect)
                 .collect(),
             clicked_note,
+            menu_row,
             shape_change,
             last_trim: memory.last_trim.as_ref().map(|t| t.channel),
             marks: ticks,
