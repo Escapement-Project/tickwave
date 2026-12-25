@@ -6,8 +6,9 @@ use crate::{
     contract,
     output::{FieldId, Id, SeqId, Span, Tick},
     schema::{
-        CONTRACT, Decimal, Definition, InputId, LinesId, Name, PortDecl, Resolved, SchemaError,
-        Setting, SettingDecl, SettingId, SettingType, TickLength, Time, UpstreamDecl, WrongLines,
+        CONTRACT, Decimal, Definition, InputId, LinesId, Name, PULSE_AT_LEAST, PortDecl, Resolved,
+        SchemaError, Setting, SettingDecl, SettingId, SettingType, TickLength, Time, UpstreamDecl,
+        WrongLines,
     },
     store::{Closed, Item, Seen, Store},
 };
@@ -18,6 +19,7 @@ mod carried;
 #[cfg(feature = "record")]
 mod data;
 mod lines;
+mod steady;
 mod window;
 
 use carried::Hand;
@@ -146,6 +148,7 @@ pub struct Bound {
     lines: Vec<LineSet>,
     input: InputId,
     tick: Option<TickLength>,
+    pulse_at_least: Tick,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -250,12 +253,18 @@ impl Bound {
             };
             settings.push(held.ok_or_else(|| BindError::SettingValue(d.name.clone()))?);
         }
+        let of_pulses = (def.settings.iter()).position(|d| d.name == PULSE_AT_LEAST);
+        let pulse_at_least = match of_pulses.map(|k| &settings[k]) {
+            Some(&Held::Ticks(ticks)) => ticks,
+            _ => 0,
+        };
         Ok(Self {
             settings,
             ports,
             lines,
             input,
             tick,
+            pulse_at_least,
         })
     }
 
@@ -326,6 +335,11 @@ impl Bound {
     /// analysis's is its chain's wire analysis's.
     pub fn tick(&self) -> Option<TickLength> {
         self.tick
+    }
+
+    /// The fewest ticks a pulse on one of its lines lasts, for the decoder to be given it.
+    pub(crate) fn pulse_at_least(&self) -> Tick {
+        self.pulse_at_least
     }
 
     /// Whether port `p` has a channel. A stacked analysis has none.

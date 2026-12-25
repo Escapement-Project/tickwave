@@ -4700,7 +4700,14 @@ fn an_added_tables_settings_start_at_their_defaults_and_are_taken_as_typed() {
     let form = swd["settings"][0].as_array().unwrap();
     let names: Vec<&str> = form.iter().map(|x| x["name"].as_str().unwrap()).collect();
     let labels: Vec<&str> = form.iter().map(|x| x["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["Turnaround cycles", "Overrun detection"]);
+    assert_eq!(
+        labels,
+        [
+            "Turnaround cycles",
+            "Overrun detection",
+            "Ignore pulses under"
+        ]
+    );
     assert!(
         names.contains(&"turnaround") && names.contains(&"orundetect"),
         "{names:?}"

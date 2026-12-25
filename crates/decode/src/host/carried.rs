@@ -43,7 +43,10 @@ impl Hand {
     }
 }
 
-/// A decoder as a host adds it: its definition, and what makes its runs.
+/// A decoder as a host adds it: its definition, and what makes its runs. The definition of one that
+/// reads the wire has the host's own setting after the decoder's ([`PULSE_AT_LEAST`]).
+///
+/// [`PULSE_AT_LEAST`]: crate::PULSE_AT_LEAST
 #[derive(Clone)]
 pub struct Factory {
     definition: Arc<Definition>,
@@ -92,8 +95,12 @@ impl Factory {
         definition: impl Into<Arc<Definition>>,
         make: impl Fn(&Bound, Option<Tick>) -> Hand + Send + Sync + 'static,
     ) -> Self {
+        let mut definition = definition.into();
+        if definition.wants_pulse_at_least() {
+            Arc::make_mut(&mut definition).take_pulse_at_least();
+        }
         Self {
-            definition: definition.into(),
+            definition,
             make: Arc::new(make),
         }
     }
@@ -101,7 +108,13 @@ impl Factory {
     fn on_wire(definition: Definition, run: MakeWire) -> Self {
         Self::new(definition, move |bound, from| {
             let run = run(bound, from).unwrap_or_else(|why| Box::new(Unfit(why)));
-            Hand::Wire(Box::new(Lines::new(run, &bound.ports, from.unwrap_or(0))))
+            let least = bound.pulse_at_least();
+            Hand::Wire(Box::new(Lines::new(
+                run,
+                &bound.ports,
+                least,
+                from.unwrap_or(0),
+            )))
         })
     }
 

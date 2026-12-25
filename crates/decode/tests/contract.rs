@@ -8,9 +8,9 @@ use escapement_tickwave_decode::{
     AnalysisId, BindError, Binding, Bound, Breach, Cause, Checkpoint, CheckpointError, Cut, CutBy,
     Definition, Edge, EdgeDecoder, Element, Factory, FieldId, Got, Host, HostOptions, Id,
     InputSpec, ItemFault, Keeping, KindId, LINES_AT_MOST, LinkId, Mismatch, Mode, Need, Out,
-    PortDecl, Reason, Ref, Refusal, Refused, Role, SeqId, SettingDecl, SettingId, Source,
-    SourceError, Span, StackedDecoder, Status, Stop, StopReason, Tick, UpstreamDecl, Val, Value,
-    Window, Wire, WireDecoder, name,
+    PULSE_AT_LEAST, PortDecl, Reason, Ref, Refusal, Refused, Role, SeqId, Setting, SettingDecl,
+    SettingId, Source, SourceError, Span, StackedDecoder, Status, Stop, StopReason, Tick,
+    TickLength, Time, UpstreamDecl, Val, Value, Window, Wire, WireDecoder, name,
 };
 use std::sync::{Arc, Mutex};
 
@@ -56,6 +56,13 @@ impl Source for Lines {
 
     fn ports(&self) -> Vec<bool> {
         vec![true; self.lines.len()]
+    }
+
+    fn tick(&self) -> Option<TickLength> {
+        Some(TickLength {
+            num: 1,
+            den: 1_000_000_000,
+        })
     }
 
     fn fork(&self) -> Option<Box<dyn Source>> {
@@ -1934,6 +1941,266 @@ fn a_read_that_fails_or_tells_nothing_is_made_again() {
     let (again, failed) = of(Box::new(Fails(lines, 0)));
     assert!(failed > 5, "{failed}");
     assert_eq!(again, whole);
+}
+
+// ---- Short pulses --------------------------------------------------------------------------------
+
+fn at_least(ns: u64) -> [(&'static str, Setting); 1] {
+    [(PULSE_AT_LEAST, Setting::Time(Time::ns(ns)))]
+}
+
+/// What a decoder of `lines` is told where a line changes level only to hold the new one for `least`
+/// ticks, worked out a tick at a time.
+fn told_steady(lines: &[common::Line], least: Tick) -> Vec<String> {
+    let end = lines[0].end;
+    let gap = |l: &common::Line, t: Tick| l.gaps.iter().any(|g| g.start <= t && t < g.end);
+    let known = |t: Tick| (0..end).contains(&t) && !lines.iter().any(|l| gap(l, t));
+    let level = |l: &common::Line, t: Tick| {
+        l.initial ^ (l.edges.iter().filter(|&&e| e <= t).count() % 2 == 1)
+    };
+    let mut said = vec![];
+    if !known(0) {
+        said.push("cut 0".into());
+    }
+    let mut given = vec![];
+    for t in 0..=end {
+        match (known(t - 1), known(t)) {
+            (false, true) => {
+                said.push(format!("begins {t}"));
+                given = lines.iter().map(|l| level(l, t)).collect();
+            }
+            (true, false) => said.push(format!("cut {t}")),
+            (true, true) => {
+                let mut changed = 0;
+                for (k, l) in lines.iter().enumerate() {
+                    let now = level(l, t);
+                    // Held for as long, or cut before the recording shows it wasn't.
+                    let mut on = (t..t + least).take_while(|&u| known(u));
+                    if now != given[k] && level(l, t - 1) != now && on.all(|u| level(l, u) == now) {
+                        given[k] = now;
+                        changed |= 1 << k;
+                    }
+                }
+                let after: u64 = (given.iter().enumerate())
+                    .map(|(k, &l)| u64::from(l) << k)
+                    .sum();
+                if changed != 0 {
+                    said.push(format!("edge {t}: {}", after << 4 | changed));
+                }
+            }
+            _ => {}
+        }
+    }
+    said
+}
+
+/// What `Tells` is told of `lines`, `most` ticks a read, behind a `least` of so many ticks. It goes
+/// on from a checkpoint after each step that took any where `restored`.
+fn told_behind(lines: &[common::Line], least: u64, most: usize, restored: bool) -> Vec<String> {
+    let mut h = Host::default();
+    let input = InputSpec::Wire {
+        source: Box::new(Lines {
+            lines: lines.to_vec(),
+            most,
+        }),
+        local: None,
+    };
+    let tells = Factory::edges::<Tells>();
+    let a = h.add(name("tells"), tells, input, &at_least(least), all());
+    let a = a.unwrap();
+    let (mut steps, mut last) = (0, Tick::MIN);
+    while h.step().unwrap() {
+        steps += 1;
+        assert!(steps < 2_000, "it goes nowhere");
+        // A checkpoint holds nothing of a change still to be judged, which is read again.
+        if restored && h.consumed(a) > last {
+            last = h.consumed(a);
+            let cut = h.checkpoint(a).unwrap();
+            h.restore(&cut).unwrap();
+        }
+    }
+    assert_eq!((h.stopped(a), h.finished(a)), (None, Some(lines[0].end)));
+    said(&h, a)
+}
+
+#[test]
+fn a_decoder_is_given_no_pulse_too_short() {
+    let mut r = fastrand::Rng::with_seed(23);
+    let (mut fewer, mut same) = (0, 0);
+    for case in 0..400 {
+        let end = r.i64(20..200);
+        let odds = [20, 60, 128][r.usize(..3)];
+        let lines: Vec<common::Line> = (0..2)
+            .map(|_| {
+                let mut gaps: Vec<(Tick, Tick)> = vec![];
+                let mut at = r.i64(1..60);
+                while at < end - 2 && r.u8(..) < 120 {
+                    let to = (at + r.i64(1..30)).min(end - 1);
+                    gaps.push((at, to));
+                    at = to + r.i64(1..60);
+                }
+                let ends = |t: Tick| gaps.iter().any(|g| g.0 == t || g.1 == t);
+                let edges = (1..end).filter(|&t| r.u8(..) < odds && !ends(t));
+                line(edges.collect::<Vec<_>>(), &gaps, end)
+            })
+            .collect();
+        let without = told(&lines);
+        for least in [0, 1, 2, 3, 7, 40, 1_000] {
+            let want = told_steady(&lines, least);
+            if least < 2 {
+                assert_eq!(want, without, "no pulse is that short");
+            }
+            fewer += usize::from(want.len() < without.len());
+            same += usize::from(want == without);
+            for (most, restored) in READS.into_iter().flat_map(|n| [(n, false), (n, true)]) {
+                assert_eq!(
+                    told_behind(&lines, least as u64, most, restored),
+                    want,
+                    "case {case}, {least} at least, {most} at a time, restored {restored}: {:?}",
+                    lines_text(&lines)
+                );
+            }
+        }
+    }
+    assert!(
+        fewer > 1_000 && same > 800,
+        "{fewer} fewer, {same} the same"
+    );
+}
+
+/// Says line 0's level at an edge and so many ticks after it, where its frame ends: between two
+/// edges, and maybe inside a pulse it isn't given.
+struct Later;
+
+impl WireDecoder for Later {
+    type State = ();
+    type Frame<'a> = (Tick, u64);
+
+    fn definition() -> Definition {
+        Tells::definition()
+    }
+
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
+    }
+
+    fn start(&self, _: Option<Tick>) {}
+
+    fn read(&self, (): &(), wire: &mut Wire<'_>) -> Result<Self::Frame<'_>, Stop> {
+        let e = wire.next()?;
+        let later = wire.level_at(0, e.at + 4)?;
+        Ok((e.at, u64::from(e.after(0)) | u64::from(later) << 1))
+    }
+
+    fn take(&self, (): &mut (), (at, levels): Self::Frame<'_>, out: &mut Out<'_>) {
+        let mut item = out.item(FRAME, at);
+        item.set(V, Val::Word(levels));
+        item.close(at);
+    }
+
+    fn cut(&self, (): &mut (), _: Cut, _: &mut Out<'_>) {}
+}
+
+#[test]
+fn a_decoder_goes_on_from_inside_a_pulse_it_is_not_given() {
+    let mut r = fastrand::Rng::with_seed(31);
+    let mut inside = 0;
+    for case in 0..300 {
+        let end = r.i64(50..400);
+        let edges = (1..end).filter(|_| r.u8(..) < 50).collect::<Vec<_>>();
+        let of = line(edges, &[], end);
+        let mut run = |most, restored| {
+            let mut h = Host::default();
+            let lines = vec![of.clone(), line([], &[], end)];
+            let source = Box::new(Lines { lines, most });
+            let input = InputSpec::Wire {
+                source,
+                local: None,
+            };
+            let later = Factory::frames::<Later>();
+            let a = h.add(name("later"), later, input, &at_least(3), all());
+            let (a, mut last) = (a.unwrap(), Tick::MIN);
+            while h.step().unwrap() {
+                let at = h.consumed(a);
+                if restored && at > last && h.finished(a).is_none() {
+                    last = at;
+                    let cut = h.checkpoint(a).unwrap();
+                    h.restore(&cut).unwrap();
+                    let short = |w: &[Tick]| w[0] < at && at < w[1] && w[1] - w[0] < 3;
+                    inside += usize::from(of.edges.windows(2).any(short));
+                }
+            }
+            said(&h, a)
+        };
+        let whole = run(1 << 20, false);
+        for most in [3, 5, 17] {
+            assert_eq!(run(most, true), whole, "case {case}, {most} at a time");
+        }
+    }
+    assert!(inside > 100, "{inside}");
+}
+
+#[test]
+fn a_pulse_is_short_by_what_the_recording_shows_of_it() {
+    let one = |edges: &[Tick], gaps: &[(Tick, Tick)]| {
+        let of = line(edges.iter().copied(), gaps, 100);
+        let told = told_behind(&[of, line([], &[], 100)], 5, 50, false);
+        let edges = told.iter().filter_map(|t| t.strip_prefix("edge "));
+        edges.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let (up, down) = (|t: Tick| format!("{t}: 17"), |t: Tick| format!("{t}: 1"));
+    assert_eq!(one(&[20, 24], &[]), [""; 0], "4 ticks");
+    assert_eq!(one(&[20, 25], &[]), [up(20), down(25)], "5 ticks");
+    let bounces = one(&[20, 22, 23, 26, 27, 60, 61, 63], &[]);
+    assert_eq!(bounces, [up(27), down(63)], "from where it holds");
+    let twice = one(&[20, 40, 41, 60], &[]);
+    assert_eq!(twice, [up(20), down(60)], "low for a tick");
+    // What a gap or the recording's end cuts may have gone on.
+    assert_eq!(one(&[20, 60, 97], &[]), [up(20), down(60), up(97)]);
+    assert_eq!(one(&[38], &[(40, 50)]), [up(38)]);
+    assert_eq!(one(&[51], &[(40, 50)]), [up(51)], "low from a gap's end");
+}
+
+#[test]
+fn a_time_is_held_as_the_fewest_ticks_that_last_as_long() {
+    // 32 MHz.
+    let tick = TickLength {
+        num: 1,
+        den: 32_000_000,
+    };
+    let held = |t: &str| {
+        let mut h = Host::default();
+        let on = common::on_wire(common::Nothing(vec![true; 2], Some(tick)));
+        let given = [(PULSE_AT_LEAST, Setting::Name(t.to_owned().into()))];
+        let a = h.add(name("a"), Factory::edges::<Tells>(), on, &given, vec![]);
+        let settings = h.settings(a.unwrap()).clone();
+        let own = Tells::definition().settings.len();
+        settings.time(SettingId(own as u16))
+    };
+    let of = ["0 ns", "20 ns", "31.25 ns", "31.251 ns", "40 ns", "62.5 ns"];
+    assert_eq!(of.map(held), [0, 1, 1, 2, 2, 2].map(Ok));
+}
+
+#[test]
+fn only_a_decoder_of_the_wire_ignores_short_pulses() {
+    let has = |f: &Factory| (f.definition().settings.iter()).any(|s| s.name == PULSE_AT_LEAST);
+    assert!(has(&Factory::edges::<Tells>()) && has(&Factory::frames::<TellsFrames>()));
+    let mut h = Host::default();
+    let two = |n| common::on_wire(common::Nothing(vec![true; 2], n));
+    let a = h.add(
+        name("a"),
+        Factory::edges::<Tells>(),
+        two(None),
+        &at_least(9),
+        vec![],
+    );
+    assert!(matches!(a, Err(BindError::NoTick(_))), "{a:?}");
+    let up = common::on_wire(common::Nothing(vec![true], None));
+    let w = common::swallow(&mut h, "w", common::toy(), up, &[]).unwrap();
+    let input = UpstreamDecl::new("in", Mode::Whole).with_kinds(["frame"]);
+    let def = common::stacked("s", common::toy_schema(), input);
+    let s = common::swallow(&mut h, "s", def, InputSpec::Upstream(w), &at_least(9));
+    assert!(matches!(s, Err(BindError::UnknownSetting(_))), "{s:?}");
 }
 
 // ---- Binding and checkpoints ---------------------------------------------------------------------

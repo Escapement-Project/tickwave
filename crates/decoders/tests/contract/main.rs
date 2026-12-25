@@ -16,7 +16,8 @@ use common::*;
 use escapement_tickwave_decode::recipe::{Entry, Recipe};
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Breach, Cut, Definition, Factory, Host, HostOptions, InputSpec, Item,
-    Keeping, Out, Setting, Span, Status, Stop, Tick, Time, Wire, WireDecoder, record,
+    Keeping, Out, PULSE_AT_LEAST, Setting, Span, Status, Stop, Tick, Time, Wire, WireDecoder,
+    record,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{
@@ -110,17 +111,34 @@ fn window_agrees(
     n
 }
 
-/// The seeds to run, `seeds` of them where `FROM` and `TO` don't say.
-fn seeds_of(seeds: u64) -> std::ops::Range<u64> {
+/// The seeds to run, `seeds` where `FROM` and `TO` don't say.
+fn seeds_of(seeds: std::ops::Range<u64>) -> std::ops::Range<u64> {
     let of = |name: &str| std::env::var(name).ok().and_then(|v| v.parse().ok());
-    of("FROM").unwrap_or(0)..of("TO").unwrap_or(seeds)
+    of("FROM").unwrap_or(seeds.start)..of("TO").unwrap_or(seeds.end)
 }
 
-/// Runs `seeds` wires of `wire` through the stack `stack` gives, whole, in windows and restored. How
-/// many items each of its decoders gave.
+/// Runs `seeds` wires of `wire` through the stack `stack` gives, whole, in windows and restored, and
+/// a third as many more with short pulses put in and ignored. How many items each of its decoders gave
+/// of the first.
 fn holds(
     what: &str,
     seeds: u64,
+    wire: fn(&mut fastrand::Rng) -> Wires,
+    stack: fn(&mut fastrand::Rng) -> Stack,
+) -> Vec<usize> {
+    let n = holds_each(what, 0..seeds, 0, wire, stack);
+    let ignoring = format!("{what}, short pulses ignored");
+    let more = seeds..seeds + seeds.div_ceil(3);
+    holds_each(&ignoring, more, 6, wire, stack);
+    n
+}
+
+/// `holds`, each wire with pulses put in where `least` isn't 0, and those shorter than some ticks up
+/// to so many ignored.
+fn holds_each(
+    what: &str,
+    seeds: std::ops::Range<u64>,
+    least: Tick,
     wire: fn(&mut fastrand::Rng) -> Wires,
     stack: fn(&mut fastrand::Rng) -> Stack,
 ) -> Vec<usize> {
@@ -128,15 +146,25 @@ fn holds(
     let (mut n, mut in_windows, mut restored) = (vec![], 0, 0);
     for seed in seeds {
         let mut r = fastrand::Rng::with_seed(seed);
+        let (mut of, mut ignored) = (wire(&mut r), None);
+        if least > 0 {
+            let least = r.i64(2..=least);
+            of = pulsed(&mut r, of, least);
+            ignored = Some((PULSE_AT_LEAST, ns(least as u64)));
+        }
         let w = Few {
-            of: wire(&mut r),
+            of,
             most: [1, 5, 17, 60, 256][r.usize(..5)],
         };
         let end = w.of.end;
         let settings = r.u64(..);
-        let settings = || fastrand::Rng::with_seed(settings);
+        let stack = || {
+            let mut stack = stack(&mut fastrand::Rng::with_seed(settings));
+            stack[0].settings.extend(ignored.clone());
+            stack
+        };
 
-        let (mut pass, ids) = host(&w, stack(&mut settings()), vec![WHOLE]);
+        let (mut pass, ids) = host(&w, stack(), vec![WHOLE]);
         let mut steps = 1;
         while pass.step().unwrap() {
             steps += 1;
@@ -152,7 +180,7 @@ fn holds(
         // About a dozen checkpoints a wire, in memory and as data.
         let due = |r: &mut fastrand::Rng| r.usize(..steps) < 12;
         // A pass that goes on from each.
-        let (mut kept, _) = host(&w, stack(&mut settings()), vec![WHOLE]);
+        let (mut kept, _) = host(&w, stack(), vec![WHOLE]);
         let mut last = Tick::MIN;
         while kept.step().unwrap() {
             if kept.consumed(ids[0]) > last && due(&mut r) {
@@ -171,7 +199,7 @@ fn holds(
             );
         }
 
-        let (mut h, _) = host(&w, stack(&mut settings()), vec![]);
+        let (mut h, _) = host(&w, stack(), vec![]);
         let every = end / 20 + 1;
         h.keep_checkpoints(ids[0], Keeping::new(every, 1 << 24))
             .unwrap();
@@ -211,7 +239,7 @@ fn cut_short(
     stack: fn(&mut fastrand::Rng) -> Stack,
 ) {
     let mut whole_ones = 0;
-    for seed in seeds_of(seeds) {
+    for seed in seeds_of(0..seeds) {
         let mut r = fastrand::Rng::with_seed(seed);
         let w = Few {
             of: wire(&mut r),
@@ -308,6 +336,26 @@ fn perturb(r: &mut fastrand::Rng, mut w: Wires) -> Wires {
     }
     if r.bool() {
         w.end = r.i64(1..=span + 10);
+    }
+    w
+}
+
+/// Lines put away from their level for fewer than `least` ticks here and there.
+fn pulsed(r: &mut fastrand::Rng, mut w: Wires, least: Tick) -> Wires {
+    for l in &mut w.lines {
+        for _ in 0..r.usize(0..=20) {
+            let at = r.i64(1..=w.end.max(1));
+            l.edges.extend([at, at + r.i64(1..least)]);
+        }
+        l.edges.sort_unstable();
+        // Two at one tick are none.
+        let mut once: Vec<Tick> = vec![];
+        for &e in &l.edges {
+            if once.pop_if(|last| *last == e).is_none() {
+                once.push(e);
+            }
+        }
+        l.edges = once;
     }
     w
 }
@@ -648,6 +696,16 @@ inputs = { transfers = { analysis = "swd" } }
 /// Any window derives from the checkpoints of a chain's record as the pass has it.
 #[test]
 fn a_records_checkpoints_give_what_its_pass_does() {
+    a_record_gives_its_pass(None);
+}
+
+/// So it is with short pulses ignored, which the record's settings say.
+#[test]
+fn a_record_with_short_pulses_ignored_gives_what_its_pass_does() {
+    a_record_gives_its_pass(Some(3));
+}
+
+fn a_record_gives_its_pass(least: Option<Tick>) {
     let sent: Vec<T> = (0..400u32)
         .map(|k| match k % 3 {
             0 => ap_write(0x4, k),
@@ -660,15 +718,33 @@ fn a_records_checkpoints_give_what_its_pass_does() {
         start: w.end / 2,
         end: w.end / 2 + 5_000,
     };
+    if let Some(least) = least {
+        w = pulsed(&mut fastrand::Rng::with_seed(3), w, least);
+        let kept = |e: &Tick| !(gap.start..=gap.end).contains(e);
+        w.lines.iter_mut().for_each(|l| l.edges.retain(kept));
+    }
     w.lines.iter_mut().for_each(|l| l.gaps.push(gap));
     let file = tickwave_file(&w, &["SWCLK", "SWDIO"]);
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap());
-    let recipe = Recipe::parse(RECIPE).unwrap();
+    let mut recipe = Recipe::parse(RECIPE).unwrap();
+    if let Some(least) = least {
+        let ignored = (PULSE_AT_LEAST.to_owned(), ns(least as u64));
+        recipe.analyses[0].settings.push(ignored);
+    }
     let mut options = record::Options::default();
     options.spacing = 1 << 11;
     let write = || record::write_with(&rec, &recipe, &registry(), options).unwrap();
     let written = write();
     assert_eq!(written.record, write().record, "the same each time");
+    let said = |n: &str| {
+        (written.head.analyses[0].settings.iter()).find_map(|s| (s.0 == n).then_some(&s.1))
+    };
+    let ignored = least.map(decode_record::Setting::Time);
+    assert_eq!(
+        said(PULSE_AT_LEAST),
+        ignored.as_ref(),
+        "held only where given"
+    );
     let checkpoints = &written.chains[0].checkpoints;
     assert!(checkpoints.len() > 10, "{}", checkpoints.len());
     assert_eq!(written.stats.left_out, 0);

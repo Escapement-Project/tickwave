@@ -230,6 +230,35 @@ cJTAG's `tdo_at_least`, `pad` and `assume_qualified` are such settings. Each cha
 `tdo_at_least` and `assume_qualified` also change a Scan Packet's `driver` field. Such a setting can
 change while a decode record's checkpoints still apply (FORMAT.md, "Using a record").
 
+### Short pulses
+
+The host adds a setting of its own to each decoder of the wire, after the decoder's:
+`pulse_at_least`, a time, 0 where a recipe leaves it out. A pulse shorter than that on one of the
+analysis's lines never reaches the decoder, so a decoder has nothing to do for it, and what's
+stacked on it reads what it decoded. The setting belongs to the analysis, so another analysis may
+read the same channels with another, and the recording and its traces stay as they are.
+
+A line changes level where it then holds the new one at least so long. So:
+
+- The decoder is given a change at the tick the line made it, not once it has held.
+- A line that goes to and fro, each time for less, keeps the level it had until it holds one. A
+  contact that bounces changes where it settles.
+- A pulse that a gap or the recording's end cuts is given, since the recording doesn't show how long
+  it lasted.
+- A glitch that touches an edge of its line only moves that edge. It's no pulse, and no length tells
+  it from the edge.
+
+The time is held as the fewest ticks that last as long, so "40 ns" at 32 MHz ignores a pulse of one
+sample, 31.25 ns, though the nearest number of ticks would be one. A time of no more than a tick
+ignores nothing. One longer than half a clock's period ignores the clock.
+
+A window decodes as the pass does here too. Whether a change is given depends only on the level the
+line was given at and on the recording from the change on. A checkpoint holds the level, and is
+taken no later than the first change still to be judged. The pass is therefore up to that long
+behind what a live recording has settled.
+
+A kind's measure reads the recording as it is, short pulses included.
+
 ## Measures
 
 A kind may declare a measure on one of its definition's wire ports: the rate or the period of the

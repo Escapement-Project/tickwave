@@ -10,9 +10,9 @@ use arbitrary::{Arbitrary, Result, Unstructured};
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Refusal, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element,
     ElementType, Factory, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, Keeping,
-    KindDecl, KindId, LinkDecl, LinkId, LinkTo, Mode, Need, Out, Raw, Reason, Ref, Role, Schema,
-    SeqId, Source, SourceError, Span, StackedDecoder, Status, Stop, Tick, TickLength, UpstreamDecl,
-    Val, Window, WindowId, Wire, WireDecoder, field, name, seq,
+    KindDecl, KindId, LinkDecl, LinkId, LinkTo, Mode, Need, Out, PULSE_AT_LEAST, Raw, Reason, Ref,
+    Role, Schema, SeqId, Setting, Source, SourceError, Span, StackedDecoder, Status, Stop, Tick,
+    TickLength, Time, UpstreamDecl, Val, Window, WindowId, Wire, WireDecoder, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -190,6 +190,8 @@ pub struct Case {
     pub control: Vec<Control>,
     /// How many ids and losses a run may hold, where that's fewer than the host's own bound.
     pub few: Option<u8>,
+    /// Pulses of fewer ticks than this are ignored.
+    pub least: u8,
 }
 
 thread_local! {
@@ -703,7 +705,9 @@ fn host(case: &Case, reads: &[u8], keep: &[Span], options: HostOptions) -> (Host
         true => Factory::edges::<ByEdges>(),
         false => Factory::frames::<ByFrames>(),
     };
-    let wire = h.add(name("wire"), makes, input, &[], keep.to_vec());
+    let least = Setting::Time(Time::ns(case.least.into()));
+    let settings = [(PULSE_AT_LEAST, least)];
+    let wire = h.add(name("wire"), makes, input, &settings, keep.to_vec());
     let wire = wire.expect("it binds");
     let mut ids = vec![wire];
     if let Some((follows, _)) = &case.stacked {

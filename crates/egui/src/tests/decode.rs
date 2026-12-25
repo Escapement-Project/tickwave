@@ -6057,6 +6057,9 @@ fn the_uart_preset_adds_a_track_for_each_direction() {
         .filter_map(|n| n.accesskit_node().value())
         .collect();
     assert_eq!(chosen, ["TX", "RX"]);
+    // The two forms are taller than the dialog, which scrolls to its buttons.
+    h.get_by_label("Save").scroll_to_me();
+    h.run_steps(20);
     h.get_by_label("Save").click();
     stepped(&mut h, "decoded", finished);
     h.run_steps(2);

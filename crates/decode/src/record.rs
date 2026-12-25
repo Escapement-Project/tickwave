@@ -4,8 +4,8 @@
 
 use crate::recipe::{self, Binding, Recipe, RecipeError, Registry};
 use crate::{
-    AnalysisId, Checkpoint, CheckpointError, Closed, Derived, Host, HostOptions, Item, ReadError,
-    SettingId, SettingType, Span, Status, Store, Tick, WindowId,
+    AnalysisId, Checkpoint, CheckpointError, Closed, Derived, Host, HostOptions, Item,
+    PULSE_AT_LEAST, ReadError, SettingId, SettingType, Span, Status, Store, Tick, WindowId,
 };
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::decode_record as rec;
@@ -103,6 +103,11 @@ fn entry(
                 value: b.decimal(s).ok()?,
             },
         };
+        // The host's own is held only where it's given, so a record of a chain without it is as it
+        // was before there was one.
+        if d.name == PULSE_AT_LEAST && v == rec::Setting::Time(0) {
+            continue;
+        }
         settings.push((d.name.to_string(), v));
     }
     Some(rec::Analysis {

@@ -3526,7 +3526,7 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
     }
 
     /// A form shows a time as bound, which is so many ticks, but one at its default by its default:
-    /// at 96 MHz, I2C's 50 ns is 5 ticks, not 52.083 ns.
+    /// at 96 MHz, I2C's 50 ns is 5 ticks, not 52.083 ns. The last is the host's `pulse_at_least`.
     #[test]
     fn a_time_bound_at_its_default_shows_as_the_default() {
         let shown = |mhz: u64, given: &[(&str, Setting)]| -> Vec<String> {
@@ -3550,13 +3550,16 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
                 .collect()
         };
         for mhz in [24, 96, 150, 1_000] {
-            assert_eq!(shown(mhz, &[]), ["50 ns", "50 us"], "{mhz} MHz");
+            assert_eq!(shown(mhz, &[]), ["50 ns", "50 us", "0 ns"], "{mhz} MHz");
         }
         let given = |t| [("pulse", Setting::Time(t))];
-        assert_eq!(shown(100, &given(Time::ns(100))), ["100 ns", "50 us"]);
+        assert_eq!(
+            shown(100, &given(Time::ns(100))),
+            ["100 ns", "50 us", "0 ns"]
+        );
         // What it shows binds to as many ticks: 40 ns takes one at 24 MHz, and 41,667 ps two.
         for t in [Time::ns(40), Time::ps(41_666)] {
-            assert_eq!(shown(24, &given(t)), ["41666 ps", "50 us"]);
+            assert_eq!(shown(24, &given(t)), ["41666 ps", "50 us", "0 ns"]);
         }
     }
 

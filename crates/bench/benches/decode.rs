@@ -4,6 +4,8 @@
 //!
 //! - `swd_session`: SWD, ADIv5 and MEM-AP over 2,000 transfers through the host, from windows already
 //!   built: the per-transfer path from framing to admission and what is stacked on it.
+//! - `swd_ignoring`: SWD alone over the same, given every pulse, and with those shorter than half its
+//!   clock's period ignored.
 //! - `cjtag_session`: cJTAG with JTAG stacked on it over an OScan1 session of about 2,700 Scan
 //!   Packets: per-bit framing, packets and the TAP engine on them.
 //! - `jtag_session`: JTAG over 400 accesses of a debug port, about 16,000 clocks, with JTAG-DP and
@@ -48,8 +50,8 @@ use escapement_tickwave_bench::{
 };
 use escapement_tickwave_decode::recipe::{Binding, Recipe};
 use escapement_tickwave_decode::{
-    Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Schema, Setting, Source, SourceError,
-    Span, Status, Store, Tick, TickLength, Time, Window, name,
+    Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, PULSE_AT_LEAST, Schema, Setting,
+    Source, SourceError, Span, Status, Store, Tick, TickLength, Time, Window, name,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
@@ -365,6 +367,30 @@ fn session(keep_all: bool) -> Host {
 #[bench::kept(args = (true,), setup = session)]
 #[bench::counted(args = (false,), setup = session)]
 fn swd_session(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
+/// SWD alone over the session, ignoring pulses under so many nanoseconds, and counting its items
+/// only.
+fn ignoring(ns: u64) -> Host {
+    let mut h = Host::default();
+    let source = Box::new(Wires::new());
+    let on = InputSpec::Wire {
+        source,
+        local: None,
+    };
+    let ignores = [(PULSE_AT_LEAST, Setting::Time(Time::ns(ns)))];
+    h.add(name("swd"), swd::factory(), on, &ignores, vec![])
+        .unwrap();
+    h
+}
+
+#[library_benchmark]
+#[bench::none(args = (0,), setup = ignoring)]
+#[bench::short(args = (5,), setup = ignoring)]
+fn swd_ignoring(mut h: Host) -> Host {
     h.run_until(|_| false).unwrap();
     black_box(&h);
     h
@@ -848,6 +874,7 @@ library_benchmark_group!(
     name = decode,
     benchmarks = [
         swd_session,
+        swd_ignoring,
         cjtag_session,
         jtag_session,
         sessions_session,

@@ -586,6 +586,11 @@ closes the dialog and decodes nothing again. A value the decoder doesn't take is
 setting is marked with what it takes, and the dialog stays open. Reset puts every setting back at
 its default, and Cancel or Escape closes the dialog unchanged.
 
+Every decoder that reads the wire has the setting "Ignore pulses under". Where a capture has
+glitches, set it longer than they last and shorter than half a clock period or a bit: "50 ns" drops
+glitches of one sample from a capture at 32 MHz. The trace still shows them. A frequency beside an
+item is still taken from every edge of the trace.
+
 A change decodes the analysis's chain again from the start. The window on screen decodes at once,
 ahead of that pass, and draws pale and dashed until the pass reaches it. Some settings only change
 who the decoder says drives a line, such as cJTAG's Least TDO element. Where the recording has a

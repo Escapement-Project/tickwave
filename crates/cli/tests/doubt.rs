@@ -34,7 +34,9 @@ fn decode(args: &[&str]) -> (String, String) {
 
 /// The settings of a `uart` given only `baud`, as the line says them.
 fn settings(baud: &str) -> String {
-    format!("baud={baud}, measure=off, data=8, parity=none, stop=1, msb_first=off, inverted=off")
+    format!(
+        "baud={baud}, measure=off, data=8, parity=none, stop=1, msb_first=off, inverted=off, pulse_at_least=0 ns"
+    )
 }
 
 /// Breaks alone are no bytes, and a UART is run for its bytes. Every form of the output says it.
@@ -53,7 +55,7 @@ fn nothing_found_on_a_line_with_edges_names_the_channel_and_the_settings() {
     }
     let (_, said) = decode(&["-d", "swd:SWCLK=top.SLOW,SWDIO=top.QUIET", "-d", "adiv5"]);
     let swd = "swd: found nothing in the 9 edges it read of top.SLOW and top.QUIET. Check the \
-               channels and the settings: turnaround=1, orundetect=off";
+               channels and the settings: turnaround=1, orundetect=off, pulse_at_least=0 ns";
     assert_eq!(said, swd);
 }
 
