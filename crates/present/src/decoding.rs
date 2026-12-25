@@ -205,8 +205,8 @@ pub struct DecodeOptions {
     /// false: each overview is its finest level alone, which counts a window's items as the ladder
     /// does, without the coarser levels' memory or the building of them.
     pub ladders: bool,
-    /// The most items a span decoded for the List or the Text may hold (`Running::list_span`), and a
-    /// piece of a walk (`Running::walk_span`).
+    /// The most items, parts of others included, a span decoded for the List or the Text may hold
+    /// (`Running::list_span`), and a piece of a walk (`Running::walk_span`).
     pub list_at_most: u64,
     /// The span on the axis each forward pass's tally counts, where a host draws no window outside
     /// it, as a render draws one: the tally's finest buckets are a window chain's, over this span
