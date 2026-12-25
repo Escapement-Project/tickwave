@@ -1,7 +1,7 @@
 // What the Open page says of a capture as it converts it, from testdata/view/capture.json, which
 // the native viewer's tests read too.
 
-import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "../../site/capture.ts";
+import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, skippedIn, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "../../site/capture.ts";
 import { derivedAbout } from "../../site/derive.ts";
 import { runTable } from "./tables.ts";
 
@@ -12,6 +12,7 @@ runTable("capture", {
   derived_about: (a) => derivedAbout(a.derived),
   recording_about: (a) => recordingAbout(a.analog, a.unit),
   left_out: (a) => leftOut(a.skipped),
+  skipped_in: (a) => skippedIn(a.skipped, a.input),
   no_channels: (a) => noChannels(a.name),
   unread: (a) => unread(a.kind, a.file, a.message),
   failed: (a) => failed(a.message, a.merging),

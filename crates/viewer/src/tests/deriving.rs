@@ -332,7 +332,13 @@ fn a_merge_takes_an_added_channel_as_the_list_has_it() {
     let before = rows(&app);
     assert_eq!(before, ["VDD", "VI", "AMPS", "digital_4_0"]);
 
-    let other = crate::testing::fixtures().join("identify-swd.tickwave");
+    // Without its sidecar, which names a file that only `generate.ts` makes.
+    let other = dir.path().join("identify-swd.tickwave");
+    std::fs::write(
+        &other,
+        crate::testing::fixture_bytes("identify-swd.tickwave"),
+    )
+    .unwrap();
     app.add(&ctx, vec![other], None);
     settled(&mut app, &ctx, "the merge");
     let mut merged = rows(&app);

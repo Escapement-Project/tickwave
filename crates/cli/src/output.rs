@@ -6,10 +6,24 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 use escapement_tickwave_files::{Original, Staged, same_file};
+use tracing::info;
 
-/// Refuses `output` before a command's work: where it can't be written, or is one of `inputs`, the
-/// files the command reads, by whatever name.
+use crate::TARGET;
+
+/// Whether `output` is the `-` that many programs take for standard output.
+pub fn is_standard(output: &Path) -> bool {
+    output.as_os_str() == "-"
+}
+
+/// Refuses `output` before a command's work: where it can't be written, is one of `inputs`, the
+/// files the command reads, by whatever name, or is `-`, which would make a file of that name.
 pub fn check<'a>(output: &Path, inputs: impl IntoIterator<Item = &'a Path>) -> Result<()> {
+    if is_standard(output) {
+        bail!(
+            "-o -: this command doesn't write to standard output. Give a file's name, or ./- for \
+             a file named -"
+        );
+    }
     if let Some(input) = inputs.into_iter().find(|input| same_file(input, output)) {
         bail!(
             "{}: this command reads that file, given as {}. Write to another file",
@@ -24,15 +38,24 @@ fn writing(path: &Path) -> String {
     format!("writing {}", path.display())
 }
 
-/// Writes `path` through `write`, which may read back what it wrote. On an error, `write`'s or its
-/// own, `path` is as it was.
+/// Says that a command replaced the file it found at `path`.
+pub fn say_replaced(path: &Path) {
+    info!(target: TARGET, "{}: replaced the file that was there", path.display());
+}
+
+/// Writes `path` through `write`, which may read back what it wrote, and says so where that replaces
+/// a file. On an error, `write`'s or its own, `path` is as it was.
 pub fn write_atomically<T>(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> Result<T>,
 ) -> Result<T> {
     let mut staged = Staged::replacing(path).with_context(|| writing(path))?;
     let written = write(staged.file())?;
+    let replaces = staged.replaces();
     staged.place().with_context(|| writing(path))?;
+    if replaces {
+        say_replaced(path);
+    }
     Ok(written)
 }
 

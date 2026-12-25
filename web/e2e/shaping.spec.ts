@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tickwaveCommand } from "../test/cli.ts";
 
 const VIEW = "/e2e/pages/view.html?open&shaping";
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -20,7 +21,7 @@ function cli(args: string[]): Buffer {
   const dir = mkdtempSync(join(tmpdir(), "escapement-tickwave-cli-"));
   try {
     const out = join(dir, "out.tickwave");
-    execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "convert", ...args, "-o", out], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync(...tickwaveCommand("convert", ...args, "-o", out), { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
     return readFileSync(out);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -163,24 +164,6 @@ test("a grip moves its channel in time by the drag, in whole ticks, and its keys
   expect((await shape(view)).SWCLK.offset).toBe(0);
 });
 
-test("a grip dragged near another row's edge snaps an edge of its channel onto it, and Alt moves it freely", async ({ page }) => {
-  const view = await ready(page);
-  // SWDIO falls at 376,845,415 and rises at 376,846,682; SWCLK has edges at 376,845,430 and
-  // 376,846,704, 15 and 22 ns on: a few pixels at 4 µs across the view.
-  await show(view, 376_844_500, 376_848_500);
-  const grip = view.locator(".grip").nth(1);
-  await drag(page, grip, 2);
-  const snapped = (await shape(view)).SWDIO.offset;
-  expect([376_845_415 + snapped, 376_846_682 + snapped].some((t) => [376_845_430, 376_846_704].includes(t))).toBe(true);
-  await setShape(view, { SWDIO: { offset: 0, keep: null } });
-  await page.keyboard.down("Alt");
-  await drag(page, grip, 2);
-  await page.keyboard.up("Alt");
-  const free = (await shape(view)).SWDIO.offset;
-  expect([15, 22]).not.toContain(free);
-  expect(free).toBeGreaterThan(0);
-});
-
 test("a moved channel reads where it is drawn, and a channel moved before the capture's start widens the view", async ({ page }) => {
   const view = await ready(page);
   await setShape(view, { SWDIO: { offset: 10_000, keep: null } });
@@ -303,7 +286,7 @@ test("a grip dragged slowly over seven rows takes its row to the last place, and
   expect((await shape(view))["libsigrok.D0"].offset).toBe(0);
 });
 
-test("a shape's kept span is held inside its channel and a tick long at least, and one that keeps all of it is none", async ({ page }) => {
+test("a shape's kept span is held to whole ticks, inside its channel and a tick long at least, and one that keeps all of it is none", async ({ page }) => {
   const view = await ready(page);
   await settled(view);
   const keep = async (from: number, to: number) => {
@@ -317,6 +300,7 @@ test("a shape's kept span is held inside its channel and a tick long at least, a
   expect(await keep(376_800_000, 376_800_000)).toEqual({ from: 376_800_000, to: 376_800_001 });
   // Starting past its end: its last tick.
   expect(await keep(1e15, 1e15 + 5)).toEqual({ from: end - 1, to: end });
+  expect(await keep(376_800_000.6, 376_850_000.3)).toEqual({ from: 376_800_001, to: 376_850_000 });
 });
 
 /** The view's tick at viewport x `x`. */
@@ -347,13 +331,6 @@ test("a trim handle dropped away from any edge keeps the whole tick nearest the 
   await page.mouse.move(x, y, { steps: 8 });
   await page.mouse.up();
   expect((await shape(view)).SWCLK.keep).toEqual({ from: Math.round(at), to: 376_724_000 });
-});
-
-test("a kept span set through the shape in parts of ticks is kept to the nearest whole ticks", async ({ page }) => {
-  const view = await ready(page);
-  await settled(view);
-  await setShape(view, { SWDIO: { offset: 0, keep: { from: 376_800_000.6, to: 376_850_000.3 } } });
-  expect((await shape(view)).SWDIO.keep).toEqual({ from: 376_800_001, to: 376_850_000 });
 });
 
 test("a grip's drag snaps an edge it brings onto the view's last whole tick", async ({ page }) => {

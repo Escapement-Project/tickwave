@@ -19,7 +19,9 @@ use egui::{
     RichText, ScrollArea, TextEdit, Ui, vec2,
 };
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
-use escapement_tickwave_decode::{Bound, Definition, InputId, Setting, SettingDecl, SettingType};
+use escapement_tickwave_decode::{
+    Bound, Definition, InputId, LinesDecl, PortDecl, Setting, SettingDecl, SettingType,
+};
 use escapement_tickwave_present::decoding::settings::{self, Given, Typed, default_of, typed};
 use escapement_tickwave_present::decoding::{
     Change, Running, held, not_bound, on_channels, preset_says,
@@ -174,6 +176,9 @@ struct Form {
     title: String,
     /// Its tables, each its ports on the channels the form gives them.
     tables: Vec<Planned>,
+    /// How many of a run of lines the reader chose, by its table's place and the run's among its
+    /// decoder's. Until then it's as many as take in the channels given.
+    lines: BTreeMap<(usize, usize), u8>,
     /// Each setting's value as the form holds it, by its table's place and its name.
     values: BTreeMap<(usize, String), Typed>,
     refused: Option<Refused>,
@@ -309,6 +314,7 @@ impl<'a> Dialog<'a> {
             }
         }
         let mut opening = std::mem::take(&mut self.state.opening);
+        let was_opening = opening;
         let screen = ctx.content_rect();
         let width = (screen.width() - 2.0 * GUTTER).min(WIDTH);
         let frame = Frame::popup(&ctx.global_style())
@@ -334,7 +340,8 @@ impl<'a> Dialog<'a> {
                 // The room under its top, not the height it last had, which an area keeps for its
                 // content: else a page taller than the one before scrolls in the old one's height.
                 ui.set_max_height(room);
-                ScrollArea::vertical()
+                let measures = ui.is_sizing_pass();
+                let act = ScrollArea::vertical()
                     .max_height(room)
                     .auto_shrink([false, true])
                     .show(ui, |ui| match self.state.form.take() {
@@ -345,13 +352,16 @@ impl<'a> Dialog<'a> {
                         }
                         None => self.add_page(ui, stack, add, &mut opening),
                     })
-                    .inner
+                    .inner;
+                (act, measures)
             });
+        // A pass that only measured it drew nothing to take the focus: the next one gives it.
+        self.state.opening |= was_opening && shown.inner.1;
         // A dropdown open as the frame began takes Escape itself; else Escape cancels.
         let escaped = shown.is_top_modal
             && !shown.any_popup_open
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        match shown.inner {
+        match shown.inner.0 {
             Act::Cancel => self.state.close(),
             Act::Keep if escaped => self.state.close(),
             Act::Keep => {}
@@ -376,6 +386,7 @@ impl<'a> Dialog<'a> {
             title: a.label.to_owned(),
             values: self.values(&tables, stack, Some(a)),
             tables,
+            lines: BTreeMap::new(),
             refused: None,
             saved: false,
         })
@@ -480,6 +491,7 @@ impl<'a> Dialog<'a> {
                 edits: None,
                 title: format!("Add {}", o.words),
                 tables: o.tables.analyses.clone(),
+                lines: BTreeMap::new(),
                 values,
                 refused: None,
                 saved: false,
@@ -494,10 +506,13 @@ impl<'a> Dialog<'a> {
             .collect();
         self.cited(ui, &orphans);
         let mut act = Act::Keep;
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("Cancel").clicked() {
-                act = Act::Cancel;
-            }
+        // In a row of its own: laid out from the right alone, it would take all the room left.
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Cancel").clicked() {
+                    act = Act::Cancel;
+                }
+            });
         });
         act
     }
@@ -598,7 +613,7 @@ impl<'a> Dialog<'a> {
             }
             let stacked = (table.inputs.iter()).any(|(_, i)| matches!(i, Input::Analysis(_)));
             if !stacked && def.wire_input().is_some() {
-                ready &= self.ports(ui, table, def, stack, opening);
+                ready &= self.ports(ui, (t, table), &mut form.lines, def, stack, opening);
             }
             let input = input_of(def, table, &tables, stack.recipe);
             // Where the analysis as bound differs from the recording's tables, their value: what
@@ -679,26 +694,55 @@ impl<'a> Dialog<'a> {
     }
 
     /// Table `table`'s wire ports, each a chooser of the recording's channels named with their
-    /// edges, "none" for an optional one. Whether each port that needs a channel has one.
+    /// edges, "none" for an optional one. Over a run of lines that comes in several counts, a chooser
+    /// of how many, whose ports past that aren't shown and give up their channels. Whether each port
+    /// that needs a channel has one; under them, what a run lacks.
     fn ports(
         &self,
         ui: &mut Ui,
-        table: &mut Planned,
+        (t, table): (usize, &mut Planned),
+        chosen_lines: &mut BTreeMap<(usize, usize), u8>,
         def: &Definition,
         stack: &Stack<'_>,
         opening: &mut bool,
     ) -> bool {
         let mut ready = true;
+        let given =
+            |table: &Planned, p: &PortDecl| table.inputs.iter().any(|(n, _)| p.name == n.as_str());
+        let mut counts: Vec<u8> = (def.lines.iter().enumerate())
+            .map(|(run, l)| {
+                let covering = || l.covering(|k| given(table, &l.ports[k]));
+                chosen_lines
+                    .get(&(t, run))
+                    .copied()
+                    .unwrap_or_else(covering)
+            })
+            .collect();
         Grid::new(("dialog form ports", table.id.clone()))
             .num_columns(2)
             .show(ui, |ui| {
-                for p in &def.ports {
-                    let named = format!(
-                        "{}: {}",
-                        table.label.as_deref().unwrap_or(&table.id),
-                        p.name
-                    );
-                    let port = ui.label(self.quiet(p.name.to_string()));
+                for (k, p) in def.ports.iter().enumerate() {
+                    let runs = def.lines.iter().enumerate();
+                    if let Some((run, l)) = runs.clone().find(|(_, l)| l.places().start == k) {
+                        let chosen = &mut counts[run];
+                        if l.counts.len() > 1 {
+                            self.count_of(ui, &table.id, l, chosen);
+                            chosen_lines.insert((t, run), *chosen);
+                        }
+                        let past = l.ports.iter().skip(usize::from(*chosen));
+                        for p in past {
+                            table.inputs.retain(|(n, _)| p.name != n.as_str());
+                        }
+                    }
+                    if (runs.clone())
+                        .any(|(run, l)| l.places().skip(counts[run].into()).any(|place| place == k))
+                    {
+                        continue;
+                    }
+                    let called = p.called();
+                    let named =
+                        format!("{}: {called}", table.label.as_deref().unwrap_or(&table.id));
+                    let port = ui.label(self.quiet(called.to_string()));
                     if let Some(about) = &p.about {
                         port.clone().on_hover_text(about.to_string());
                     }
@@ -742,7 +786,33 @@ impl<'a> Dialog<'a> {
                     ui.end_row();
                 }
             });
+        for (l, &count) in def.lines.iter().zip(&counts) {
+            if let Err(wrong) = l.check(count, |k| given(table, &l.ports[k])) {
+                ready = false;
+                ui.add(egui::Label::new(self.quiet(wrong.to_string())).wrap());
+            }
+        }
         ready
+    }
+
+    /// A row that chooses how many of the lines `l` table `id` reads.
+    fn count_of(&self, ui: &mut Ui, id: &str, l: &LinesDecl, count: &mut u8) {
+        let says = |n: u8| match n {
+            0 => "none".to_owned(),
+            n => n.to_string(),
+        };
+        let label = ui.label(self.quiet(l.name.to_string()));
+        ComboBox::from_id_salt(("dialog form lines", id.to_owned(), l.name.to_string()))
+            .selected_text(self.figures(says(*count)))
+            .width(0.0)
+            .show_ui(ui, |ui| {
+                for &n in &l.counts {
+                    ui.selectable_value(count, n, says(n));
+                }
+            })
+            .response
+            .labelled_by(label.id);
+        ui.end_row();
     }
 
     /// Setting `decl` of table `t`: its label, its key on hover; one control of its type at the

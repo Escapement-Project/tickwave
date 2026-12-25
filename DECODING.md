@@ -1,6 +1,6 @@
 # Protocol decoding
 
-tickwave decodes the protocols in a recording, such as SWD, JTAG, cJTAG, UART and I2C, and draws
+tickwave decodes the protocols in a recording, such as SWD, JTAG, cJTAG, UART, I2C and SPI, and draws
 what they carried under the graph. This document is for you if you're writing a decoder, or a
 program that runs them. The API itself is documented in the crates: `crates/decode` holds the
 contract and the host, and `crates/decoders` the reference decoders.
@@ -107,7 +107,8 @@ or item the decoder is given, and each item it gives:
   closes after its parts.
 - Nothing starts before the frame, edge or item it comes of, or before what the decoder holds back.
   What it says it holds back never moves back in time.
-- A read asks for no level from before its own frame, and waits for nothing once it has ended.
+- A read asks for no level from before its own frame, and waits for nothing once it has ended. It
+  waits for no line to change that its decoder doesn't declare.
 - No more than 16 frames in a row take no input.
 - Nothing passes the host's bounds: items open at once, what one frame gives, and the closed ids and
   the losses the host holds until the decoder can emit nothing before them.
@@ -121,6 +122,12 @@ pass to end asks `Host::over`, which is true of both.
 
 Both viewers show where a decoder stopped ("Checkpoints and windows"), and `tickwave decode` says so
 and fails ("From the command line").
+
+A decoder can also stop itself. Its `bind` may refuse the input as it's bound, as the UART's does at
+a rate too fast to read. It then stops where the input begins, with the decoder's own sentence as the
+reason, figures and all: "at 3,000,000 baud a bit is 1.33 ticks long, and reading one takes 2, so
+capture faster". It stops there too where its `bind` reads a setting as another type than it declares,
+or asks for a run of lines that it doesn't declare.
 
 Two things break no rule:
 
@@ -139,7 +146,9 @@ rerun.
 
 A field can be spanned, covering part of its item's time, as a transfer's acknowledge and data do. A
 spanned field may name the role that drives the line through it. A sequence holds the elements an
-item is made of, such as the bits of a scan, each with the tick it was sampled at. A part that a
+item is made of, such as the bits of a scan, each with the tick it was sampled at. An element is a
+bit, a name from a list, or what up to 8 lines held at one clock, which a view writes in hex
+(`ElementType::Lines`). On a wider bus each clock is a word, so give each an item. A part that a
 citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent.
 
 A kind names the row of its analysis's track that its items draw in, and how many of them may
@@ -148,6 +157,10 @@ it overlaps, and keeps that lane while it stays in the window. So as the view mo
 new to the window take a lane, fitting around those that stay. Where the window's answer turns from
 provisional to exact, or back, its items are laid out afresh, as the track redraws them pale or
 solid. A track stacks its rows in order, and a part's kind goes in a row under its parent's.
+
+Under a wire analysis's rows, its track draws the spanned fields and sequences of its items in a bits
+row. A schema whose items lie on several lines at once names a bits row for each line and the rows
+it draws for, so that one line's bits don't cover another's.
 
 A decoder says what it can't know. A field whose value depends on input the decoder hasn't seen is
 unknown, with a reason from the schema, such as SELECT not having been written yet. An incomplete
@@ -159,11 +172,44 @@ A link may name an item that's still open. Each SWD WAIT names the run of WAITs 
 example, and the transfer that ends the run closes it.
 
 A kind lists its labels fullest first, and a view heads an item with the first one that applies to
-it. A label writes text and the item's fields, each in its field's notation: hex, decimal, binary,
-or a count with its thousands marked, as in 33,690. A label may also name a field of the item that
-one of its links points to, in the same analysis. That's how an SWD transfer's label gives its
-group's count: "one of 900 whose data periods are mostly 27 ns". Such a label applies once the item
-it reads has closed, so the transfer is headed without the count until its group closes.
+it. A label writes text and the item's fields, each in its field's notation: hex (with its `0x`),
+decimal, binary, or a count with its thousands marked, as in 33,690. A label may also name a field
+of the item that one of its links points to, in the same analysis. That's how an SWD transfer's
+label gives its group's count: "one of 900 whose data periods are mostly 27 ns". Such a label
+applies once the item it reads has closed, so the transfer is headed without the count until its
+group closes.
+
+## A bus of several widths
+
+Some buses come in several widths: SPI on 2, 4 or 8 data lines, SD on 1 or 4, a display's on 8 or 16.
+A decoder declares such lines as a run, with the counts it takes (`Definition::with_lines`):
+
+```rust
+.with_lines(LinesDecl::new("data", [2, 4, 8], [
+    PortDecl::new("MOSI").also("IO0").optional(),
+    PortDecl::new("MISO").also("IO1").optional(),
+    PortDecl::new("IO2"),
+    // … IO7
+]))
+.with_lines(LinesDecl::numbered("DAT", [0, 1, 4])) // DAT0 to DAT3
+```
+
+Each is a port, and a recipe gives each a channel by its name. A port's second name
+(`PortDecl::also`) fills it from a channel of that name in a form, where none has its first, and a
+recipe never holds it. The count is the least that takes in every line given, and no setting says
+it. A count above the least needs all its lines. The least needs those not declared optional, and at
+least one, unless 0 is a count too. The host refuses any other binding, and says what it lacks:
+"data takes 2, 4 or 8 lines: for 4, IO3 needs a channel".
+
+A form shows the ports of the count its reader chose. `LinesDecl::covering` gives the one to start on
+from the channels a recording has, and `LinesDecl::check` says what a count still lacks, in the host's
+words. `PortDecl::called` is a port's two names together, "MOSI, IO0".
+
+`Bound::lines` gives the decoder its lines as a `LineSet`, and `Edge::all_before` reads them as one
+number, the first line in the lowest bit. `LineSet::first` narrows them, for a word that comes on one
+line of four. The count is how many lines are bound. How many of them a word uses is the protocol's
+to say. A line left out of the least count still counts, and reads 0: `LineSet::line` gives None for
+it.
 
 ## Settings
 
@@ -191,6 +237,38 @@ keeps the same state and emits the same items at the same ticks, but for those f
 cJTAG's `tdo_at_least`, `pad` and `assume_qualified` are such settings. Each changes who drives, and
 `tdo_at_least` and `assume_qualified` also change a Scan Packet's `driver` field. Such a setting can
 change while a decode record's checkpoints still apply (FORMAT.md, "Using a record").
+
+### Short pulses
+
+The host adds a setting of its own to a decoder of the wire, after the decoder's:
+`pulse_at_least`, a time, 0 where a recipe leaves it out. A pulse shorter than that on one of the
+analysis's lines never reaches the decoder, so a decoder has nothing to do for it, and what's
+stacked on it reads what it decoded. The setting belongs to the analysis, so another analysis may
+read the same channels with another, and the recording and its traces stay as they are.
+
+A decoder can judge short pulses itself, as I2C does to note those it passes over. Its definition
+says so (`Definition::judging_pulses`), and it's then given every pulse and has no such setting.
+
+A line changes level where it then holds the new one at least so long. So:
+
+- The decoder is given a change at the tick the line made it, not once it has held.
+- A line that goes to and fro, each time for less, keeps the level it had until it holds one. A
+  contact that bounces changes where it settles.
+- A pulse that a gap or the recording's end cuts is given, since the recording doesn't show how long
+  it lasted.
+- A glitch that touches an edge of its line only moves that edge. It's no pulse, and no length tells
+  it from the edge.
+
+The time is held as the fewest ticks that last as long, so "40 ns" at 32 MHz ignores a pulse of one
+sample, 31.25 ns, though the nearest number of ticks would be one. A time of no more than a tick
+ignores nothing. One longer than half a clock's period ignores the clock.
+
+A window decodes as the pass does here too. Whether a change is given depends only on the level the
+line was given at and on the recording from the change on. A checkpoint holds the level, and is
+taken no later than the first change still to be judged. The pass is therefore up to that long
+behind what a live recording has settled.
+
+A kind's measure reads the recording as it is, short pulses included.
 
 ## Measures
 
@@ -396,8 +474,8 @@ or another. The state keeps these rules:
 
 `crates/egui`'s `Decode` runs a chain's forward pass on a worker thread. The pass keeps no items. It
 tallies them instead, each in its kind's row, and a track draws that tally zoomed out, the way a
-crowded channel draws its edges: each row where its own items start, and the parts row where they
-start together. The items with no parent, every row's together, decide where a track is crowded and
+crowded channel draws its edges: each row where its own items start, and each bits row where
+the items start whose bits it draws. The items with no parent, every row's together, decide where a track is crowded and
 draws so. Parts don't count there because a part lies within its item, so counting them would turn a
 decoder that emits parts to density sooner.
 
@@ -744,10 +822,11 @@ doesn't.
 
 The traits share most of what they ask:
 
-- `definition` gives the `Definition`: the name, the versions, the ports or inputs, the settings and
-  the schema.
-- `bind` makes the decoder of its settings (`Bound`), which the host has checked. The decoder never
-  changes after that.
+- `definition` gives the `Definition`: the name, the versions, the ports or inputs, the runs of lines
+  ("A bus of several widths"), the settings and the schema.
+- `bind` makes the decoder of its settings (`Bound`), which the host has checked, with `?` on each.
+  The decoder never changes after that. Or it refuses (`Refusal`): a decoder that can't read its
+  input as it's bound, such as at a rate that leaves too few ticks a bit, says so in a sentence.
 - `start` gives the `State` a run begins in: at the recording's start, or in the middle of it
   without what came before.
 - `begin` and `cut` tell it where known input begins and where it ends, and why.
@@ -767,6 +846,19 @@ The host refuses most mistakes. These it can't see, and they're yours to keep:
   window another answer than the forward pass.
 - The state keeps the rules of "Versions and state as data".
 
+The checks in `escapement_tickwave_decode::testing` find most ways of breaking those, and need no
+expected answers, because each compares the decoder with itself. The feature `testing` turns them
+on, for a dev-dependency. A test writes lines in memory (`Wires`), and `Checks` runs the decoder on
+them, alone or as a stack. `Checks::without` leaves ports without a channel, as a binding may an
+optional one: check a decoder that has one with it and without.
+
+`Checks::all` asks that the decoder gives the same when it's put back from a checkpoint, over a
+window, and with changes on lines it doesn't declare; that it gives nothing as whole where the input
+ends early that the whole input doesn't; and that it gives after a gap what it would were the input
+to begin there. The last two aren't every decoder's to keep. cJTAG keeps over a gap what a scan told
+it of the controller, and JTAG gives a scan as whole as far as the input went. Call the others one
+by one then.
+
 A decoder that views read well also does this:
 
 - It declares everything it emits, with a sentence for each port, setting and input.
@@ -779,6 +871,17 @@ A decoder that views read well also does this:
   once.
 - It has a state version, so that a decode record can hold its checkpoints. It raises its output and
   state versions when either changes.
+
+A decoder added to `crates/decoders` also goes in these places:
+
+| Where | What | Left out |
+| --- | --- | --- |
+| `src/lib.rs` | its module, and its factory in the test that asks each port, setting and input for a sentence | the test fails |
+| `src/recipe.rs` | an `Entry` in the registry, which recipes and both viewers offer | no recipe finds it |
+| `tests/expected.rs` | a case, with a fixture of its own in `testdata/decoders` where none fits | the test fails |
+| `tests/recipe.rs` | its versions, in the test that lists them, and its summary kinds | the test fails |
+| `tests/contract/main.rs` | a random wire, for windows and checkpoints | nothing fails |
+| `README.md`, and `testdata/decoders/README.md` for a fixture | what it reads and gives | nothing fails |
 
 A `Factory` makes the decoder's runs in a host: `Factory::frames::<Uart>()`, `Factory::edges` or
 `Factory::items`. `Host::add` takes one, and so does a registry's `Entry`, which a recipe binds. The

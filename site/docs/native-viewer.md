@@ -50,14 +50,14 @@ that open as nothing say why and leave what is shown as it was.
 ### A capture
 
 A capture converts as it opens, as on the Open page: a Saleae export's folder or its `.bin` files,
-or a sigrok `.sr` or `.vcd` file, every channel it offers under its own name. While it converts, the
-toolbar says which pass is running and how far it has got, and Cancel gives it up, leaving the
-recording shown before. The recording goes into a file of its own in your cache folder's `tickwave`
-folder, which goes once the viewer is done with it. A bar under the toolbar then says its size, how
-long the conversion took and how each analog channel is stored. A list under the plot describes the
-capture as the Open page's form does: a row for each channel, with its edges or samples, then what
-the reader left out and why, the sample rate where the capture records none, the title, and the
-encoding's level, block size and metadata.
+or a sigrok `.sr`, a `.vcd` or a `.csv` file, every channel it offers under its own name. While it
+converts, the toolbar says which pass is running and how far it has got, and Cancel gives it up,
+leaving the recording shown before. The recording goes into a file of its own in your cache folder's
+`tickwave` folder, which goes once the viewer is done with it. A bar under the toolbar then says its
+size, how long the conversion took and how each analog channel is stored. A list under the plot
+describes the capture as the Open page's form does: what the reader left out and why, a row for each
+channel, with its edges or samples, then the sample rate where the capture records none, the title,
+and the encoding's level, block size and metadata.
 
 ### A zip
 
@@ -298,7 +298,8 @@ and why; point at it for the record's own words.
 
 The list, the forms and the tracks work as they do in the browser, so [the viewer's
 page](viewer.md#decoding) covers them. [Reading a UART](viewer.md#reading-a-uart) takes you through a
-serial line, and [Reading an I2C bus](viewer.md#reading-an-i2c-bus) through a bus.
+serial line, [Reading an I2C bus](viewer.md#reading-an-i2c-bus) through a bus,
+and [Reading an SPI bus](viewer.md#reading-an-spi-bus) through a flash's.
 
 Select a decoded item in its track to inspect it in the Selected, List and Text panel, and
 double-click it to zoom to it. Choose A to B in List to see decoded items between the cursors. Each

@@ -4,7 +4,7 @@
 //! every item against it.
 
 use crate::Mode;
-use crate::output::{FieldId, Id, KindId, LinkId, Ref, Value};
+use crate::output::{Element, FieldId, Id, KindId, LinkId, Ref, Value};
 use crate::store::Item;
 use std::{borrow::Cow, collections::HashSet, fmt};
 
@@ -38,9 +38,14 @@ pub struct Definition {
     /// The wire ports it reads through its wire input: a window's port numbers index this list,
     /// and a binding names a channel for each, or leaves out one declared optional.
     pub ports: Vec<PortDecl>,
+    /// The runs of its ports of which a binding gives as many as it has.
+    pub lines: Vec<LinesDecl>,
     /// What a binding may set, each with its default. The host hands a run's decoder the values
     /// it bound, and keys checkpoints on them.
     pub settings: Vec<SettingDecl>,
+    /// It tells short pulses from edges itself, so the host adds no setting for that
+    /// ([`PULSE_AT_LEAST`]).
+    pub judges_pulses: bool,
     pub schema: Schema,
 }
 
@@ -143,6 +148,9 @@ impl From<UpstreamDecl> for InputDecl {
 #[non_exhaustive]
 pub struct PortDecl {
     pub name: Name,
+    /// A second name, for a form to show beside the first and to find a channel by: SPI's MOSI is IO0
+    /// where a word takes four lines. A recipe binds the port by its first name alone.
+    pub also: Option<Name>,
     pub optional: bool,
     /// A sentence saying what it is, for a form that binds it.
     pub about: Option<Name>,
@@ -156,14 +164,27 @@ impl PortDecl {
     pub fn new(name: impl Into<Name>) -> Self {
         Self {
             name: name.into(),
+            also: None,
             optional: false,
             about: None,
             shared: false,
         }
     }
 
+    /// A second name.
+    pub fn also(mut self, name: impl Into<Name>) -> Self {
+        self.also = Some(name.into());
+        self
+    }
+
     pub fn about(mut self, about: impl Into<Name>) -> Self {
         self.about = Some(about.into());
+        self
+    }
+
+    /// A port a binding may leave out.
+    pub fn optional(mut self) -> Self {
+        self.optional = true;
         self
     }
 
@@ -172,6 +193,14 @@ impl PortDecl {
         self.shared = true;
         self
     }
+
+    /// What a form calls it: both its names, as `MOSI, IO0`, where it has two.
+    pub fn called(&self) -> Name {
+        match &self.also {
+            Some(also) => format!("{}, {also}", self.name).into(),
+            None => self.name.clone(),
+        }
+    }
 }
 
 impl From<&'static str> for PortDecl {
@@ -179,6 +208,178 @@ impl From<&'static str> for PortDecl {
         Self::new(name)
     }
 }
+
+/// A run of ports of which a binding gives the first few: the data lines of a bus that comes in
+/// several widths. A recipe names a channel for each as for any port. How many have one is the
+/// count, and no setting says it again.
+///
+/// The ports of the least count are each needed or optional as they're declared, so SPI's MOSI may
+/// be left out beside its MISO. A greater count needs all of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LinesDecl {
+    /// What they are, as a form and a refusal call them.
+    pub name: Name,
+    /// How many of them a binding may give, the fewest first. 0 where it may give none at all: a
+    /// binding of a run without it gives one at least.
+    pub counts: Vec<u8>,
+    /// Its ports as declared, as many as its last count.
+    pub ports: Vec<PortDecl>,
+    /// The place of its first port among the definition's.
+    first: usize,
+}
+
+impl LinesDecl {
+    /// `ports`, of which a binding gives one of `counts`.
+    pub fn new<P: Into<PortDecl>>(
+        name: impl Into<Name>,
+        counts: impl IntoIterator<Item = u8>,
+        ports: impl IntoIterator<Item = P>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            counts: counts.into_iter().collect(),
+            ports: ports.into_iter().map(Into::into).collect(),
+            first: 0,
+        }
+    }
+
+    /// Ports named after the run, each with its number: `DAT0`, `DAT1` and on.
+    pub fn numbered(name: impl Into<Name>, counts: impl IntoIterator<Item = u8>) -> Self {
+        let mut lines = Self::new(name, counts, [] as [PortDecl; 0]);
+        let most = lines.counts.last().copied().unwrap_or(0);
+        lines.ports = (0..most)
+            .map(|k| PortDecl::new(format!("{}{k}", lines.name)))
+            .collect();
+        lines
+    }
+
+    /// The places of its ports among the definition's.
+    pub fn places(&self) -> std::ops::Range<usize> {
+        self.first..self.first + self.ports.len()
+    }
+
+    /// The least count that gives any.
+    fn least(&self) -> usize {
+        let least = self.counts.iter().find(|&&n| n > 0);
+        least.map_or(0, |&n| usize::from(n))
+    }
+
+    /// The most of its counts that `has`, whether a port has a channel by its place among its own,
+    /// fills. The least where it fills none.
+    pub fn filled(&self, has: impl Fn(usize) -> bool) -> usize {
+        let fills = |&&n: &&u8| self.count(|k| k < n.into() && has(k)) == Ok(n);
+        let most = self.counts.iter().rev().find(fills);
+        most.map_or(self.least(), |&n| n.into())
+    }
+
+    /// The count of a binding that gives a channel to those of its ports that `has` says, as
+    /// `filled` takes it: the least that takes in every one given.
+    pub fn count(&self, has: impl Fn(usize) -> bool) -> Result<u8, WrongLines> {
+        let wants = self.covering(&has);
+        self.check(wants, has).map(|()| wants)
+    }
+
+    /// The least of its counts that takes in every port that `has` says has a channel, and so the one
+    /// a form starts with. Whether each of its ports has one, `check` says.
+    pub fn covering(&self, has: impl Fn(usize) -> bool) -> u8 {
+        let given = (0..self.ports.len()).rev().find(|&k| has(k));
+        let given = given.map_or(0, |k| k + 1);
+        let covers = |&&n: &&u8| usize::from(n) >= given;
+        self.counts.iter().find(covers).copied().unwrap_or(0)
+    }
+
+    /// Whether the first `wants` of its ports, one of its counts, have the channels that so many need,
+    /// as `has` says. A form asks this of the count its reader chose, while some have none yet.
+    pub fn check(&self, wants: u8, has: impl Fn(usize) -> bool) -> Result<(), WrongLines> {
+        let least = self.least();
+        let own = self.ports.iter().enumerate().take(wants.into());
+        let mut missing: Vec<Name> = (own
+            .filter(|&(k, p)| !has(k) && (usize::from(wants) > least || !p.optional)))
+        .map(|(_, p)| p.name.clone())
+        .collect();
+        let any = wants > 0 && missing.is_empty() && !(0..wants.into()).any(&has);
+        if any {
+            missing = self.ports[..least.min(self.ports.len())]
+                .iter()
+                .map(|p| p.name.clone())
+                .collect();
+        }
+        match missing.is_empty() {
+            true => Ok(()),
+            false => Err(WrongLines {
+                lines: self.name.clone(),
+                counts: self.counts.clone(),
+                wants,
+                missing,
+                any,
+            }),
+        }
+    }
+}
+
+/// The channels given a run of lines are no count that it takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WrongLines {
+    pub lines: Name,
+    /// The counts it takes.
+    pub counts: Vec<u8>,
+    /// The least of them that takes in every line given.
+    pub wants: u8,
+    /// The ports that count needs a channel for.
+    pub missing: Vec<Name>,
+    /// A channel for any one of those would do.
+    pub any: bool,
+}
+
+impl std::error::Error for WrongLines {}
+
+impl fmt::Display for WrongLines {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let list = |of: &[String], and: &str| match of {
+            [] => String::new(),
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} {and} {last}", rest.join(", ")),
+        };
+        let missing: Vec<String> = self.missing.iter().map(Name::to_string).collect();
+        if self.any {
+            return write!(
+                f,
+                "{} needs a channel for {}",
+                self.lines,
+                list(&missing, "or")
+            );
+        }
+        let counts: Vec<String> = self.counts.iter().map(u8::to_string).collect();
+        let each = match missing.len() {
+            1 => "needs a channel",
+            _ => "need a channel each",
+        };
+        let noun = match self.counts[..] {
+            [1] => "line",
+            _ => "lines",
+        };
+        let (lines, wants) = (&self.lines, self.wants);
+        let (counts, missing) = (list(&counts, "or"), list(&missing, "and"));
+        write!(
+            f,
+            "{lines} takes {counts} {noun}: for {wants}, {missing} {each}"
+        )
+    }
+}
+
+/// The setting that the host adds to each decoder of the wire, but for one that judges pulses itself
+/// ([`Definition::judges_pulses`]): how long a pulse on one of its lines lasts at least, for the
+/// decoder to be given it.
+///
+/// A line changes level where it then holds the new one at least so long, and a change the decoder
+/// is given is at the tick the line made it. A line that goes to and fro, each time for less, keeps
+/// the level it had until it holds one. A pulse is short only where the recording shows both its
+/// ends: one that a gap or the recording's end cuts is given.
+///
+/// It's a time, and is held as the fewest ticks that last as long.
+pub const PULSE_AT_LEAST: &str = "pulse_at_least";
 
 /// A setting, which a recipe gives by name. A binding that leaves it out takes its default.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -496,6 +697,10 @@ pub enum Setting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SettingId(pub u16);
 
+/// A run of lines, by its index in the definition's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LinesId(pub u16);
+
 /// An input, by its index in the definition's inputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct InputId(pub u16);
@@ -522,8 +727,40 @@ pub enum FieldType {
 #[non_exhaustive]
 pub enum ElementType {
     Bit,
+    /// What so many lines held at one clock, the first line in the lowest bit, 1 to
+    /// [`Self::LINES_AT_MOST`] lines. On a wider bus each clock is a word, and so an item, of its own.
+    Lines(u8),
     /// An index into a declared list of at most 256 names, such as TAP states.
     Name(Vec<Name>),
+}
+
+impl ElementType {
+    /// The most lines an element holds the levels of.
+    pub const LINES_AT_MOST: u8 = 8;
+
+    /// The most an element's value may be.
+    pub(crate) fn most(&self) -> usize {
+        match self {
+            Self::Bit => 1,
+            Self::Lines(n) => (1 << (*n).min(Self::LINES_AT_MOST)) - 1,
+            Self::Name(names) => names.len().saturating_sub(1),
+        }
+    }
+
+    /// `value` as a view draws it in its cell: in hex for several lines, otherwise in decimal.
+    pub fn figure(&self, value: u8) -> String {
+        match self {
+            Self::Lines(_) => format!("{value:X}"),
+            _ => value.to_string(),
+        }
+    }
+
+    /// How many digits wide a view makes each cell of a sequence: 2 where a figure of several lines
+    /// takes two, 1 for anything else.
+    pub fn digits(&self, elements: &[Element]) -> u8 {
+        let two = matches!(self, Self::Lines(_)) && elements.iter().any(|e| e.value > 0xF);
+        1 + u8::from(two)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -545,11 +782,12 @@ pub struct FieldDecl {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Notation {
-    /// Hex digits, as many as the bits take.
+    /// Hex digits, as many as the bits take: a word's after `0x`, a bit string's alone and the last
+    /// bit's first.
     Hex,
     /// A word in decimal, as a length, a count or an index reads.
     Decimal,
-    /// A binary digit for each bit.
+    /// A binary digit for each bit: a word's after `0b`, a bit string's alone and the last first.
     Binary,
     /// A word in decimal with its thousands grouped by commas, as a count of many reads: 33,690.
     Grouped,
@@ -590,6 +828,7 @@ impl Label {
         self
     }
 
+    /// Field `f` as its notation writes it, a word in hex with its `0x`.
     pub fn field(mut self, f: FieldId) -> Self {
         self.0.push(LabelPiece::Field(f));
         self
@@ -694,7 +933,7 @@ pub struct KindDecl {
     /// none.
     pub labels: Vec<Label>,
     /// The field whose value reads as text, a byte as a word of 8 bits or bytes as bits: a view
-    /// joins an analysis's text into lines, each character from its item.
+    /// joins the kind's text into lines, each character from its item, apart from other kinds'.
     pub text: Option<FieldId>,
     /// Whether it is a summary kind: its items are what the whole pass gives, few, and a view
     /// wants them before it decodes any window, so a decode record keeps every one (contract
@@ -721,6 +960,23 @@ pub struct Schema {
     /// Its rows' names, row 0's first, which a view shows beside each row; a row past them has
     /// none.
     pub rows: Vec<Name>,
+    /// The rows a view of a wire analysis draws its items' parts and bits in, under its own rows.
+    /// None is one row, [`BITS_ROW`], for every item's.
+    pub bits: Vec<BitsRow>,
+}
+
+/// The name of the row that draws the parts and bits of every item, where a schema declares none.
+pub const BITS_ROW: &str = "bits";
+
+/// A row that draws the parts and bits of the items in some of its schema's rows. A decoder of
+/// lines that carry data at once declares one for each, since one row would draw them over each
+/// other.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BitsRow {
+    pub name: Name,
+    /// The rows whose items' parts it draws. No other bits row draws them too.
+    pub of: Vec<usize>,
 }
 
 fn names<N: Into<Name>>(list: impl IntoIterator<Item = N>) -> Vec<Name> {
@@ -738,7 +994,9 @@ impl Definition {
             contract: CONTRACT,
             inputs: vec![InputDecl::Wire],
             ports: vec![],
+            lines: vec![],
             settings: vec![],
+            judges_pulses: false,
             schema,
         }
     }
@@ -765,6 +1023,36 @@ impl Definition {
             ..p.into()
         });
         self.ports.extend(optional);
+        self
+    }
+
+    /// Adds a run of ports after those it has. Those that some count does without become optional
+    /// ones here, and the run's counts say when they're needed.
+    pub fn with_lines(mut self, mut lines: LinesDecl) -> Self {
+        lines.first = self.ports.len();
+        let always = match lines.counts.first() {
+            Some(&n) => usize::from(n),
+            None => 0,
+        };
+        self.ports
+            .extend(lines.ports.iter().enumerate().map(|(k, p)| PortDecl {
+                optional: p.optional || k >= always,
+                ..p.clone()
+            }));
+        self.lines.push(lines);
+        self
+    }
+
+    /// The first of its runs of lines whose channels are no count it takes, `has` saying whether a
+    /// port has one.
+    pub fn wrong_lines(&self, has: impl Fn(&PortDecl) -> bool) -> Option<WrongLines> {
+        let has = |k: usize| self.ports.get(k).is_some_and(&has);
+        (self.lines.iter()).find_map(|l| l.count(|k| has(l.first + k)).err())
+    }
+
+    /// Reads every pulse on its lines, and judges itself which are too short to be edges.
+    pub fn judging_pulses(mut self) -> Self {
+        self.judges_pulses = true;
         self
     }
 
@@ -796,6 +1084,25 @@ impl Definition {
     pub fn wire_input(&self) -> Option<InputId> {
         let k = self.inputs.iter().position(|i| *i == InputDecl::Wire)?;
         Some(InputId(u16::try_from(k).ok()?))
+    }
+
+    /// Whether it reads the wire, leaves short pulses to the host, and is without its setting for them.
+    pub(crate) fn wants_pulse_at_least(&self) -> bool {
+        let has = self.settings.iter().any(|s| s.name == PULSE_AT_LEAST);
+        self.wire_input().is_some() && !self.judges_pulses && !has
+    }
+
+    /// Adds the host's setting for its wire input, after its own, which keep their places.
+    pub(crate) fn take_pulse_at_least(&mut self) {
+        let ignores = SettingDecl::time(PULSE_AT_LEAST, Time::ZERO)
+            .label("Ignore pulses under")
+            .about(
+                "The decoder doesn't see a pulse shorter than this on any of its lines, such as a \
+                 glitch. Keep it shorter than half a clock period or a bit; 0 ns ignores none",
+            )
+            .at_least();
+        let input = self.wire_input();
+        self.settings.push(ignores.for_inputs(input));
     }
 
     /// Checks its inputs, ports and settings: their names, none twice, no upstream two inputs
@@ -860,8 +1167,26 @@ impl Definition {
         for p in &self.ports {
             named(&p.name)?;
             phrase(p.about.as_ref())?;
-            if !seen.insert(&p.name) {
-                return Err(SchemaError::DuplicatePort(p.name.clone()));
+            if let Some(also) = &p.also {
+                named(also)?;
+            }
+            for name in std::iter::once(&p.name).chain(&p.also) {
+                if !seen.insert(name) {
+                    return Err(SchemaError::DuplicatePort(name.clone()));
+                }
+            }
+        }
+        at_most(self.lines.len(), MAX_LIST, "runs of lines")?;
+        for l in &self.lines {
+            named(&l.name)?;
+            let most = l.counts.last().map_or(0, |&n| usize::from(n));
+            let rising = l.counts.windows(2).all(|w| w[0] < w[1]);
+            // `with_ports` after `with_lines` would take them away.
+            let own =
+                |(at, p): (usize, &PortDecl)| self.ports.get(at).is_some_and(|q| q.name == p.name);
+            let all = l.places().zip(&l.ports).all(own);
+            if !rising || most == 0 || most != l.ports.len() || !all {
+                return Err(SchemaError::Lines(l.name.clone()));
             }
         }
         at_most(self.settings.len(), MAX_LIST, "settings")?;
@@ -1105,6 +1430,7 @@ impl Schema {
             causes: vec![],
             open_at_most: 1,
             rows: vec![],
+            bits: vec![],
         }
     }
 
@@ -1135,6 +1461,20 @@ impl Schema {
 
     pub fn with_rows<N: Into<Name>>(mut self, rows: impl IntoIterator<Item = N>) -> Self {
         self.rows = names(rows);
+        self
+    }
+
+    /// Adds a row named `name` that draws the parts and bits of the items in rows `of`. A row that
+    /// no bits row names draws none.
+    pub fn with_bits_row(
+        mut self,
+        name: impl Into<Name>,
+        of: impl IntoIterator<Item = usize>,
+    ) -> Self {
+        self.bits.push(BitsRow {
+            name: name.into(),
+            of: of.into_iter().collect(),
+        });
         self
     }
 }
@@ -1322,12 +1662,26 @@ pub enum SchemaError {
     Lanes { kind: Name, lanes: usize },
     #[error("kind {kind}: row {row}, not below {MAX_LANES}")]
     Row { kind: Name, row: usize },
+    #[error("bits row {name}: row {row} is not below {MAX_LANES}, or a bits row draws it already")]
+    BitsRow { name: Name, row: usize },
     #[error("its rows take {0} lanes together, more than {MAX_LANES}")]
     RowLanes(usize),
     #[error("role {0} is declared twice")]
     DuplicateRole(Name),
+    #[error(
+        "kind {kind}'s sequence {sequence} has {lines} lines an element, and an element holds 1 to \
+         {}: on a wider bus, give each clock's word an item of its own",
+        ElementType::LINES_AT_MOST
+    )]
+    ElementLines {
+        kind: Name,
+        sequence: Name,
+        lines: u8,
+    },
     #[error("port {0} is declared twice")]
     DuplicatePort(Name),
+    #[error("lines {0}: its counts don't rise to as many as its ports, or its ports were replaced")]
+    Lines(Name),
     #[error("it declares no inputs")]
     NoInputs,
     #[error("two inputs take {0}")]
@@ -1535,6 +1889,20 @@ impl Schema {
         (at.max(1), self.kinds.iter().map(of).collect())
     }
 
+    /// The names of the rows that draw its items' parts and bits, in order.
+    pub fn bits_rows(&self) -> impl ExactSizeIterator<Item = &str> {
+        let one = usize::from(self.bits.is_empty());
+        (0..self.bits.len() + one).map(|k| self.bits.get(k).map_or(BITS_ROW, |b| b.name.as_ref()))
+    }
+
+    /// Which of them draws those of the items in row `row`. None where none does.
+    pub fn bits_row(&self, row: usize) -> Option<usize> {
+        match self.bits.is_empty() {
+            true => Some(0),
+            false => self.bits.iter().position(|b| b.of.contains(&row)),
+        }
+    }
+
     pub fn kind_id(&self, name: &str) -> Option<KindId> {
         let k = self.kinds.iter().position(|k| k.name == name)?;
         Some(KindId(u16::try_from(k).ok()?))
@@ -1740,6 +2108,17 @@ impl Schema {
         for n in &self.rows {
             named(n)?;
         }
+        at_most(self.bits.len(), MAX_LANES, "bits rows")?;
+        let mut drawn = HashSet::new();
+        for b in &self.bits {
+            named(&b.name)?;
+            if let Some(&row) = (b.of.iter()).find(|&&r| r >= MAX_LANES || !drawn.insert(r)) {
+                return Err(SchemaError::BitsRow {
+                    name: b.name.clone(),
+                    row,
+                });
+            }
+        }
         let mut kinds = HashSet::new();
         for k in self.kinds.iter() {
             named(&k.name)?;
@@ -1808,6 +2187,15 @@ impl Schema {
             }
             if let ElementType::Name(list) = &s.element {
                 name_list(list, MAX_LIST, &k.name, &s.name)?;
+            }
+            if let ElementType::Lines(lines) = s.element
+                && !(1..=ElementType::LINES_AT_MOST).contains(&lines)
+            {
+                return Err(SchemaError::ElementLines {
+                    kind: k.name.clone(),
+                    sequence: s.name.clone(),
+                    lines,
+                });
             }
         }
         let mut parents = vec![];

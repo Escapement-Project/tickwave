@@ -24,6 +24,8 @@ pub struct Repaired {
     /// The copy's header.
     pub header: Header,
     pub made: Made,
+    /// Whether the copy replaced a file.
+    pub replaced: bool,
     /// Each annotation line left out, as it would not resolve, and why.
     pub left_out: Vec<String>,
     /// By generator, what was carried that this version doesn't know.
@@ -44,6 +46,8 @@ pub struct Repaired {
 pub struct Recut {
     /// The copy's header.
     pub header: Header,
+    /// Whether the copy replaced a file.
+    pub replaced: bool,
     /// Each annotation line left out, as it would not resolve, and why.
     pub left_out: Vec<String>,
     /// By generator, what was carried that this version doesn't know.
@@ -71,6 +75,8 @@ pub enum Made {
 #[non_exhaustive]
 pub struct Generated {
     pub path: PathBuf,
+    /// Whether it replaced a file.
+    pub replaced: bool,
     /// The annotation lines it holds.
     pub lines: u64,
 }
@@ -156,10 +162,11 @@ pub fn repair_file(
                 .with_compression(Compression::Offload);
             let mut copy = staged(output)?;
             let recut = recut_into(file, copy.file(), output, options, progress)?;
-            let generated = place_with_generated(copy, output)?;
+            let (generated, replaced) = place_with_generated(copy, output)?;
             return Ok(Repaired {
                 header: recut.header,
                 made: Made::Recut { why },
+                replaced,
                 left_out: recut.left_out,
                 carried: recut.carried,
                 trimmed: recut.trimmed,
@@ -170,12 +177,13 @@ pub fn repair_file(
     };
     let mut copy = staged(output)?;
     copy_then(&mut opened, repaired.keep, &repaired.tail, copy.file())?;
-    let generated = place_with_generated(copy, output)?;
+    let (generated, replaced) = place_with_generated(copy, output)?;
     Ok(Repaired {
         header: repaired.header,
         made: Made::Kept {
             bytes: repaired.keep,
         },
+        replaced,
         left_out: repaired.left_out,
         carried: repaired.carried,
         trimmed: repaired.trimmed,
@@ -255,8 +263,11 @@ fn staged(path: &Path) -> io::Result<Staged> {
     Staged::replacing(path).map_err(|e| about(e, "writing", path))
 }
 
-fn place(staged: Staged, path: &Path) -> io::Result<()> {
-    staged.place().map_err(|e| about(e, "writing", path))
+/// Puts `staged` at `path`. Whether it replaced a file there.
+fn place(staged: Staged, path: &Path) -> io::Result<bool> {
+    let replaces = staged.replaces();
+    staged.place().map_err(|e| about(e, "writing", path))?;
+    Ok(replaces)
 }
 
 /// Copies the first `keep` bytes of `from` into `to`, then `tail`.
@@ -282,12 +293,13 @@ pub fn recut_file(
     progress: &mut dyn FnMut(u64) -> ControlFlow<()>,
 ) -> Result<Recut, Error> {
     let mut copy = staged(output)?;
-    let recut = recut_into(input, copy.file(), output, options, progress)?;
-    place(copy, output)?;
+    let mut recut = recut_into(input, copy.file(), output, options, progress)?;
+    recut.replaced = place(copy, output)?;
     Ok(recut)
 }
 
-/// `recut_file`'s copy written into `out`, for `output`, and read back.
+/// `recut_file`'s copy written into `out`, for `output`, and read back; `replaced` is left false,
+/// for the caller to set once it's in place.
 fn recut_into(
     input: &Path,
     out: &mut fs::File,
@@ -336,6 +348,7 @@ fn recut_into(
     }
     Ok(Recut {
         header: finished.header,
+        replaced: false,
         left_out,
         carried,
         trimmed,
@@ -344,13 +357,13 @@ fn recut_into(
 }
 
 /// Puts `copy` at `output`, after the generator files beside it, so that where one of those fails
-/// `output` is as it was.
-fn place_with_generated(mut copy: Staged, output: &Path) -> Result<Vec<Generated>, Error> {
+/// `output` is as it was. Those files, and whether `copy` replaced one.
+fn place_with_generated(mut copy: Staged, output: &Path) -> Result<(Vec<Generated>, bool), Error> {
     // Synced before any file is in place, as a full disk may only show then.
     copy.file().sync_all()?;
     let generated = write_generated(copy.file(), output)?;
-    place(copy, output)?;
-    Ok(generated)
+    let replaced = place(copy, output)?;
+    Ok((generated, replaced))
 }
 
 /// A failure while the generator files are written: the copy's parts not reading, or a write.
@@ -433,8 +446,9 @@ fn write_generated(copy: &mut fs::File, output: &Path) -> Result<Vec<Generated>,
     let mut generated = Vec::with_capacity(files.len());
     for g in files {
         let staged = g.out.into_inner().map_err(io::Error::from)?;
-        place(staged, &g.path)?;
+        let replaced = place(staged, &g.path)?;
         generated.push(Generated {
+            replaced,
             path: g.path,
             lines: g.lines,
         });

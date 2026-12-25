@@ -33,12 +33,14 @@
 //! start: a rate that changes after that isn't followed. A `rate` item over the first bytes of the
 //! input, and over the first after each gap, says what they are read at. It also says what they run
 //! at where that isn't the rate given, from the falls inside them. Where no rate can be read, no
-//! byte is, and the item covers the whole stretch and says why.
+//! byte is, and the item covers the whole stretch and says why. A rate given that leaves too few
+//! ticks in a bit is refused: the decoder stops where its input begins, and says so there.
 
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Draft, Element, ElementType, Factory, FieldId, FieldType,
-    Id, KindDecl, KindId, Label, Out, PortDecl, Reason, Schema, SeqId, SettingDecl, SettingId,
-    Span, Status, Stop, Tick, TickLength, Val, Wire, WireDecoder, field, grouped, name, seq,
+    Id, KindDecl, KindId, Label, Out, PortDecl, Reason, Refusal, Schema, SeqId, SettingDecl,
+    SettingId, Span, Status, Stop, Tick, TickLength, Val, Wire, WireDecoder, field, grouped, name,
+    seq,
 };
 use serde::{Deserialize, Serialize};
 use std::{ops::RangeInclusive, sync::Arc};
@@ -99,14 +101,13 @@ pub const UNSAMPLED: Reason = Reason(0);
 pub const DOUBTFUL: Reason = Reason(1);
 /// Why a break's length is unknown.
 pub const UNSEEN: Reason = Reason(2);
-/// Why no rate reads the line: the one given, or any.
-pub const TOO_FAST: Reason = Reason(3);
-pub const NO_TICK: Reason = Reason(4);
+/// Why no rate reads the line.
+pub const NO_TICK: Reason = Reason(3);
 /// Why none is measured.
-pub const SHORT: Reason = Reason(5);
-pub const NO_FIT: Reason = Reason(6);
-pub const TOO_LITTLE: Reason = Reason(7);
-pub const NOT_YET: Reason = Reason(8);
+pub const SHORT: Reason = Reason(4);
+pub const NO_FIT: Reason = Reason(5);
+pub const TOO_LITTLE: Reason = Reason(6);
+pub const NOT_YET: Reason = Reason(7);
 
 pub const GAP_CUT: Cause = Cause(0);
 pub const END_CUT: Cause = Cause(1);
@@ -122,7 +123,8 @@ pub const INVERTED: SettingId = SettingId(6);
 /// The baud rates it takes and its default, in hundredths.
 const BAUDS: RangeInclusive<i64> = 100..=100_000_000_000;
 const BAUD_DEFAULT: i64 = 11_520_000;
-/// The fewest ticks in a bit a line is read at: in fewer, not even the exact rate is sure to read it.
+/// The fewest ticks in a bit a line is read at: in fewer, not even the exact rate is sure to read it,
+/// so a rate given that leaves fewer is refused.
 const TICKS: u64 = 2;
 /// The bytes, breaks and glitches a `rate` item covers.
 const COVERED: u8 = 32;
@@ -194,7 +196,6 @@ pub fn schema() -> Schema {
         "this may be a data bit: the line hasn't idled long enough to tell since the decoder \
          started, a gap, a break or a framing error",
         "it had begun already where the decoder started or a gap ended",
-        "the rate given leaves fewer than 2 ticks a bit, so capture faster",
         "the recording doesn't say how long a tick is",
         "the line has fewer than 4 ticks a bit, so capture faster or give the rate",
         "no one rate fits the line in this format, so check the format or give the rate",
@@ -292,6 +293,15 @@ impl Bit {
     fn near(self, other: Self) -> bool {
         let (a, b) = (self.ticks * other.bits, other.ticks * self.bits);
         16 * a.abs_diff(b) <= b
+    }
+
+    /// Its length in ticks as a reader is told it, to a hundredth below, so that it never reads as
+    /// long as a length it's under.
+    fn ticks_text(self) -> String {
+        match 100 * self.ticks / self.bits {
+            0 => "under 0.01".to_owned(),
+            hundredths => hundredths_text(hundredths),
+        }
     }
 
     /// How far from the border before bit `k` an edge `after` ticks from the start lies, in 256ths
@@ -398,8 +408,8 @@ impl Falls {
     }
 }
 
-/// A rate as a label writes it, from hundredths of a baud: 115,200 or 45.45.
-fn baud_text(hundredths: u128) -> String {
+/// A number as a label writes it, from its hundredths: 115,200 or 45.45.
+fn hundredths_text(hundredths: u128) -> String {
     let whole = grouped(u64::try_from(hundredths / 100).unwrap_or(u64::MAX));
     match hundredths % 100 {
         0 => whole,
@@ -583,27 +593,39 @@ impl WireDecoder for Uart {
             ])
     }
 
-    fn bind(b: &Bound) -> Self {
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
         let format = Format {
-            data: b.int(DATA_BITS).map_or(8, |n| n.clamp(5, 9) as usize),
-            parity: match b.choice(PARITY_BIT) {
-                Some(1) => Some(Parity::Even),
-                Some(2) => Some(Parity::Odd),
-                Some(3) => Some(Parity::Mark),
-                Some(4) => Some(Parity::Space),
+            data: b.int(DATA_BITS)?.clamp(5, 9) as usize,
+            parity: match b.choice(PARITY_BIT)? {
+                1 => Some(Parity::Even),
+                2 => Some(Parity::Odd),
+                3 => Some(Parity::Mark),
+                4 => Some(Parity::Space),
                 _ => None,
             },
-            stop: b.choice(STOP_BITS).unwrap_or(0),
-            msb_first: b.flag(MSB_FIRST).unwrap_or(false),
+            stop: b.choice(STOP_BITS)?,
+            msb_first: b.flag(MSB_FIRST)?,
         };
-        let baud = b.decimal(BAUD).unwrap_or(BAUD_DEFAULT);
-        let baud = baud.clamp(*BAUDS.start(), *BAUDS.end()) as u64;
-        Self {
-            format,
-            idle: !b.flag(INVERTED).unwrap_or(false),
-            given: (!b.flag(MEASURE).unwrap_or(false)).then_some(baud),
-            tick: b.tick().filter(|t| t.num > 0),
+        let baud = b.decimal(BAUD)?.clamp(*BAUDS.start(), *BAUDS.end()) as u64;
+        let given = (!b.flag(MEASURE)?).then_some(baud);
+        let tick = b.tick().filter(|t| t.num > 0);
+        if let (Some(baud), Some(tick)) = (given, tick) {
+            let bit = Bit::at(baud, tick);
+            if bit.under(TICKS) {
+                let (rate, long) = (hundredths_text(baud.into()), bit.ticks_text());
+                return Err(format!(
+                    "at {rate} baud a bit is {long} ticks long, and reading one takes {TICKS}, so \
+                     capture faster"
+                )
+                .into());
+            }
         }
+        Ok(Self {
+            format,
+            idle: !b.flag(INVERTED)?,
+            given,
+            tick,
+        })
     }
 
     fn start(&self, from: Option<Tick>) -> Line {
@@ -651,7 +673,7 @@ impl WireDecoder for Uart {
             end: start + plan.end(),
             // Asked only where a frame begins: inside one, a high this long shows that the frame
             // began at a data bit, and proves nothing of the next.
-            proven: start - wire.before(LINE) > plan.proof,
+            proven: start - wire.held_from(LINE) > plan.proof,
             ..Byte::default()
         };
         for (k, &at) in plan.samples.iter().enumerate() {
@@ -815,10 +837,7 @@ impl Uart {
             (None, Rate::GivenUp(why)) => return Reading::Refused(*why),
             (None, _) => return Reading::Measuring,
         };
-        match bit.under(TICKS) {
-            true => Reading::Refused(TOO_FAST),
-            false => Reading::By(Arc::new(Plan::new(bit, &self.format))),
-        }
+        Reading::By(Arc::new(Plan::new(bit, &self.format)))
     }
 
     /// Looks ahead along the line for its rate, after so many tries `before`. Where it finds one the
@@ -883,7 +902,7 @@ impl Uart {
             (None, _) => self.given.map(|baud| (baud.into(), FROM_GIVEN)),
         };
         if let Some((baud, from)) = read_at {
-            item.set(RATE_BAUD, &*baud_text(baud));
+            item.set(RATE_BAUD, &*hundredths_text(baud));
             item.set(RATE_FROM, Val::Name(from));
         }
         line.item = RateItem::Open {
@@ -919,7 +938,7 @@ impl Uart {
         {
             let (rate, off) = falls.rate(tick);
             if rate.abs_diff(given.into()) > off {
-                item.set(RATE_RUNS_AT, &*baud_text(rounded(rate, off)));
+                item.set(RATE_RUNS_AT, &*hundredths_text(rounded(rate, off)));
             }
         }
         item.end(end, Status::Complete, cut);
@@ -1145,7 +1164,11 @@ mod tests {
             (4_545, 1, "45.45"),
             (11_520_000, 1, "115,200"),
         ] {
-            assert_eq!(baud_text(rounded(rate, off)), text, "{rate}, {off} off");
+            assert_eq!(
+                hundredths_text(rounded(rate, off)),
+                text,
+                "{rate}, {off} off"
+            );
         }
     }
 }

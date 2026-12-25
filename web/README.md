@@ -32,7 +32,7 @@ npm run dev                               # http://127.0.0.1:8123/dev/
 | `npm run generate` | the files the tests generate rather than commit (below) |
 | `npm run typecheck` | `tsc` over the sources, tests and scripts |
 | `npm run lint` | oxlint over the same, for a promise that nothing awaits or catches. One left running on purpose is marked with `void` |
-| `npm test` | the unit tests, with Node's test runner. The converter's compare its output with the CLI's, which they run through `cargo`. Those of the readouts, times, value scale, time axis, columns and probes read their fixed cases from `testdata/view/`, which `crates/view`'s tests read too |
+| `npm test` | the unit tests, with Node's test runner. The converter's compare its output with the CLI's, which they run through `cargo`, or as the built one that `TICKWAVE_CLI` gives the absolute path of. Those of the readouts, times, value scale, time axis, columns and probes read their fixed cases from `testdata/view/`, which `crates/view`'s tests read too |
 | `npm run site` | tickwave's site into `dist/site/`, from `site/` at the repository's root (below) |
 | `npm run e2e` | generates, then runs Playwright in Chromium and Firefox; screenshots go to `screenshots/` |
 | `npm run check` | typecheck, lint, unit tests, build and e2e, in that order |
@@ -41,11 +41,11 @@ The browser tests run against `e2e/server.ts`, which serves `web/` twice: on por
 HTTP Range, and on 8125 it ignores it. It logs every request, a worker's included, so a test can
 check what was fetched.
 
-The stress cases and the screenshots need the ignored `fixtures-local/`, which `scripts/fixtures.ts`
-writes from the Escapement Project's captures, outside this repository. `--exports` names the
-folder of Saleae exports, one folder per capture, `--energy` names verge's energy CSV, and
-`--converted` the folder of converted recordings. The script skips what it isn't given, and says
-so, and the tests that need it skip without it.
+The dev page's stress cases and one unit test need the ignored `fixtures-local/`, which
+`scripts/fixtures.ts` writes from the Escapement Project's captures, outside this repository.
+`--exports` names the folder of Saleae exports, one folder per capture, `--energy` names verge's
+energy CSV, and `--converted` the folder of converted recordings. The script skips what it isn't
+given, and says so, and the test skips without it.
 
 ## The site
 
@@ -278,7 +278,9 @@ KiB, 381 KB, so that its blocks lie past an open's first read. From another VCD 
 `uart.tickwave`, a UART's two directions at 115,200 baud: two lines of text on TX, and an answer on
 RX with one framing error in it. From a third it writes `i2c.tickwave`, a synthetic I2C bus at 400
 kHz: a memory's text read back, a sensor that holds the clock, an address nobody answers and a byte
-refused. And it writes decode records into recordings with
+refused. From two more it writes `spi.tickwave`, a flash on four data lines, and `octal.tickwave`,
+one on eight: an ID, and text read on one line and on all of them. And it writes decode records into
+recordings with
 `tickwave decode --record`: `decoding.record.tickwave` with `decoding.bundle.tickwave`'s own table,
 `swd-long.record.tickwave` with SWD, and `jtag-dap.record.tickwave` and `cjtag.record.tickwave` with
 the recipes above. `swd-longer.record.tickwave` is 384 ms of the same SWD, 2.9 MB, which a find in
@@ -1275,12 +1277,12 @@ afresh.
 Zoomed out, each row shows where its items start the way a crowded channel shows its edges. A
 column where any starts is filled to the row's height, shaded by the rate they start at on the
 channels' scale, so a steady run reads as one band. A mark along the row's top shows where any of
-them is a condition. The parts row shows where the rows' items start, all together, since a part
-lies inside its item. A row of summary kinds, such as SWD's sessions and groups, keeps its boxes at
+them is a condition. A bits row shows where the items start whose bits it draws, since a part
+lies inside its item. A decoder of several lines at once has a bits row for each. A row of summary kinds, such as SWD's sessions and groups, keeps its boxes at
 every zoom beside the other rows' bands, from the decode record or as the pass hands them over,
 wherever few enough fall in the window to stand 3 px apart, and they select as any box does.
 
-Zoomed in, each item is a box with the fullest label that fits. The parts row shows each part in
+Zoomed in, each item is a box with the fullest label that fits. A bits row shows each part in
 the colour of the role that drives it, with its value, or with its bits once every cell of its bits
 is as wide as a digit's ink and a pixel. A channel on a port that several drivers take turns on,
 such as SWD's SWDIO or cJTAG's TMSC, is drawn in the look of the role that drives each part of its
@@ -1386,9 +1388,13 @@ Both wait for a row, so where the window counts an analysis's items, zoomed out,
 zoom in to list them.
 
 Text shows the lines an analysis's text kind declares, where one does, the analysis chosen from a
-dropdown where several do. MEM-AP's reads give theirs, each read's bytes in memory order, so a
+dropdown where several do. An analysis with several such kinds is in it once for each, so that what two
+lines carried at once doesn't read as one text. MEM-AP's reads give theirs, each read's bytes in memory order, so a
 string or a log read from the target reads as it is. So do a UART's bytes, in the order its line
-sent them, and the data bytes on an I2C bus, those written among those read. A line ends at a newline, shown as `\n` with a carriage return before it left out. Any
+sent them, the data bytes on an I2C bus, those written among those read, and the words of 8 bits on
+an SPI bus. A decoder with several texts, such as SPI's MOSI, MISO and the words that came on
+several lines, has an entry for each in the dropdown. A line ends at a newline, shown as `\n` with a
+carriage return before it left out. Any
 other byte that doesn't print shows as an escape: `\r`, `\t` or its hex, as `\x1b`. A line longer
 than the panel is wide goes on in the rows under it, which give no time. Where the tracks count the
 window's items, the decode decodes the window for the Text alone, once it has stood still for 250
@@ -1396,7 +1402,8 @@ ms, as it does a span for the List and within the same bound. It decodes for one
 time: the List's span is decoded again when its tab comes back. After a change in the decoder
 dialog, or of a channel's place in time, both are read again, and keep their rows until the new ones
 are in. Text's ⋯ menu copies the text whole, a line a line, its start's time then its text,
-tab-separated, or downloads the same as `mem.txt`, named after the analysis's id. What the tabs say
+tab-separated, or downloads the same as `mem.txt`, named after the analysis's id, and after its kind too where it has
+several. What the tabs say
 of the items comes from the decode, as the native renderer's panel has it.
 
 ### The decoder dialog
@@ -1425,9 +1432,12 @@ recording's channels, each named with its edges in all. Each setting is one cont
 as "Turnaround cycles", with the key a recipe names it by on hover: a flag is a checkbox, a choice a
 dropdown, and a whole number, a decimal, a time and each of a list's rows a field, each with its
 default and what it does beside it. A preset's form has a section for each decoder. A form starts
-each port on the channel of its name. A decoder's clock (SWCLK, TCK, TCKC, SCL or clock) that no
+each port on the channel of its name. A decoder's clock (SWCLK, TCK, TCKC, SCL, SCK or clock) that no
 channel is named for starts on the channel with clearly the most edges, at least twice any other's.
-Save adds it, and so does Enter in a field, but Save waits for every port that needs a channel.
+Save adds it, and so does Enter in a field, but Save waits for every port that needs a channel. Over
+a run of lines that comes in several counts, such as SPI's data lines, a dropdown chooses how many.
+The ports past that aren't shown and give up their channels, and a line under the rest says which of
+them still needs one.
 Cancel or Escape closes the dialog, and Reset puts every setting at its default. One added that's
 there already, the same decoder on the same inputs, is refused, saying so. A preset adds those of
 its analyses that aren't there yet, and in a stack they read the ones that are.

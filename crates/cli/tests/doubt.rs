@@ -10,7 +10,7 @@ const BIT: u64 = 8681;
 
 /// `decode` of a capture of a console line `TX`, a clock `CLK`, a line `SLOW` that is low for 3 ms
 /// at a time and a line `QUIET` that never moves, with `args`: its output, and what it says from
-/// "WARN" on. It ends well either way.
+/// "Warning" on. It ends well either way.
 fn decode(args: &[&str]) -> (String, String) {
     let dir = tempfile::tempdir().unwrap();
     let capture = dir.path().join("lines.vcd");
@@ -27,14 +27,16 @@ fn decode(args: &[&str]) -> (String, String) {
     let path = capture.to_str().unwrap();
     let (ok, out, err) = tickwave(&[&["decode", path], args].concat());
     assert!(ok, "{args:?}: {err}");
-    let warned = err.lines().filter(|l| l.contains("WARN"));
+    let warned = err.lines().filter(|l| l.starts_with("Warning: "));
     let warned = warned.map(|l| l.split(&format!("{path}: ")).last().unwrap());
     (out, warned.collect::<Vec<_>>().join("\n"))
 }
 
 /// The settings of a `uart` given only `baud`, as the line says them.
 fn settings(baud: &str) -> String {
-    format!("baud={baud}, measure=off, data=8, parity=none, stop=1, msb_first=off, inverted=off")
+    format!(
+        "baud={baud}, measure=off, data=8, parity=none, stop=1, msb_first=off, inverted=off, pulse_at_least=0 ns"
+    )
 }
 
 /// Breaks alone are no bytes, and a UART is run for its bytes. Every form of the output says it.
@@ -53,7 +55,7 @@ fn nothing_found_on_a_line_with_edges_names_the_channel_and_the_settings() {
     }
     let (_, said) = decode(&["-d", "swd:SWCLK=top.SLOW,SWDIO=top.QUIET", "-d", "adiv5"]);
     let swd = "swd: found nothing in the 9 edges it read of top.SLOW and top.QUIET. Check the \
-               channels and the settings: turnaround=1, orundetect=off";
+               channels and the settings: turnaround=1, orundetect=off, pulse_at_least=0 ns";
     assert_eq!(said, swd);
 }
 

@@ -4,8 +4,8 @@
 
 use crate::recipe::{self, Binding, Recipe, RecipeError, Registry};
 use crate::{
-    AnalysisId, Checkpoint, CheckpointError, Closed, Derived, Host, HostOptions, Item, ReadError,
-    SettingId, SettingType, Span, Status, Store, Tick, WindowId,
+    AnalysisId, Checkpoint, CheckpointError, Closed, Derived, Host, HostOptions, Item,
+    PULSE_AT_LEAST, ReadError, SettingId, SettingType, Span, Status, Store, Tick, WindowId,
 };
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::decode_record as rec;
@@ -91,18 +91,23 @@ fn entry(
     for (k, d) in def.settings.iter().enumerate() {
         let s = SettingId(k as u16);
         let v = match &d.ty {
-            SettingType::Flag { .. } => rec::Setting::Flag(b.flag(s)?),
-            SettingType::Int { .. } => rec::Setting::Int(b.int(s)?),
+            SettingType::Flag { .. } => rec::Setting::Flag(b.flag(s).ok()?),
+            SettingType::Int { .. } => rec::Setting::Int(b.int(s).ok()?),
             SettingType::Choice { names, .. } => {
-                rec::Setting::Choice(names.get(b.choice(s)?)?.to_string())
+                rec::Setting::Choice(names.get(b.choice(s).ok()?)?.to_string())
             }
-            SettingType::List { .. } => rec::Setting::List(b.list(s)?.to_vec()),
-            SettingType::Time { .. } => rec::Setting::Time(b.time(s)?),
+            SettingType::List { .. } => rec::Setting::List(b.list(s).ok()?.to_vec()),
+            SettingType::Time { .. } => rec::Setting::Time(b.time(s).ok()?),
             &SettingType::Decimal { places, .. } => rec::Setting::Decimal {
                 places,
-                value: b.decimal(s)?,
+                value: b.decimal(s).ok()?,
             },
         };
+        // The host's own is held only where it's given, so a record of a chain without it is as it
+        // was before there was one.
+        if d.name == PULSE_AT_LEAST && v == rec::Setting::Time(0) {
+            continue;
+        }
         settings.push((d.name.to_string(), v));
     }
     Some(rec::Analysis {

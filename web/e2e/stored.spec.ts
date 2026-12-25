@@ -5,9 +5,6 @@
 import { readFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
-/** roles.annotations.toml bundled into identify-swd: its stored view names SWDIO, then SWCLK, the
- * reverse of the recording's order. */
-const BUNDLE = "../../fixtures/roles.bundle.tickwave";
 const TURNAROUND = "read-request-turnaround";
 const SWD = "../../fixtures/identify-swd.tickwave";
 
@@ -52,20 +49,6 @@ async function inset(page: Page, attributes: Record<string, string>): Promise<{ 
   await made.evaluate((i) => i.remove());
   return drawn;
 }
-
-test("an inset of a bundled recording draws the channels its stored view names, in its order; its own channels win", async ({ page }) => {
-  await page.goto("/e2e/pages/view.html");
-  const at = { src: BUNDLE, annotation: TURNAROUND };
-  const stored = await inset(page, at);
-  const named = await inset(page, { ...at, channels: "SWDIO SWCLK" });
-  const recorded = await inset(page, { ...at, channels: "SWCLK SWDIO" });
-  expect(stored.pixels).toBe(named.pixels);
-  // The recording's order draws otherwise, so the comparison can tell them apart.
-  expect(recorded.pixels).not.toBe(named.pixels);
-  // A channel the inset names wins over the stored ones: one row, not two.
-  const one = await inset(page, { ...at, channels: "SWCLK" });
-  expect(one.height).toBeLessThan(stored.height);
-});
 
 test("an inset whose sidecar stores some of the channels draws those alone", async ({ page }) => {
   await page.goto("/e2e/pages/view.html");

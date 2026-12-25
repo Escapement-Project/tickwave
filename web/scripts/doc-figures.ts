@@ -559,6 +559,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
 
   await uart(page, f);
   await i2c(page, f);
+  await spi(page, f);
   await persistenceViews(page, f);
 }
 
@@ -712,6 +713,53 @@ async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
   await view.locator(".panel-open").click();
   for (const [name, start, end] of [["i2c", 565_000, 790_000], ["i2c-notes", 790_000, 922_000]] as const) {
+    await setWindow(view, start, end);
+    await settled(view);
+    await still(page, page.locator("#view"), f(name));
+  }
+}
+
+/** An SPI flash in the viewer (site/docs/viewer.md, "Reading an SPI bus"): the form on its four data
+ * lines, its ID read, and a read on all four. */
+async function spi(page: Page, f: (name: string) => string): Promise<void> {
+  writeFileSync(join(scratch, "spi.tickwave"), readFileSync(join(web, "fixtures", "spi.tickwave")));
+  const view = await openPage(page, "src=scratch/spi.tickwave");
+  await view.locator('[part~="toolbar-menu-button"]').click();
+  await view.getByRole("menuitem", { name: "Add decoder…" }).click();
+  const dialog = view.locator("dialog.decoder-dialog");
+  await dialog.locator("input.find").fill("spi");
+  await dialog.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^SPI$/ }) }).click();
+  const lines = dialog.getByRole("combobox", { name: "Data lines", exact: true });
+  if ((await lines.inputValue()) !== "4") fail(`SPI's form starts on ${await lines.inputValue()} data lines, not 4`);
+  await still(page, dialog, f("spi-form"));
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await decoded(view);
+
+  await says(view, "spi/transaction/10000", "0x9F, 4 bytes");
+  await says(view, "spi/mode/10000", "Mode 0, measured");
+  await says(view, "spi/transaction/13700", "0x03, 22 bytes");
+  await says(view, "spi/transaction/31800", "0xEB, 23 bytes");
+  await view.locator(".track-name > button.name").click();
+  await dialog.getByRole("combobox", { name: "Mode", exact: true }).selectOption("1");
+  await save.click();
+  await dialog.waitFor({ state: "hidden" });
+  await decoded(view);
+  await says(view, "spi/mode/10000", "Mode 1, given; the data fits mode 0");
+  await view.locator(".track-name > button.name").click();
+  await dialog.getByRole("combobox", { name: "Mode", exact: true }).selectOption("measured");
+  await save.click();
+  await dialog.waitFor({ state: "hidden" });
+  await decoded(view);
+  await view.getByRole("tab", { name: "Text", exact: true }).click();
+  await view.locator('[part~="panel"]').getByRole("combobox", { name: "Analysis", exact: true }).selectOption({ label: "SPI, miso" });
+  quoted("SPI, miso");
+  await view.locator('[part~="panel"]').getByText("hello from flash\\n").waitFor();
+  await view.getByRole("tab", { name: "Selected", exact: true }).click();
+
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
+  await view.locator(".panel-open").click();
+  for (const [name, start, end] of [["spi", 9_700, 15_600], ["spi-wide", 31_500, 35_000]] as const) {
     await setWindow(view, start, end);
     await settled(view);
     await still(page, page.locator("#view"), f(name));
@@ -1265,12 +1313,51 @@ async function renderFigures(_page: Page, face: Face): Promise<void> {
   }
 }
 
+/** How it works (site/docs/how-it-works.md): its interactive figures, each where it says most
+ * without being touched. GitHub shows them, and so does a page that runs no script, so the controls
+ * and what they do are left out. */
+async function howItWorks(page: Page, face: Face): Promise<void> {
+  const dir = join(imgRoot, "how-it-works");
+  mkdirSync(dir, { recursive: true });
+  // Each animation at its end: the pass has reached the recording's.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`${base}/docs/how-it-works.html`);
+  await page.evaluate(() => document.fonts.ready);
+  await page.addStyleTag({ content: ".explorer :is(.controls, figcaption) { display: none !important; } .explorer .why { min-height: 0 !important; }" });
+  // Each starts as the reader comes to it.
+  for (const f of await page.locator("[data-figure]").all()) {
+    await f.scrollIntoViewIfNeeded();
+    await f.and(page.locator("[data-ready]")).waitFor();
+  }
+  /** The figure, and what it reads there, which the doc quotes. */
+  const figure = async (name: string, act: (f: Locator) => Promise<void>, quotes: string[]) => {
+    const f = page.locator(`[data-figure="${name}"]`);
+    await act(f);
+    const text = (await f.innerText()).replace(/\s+/g, " ");
+    for (const q of quotes) if (!text.includes(q)) fail(`the figure ${name} doesn't say "${q}": ${text}`);
+    await still(page, f, join(dir, `${name}-${face}.webp`));
+  };
+  await figure("drawing", async () => {}, ["29.5 s", "200,733,032"]);
+  await figure("fetching", async (f) => {
+    const view = f.locator("canvas");
+    await view.focus();
+    for (let i = 0; i < 6; i++) await view.press("+");
+    // Its requests land over the simulated link.
+    await page.waitForTimeout(2000);
+  }, ["The whole file would take 10.7 s"]);
+  await figure("stack", (f) => f.locator("input").evaluate((e: HTMLInputElement) => {
+    e.value = String(Math.round(0.8 * Number(e.max)));
+    e.dispatchEvent(new Event("input"));
+  }), ["No address was on the wire"]);
+  await figure("jump", async () => {}, ["Exact."]);
+}
+
 /** Each page's figures, by its name under site/docs/img. Name pages after the script's arguments to
  * take only theirs. */
-const PAGES: Record<string, (page: Page, face: Face) => Promise<void>> = { "getting-started": gettingStarted, viewer, converter, "worked-example": workedExample, render: renderFigures, elements, charts, readme };
+const PAGES: Record<string, (page: Page, face: Face) => Promise<void>> = { "getting-started": gettingStarted, viewer, converter, "worked-example": workedExample, render: renderFigures, elements, charts, readme, "how-it-works": howItWorks };
 /** Pages whose figures are all stills, which the clips' pass skips: its recorder holds the window
  * at VIEWPORT, so a page laid out for a taller one opens its popovers elsewhere. */
-const STILLS_ONLY = new Set(["render", "elements", "charts", "readme"]);
+const STILLS_ONLY = new Set(["render", "elements", "charts", "readme", "how-it-works"]);
 const only = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 for (const name of only) if (!(name in PAGES)) fail(`no page ${name}: the pages are ${Object.keys(PAGES).join(", ")}`);
 

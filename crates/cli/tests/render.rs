@@ -555,7 +555,7 @@ fn what_render_refuses_it_says() {
         (vec!["--window", "0ms"], "expected START..END"),
         (
             vec!["--window", "0..1000", "--channel", "NOPE"],
-            "no channel \"NOPE\"",
+            "no channel \"NOPE\"; the recording has [\"SWCLK\", \"SWDIO\", \"EXTRA\"]",
         ),
         (
             vec!["--annotation", "nothing", "--sidecar", f.sidecar()],

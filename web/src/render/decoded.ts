@@ -1,10 +1,10 @@
 // A decode's tracks on the plot: one per analysis, under the channel rows, on the plot's time axis.
-// Each takes the rows its analysis's layout gives, with a parts row under a wire analysis's, from
+// Each takes the rows its analysis's layout gives, with its bits rows under a wire analysis's, from
 // the first frame on. Zoomed out, each row draws where its items start as a crowded channel draws
-// its edges, with its conditions marked along its top, and the parts row where its rows' items
-// start together, but for rows of summary kinds, which draw their items where few enough meet the
+// its edges, with its conditions marked along its top, and each bits row where the items
+// start whose bits it draws, but for rows of summary kinds, which draw their items where few enough meet the
 // window; zoomed in, each item as a box with the fullest label that fits, and its parts and bits in
-// the parts row. Input not decoded yet is hatched. Lost input is shaded, and so is what comes after
+// a bits row. Input not decoded yet is hatched. Lost input is shaded, and so is what comes after
 // a decoder broke a rule and was stopped. What a track draws comes from the decode worker as it is
 // (decode/protocol.ts): this module fits text and paints.
 
@@ -32,18 +32,17 @@ export const PALE = 0.35;
 export const DASH: readonly number[] = [3, 2];
 /** Opacity of a part's fill in its role's colour. */
 const PART = 0.18;
-/** The parts row's name: the row under a wire analysis's own, of its items' parts and their bits. */
-export const PARTS_ROW = "bits";
 
-/** An analysis as its track lays it out: its name, its lanes, whether it has a parts row, each
- * named row by its first lane, each row of more than one lane by its first lane and its lanes, and
+/** An analysis as its track lays it out: its name, its lanes, the rows under them of its items'
+ * parts and bits, each by its name and the first lanes of the rows whose items' it draws, each named
+ * row by its first lane, each row of more than one lane by its first lane and its lanes, and
  * its roles by place, as the decode worker binds it. */
 export interface TrackSpec {
   /** The analysis's id, which its track keeps when the analyses are bound again. */
   readonly id: string;
   readonly label: string;
   readonly lanes: number;
-  readonly parts: boolean;
+  readonly bits: readonly (readonly [string, readonly number[]])[];
   readonly rows: readonly (readonly [number, string])[];
   readonly spans: readonly (readonly [number, number])[];
   readonly roles: readonly string[];
@@ -138,7 +137,7 @@ export interface Picked {
 }
 
 export function trackHeight(spec: TrackSpec): number {
-  return (spec.lanes + (spec.parts ? 1 : 0)) * LANE_PX;
+  return (spec.lanes + spec.bits.length) * LANE_PX;
 }
 
 /** A track laid out from one window's answer, as an inset lays out its track once: its spec, and
@@ -150,7 +149,8 @@ export interface WindowLayout {
 
 /** `spec` cut to the rows `lane`'s answer holds an item in, in their order, each as many lanes high
  * as its items take: as many as the answer laid them on, or a crowded row's every lane. Where it
- * holds none, the first row, one lane high. The parts row stays where `spec` has it. */
+ * holds none, the first row, one lane high. A bits row stays where a row it draws for does, and the
+ * first where none does. */
 export function windowLayout(spec: TrackSpec, lane: LaneAnswer): WindowLayout {
   const used = new Map<number, number>();
   const take = (from: number, lanes: number) => used.set(from, Math.max(used.get(from) ?? 0, lanes));
@@ -168,7 +168,9 @@ export function windowLayout(spec: TrackSpec, lane: LaneAnswer): WindowLayout {
     return row ? [[row[1], name] as const] : [];
   });
   const spans = rows.flatMap(([, at, lanes]) => (lanes > 1 ? [[at, lanes] as const] : []));
-  return { spec: { ...spec, lanes: at, rows: named, spans }, rows };
+  const bits = spec.bits.map(([name, of]) => [name, of.flatMap((from) => rows.filter((r) => r[0] === from).map((r) => r[1]))] as const);
+  const kept = bits.filter(([, of]) => of.length > 0);
+  return { spec: { ...spec, lanes: at, bits: kept.length > 0 ? kept : bits.slice(0, 1), rows: named, spans }, rows };
 }
 
 /** `lane`'s answer on `layout`'s lanes: each item and crowded row in a row it keeps moved to that
@@ -191,15 +193,19 @@ export function laidOut(lane: LaneAnswer, layout: WindowLayout): LaneAnswer {
   return { ...lane, ...(items && { items }), ...(density && { density }) };
 }
 
-/** A track's named rows, by first lane, and its parts row where it has one. */
-const namedRows = (spec: TrackSpec): (readonly [number, string])[] => [...spec.rows, ...(spec.parts ? [[spec.lanes, PARTS_ROW] as const] : [])];
+/** A track's named rows, by first lane, and its bits rows. */
+const namedRows = (spec: TrackSpec): (readonly [number, string])[] => [...spec.rows, ...spec.bits.map(([name], k) => [spec.lanes + k, name] as const)];
 
-/** The names column a track needs: its name, then its rows' names. The parts row's name sits in a
- * lane of its own, under the name, so it needs no room beside it. */
+/** The names column a track needs: its name, then its rows' names. A bits row's name sits in a lane of
+ * its own, under the name, so it needs no room beside it. */
 export function trackGutter(spec: TrackSpec, measure: (text: string) => number): number {
   const rows = spec.rows.reduce((w, [, name]) => Math.max(w, measure(name) + NAME_GAP), 0);
-  return measure(spec.label) + rows;
+  return Math.max(measure(spec.label) + rows, ...spec.bits.map(([name]) => measure(name)));
 }
+
+/** Which of `spec`'s bits rows draws the parts of the items in the row whose first lane is `lane`; -1
+ * where none does. */
+const bitsRow = (spec: TrackSpec, lane: number): number => spec.bits.findIndex(([, of]) => of.includes(lane));
 
 /** An item's key as a string, to hold items in a set by: two keys are the same item where their
  * strings are equal. */
@@ -450,13 +456,13 @@ function hatch(d: DrawTracks, row: TrackRow, x0: number, x1: number): void {
 /** Where each row's items start, in its lanes, as a crowded channel draws its edges: each column
  * where any does filled to the row's height, at the band's opacity for the rate they start at
  * (shade.ts `band`), so a steady run reads as one band and changes only at its edges; a mark along
- * the row's top where any is a condition. In the parts row, where its rows' items start together:
+ * the row's top where any is a condition. In each bits row, where the items start whose parts it draws:
  * a part lies inside its item, so parts are where items are. */
 function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
   const { ctx, palette: p } = d;
   const c = answer.columns;
   const alpha = ctx.globalAlpha;
-  const parts = row.spec.parts ? new Float64Array(c.count) : null;
+  const parts = row.spec.bits.map(() => new Float64Array(c.count));
   const span = (i: number): [number, number] | null => {
     const x0 = d.xAt(c.x0 + i * c.per);
     const x1 = Math.max(x0 + 1, d.xAt(c.x0 + (i + 1) * c.per));
@@ -470,10 +476,11 @@ function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
   };
   for (const r of answer.lane.density!.rows) {
     const top = row.top + r.lane * LANE_PX;
+    const bits: Float64Array | undefined = parts[bitsRow(row.spec, r.lane)];
     for (let i = 0; i < r.counts.length; i++) {
       const n = r.counts[i];
       const m = r.marked[i] ?? 0;
-      if (parts && i < parts.length) parts[i] += n;
+      if (bits && i < bits.length) bits[i] += n;
       if (n === 0 && m === 0) continue;
       const x = span(i);
       if (x === null) continue;
@@ -484,11 +491,11 @@ function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
       }
     }
   }
-  if (parts) {
-    const top = row.top + row.spec.lanes * LANE_PX;
-    for (let i = 0; i < parts.length; i++) {
-      const x = parts[i] > 0 ? span(i) : null;
-      if (x !== null) fill(parts[i], x, top, LANE_PX);
+  for (const [k, counts] of parts.entries()) {
+    const top = row.top + (row.spec.lanes + k) * LANE_PX;
+    for (let i = 0; i < counts.length; i++) {
+      const x = counts[i] > 0 ? span(i) : null;
+      if (x !== null) fill(counts[i], x, top, LANE_PX);
     }
   }
   if (answer.lane.provisional) {
@@ -556,13 +563,12 @@ class Batch {
 type Text = readonly [font: string, colour: string, align: CanvasTextAlign, text: string, x: number, y: number];
 
 /** The items the window meets, as the worker laid them on lanes: boxes with the fullest label
- * that fits, a condition outlined in the attention ink, the selected one in ink; and in the parts
- * row their spanned fields, filled in their drivers' colours, with their values or bits. */
+ * that fits, a condition outlined in the attention ink, the selected one in ink; and in their bits
+ * rows their spanned fields, filled in their drivers' colours, with their values or bits. */
 function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Box[]): void {
   const { ctx, palette: p, plotLeft, plotRight } = d;
   const labelFont = d.font(d.labelPx);
   const figuresFont = d.font(d.labelPx - 1, 400, p.fontFigures);
-  const partsTop = row.spec.parts ? row.top + row.spec.lanes * LANE_PX : null;
   const dashed = a.provisional;
   const batch = new Batch();
   const texts: Text[] = [];
@@ -609,7 +615,8 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
       if (shown) texts.push([labelFont, p.ink, "left", shown, x0 + PAD, (y0 + y1) / 2 + 4]);
     }
     boxes.push({ analysis: k, key: item.key, start: item.start, end: item.end, x0, x1, y0, y1, hover: item.hover, label: item.labels[0] ?? "" });
-    if (partsTop !== null) parts(d, row, partsTop, item.parts, figuresFont, batch, texts);
+    const bits = bitsRow(row.spec, item.row);
+    if (bits >= 0) parts(d, row, row.top + (row.spec.lanes + bits) * LANE_PX, item.parts, figuresFont, batch, texts);
   }
   batch.draw(ctx);
   for (const [font, colour, align, text, x, y] of texts) {

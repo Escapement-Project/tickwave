@@ -14,6 +14,7 @@ import { failed } from "../../site/capture.ts";
 import { convertFiles, describeFiles, mergeFiles } from "../scripts/node-convert.ts";
 import { openTickwave } from "../scripts/node-wasm.ts";
 import { DEFAULTS, type MergeSettings, type Settings, type SourceKind } from "../src/convert/protocol.ts";
+import { tickwaveCommand } from "./cli.ts";
 import { v0Copy } from "./saleae-v0.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -23,7 +24,7 @@ after(() => rmSync(OUT, { recursive: true, force: true }));
 
 /** Runs the CLI and gives what it printed. */
 function cli(args: string[]): string {
-  return execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", ...args], { cwd: REPO, stdio: ["ignore", "pipe", "pipe"] }).toString();
+  return execFileSync(...tickwaveCommand(...args), { cwd: REPO, stdio: ["ignore", "pipe", "pipe"] }).toString();
 }
 
 const IDENTIFY_V0 = v0Copy(join(DATA, "saleae/identify-swd"), join(OUT, "identify-swd-v0"));
@@ -87,7 +88,7 @@ for (const c of table<Converted>("converted.json")) {
       meta: h.meta ?? {},
       converter: /\((.*)\)$/.exec(h.sources[0].converter)?.[1],
       rate: h.sources[0].rate ?? null,
-      codes: analog.map((ch) => [ch.name, ch.coding?.type === "codes" ? ch.coding.bits : null]),
+      codes: analog.map((ch) => [ch.name, ch.coding && ["codes", "int"].includes(ch.coding.type) ? ch.coding.bits : null]),
     };
     assert.deepEqual(facts, c.expect, `${c.name}: the header's facts`);
     assert.deepEqual(codes, c.expect.codes, `${c.name}: the codes the converter reports`);

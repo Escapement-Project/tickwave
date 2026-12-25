@@ -7,18 +7,19 @@ writing, right beside the sentence it backs up.
 ![A page with the whole capture in a closed view, its Open button at the end, and under it the sentence "The probe's first read asks for the debug port's ID." with the pointer on "first read" and its inset open under the phrase: "Reading the debug port's ID register", SWCLK and SWDIO, and the clock's measure](site/docs/img/readme/cites-day.webp)
 
 It doesn't do the recording itself. Capture with Logic 2, PulseView or anything else that can save a
-VCD file, and drop the result on [the Open
+VCD or CSV file, and drop the result on [the Open
 page](https://escapement-project.github.io/tickwave/open.html). It runs in your browser, so nothing
 is uploaded.
 
 - **It opens** a raw data export from Saleae's Logic 2, in the binary format, a sigrok `.sr` session,
-  and a VCD file, which holds digital channels only. Logic 2's own `.sal` files and CSV don't open.
+  a VCD file, and a CSV file with a column of times. Logic 2's own `.sal` files don't open.
 - **It decodes** SWD, JTAG and cJTAG, down to the memory accesses a debug probe makes over them, and
-  UART and I2C. It has no SPI or CAN yet.
+  UART, I2C, SPI and CAN. Those for I2C, SPI and CAN are written from the documents, and haven't been
+  tried on a real bus yet.
 - **It's tested** in Firefox and in Chromium, which Chrome and Edge are built on. The same viewer
   comes as an app, and there's a `tickwave` command for scripts. Both are for Linux and Windows on
   x86-64, and for Macs with Apple silicon.
-- **Your own recorder** can write a VCD file, or tickwave's own files with the Rust crate
+- **Your own recorder** can write a VCD or CSV file, or tickwave's own files with the Rust crate
   [`crates/format`](crates/format/README.md).
 
 [Getting started](https://escapement-project.github.io/tickwave/docs/getting-started.html) goes from
@@ -267,7 +268,7 @@ done
 Last, `site/` and `crates/desktop` have copies of the project's design system, which are checked
 against the repository they come from. [`web/README.md`](web/README.md#the-site) and
 [`crates/desktop/README.md`](crates/desktop/README.md#taking-a-new-build) have the commands. In CI,
-the tests that need `web/fixtures-local/` or `web/dev/vendor/`, which aren't committed, are skipped.
+the unit test that needs `web/fixtures-local/`, which isn't committed, is skipped.
 
 CI can't check two more things:
 

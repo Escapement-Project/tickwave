@@ -2,7 +2,7 @@
 
 `tickwave` is the command-line program for tickwave recordings. These are its commands:
 
-- `convert` turns a capture from Saleae Logic 2, sigrok or a VCD file into a recording.
+- `convert` turns a capture from Saleae Logic 2, sigrok, a VCD file or a CSV file into a recording.
 - `merge` puts several recordings on one time axis.
 - `info` describes a recording, and with `--drift` measures how far two instruments' clocks drift apart.
 - `open` shows a recording in your browser, served from your computer.
@@ -17,9 +17,9 @@
 
 [The Open page](https://escapement-project.github.io/tickwave/open.html) converts and merges in a browser too, on the same code. `tickwave help`, or `--help` after any command, lists the options.
 
-A command's status lines go to standard error with the time and a level in front, such as `2026-12-22T14:06:12.770716Z  INFO tickwave:`, and the examples here leave that out.
+A command's status lines go to standard error. With `-v`, each has the time and a level in front, such as `2026-12-22T14:06:12.770716Z  INFO tickwave:`, and a command that makes a recording also gives its blocks, its content id and how long it took.
 
-A command writes its output whole, or leaves what was there as it was. It refuses to write to a file you have made read-only, to a file it reads, and to anything that isn't a file, such as `/dev/stdout`. Two commands can update the recording they read: `decode --record`, and `bundle` with that recording as its output. If another recording takes that one's place meanwhile, they stop and leave it alone.
+A command writes its output whole, or leaves what was there as it was. Where it replaces a file, it says so. It refuses to write to a file you have made read-only, to a file it reads, and to anything that isn't a file, such as `/dev/stdout`. `render` alone takes `-o -`, for standard output. Two commands can update the recording they read: `decode --record`, and `bundle` with that recording as its output. If another recording takes that one's place meanwhile, they stop and leave it alone.
 
 ## Getting it
 
@@ -39,11 +39,12 @@ tickwave-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz: OK
 
 ## Converting a capture
 
-`tickwave convert` reads three kinds of capture:
+`tickwave convert` reads four kinds of capture:
 
 - `saleae`: Saleae Logic 2's binary export, version 0 or 1, which is a directory with one file for each channel.
 - `sigrok`: a sigrok session file (`.sr`), as PulseView, sigrok-cli and verge write them.
 - `vcd`: a value change dump (`.vcd`), as simulators and others write them.
+- `csv`: a table of text (`.csv`) with a column of times, as oscilloscopes, Logic 2 and many other tools export.
 
 The converter doesn't read Logic 2's own `.sal` files, because Saleae doesn't document that format and may change it. So export the capture from Logic 2 first: click Options at the bottom right, then Export Raw Data, and choose the binary format.
 
@@ -58,10 +59,10 @@ tickwave convert saleae identify-swd/ --channel digital_3_0=SWCLK --channel digi
     --title identify-swd -o identify-swd.tickwave
 ```
 
-It reports the file it wrote, its size, its blocks and its content id:
+It reports the file it wrote: how many channels it holds, how long it is and its size.
 
 ```text
-identify-swd.tickwave: 0.00 MB, 2 blocks, blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697 in 0.0 s
+identify-swd.tickwave: 2 channels, 0.523583100 s, 5 kB
 ```
 
 An export's files can record different rates. A Logic MSO writes its analog files at the scope's rate, 25 MS/s say, beside digital files timestamped at 1 GHz. The recording then ticks at the fastest of the rates, and each analog channel's samples sit a whole number of ticks apart: 40 ticks at 25 MS/s. That needs the fastest rate to be a multiple of every other one. Where it isn't, the converter refuses the export and names both files. Convert them separately, then join the two recordings with `tickwave merge --align` ([Merging recordings](#merging-recordings)).
@@ -94,9 +95,27 @@ A level that's neither 0 nor 1, such as the `x` a simulator starts with or a `z`
 
 To convert an FST file, write it as a VCD first, with GTKWave's `fst2vcd`.
 
+### From a CSV file
+
+```sh
+tickwave convert csv scope.csv -o scope.tickwave --channel "CH1=VBUS"
+```
+
+The table is the first line whose first filled cell is a number, with another number or level after it, and every line after it. Commas, semicolons or tabs part its cells, and between semicolons or tabs a number can have a decimal comma. The line before the table names its columns, and a line of units can come between. The times are in the column headed `Time`, or in the first one. The header has to say their unit, as in `Time [s]`, `Time (ms)` or `time_ns`, unless it's `Time` alone, which counts as seconds. A table without a header or a unit of time is refused. When the converter can't read a table, it names the row and column that stopped it, counting rows as a spreadsheet does.
+
+Without `--channel`, every column goes in under its header, without the unit in brackets after it. With it, name each column by its header, again without the unit. A column becomes one of three things:
+
+- One that holds only 0, 1 and `X` is a digital channel, whether it has a row for each sample or only where a level changes. An `X` is a gap. At an empty cell the level holds, up to the last row that gives one. If its header gives a unit, such as `V`, it's analog.
+- One that holds other numbers is an analog channel. Its samples are the rows it has a number in, so two channels in a table can have different rates. They have to lie evenly in time, because a recording has no other kind of analog channel.
+- Any other column is skipped, and the converter says why.
+
+A recording claims no finer timing than the file does: one tick is one unit in the last decimal place of the times, down to 1 ps. If those times were rounded, as at 48 kHz in microseconds, the converter takes the simplest sample period that puts every sample within a tick of the time its row gives. The recording starts at the first row, and ends one tick after the last or where the last sample does. Values are stored exactly as they're written.
+
+A capture's own binary format, where the converter reads it, is faster to convert and says more about the capture, such as its sample rate. From Logic 2, prefer the binary export.
+
 ### Analog channels
 
-Where a capture's analog values are the instrument's integer codes, the converter stores the codes, and the scale that turns them back into values. It first checks that every sample comes back exactly. Otherwise it stores the values as 32-bit floats. A readout shows a coded value to the place of one code step. A value stored as a float has no step, and reads to four significant figures.
+Where a capture's analog values are the instrument's integer codes, the converter stores the codes, and the scale that turns them back into values. It first checks that every sample comes back exactly. Otherwise it stores the values as 32-bit floats. A CSV file's values are stored as whole numbers of the largest decimal step that gives them all, or as 64-bit floats if they have too many digits for that. A readout shows a coded value to the place of one code step. A value stored as a float has no step, and reads to four significant figures.
 
 A capture doesn't state the step, so the converter takes the largest one that gives every value in the channel's whole capture, also where you keep only part of it. That's the instrument's own resolution, unless the channel holds only a few values that lie further apart. A channel that holds one value throughout, such as a steady supply rail, shows no step, so it's stored as floats.
 
@@ -178,7 +197,7 @@ Add a capture or recording, under the view, takes another to merge with the one 
 
 To line a recording up with the others, drag the grip by its name sideways to move the whole recording in time, as `--align` does. While you drag, its alignment shows beside the pointer. An edge of it lands on another recording's edge within a few pixels as you drag, and within 24 pixels when you let go; hold Alt to move it freely. Hold the pointer at the view's edge, or past it, and the view scrolls that way, taking the recording with it. The list gives each recording a head with its alignment, which takes a time typed too, and Remove. A channel's own grip and bars work as they do for one capture, but a channel's own move lands on a whole number of its own instrument's ticks, as Save writes it. An alignment takes any tick of the merge. Save merges the recordings with the list's settings and opens the result, and the page says what the merge carried, left out or renamed.
 
-The capture stays in the browser. The page reads a Saleae export a slice at a time, so the export can be larger than the 4 GiB WebAssembly gives the converter. A sigrok file is read whole, and a VCD file's edges are all held in memory, so these have to fit. And the page converts on one thread, where the command line uses every core, so a large capture takes longer.
+The capture stays in the browser. The page reads a Saleae export a slice at a time, so the export can be larger than the 4 GiB WebAssembly gives the converter. A sigrok file is read whole, and a VCD file's edges and a CSV file's values are all held in memory, so these have to fit. And the page converts on one thread, where the command line uses every core, so a large capture takes longer.
 
 ## Merging recordings
 
@@ -187,7 +206,7 @@ tickwave merge analyser.tickwave probe.tickwave -o both.tickwave
 ```
 
 ```text
-both.tickwave: 0.01 MB, 2 blocks, blake3:bf6d9b174fd87fdec0b2bd6811a2a82e032365ccc80a9d1e12da322df24115a9 in 0.0 s
+both.tickwave: 2 channels, 9.029020000 s, 9 kB
 ```
 
 `merge` puts several recordings on one time axis, such as a logic analyser's beside a probe's own stream from the same target. A capture goes through `tickwave convert` first. Every channel of every recording goes in, in order, under its own name, and a channel whose name an earlier recording took is named after its file as well, as `probe/CLK`.
@@ -258,7 +277,7 @@ identify-swd
 
 Times are in seconds to one tick, here a nanosecond, and never have more digits than the recording carries. Where the recording holds only part of a capture, a line below the source says which: `holds 0.250000000 s to 0.400000000 s of the original`. Each channel has an overview of its own, which a view draws from when it's zoomed out: levels of buckets of 2^n ticks, from finer ones in the file to the strip in the footer. Where a channel has gaps, its line says how many and for how long its level is unknown, such as `known to 0.010000 s but for 2 gaps, 0.009800 s in all`. An analog channel's line counts its breaks and the samples lost before the first sample, at the breaks and after the last. `--json` prints the header, each channel's gaps or losses and the block statistics as JSON, for a script. `info` reads the recording's footer, at its end, and its index a page at a time, so it holds little however large the recording.
 
-`info`, `decode` and `render` also take a capture as it is: a sigrok session, a VCD file or the folder of a Saleae export. They convert it in memory as `convert` would with no options, write nothing, and give the `convert` line that keeps the recording:
+`info`, `decode` and `render` also take a capture as it is: a sigrok session, a VCD file, a CSV table or the folder of a Saleae export. They convert it in memory as `convert` would with no options, write nothing, and give the `convert` line that keeps the recording:
 
 ```sh
 tickwave info capture.sr
@@ -592,7 +611,7 @@ tickwave decode boot.sr -d uart:line=TX --list
 4.0000000 s  tick 2, temp 20.2\n
 ```
 
-Where several decoders run, each line names its own after the start, as in `uart/byte`. The counts go to stderr. Nothing is kept but the lines waiting for an item that started before them, so a list can be of any length; an item that more than 65,536 others wait for comes after them, once it ends.
+Where several decoders run, each line names its own after the start, as in `uart/byte`. A decoder with more than one text, such as SPI's two directions, gives each its own lines, and each line names its kind. The counts go to stderr. Nothing is kept but the lines waiting for an item that started before them, so a list can be of any length; an item that more than 65,536 others wait for comes after them, once it ends.
 
 `--json` writes each item as a line of JSON instead, each analysis's in the order they close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives the line, and the measure its kind takes:
 
@@ -634,7 +653,9 @@ settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true
 
 An I2C bus takes one table for both its lines, with `inputs = { SCL = "SCL", SDA = "SDA" }`, and decodes without settings. `pulse` is how long a level has to last to count, 50 ns by default, and `held` how long SCL stays low before a note says so, 50 µs by default ([Reading an I2C bus](viewer.md#reading-an-i2c-bus)). Both are times, so they go in quotes with a unit, a pulse of 0 too: `settings = { pulse = "0 ns", held = "1 ms" }`.
 
-If a decoder breaks a rule of how decoders work, tickwave stops it there. `decode` writes the items that came before, says which decoder stopped, when and why, and exits with status 1. Decoders that read other channels, or other items, go on to the end. With `--json`, the last lines say it too: each is an object whose one key is `stopped`. The decoders that come with tickwave shouldn't stop, so if one does, [report it](https://github.com/Escapement-Project/tickwave/issues) with the recording. If it's a decoder you're writing, [What the host checks](../../DECODING.md#what-the-host-checks) lists the rules.
+An SPI bus takes one table as well. `inputs` names a channel for `SCK`, for `MOSI` or `MISO` or both, and for `CS` where you have it. A bus of 4 data lines adds `IO2` and `IO3`, and one of 8 all up to `IO7`; IO0 is `MOSI` and IO1 `MISO`. Any other number of them is refused, naming what lacks a channel. Its settings are `mode`, `"measured"` or `"0"` to `"3"`; `together`, `"measured"`, `"flash commands"` or `"always"`; `bits`, from 4 to 32; and `lsb_first` and `active_high` ([Reading an SPI bus](viewer.md#reading-an-spi-bus)). So `settings = { mode = "3", bits = 16 }` reads words of 16 bits in mode 3.
+
+If a decoder breaks a rule of how decoders work, tickwave stops it there. `decode` writes the items that came before, says which decoder stopped, when and why, and exits with status 1. Decoders that read other channels, or other items, go on to the end. With `--json`, the last lines say it too: each is an object whose one key is `stopped`. A decoder also stops where the recording begins if it can't read the recording as you set it up, such as a UART at a rate too fast for the recording's ticks, and says why. The decoders that come with tickwave shouldn't stop for any other reason, so if one does, [report it](https://github.com/Escapement-Project/tickwave/issues) with the recording. If it's a decoder you're writing, [What the host checks](../../DECODING.md#what-the-host-checks) lists the rules.
 
 ### Writing the decode into the recording
 
@@ -671,7 +692,7 @@ tickwave repair identify-swd.cut.tickwave -o identify-swd.tickwave
 ```
 
 ```text
-identify-swd.tickwave: 2868 of 3000 bytes kept, 12 blocks to 0.381306210 s, blake3:fc7977ba429b8b9f5fcadfec048ace6eb58e8ff8310f229e0c388be9f9c537cd
+identify-swd.tickwave: 2868 of 3000 bytes kept, to 0.381306210 s
 ```
 
 A recorder that flushes notes, after each flush, the time up to which every channel's data is in the file. Where the file holds such a note, repair keeps every channel to the latest one. Otherwise it keeps each channel's blocks up to its last whole one, and the capture ends where the latest of those ends. The two channels a derived channel is computed from then keep only the samples both hold, and repair says how many it leaves out. Either way, what came after was lost with the rest of the file. Repair then writes the index and the footer, and writes the copy to `-o`. If the recorder generated annotations, each generator's file goes beside the copy, as `<name>.<generator>.jsonl`. A finished recording is refused, since there's nothing to repair. So is one with a channel moved or trimmed: convert it again from its capture.
@@ -687,7 +708,7 @@ tickwave recut energy.tickwave -o energy.recut.tickwave
 ```
 
 ```text
-energy.recut.tickwave: 0.01 MB from 0.02 MB, 5 blocks, blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326 in 0.0 s
+energy.recut.tickwave: 14 kB from 18 kB
 ```
 
 `tickwave info` counts 24 blocks of 13 to 360 bytes in the original and 5 of 21 to 530 bytes in the copy, 18 KB against 14 KB.
@@ -699,11 +720,16 @@ The copy holds the same content, with the same content id, and is checked before
 A command that fails says why on its last line, after `Error:`, and exits with a status other than 0. The viewer's doc has the page's share of these ([When a recording won't open or convert](viewer.md#when-a-recording-wont-open-or-convert)).
 
 - **"no trailer at the end: a tickwave recording cut off or still being written, or not one at all"** A recorder stopped before it finished the file, by a crash, a power cut or a full disk, or is still writing it. Once it has stopped, [`tickwave repair`](#repairing-a-recording) finishes the file.
+- **"this is a sigrok session, and this command reads recordings"**, or a VCD file, or a Saleae export. The file is a capture, and the message gives the `tickwave convert` line that makes a recording of it. `info`, `decode` and `render` take a capture as it is.
 - **"no digital_3_9.bin in the export"** A `--channel` names a file the export doesn't hold. Name each channel by its file's name without `.bin`, as the export's folder lists them.
 - **"records a sample rate of … Hz, which does not divide the … Hz given"** The file records its rate, and `--rate` isn't a multiple of it. Leave out `--rate` for a version 1 export, and for a version 0 one give the rate the capture ran at.
 - **"records a sample rate of … Hz, which does not divide …'s … Hz"** Two of the export's files record rates, and the faster isn't a multiple of the slower. Convert them separately and join the recordings with `tickwave merge --align` ([Merging recordings](#merging-recordings)).
 - **A Logic 2 `.sal` file.** The converter doesn't read Logic 2's own files, as Saleae doesn't document them. Export the capture from Logic 2 as binary raw data first ([Converting a capture](#converting-a-capture)).
 - **A VCD's signals listed as skipped.** A recording can't hold a real signal, whose changes don't come at a steady rate, or a signal that's never 0 or 1.
+- **A DSView `.dsl` file.** The converter doesn't read DSView's own files. Open the capture in DSView, choose File, then Export, and convert the VCD or CSV file it writes.
+- **"row 7, column 1: … is no time"** A cell in the CSV file's column of times doesn't hold a number. Times have to be numbers that count up from row to row, as `0.0015`, and a date or a time of day isn't one. If the row is a note below the table, delete it.
+- **"the times' column is headed …, which gives no unit"** Edit the CSV file's header to say what its times are in, as `Time [s]` or `Time [ms]`.
+- **"its samples do not lie evenly in time"** The CSV file has a row where a value changed rather than one for each sample, or rows are missing. Export it again with every sample.
 - **`annotations check` lists problems.** Mend each one, in the sidecar's hand-written file or in the program that wrote a generator's file ([Checking a sidecar](#checking-a-sidecar)).
 - **"this tickwave was built without the browser viewer: run …"** The program was built without the `viewer` feature, which `tickwave open` and `--open` need. A release's program has it, and if you build it yourself, the message says how.
 

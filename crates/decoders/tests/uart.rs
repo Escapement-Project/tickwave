@@ -1160,8 +1160,8 @@ fn a_provisional_window_reads_as_the_pass_does_from_its_first_known_start() {
     }
 }
 
-/// Edges anywhere, gaps among them and an end anywhere, read at rates from far too fast to far too
-/// slow for them.
+/// Edges anywhere, gaps among them and an end anywhere, read at rates from the fastest it takes to
+/// far too slow for them.
 #[test]
 fn random_wires_read_the_same_however_much_is_read_at_a_time() {
     let mut kinds = [0; 6];
@@ -1205,8 +1205,8 @@ fn random_wires_read_the_same_however_much_is_read_at_a_time() {
         };
         let rate = match r.u8(0..8) {
             0 => Setting::Int(1),
-            1 => Setting::Int(1_000_000_000),
-            _ => baud([1.7, 3.33, 8.68, 20.0][r.usize(..4)]),
+            1 => Setting::Int(500_000_000),
+            _ => baud([2.3, 3.33, 8.68, 20.0][r.usize(..4)]),
         };
         let mut settings = f.settings(rate);
         settings.push(("measure", Setting::Flag(r.u8(0..4) == 0)));
@@ -1359,11 +1359,6 @@ fn a_rate_item_says_what_its_bytes_are_read_at_or_why_none_are() {
         assert_eq!(say(s, settings), (want, Some(reason.to_owned())));
         assert!(run(s.wires(20.0), settings).is_empty(), "{reason}");
     };
-    unread(
-        &console(1.9, 40),
-        &given(baud(1.9)),
-        "the rate given leaves fewer than 2 ticks a bit, so capture faster",
-    );
     // 30 Mbaud at 100 MS/s.
     unread(
         &console(10.0 / 3.0, 60),
@@ -1421,23 +1416,45 @@ fn a_line_not_read_settles_as_it_goes() {
         end: 100_000,
         reversed: false,
     });
-    let (mut h, a) = host(w, &N81.settings(baud(1.0)), usize::MAX);
+    let (mut h, a) = host(Ticked(w, None), &N81.settings(baud(10.0)), usize::MAX);
     h.run_until(|h| h.settled(a) > 50_000).unwrap();
     assert!((50_000..60_000).contains(&h.settled(a)), "{}", h.settled(a));
 }
 
-/// A line sent on whole ticks at two ticks a bit reads at exactly that rate, and none does at any
-/// fewer.
+/// A line sent on whole ticks at two ticks a bit reads at exactly that rate. A rate that leaves any
+/// fewer is refused, with figures that say so.
 #[test]
 fn a_rate_is_read_at_two_ticks_a_bit_and_no_fewer() {
     let s = console(N81, 2.0, 40);
-    let at = |rate| read(s.wires(20.0), &N81.settings(Setting::Int(rate)));
     assert!(reads(
         &run(s.wires(20.0), &N81.settings(Setting::Int(500_000_000))),
         &s
     ));
-    let too_fast = at(505_000_000);
-    assert_eq!(why(&too_fast[0], uart::RATE_BAUD), Some(uart::TOO_FAST));
+    let refused = |baud: Setting| {
+        let (mut h, a) = host(s.wires(20.0), &N81.settings(baud), usize::MAX);
+        h.run_until(|_| false).unwrap();
+        assert!(items_of(&h, a).is_empty());
+        let stopped = h.stopped(a).unwrap();
+        (stopped.at, stopped.why.to_string())
+    };
+    let says = |rate: &str, ticks: &str| {
+        let why = format!(
+            "at {rate} baud a bit is {ticks} ticks long, and reading one takes 2, so capture faster"
+        );
+        (0, why)
+    };
+    // The length is rounded down, so that it never reads as the two ticks it's short of.
+    let hair = Setting::Decimal(Decimal::new(50_000_000_001, 2).unwrap());
+    assert_eq!(refused(hair), says("500,000,000.01", "1.99"));
+    let at = |rate| refused(Setting::Int(rate));
+    assert_eq!(at(750_000_000), says("750,000,000", "1.33"));
+    assert_eq!(at(1_000_000_000), says("1,000,000,000", "1"));
+    // Measured, the rate that's set isn't used.
+    let mut measuring = N81.settings(Setting::Int(750_000_000));
+    measuring.push(("measure", Setting::Flag(true)));
+    let (mut h, a) = host(s.wires(20.0), &measuring, usize::MAX);
+    h.run_until(|_| false).unwrap();
+    assert_eq!(h.stopped(a), None);
 }
 
 #[test]
@@ -1478,7 +1495,7 @@ fn a_rate_item_closes_after_32_bytes_breaks_and_glitches_and_one_comes_after_eac
         ]
     );
     // Where nothing is decoded, each covers all its stretch that has edges.
-    let items = read(w.clone(), &N81.settings(Setting::Int(1_000_000_000)));
+    let items = read(Ticked(w.clone(), None), &N81.settings(baud(10.0)));
     let spans: Vec<_> = items.iter().map(|i| (i.id, i.end, i.cut)).collect();
     assert_eq!(
         spans,

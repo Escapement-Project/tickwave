@@ -245,6 +245,13 @@ fn a_command_writes_through_a_link_and_touches_nothing_beside_it() {
                 wrong.push(format!("{name}: changed in {folder} folder: {names:?}"));
             }
         }
+        // One that updates its recording is told to; the others say what they replace.
+        let says = err.matches(": replaced the file that was there").count();
+        if says != usize::from(name != "decode --record") {
+            wrong.push(format!(
+                "{name}: says {says} times that it replaced a file: {err}"
+            ));
+        }
         if new == case.before {
             wrong.push(format!("{name}: the file the link leads to isn't written"));
         }
@@ -524,4 +531,155 @@ fn a_recording_in_a_folder_that_takes_no_file_says_so() {
         assert!(err.contains(said), "{err}");
     }
     assert!(fs::read(rec).unwrap() == fs::read(root().join(SWD)).unwrap());
+}
+
+/// `-o -`: `render` writes to standard output, as it does without -o. Every other command refuses
+/// it, saying how to name such a file, and none makes a file called `-`.
+#[test]
+fn a_dash_is_standard_output_or_refused() {
+    let read = |file: &str| fs::read(root().join(file)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cut = &read("web/fixtures/swd50-cut.tickwave")[..60_000];
+    fs::write(dir.path().join("cut.tickwave"), cut).unwrap();
+    fs::write(dir.path().join("r.toml"), RECIPE).unwrap();
+    let before = listed(dir.path());
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_tickwave"))
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+    let (swd, energy) = (from(SWD), from("web/fixtures/energy.tickwave"));
+    for format in ["svg", "png"] {
+        let image = ["render", &swd, "--format", format];
+        let (bare, dash) = (run(&image), run(&[&image[..], &["-o", "-"]].concat()));
+        assert!(dash.status.success(), "{format}: {dash:?}");
+        assert!(
+            !bare.stdout.is_empty() && dash.stdout == bare.stdout,
+            "{format}"
+        );
+    }
+    let sidecar = from("web/fixtures/persistence.annotations.toml");
+    let export = from("testdata/saleae/identify-swd");
+    for args in [
+        &["convert", "vcd", &from("testdata/import/demo-logic.vcd")][..],
+        &["convert", "sigrok", &from("testdata/import/demo-logic.sr")],
+        &["convert", "saleae", &export, "--channel", "digital_3_0=A"],
+        &["merge", &swd, &energy],
+        &["bundle", &swd, "--sidecar", &sidecar],
+        &["repair", "cut.tickwave"],
+        &["recut", &swd],
+        &["decode", &swd, "--recipe", "r.toml", "--record"],
+    ] {
+        let out = run(&[args, &["-o", "-"]].concat());
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let why = "Error: -o -: this command doesn't write to standard output";
+        assert!(err.starts_with(why), "{args:?}: {err}");
+    }
+    assert!(listed(dir.path()) == before);
+    let named = run(&["recut", &swd, "-o", "./-"]);
+    assert!(named.status.success(), "{named:?}");
+    assert!(dir.path().join("-").is_file());
+}
+
+/// A command that writes a new file says nothing of replacing one, and `repair` names each
+/// generator's file it replaces beside its output.
+#[test]
+fn a_command_says_what_it_replaced_and_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let whole = fs::read(root().join("web/fixtures/energy.tickwave")).unwrap();
+    fs::write(path("cut.tickwave"), &whole[..whole.len() - 1]).unwrap();
+    for replaced in [0, 2] {
+        let (ok, _, err) = tickwave(&["repair", &path("cut.tickwave"), "-o", &path("a.tickwave")]);
+        assert!(ok, "{err}");
+        assert_eq!(
+            err.matches(": replaced the file").count(),
+            replaced,
+            "{err}"
+        );
+    }
+}
+
+/// A command told to end while it writes: it ends by that signal, as a program that does nothing
+/// about it, and leaves the old file and nothing beside it. One started with the signal ignored goes
+/// on.
+#[test]
+fn an_interrupted_command_leaves_no_unfinished_file() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(20));
+    for (signal, number, ignored) in [
+        ("INT", 2, false),
+        ("TERM", 15, false),
+        ("HUP", 1, false),
+        ("INT", 2, true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+        // An input that starts as a recording and never comes holds the command where it has begun to
+        // write its output.
+        let made = Command::new("mkfifo").arg(path("input")).status();
+        assert!(made.unwrap().success());
+        fs::write(path("out"), "the old file\n").unwrap();
+        let names = || -> Vec<String> {
+            let mut names: Vec<_> = (fs::read_dir(dir.path()).unwrap())
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        let mut run = Command::new(env!("CARGO_BIN_EXE_tickwave"));
+        run.args(["recut", &path("input"), "-o", &path("out")]);
+        // Set for each, as a test run started in the background is itself given some to ignore.
+        let set = move || {
+            for each in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                let to = match ignored && each == number {
+                    true => libc::SIG_IGN,
+                    false => libc::SIG_DFL,
+                };
+                // SAFETY: neither runs code of this program's when a signal comes.
+                unsafe { libc::signal(each, to) };
+            }
+            Ok(())
+        };
+        // SAFETY: `signal` may be called between a fork and what it runs.
+        unsafe { run.pre_exec(set) };
+        let mut run = run.spawn().unwrap();
+        let input = path("input");
+        std::thread::spawn(move || fs::write(input, escapement_tickwave_format::header::MAGIC));
+        // The check before the work makes a file and removes it: the one that stays is the output.
+        let unfinished = || names().into_iter().find(|n| n.ends_with(".partial"));
+        let mut last = None;
+        for _ in 0..500 {
+            let now = unfinished();
+            if now.is_some() && now == last {
+                break;
+            }
+            last = now;
+            pause();
+        }
+        assert!(last.is_some(), "{signal}: it began no output");
+        let send = |signal: &str| {
+            let sent = Command::new("kill")
+                .args([&format!("-{signal}"), &run.id().to_string()])
+                .status();
+            assert!(sent.unwrap().success());
+        };
+        send(signal);
+        if ignored {
+            for _ in 0..10 {
+                pause();
+            }
+            assert_eq!(unfinished(), last, "{signal}: ignored, it stops the work");
+            send("TERM");
+        }
+        let status = run.wait().unwrap();
+        let ended = if ignored { 15 } else { number };
+        assert_eq!(status.signal(), Some(ended), "{signal}: {status}");
+        assert_eq!(names(), ["input", "out"], "{signal}");
+        assert_eq!(fs::read(path("out")).unwrap(), b"the old file\n");
+    }
 }

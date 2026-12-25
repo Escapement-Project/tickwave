@@ -3,7 +3,7 @@
 
 import type { Analysis } from "../annotations.ts";
 
-export type SourceKind = "saleae" | "sigrok" | "vcd";
+export type SourceKind = "saleae" | "sigrok" | "vcd" | "csv";
 
 /** A file the worker holds, by its index there. */
 export interface FileRef {

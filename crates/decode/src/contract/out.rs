@@ -19,7 +19,9 @@ pub enum Val<'a> {
     /// An enumerated value, by its index in the field's names.
     Name(u16),
     Text(&'a str),
-    /// So many bits, the first shifted in the lowest of the first byte.
+    /// So many bits, the first shifted in the lowest of the first byte. A label writes them as the
+    /// digits of one number, the last bit first: bytes 11 22 33 44 as `44332211`. Bytes to be read
+    /// in the order they were sent are a [`Val::Text`].
     Bits(&'a [u8], u32),
     Unknown(Reason, Option<Need>),
 }
@@ -525,7 +527,7 @@ impl<'a> Giving<'a> {
         if records - self.records > FRAME_GIVES {
             self.out.broke.get_or_insert(Breach::TooMuch);
         }
-        if let Some(why) = self.out.broke {
+        if let Some(why) = self.out.broke.take() {
             self.out.batch.items.truncate(self.items);
             return Err(Broke { at, why });
         }

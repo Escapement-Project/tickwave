@@ -13,8 +13,8 @@ use crate::decode::{DecodeOptions, Phase, Running};
 use egui_kittest::Harness;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{
-    Bound, Cut, Definition, Factory, Id, Item, KindDecl, KindId, Out, Schema, Setting, Stop, Tick,
-    Wire, WireDecoder, citation,
+    Bound, Cut, Definition, Factory, Id, Item, KindDecl, KindId, Out, Refusal, Schema, Setting,
+    Stop, Tick, Wire, WireDecoder, citation,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::annotations::Annotation;
@@ -568,8 +568,8 @@ impl WireDecoder for Marks {
             .with_ports(["clock"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, from: Option<Tick>) -> Tick {

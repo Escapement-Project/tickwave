@@ -93,7 +93,7 @@ impl<const HABIT: u8> WireDecoder for Spi<HABIT> {
             };
             if e.rose(CS) {
                 let clock = match HABIT {
-                    BEFORE => wire.before(SCK),
+                    BEFORE => wire.held_from(SCK),
                     _ => wire.since(SCK),
                 };
                 return Ok(Part::Deselect(e.at, clock));
@@ -244,7 +244,7 @@ impl WireDecoder for Asks {
 
     fn read(&self, (): &(), wire: &mut Wire<'_>) -> Result<Asked, Stop> {
         let at = wire.rise(1)?.at;
-        let before = wire.before(0);
+        let before = wire.held_from(0);
         let mut levels = [false; AT.len()];
         // The level before the rise is its frame's only where the line hasn't changed twice there.
         for (level, dt) in levels.iter_mut().zip(AT) {

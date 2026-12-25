@@ -11,7 +11,7 @@
   <div class="two">
     <div>
       <p class="lede">tickwave opens a logic analyser's capture in the browser. You can send one to somebody who has nothing installed, or put it in the page you're writing, right beside the sentence it backs up.</p>
-      <p>It doesn't do the recording itself. Capture with Logic 2, PulseView or anything else that can save a VCD file, and open the result here. It runs in your browser, so nothing is uploaded.</p>
+      <p>It doesn't do the recording itself. Capture with Logic 2, PulseView or anything else that can save a VCD or CSV file, and open the result here. It runs in your browser, so nothing is uploaded.</p>
       <p class="ways"><a href="open.html">Open a recording</a><a href="#page">Put one on your page</a><a href="#convert">What it opens</a><a href="docs/index.html">All docs</a></p>
     </div>
     <div class="product-figure">
@@ -29,7 +29,7 @@
   <div class="wrap">
     <div class="head"><h2><a href="docs/viewer.html">What you can do with it</a></h2><p class="kicker">In the browser, or in the app</p></div>
     <ul class="steps">
-      <li><h3>Read the bus</h3><p>Say which channel is which, and the transfers are written over the signal. On a debug probe's bus it goes on to the memory reads and writes behind them. It knows SWD, JTAG, cJTAG, UART and I2C, but not SPI or CAN yet.</p></li>
+      <li><h3>Read the bus</h3><p>Say which channel is which, and the transfers are written over the signal. On a debug probe's bus it goes on to the memory reads and writes behind them. It knows SWD, JTAG, cJTAG, UART, I2C, SPI and CAN.</p></li>
       <li><h3>Combine two captures</h3><p>If two instruments saw the same thing, put both on one time axis. You line them up by something they both caught.</p></li>
       <li><h3>Find the odd one out</h3><p>Lay every transfer over the others, or every edge of a clock. The one that comes late or stops short stands out from the rest.</p></li>
       <li><h3>Leave notes</h3><p>Put a name on the transfer that failed, and save it with the recording. Whoever opens it next can go straight there.</p></li>
@@ -48,7 +48,7 @@
       <dl class="specs">
         <div><dt>Logic 2</dt><dd>An export of the raw data, in the binary format. Logic 2's own .sal files won't open, so export first.</dd></div>
         <div><dt>PulseView</dt><dd>The .sr session it saves. sigrok-cli writes the same kind.</dd></div>
-        <div><dt>Others</dt><dd>A VCD file, with digital channels only. CSV files don't open yet.</dd></div>
+        <div><dt>Others</dt><dd>A VCD file, with digital channels only, or a CSV file with a column of times.</dd></div>
         <div><dt>Browsers</dt><dd>It's tested in Firefox and in Chromium, which Chrome and Edge are built on.</dd></div>
         <div><dt>The app</dt><dd>The same viewer as a program of its own, for Linux and Windows on x86-64 and for Macs with Apple silicon. It's in <a href="https://github.com/Escapement-Project/tickwave/releases">the releases</a>, and so is the command.</dd></div>
         <div><dt>Licence</dt><dd>MIT or Apache 2.0, whichever suits you. The source is <a href="https://github.com/Escapement-Project/tickwave">on GitHub</a>.</dd></div>

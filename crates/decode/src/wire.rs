@@ -9,7 +9,7 @@ use crate::{
 };
 use escapement_tickwave_view::{
     Error, Recording,
-    cursor::{Budget, DigitalCursor, Groups, Merge, Seen, Until},
+    cursor::{Budget, DigitalCursor, Groups, Lanes, Merge, Seen, Told, Until},
     readouts::format_source_interval,
 };
 use std::sync::{Arc, atomic::AtomicBool};
@@ -42,6 +42,13 @@ pub enum BindWire {
     NoChannel,
 }
 
+/// How it reads its channels: by the source's own ticks where they are as a finished file has them,
+/// and otherwise in exact order.
+enum Reads {
+    Lanes(Lanes),
+    Merge(Merge),
+}
+
 /// Channels of one source as a wire analysis's ports, in port order.
 pub struct WireSource {
     recording: Arc<Recording>,
@@ -49,7 +56,7 @@ pub struct WireSource {
     ports: Vec<Option<usize>>,
     channels: Vec<usize>,
     numbers: Vec<u8>,
-    merge: Option<Merge>,
+    reads_by: Option<Reads>,
     /// Where the merge stands: a window that starts elsewhere seeks.
     at: Tick,
     /// Where the first channel to finish ends, on the timeline; None while live.
@@ -119,7 +126,7 @@ impl WireSource {
             ports,
             channels,
             numbers,
-            merge: None,
+            reads_by: None,
             at: Tick::MIN,
             end,
             groups: Groups::new(),
@@ -145,6 +152,26 @@ impl WireSource {
     }
 }
 
+/// Tells `w` of what a merge gave.
+fn tell_groups(merge: &Merge, groups: &Groups, numbers: &[u8], w: &mut Window) {
+    for g in groups.iter() {
+        let Some(at) = merge.timeline(&g) else {
+            continue;
+        };
+        for &(p, seen) in g.seen {
+            let Some(&port) = numbers.get(p) else {
+                continue;
+            };
+            match seen {
+                Seen::Edge(e) => w.change(at, port, e.level),
+                Seen::Known { level, .. } => w.found(at, port, level),
+                Seen::Unknown { .. } => w.lost(at, port),
+                _ => {}
+            }
+        }
+    }
+}
+
 /// A read here runs to its end: a host reads no more at a time than a step takes.
 static NEVER: AtomicBool = AtomicBool::new(false);
 
@@ -155,7 +182,7 @@ impl Source for WireSource {
             ports: self.ports.clone(),
             channels: self.channels.clone(),
             numbers: self.numbers.clone(),
-            merge: None,
+            reads_by: None,
             at: Tick::MIN,
             end: self.end,
             groups: self.groups.clone(),
@@ -223,57 +250,72 @@ impl Source for WireSource {
     ) -> Result<(), SourceError> {
         let rec = &*self.recording;
         let keep = self.keep;
-        let merge = match &mut self.merge {
-            Some(merge) if self.at == from => merge,
+        let reads_by = match &mut self.reads_by {
+            Some(r) if self.at == from => r,
             sought => {
                 let budget = Budget {
                     keep,
                     ..Budget::LARGE
                 };
                 let seek = |&c| DigitalCursor::seek_timeline(rec, c, from, &budget, &NEVER);
-                let cursors: Result<_, _> = self.channels.iter().map(seek).collect();
+                let cursors: Result<Vec<_>, _> = self.channels.iter().map(seek).collect();
                 let cursors = cursors.map_err(SourceError::new)?;
                 self.at = from;
                 self.seeks += 1;
-                sought.insert(Merge::new(cursors))
+                sought.insert(match Lanes::of_plain(rec, &cursors) {
+                    Some(lanes) => Reads::Lanes(lanes),
+                    None => Reads::Merge(Merge::new(cursors)),
+                })
             }
         };
         // Nothing after the first channel's end: the analysis's input ends there.
         let limit = self.end.map_or(upto, |e| upto.min(e.saturating_add(1)));
         // The merge has only the ports with a channel, in their order.
         let mut merged = 0..;
-        let level = |c: &Option<usize>| c.and_then(|_| merge.level(merged.next()?));
+        let level = |c: &Option<usize>| {
+            c.and_then(|_| match reads_by {
+                Reads::Lanes(l) => l.level(merged.next()?),
+                Reads::Merge(m) => m.level(merged.next()?),
+            })
+        };
         w.begin(upto, self.ports.iter().map(level));
-        self.groups.clear();
         // A group is what happens at a tick.
         let budget = Budget {
             items: most.max(1),
             block_bytes: u32::MAX,
             keep,
         };
-        let b = merge.next_in(rec, Until::Source(limit), &budget, &NEVER, &mut self.groups);
-        let b = b.map_err(SourceError::new)?;
-        self.reads += 1;
-        for g in self.groups.iter() {
-            let Some(at) = merge.timeline(&g) else {
-                continue;
-            };
-            for &(p, seen) in g.seen {
-                let Some(&port) = self.numbers.get(p) else {
-                    continue;
+        let reached = match reads_by {
+            Reads::Lanes(lanes) => {
+                let numbers = &self.numbers;
+                let tell = |at, p: usize, told| match told {
+                    Told::Change(level) => w.change(at, numbers[p], level),
+                    Told::Found(level) => w.found(at, numbers[p], level),
+                    Told::Lost => w.lost(at, numbers[p]),
                 };
-                match seen {
-                    Seen::Edge(e) => w.change(at, port, e.level),
-                    Seen::Known { level, .. } => w.found(at, port, level),
-                    Seen::Unknown { .. } => w.lost(at, port),
-                    _ => {}
+                let reached = lanes.next(rec, limit, budget.items, &budget, &NEVER, tell);
+                if reached.is_err() {
+                    // Part of it is told: the next read seeks.
+                    self.reads_by = None;
                 }
+                reached
             }
-        }
+            Reads::Merge(merge) => {
+                self.groups.clear();
+                let until = Until::Source(limit);
+                let b = merge.next_in(rec, until, &budget, &NEVER, &mut self.groups);
+                if b.is_ok() {
+                    tell_groups(merge, &self.groups, &self.numbers, w);
+                }
+                b.map(|b| b.reached)
+            }
+        };
+        let reached = reached.map_err(SourceError::new)?;
+        self.reads += 1;
         // Past the budget, or a live recording settled short of the window: the window ends
         // where it stopped, and the input's end only where the window reaches it.
-        if b.reached < limit {
-            w.upto = b.reached.max(from);
+        if reached < limit {
+            w.upto = reached.max(from);
         }
         self.at = w.upto;
         w.end = self.end.filter(|&e| e < w.upto);

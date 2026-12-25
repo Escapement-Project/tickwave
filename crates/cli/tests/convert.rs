@@ -110,7 +110,7 @@ fn facts(path: &Path) -> Facts {
         codes: (h["channels"].as_array().unwrap().iter())
             .filter(|c| c["kind"] == "analog")
             .map(|c| {
-                let codes = c["coding"]["type"] == "codes";
+                let codes = ["codes", "int"].iter().any(|t| c["coding"]["type"] == *t);
                 let bits = c["coding"]["bits"].as_u64().map(|b| b as u8);
                 (text(&c["name"]).unwrap(), bits.filter(|_| codes))
             })
@@ -243,4 +243,42 @@ fn a_missing_file_is_named_as_missing() {
         assert_eq!(err.matches(missing).count(), 1, "{args:?}: {err}");
         assert!(err.contains("No such file or directory"), "{args:?}: {err}");
     }
+}
+
+/// A sigrok session or a VCD file that can't be read is named, once, with why, to `convert` and as
+/// what `verify` checks a recording against.
+#[test]
+fn a_capture_that_cant_be_read_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let (out, made) = (path("out.tickwave"), path("made.tickwave"));
+    for (kind, whole, why) in [
+        (
+            "sigrok",
+            "import/demo-logic.sr",
+            "not a readable zip archive",
+        ),
+        (
+            "vcd",
+            "import/demo-logic.vcd",
+            "line 1: \"hello\" before $enddefinitions",
+        ),
+    ] {
+        let broken = path(&format!("broken.{kind}"));
+        fs::write(&broken, "hello\n").unwrap();
+        let whole = data(whole);
+        let (ok, _, err) = tickwave(&["convert", kind, whole.to_str().unwrap(), "-o", &made]);
+        assert!(ok, "{err}");
+        for args in [
+            &["convert", kind, &broken, "-o", &out][..],
+            &["verify", &made, "--against", &broken],
+        ] {
+            let (ok, _, err) = tickwave(args);
+            assert!(!ok, "{args:?}");
+            let lead = format!("Error: {broken}: {why}");
+            assert!(err.starts_with(&lead), "{args:?}: {err}");
+            assert_eq!(err.lines().count(), 1, "{args:?}: {err}");
+        }
+    }
+    assert!(!Path::new(&out).exists());
 }

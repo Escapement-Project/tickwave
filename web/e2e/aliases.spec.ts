@@ -25,6 +25,12 @@ const LATE = { start: 48_015_637, end: 48_027_114, label: "A late read: Read AP 
 /** late-read's anchor, and late-none's. */
 const LATE_ANCHOR = 48_015_758;
 const LATE_NONE = 48_015_759;
+/** late-read's item, cited without an alias, and a citation a tick past its anchor, which no
+ * item holds. */
+const CITED = `wire/transfer/${LATE_ANCHOR}`;
+const NONE = `wire/transfer/${LATE_NONE}`;
+/** The item's own label: late-read's, without the alias's. */
+const ITEM = LATE.label.replace("A late read: ", "");
 /** 60 µs around late-read. */
 const AROUND = encodeURIComponent("47990000 48050000");
 /** ink-2, which an alias's note takes, blue; the attention ink, a missing one's, red. */
@@ -158,9 +164,10 @@ test.describe("a view", () => {
     await expect.poll(async () => (await band(view, ERRORS)).inked).toBeGreaterThan(0);
     await expect
       .poll(async () => {
+        // The pass reaches late-read near the recording's end.
         const b = await band(view, "lane");
         return [b.blue, b.red > red];
-      })
+      }, { timeout: 30_000 })
       .toEqual([0, true]);
     // Set back: the record's again, current, the window as it was.
     await setRecipe(view, text);
@@ -219,14 +226,29 @@ test.describe("a view", () => {
 });
 
 test("settled waits for an alias the decode record is still deriving", async ({ page }) => {
-  // The first 60 reads wait 80 ms each, while the record's chain derives the items cited from its
-  // start.
-  await open(page, `view&window=${AROUND}&style=${STYLE}&inset=late-none&tag=${tag()}&after=0&until=60&stall=80`);
-  const [view, inset] = [page.locator("#v"), page.locator("#i0")];
-  await settled(view);
-  // late-read current, and late-none missing.
-  const b = await band(view, "lane");
-  expect([b.blue > 20, b.red > 0]).toEqual([true, true]);
+  // The view shows the recording's start, whose chain reads the first blocks alone. The record's
+  // chain derives the cited read and late-none from blocks past the first half, each held 50 ms, so it
+  // outlasts everything else settled() waits for.
+  const half = statSync(RECORD).size / 2;
+  let held = 0;
+  await page.route("**/swd-long-aliases.record.tickwave*", async (route) => {
+    const from = Number(/^bytes=(\d+)-/.exec(route.request().headers()["range"] ?? "")?.[1] ?? 0);
+    if (from > half) {
+      held++;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await route.continue();
+  });
+  await open(page, `view&window=${encodeURIComponent("0 60000")}&ref=${CITED}&inset=late-none`);
+  const [view, ref, inset] = [page.locator("#v"), page.locator("#r"), page.locator("#i0")];
+  // Read in the task settled() resolves in: the view describes a reference by its item's label.
+  const described = await view.evaluate(async (v) => {
+    await (v as unknown as { settled(): Promise<void> }).settled();
+    return document.getElementById("r")!.getAttribute("aria-description");
+  });
+  await expect(ref).toHaveAttribute("aria-description", ITEM);
+  expect(described).toBe(ITEM);
+  expect(held, "blocks held").toBeGreaterThan(20);
   await settled(inset);
   expect(await inset.evaluate((i) => i.shadowRoot!.querySelector(".decoded-note")!.textContent)).toMatch(/^missing, /);
 });
@@ -456,40 +478,20 @@ test("an alias's inset lays out only the rows and lanes its span holds, and keep
     return n;
   });
   expect(inked, "the transfer's box in the last lane").toBeGreaterThan(0);
-  // Zoomed in within its span, the write's inset keeps its rows.
+  // Zoomed in on its request, where nothing is on the acknowledge check's row, the write's inset
+  // keeps its rows.
   await page.goto("/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/c11-rows.annotations.toml&annotation=write");
   const inset = page.locator("#i");
   await settled(inset);
   const b = (await inset.locator("canvas").boundingBox())!;
-  await page.mouse.move(b.x + b.width * 0.6, b.y + 40);
+  await page.mouse.move(b.x + b.width * 0.15, b.y + 40);
   await page.keyboard.down("Control");
-  await page.mouse.wheel(0, -300);
+  await page.mouse.wheel(0, -900);
   await page.keyboard.up("Control");
-  await expect.poll(() => inset.evaluate((i) => (i as unknown as { zoomed: unknown }).zoomed)).not.toBeNull();
+  // The request is its first 8 µs, its acknowledge's turnaround after it.
+  await expect.poll(() => inset.evaluate((i) => (i as unknown as { zoomed: { end: number } | null }).zoomed?.end ?? Infinity)).toBeLessThan(377_230_978 + 8000);
   await settled(inset);
   expect(await height(inset)).toBe(heights.write);
-});
-
-test("an alias's inset over a decode record that holds its chain draws its first frame on its layout, with no later answer", async ({ page }) => {
-  // SESSIONS' record holds SWD and its sessions whole, so no pass runs and no answer comes after
-  // the one the layout is made from. The transfer's span leaves out "data", narrower than
-  // "transfers", so the names column and the window asked for stay as they were.
-  test.skip(!existsSync(SESSIONS), "needs target/release/tickwave: scripts/generate.ts writes the fixture with it");
-  await page.goto(`/e2e/pages/inset.html?src=${SESSIONS}&annotation=member`);
-  const inset = page.locator("#i");
-  await settled(inset);
-  // The transfer's box in the track's last lane: the sessions, two lanes of groups, then it. The
-  // inset draws no axis, so the track ends 4 px above the canvas's foot.
-  const inked = await inset.evaluate((i) => {
-    const c = i.shadowRoot!.querySelector("canvas")!;
-    const s = c.width / c.getBoundingClientRect().width;
-    const [x0, top] = [Math.round(c.width * 0.5), c.height - Math.round(28 * s)];
-    const d = c.getContext("2d")!.getImageData(x0, top, c.width - x0, Math.round(24 * s)).data;
-    let n = 0;
-    for (let k = 3; k < d.length; k += 4) if (d[k] > 100) n++;
-    return n;
-  });
-  expect(inked, "the transfer's box in the last lane").toBeGreaterThan(0);
 });
 
 test("an alias's inset whose span the decode skips keeps every row", async ({ page }) => {
@@ -663,12 +665,6 @@ test("a chart's point citing an alias opens its inset, which loads decoding as i
 });
 
 test.describe("a decoded item cited directly", () => {
-  /** late-read's item, cited without an alias, and a citation a tick past its anchor, which no
-   * item holds. */
-  const CITED = `wire/transfer/${LATE_ANCHOR}`;
-  const NONE = `wire/transfer/${LATE_NONE}`;
-  /** The item's own label: late-read's, without the alias's. */
-  const ITEM = LATE.label.replace("A late read: ", "");
   const note = (inset: Locator) =>
     inset.evaluate((i) => {
       const n = i.shadowRoot!.querySelector<HTMLElement>(".decoded-note")!;
@@ -698,7 +694,7 @@ test.describe("a decoded item cited directly", () => {
       return { captions: w.captions, heights: w.heights };
     });
 
-  test("in an inset: current from the record, its item's span, and its label for its caption from the first frame", async ({ page }) => {
+  test("in an inset: current from the record, its item's span, and its label for its caption from the first frame; missing, the decode's words in its note and the citation for its caption", async ({ page }) => {
     await watchFrames(page);
     await open(page, `inset=${CITED}`);
     const inset = page.locator("#i0");
@@ -707,6 +703,10 @@ test.describe("a decoded item cited directly", () => {
     await expect(inset.locator("figcaption")).toHaveText(ITEM);
     expect(await note(inset)).toBeNull();
     expect((await frames(page)).captions).toEqual([ITEM]);
+    await open(page, `inset=${NONE}`);
+    await settled(inset);
+    expect(await note(inset)).toMatch(/^missing, /);
+    await expect(inset.locator("figcaption")).toHaveText(NONE);
   });
 
   test("in an inset: without the record, pending while the pass is behind it, then current, its caption and height held", async ({ page }) => {
@@ -787,14 +787,6 @@ test.describe("a decoded item cited directly", () => {
     if (captions[0] === cited) expect(first - answered.at(-1)!, "the first frame's wait for the pass").toBeGreaterThanOrEqual(495);
     else expect(captions, "the captions from the first frame on").toEqual([label]);
     await expect.poll(async () => (await annotation(inset))?.label ?? "", { timeout: 20_000 }).toMatch(new RegExp(`^${label}`));
-  });
-
-  test("in an inset: missing, the decode's words in its note, the citation for its caption", async ({ page }) => {
-    await open(page, `inset=${NONE}`);
-    const inset = page.locator("#i0");
-    await settled(inset);
-    expect(await note(inset)).toMatch(/^missing, /);
-    await expect(inset.locator("figcaption")).toHaveText(NONE);
   });
 
   test("in a reference with a view: the view describes it by its item's label, and where the view's settings lose it, the line and its control", async ({ page }) => {

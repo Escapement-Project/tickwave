@@ -6,9 +6,9 @@
 use escapement_tickwave_decode::{
     AnalysisId, BindError, Binding, Bound, Cut, Definition, Edge, EdgeDecoder, Element,
     ElementType, Factory, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, KindDecl,
-    KindId, LinkDecl, LinkTo, Mode, Out, Ref, Schema, SeqId, Setting, SettingDecl, SettingId,
-    Source, SourceError, Span, StackedDecoder, Status, Tick, TickLength, UpstreamDecl, Val, Window,
-    field, name, seq,
+    KindId, LinkDecl, LinkTo, Mode, Out, Ref, Refusal, Schema, SeqId, Setting, SettingDecl,
+    SettingId, Source, SourceError, Span, StackedDecoder, Status, Tick, TickLength, UpstreamDecl,
+    Val, Window, field, name, seq,
 };
 use std::sync::Arc;
 
@@ -98,8 +98,8 @@ impl EdgeDecoder for Swallow {
         (*toy()).clone()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}
@@ -122,8 +122,8 @@ impl StackedDecoder for Swallow {
         (*toy()).clone()
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}
@@ -351,9 +351,9 @@ impl EdgeDecoder for Pulses {
             .with_settings(vec![SettingDecl::int("tail", 0..=100, 0)])
     }
 
-    fn bind(b: &Bound) -> Self {
-        let tail = b.int(SettingId(0)).unwrap_or(0);
-        Self { tail }
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        let tail = b.int(SettingId(0))?;
+        Ok(Self { tail })
     }
 
     fn start(&self, _: Option<Tick>) -> Self::State {
@@ -409,9 +409,9 @@ impl StackedDecoder for Pairs {
             .with_settings(vec![SettingDecl::int("add", 0..=100, 0)])
     }
 
-    fn bind(b: &Bound) -> Self {
-        let add = b.int(SettingId(0)).unwrap_or(0) as u64;
-        Self { add }
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        let add = b.int(SettingId(0))? as u64;
+        Ok(Self { add })
     }
 
     fn start(&self, _: Option<Tick>) -> Self::State {

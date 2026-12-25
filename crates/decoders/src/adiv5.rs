@@ -27,8 +27,8 @@ use crate::swd;
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Draft, Factory, FieldId, FieldType, Got, Id, InputId,
     KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Mode, Need, Notation, Out, Reason, Ref,
-    Schema, Setting, SettingDecl, SettingId, Span, StackedDecoder, Status, Tick, UpstreamDecl, Val,
-    field, name,
+    Refusal, Schema, Setting, SettingDecl, SettingId, Span, StackedDecoder, Status, Tick,
+    UpstreamDecl, Val, field, name,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -416,15 +416,15 @@ impl StackedDecoder for Adi {
             ])
     }
 
-    fn bind(b: &Bound) -> Self {
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
         // Bound, each entry is a 32-bit IDR or `IDR_NOT_GIVEN`, and there are at most 256.
-        let given = (b.list(IDR).unwrap_or(&[]).iter().enumerate())
+        let given = (b.list(IDR)?.iter().enumerate())
             .filter(|&(_, &v)| v != IDR_NOT_GIVEN)
             .map(|(ap, &v)| (ap as u8, ap_class(v as u32)));
-        Self {
+        Ok(Self {
             own_reads: b.input() == FROM_JTAG_DP,
             given: given.collect(),
-        }
+        })
     }
 
     fn start(&self, from: Option<Tick>) -> Dp {
@@ -863,8 +863,8 @@ impl StackedDecoder for Mem {
                 .about("ADIv5's AP reads and writes.")])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> Memory {

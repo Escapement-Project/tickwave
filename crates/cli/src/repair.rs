@@ -3,19 +3,24 @@
 use std::fs;
 use std::ops::ControlFlow;
 use std::path::Path;
+use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_import::repair;
 use tracing::info;
 
 use crate::TARGET;
-use crate::words::{Rewritten, annotations, blocks, seconds};
+use crate::input::{READS_RECORDINGS, needs_recording};
+use crate::output::say_replaced;
+use crate::words::{Rewritten, annotations, say_details, seconds};
 
 pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
     let len = fs::metadata(file)
         .with_context(|| format!("reading {}", file.display()))?
         .len();
+    needs_recording(file, READS_RECORDINGS)?;
     crate::output::check(output, [file])?;
+    let started = Instant::now();
     let repaired =
         match repair::repair_file(file, output, level, &mut |_| ControlFlow::Continue(())) {
             Ok(repaired) => repaired,
@@ -31,6 +36,9 @@ pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
             Err(e) => return Err(e.into()),
         };
     for g in &repaired.generated {
+        if g.replaced {
+            say_replaced(&g.path);
+        }
         info!(target: TARGET, "{}: {}", g.path.display(), annotations(g.lines));
     }
     Rewritten {
@@ -40,26 +48,26 @@ pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
         hand_written: repaired.hand_written,
     }
     .report();
+    if repaired.replaced {
+        say_replaced(output);
+    }
     let h = &repaired.header;
     match repaired.made {
         repair::Made::Kept { bytes } => info!(
             target: TARGET,
-            "{}: {bytes} of {len} bytes kept, {} blocks to {}, {}",
+            "{}: {bytes} of {len} bytes kept, to {}",
             output.display(),
-            blocks(h),
-            seconds(h.length, h),
-            h.content_id
+            seconds(h.length, h)
         ),
         repair::Made::Recut { why } => info!(
             target: TARGET,
-            "{}: re-cut, as {why}; {} blocks to {}, {}",
+            "{}: re-cut, as {why}; {} long",
             output.display(),
-            blocks(h),
-            seconds(h.length, h),
-            h.content_id
+            seconds(h.length, h)
         ),
         _ => {}
     }
+    say_details(output, h, started);
     Ok(())
 }
 

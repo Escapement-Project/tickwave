@@ -1,5 +1,6 @@
-//! A conversion as the browser's converter runs it: a Saleae export, a sigrok session file or a
-//! VCD, through the codes, the encoding and the check of the output against the source.
+//! A conversion as the browser's converter runs it: a Saleae export, a sigrok session file, a
+//! VCD or a CSV file, through the codes, the encoding and the check of the output against the
+//! source.
 #![no_main]
 
 use std::io::Cursor;
@@ -9,7 +10,7 @@ use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::model::Recording;
 use escapement_tickwave_format::verify::verify;
 use escapement_tickwave_import::convert::{self, Pass, Progress, Settings, Step};
-use escapement_tickwave_import::{saleae, sigrok, vcd};
+use escapement_tickwave_import::{csv, saleae, sigrok, vcd};
 use libfuzzer_sys::fuzz_target;
 
 struct Quiet;
@@ -31,7 +32,7 @@ fuzz_target!(|data: &[u8]| {
         block_kib: 1 + u32::from(knob & 7),
         ..Settings::default()
     };
-    let open: Open<'_> = match kind % 3 {
+    let open: Open<'_> = match kind % 4 {
         0 => {
             let [rate, export @ ..] = rest else {
                 return;
@@ -51,7 +52,13 @@ fuzz_target!(|data: &[u8]| {
             let bytes: Arc<[u8]> = escapement_tickwave_fuzz::session(rest).into();
             Box::new(move || Ok(sigrok::read_bytes(Arc::clone(&bytes), "f.sr")?.recording))
         }
-        _ => Box::new(|| Ok(vcd::read_from(rest, "f.vcd")?.recording)),
+        2 => Box::new(|| Ok(vcd::read_from(rest, "f.vcd")?.recording)),
+        _ => {
+            let Ok(sheet) = csv::Sheet::read(&rest.to_vec(), "f.csv", None) else {
+                return;
+            };
+            Box::new(move || Ok(sheet.recording()))
+        }
     };
     let mut out = Cursor::new(Vec::new());
     if convert::convert(&*open, &settings, &Quiet, &mut out).is_ok() {

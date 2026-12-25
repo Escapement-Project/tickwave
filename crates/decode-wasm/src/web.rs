@@ -432,8 +432,15 @@ impl DecodeSession {
         Ok(page.to_string())
     }
 
-    pub fn text(&self, analysis: usize, from: usize, to: usize, columns: usize) -> String {
-        self.s.text(analysis, from..to, columns).to_string()
+    pub fn text(
+        &self,
+        analysis: usize,
+        kind: u16,
+        from: usize,
+        to: usize,
+        columns: usize,
+    ) -> String {
+        (self.s.text(analysis, kind, from..to, columns)).to_string()
     }
 
     /// Makes a reader's change; false where its analysis is no longer held (`Session::change`).

@@ -35,9 +35,13 @@
 //! kind's limit, the limit, or one past it, as the body's first byte picks: a block's and an
 //! annotation part's 4 MiB, a bundle's 64 MiB.
 
+pub mod can;
 pub mod contract;
 pub mod decode_record;
 pub mod restore;
+pub mod swd;
+pub mod table;
+pub mod windows;
 pub mod wires;
 
 use std::collections::HashMap;

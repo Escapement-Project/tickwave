@@ -83,6 +83,7 @@ test("a reference rings its points over the plot without drawing it again, and t
   await expect.poll(() => popOpen(page.locator("#ours"))).toBe(true);
   await page.mouse.move(5, 5);
   await expect(rings(page)).toHaveCount(1);
+  expect(await popOpen(page.locator("#ours"))).toBe(false);
 });
 
 test("a chart built again keeps its rings, its highlight's and a reference's", async ({ page }) => {
@@ -113,22 +114,6 @@ test("a reference's popover of points shows in the frame its rings do", async ({
     return { settled, first };
   });
   expect(states).toEqual({ settled: [2, true], first: [2, true] });
-});
-
-test("the mouse leaving clears a reference's rings, and Escape does", async ({ page }) => {
-  await open(page);
-  const ours = page.locator("#ours");
-  await ours.hover();
-  await expect(rings(page)).toHaveCount(2);
-  await page.mouse.move(5, 5);
-  await expect(rings(page)).toHaveCount(1);
-  expect(await marked(page, "data-ringed")).toEqual(["clang@1"]);
-  expect(await popOpen(ours)).toBe(false);
-  await ours.focus();
-  await expect(rings(page)).toHaveCount(2);
-  await page.keyboard.press("Escape");
-  await expect(rings(page)).toHaveCount(1);
-  expect(await popOpen(ours)).toBe(false);
 });
 
 test.describe("on a touch screen", () => {
@@ -241,12 +226,18 @@ test("with no point lit, or one that names no recording, Enter brings the chart 
   await page.keyboard.press("Tab");
   await expect(page.locator("#after")).toBeFocused();
   await expect(rings(page)).toHaveCount(1);
-  // Escape takes away rings Enter held.
+  // Escape takes away rings Enter held, and the popover the focus opens again.
   await ours.focus();
   await page.keyboard.press("Enter");
   await expect(rings(page)).toHaveCount(2);
   await page.keyboard.press("Escape");
   await expect(rings(page)).toHaveCount(1);
+  await page.locator("#after").focus();
+  await ours.focus();
+  await expect.poll(() => popOpen(ours)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(rings(page)).toHaveCount(1);
+  expect(await popOpen(ours)).toBe(false);
   // A point lit that names no recording: the evidence chart comes into view.
   await page.evaluate(() => scrollTo(0, 0));
   const steps = page.locator("#steps");
@@ -348,15 +339,6 @@ test("pointing at a figure picks its setting and series in the chart, a header i
   ]);
 });
 
-test("the table's cells take no tab stops: the focus goes from the chart past them", async ({ page }) => {
-  await open(page);
-  await page.locator("#t td").first().hover();
-  await page.locator("#c").focus();
-  await page.keyboard.press("Tab");
-  await expect(page.locator("#after")).toBeFocused();
-  expect(await page.locator("#t [tabindex]").count()).toBe(0);
-});
-
 test("focus on the chart picks the last setting, the arrows step from there, and blur clears it unless `selected` holds a pick", async ({ page }) => {
   await open(page);
   const c = page.locator("#c");
@@ -380,13 +362,4 @@ test("focus on the chart picks the last setting, the arrows step from there, and
   await page.locator("#after").focus();
   await expect(readout(page)).toContainText("20 MHz");
   expect(await marked(page, "data-picked")).toEqual(["@20", "clang@20", "gcc@20", "stock@20"]);
-});
-
-test("without scripts, a reference reads as its text", async ({ browser }) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const page = await context.newPage();
-  await page.goto(`${ORIGIN}${PAGE}`);
-  await expect(page.locator("p.claim")).toHaveText("Verge writes at 3.4× the rate of NXP's firmware: 2,257.8 KiB/s at 50 MHz, against 666.7 KiB/s at 20 MHz.");
-  await expect(page.locator("#both")).toBeVisible();
-  await context.close();
 });

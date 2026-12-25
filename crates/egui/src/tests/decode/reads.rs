@@ -54,9 +54,10 @@ impl Noted {
     }
 }
 
-/// 2,000 transfers in blocks of 200 bits, whose index takes pages, with the record of `SWD`.
+/// 2,000 transfers in blocks of 200 bits, whose index takes pages, with the record of `SWD`, its
+/// checkpoints close enough together to take several frames.
 pub(super) fn paged() -> Vec<u8> {
-    decoded(&swd_blocks(&swd_bits(2_000), 200).0, SWD, SPACING)
+    decoded(&swd_blocks(&swd_bits(2_000), 200).0, SWD, SPACING / 4)
 }
 
 /// `recipe` bound over `file`, nothing it reads kept.

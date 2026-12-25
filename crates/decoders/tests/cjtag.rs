@@ -6,8 +6,8 @@ use common::cjtag_wire::*;
 use common::*;
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Cut, Definition, Factory, Got, Host, InputSpec, Item, KindDecl, KindId,
-    Mode, Out, Schema, Setting, Source, Span, StackedDecoder, Status, Tick, UpstreamDecl, Value,
-    name,
+    Mode, Out, Refusal, Schema, Setting, Source, Span, StackedDecoder, Status, Tick, UpstreamDecl,
+    Value, name,
 };
 use escapement_tickwave_decoders::{cjtag, jtag};
 
@@ -2042,8 +2042,8 @@ impl StackedDecoder for Notes {
         Definition::new("notes", 1, Schema::new(vec![KindDecl::new("cut")])).with_inputs([input])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}

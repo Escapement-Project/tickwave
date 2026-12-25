@@ -6,8 +6,8 @@ use crate::Labels;
 use crate::find::Query;
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::{
-    Bound, Cut, Definition, Factory, Got, Id, KindDecl, KindId, Mode, Out, Schema, StackedDecoder,
-    Status, Stop, Tick, UpstreamDecl, Wire, WireDecoder,
+    Bound, Cut, Definition, Factory, Got, Id, KindDecl, KindId, Mode, Out, Refusal, Schema,
+    StackedDecoder, Status, Stop, Tick, UpstreamDecl, Wire, WireDecoder,
 };
 use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
@@ -44,8 +44,8 @@ impl<const STOPS: bool> WireDecoder for Beats<STOPS> {
             .with_ports(["line"])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, from: Option<Tick>) -> Tick {
@@ -90,8 +90,8 @@ impl<const STOPS: bool> StackedDecoder for Notes<STOPS> {
             .with_inputs([up])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}

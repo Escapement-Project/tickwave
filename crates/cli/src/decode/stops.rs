@@ -7,8 +7,8 @@ use crate::{Exit, annotations, check};
 use anyhow::Result;
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::{
-    Bound, Cut, Definition, Factory, Got, Id, KindDecl, KindId, Mode, Out, Schema, StackedDecoder,
-    Tick, UpstreamDecl,
+    Bound, Cut, Definition, Factory, Got, Id, KindDecl, KindId, Mode, Out, Refusal, Schema,
+    StackedDecoder, Tick, UpstreamDecl,
 };
 use escapement_tickwave_view::{Cache, Recording};
 use serde_json::{Value, json};
@@ -77,8 +77,8 @@ impl StackedDecoder for Notes {
             .with_inputs([up])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) {}

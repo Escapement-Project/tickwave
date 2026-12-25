@@ -8,6 +8,8 @@ use escapement_tickwave_decode::{
     Tick, Value, name,
 };
 use escapement_tickwave_decoders::{adiv5, swd};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 const P: Tick = 10;
 
@@ -1485,6 +1487,152 @@ fn a_selection_cut_anywhere_gives_no_transfer() {
                 .collect();
             let what = format!("sequence {k}, turnaround {trn}, overrun {orun}");
             assert!(gives.is_empty(), "{what}, cut to {gives:?} bits");
+        }
+    }
+}
+
+/// A recording still being written shows each transfer once its last rise is in, or where the target
+/// drove last, once the clock falls or SWDIO changes after it: the probe may take the line back until
+/// then. So one stays hidden no longer where the clock stops.
+#[test]
+fn a_live_recording_shows_each_transfer_as_soon_as_the_lines_tell_it() {
+    let mut r = fastrand::Rng::with_seed(2);
+    for (trn, orun) in [(1, false), (2, false), (4, false), (1, true)] {
+        let sent: Vec<T> = (0..12)
+            .map(|k| {
+                let make = [dp_read, ap_write, ap_read][r.usize(..3)];
+                let ack = [1, 1, 1, 2, 4, 7][r.usize(..if orun { 5 } else { 6 })];
+                let ack = if k == 0 { 1 } else { ack };
+                T {
+                    ack,
+                    ..make(r.u8(0..4) * 4, r.u32(..))
+                }
+            })
+            .collect();
+        let mut b = vec![false; 8];
+        link_bits(&mut b, &sent, trn, orun);
+        b.extend([false; 8]);
+        let w = wires(&b, P);
+        let settings = [swd::turnaround(trn as u8), swd::orundetect(orun)];
+        let settled = Arc::new(AtomicI64::new(0));
+        let live = Live {
+            of: w.clone(),
+            settled: settled.clone(),
+        };
+        let mut h = Host::default();
+        let s = add(&mut h, "swd", swd::factory(), wire(live, None), &settings);
+        // When each transfer is told.
+        let mut told = vec![];
+        let mut at = 8;
+        for t in &sent {
+            let carries = t.ack == 1 || orun;
+            at += 2 * trn + if carries { 44 } else { 11 };
+            let last = rise(at - 1, P);
+            // The wires change SWDIO as the clock falls, not before.
+            told.push(if carries && !t.read {
+                last
+            } else {
+                last + P / 2
+            });
+            at += 2;
+        }
+        for tick in 1..w.end {
+            settle(&mut h, s, &settled, tick);
+            let shown = of(&h, s, swd::TRANSFER).len();
+            // What happens at a tick is in once the recording is settled past it.
+            let want = told.iter().filter(|&&t| t < tick).count();
+            assert_eq!(shown, want, "turnaround {trn}, overrun {orun}, at {tick}");
+        }
+    }
+}
+
+/// Nor does a recording that has got part-way through a selection show a transfer in it.
+#[test]
+fn a_selection_still_being_recorded_shows_no_transfer() {
+    let b = [selection(), bits(&session()).0].concat();
+    let w = wires(&b, P);
+    let settled = Arc::new(AtomicI64::new(0));
+    let live = Live {
+        of: w.clone(),
+        settled: settled.clone(),
+    };
+    let (mut h, end) = (Host::default(), rise(selection().len(), P));
+    let s = add(&mut h, "swd", swd::factory(), wire(live, None), &[]);
+    for tick in 1..end {
+        settle(&mut h, s, &settled, tick);
+        assert!(h.store(s).items().is_empty(), "at {tick}");
+    }
+    settled.store(Tick::MAX, Ordering::Relaxed);
+    finish(&mut h);
+    assert_eq!(of(&h, s, swd::TRANSFER).len(), session().len());
+}
+
+/// A capture that starts inside a transfer: the rest of its bits seldom read as another. The bound is
+/// loose: 40% of these starts gave a false one where the first that reads as a request was taken for
+/// one, and 6% do now.
+#[test]
+fn a_capture_that_starts_inside_a_transfer_seldom_shows_a_false_one() {
+    let mut r = fastrand::Rng::with_seed(3);
+    let (mut starts, mut falsely, mut missed) = (0, 0, 0);
+    for _ in 0..20 {
+        let sent: Vec<T> = (0..8)
+            .map(|_| {
+                let make = [dp_read, ap_write, ap_read][r.usize(..3)];
+                let data =
+                    [r.u32(..), r.u32(..256), 0x2000_0000 | r.u32(..0x4000), 0][r.usize(..4)];
+                let ack = if r.u8(..10) == 0 { 2 } else { 1 };
+                T {
+                    ack,
+                    ..make(r.u8(0..4) * 4, data)
+                }
+            })
+            .collect();
+        let (b, at) = bits(&sent);
+        for from in at[0] + 1..at[3] {
+            let got: Vec<Tick> = (swd_of(&b[from..], &[]).iter())
+                .map(|t| t.id.anchor)
+                .collect();
+            let real: Vec<Tick> = (at.iter().filter(|&&a| a >= from))
+                .map(|a| rise(a - from, P))
+                .collect();
+            starts += 1;
+            falsely += usize::from(got.iter().any(|a| !real.contains(a)));
+            missed += usize::from(real.iter().any(|a| !got.contains(a)));
+        }
+    }
+    let share = |n: usize| n * 100 / starts;
+    assert!(share(falsely) < 9, "{falsely} of {starts}");
+    assert!(share(missed) < 5, "{missed} of {starts}");
+}
+
+/// A capture that starts between transfers loses none: not one with an error, and not where too few
+/// follow it to tell.
+#[test]
+fn a_capture_that_starts_between_transfers_shows_its_first_even_with_an_error() {
+    let read = dp_read(0x0, DPIDR);
+    let (fault, garbled) = (T { ack: 4, ..read }, T { ack: 3, ..read });
+    for idle in [0, 1, 3, 8, 20] {
+        for after in 0..4 {
+            for (first, wrong) in [
+                (read, false),
+                (read, true),
+                (fault, false),
+                (garbled, false),
+            ] {
+                let mut b = vec![false; idle];
+                link_bits(&mut b, &[first], 1, false);
+                if wrong {
+                    // Its parity bit, before the turnaround and two idle bits.
+                    let k = b.len() - 4;
+                    b[k] ^= true;
+                }
+                link_bits(&mut b, &vec![ap_read(0xC, 0x1234_5678); after], 1, false);
+                b.extend([false; 8]);
+                let got = swd_of(&b, &[]);
+                let what = format!("{idle} idle, {after} after, {first:?}, parity wrong: {wrong}");
+                assert_eq!(got.len(), 1 + after, "{what}");
+                assert_eq!(got[0].id.anchor, rise(idle, P), "{what}");
+            }
         }
     }
 }

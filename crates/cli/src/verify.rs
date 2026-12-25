@@ -12,11 +12,11 @@ use escapement_tickwave_import::convert::{Pass, Progress, counted, set_units};
 use escapement_tickwave_import::input::map;
 use escapement_tickwave_import::saleae::{self, SampleRate};
 use escapement_tickwave_import::shape::Plan;
-use escapement_tickwave_import::{drift, merge};
+use escapement_tickwave_import::{csv, drift, merge};
 use tracing::info;
 
 use crate::TARGET;
-use crate::convert::capture_file;
+use crate::convert::{about, capture_file};
 use crate::progress::Bars;
 use crate::recording::{is_recording, read_footer};
 use crate::words::{Origin, describe_drift, origins};
@@ -50,12 +50,16 @@ fn capture(h: &Header, source: usize, against: &Path) -> Result<Recording> {
             let (name, input) = capture_file(against)?;
             (Capture::Vcd { name, input }, None)
         }
+        SourceFormat::Other(name) if name == csv::FORMAT => {
+            let (name, input) = capture_file(against)?;
+            (Capture::Csv { name, input }, None)
+        }
         SourceFormat::Other(name) => bail!(
             "{}: verifying against {name} sources is not supported; give its .tickwave",
             against.display()
         ),
     };
-    let recording = capture.read(&wanted, rate, &Bars::default())?;
+    let recording = (capture.read(&wanted, rate, &Bars::default())).map_err(about(against))?;
     let units: Vec<(String, String)> = h
         .channels
         .iter()

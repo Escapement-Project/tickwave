@@ -54,6 +54,51 @@ fn text_is_listed_by_its_lines_in_the_order_of_time() {
     assert_eq!(out, "1.000000 ms  AT\\n\n5.000000 ms  AT+GMR\\n\n");
 }
 
+/// An SPI bus, mode 0 at 1 MHz, that sends `out` on MOSI while `back` comes on MISO.
+fn spi(dir: &Path, out: &[u8], back: &[u8]) -> String {
+    let (start, half) = (1_000_000, 500);
+    let bits = out.len() as u64 * 8;
+    let sck = (0..2 * bits).map(|k| start + half * (k + 1)).collect();
+    let line = |bytes: &[u8]| {
+        let (mut level, mut edges) = (false, vec![]);
+        for k in 0..bits {
+            let next = bytes[k as usize / 8] >> (7 - k % 8) & 1 == 1;
+            if next != level {
+                edges.push(start + half * 2 * k);
+                level = next;
+            }
+        }
+        edges
+    };
+    let channels = [
+        ("SCK", false, sck),
+        ("CS", true, vec![start - 500, start + 2 * half * bits + 500]),
+        ("MOSI", false, line(out)),
+        ("MISO", false, line(back)),
+    ];
+    let path = dir.join("spi.vcd");
+    fs::write(&path, vcd(&channels, 9_000_000)).unwrap();
+    path.to_str().unwrap().to_owned()
+}
+
+/// The two directions of an SPI bus go at once, and are two texts: neither's bytes come in the
+/// other's lines, and each line says whose it is.
+#[test]
+fn two_texts_of_one_decoder_are_listed_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = spi(dir.path(), b"AT+GMR\nAT\n", b"ok\nv1.2.3\n");
+    let (out, _) = decode(&capture, &["-d", "spi", "--list"]);
+    assert_eq!(
+        out,
+        "1.000000 ms  mosi  AT+GMR\\n\n\
+         1.000000 ms  miso  ok\\n\n\
+         1.024000 ms  miso  v1.2.3\\n\n\
+         1.056000 ms  mosi  AT\\n\n"
+    );
+    let (out, _) = decode(&capture, &["-d", "flash=spi", "-d", "clock", "--list"]);
+    assert!(out.contains("  flash/miso  ok\\n\n"), "{out}");
+}
+
 /// A line of text comes where it starts, though another analysis's line ends before it does.
 #[test]
 fn a_long_line_of_text_comes_where_it_starts() {

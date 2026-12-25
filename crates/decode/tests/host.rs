@@ -173,6 +173,16 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
         ),
         (
             schema(vec![
+                KindDecl::new("k").with_sequences(vec![seq("s", ElementType::Lines(16))]),
+            ]),
+            SchemaError::ElementLines {
+                kind: name("k"),
+                sequence: name("s"),
+                lines: 16,
+            },
+        ),
+        (
+            schema(vec![
                 KindDecl::new("k").with_sequences(vec![seq("s", ElementType::Name(vec![]))]),
             ]),
             SchemaError::EmptyNames {
@@ -226,6 +236,20 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
             ]),
             SchemaError::RowLanes(9),
         ),
+        (
+            (toy_schema().with_bits_row("a", [0, 1])).with_bits_row("b", [1]),
+            SchemaError::BitsRow {
+                name: name("b"),
+                row: 1,
+            },
+        ),
+        (
+            toy_schema().with_bits_row("a", [escapement_tickwave_decode::MAX_LANES]),
+            SchemaError::BitsRow {
+                name: name("a"),
+                row: 8,
+            },
+        ),
     ];
     for (k, (s, why)) in refused.into_iter().enumerate() {
         let mut def = (*toy()).clone();
@@ -270,6 +294,20 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
     let def = stacked("pairs", pairs_schema(), input);
     let missing = swallow(&mut h, "y", def, InputSpec::Upstream(foreign), &[]);
     assert_eq!(missing, Err(BindError::NoAnalysis(foreign)));
+}
+
+/// A schema that says nothing of bits rows has one, for the items of every row. One that names some
+/// has those, each for its own rows, and none for a row no bits row names.
+#[test]
+fn each_rows_bits_draw_in_the_bits_row_that_names_it() {
+    let rows = |s: &Schema| -> Vec<String> { s.bits_rows().map(str::to_owned).collect() };
+    let one = toy_schema();
+    assert_eq!(rows(&one), ["bits"]);
+    assert_eq!([0, 5].map(|r| one.bits_row(r)), [Some(0); 2]);
+    let two = (toy_schema().with_bits_row("MOSI bits", [1])).with_bits_row("MISO bits", [2, 3]);
+    assert_eq!(rows(&two), ["MOSI bits", "MISO bits"]);
+    let drawn = [0, 1, 2, 3].map(|r| two.bits_row(r));
+    assert_eq!(drawn, [None, Some(0), Some(1), Some(1)]);
 }
 
 #[test]
@@ -1525,25 +1563,29 @@ fn a_decoder_is_bound_with_the_settings_given_by_name_and_the_rest_at_their_defa
     let b = bound(configured(three()), vec![true, true], &given).unwrap();
     assert_eq!(
         (b.int(cycles), b.choice(edge), b.flag(assume)),
-        (Some(3), Some(1), Some(true))
+        (Ok(3), Ok(1), Ok(true))
     );
-    assert_eq!(
-        (b.flag(cycles), b.int(edge), b.int(SettingId(4))),
-        (None, None, None)
-    );
+    let misread = [
+        b.flag(cycles).map(drop),
+        b.int(edge).map(drop),
+        b.int(SettingId(4)).map(drop),
+    ];
+    let says = misread.map(|r| r.unwrap_err().to_string());
+    let want = [0, 1, 4].map(|k| format!("it reads setting {k} as what it isn't"));
+    assert_eq!(says, want);
     let lengths = SettingId(3);
-    assert_eq!(b.list(lengths), Some(&[][..]));
-    assert_eq!(b.list(cycles), None);
+    assert_eq!(b.list(lengths), Ok(&[][..]));
+    assert!(b.list(cycles).is_err());
     let b = bound(
         configured(three()),
         vec![true, true],
         &[("lengths", Setting::List(vec![4, 6]))],
     )
     .unwrap();
-    assert_eq!(b.list(lengths), Some(&[4, 6][..]));
+    assert_eq!(b.list(lengths), Ok(&[4, 6][..]));
     assert!(b.port(0) && b.port(1) && !b.port(2));
     let b = bound(configured(three()), vec![true, true], &[]).unwrap();
-    assert_eq!((b.int(cycles), b.choice(edge)), (Some(1), Some(0)));
+    assert_eq!((b.int(cycles), b.choice(edge)), (Ok(1), Ok(0)));
 
     let refused = |given: &[(&str, Setting)]| bound(configured(three()), vec![true, true], given);
     let value = |n: &'static str| Err(BindError::SettingValue(name(n)));
@@ -1717,21 +1759,21 @@ fn a_time_setting_binds_in_ticks_of_the_sources_timeline() {
     let at =
         |given: &[(&str, Setting)], tick| bound_at(configured(timed()), vec![true; 2], given, tick);
     let b = at(&[], Some(NS)).unwrap();
-    assert_eq!((b.time(pause), b.time(gap)), (Some(20_000_000), Some(0)));
+    assert_eq!((b.time(pause), b.time(gap)), (Ok(20_000_000), Ok(0)));
     assert_eq!(b.tick(), Some(NS));
-    assert_eq!(b.int(pause), None, "a time reads only as one");
+    assert!(b.int(pause).is_err(), "a time reads only as one");
     let given = [
         ("pause", Setting::Name(name("5 us"))),
         ("gap", Setting::Time(Time::ns(50))),
     ];
     let b = at(&given, Some(MHZ_150)).unwrap();
-    assert_eq!((b.time(pause), b.time(gap)), (Some(750), Some(8)));
+    assert_eq!((b.time(pause), b.time(gap)), (Ok(750), Ok(8)));
     // 43 ns is 6.45 ticks: 6 to the nearest, and 7 last as long.
     let short = [("gap", Setting::Time(Time::ns(43)))];
-    assert_eq!(at(&short, Some(MHZ_150)).unwrap().time(gap), Some(6));
+    assert_eq!(at(&short, Some(MHZ_150)).unwrap().time(gap), Ok(6));
     let up: Vec<_> = timed().into_iter().map(SettingDecl::at_least).collect();
     let b = bound_at(configured(up), vec![true; 2], &short, Some(MHZ_150)).unwrap();
-    assert_eq!(b.time(gap), Some(7));
+    assert_eq!(b.time(gap), Ok(7));
     // Without a tick length, zero binds and nothing else does.
     let zero = [("pause", Setting::Name(name("0 ms")))];
     assert!(at(&zero, None).is_ok());
@@ -1847,7 +1889,7 @@ fn a_decimal_setting_binds_in_units_of_its_places() {
     let at = |given: &[(&str, Setting)]| {
         bound_at(configured(decls.clone()), vec![true; 2], given, Some(NS))
     };
-    assert_eq!(at(&[]).unwrap().decimal(share), Some(200), "2 by default");
+    assert_eq!(at(&[]).unwrap().decimal(share), Ok(200), "2 by default");
     let decimal = |t: &str| Setting::Decimal(Decimal::parse(t).unwrap());
     for (given, units) in [
         (Setting::Int(2), 200),
@@ -1858,15 +1900,12 @@ fn a_decimal_setting_binds_in_units_of_its_places() {
     ] {
         assert_eq!(
             at(&[("share", given.clone())]).unwrap().decimal(share),
-            Some(units),
+            Ok(units),
             "{given:?}"
         );
     }
-    assert_eq!(
-        at(&[]).unwrap().int(share),
-        None,
-        "a decimal reads only as one"
-    );
+    let misread = at(&[]).unwrap().int(share);
+    assert!(misread.is_err(), "a decimal reads only as one");
     assert_eq!(
         at(&[("share", decimal("0.125"))]),
         Err(BindError::SettingPlaces(name("share"), 2))
@@ -1918,12 +1957,12 @@ fn a_stacked_analysis_binds_times_in_its_chains_ticks_and_so_does_a_rebinding() 
     let b = h.settings(top);
     assert_eq!(
         (b.time(SettingId(0)), b.time(SettingId(1))),
-        (Some(3_000_000), Some(8))
+        (Ok(3_000_000), Ok(8))
     );
     assert_eq!(b.tick(), Some(MHZ_150));
     h.rebind(top, &[("gap", Setting::Name(name("40 ns")))])
         .unwrap();
-    assert_eq!(h.settings(top).time(SettingId(1)), Some(6));
+    assert_eq!(h.settings(top).time(SettingId(1)), Ok(6));
 }
 
 #[test]
@@ -2138,7 +2177,7 @@ fn a_setting_for_some_inputs_is_refused_on_the_others() {
         bound(def.clone(), vec![], &edge)
             .unwrap()
             .flag(SettingId(0)),
-        Some(true)
+        Ok(true)
     );
 }
 
@@ -2337,7 +2376,7 @@ fn a_rebound_analysis_decodes_its_chain_again_with_its_new_settings() {
     run_all(&mut h);
     let (rp, rq) = (h.run_id(p), h.run_id(q));
     assert_eq!(h.rebind(q, &[("add", Setting::Int(5))]).unwrap(), [rp, rq]);
-    assert_eq!(h.settings(q).int(SettingId(0)), Some(5));
+    assert_eq!(h.settings(q).int(SettingId(0)), Ok(5));
     assert!(h.run_id(p) != rp && h.run_id(q) != rq);
     assert!(
         h.window_run(w, q).is_none(),
@@ -2388,7 +2427,7 @@ fn a_refused_rebinding_changes_nothing() {
         Err(BindError::SettingValue(name("add")))
     );
     assert_eq!((h.run_id(p), h.run_id(q)), (rp, rq));
-    assert_eq!(h.settings(q).int(SettingId(0)), Some(0));
+    assert_eq!(h.settings(q).int(SettingId(0)), Ok(0));
     assert_eq!(h.kept(p).unwrap().count, kept);
     assert!(h.window_run(w, q).is_some());
 }

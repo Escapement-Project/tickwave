@@ -125,6 +125,7 @@ pub enum Unconverted {
 pub fn convert(
     chosen: &CaptureFiles,
     items: &[Item],
+    beside: Vec<(String, String)>,
     spools: &Path,
     progress: &Progress,
     cancelled: &AtomicBool,
@@ -141,20 +142,19 @@ pub fn convert(
     }
     let captured = match chosen.kind {
         Kind::Saleae => Captured::Saleae(inputs),
-        Kind::Sigrok | Kind::Vcd => {
+        Kind::Sigrok | Kind::Vcd | Kind::Csv => {
             let (_, input) = inputs.swap_remove(0);
             let name = first.to_owned();
             match chosen.kind {
                 Kind::Sigrok => Captured::Sigrok { name, input },
-                _ => Captured::Vcd { name, input },
+                Kind::Vcd => Captured::Vcd { name, input },
+                _ => Captured::Csv { name, input },
             }
         }
     };
     let mut described = captured.describe().map_err(|e| unread(&e))?;
-    let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
-    (described.skipped).extend(
-        (beside_capture(&names).into_iter()).map(|(name, reason)| Skipped { name, reason }),
-    );
+    let beside = beside.into_iter();
+    (described.skipped).extend(beside.map(|(name, reason)| Skipped { name, reason }));
     if described.channels.is_empty() {
         let skipped = (described.skipped.iter())
             .map(|s| (s.name.clone(), s.reason.clone()))
@@ -295,7 +295,9 @@ pub fn open(
 ) -> Result<Capture, Failure> {
     let first = chosen.files.first().map_or("", |&i| items[i].name.as_str());
     let name = capture_name(chosen.kind, &chosen.stem, first);
-    let message = match convert(chosen, items, spools, progress, cancelled) {
+    let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
+    let beside = beside_capture(&names);
+    let message = match convert(chosen, items, beside, spools, progress, cancelled) {
         Ok((source, first)) => {
             let mut capture = Capture::open_source(ctx, source, None)?;
             capture.start_shaping(first);

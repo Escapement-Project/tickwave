@@ -33,6 +33,7 @@ mod steps;
 #[cfg(test)]
 mod testing;
 
+use std::borrow::Cow;
 use std::io;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -72,14 +73,14 @@ const NO_SETUP: &str = "A capture you've just opened takes one, before you save 
 /// What the empty window says opens: the Open page's words.
 const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
                     .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
-                    export's folder, or a sigrok .sr or .vcd file. A folder or a .zip of any of \
-                    these opens too.";
+                    export's folder, a sigrok .sr file, or a .vcd or .csv file. A folder or a \
+                    .zip of any of these opens too.";
 /// The most the pick list takes of the window's height; past it, it scrolls.
 const PICK_HEIGHT: f32 = 160.0;
 /// The names Open… and Add… offer: a recording, its sidecar's files, a capture's, and a zip of
 /// them.
-const PICKED: [&str; 8] = [
-    "tickwave", "toml", "jsonl", "zip", "sr", "vcd", "bin", "sal",
+const PICKED: [&str; 10] = [
+    "tickwave", "toml", "jsonl", "zip", "sr", "vcd", "csv", "bin", "sal", "dsl",
 ];
 /// What Add… does, on hover and for a screen reader: the page's words for its control.
 const ADD: &str = "Add a capture or recording to merge with this one";
@@ -436,11 +437,12 @@ impl App {
             let taken = files::taken(&[filename(&capture)], Shown::Nothing);
             match taken {
                 Taken::Convert | Taken::Unzip { .. } => return self.take(ctx, vec![capture], None),
-                Taken::Refuse(files::LOGIC2_OWN) => {
-                    self.error = Some(files::LOGIC2_OWN.into());
-                    return;
+                _ => {
+                    if let Some(why) = files::unread_own(&[filename(&capture)]) {
+                        self.error = Some(why.into());
+                        return;
+                    }
                 }
-                _ => {}
             }
         }
         match (is_address(&text(&capture)), &sidecar) {
@@ -591,7 +593,7 @@ impl App {
     }
 
     /// Why the files at `paths`, dropped, can't be opened over what is shown, where they can't.
-    fn refused(&self, paths: &[PathBuf]) -> Option<&'static str> {
+    fn refused(&self, paths: &[PathBuf]) -> Option<Cow<'static, str>> {
         let names: Vec<String> = paths.iter().map(|p| filename(p)).collect();
         match files::taken(&names, self.shown()) {
             Taken::Refuse(say) => Some(say),
@@ -838,8 +840,11 @@ impl App {
             Added::Unzip { zips, rest } => {
                 return self.unzip(ctx, &items, &zips, &rest, folder, true);
             }
-            Added::Refuse(say)
-            | Added::Join {
+            Added::Refuse(say) => {
+                self.error = Some(say.into());
+                return;
+            }
+            Added::Join {
                 capture: Some(Err(say)),
                 ..
             } => {
@@ -1854,7 +1859,7 @@ impl Drop for App {
     fn drop(&mut self) {
         if let Some(capture) = &mut self.capture {
             capture.stop_save();
-            capture.let_go();
+            capture.remove_spools();
         }
     }
 }

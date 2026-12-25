@@ -229,23 +229,7 @@ test("on a recording with no sidecar, the lane the editor adds takes a click as 
   await expect(state).toHaveText("Changes not saved");
 });
 
-test("a change that wouldn't check is refused, and the sidecar stays as it was", async ({ page }) => {
-  await page.goto(IDENTIFY);
-  const view = await viewReady(page);
-  await page.locator("#edit").click();
-  await page.locator("#notes .pick", { hasText: /^attach/ }).click();
-  await expect(page.locator("#note-start")).toHaveValue("376.719436 ms");
-  await page.locator("#note-end").fill("300 ms");
-  await page.locator("#note-apply").click();
-  const problem = page.locator("#note-problem");
-  await expect(problem).toContainText("The sidecar wouldn't check with that change:");
-  // attach is the hand-written file's second annotation.
-  await expect(problem.locator("li")).toHaveText(["annotation 2: ends before it starts"]);
-  expect(await handed(view)).toBe(SIDECAR);
-  await expect(page.locator("#edit-state")).toHaveText("");
-});
-
-test("the paint field offers the roles the sidecar declares, and a paint naming none is refused as other problems are", async ({ page }) => {
+test("the paint field offers the roles the sidecar declares, and a paint naming none is refused, the sidecar staying as it was", async ({ page }) => {
   await page.goto(IDENTIFY);
   const view = await viewReady(page);
   await page.locator("#edit").click();
@@ -263,6 +247,7 @@ test("the paint field offers the roles the sidecar declares, and a paint naming 
   await expect(problem).toContainText("The sidecar wouldn't check with that change:");
   await expect(problem.locator("li")).toHaveText(['annotation 2: paint "nowhere" names no role the sidecar declares']);
   expect(await handed(view)).toBe(SIDECAR);
+  await expect(page.locator("#edit-state")).toHaveText("");
   // A declared one goes in. Firefox lists it under the field, and a press that closes the list
   // reaches nothing else, so the field is left first.
   await page.locator("#note-paint").fill("target");

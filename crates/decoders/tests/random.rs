@@ -5,10 +5,11 @@
 mod common;
 
 use common::i2c_wire::Bus;
+use common::spi_wire;
 use common::uart_wire::{Format, PARITIES, Sender, baud};
 use common::*;
 use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Setting, Span, Tick, Time};
-use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, swd, uart};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, spi, swd, uart};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const CASES: u64 = 2000;
@@ -38,6 +39,8 @@ fn clocked(r: &mut fastrand::Rng, data: usize) -> Wires {
         };
         let n = r.usize(0..=clocks.max(1) * 2);
         l.edges = (0..n).map(|_| r.i64(0..=span / grid) * grid).collect();
+        l.edges.sort_unstable();
+        l.edges.dedup();
         lines.push(l);
     }
     Wires {
@@ -163,6 +166,12 @@ fn i2c_host(input: InputSpec, settings: &[(&str, Setting)]) -> (Host, AnalysisId
     (h, a)
 }
 
+fn spi_host(input: InputSpec, settings: &[(&str, Setting)]) -> (Host, AnalysisId) {
+    let mut h = Host::default();
+    let a = add(&mut h, "spi", spi::factory(), input, settings);
+    (h, a)
+}
+
 /// JTAG, and where `dap` JTAG-DP and ADIv5 on it.
 fn jtag_stack(
     input: InputSpec,
@@ -212,6 +221,7 @@ fn a_local_start_past_the_end_of_the_input_finishes_cleanly() {
     hosts.push((h, a[0]));
     hosts.push(uart_host(empty(1), 256, Some(1_279), &[]));
     hosts.push(i2c_host(wire(empty(2), Some(9_735)), &[]));
+    hosts.push(spi_host(wire(empty(10), Some(9_735)), &[]));
     hosts.push(clock_host(wire(empty(1), Some(1_279)), &[]));
     for (mut h, root) in hosts {
         h.run_until(|_| false).unwrap();
@@ -265,8 +275,8 @@ fn jtag_never_panics_and_never_breaks_a_rule() {
         let input = match r.bool() {
             true => wire(Few { of: w, most }, local),
             false => {
-                let (wires, port) = (w, jtag::TDO);
-                let of = Without { wires, port };
+                let (wires, ports) = (w, vec![jtag::TDO]);
+                let of = Without { wires, ports };
                 wire(Few { of, most }, local)
             }
         };
@@ -310,7 +320,8 @@ fn uart_never_panics_and_never_breaks_a_rule() {
         };
         let rate = match r.u8(0..8) {
             0 => Setting::Int(1),
-            _ if bit < 1.0 => Setting::Int(1_000_000_000),
+            // The fastest it takes.
+            _ if bit < 2.0 => Setting::Int(500_000_000),
             _ => baud(bit),
         };
         let mut settings = f.settings(rate);
@@ -349,6 +360,59 @@ fn i2c_never_panics_and_never_breaks_a_rule() {
     assert!(reached.items[0] > 20_000, "{reached:?}");
     assert!(reached.incomplete[0] > 1_000, "{reached:?}");
     assert!(reached.lost[0] > 500, "{reached:?}");
+}
+
+/// On 2, 4 and 8 lines, or one of two, with a select and without, whatever its settings.
+#[test]
+fn spi_never_panics_and_never_breaks_a_rule() {
+    let reached = cases(0x59_0007, |r| {
+        let lines = [2, 2, 4, 8][r.usize(..4)];
+        let w = match r.u8(..4) {
+            0 => clocked(r, 9),
+            _ => {
+                let w = spi_wire::mixed(r);
+                perturb(r, w)
+            }
+        };
+        let mut left = spi_wire::past(lines);
+        if r.bool() {
+            left.push(spi_wire::CS as u8);
+        }
+        let one = lines == 2 && r.u8(..4) == 0;
+        if one {
+            left.push([spi::MOSI, spi::MISO][r.usize(..2)]);
+        }
+        let name = |n: &str| Setting::Name(n.to_owned().into());
+        let together = match one {
+            true => "measured",
+            false => ["measured", "flash commands", "always"][r.usize(..3)],
+        };
+        // Whole on any of the lines, and any size where words come on one.
+        let bits = match (together, lines) {
+            ("flash commands", _) => 8,
+            ("measured", 2) => r.i64(4..=32),
+            _ => 8 * r.i64(1..=4),
+        };
+        let settings = [
+            ("mode", name(["measured", "0", "1", "2", "3"][r.usize(..5)])),
+            ("bits", Setting::Int(bits)),
+            ("lsb_first", Setting::Flag(r.bool())),
+            ("active_high", Setting::Flag(r.u8(..4) == 0)),
+            ("together", name(together)),
+        ];
+        let (most, local) = reading(r, &w);
+        let source = Few {
+            of: Without {
+                wires: w,
+                ports: left,
+            },
+            most,
+        };
+        let (h, a) = spi_host(wire(source, local), &settings);
+        (h, vec![a])
+    });
+    assert!(reached.items[0] > 20_000, "{reached:?}");
+    assert!(reached.incomplete[0] > 1_000, "{reached:?}");
 }
 
 #[test]

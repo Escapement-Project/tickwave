@@ -142,7 +142,7 @@ export interface PanelHost {
   /** Rows of an analysis's List, over the span `listSpan` decoded where `span`, else the window. */
   list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null, span: boolean): Promise<ListPage | null>;
   /** Rows `lines` of the analysis's text, each line as rows of `columns` characters at most. */
-  text(analysis: number, lines: readonly [number, number], columns: number): Promise<TextPage | null>;
+  text(analysis: number, kind: number, lines: readonly [number, number], columns: number): Promise<TextPage | null>;
   /** Selects the item, bringing it into view where the window doesn't show it whole. */
   go(at: ItemAt): void;
   /** Selects the item a citation names, wherever it lies, bringing it into view. */
@@ -201,6 +201,13 @@ interface Paged<T> {
 }
 
 const paged = <T>(version: number): Paged<T> => ({ version, answered: false, total: 0, reading: false, says: null, line: "", over: false, rows: new Map(), asked: new Set() });
+
+/** A text the Text tab offers: an analysis's items of one kind, and what the tab calls it. */
+interface Texted {
+  readonly analysis: number;
+  readonly kind: number;
+  readonly name: string;
+}
 
 type ListRow = ListPage["rows"][number];
 type TextLine = TextPage["lines"][number];
@@ -290,7 +297,7 @@ export class DecodePanel {
   /** The row the keys are on, and the selection's row where the list holds it. */
   #active = -1;
   #picked: number | null = null;
-  #texted: number | null = null;
+  #texted: Texted | null = null;
   #text: Paged<TextLine> = paged(0);
   /** The analysis and the window decoded for the Text, or about to be, where the tracks count its
    * items. */
@@ -370,8 +377,7 @@ export class DecodePanel {
       () => {
         const t = this.#text;
         const none = !t.answered || t.reading || t.total === 0;
-        const a = this.#textAnalysis();
-        const id = (a !== null && this.#host.analyses()[a]?.id) || "text";
+        const id = this.#textFile();
         return [
           { label: "Copy the text", disabled: none, run: () => void this.#copyText() },
           { label: `Download as ${id}.txt`, disabled: none, run: () => void this.#saveText(`${id}.txt`) },
@@ -474,7 +480,8 @@ export class DecodePanel {
     const s = this.#selected;
     this.#selected = s && moved(s, place);
     this.#listed = this.#listed === null ? null : place(this.#listed);
-    this.#texted = this.#texted === null ? null : place(this.#texted);
+    const texted = this.#texted && place(this.#texted.analysis);
+    this.#texted = this.#texted && texted !== null ? { ...this.#texted, analysis: texted } : null;
     this.#hidden = new Map([...this.#hidden].flatMap(([k, h]) => {
       const to = place(k);
       return to === null ? [] : [[to, h] as const];
@@ -537,6 +544,7 @@ export class DecodePanel {
     const was = this.#selected;
     const moved = !s || !was || s.analysis !== was.analysis || !sameKey(s.key, was.key);
     const listed = this.#listAnalysis();
+    const texted = this.#textShown();
     this.#selected = s;
     this.#why = s ? null : why;
     const from = this.#pickedRow;
@@ -553,7 +561,11 @@ export class DecodePanel {
       this.#renderSpans();
       // The window's own List goes with the window, which a pick can move: it scrolls to the item.
       this.#fetchList(true, !(here && (this.#found || this.#spanAt !== null)));
-    } else if (this.#tab === "text") this.#drawRows();
+    } else if (this.#tab === "text") {
+      const now = this.#textShown();
+      if (now?.analysis === texted?.analysis && now?.kind === texted?.kind) this.#drawRows();
+      else this.#renderText();
+    }
   }
 
   /** Whether Selected shows a note. */
@@ -1353,37 +1365,56 @@ export class DecodePanel {
 
   // Text -----------------------------------------------------------------------------------------
 
-  /** The analysis whose text shows: the one chosen, else the selection's, else the first that
-   * has text; null where none has. */
-  #textAnalysis(): number | null {
-    const texted = this.#host.analyses().flatMap((a, k) => (a.text ? [k] : []));
-    const ok = (k: number | null | undefined) => k !== null && k !== undefined && texted.includes(k);
-    if (ok(this.#texted)) return this.#texted;
-    if (ok(this.#selected?.analysis)) return this.#selected!.analysis;
-    return texted[0] ?? null;
+  /** Every text its analyses have. */
+  #texts(): Texted[] {
+    return this.#host.analyses().flatMap((a, analysis) => a.texts.map(([kind, name]) => ({ analysis, kind, name })));
+  }
+
+  /** The text that shows: the one chosen, else the selected item's kind's, else its analysis's
+   * first, else the first of all; null where there is none. */
+  #textShown(): Texted | null {
+    const texts = this.#texts();
+    const of = (analysis?: number, kind?: number) => texts.find((t) => t.analysis === analysis && t.kind === kind);
+    const s = this.#selected;
+    return (
+      of(this.#texted?.analysis, this.#texted?.kind) ??
+      of(s?.analysis, s?.key.kind) ??
+      texts.find((t) => t.analysis === s?.analysis) ??
+      texts[0] ??
+      null
+    );
+  }
+
+  /** What to call a file of the text that shows, before its ending: its analysis's id, and its kind
+   * where that has more than one. */
+  #textFile(): string {
+    const t = this.#textShown();
+    const a = t && this.#host.analyses()[t.analysis];
+    if (!t || !a?.id) return "text";
+    return a.texts.length > 1 ? `${a.id}-${a.kinds[t.kind]}` : a.id;
   }
 
   #renderText(): void {
     const focused = this.#focusedKey();
-    const a = this.#textAnalysis();
-    if (a === null) {
+    const t = this.#textShown();
+    if (!t) {
       this.#textMenu.close(false);
       this.#body.replaceChildren(el("p", "note", "No analysis here reads as text."));
       this.#refocus(focused);
       return;
     }
-    const analyses = this.#host.analyses();
-    const texted = analyses.flatMap((x, k) => (x.text ? [k] : []));
+    const texts = this.#texts();
     const bar = el("div", "tab-bar");
-    if (texted.length > 1) {
+    if (texts.length > 1) {
+      const key = (x: Texted) => `${x.analysis} ${x.kind}`;
       bar.append(
         dropdown(
           "analysis",
           "Analysis",
-          texted.map((k) => [String(k), analyses[k].label] as const),
-          String(a),
+          texts.map((x) => [key(x), x.name] as const),
+          key(t),
           (v) => {
-            this.#texted = Number(v);
+            this.#texted = texts.find((x) => key(x) === v) ?? null;
             this.#renderText();
           },
         ),
@@ -1393,7 +1424,7 @@ export class DecodePanel {
     const rows = el("div", "rows");
     rows.tabIndex = 0;
     rows.setAttribute("role", "list");
-    rows.setAttribute("aria-label", `${analyses[a].label}: text`);
+    rows.setAttribute("aria-label", `${t.name}: text`);
     rows.append(el("div", "spacer"));
     rows.addEventListener("scroll", () => this.#drawRows());
     rows.classList.add("text");
@@ -1419,15 +1450,15 @@ export class DecodePanel {
     return char > 0 && room > 0 ? Math.max(8, Math.floor(room / char)) : 0;
   }
 
-  /** The analysis's text whole, a line a line: its start's time, then its text as the tab shows
+  /** The text that shows whole, a line a line: its start's time, then its text as the tab shows
    * it, then "!" where any of it is in doubt, tab-separated. Null while the decode is still being
    * read. */
   async #textText(): Promise<string | null> {
-    const a = this.#textAnalysis();
-    if (a === null) return null;
-    const first = await this.#host.text(a, [0, 1], 0);
+    const t = this.#textShown();
+    if (!t) return null;
+    const first = await this.#host.text(t.analysis, t.kind, [0, 1], 0);
     if (!first || first.reading) return null;
-    const all = await this.#host.text(a, [0, first.total], 0);
+    const all = await this.#host.text(t.analysis, t.kind, [0, first.total], 0);
     if (!all || all.reading) return null;
     return all.lines.map((l) => `${l.time}\t${l.text}${doubts(l) ? "\t!" : ""}\n`).join("");
   }
@@ -1448,15 +1479,16 @@ export class DecodePanel {
   }
 
   #fetchText(): void {
-    const a = this.#textAnalysis();
-    if (a === null) return;
+    const shown = this.#textShown();
+    if (!shown) return;
+    const a = shown.analysis;
     const [from, to] = this.#onScreen();
     const start = this.#firstMissing(this.#text, from, to);
     if (start === null) return;
     const text = this.#text;
     const version = text.version;
     for (let i = start; i < start + PAGE; i++) text.asked.add(i);
-    void this.#host.text(a, [start, start + PAGE], this.#columns).then((page) => {
+    void this.#host.text(a, shown.kind, [start, start + PAGE], this.#columns).then((page) => {
       if (!page || this.#text.version !== version || this.#tab !== "text") return;
       this.#windowText(a, page.counted);
       // Another window's lines stay until this one's are read.
@@ -1513,8 +1545,8 @@ export class DecodePanel {
 
   #drawText(r: HTMLElement): void {
     const text = this.#text;
-    const a = this.#textAnalysis();
-    if (a === null) return;
+    const a = this.#textShown()?.analysis;
+    if (a === undefined) return;
     const spacer = r.querySelector<HTMLElement>(".spacer")!;
     spacer.style.height = `${text.total * PANEL_ROW}px`;
     const note = this.#body.querySelector<HTMLElement>(".tab-note");

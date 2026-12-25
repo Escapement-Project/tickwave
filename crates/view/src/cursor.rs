@@ -17,6 +17,7 @@ mod analog;
 mod cut;
 mod digital;
 mod exact;
+mod lanes;
 mod lists;
 mod merge;
 
@@ -24,6 +25,7 @@ pub use analog::AnalogCursor;
 pub(crate) use cut::Cut;
 pub use digital::{DigitalCursor, Stretch, timeline_map, whole_line};
 pub use exact::Exact;
+pub use lanes::{Lanes, Told};
 pub use merge::{Group, Groups, Merge, PortCursor};
 
 use std::sync::Arc;

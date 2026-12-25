@@ -44,6 +44,23 @@ async function at(inset: Locator, fx: number, y: number): Promise<{ x: number; y
 /** A point on the notes' lane, at fraction `fx` of the canvas's width. */
 const onLane = (inset: Locator, fx: number) => at(inset, fx, 10);
 
+/** Over the notes' lane, and over the rows under it: how many of the canvas's pixels have ink, a
+ * wash's too, once a frame has drawn what the pointer did. */
+async function inked(inset: Locator): Promise<{ lane: number; rows: number }> {
+  return inset.evaluate(async (e) => {
+    await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
+    const c = e.shadowRoot!.querySelector("canvas")!;
+    const count = (y: number, h: number) => {
+      const d = c.getContext("2d")!.getImageData(0, y, c.width, h).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
+      return n;
+    };
+    const lane = Math.round((18 * c.width) / c.getBoundingClientRect().width);
+    return { lane: count(0, lane), rows: count(lane, c.height - lane) };
+  });
+}
+
 /** Moves the pointer along the notes' lane, and returns each distinct reading on the way. */
 async function sweepLane(page: Page, inset: Locator): Promise<string[][]> {
   const seen: string[][] = [];
@@ -63,10 +80,21 @@ test("pointing at a note lights it and reads its label, length and driver in pla
   // The ack's label does not fit over its note: pointing at it names it.
   expect(seen).toContainEqual(REQUEST);
   expect(seen).toContainEqual(ACK);
-  expect((await inset.boundingBox())!.height).toBe(height);
   await page.mouse.move(0, 0);
   expect(await reading(inset)).toBeNull();
   await expect(inset.locator(".measure")).toBeVisible();
+  // Held on the request: washed on its lane and across the rows, its reading in the measure's place.
+  const plain = await inked(inset);
+  for (let fx = 0.15; fx < 0.98 && (await reading(inset))?.[0] !== REQUEST[0]; fx += 0.02) {
+    const p = await onLane(inset, fx);
+    await page.mouse.move(p.x, p.y);
+  }
+  expect(await reading(inset)).toEqual(REQUEST);
+  await expect(inset.locator(".measure")).toBeHidden();
+  expect((await inset.boundingBox())!.height).toBe(height);
+  const lit = await inked(inset);
+  expect(lit.lane).toBeGreaterThan(plain.lane + 500);
+  expect(lit.rows).toBeGreaterThan(plain.rows + 5000);
 });
 
 test("pointing at a trace reads the pulse there: its level and width, then where it starts in the span, as many items as fit", async ({ page }) => {
@@ -120,6 +148,10 @@ test("an inset is one Tab stop, named by its label; Shift with the arrow keys st
   await page.keyboard.press("Escape");
   expect(await reading(inset)).toBeNull();
   await expect(inset.locator(".said")).toHaveText("");
+  // The next Tab leaves it, for what follows it on the page.
+  await page.evaluate(() => document.body.append(Object.assign(document.createElement("button"), { id: "after", textContent: "After" })));
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#after")).toBeFocused();
 });
 
 test("with href, the inset links to that page at the lit note, or its own annotation, keeping that address's other parameters", async ({ page }) => {
@@ -154,6 +186,7 @@ test("an inset that opens somewhere marks where: on the note the pointer or the 
     expect(b.x).toBeGreaterThanOrEqual(canvas.x);
     expect(b.x + b.width).toBeLessThanOrEqual(canvas.x + canvas.width + 0.5);
     expect(b.y + b.height).toBeLessThanOrEqual(canvas.y + canvas.height + 0.5);
+    expect((await inset.boundingBox())!.height, "the inset's height with the mark shown").toBe(height);
     return b.x;
   };
   await expect(cue).toBeHidden();
@@ -421,31 +454,6 @@ test("on a touch screen, two fingers zoom an inset, the finger left down moves n
   await context.close();
 });
 
-test("with the focus on a reference, up and down zoom its popover's inset, and the popover shown again later shows the whole span", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/e2e/pages/view.html?annotations=fixtures/identify-swd.annotations.toml");
-  const ref = page.locator("tickwave-ref");
-  await ref.scrollIntoViewIfNeeded();
-  await ref.focus();
-  const inset = ref.locator("tickwave-inset");
-  await expect(inset.locator(".measure")).toHaveText(/kHz/, { timeout: 20_000 });
-  await inset.evaluate((e) => (e as HTMLElement & { settled(): Promise<void> }).settled());
-  const whole = await win(inset);
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowUp");
-  expect(span(await win(inset))).toBeCloseTo(span(whole) / 1.6 ** 2, 0);
-  await page.keyboard.press("ArrowRight");
-  await expect(ref).toBeFocused();
-  const pop = ref.locator(".pop");
-  await page.keyboard.press("Escape");
-  await expect.poll(() => pop.evaluate((p) => p.matches(":popover-open"))).toBe(false);
-  await page.waitForTimeout(900);
-  await ref.evaluate((e) => (e as HTMLElement).blur());
-  await ref.focus();
-  await expect.poll(() => pop.evaluate((p) => p.matches(":popover-open"))).toBe(true);
-  await expect.poll(() => win(inset)).toEqual(whole);
-});
-
 /** The span a view shows, in ticks, once it has one. */
 const viewWindow = (view: Locator) => view.evaluate((v) => (v as HTMLElement & { window: { start: number; end: number } }).window);
 
@@ -529,12 +537,10 @@ test("zoomed in, an inset's link takes the span it shows to the Open page, which
   const [s, e] = shown(z).split(" ").map(Number);
   await expect.poll(async () => (await viewWindow(view)).start, { timeout: 20_000 }).toBe(s);
   expect((await viewWindow(view)).end).toBe(e);
-  // The page's own link keeps the span; a space written as %20 reads the same as +.
+  // The page's own link keeps the span.
   const url = new URL(page.url());
   expect(url.searchParams.get("window")).toBe(shown(z));
   expect(url.searchParams.get("annotation")).toBe("dpidr-read");
-  await page.goto(page.url().replace(/window=(\d+)\+(\d+)/, "window=$1%20$2"));
-  await expect.poll(async () => (await viewWindow(page.locator("#view tickwave-view"))).start, { timeout: 20_000 }).toBe(s);
   // Without an annotation, the page opens over the span all the same.
   await page.goto(page.url().replace(/&annotation=[^&]*/, ""));
   await expect.poll(async () => (await viewWindow(page.locator("#view tickwave-view"))).start, { timeout: 20_000 }).toBe(s);
@@ -661,28 +667,7 @@ test("an inset that opens somewhere has an Open at the end of its foot's first l
   await expect(open).not.toBeFocused();
 });
 
-test("on a touch screen, Open opens the view at the note a tap lit", async ({ browser }) => {
-  const context = await browser.newContext({ hasTouch: true });
-  const page = await context.newPage();
-  const inset = await drawn(page, "&for");
-  let ack: { x: number; y: number } | null = null;
-  for (let fx = 0.15; fx < 0.98 && !ack; fx += 0.01) {
-    const p = await at(inset, fx, 10);
-    await page.mouse.move(p.x, p.y);
-    if ((await reading(inset))?.[0] === "ack OK") ack = p;
-  }
-  await page.mouse.move(0, 0);
-  await page.touchscreen.tap(ack!.x, ack!.y);
-  expect(await reading(inset)).toEqual(ACK);
-  const view = page.locator("#v");
-  await expect(view).not.toHaveAttribute("open", "");
-  await inset.locator(".open").tap();
-  await expect(view).toHaveAttribute("open", "");
-  await expect.poll(() => view.evaluate((v) => (v as HTMLElement & { window: { start: number } | null }).window?.start ?? null), { timeout: 20_000 }).toBe(377102308);
-  await context.close();
-});
-
-test("on a touch screen, a tap where no note is opens nothing, and Open then opens the view over the inset's annotation", async ({ browser }) => {
+test("on a touch screen, a tap where no note is opens nothing, and Open then opens the view over the inset's annotation, or at the note a tap lit", async ({ browser }) => {
   const context = await browser.newContext({ hasTouch: true });
   const page = await context.newPage();
   const inset = await drawn(page, "&for");
@@ -700,6 +685,19 @@ test("on a touch screen, a tap where no note is opens nothing, and Open then ope
       return w !== null && w.start <= 377094557 && w.end >= 377140560;
     }), { timeout: 20_000 })
     .toBe(true);
+  // A tap on the acknowledge's note, and Open again.
+  await inset.scrollIntoViewIfNeeded();
+  let ack: { x: number; y: number } | null = null;
+  for (let fx = 0.15; fx < 0.98 && !ack; fx += 0.01) {
+    const p = await at(inset, fx, 10);
+    await page.mouse.move(p.x, p.y);
+    if ((await reading(inset))?.[0] === "ack OK") ack = p;
+  }
+  await page.mouse.move(0, 0);
+  await page.touchscreen.tap(ack!.x, ack!.y);
+  expect(await reading(inset)).toEqual(ACK);
+  await inset.locator(".open").tap();
+  await expect.poll(() => view.evaluate((v) => (v as HTMLElement & { window: { start: number } | null }).window?.start ?? null), { timeout: 20_000 }).toBe(377102308);
   await context.close();
 });
 

@@ -11,12 +11,15 @@ use escapement_tickwave_import::repair;
 use tracing::info;
 
 use crate::TARGET;
-use crate::words::{Rewritten, blocks};
+use crate::input::{READS_RECORDINGS, needs_recording};
+use crate::output::say_replaced;
+use crate::words::{Rewritten, say_details, size};
 
 pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<()> {
     let len = fs::metadata(input)
         .with_context(|| format!("reading {}", input.display()))?
         .len();
+    needs_recording(input, READS_RECORDINGS)?;
     crate::output::check(output, [input])?;
     let started = Instant::now();
     let recut = match repair::recut_file(input, output, options, &mut |_| ControlFlow::Continue(()))
@@ -39,16 +42,17 @@ pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<
         hand_written: recut.hand_written,
     }
     .report();
+    if recut.replaced {
+        say_replaced(output);
+    }
     info!(
         target: TARGET,
-        "{}: {:.2} MB from {:.2} MB, {} blocks, {} in {:.1} s",
+        "{}: {} from {}",
         output.display(),
-        fs::metadata(output)?.len() as f64 / 1e6,
-        len as f64 / 1e6,
-        blocks(&recut.header),
-        recut.header.content_id,
-        started.elapsed().as_secs_f64()
+        size(fs::metadata(output)?.len()),
+        size(len)
     );
+    say_details(output, &recut.header, started);
     Ok(())
 }
 

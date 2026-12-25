@@ -1,7 +1,7 @@
 //! The three kinds of decoder, and what each keeps between two calls.
 
 use super::{
-    Cut, Edge, Out, Stop, Val, Wire,
+    Cut, Edge, Out, Refusal, Stop, Val, Wire,
     out::{Batch, FieldRec, ItemRec, Range},
     run::Reads,
 };
@@ -21,6 +21,11 @@ use serde::{Serialize, de::DeserializeOwned};
 /// says what the frame means. It changes the state and emits items, and it can wait for nothing.
 /// Where the input at hand runs out inside a frame, the host drops the read and calls it again from
 /// the same place once there is more.
+///
+/// A frame here needn't be what the protocol calls one. It's the protocol's own where what it holds
+/// means nothing until its end, as with CAN's, which its CRC proves. It's less where the parts mean
+/// something alone, as in I2C. A frame of more than 256 edges is read again with twice the input
+/// each time, which at worst costs as much as reading it once more.
 ///
 /// # What nothing checks
 ///
@@ -42,8 +47,10 @@ pub trait WireDecoder: Send + Sync + Sized + 'static {
 
     fn definition() -> Definition;
 
-    /// The decoder with its settings and ports bound, which the host has checked.
-    fn bind(bound: &Bound) -> Self;
+    /// The decoder with its settings and ports bound, which the host has checked. `?` on each setting
+    /// is enough. A decoder that can't read its input as it's bound says why instead, such as a
+    /// UART's whose bits would be shorter than two ticks.
+    fn bind(bound: &Bound) -> Result<Self, Refusal>;
 
     /// The state a run begins in: at the recording's start, or at `from`, in the middle of it and
     /// without what came before.
@@ -87,7 +94,7 @@ pub trait EdgeDecoder: Send + Sync + Sized + 'static {
 
     fn definition() -> Definition;
 
-    fn bind(bound: &Bound) -> Self;
+    fn bind(bound: &Bound) -> Result<Self, Refusal>;
 
     fn start(&self, from: Option<Tick>) -> Self::State;
 
@@ -121,7 +128,7 @@ pub trait StackedDecoder: Send + Sync + Sized + 'static {
 
     fn definition() -> Definition;
 
-    fn bind(bound: &Bound) -> Self;
+    fn bind(bound: &Bound) -> Result<Self, Refusal>;
 
     fn start(&self, from: Option<Tick>) -> Self::State;
 

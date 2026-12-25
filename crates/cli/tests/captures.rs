@@ -68,6 +68,7 @@ fn a_capture_reads_as_the_recording_its_convert_line_makes() {
         ("saleae/identify-swd", "rig.v2", "digital_3_0"),
         ("import/demo-logic.sr", "b.tickwave", "D1"),
         ("import/demo-logic.vcd", "b.sr", "libsigrok.D1"),
+        ("import/marker.csv", "c.csv", "dio3"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let capture = copied(from, dir.path(), name);
@@ -147,6 +148,36 @@ fn a_decode_record_needs_a_recording() {
     assert_eq!(names(dir.path()), ["a.sr"]);
 }
 
+/// The commands that work on recordings alone say what a capture is, with the line that converts it,
+/// and write nothing.
+#[test]
+fn a_command_on_recordings_says_how_to_convert_a_capture() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.tickwave");
+    let out = out.to_str().unwrap();
+    let recording = data("../web/fixtures/swd50-cut.tickwave");
+    let recording = recording.to_str().unwrap();
+    for (from, name, kind) in [
+        ("import/demo-logic.sr", "a.sr", "sigrok"),
+        ("saleae/identify-swd", "rig", "saleae"),
+    ] {
+        let capture = copied(from, dir.path(), name);
+        let before = names(dir.path());
+        for args in [
+            &["verify", &capture][..],
+            &["merge", recording, &capture, "-o", out],
+            &["recut", &capture, "-o", out],
+            &["repair", &capture, "-o", out],
+        ] {
+            let (ok, _, err) = tickwave(args);
+            assert!(!ok, "{args:?}");
+            assert!(err.contains("Convert it first"), "{args:?}: {err}");
+            assert_eq!(line(&err)[..2], ["convert", kind], "{args:?}");
+        }
+        assert_eq!(names(dir.path()), before);
+    }
+}
+
 /// What is neither a recording nor a capture is refused with what it is and what to give.
 #[test]
 fn what_is_no_capture_is_refused_by_what_it_is() {
@@ -154,6 +185,7 @@ fn what_is_no_capture_is_refused_by_what_it_is() {
     let at = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
     fs::write(at("notes.sr"), "some notes").unwrap();
     fs::write(at("empty.vcd"), "").unwrap();
+    fs::write(at("bench.dsl"), "PK").unwrap();
     fs::write(
         at("a.zip"),
         b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
@@ -167,6 +199,7 @@ fn what_is_no_capture_is_refused_by_what_it_is() {
         (at("empty.vcd"), "no recording, and no capture"),
         (at("a.zip"), "unzip it"),
         (at("folder"), "no Saleae binary export"),
+        (at("bench.dsl"), "give the .csv or .vcd file it writes"),
         (one, "give the folder it is in"),
         (at("missing.sr"), "reading"),
     ] {

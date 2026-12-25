@@ -29,9 +29,9 @@
 
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Edge, Element, ElementType, Factory, FieldId, FieldType,
-    Id, KindDecl, KindId, Label, Measure, Notation, Out, PortDecl, Reason, Role, Schema, SeqId,
-    SettingDecl, SettingId, Span, Status, Stop, Tick, Time, Val, Wire, WireDecoder, field, grouped,
-    name, seq,
+    Id, KindDecl, KindId, Label, Measure, Notation, Out, PortDecl, Reason, Refusal, Role, Schema,
+    SeqId, SettingDecl, SettingId, Span, Status, Stop, Tick, Time, Val, Wire, WireDecoder, field,
+    grouped, name, seq,
 };
 use serde::{Deserialize, Serialize};
 
@@ -399,6 +399,7 @@ impl WireDecoder for I2c {
                     )
                     .shared(),
             ])
+            .judging_pulses()
             .with_settings(vec![
                 SettingDecl::time("pulse", Time::ns(50))
                     .at_least()
@@ -417,16 +418,16 @@ impl WireDecoder for I2c {
             ])
     }
 
-    fn bind(b: &Bound) -> Self {
-        let ticks = |s| b.time(s).unwrap_or(0).clamp(0, TICK_BOUND);
-        Self {
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        let ticks = |s| b.time(s).map(|t| t.clamp(0, TICK_BOUND));
+        Ok(Self {
             // A tick as long as the setting leaves nothing to pass over, not even two changes at one.
-            pulse: match ticks(PULSE) {
+            pulse: match ticks(PULSE)? {
                 1 => 0,
                 n => n,
             },
-            held: ticks(HELD_FOR),
-        }
+            held: ticks(HELD_FOR)?,
+        })
     }
 
     fn start(&self, _: Option<Tick>) -> Bus {

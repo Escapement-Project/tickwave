@@ -2198,14 +2198,15 @@ pub fn shown_as<'a>(shown: &[(&'a str, &'a str)], c: &'a str) -> &'a str {
 }
 
 /// The port a wire decoder reads its clock on, by its name, as the decoders name theirs: SWD's
-/// SWCLK, JTAG's TCK, cJTAG's TCKC, I2C's SCL, the clock decoder's clock.
+/// SWCLK, JTAG's TCK, cJTAG's TCKC, I2C's SCL, SPI's SCK, the clock
+/// decoder's clock.
 pub fn clock_port(def: &Definition) -> Option<&str> {
     def.wire_input()?;
     (def.ports.iter())
         .map(|p| p.name.as_ref())
         .find(|n: &&str| {
             let n = n.to_ascii_uppercase();
-            n.contains("CLK") || n.contains("TCK") || n == "SCL" || n == "CLOCK"
+            n.contains("CLK") || n.contains("TCK") || matches!(&*n, "SCL" | "SCK" | "CLOCK")
         })
 }
 
@@ -2548,7 +2549,7 @@ pub fn setting_time(
     decl: &SettingDecl,
     default: Time,
 ) -> Option<Time> {
-    let ticks = bound.time(id)?;
+    let ticks = bound.time(id).ok()?;
     if bound.tick().and_then(|t| decl.ticks(default, t)) == Some(ticks) {
         return Some(default);
     }
@@ -2565,17 +2566,17 @@ pub fn held(def: &Definition, bound: &Bound) -> Vec<(String, Setting)> {
         .filter_map(|(s, d)| {
             let id = SettingId(u16::try_from(s).ok()?);
             let value = match &d.ty {
-                SettingType::Flag { .. } => Setting::Flag(bound.flag(id)?),
-                SettingType::Int { .. } => Setting::Int(bound.int(id)?),
+                SettingType::Flag { .. } => Setting::Flag(bound.flag(id).ok()?),
+                SettingType::Int { .. } => Setting::Int(bound.int(id).ok()?),
                 SettingType::Choice { names, .. } => {
-                    Setting::Name(names.get(bound.choice(id)?)?.clone())
+                    Setting::Name(names.get(bound.choice(id).ok()?)?.clone())
                 }
-                SettingType::List { .. } => Setting::List(bound.list(id)?.to_vec()),
+                SettingType::List { .. } => Setting::List(bound.list(id).ok()?.to_vec()),
                 &SettingType::Time { default } => {
                     Setting::Time(setting_time(bound, id, d, default)?)
                 }
                 &SettingType::Decimal { places, .. } => {
-                    Setting::Decimal(Decimal::new(bound.decimal(id)?, places)?)
+                    Setting::Decimal(Decimal::new(bound.decimal(id).ok()?, places)?)
                 }
                 _ => return None,
             };
@@ -2928,8 +2929,21 @@ impl Running {
                         _ => {}
                     }
                 }
-                *refused = None;
+                // Every port as the change leaves it, as lines go from one count to another together.
                 let id = self.host.name(self.lanes[k].id);
+                let was = recipe.analyses.iter().find(|a| a.id == id);
+                let wrong = def.wrong_lines(|p| {
+                    let moved = inputs.iter().rev().find(|(n, _)| p.name == n.as_str());
+                    match moved {
+                        Some((_, channel)) => channel.is_some(),
+                        None => was.is_some_and(|a| a.channel(&p.name).is_some()),
+                    }
+                });
+                if let Some(wrong) = wrong {
+                    *refused = Some(wrong.to_string());
+                    return None;
+                }
+                *refused = None;
                 let tick = self.host.settings(self.lanes[k].id).tick();
                 let mut to = recipe.clone();
                 if let Some(a) = to.analyses.iter_mut().find(|a| a.id == id) {
@@ -3192,6 +3206,58 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
         r.rebind(0, &turnaround).unwrap();
     }
 
+    /// Lines go from one count to another in one change. A change that leaves no count of theirs is
+    /// refused, saying what it lacks, and changes nothing.
+    #[test]
+    fn a_run_of_lines_changes_its_count_in_one_change() {
+        use escapement_tickwave_decode::{
+            Cut, Edge, EdgeDecoder, Factory, KindDecl, LinesDecl, Out, Tick,
+            recipe::{Entry, Registry},
+        };
+        struct Bus;
+        impl EdgeDecoder for Bus {
+            type State = ();
+            fn definition() -> Definition {
+                Definition::new("bus", 1, Schema::new(vec![KindDecl::new("k")]))
+                    .with_lines(LinesDecl::numbered("D", [1, 2, 4]))
+            }
+            fn bind(
+                _: &escapement_tickwave_decode::Bound,
+            ) -> Result<Self, escapement_tickwave_decode::Refusal> {
+                Ok(Self)
+            }
+            fn start(&self, _: Option<Tick>) {}
+            fn edge(&self, (): &mut (), _: &Edge, _: &mut Out<'_>) {}
+            fn cut(&self, (): &mut (), _: Cut, _: &mut Out<'_>) -> Option<Tick> {
+                None
+            }
+            fn holds(&self, (): &()) -> Option<Tick> {
+                None
+            }
+        }
+        let registry = Registry {
+            decoders: vec![Entry::new("Bus", Factory::edges::<Bus>())],
+            presets: vec![],
+        };
+        let mut recipe = Recipe::parse(
+            "[[decode]]\nid = \"bus\"\ndecoder = \"bus\"\nversion = 1\ninputs = { D0 = \"SWCLK\" }\n",
+        )
+        .unwrap();
+        let options = DecodeOptions::default();
+        let mut r = Running::bind(&swd_open, &registry, &recipe, &options).unwrap();
+        let mut edit = |lines: &[&str]| {
+            let on = |n: &&str| ((*n).to_owned(), Some("SWDIO".to_owned()));
+            let change = Change::Edit(0, lines.iter().map(on).collect(), vec![]);
+            let mut refused = None;
+            let to = r.apply(change, &mut recipe, &mut refused, &registry);
+            (to.map(|to| to.analyses[0].inputs.len()), refused)
+        };
+        assert_eq!(edit(&["D1"]), (Some(2), None));
+        assert_eq!(edit(&["D1", "D2", "D3"]), (Some(4), None));
+        let why = "D takes 1, 2 or 4 lines: for 4, D2 needs a channel";
+        assert_eq!(edit(&["D1", "D3"]), (None, Some(why.to_owned())));
+    }
+
     /// The settings as bound, as a host's form sends them saved with nothing changed, decode
     /// nothing again: the chain's run stays the one it was. Another value runs it afresh.
     #[test]
@@ -3350,6 +3416,47 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
         assert_eq!(checked, 10);
     }
 
+    /// What a form's run of lines shows and lacks is testdata/view/lines.json's, which the web's
+    /// decoder dialog is held to too.
+    #[test]
+    fn what_a_forms_lines_lack_is_the_shared_table() {
+        use escapement_tickwave_decode::{LinesDecl, PortDecl};
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/view/lines.json");
+        let table: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut checked = 0;
+        for row in table["tests"][0]["rows"].as_array().unwrap() {
+            let args = &row["args"];
+            let name = |v: &serde_json::Value| v["name"].as_str().unwrap().to_owned();
+            let counts = args["run"]["counts"].as_array().unwrap();
+            let counts = counts.iter().map(|n| n.as_u64().unwrap() as u8);
+            let ports: Vec<PortDecl> = (args["ports"].as_array().unwrap().iter())
+                .map(|p| {
+                    let port = PortDecl::new(name(p));
+                    match p["optional"].as_bool().unwrap() {
+                        true => port.optional(),
+                        false => port,
+                    }
+                })
+                .collect();
+            let given = args["given"].as_array().unwrap();
+            let has = |k: usize| given.iter().any(|g| ports[k].name == g.as_str().unwrap());
+            let run = LinesDecl::new(name(&args["run"]), counts, ports.clone());
+            let said: serde_json::Value = match row["fn"].as_str().unwrap() {
+                "covering" => run.covering(has).into(),
+                _ => {
+                    let count = args["count"].as_u64().unwrap() as u8;
+                    let lacks = run.check(count, has).err();
+                    lacks.map(|wrong| wrong.to_string()).into()
+                }
+            };
+            assert_eq!(said, row["expect"], "{}", row["note"]);
+            checked += 1;
+        }
+        assert_eq!(checked, 16);
+    }
+
     /// The busiest channel has twice the edges of any other at least: none where two are close, or
     /// none has an edge. A channel whose edges aren't known takes no part.
     #[test]
@@ -3386,6 +3493,7 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
             (&["TMS", "TCK", "TDI"][..], Some("TCK")),
             (&["TCKC", "TMSC"][..], Some("TCKC")),
             (&["SCL", "SDA"][..], Some("SCL")),
+            (&["SCK", "CS", "MOSI"][..], Some("SCK")),
             (&["clock"][..], Some("clock")),
             (&["SWDIO"][..], None),
         ] {

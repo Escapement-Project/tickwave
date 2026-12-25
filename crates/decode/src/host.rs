@@ -6,18 +6,20 @@ use crate::{
     contract,
     output::{FieldId, Id, SeqId, Span, Tick},
     schema::{
-        CONTRACT, Decimal, Definition, InputId, Name, PortDecl, Resolved, SchemaError, Setting,
-        SettingDecl, SettingId, SettingType, TickLength, Time, UpstreamDecl,
+        CONTRACT, Decimal, Definition, InputId, LinesId, Name, PULSE_AT_LEAST, PortDecl, Resolved,
+        SchemaError, Setting, SettingDecl, SettingId, SettingType, TickLength, Time, UpstreamDecl,
+        WrongLines,
     },
     store::{Closed, Item, Seen, Store},
 };
-use contract::run::Reads;
+use contract::{Breach, LineSet, Refusal, run::Reads};
 use std::sync::Arc;
 
 mod carried;
 #[cfg(feature = "record")]
 mod data;
 mod lines;
+mod steady;
 mod window;
 
 use carried::Hand;
@@ -135,14 +137,18 @@ pub fn citation(analysis: &str, schema: &crate::Schema, id: &Id) -> String {
 }
 
 /// What an analysis was bound with: each setting's value, checked against its definition, and
-/// which of its ports have a channel. A decoder reading its own settings by their index gets the
-/// type it declared, so None means it asked for another.
+/// which of its ports have a channel. Reading a setting by its index fails where it's of another type
+/// than asked for, or isn't declared: a mistake of the decoder's, which `?` in its `bind` hands to
+/// the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bound {
     settings: Vec<Held>,
     ports: Vec<bool>,
+    /// Each run of lines the definition declares, as many as have a channel.
+    lines: Vec<LineSet>,
     input: InputId,
     tick: Option<TickLength>,
+    pulse_at_least: Tick,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,6 +183,22 @@ impl Bound {
             if given[..k].iter().any(|(m, _)| m == n) {
                 return Err(BindError::SettingTwice(Name::Owned((*n).to_owned())));
             }
+        }
+        let mut lines = Vec::with_capacity(def.lines.len());
+        for l in &def.lines {
+            // A stacked analysis has no ports, and so none of the lines.
+            if ports.is_empty() {
+                lines.push(LineSet::new(0, 0, 0));
+                continue;
+            }
+            let ours = ports.get(l.places()).unwrap_or_default();
+            let count = l.count(|k| ours.get(k).copied().unwrap_or(false));
+            let count = count.map_err(BindError::Lines)?;
+            let first = u8::try_from(l.places().start);
+            let first = first.map_err(|_| BindError::TooManyLines(ports.len()))?;
+            let given = ours.iter().take(contract::LINES_AT_MOST).rev();
+            let given = given.fold(0, |g, &b| g << 1 | u64::from(b));
+            lines.push(LineSet::new(first, count, given));
         }
         let mut settings = Vec::with_capacity(def.settings.len());
         for d in &def.settings {
@@ -231,12 +253,29 @@ impl Bound {
             };
             settings.push(held.ok_or_else(|| BindError::SettingValue(d.name.clone()))?);
         }
+        let of_pulses = (def.settings.iter()).position(|d| d.name == PULSE_AT_LEAST);
+        let pulse_at_least = match of_pulses.map(|k| &settings[k]) {
+            Some(&Held::Ticks(ticks)) => ticks,
+            _ => 0,
+        };
         Ok(Self {
             settings,
             ports,
+            lines,
             input,
             tick,
+            pulse_at_least,
         })
+    }
+
+    /// What setting `s` holds, as `of` reads it.
+    fn held<'a, T>(
+        &'a self,
+        s: SettingId,
+        of: impl FnOnce(&'a Held) -> Option<T>,
+    ) -> Result<T, Refusal> {
+        let held = self.settings.get(usize::from(s.0)).and_then(of);
+        held.ok_or(Refusal(Breach::Misread(s)))
     }
 
     /// The input the binding picked.
@@ -244,52 +283,52 @@ impl Bound {
         self.input
     }
 
-    pub fn flag(&self, s: SettingId) -> Option<bool> {
-        match self.settings.get(usize::from(s.0))? {
+    pub fn flag(&self, s: SettingId) -> Result<bool, Refusal> {
+        self.held(s, |held| match held {
             &Held::Flag(f) => Some(f),
             _ => None,
-        }
+        })
     }
 
-    pub fn int(&self, s: SettingId) -> Option<i64> {
-        match self.settings.get(usize::from(s.0))? {
+    pub fn int(&self, s: SettingId) -> Result<i64, Refusal> {
+        self.held(s, |held| match held {
             &Held::Int(i) => Some(i),
             _ => None,
-        }
+        })
     }
 
     /// The index of the name setting `s` holds, in its declaration's names.
-    pub fn choice(&self, s: SettingId) -> Option<usize> {
-        match self.settings.get(usize::from(s.0))? {
+    pub fn choice(&self, s: SettingId) -> Result<usize, Refusal> {
+        self.held(s, |held| match held {
             &Held::Choice(c) => Some(c),
             _ => None,
-        }
+        })
     }
 
     /// The whole numbers list setting `s` holds.
-    pub fn list(&self, s: SettingId) -> Option<&[i64]> {
-        match self.settings.get(usize::from(s.0))? {
-            Held::List(l) => Some(l),
+    pub fn list(&self, s: SettingId) -> Result<&[i64], Refusal> {
+        self.held(s, |held| match held {
+            Held::List(l) => Some(l.as_slice()),
             _ => None,
-        }
+        })
     }
 
     /// The time setting `s` holds, in whole ticks of the timeline: the nearest number of them, or the
     /// fewest that last at least as long where it's declared so (`SettingDecl::at_least`).
-    pub fn time(&self, s: SettingId) -> Option<i64> {
-        match self.settings.get(usize::from(s.0))? {
+    pub fn time(&self, s: SettingId) -> Result<i64, Refusal> {
+        self.held(s, |held| match held {
             &Held::Ticks(t) => Some(t),
             _ => None,
-        }
+        })
     }
 
     /// The decimal setting `s` holds, in 10^-places units of its declaration's places: 0.5 with 2
     /// places is 50.
-    pub fn decimal(&self, s: SettingId) -> Option<i64> {
-        match self.settings.get(usize::from(s.0))? {
+    pub fn decimal(&self, s: SettingId) -> Result<i64, Refusal> {
+        self.held(s, |held| match held {
             &Held::Decimal(d) => Some(d),
             _ => None,
-        }
+        })
     }
 
     /// How long one tick of the analysis's timeline is, where its wire source says: a stacked
@@ -298,9 +337,22 @@ impl Bound {
         self.tick
     }
 
+    /// The fewest ticks a pulse on one of its lines lasts, for the decoder to be given it.
+    pub(crate) fn pulse_at_least(&self) -> Tick {
+        self.pulse_at_least
+    }
+
     /// Whether port `p` has a channel. A stacked analysis has none.
     pub fn port(&self, p: u8) -> bool {
         self.ports.get(usize::from(p)).copied().unwrap_or(false)
+    }
+
+    /// The lines of run `l`, as many as the binding gives: one of the counts it declares, and none on
+    /// a stacked analysis. It fails for a run the definition doesn't declare, which stops the decoder,
+    /// as reading a setting so does.
+    pub fn lines(&self, l: LinesId) -> Result<LineSet, Refusal> {
+        let lines = self.lines.get(usize::from(l.0)).copied();
+        lines.ok_or(Refusal(Breach::UndeclaredLines(l)))
     }
 }
 
@@ -565,6 +617,8 @@ pub enum BindError {
     Ports { declared: usize, given: usize },
     #[error("port {0} needs a channel")]
     Unbound(Name),
+    #[error("{0}")]
+    Lines(WrongLines),
     /// An optional port a kind measures, left out.
     #[error("kind {kind} measures port {port}, which the binding gives no channel")]
     Unmeasured { kind: Name, port: Name },

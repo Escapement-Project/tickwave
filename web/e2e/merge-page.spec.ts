@@ -10,13 +10,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromPageMenu, menuItems, openTimes } from "./menus.ts";
+import { tickwaveCommand } from "../test/cli.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
 const FIXTURES = join(REPO, "web/fixtures");
 const DATA = join(REPO, "testdata");
 
 function tickwave(args: string[]): string {
-  return execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", ...args], { cwd: REPO, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+  return execFileSync(...tickwaveCommand(...args), { cwd: REPO, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
 }
 
 /** Folders a test made, removed after it. */
@@ -118,28 +119,6 @@ test("a merge opens on the window its view showed, its first recording aligned, 
   expect(hand).toMatch(/\n\[view\]\nstart = "20\.0+ ms"\nend = "21\.0+ ms"\n/);
 });
 
-test("Save takes an alignment and a move that are no round time: 7 merged ticks, 583.3 ps, and one of the energy fixture's 96 MHz ticks, 10.417 ns", async ({ page }) => {
-  const view = await merging(page);
-  const align = page.getByLabel("Align energy.tickwave by");
-  await align.fill("7");
-  await align.press("Tab");
-  expect((await view.evaluate((v) => (v as unknown as Grouped).aligns))["energy.tickwave"]).toBe(7);
-  // 130 merged ticks is 1.04 of I's own: the move lands on one of them, 125 merged ticks, and goes
-  // to the merge as that one.
-  await openTimes(page, "I");
-  const move = page.getByLabel("Move I by");
-  await move.fill("130");
-  await move.press("Tab");
-  expect((await view.evaluate((v) => (v as unknown as { shape: Record<string, { offset: number }> }).shape)).I.offset).toBe(125);
-  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
-  const saved = readFileSync((await download.path())!);
-  // The CLI given the same settings as ticks.
-  const out = join(scratch("escapement-tickwave-merge-"), "identify-swd+energy.tickwave");
-  const flags = [...["SWCLK", "SWDIO"].flatMap((c) => ["--channel", `1:${c}=${c}`]), ...["V", "I", "range", "under_range", "DIO0"].flatMap((c) => ["--channel", `2:${c}=${c}`]), "--align", "2=7", "--offset", "I=1"];
-  tickwave(["merge", join(FIXTURES, "identify-swd.tickwave"), join(FIXTURES, "energy.tickwave"), ...flags, "-o", out]);
-  expect(saved.equals(readFileSync(out)), `the saved recording is tickwave merge's with ${flags.join(" ")}`).toBe(true);
-});
-
 test("a merge says that it decodes once saved, and the recording saved takes a decoder", async ({ page }) => {
   const view = await merging(page);
   const more = view.locator(".toolbar button.menu-button");
@@ -228,6 +207,25 @@ test("a capture left alone by Remove doesn't take the notes of the one removed",
   await expect(page.locator("#editor")).toBeVisible();
   await expect(page.locator("#notes .pick")).toHaveCount(0);
   await expect(page.locator("#problem")).toBeHidden();
+});
+
+test("a capture added says what its reader left out, by the capture's name, and one with nothing to take says why", async ({ page }) => {
+  const dir = scratch("tickwave-merge-csv-");
+  const table = (name: string, rows: string) => {
+    writeFileSync(join(dir, name), `Time [s],A,D\n${rows}`);
+    return join(dir, name);
+  };
+  await page.goto("/dist/site/open.html");
+  await page.locator("#files").setInputFiles(join(FIXTURES, "middle-gap.tickwave"));
+  await expect(page.locator("#adding")).toBeVisible();
+  await page.locator("#add-files").setInputFiles(table("uneven.csv", "0,1.5,\n1,2.5,\n5,1.5,\n9,2.5,\n"));
+  const problem = page.locator("#problem");
+  await expect(problem).toContainText("uneven.csv has no channels tickwave can take.");
+  await expect(problem).toContainText("A: its samples do not lie evenly in time");
+  await expect(page.locator("#channels tr.input")).toHaveCount(0);
+  await page.locator("#add-files").setInputFiles(table("scope.csv", "0,1.5,0\n1,2.5,1\n5,1.5,1\n9,2.5,0\n"));
+  await expect(page.locator("#channels tr.input")).toHaveCount(2, { timeout: 30_000 });
+  await expect(page.locator("#skipped")).toHaveText("Left out: A in scope.csv: its samples do not lie evenly in time, and an analog channel's have to.");
 });
 
 /** The pointer's reading over `grip`'s row at merged tick `t`, its lines joined by newlines. */

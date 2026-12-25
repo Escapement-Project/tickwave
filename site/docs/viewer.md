@@ -20,9 +20,9 @@ ways:
   recording, with its sidecar's `.toml` and `.jsonl` files if it has them. They stay in your
   browser and nothing is uploaded, so a link can't share them.
 - **A capture.** A Saleae export's folder, which you choose from the menu beside Choose files, or a
-  sigrok `.sr` or a `.vcd` file is converted first, and opens once it's converted. You can move
-  and trim its channels there, as [Converting in a browser](converter.md#converting-in-a-browser)
-  shows.
+  sigrok `.sr`, a `.vcd` or a `.csv` file is converted first, and opens once it's converted. You
+  can move and trim its channels there, as [Converting in a
+  browser](converter.md#converting-in-a-browser) shows.
 - **A zip.** A `.zip` of any of these opens just as the files would.
 
 Recording details, under the view, gives the recording's title, its length and channels, the time
@@ -76,7 +76,7 @@ A capture attached to a GitHub issue or discussion opens in any browser, a phone
 nothing to install.
 
 1. Zip the recording, with its sidecar's files if it has them. You can put a capture to convert in
-   the zip instead: a Saleae export's folder, or a `.sr` or `.vcd` file.
+   the zip instead: a Saleae export's folder, or a `.sr`, `.vcd` or `.csv` file.
 2. Attach the zip to the issue or discussion.
 3. Give the attachment's address to [the Open
    page](https://escapement-project.github.io/tickwave/open.html) as a recording's address. The page
@@ -411,7 +411,7 @@ The sidecar declares its roles, each with a label and a look of its own, which a
 
 ## Decoding
 
-A view decodes the protocols on a recording's channels, such as SWD, JTAG, cJTAG, UART and I2C, and
+A view decodes the protocols on a recording's channels, such as SWD, JTAG, cJTAG, UART, I2C and SPI, and
 draws what they carried as tracks under the channels. Each decoder the view runs is an analysis. One
 that reads the wire, such as SWD, reads channels, and one stacked on another, such as ADIv5 on SWD,
 reads what that one decodes. If the recording's sidecar has `[[decode]]` tables
@@ -419,7 +419,8 @@ reads what that one decodes. If the recording's sidecar has `[[decode]]` tables
 the start. Otherwise it decodes nothing until you add a decoder, and nothing of decoding loads
 before then. Selected, in the panel, then tells you to add one with Add decoder… in the ⋯ menu
 beside Panel. If you have a serial line to read, [Reading a UART](#reading-a-uart) takes you through
-it, and [Reading an I2C bus](#reading-an-i2c-bus) does the same for a bus.
+it, and [Reading an I2C bus](#reading-an-i2c-bus) and [Reading an SPI bus](#reading-an-spi-bus) do the
+same for a bus.
 
 ### Adding a decoder
 
@@ -437,7 +438,9 @@ it, and [Reading an I2C bus](#reading-an-i2c-bus) does the same for a bus.
    a channel and only one channel is left, it starts there. Each setting is named in words, with its
    default and what it does beside it, and hovering over a setting's name shows the key a recipe
    gives it. A preset's form has a section for each decoder.
-4. Press Save, or Enter in a field. Save waits until every input that needs a channel has one.
+4. Press Save, or Enter in a field. Save waits until every input that needs a channel has one. If a
+   bus comes with several numbers of data lines, a dropdown chooses how many, and a line under their
+   channels says which still needs one.
 
 The new track goes right under the one it reads. Its analysis takes an id, such as `swd`, which its
 items' citations begin with. If the view already has an analysis with that id, or the sidecar has a
@@ -478,10 +481,11 @@ A track outlines an item in the attention ink where decoding cut it short, or wh
 value the decoder couldn't know. Input that isn't decoded yet is hatched, and input the instrument
 lost is shaded, as it is on the channels.
 
-A track is also shaded from where its decoder stopped, if it broke a rule of how decoders work.
-Nothing more is decoded there. Point at the shading to see when it stopped and why. The line above
-the plot says so too, and so does the decoder's dialog. The decoders that come with tickwave
-shouldn't stop, so if one does,
+A track is also shaded from where its decoder stopped. Nothing more is decoded there. Point at the
+shading to see when it stopped and why. The line above the plot says so too, and so does the
+decoder's dialog. A decoder stops where the recording starts if it can't read the line with the
+settings you gave, as a UART can't at a baud rate too fast for the recording's ticks. The decoders
+that come with tickwave shouldn't stop for any other reason, so if one does,
 [report it](https://github.com/Escapement-Project/tickwave/issues) with the recording.
 
 ### Selecting an item
@@ -550,7 +554,8 @@ its kind, its label, and ! where its track marks it.
 
 Text shows the bytes of an analysis that gives text, joined into lines. MEM-AP gives each read's
 bytes in memory order, so a string or a log read from the target reads as it is. A UART gives the
-bytes its line carried, so a console reads as text, and an I2C bus gives its data bytes, written and read alike. If the view has several such analyses, a
+bytes its line carried, so a console reads as text, an I2C bus gives its data bytes, written and read alike, and an SPI bus gives MOSI's, MISO's and
+those that came on several lines, each apart. If the view has several such analyses, a
 dropdown chooses one. A line ends at a newline, shown as `\n`, and one longer than the panel goes on
 in the rows under it. Any other byte that doesn't print shows as an escape, such as `\t` for a tab
 or `\x1b`, and one the decoder couldn't know as ·. Text you shouldn't trust, such as a byte with
@@ -584,6 +589,12 @@ Change what you need and press Save, which makes the changes as one. With nothin
 closes the dialog and decodes nothing again. A value the decoder doesn't take is refused: the
 setting is marked with what it takes, and the dialog stays open. Reset puts every setting back at
 its default, and Cancel or Escape closes the dialog unchanged.
+
+Every decoder that reads the wire has the setting "Ignore pulses under", but for I2C, which has
+[one of its own](#short-pulses-and-the-settings). Where a capture has glitches, set it longer than
+they last and shorter than half a clock period or a bit: "50 ns" drops glitches of one sample from a
+capture at 32 MHz. The trace still shows them. A frequency beside an item is still taken from every
+edge of the trace.
 
 A change decodes the analysis's chain again from the start. The window on screen decodes at once,
 ahead of that pass, and draws pale and dashed until the pass reaches it. Some settings only change
@@ -712,7 +723,8 @@ its box, and Selected says why:
   or type the rate.
 - **"the line has fewer than 4 ticks a bit"** The recording's ticks are too coarse for a line this
   fast. Capture it at a higher sample rate, or type the rate: a rate you type reads down to 2 ticks
-  a bit.
+  a bit. At a faster one the decoder stops where the recording starts, and says how many ticks a bit
+  has.
 
 To find the rate by hand, point at the shortest pulse on the line. If that's a single bit, its
 1/width is the baud rate ([Reading a channel](#reading-a-channel)).
@@ -811,6 +823,72 @@ capture at 20 MS/s or slower, every edge counts already.
 The other setting, Clock held for, is how long SCL stays low before a note says so. If your devices
 are meant to stretch the clock, set it to the longest they should take, and only a longer wait gets
 a note.
+
+### Reading an SPI bus
+
+One SPI decoder reads the whole bus, both directions at once. It reads flash on 4 or 8 data lines
+too.
+
+1. Choose Add decoder… and type `spi`.
+2. SCK, CS, MOSI and MISO start on the channels of those names, and MOSI and MISO on IO0 and IO1
+   where yours are named that way. If you captured one direction only, leave the other at none.
+3. Data lines starts at 2, 4 or 8, as many as the recording has channels for. Each of 4 or 8 needs
+   one, and Save waits until it does.
+4. Press Save. Leave the settings as they are to begin with.
+
+![SPI's form. SCK and CS are on their channels, Data lines is at 4, and "MOSI, IO0", "MISO, IO1", IO2 and IO3 are on IO0 to IO3. Under them are the settings Mode, Lines used together, Bits in a word, Least significant bit first and Select is active high, each at its default](img/viewer/spi-form-day.webp)
+
+Here, on a made-up bus, a controller reads a flash's ID, then text from it:
+
+![The SPI track under SCK, CS and four data lines. The transactions row holds "0x9F, 4 bytes" and the start of "0x03, 22 bytes". Under the first, the MOSI row has 0x9F and three times 0x00, and the MISO row 0x00, 0xEF, 0x40 and 0x18. The mode row says "Mode 0, measured", and each line's bits have a row of their own at the bottom](img/viewer/spi-day.webp)
+
+- **transactions** has a box for each time the select is on. It gives the first byte sent, which on
+  most devices is the command or the register, and how many bytes went by.
+- **MOSI** and **MISO** give each line's bytes. SPI always sends on both, so while the controller
+  sends its command, MISO's byte means nothing, and while the device answers, MOSI's doesn't.
+- **notes** marks bits left over where the select ends inside a byte, and the first clock in a
+  transaction that's too short or that pauses inside a byte.
+- **mode** says which clock mode the bus is read in, over the first transaction.
+- **MOSI bits** and **MISO bits** take each byte apart.
+
+Nothing shows until the select turns on, because only that says where a byte begins. If the select
+is high while the device is selected, check Select is active high. If you have no channel for it,
+leave CS at none: a pause of 8 clocks then ends one run of bytes and begins the next. If such a
+capture starts partway through a run, its bytes are marked up to the first pause, as they may begin
+in the middle of one.
+
+#### The mode
+
+You needn't know the clock mode. The decoder sees where the data changes, and reads it at the other
+edge of the clock. The mode row says "Mode 0, measured", or "assumed" where the data changed too
+little to tell. If you choose a mode yourself and the data fits another, the row says so: "Mode 1,
+given; the data fits mode 0".
+
+#### Several data lines
+
+A flash that uses 4 or 8 lines still takes its command on one, and nothing on the bus says where it
+changes over. The decoder goes by IO2 and the lines after it: a controller holds them still until it
+uses them. From the byte in which one moves, bytes are read on all the lines:
+
+![The SPI track over a read on four lines. The transaction says "0xEB, 23 bytes". Its MOSI row has 0xEB alone over eight clocks, then bytes a quarter as long, each on 4 lines. In the bits row, those show one hex digit a clock, and the MISO row is empty under them](img/viewer/spi-wide-day.webp)
+
+The setting Lines used together changes that:
+
+- **measured** is as above. It misses two cases. A dual read uses MOSI and MISO alone, so it looks
+  like ordinary SPI. And if the lines are pulled up, blank data (0xFF) moves none of them.
+- **flash commands** goes by the first byte as well, so it reads both of those right. It knows the
+  usual commands of serial flash, with addresses of 3 bytes, or of 4 where the command has its own
+  number for that. Choose it for flash only, as another device's first byte may happen to be one of
+  them.
+- **always** reads every byte on all the lines, for a device that never sends on one.
+
+A command's dummy clocks show as bytes, because the lines don't say which clocks those are.
+
+#### Reading the bus as text
+
+The Text tab has MOSI's bytes, MISO's and those on several lines apart. Choose one in its dropdown,
+such as "SPI, miso". Bytes that a device sends while nobody listens are in there too. If your words
+have another size than 8 bits, there's no text.
 
 ### How a view decodes
 
@@ -1047,6 +1125,14 @@ Each case gives what you see, why it happens, and what to do.
   the page reads.
 - **"tickwave doesn't read Logic 2's own .sal files."** Export the capture from Logic 2 as binary
   raw data, as the message says ([Converting a capture](converter.md#converting-a-capture)).
+- **"tickwave doesn't read DSView's own .dsl files."** Ask whoever sent you the file to open it in
+  DSView, choose File, then Export, and send the CSV or VCD file it writes.
+- **"… couldn't be read: row 7, column 1: …"** The CSV file has a cell there that a table of times
+  and values can't hold, and the page says what's wrong with it. [From a CSV
+  file](converter.md#from-a-csv-file) says how such a table is laid out.
+- **"Left out: …: its samples do not lie evenly in time"** A column of the CSV file has a row where
+  its value changed rather than one for each sample, or rows are missing. The other columns open
+  without it. Export it again with every sample.
 - **"Left out: …: a sidecar opens only with the recording it names."** You opened a sidecar with a
   capture. The capture converts without it, as a sidecar gives the id of the recording it's for. Add
   its notes and decoders in the viewer, and Save puts them in the recording.
@@ -1075,7 +1161,7 @@ Each case gives what you see, why it happens, and what to do.
 - **A decoder's track with nothing in it.** Its dialog says why, where the channels tell: two of its
   inputs on one channel, or an input's channel with no edges. Choose the right channels in its form.
   A UART that reads no bytes at all says why in its rate row ([Measuring the baud
-  rate](#measuring-the-baud-rate)). An I2C bus shows nothing before its first START.
+  rate](#measuring-the-baud-rate)). An I2C bus shows nothing before its first START, and an SPI bus nothing until its select turns on.
 - **"The decoders' change can't go into the sidecar: …"** This shows on the Open page, beside Edit
   annotations. The view decodes as you changed it, but the sidecar's file can't take the tables,
   and the rest of the line says why, such as where the file writes its `decode` tables as an inline

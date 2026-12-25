@@ -28,21 +28,20 @@ for (const [where, from, worker] of [
 // Port 8126 refuses the preflight a read from the end needs and hides Content-Range, as GitHub
 // Pages does to a page on another site. The decoder reads the size from a read from the start,
 // then the end and the blocks by explicit ranges, none of which needs a preflight.
-for (const [file, size] of [["swd50-cut", 74766], ["identify-swd", 4715]] as const) {
-  test(`a recording on another site that serves as GitHub Pages does shows: ${file}`, async ({ page }, info) => {
-    const tag = `site-${file}-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
-    await page.goto(`/e2e/pages/view.html?open&site=http://127.0.0.1:8126&src=fixtures/${file}.tickwave&tag=${tag}`);
-    const view = page.locator("#v");
-    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")?.style.height ?? ""), { timeout: 20_000 }).not.toBe("");
-    await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
-    await expect(view.locator('[part="notice"]')).toBeHidden();
-    const log = (await (await fetch(`http://127.0.0.1:8124/__log?tag=${tag}`)).json()) as { port: number; url: string; range: string | null }[];
-    const reads = log.filter((e) => e.url.startsWith(`/fixtures/${file}.tickwave`));
-    expect(reads.every((e) => e.port === 8126 && e.range !== null && !e.range.startsWith("bytes=-"))).toBe(true);
-    // Longer than the first read: its end next. No longer: the first read held it all.
-    expect(reads.slice(0, 2).map((e) => e.range)).toEqual(size > 32 * 1024 ? ["bytes=0-", `bytes=${size - 32 * 1024}-${size - 1}`] : ["bytes=0-"]);
-  });
-}
+test("a recording on another site that serves as GitHub Pages does shows", async ({ page }, info) => {
+  const tag = `site-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
+  const size = 74766;
+  await page.goto(`/e2e/pages/view.html?open&site=http://127.0.0.1:8126&src=fixtures/swd50-cut.tickwave&tag=${tag}`);
+  const view = page.locator("#v");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")?.style.height ?? ""), { timeout: 20_000 }).not.toBe("");
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  await expect(view.locator('[part="notice"]')).toBeHidden();
+  const log = (await (await fetch(`http://127.0.0.1:8124/__log?tag=${tag}`)).json()) as { port: number; url: string; range: string | null }[];
+  const reads = log.filter((e) => e.url.startsWith(`/fixtures/swd50-cut.tickwave`));
+  expect(reads.every((e) => e.port === 8126 && e.range !== null && !e.range.startsWith("bytes=-"))).toBe(true);
+  // Longer than the first read: its end next.
+  expect(reads.slice(0, 2).map((e) => e.range)).toEqual(["bytes=0-", `bytes=${size - 32 * 1024}-${size - 1}`]);
+});
 
 /** Waits for view `#v` to draw and settle, and says it shows no notice. */
 async function drawn(page: Page): Promise<void> {

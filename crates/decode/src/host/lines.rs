@@ -1,7 +1,10 @@
 //! A wire decoder's input from its source's windows: stretches in which every line is known, and what
 //! lies between them.
 
-use super::window::{Known, Seam, Window};
+use super::{
+    steady::Steady,
+    window::{Known, Seam, Window},
+};
 use crate::{
     contract::{
         Broke, Cut, LINES_AT_MOST, Levels,
@@ -34,6 +37,8 @@ pub(super) enum Fed {
 
 pub(super) struct Lines {
     feed: Feed,
+    /// What keeps short pulses from it, where any are to be.
+    steady: Option<Steady>,
     /// The lines that have a channel. Any other reads low all through.
     bound: Levels,
     /// The lines known, out of a stretch. In one it says nothing: the feed has their levels.
@@ -61,11 +66,13 @@ enum Place {
 }
 
 impl Lines {
-    /// `run`'s input from `from`. `bound` says which of its lines have a channel.
-    pub fn new(run: Box<dyn WireRun>, bound: &[bool], from: Tick) -> Self {
+    /// `run`'s input from `from`. `bound` says which of its lines have a channel, and `least` how
+    /// long a pulse on one is at least, for the run to be given it.
+    pub fn new(run: Box<dyn WireRun>, bound: &[bool], least: Tick, from: Tick) -> Self {
         let line = |(line, &b)| Levels::from(b) << line;
         Self {
             feed: Feed::new(run, bound.len()),
+            steady: Steady::new(least),
             bound: (0..LINES_AT_MOST).zip(bound).map(line).sum(),
             known: Known::default(),
             place: Place::Start(from),
@@ -80,7 +87,7 @@ impl Lines {
     /// Where the input goes on from, and about how many edges of it to read.
     pub fn wants(&self) -> (Tick, usize) {
         match self.place {
-            Place::Known => self.feed.wants(),
+            Place::Known => (self.reached, self.feed.wants().1),
             _ => (self.reached, FILL),
         }
     }
@@ -176,7 +183,12 @@ impl Lines {
         let rest = &self.window.edges[self.edge..];
         // The edges at the seam's own tick come after it.
         let before = seam.map_or(rest.len(), |s| rest.partition_point(|e| e.at < s.at));
-        if self.place == Place::Known && before == self.window.edges.len() {
+        if let Some(steady) = &mut self.steady
+            && self.place == Place::Known
+        {
+            steady.edges(&rest[..before], &mut self.feed);
+            self.edge += before;
+        } else if self.place == Place::Known && before == self.window.edges.len() {
             self.feed.take(&mut self.window.edges);
         } else if let Some(last) = rest[..before].last() {
             match self.place {
@@ -198,8 +210,7 @@ impl Lines {
                 self.seam += 1;
             } else {
                 // The stretch ends here. The seam is taken again once it has.
-                self.feed.known(s.at);
-                self.feed.end(CutBy::Gap);
+                self.ends(s.at, CutBy::Gap);
             }
             return None;
         }
@@ -228,6 +239,9 @@ impl Lines {
                     let levels = rest[..here].last().map_or(self.known.levels, |e| e.levels);
                     self.edge += here;
                     self.feed.begin_changed(s.at, levels);
+                    if let Some(steady) = &mut self.steady {
+                        steady.stand(s.at, levels);
+                    }
                     self.place = Place::Known;
                 }
                 // A run that starts here is given them.
@@ -244,7 +258,21 @@ impl Lines {
 
     fn begin(&mut self, at: Tick) {
         self.feed.begin(at, self.known.levels);
+        if let Some(steady) = &mut self.steady {
+            steady.stand(at, self.known.levels);
+        }
         self.place = Place::Known;
+    }
+
+    /// The stretch ends at `at`, every edge before there given.
+    fn ends(&mut self, at: Tick, by: CutBy) {
+        match &mut self.steady {
+            Some(steady) => steady.end(at, by, &mut self.feed),
+            None => {
+                self.feed.known(at);
+                self.feed.end(by);
+            }
+        }
     }
 
     /// The window has nothing more: the feed knows its input as far as it goes, and then
@@ -252,13 +280,12 @@ impl Lines {
     fn window_ends(&mut self) -> Option<Fed> {
         let end = self.window.end;
         if self.place == Place::Known {
-            let (known, _) = self.feed.wants();
-            if end.is_none() && known >= self.reached {
-                return Some(Fed::Wants);
-            }
-            self.feed.known(self.reached);
-            if end.is_some() {
-                self.feed.end(CutBy::RecordingEnd);
+            let known = (self.steady.as_ref()).map_or_else(|| self.feed.wants().0, Steady::known);
+            match &mut self.steady {
+                _ if end.is_some() => self.ends(self.reached, CutBy::RecordingEnd),
+                _ if known >= self.reached => return Some(Fed::Wants),
+                Some(steady) => steady.knows(self.reached, &mut self.feed),
+                None => self.feed.known(self.reached),
             }
             return None;
         }
@@ -301,6 +328,9 @@ impl Lines {
             return Err("its input stands in two places".into());
         }
         (self.place, self.reached) = (place, reached);
+        if let Some(steady) = &mut self.steady {
+            steady.stand(reached, self.feed.levels());
+        }
         (self.window, self.edge, self.seam) = (Window::default(), 0, 0);
         self.passed = None;
         Ok(())

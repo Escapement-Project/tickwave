@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+`tickwave convert csv` converts a table of text with a column of times, as oscilloscopes, Logic 2
+and many other tools export. A column of 0s, 1s and Xs is a digital channel, and one of other
+numbers at even times an analog channel, with its values as they're written. A table that can't be
+read is refused with the row and column that stopped it, and a column that can't be a channel, such
+as one with uneven times, is left out by its name. `tickwave verify --against` checks a recording
+against the table. For Rust hosts, `import::csv` reads one, and `capture::Capture` has a variant for
+it.
+
+Both viewers open CSV files. Choose or drop one, and it converts first, as a VCD file does. A table
+that can't be read says which row and column stopped it, and the list of channels names each column
+left out, with why.
+
+In both viewers, what was left out of a capture shows above its list of channels, where it came
+after them, and a capture you add to a merge says what was left out of it too.
+
+Drop a DSView `.dsl` file on either viewer, or give it to a command, and it says how to export one
+that tickwave reads, or what to ask whoever sent it for.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,
@@ -104,8 +122,10 @@ the List. For Rust hosts, `present::find` has the rule, and `Running::find_match
 decode with it.
 
 `tickwave info`, `decode` and `render` take a capture without converting it first: a sigrok session, a
-VCD file or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps
-the recording. For Rust hosts, `Capture::at` in the import crate tells what a file or folder holds.
+VCD file, a CSV table or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps
+the recording. The commands that work on recordings alone, such as `verify`, `merge` and `open`, say
+what a capture is and give that line too, where they called it a recording cut off. For Rust hosts,
+`Capture::at` in the import crate tells what a file or folder holds.
 
 `tickwave decode` and `render` take a decoder on the command line, with no recipe file:
 `tickwave decode x.sr -d uart:line=D5,baud=115200`. Give `-d` once for each decoder; one that reads
@@ -138,11 +158,39 @@ address nobody answers, a written byte the device refuses and a clock held low f
 under 50 ns don't count, and a note says where they were. Two settings change those times. The Text
 tab shows the data bytes as text.
 
+tickwave decodes SPI, in both viewers and in `tickwave decode`, on one data line, two, four or eight.
+It gives each transaction with its words on MOSI and MISO, or on all the lines at once, as serial
+flash sends them. It measures the clock mode from the data, or takes the one you give. Notes mark bits
+left over, a clock too short and one that pauses inside a word. Without a select, a pause of 8 clocks
+ends a run. In its form, Data lines chooses how many there are, and Save waits until each has a
+channel.
+
+For Rust hosts, `LinesDecl::covering` and `check` say how many of a run of lines a form starts with
+and what the count chosen lacks, and `PortDecl::called` gives both of a port's names.
+
 In a decoder's form, a time left at its default reads as that default. It could read as the ticks it
 rounds to, such as "52083 ps" for 50 ns.
 
 For Rust hosts, a decoder's time setting declared with `SettingDecl::at_least` binds to the fewest
 ticks that last as long as the time.
+
+The docs have a new page, [How tickwave works](site/docs/how-it-works.md). Four interactive figures,
+drawn from real recordings, show how a view stays quick to draw at any zoom, which bytes of the file
+it asks for, how stacked decoders build a memory read, and how decoding starts from the middle.
+
+tickwave decodes CAN and CAN FD, from one line as a transceiver gives it to its controller. You give
+it the bus's bit rate, and the data rate for CAN FD. It gives each frame with its identifier, length,
+data, CRC and acknowledge, and the errors, error flags and overload flags between them.
+
+A decoder can ignore glitches. Each one that reads the wire has the setting "Ignore pulses under",
+`pulse_at_least` in a recipe, and I2C has its own. At "50 ns", a pulse of less than 50 ns on any of
+its lines doesn't reach it. It's off until you set it, and the trace shows every pulse as before.
+
+For Rust hosts whose decoders read several lines at once, `Schema::with_bits_row` declares a bits row
+for each, so one line's bits don't draw over another's.
+
+The Text tab offers each kind of text a decoder gives apart, in both viewers, where it ran them
+together. For Rust hosts, `Index::lines` takes the kind, and `PanelState::texted` holds it.
 
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
@@ -229,6 +277,9 @@ Decoding a slow or mostly silent line takes a fraction of the time it did, in th
 `tickwave decode`. With `--json`, the items of several analyses may interleave in another order; each
 analysis's own keep theirs.
 
+A finished recording whose lines change often decodes faster too. SWD takes about 60% less time than
+it did, and cJTAG about a third less.
+
 A decoder takes at most 65,536 edges as one frame. A longer frame is cut there, and the decoder starts
 again. An item cut so says "end not decoded (too many edges)" in the viewers, and `too-dense` as its
 `cut` in `tickwave decode --json`.
@@ -277,6 +328,9 @@ channel in a capture's list, or the one a page's `names` gives it, and the last 
 counts: `top.SDA` is SDA. Where one input still needs a channel and one channel is left, it starts
 there. For Rust hosts, `Recipe::on_channels` takes the name each channel shows under.
 
+In the native viewer, "Add decoder…" puts the keyboard in its find field, so you can type a decoder's
+name at once, and its box is as tall as its list, where Cancel stood far below it.
+
 In the native viewer, the panel's List and Text stay inside the panel. A label too long for its row
 ends in "…", and a long line of text goes on in the rows under it. Beside the plot, the panel takes a
 third of the window, from 360 to 480 points, as a page's does. For Rust hosts, `Panel::width_beside`
@@ -289,6 +343,10 @@ means something is wrong.
 
 Over "the window", the panel's List lists the items on screen, in both viewers. It could list others
 to either side, as far as the decode had read.
+
+An item you select on a page before the decode has reached it shows the rest of what is known about
+it, such as the write that chose its register bank, once the decode gets there. The panel could leave
+that out until the whole capture was decoded, or for good.
 
 An item you selected stays in the panel's Selected tab when you move the view away from it, in the
 native viewer as in a page, where it said the item wasn't decoded. In both, previous and next go on
@@ -323,6 +381,11 @@ been there, nor in the counts of SWD's sessions. A selection sequence cut short 
 transfer too. A line reset of little more than 50 clocks that a gap follows at once now sets the
 turnaround back to one cycle.
 
+A recording still being written shows each SWD transfer as soon as it is over. The last four or more
+stayed hidden until 212 more clocks came or the recording ended. Where a recording starts or a gap
+ends inside a transfer, the bits of its rest are now seldom taken for transfers of their own, which
+also hid some of the real ones after it.
+
 The decode records that 0.3.0 wrote are stale, and a view decodes those recordings from the start.
 `tickwave decode --record` writes them anew, as version 3 of the record. For an older one,
 `tickwave decode --check` exits with status 3. The new ones are smaller for JTAG and cJTAG, and
@@ -342,6 +405,15 @@ an `EdgeDecoder` or a `StackedDecoder`. It takes no turns, asks for no windows, 
 items however the host reads. DECODING.md, "Writing a decoder", says where to begin. The contract's
 version is one number, `CONTRACT`, and a host takes only decoders built for its own.
 
+For decoder authors, a decoder can read a bus that comes in several widths. `Definition::with_lines`
+declares its data lines with the counts it takes, such as 2, 4 or 8, and `Bound::lines` gives the
+lines that have a channel, which `Edge::all_before` and `Edge::all_after` read as one number. A
+recipe names a channel for each line, and how many it names is the width. Channels that make no
+width of the bus are refused with what they lack, in both viewers and in `tickwave decode`. A
+sequence of `ElementType::Lines` holds what up to 8 lines were at each clock, and a view writes them
+in hex in the item's cells. `PortDecl::also` gives a port a second name, such as IO0 for SPI's MOSI,
+and a form starts the port on a channel of either name.
+
 For Rust hosts that run decoders:
 
 - `Host::add` takes a `Factory` in place of a definition and a factory, and `Entry::new` a label and
@@ -352,6 +424,16 @@ For Rust hosts that run decoders:
 - `Host::stopped` says where and why the host stopped a decoder that broke a rule, and
   `Host::left_open` which items it closed for one. `Got::heading` gives the label of an item a
   decoder reads.
+- A decoder's `bind` gives a `Result`. Where the decoder can't read its input as it's bound, it gives a
+  `Refusal`, made of a sentence, and the host stops that decoder where the input begins and shows the
+  sentence as the reason. `Bound`'s settings each give a `Result` too, for `?`. One read as another
+  type than it's declared stops the decoder, where it gave None, and so does a run of lines it doesn't
+  declare. `Breach` has three more variants for these, and isn't `Copy`.
+- The host stops a decoder that waits for a line it doesn't declare to change, where it read to the
+  input's end and gave nothing.
+- The decode crate's feature `testing` has checks for a decoder of yours that need no expected answers,
+  over lines written in memory. They find what the host can't, such as something kept outside the
+  state, or a frame given as whole where the input only ended.
 - `Host::over` says whether an analysis gives nothing more: it has finished, or the host stopped it.
   Wait for a pass to end by that, as one that was stopped never finishes.
 - The host's calls for turns, requests and replies are gone, and so is `interrupt`. `Host::step`
@@ -364,7 +446,7 @@ For Rust hosts that run decoders:
 - `Host::observed` is `edges_taken`, and counts edges. `Keeping::with_events` and `events` are
   `with_edges` and `edges`, `Checkpoint::observed` is `edges`, and `Kept::widest_observed` is
   `widest_edges`. `Host::stats` and `Stats` are gone.
-- The decoders 0.3.0 had have new state versions: SWD's is 5, the clock's 3 and the others' 2.
+- The decoders 0.3.0 had have new state versions: SWD's is 6, the clock's 3 and the others' 2.
 - `HostOptions` holds `recent_at_most`, `open_at_most` and `window_steps`.
 - An analysis you add to a chain that you have just restored to a checkpoint gets the chain's items
   from the start. It got only those past the checkpoint.
@@ -675,6 +757,29 @@ For Rust hosts, `Recipe::bind_rest` binds what it can and says what it left out,
 `Recording::with_sidecar` leaves out what breaks a rule rather than refusing the sidecar.
 `annotations::Resolved::refused` says when none of it is the recording's to show. For a page,
 `resolveSidecar` and `readSidecar` still reject a sidecar with any problem.
+
+`tickwave convert` and `tickwave verify --against` name the `.sr` or `.vcd` file they can't read.
+
+`tickwave render --channel`, given a name the recording has no channel by, lists the channels it
+has.
+
+`-o -` no longer writes a file called `-`. `tickwave render` takes it as standard output, and keeps
+a PNG off a terminal. The other commands refuse it.
+
+A command whose output replaces a file says so on standard error. `tickwave repair` says it of each
+generator's file it writes beside its output too.
+
+Ctrl-C, or closing the terminal, during a conversion or any other command that writes a file no
+longer leaves a `tickwave-….partial` beside its output.
+
+`tickwave --help` is one short page: a line on each command, and an example of each. `tickwave
+<command> --help` has the rest, wrapped to the terminal, and no longer leaves options such as `-o`
+and `--title` unexplained. `-h` after a command gives a summary.
+
+A conversion, a merge, a `repair` or a `recut` says in one line what it made: how many channels, how
+long, and the file's size. No command's lines have the time, `INFO` and the program's name in front,
+and a line that warns starts with "Warning:". `-v` or `--verbose` puts them back, and adds the
+blocks, the content id and how long it took. Standard output is as it was.
 
 ## v0.3.0
 

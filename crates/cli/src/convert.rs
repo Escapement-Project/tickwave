@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, anyhow};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::model::RateOrigin;
 use escapement_tickwave_import::capture::Capture;
@@ -13,11 +13,11 @@ use escapement_tickwave_import::convert::{self, Settings};
 use escapement_tickwave_import::input::{Input, map};
 use escapement_tickwave_import::saleae::{self, SampleRate};
 use escapement_tickwave_import::sigrok::Skipped;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::output::{check, write_atomically};
 use crate::progress::Bars;
-use crate::words::blocks;
+use crate::words::{channels_of, say_details, seconds, size};
 use crate::{Common, Source, TARGET};
 
 /// Converts the capture `from` names, and opens the recording where it says to.
@@ -49,7 +49,7 @@ pub fn run(from: Source) -> Result<()> {
             check(&output, [file.as_path()])?;
             let (name, input) = capture_file(&file)?;
             let capture = Capture::Sigrok { name, input };
-            report_skipped(&capture.describe()?.skipped);
+            report_skipped(&capture.describe().map_err(about(&file))?.skipped);
             convert(&capture, &channels, None, &output, &common)?;
             and_open.serve(viewer, &output)
         }
@@ -64,7 +64,22 @@ pub fn run(from: Source) -> Result<()> {
             check(&output, [file.as_path()])?;
             let (name, input) = capture_file(&file)?;
             let capture = Capture::Vcd { name, input };
-            report_skipped(&capture.describe()?.skipped);
+            report_skipped(&capture.describe().map_err(about(&file))?.skipped);
+            convert(&capture, &channels, None, &output, &common)?;
+            and_open.serve(viewer, &output)
+        }
+        Source::Csv {
+            file,
+            output,
+            channels,
+            common,
+            and_open,
+        } => {
+            let viewer = and_open.viewer()?;
+            check(&output, [file.as_path()])?;
+            let (name, input) = capture_file(&file)?;
+            let capture = Capture::Csv { name, input };
+            report_skipped(&capture.describe().map_err(about(&file))?.skipped);
             convert(&capture, &channels, None, &output, &common)?;
             and_open.serve(viewer, &output)
         }
@@ -110,7 +125,7 @@ impl Common {
     }
 }
 
-/// The sigrok session or VCD file at `path`: its name, which goes into the recording's source,
+/// The sigrok session, VCD or CSV file at `path`: its name, which goes into the recording's source,
 /// and its bytes.
 pub fn capture_file(path: &Path) -> Result<(String, Arc<dyn Input>)> {
     let name = path
@@ -119,6 +134,17 @@ pub fn capture_file(path: &Path) -> Result<(String, Arc<dyn Input>)> {
         .unwrap_or_default();
     let input = map(path).with_context(|| format!("reading {}", path.display()))?;
     Ok((name, input))
+}
+
+/// Puts the name of `file` before what is wrong in it, where it's a sigrok session, a VCD file or a
+/// CSV table, whose readers aren't told its path.
+pub fn about(file: &Path) -> impl Fn(convert::Error) -> anyhow::Error {
+    move |e| match e {
+        convert::Error::Sigrok(_) | convert::Error::Vcd(_) | convert::Error::Csv(_) => {
+            anyhow!("{}: {e}", file.display())
+        }
+        e => e.into(),
+    }
 }
 
 /// Converts `channels` of `capture` and writes them to `output`. `rate` is a Saleae export's, as
@@ -135,27 +161,27 @@ pub fn convert(
     let converted = write_atomically(output, |file| {
         let converted = capture.convert(channels, rate, &settings, &Bars::default(), file);
         converted.map_err(|e| match e {
-            convert::Error::Saleae(saleae::Error::NoRate(_)) => anyhow::anyhow!("{e}, with --rate"),
+            convert::Error::Saleae(saleae::Error::NoRate(_)) => anyhow!("{e}, with --rate"),
             e => e.into(),
         })
     })?;
     report_rate(&converted.header);
     for (name, bits) in &converted.codes {
         match bits {
-            Some(bits) => info!(target: TARGET, "{name}: {bits}-bit codes"),
-            None => info!(target: TARGET, "{name}: no exact codes, stored as f32"),
+            Some(bits) => debug!(target: TARGET, "{name}: {bits}-bit codes"),
+            None => debug!(target: TARGET, "{name}: no exact codes, stored as f32"),
         }
     }
-    let len = fs::metadata(output)?.len();
+    let h = &converted.header;
     info!(
         target: TARGET,
-        "{}: {:.2} MB, {} blocks, {} in {:.1} s",
+        "{}: {}, {}, {}",
         output.display(),
-        len as f64 / 1e6,
-        blocks(&converted.header),
-        converted.header.content_id,
-        started.elapsed().as_secs_f64()
+        channels_of(h),
+        seconds(h.length, h),
+        size(fs::metadata(output)?.len())
     );
+    say_details(output, h, started);
     Ok(())
 }
 
@@ -196,7 +222,8 @@ pub(crate) mod tests {
                 from:
                     Source::Saleae { common, .. }
                     | Source::Sigrok { common, .. }
-                    | Source::Vcd { common, .. },
+                    | Source::Vcd { common, .. }
+                    | Source::Csv { common, .. },
             } => common,
             _ => unreachable!("a convert command"),
         }
@@ -223,6 +250,7 @@ pub(crate) mod tests {
             &["saleae", "dir", "-o", "x.tickwave", "--channel", "a=CLK"][..],
             &["sigrok", "x.sr", "-o", "x.tickwave"],
             &["vcd", "x.vcd", "-o", "x.tickwave", "--open"],
+            &["csv", "x.csv", "-o", "x.tickwave"],
         ] {
             let settings = common(&[source, &SHAPING].concat()).settings().unwrap();
             let owned = |s: &str| s.to_owned();

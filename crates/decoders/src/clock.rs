@@ -12,8 +12,8 @@
 
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Edge, EdgeDecoder, Factory, FieldId, FieldType, Id,
-    KindDecl, KindId, Label, Measure, Notation, Out, PortDecl, Schema, SettingDecl, SettingId,
-    Status, Tick, TickLength, Time, Val, field,
+    KindDecl, KindId, Label, Measure, Notation, Out, PortDecl, Refusal, Schema, SettingDecl,
+    SettingId, Status, Tick, TickLength, Time, Val, field,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -220,13 +220,13 @@ impl EdgeDecoder for Clock {
             ])
     }
 
-    fn bind(b: &Bound) -> Self {
-        Self {
-            pause: b.time(PAUSE).unwrap_or(0).max(1),
-            gap: b.time(GAP).unwrap_or(0).max(1),
-            share: b.decimal(SHARE).map_or(200, |s| s.clamp(0, 10_000) as u64),
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self {
+            pause: b.time(PAUSE)?.max(1),
+            gap: b.time(GAP)?.max(1),
+            share: b.decimal(SHARE)?.clamp(0, 10_000) as u64,
             tick: b.tick(),
-        }
+        })
     }
 
     fn start(&self, _: Option<Tick>) -> Option<Session> {

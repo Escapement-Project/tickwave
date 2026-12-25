@@ -113,13 +113,16 @@ impl Source {
         }
     }
 
-    /// Whether it keeps a spool file, which goes with the last that holds this source or its bytes.
-    pub fn spooled(&self) -> bool {
+    /// The spool file it keeps, which goes with the last that holds this source.
+    pub fn spool(&self) -> Option<&Path> {
         match self {
-            Source::File(_) => false,
-            Source::Zipped(z) => matches!(z.data, Entry::Spooled(_)),
-            Source::Url(http) => http.spooled(),
-            Source::Converted(_) => true,
+            Source::File(_) => None,
+            Source::Zipped(z) => match &z.data {
+                Entry::Stored { .. } => None,
+                Entry::Spooled(spool) => Some(spool.path()),
+            },
+            Source::Url(http) => http.whole(),
+            Source::Converted(c) => Some(c.spool.path()),
         }
     }
 
@@ -351,7 +354,15 @@ pub fn filename(path: &Path) -> String {
 }
 
 /// The ends of the names a zip's files are taken by, as the Open page's unzip worker takes them.
-const OPENED: [&str; 6] = [".tickwave", ".toml", ".jsonl", ".sr", ".vcd", ".bin"];
+const OPENED: [&str; 7] = [
+    ".tickwave",
+    ".toml",
+    ".jsonl",
+    ".sr",
+    ".vcd",
+    ".bin",
+    ".csv",
+];
 
 /// The files of the zip at `zip` the viewer takes, out of their folders, as the Open page's
 /// unzip worker takes them: a stored one read in place, a deflated one unzipped into a spool file
@@ -371,7 +382,7 @@ pub fn unzip(zip: &Path, spools: &Path) -> Result<Vec<Item>, String> {
     if entries.is_empty() {
         return Err(format!(
             "{name} holds nothing to open or convert: no .tickwave recording, and no capture (a \
-             Saleae export's .bin files, or a sigrok .sr or .vcd file)."
+             Saleae export's .bin files, a sigrok .sr file, or a .vcd or .csv file)."
         ));
     }
     let mut out = Vec::with_capacity(entries.len());
@@ -562,7 +573,8 @@ mod tests {
             (
                 "nothing.zip",
                 "nothing.zip holds nothing to open or convert: no .tickwave recording, and no \
-                 capture (a Saleae export's .bin files, or a sigrok .sr or .vcd file).",
+                 capture (a Saleae export's .bin files, a sigrok .sr file, or a .vcd or .csv \
+                 file).",
             ),
         ] {
             assert_eq!(

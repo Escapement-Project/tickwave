@@ -10,5 +10,7 @@
 /fixtures/swd-long.tickwave
 /fixtures/uart.tickwave
 /fixtures/i2c.tickwave
+/fixtures/spi.tickwave
+/fixtures/octal.tickwave
 /fixtures/render-*.svg
 /fixtures/render-*.png

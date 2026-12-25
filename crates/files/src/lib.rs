@@ -9,6 +9,7 @@
 use std::fs::{self, File, Metadata};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tempfile::NamedTempFile;
 
@@ -79,15 +80,45 @@ impl Original {
 
 /// A destination's new contents, in a file of their own beside it until [`place`](Self::place)
 /// moves them there. Dropped before that, the file goes and the destination is as it was. A process
-/// killed meanwhile leaves it, named `tickwave-<random>.partial`.
+/// killed meanwhile leaves it, named `tickwave-<random>.partial`, unless it calls
+/// [`remove_unfinished`] first.
 #[derive(Debug)]
 pub struct Staged {
     file: NamedTempFile,
+    listed: Listed,
     to: PathBuf,
     /// The file `to` replaces, as it was when this began.
     old: Option<Old>,
     /// Whether a file at `to` refuses this one.
     new: bool,
+}
+
+/// Where each `Staged` of this process holds its contents.
+static UNFINISHED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn unfinished() -> MutexGuard<'static, Vec<PathBuf>> {
+    UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A path in `UNFINISHED`, until this is dropped.
+#[derive(Debug)]
+struct Listed(PathBuf);
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        unfinished().retain(|path| *path != self.0);
+    }
+}
+
+/// Removes the file of every [`Staged`], each destination left as it was: for a program to call as
+/// it is told to end, from a thread of its own, and then to end. From here on, a thread that begins
+/// or finishes a `Staged` waits for that end.
+pub fn remove_unfinished() {
+    let unfinished = unfinished();
+    for path in &*unfinished {
+        let _ = fs::remove_file(path);
+    }
+    std::mem::forget(unfinished);
 }
 
 /// Who may read and write a file.
@@ -149,6 +180,8 @@ impl Staged {
 
     fn beside(to: PathBuf, old: Option<Old>, new: bool) -> io::Result<Self> {
         let folder = folder_of(&to);
+        // Held until the file is listed, so that `remove_unfinished` misses none.
+        let mut unfinished = unfinished();
         let made = tempfile::Builder::new()
             .prefix("tickwave-")
             .suffix(".partial")
@@ -163,7 +196,17 @@ impl Staged {
                 options.open(path)
             });
         match made {
-            Ok(file) => Ok(Self { file, to, old, new }),
+            Ok(file) => {
+                let path = file.path().to_owned();
+                unfinished.push(path.clone());
+                Ok(Self {
+                    file,
+                    listed: Listed(path),
+                    to,
+                    old,
+                    new,
+                })
+            }
             Err(e) => {
                 let folder = folder.display();
                 let why = match old {
@@ -188,6 +231,11 @@ impl Staged {
         self.file.path()
     }
 
+    /// Whether the destination held a file when this began, which placing the contents replaces.
+    pub fn replaces(&self) -> bool {
+        self.old.is_some()
+    }
+
     /// Puts the contents at the destination. On an error the destination is as it was. On Windows,
     /// some filesystems can't replace a file that a program has open, and that is an error too.
     pub fn place(self) -> io::Result<()> {
@@ -198,7 +246,13 @@ impl Staged {
     /// asked once the contents are out on the disk, which can take a while, just before they take
     /// the destination's place. Whether they did.
     pub fn place_if(self, still: impl FnOnce() -> io::Result<bool>) -> io::Result<bool> {
-        let Self { file, to, old, new } = self;
+        let Self {
+            file,
+            listed: _listed,
+            to,
+            old,
+            new,
+        } = self;
         if let Some(old) = &old {
             keep_access(file.as_file(), old)?;
         }

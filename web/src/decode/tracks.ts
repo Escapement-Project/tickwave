@@ -575,8 +575,8 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.found(hidden, conditions, rows, item) : Promise.resolve(null);
   }
 
-  text(analysis: number, lines: readonly [number, number], columns: number): Promise<TextPage | null> {
-    return this.#decoding ? this.#decoding.text(analysis, lines, columns) : Promise.resolve(null);
+  text(analysis: number, kind: number, lines: readonly [number, number], columns: number): Promise<TextPage | null> {
+    return this.#decoding ? this.#decoding.text(analysis, kind, lines, columns) : Promise.resolve(null);
   }
 
   close(): void {
@@ -625,5 +625,5 @@ export function decodeTarget(src: URL): DecodeTarget | null {
 
 /** An analysis's track as the plot lays it out. */
 export function specOf(a: AnalysisInfo): TrackSpec {
-  return { id: a.id, label: a.label, lanes: a.lanes, parts: a.parts, rows: a.rows, spans: a.spans, roles: a.roles };
+  return { id: a.id, label: a.label, lanes: a.lanes, bits: a.bits, rows: a.rows, spans: a.spans, roles: a.roles };
 }

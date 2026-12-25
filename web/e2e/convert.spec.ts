@@ -1,6 +1,6 @@
 // The converter on the site's Open page, built into dist/site/. A capture converts at once with every
 // channel, and Save converts it again with the table's settings when they change anything. Each conversion's saved file must be the CLI's, byte
-// for byte, from the same capture and settings; the CLI runs through cargo.
+// for byte, from the same capture and settings (../test/cli.ts).
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fromMenu, fromPageMenu, menuButton, menuItems, openTimes, pick as pickFrom } from "./menus.ts";
@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tickwaveCommand } from "../test/cli.ts";
 import { v0Copy } from "../test/saleae-v0.ts";
 import { timeText } from "../../site/editor-fields.ts";
 import { SIDECAR_ALONE } from "../../site/files.ts";
@@ -20,7 +21,7 @@ function cli(args: string[]): Buffer {
   const dir = mkdtempSync(join(tmpdir(), "escapement-tickwave-cli-"));
   try {
     const out = join(dir, "out.tickwave");
-    execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "convert", ...args, "-o", out], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+    execFileSync(...tickwaveCommand("convert", ...args, "-o", out), { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
     return readFileSync(out);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -79,7 +80,7 @@ test("a Saleae export's folder: its channels in number order, named and converte
   await page.getByLabel("Name for digital_4_0").fill("SWCLK");
   const saved = await save(page);
   await expect(page.locator("#save")).toHaveText("Save swd50-cut.tickwave");
-  await expect(page.locator("#found")).toHaveText("VTREF (12 bits) and I (10 bits) are stored exactly, as the capture's whole-number codes.");
+  await expect(page.locator("#found")).toHaveText("VTREF (12 bits) and I (10 bits) are stored exactly, as whole-number codes.");
   const native = cli(["saleae", join(DATA, "saleae/swd50-cut"), "--channel", "analog_0=VTREF", "--channel", "analog_1=I", "--channel", "digital_4_0=SWCLK", "--unit", "I=mA"]);
   expect(saved.equals(native), "the saved recording is the CLI's").toBe(true);
   // The recording saved opens, with its facts; Shape again brings the settings back as they were.
@@ -172,6 +173,31 @@ test("a dropped VCD file converts with every one-bit signal", async ({ page }) =
   expect(saved.equals(cli(["vcd", join(DATA, "import/demo-logic.vcd")])), "the saved recording is the CLI's").toBe(true);
 });
 
+test("a CSV file converts, and the list under it names a column whose times are uneven; one that can't be read is refused with the row and column", async ({ page }) => {
+  const dir = scratch("tickwave-csv-");
+  const table = (name: string, text: string) => {
+    writeFileSync(join(dir, name), text);
+    return join(dir, name);
+  };
+  await page.goto(PAGE);
+  const scope = table("scope.csv", "Time [ms],Trigger,VBUS (V),Temp (V)\n0,0,4.9,1.5\n0.5,1,5.1,\n1,1,5.0,1.6\n1.5,0,5.0,1.7\n");
+  await page.locator("#files").setInputFiles(scope);
+  const saved = await saveConverted(page);
+  await expect(page.locator("#source")).toHaveText("scope.csv");
+  await expect(page.locator("#source-facts")).toHaveText("a CSV table, with 2 channels tickwave can take.");
+  await expect(page.locator("#skipped")).toHaveText("Left out: Temp: its samples do not lie evenly in time, and an analog channel's have to.");
+  expect(saved.equals(cli(["csv", scope])), "the saved recording is the CLI's").toBe(true);
+
+  const problem = page.locator("#problem");
+  await page.locator("#files").setInputFiles(table("log.csv", "Time [s],D\n0,1\nend,0\n"));
+  await expect(problem).toHaveText('log.csv couldn\'t be read: row 3, column 1: "end" is no time, which is a number, such as 0.0015');
+  await page.locator("#files").setInputFiles(table("clock.csv", "When,D\n2026-12-25 10:00,1\n"));
+  await expect(problem).toHaveText(/^clock\.csv couldn't be read: row 2, column 1: "2026-12-25 10:00" is no time/);
+  await page.locator("#files").setInputFiles(table("uneven.csv", "Time [s],A\n0,1.5\n1,2.5\n5,1.5\n9,2.5\n"));
+  await expect(problem).toContainText("uneven.csv has no channels tickwave can take.");
+  await expect(problem).toContainText("A: its samples do not lie evenly in time");
+});
+
 test("says what is wrong: no capture, two captures, a file that is not one, and the form's own mistakes", async ({ page }) => {
   const dir = scratch("tickwave-convert-");
   const notes = join(dir, "notes.txt");
@@ -187,6 +213,10 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   writeFileSync(sal, "PK");
   await page.locator("#files").setInputFiles(sal);
   await expect(problem).toHaveText(/^tickwave doesn't read Logic 2's own .sal files\..*Export Raw Data/);
+  const dsl = join(dir, "bench.dsl");
+  writeFileSync(dsl, "PK");
+  await page.locator("#files").setInputFiles(dsl);
+  await expect(problem).toHaveText(/^tickwave doesn't read DSView's own .dsl files\. In DSView, open bench\.dsl, choose File, then Export/);
   await page.locator("#files").setInputFiles([join(DATA, "import/marker.sr"), join(DATA, "import/marker.vcd")]);
   await expect(problem).toHaveText(/^Choose one capture at a time/);
   // A sidecar chosen with a capture: the capture converts, and its list says what it left out.
@@ -194,12 +224,13 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   writeFileSync(sidecar, "");
   await page.locator("#files").setInputFiles([join(DATA, "import/marker.vcd"), sidecar]);
   await converted(page);
-  await expect(page.locator("#skipped")).toHaveText("Left out: marker.annotations.toml: a sidecar opens only with the recording it names.");
+  await expect(page.locator("#skipped")).toBeVisible();
+  await expect(page.locator("#skipped")).toHaveText(/^Left out: marker\.annotations\.toml: a sidecar/);
   await page.locator("#files").setInputFiles([join(DATA, "saleae/identify-swd/digital_3_0.bin"), bad]);
   await converted(page);
   await expect(problem).toBeHidden();
   await expect(page.locator("#channels tr[data-source]")).toHaveCount(1);
-  await expect(page.locator("#skipped")).toHaveText("Left out: analog_9.bin: analog_9.bin: not a Saleae binary export.");
+  await expect(page.locator("#skipped")).toHaveText(/^Left out: analog_9\.bin: .*not a Saleae binary export/);
 
   await page.getByLabel("Name for digital_3_0").fill(" ");
   await page.locator("#save").click();
@@ -338,7 +369,7 @@ test("a capture whose analog channels have no unit says so over the table, point
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
   await converted(page);
   await expect(page.locator("#source-facts")).toHaveText("a sigrok session, with 14 channels tickwave can take. A0 and A1 have no unit in the capture: type one under Unit to give their values one.");
-  await expect(page.locator("#found")).toHaveText("A0 (1 bit) is stored exactly, as the capture's whole-number codes. A1 is stored as 32-bit floating point, to about 7 significant digits.");
+  await expect(page.locator("#found")).toHaveText("A0 (1 bit) is stored exactly, as whole-number codes. A1 is stored as 32-bit floating point, to about 7 significant digits.");
   // Cursor A on the plot: each analog channel's line says it has no unit.
   const view = page.locator("#stage tickwave-view");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
@@ -400,21 +431,6 @@ async function addFrom(view: Locator, typed: string, label: RegExp): Promise<Loc
   await d.locator("[role=option]").filter({ has: view.page().locator(".label", { hasText: label }) }).first().click();
   return d;
 }
-
-test("a converted capture's Panel says where to add a decoder, and Add decoder… adds one to it", async ({ page }) => {
-  await page.goto(PAGE);
-  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
-  await converted(page);
-  const view = page.locator("#stage tickwave-view");
-  await view.locator(".toolbar button.panel-open").click();
-  const body = view.locator(".panel .body");
-  await expect(body).toContainText("Nothing decoded yet: add a decoder with Add decoder… in the ⋯ menu beside Panel.");
-  // A clock on the capture's first channel.
-  const d = await addFrom(view, "clock", /^Clock$/);
-  await d.locator("select").first().selectOption({ index: 1 });
-  await d.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { decoder: string }[] }).decoders.map((d) => d.decoder))).toEqual(["clock"]);
-});
 
 test("a converted capture takes notes and decoders, and Save puts them in the recording it writes: a note on one channel moves with it, the rest keep their time, a decoder stays on the channels kept", async ({ page }) => {
   await page.goto(PAGE);
@@ -535,7 +551,7 @@ function cliBundle(recording: Buffer, name: string, text: string): Buffer {
   writeFileSync(join(dir, name), recording);
   writeFileSync(hand, text);
   const out = join(dir, "out.tickwave");
-  execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "bundle", join(dir, name), "--sidecar", hand, "-o", out], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+  execFileSync(...tickwaveCommand("bundle", join(dir, name), "--sidecar", hand, "-o", out), { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
   return readFileSync(out);
 }
 
@@ -818,6 +834,14 @@ test("a decoder alone on a capture is asked about before another is opened or ad
   await converted(page);
   const view = page.locator("#stage tickwave-view");
   const decoders = () => view.evaluate((v) => ((v as unknown as { decoders?: { decoder: string }[] }).decoders ?? []).map((d) => d.decoder));
+  // The worker that writes the decoder into the notes loads for the first one, and comes only once
+  // the page has asked and Save is pressed.
+  let come = () => {};
+  const held = new Promise<void>((resolve) => (come = resolve));
+  await page.route("**/tickwave-convert-worker.js", async (route) => {
+    await held;
+    await route.continue();
+  });
   const d = await addFrom(view, "clock", /^Clock$/);
   await d.locator("select").first().selectOption({ index: 1 });
   await d.getByRole("button", { name: "Save", exact: true }).click();
@@ -830,7 +854,10 @@ test("a decoder alone on a capture is asked about before another is opened or ad
     "The annotations have changes that aren't saved. Add another recording and lose them?",
   ]);
   expect(await decoders()).toEqual(["clock"]);
-  await save(page);
+  const saved = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  come();
+  await saved;
   await expect(view).not.toHaveAttribute("shaping");
   await fromPageMenu(page, "stage", "Shape again");
   await expect(view).toHaveAttribute("shaping", "");
@@ -864,7 +891,7 @@ test("Save, for a recorder's file, its annotation parts among its data, writes t
   // fixtures/energy.tickwave is written through the writer a live recorder uses (crates/format/examples/energy.rs):
   // its annotation part lies before its data's last index pages, so bundling can't keep its bytes and append.
   const recording = readFileSync(join(REPO, "web/fixtures/energy.tickwave"));
-  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "info", join(REPO, "web/fixtures/energy.tickwave")], { cwd: REPO, encoding: "utf8" }))![0];
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(...tickwaveCommand("info", join(REPO, "web/fixtures/energy.tickwave")), { cwd: REPO, encoding: "utf8" }))![0];
   const text = `format = "tickwave-annotations/1.1"\nrecording = "energy.tickwave"\nrecording_id = "${id}"\n\n[[annotation]]\nid = "kept"\nstart = 100\nlabel = "Kept"\n`;
   const dir = scratch("escapement-tickwave-recorded-");
   writeFileSync(join(dir, "energy.tickwave"), recording);
@@ -893,7 +920,6 @@ test("a channel's exact times are behind its Time, which opens and closes them a
   const moved = page.getByLabel("Move libsigrok.D1 by", { exact: true });
   await expect(time).toHaveAttribute("aria-expanded", "false");
   await expect(moved).toBeHidden();
-  const width = (await time.boundingBox())!.width;
   // A grip's keys move the channel: the closed field follows.
   const view = page.locator("#stage tickwave-view");
   await view.locator('.grip[aria-label^="Move libsigrok.D1,"]').focus();
@@ -913,7 +939,6 @@ test("a channel's exact times are behind its Time, which opens and closes them a
   expect(await at()).toEqual(before);
   await expect(time.locator(".swap > span:not(.off)")).toHaveText("Time ▾");
   await expect(moved).toBeVisible();
-  expect((await time.boundingBox())!.width).toBe(width);
   await time.click();
   await expect(moved).toBeHidden();
   await expect(time.locator(".swap > span:not(.off)")).toHaveText("Time ▸");

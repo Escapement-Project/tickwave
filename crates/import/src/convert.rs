@@ -15,7 +15,7 @@ use escapement_tickwave_format::record::MAX_CHANNELS;
 
 use crate::derive::{self, Derive};
 use crate::shape::{self, Plan};
-use crate::{codes, saleae, sigrok, vcd};
+use crate::{codes, csv, saleae, sigrok, vcd};
 
 pub use crate::shape::{Keep, KeepAll};
 
@@ -28,6 +28,8 @@ pub enum Error {
     Sigrok(#[from] sigrok::Error),
     #[error(transparent)]
     Vcd(#[from] vcd::Error),
+    #[error(transparent)]
+    Csv(#[from] csv::Error),
     #[error("no channel {name:?}; the source has {has:?}")]
     NoChannel { name: String, has: Vec<String> },
     #[error("the source has no channel to convert")]
@@ -139,7 +141,8 @@ fn halt(stop: &Option<Arc<AtomicBool>>) -> Result<(), Error> {
     }
 }
 
-/// Each analog channel's name, and the bits of its exact codes where it has some.
+/// Each analog channel's name, and the bits of its exact codes where it has some. One the source
+/// gives 64-bit floats for isn't in it.
 pub type Found = Vec<(String, Option<u8>)>;
 
 pub struct Converted {
@@ -366,9 +369,12 @@ fn recover_codes(
             ChannelData::Digital(_) => None,
             ChannelData::Analog(a) => {
                 let name = c.name.clone();
-                // Codes store f32 values only.
+                // Codes store f32 values only. A source that gives codes already has its own, and
+                // 64-bit floats are stored as they are.
                 if !matches!(a.samples, Samples::F32(_)) {
-                    found.push((name, None));
+                    if let Some(coding) = a.samples.int_coding() {
+                        found.push((name, Some(coding.bits)));
+                    }
                     return None;
                 }
                 let one = Recording {

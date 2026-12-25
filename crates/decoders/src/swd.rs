@@ -21,11 +21,17 @@
 //! that ends the turnaround, which only the probe can make; else at that rise. Then the probe.
 //!
 //! A transfer is recognised by its request's start, stop and park bits and its parity, outside
-//! the line resets and JTAG-to-SWD selection sequences, which are masked. Recognition looks a
-//! bounded number of rises ahead, so a transfer is emitted once the rises after it are held, or at
-//! a gap or the end of input, where the whole transfers the lookahead holds are framed. One that is
-//! cut there is dropped, with the rest: its bits begin no other transfer. Nor do those of a selection
-//! sequence that is cut there.
+//! the line resets and JTAG-to-SWD selection sequences, which are masked. It is emitted as soon as
+//! the lines have told all of it: at its last rise, or where the target drove last, at the first
+//! change of either line after that. Two things hold it back. The bits of a selection sequence can
+//! read as a request, so one among bits that have so far been a sequence's waits for the sequence to
+//! end or to turn out another. And where known input starts, it may start inside a transfer, whose
+//! bits can read as requests too. So one that begins before the longest transfer could have ended
+//! waits for the transfers after it, unless the line was idle or reset before it: `Link::in_step`.
+//!
+//! At a gap or the end of input the whole transfers held are framed. One that is cut there is
+//! dropped, with the rest: its bits begin no other transfer. Nor do those of a selection sequence
+//! that is cut there.
 //!
 //! The DP's link state is followed from its own writes (ADIv5.2, B2.2 and B4.2): SELECT's
 //! DPBANKSEL (bits 3:0), then at DP address 0x4 under bank 0 CTRL/STAT's ORUNDETECT (bit 0) and
@@ -48,8 +54,8 @@
 use escapement_tickwave_decode::{
     Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element, ElementType, Factory,
     FieldDecl, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl, LinkId, LinkTo, Measure,
-    Notation, Out, PortDecl, Reason, Ref, Role, Schema, SeqId, Setting, SettingDecl, SettingId,
-    Span, Status, Tick, TickLength, Val, field, name, seq,
+    Notation, Out, PortDecl, Reason, Ref, Refusal, Role, Schema, SeqId, Setting, SettingDecl,
+    SettingId, Span, Status, Tick, TickLength, Val, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -371,23 +377,44 @@ pub fn factory() -> Factory {
     Factory::edges::<Swd>()
 }
 
-/// Rises held past a candidate before it is framed, and the most held.
-const LOOKAHEAD: usize = 160;
-const HELD: usize = LOOKAHEAD + 52;
 /// The rises of the longest transfer, at a turnaround of four cycles.
 const RISES_AT_MOST: usize = 52;
 
-/// Masked sequences: the bits, their length, how many bits before and after they mask, and
-/// whether they follow a line reset. A line reset itself is told by its ones.
-const MASKED: [(u128, usize, usize, u8, bool); 4] = [
-    (0x19BC0EA2E3DDAFE986852D956209F392, 128, 8, 12, false),
-    (0x33BBBBBA, 31, 5, 0, false),
-    (0xE3BC, 16, 0, 0, true),
-    (0xE79E, 16, 0, 0, true),
+/// Masked sequences: the bits, first sent lowest, their length, how many bits after them they mask,
+/// and whether they follow a line reset. A line reset itself is told by its ones.
+const MASKED: [(u128, u8, u8, bool); 4] = [
+    (0x19BC0EA2E3DDAFE986852D956209F392, 128, 12, false),
+    (0x33BBBBBA, 31, 0, false),
+    (0xE3BC, 16, 0, true),
+    (0xE79E, 16, 0, true),
 ];
 
-/// The fewest bits of a masked sequence that tell it where the input's end cuts it.
-const TELLS_A_CUT_ONE: usize = 9;
+/// The last 16 bits of each, which tell them apart.
+const ENDS: [u16; MASKED.len()] = {
+    let mut ends = [0; MASKED.len()];
+    let mut k = 0;
+    while k < ends.len() {
+        ends[k] = (MASKED[k].0 >> (MASKED[k].1 - 16)) as u16;
+        k += 1;
+    }
+    ends
+};
+
+/// The bits of the longest.
+const BITS_AT_MOST: u8 = 128;
+
+/// The fewest bits of a masked sequence that tell it before it ends. Any request that reads out of
+/// one, with its acknowledge, takes in this many.
+const TELLS: u8 = 9;
+
+/// Low bits in a row before a request, from where known input starts, that show the line idle there.
+const IDLE_BITS: u8 = 8;
+/// High bits in a row that no request holds, so the line is let go or being reset.
+const HIGH: usize = 8;
+/// Low bits in a row that no transfer's data and what follows it hold.
+const LOW: usize = 50;
+/// The transfers that have to follow one in step for it to stand where known input starts.
+const FOLLOW: usize = 2;
 
 /// A clock's rise: the bit it samples, and what the lines did before the next.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -433,6 +460,45 @@ impl Transfer {
     fn rises(&self) -> usize {
         rises(self.data_phase, self.turnaround)
     }
+
+    /// Whether its acknowledge and its data's parity are ones a transfer without errors on the wire
+    /// has. No response is one: the target may be absent.
+    fn is_sound(&self) -> bool {
+        match self.ack {
+            1 => self.parity == Some(true),
+            ack => matches!(ack, 2 | 4 | 7),
+        }
+    }
+
+    /// Whether the probe drives its last bit. Else what the line does after the last rise is part of
+    /// it: whether the probe has it back before the clock falls.
+    fn probe_ends(&self) -> bool {
+        self.data_phase && !self.read
+    }
+}
+
+/// What the rises from one on are.
+enum Framed {
+    /// They begin no transfer.
+    No,
+    /// They may begin one, or do, and hold it in part. The rises it takes, as far as they tell.
+    Part {
+        rises: usize,
+        probe_ends: bool,
+    },
+    Whole(Transfer),
+}
+
+/// How the transfers read one after another from a rise on go together.
+enum Chain {
+    /// None begins there, or the input ends before it does.
+    No,
+    /// Too few rises are held to say.
+    Open,
+    /// The bits after one of them begin no request.
+    Broken,
+    /// Each is followed as a transfer is. Whether each is sound.
+    Stands(bool),
 }
 
 fn rises(data_phase: bool, turnaround: usize) -> usize {
@@ -452,6 +518,31 @@ struct Run {
     unseen: bool,
 }
 
+/// The DP's link state, which its own writes set.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct Dp {
+    turnaround: u8,
+    /// CTRL/STAT.ORUNDETECT, as the last write to it left it.
+    orundetect: bool,
+    /// SELECT.DPBANKSEL, as the last SELECT write left it; None before one.
+    bank: Option<u8>,
+}
+
+impl Dp {
+    /// Follows transfer `t` where it is an OK write to the DP whose data's parity held.
+    fn follow(&mut self, t: &Transfer) {
+        let (1, false, false, Some(w), Some(true)) = (t.ack, t.ap, t.read, t.word, t.parity) else {
+            return;
+        };
+        match (t.address, self.bank) {
+            (0x8, _) => self.bank = Some((w & 0xF) as u8),
+            (0x4, Some(0)) => self.orundetect = w & 1 == 1,
+            (0x4, Some(1)) => self.turnaround = (w >> 8 & 3) as u8 + 1,
+            _ => {}
+        }
+    }
+}
+
 /// What the wire so far leaves SWD: the rises it has still to frame, and the DP's link state.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Link {
@@ -462,15 +553,30 @@ pub struct Link {
     high: u8,
     /// Where the rises start being continuous: the run's start or a gap's end.
     floor: Tick,
-    /// The last bits held, the newest in the top bit, and how many bits to come are masked.
-    #[serde(skip)]
+    /// The last bits, the newest in the top bit, how many of them known input has given, and how many
+    /// came since the last line reset's ones: 0 where none did. Each count stops at the longest
+    /// sequence's bits.
     recent: u128,
+    known: u8,
+    since_reset: u8,
+    /// How many bits to come are masked.
     after: u8,
-    turnaround: u8,
-    /// CTRL/STAT.ORUNDETECT, as the last write to it left it.
-    orundetect: bool,
-    /// SELECT.DPBANKSEL, as the last SELECT write left it; None before one.
-    bank: Option<u8>,
+    /// How many of the first rises held may be inside a transfer that known input starts in: 0 once
+    /// one has been framed or the line was reset.
+    doubt: u8,
+    /// The low bits let go since known input started, to `IDLE_BITS`; None once a high one was.
+    idle: Option<u8>,
+    /// The fewest rises to hold before more can be told of the first. A state read back asks at
+    /// once, to no effect.
+    #[serde(skip)]
+    wants: usize,
+    /// Whether the clock's fall or SWDIO's change after the last rise but one of those tells it too.
+    #[serde(skip)]
+    wants_end: bool,
+    /// How many rises came since the last masked one.
+    #[serde(skip)]
+    unmasked: usize,
+    dp: Dp,
     /// The run of WAITs open: the last transfer was a WAIT.
     run: Option<Run>,
     /// Whether a transfer was framed since the start or the last gap.
@@ -491,7 +597,7 @@ impl EdgeDecoder for Swd {
 
     fn definition() -> Definition {
         Definition::new("swd", 1, schema())
-            .with_versions(5, 5)
+            .with_versions(6, 6)
             .with_ports([
                 PortDecl::new("SWCLK").about("The clock. SWDIO is read at each of its rises."),
                 PortDecl::new("SWDIO")
@@ -510,12 +616,12 @@ impl EdgeDecoder for Swd {
             ])
     }
 
-    fn bind(b: &Bound) -> Self {
-        Self {
-            turnaround: b.int(TURNAROUND).map_or(1, |t| t.clamp(1, 4) as u8),
-            orundetect: b.flag(ORUNDETECT).unwrap_or(false),
+    fn bind(b: &Bound) -> Result<Self, Refusal> {
+        Ok(Self {
+            turnaround: b.int(TURNAROUND)?.clamp(1, 4) as u8,
+            orundetect: b.flag(ORUNDETECT)?,
             tick: b.tick(),
-        }
+        })
     }
 
     fn start(&self, from: Option<Tick>) -> Link {
@@ -525,10 +631,19 @@ impl EdgeDecoder for Swd {
             high: 0,
             floor: from.unwrap_or(0),
             recent: 0,
+            known: 0,
+            since_reset: 0,
             after: 0,
-            turnaround: self.turnaround,
-            orundetect: self.orundetect,
-            bank: None,
+            doubt: RISES_AT_MOST as u8,
+            idle: Some(0),
+            wants: 0,
+            wants_end: false,
+            unmasked: 0,
+            dp: Dp {
+                turnaround: self.turnaround,
+                orundetect: self.orundetect,
+                bank: None,
+            },
             run: None,
             framed: false,
         }
@@ -540,13 +655,9 @@ impl EdgeDecoder for Swd {
 
     #[inline]
     fn edge(&self, s: &mut Link, e: &Edge, out: &mut Out<'_>) {
-        if e.rose(SWCLK) {
+        let rose = e.rose(SWCLK);
+        if rose {
             s.push(e.at, e.before(SWDIO));
-            if s.rises.len() >= HELD
-                && let Some(t) = s.next(false)
-            {
-                self.transfer(s, &t, out);
-            }
         }
         // Of a tick's changes, SWCLK's come first.
         if e.changed(SWDIO)
@@ -555,13 +666,21 @@ impl EdgeDecoder for Swd {
         {
             (r.change, r.late) = (Some(e.at), !e.after(SWCLK));
         }
+        let tells = match rose {
+            true => s.rises.len() >= s.wants,
+            false => s.wants_end && s.rises.len() + 1 >= s.wants,
+        };
+        if tells {
+            while let Some(t) = s.next(false, !e.after(SWCLK)) {
+                self.transfer(s, &t, out);
+            }
+        }
     }
 
-    /// The whole transfers the lookahead holds are framed, and one the end cuts is dropped. Gives
-    /// where that one starts, or a request cut part-way that the bits held can still begin.
+    /// The whole transfers held are framed, and one the end cuts is dropped. Gives where that one
+    /// starts, or a request cut part-way that the bits held can still begin.
     fn cut(&self, s: &mut Link, cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
-        s.mask_a_cut_one();
-        while let Some(t) = s.next(true) {
+        while let Some(t) = s.next(true, true) {
             self.transfer(s, &t, out);
         }
         let partial = (!s.rises.is_empty()).then(|| s.partial_start());
@@ -576,6 +695,8 @@ impl EdgeDecoder for Swd {
         }
         s.rises.clear();
         (s.before, s.high, s.after, s.framed) = (None, 0, 0, false);
+        (s.recent, s.known, s.since_reset, s.wants) = (0, 0, 0, 0);
+        (s.doubt, s.idle) = (RISES_AT_MOST as u8, Some(0));
         partial
     }
 
@@ -588,8 +709,11 @@ impl EdgeDecoder for Swd {
     }
 
     fn restore(&self, s: &mut Link) -> Result<(), &'static str> {
-        if !(1..=4).contains(&s.turnaround) {
+        if !(1..=4).contains(&s.dp.turnaround) {
             return Err("a turnaround outside 1 to 4");
+        }
+        if s.known.max(s.since_reset) > BITS_AT_MOST {
+            return Err("more of the last bits than it holds");
         }
         // The periods between rises are added and multiplied, which only their order bounds.
         if !s.rises.iter().is_sorted_by_key(|r| r.at) {
@@ -599,15 +723,26 @@ impl EdgeDecoder for Swd {
         for r in &mut s.rises {
             high = run_of(high, r.level);
             r.run = high;
-            s.recent = recent(s.recent, r.level);
         }
+        s.wants_end = true;
+        s.unmasked = s.rises.iter().rev().take_while(|r| !r.masked).count();
         Ok(())
     }
 }
 
-/// The last bits, `level` the newest.
-fn recent(before: u128, level: bool) -> u128 {
-    before >> 1 | u128::from(level) << 127
+/// How many of the `last` bits each place takes to the newest where the first `TELLS` bits of the
+/// sequence `BITS` are.
+fn begins<const BITS: u128>(last: u128) -> impl Iterator<Item = u8> {
+    let mut places = u128::MAX;
+    for k in 0..TELLS {
+        let same = if BITS >> k & 1 != 0 { last } else { !last };
+        places &= same >> k;
+    }
+    std::iter::from_fn(move || {
+        let at = (places != 0).then(|| places.trailing_zeros() as u8)?;
+        places &= places - 1;
+        Some(BITS_AT_MOST - at)
+    })
 }
 
 /// The high bits in a row that a bit at `level` ends, after a bit that ended `before` of them.
@@ -628,57 +763,81 @@ impl Link {
     }
 
     fn push(&mut self, at: Tick, level: bool) {
+        let high = self.high_before(self.rises.len());
         self.rises.push_back(Rise {
             at,
             level,
             masked: self.after > 0,
             change: None,
             late: false,
-            run: run_of(self.high_before(self.rises.len()), level),
+            run: run_of(high, level),
         });
+        self.unmasked = if self.after > 0 { 0 } else { self.unmasked + 1 };
         self.after = self.after.saturating_sub(1);
-        self.recent = recent(self.recent, level);
-        // The newest 16 bits tell the four apart, so at most one is there.
-        let found = (MASKED.iter()).find(|m| self.recent >> (128 - m.1) == m.0);
-        if let Some(&sequence) = found {
-            self.mask(sequence);
+        self.recent = self.recent >> 1 | u128::from(level) << 127;
+        if self.known < BITS_AT_MOST {
+            self.known += 1;
+        }
+        if high >= 50 {
+            self.since_reset = u8::from(!level);
+        } else if (1..BITS_AT_MOST).contains(&self.since_reset) {
+            self.since_reset += 1;
+        }
+        if ENDS.contains(&((self.recent >> 112) as u16)) {
+            self.mask();
         }
     }
 
-    /// Masks a sequence the last bits end, where the rises held have it whole.
+    /// Masks the sequence that the last bits end, where one is there: what the rises held have of it.
     #[cold]
-    fn mask(&mut self, (_, len, before, after, reset): (u128, usize, usize, u8, bool)) {
-        let n = self.rises.len();
-        if n < len || reset && self.high_before(n - len) < 50 {
-            return;
+    fn mask(&mut self) {
+        let found = MASKED.iter().find(|m| self.recent >> (128 - m.1) == m.0);
+        if let Some(&(_, len, after, reset)) = found
+            && self.may_hold(len, reset)
+        {
+            let from = self.rises.len().saturating_sub(len.into());
+            self.rises.range_mut(from..).for_each(|b| b.masked = true);
+            self.after = self.after.max(after);
+            self.unmasked = 0;
         }
-        let from = (n - len).saturating_sub(before);
-        self.rises.range_mut(from..n).for_each(|b| b.masked = true);
-        self.after = self.after.max(after);
     }
 
-    /// Masks what the rises held have of a sequence that the input's end cuts, where the ones that
-    /// come before it are there. Whole, it would be masked, but a part can read as a transfer.
-    #[cold]
-    fn mask_a_cut_one(&mut self) {
-        let held = self.rises.len();
-        for (bits, len, before, _, reset) in MASKED {
-            let part = (TELLS_A_CUT_ONE..len.min(held + 1)).rev().find(|&n| {
-                self.recent >> (128 - n) == bits & ((1 << n) - 1)
-                    && usize::from(self.high_before(held - n)) >= before
-            });
-            if let Some(n) = part {
-                self.mask((bits, n, before, 0, reset));
-            }
+    /// Whether the last `n` bits are where a masked sequence can be: known input gave them all, and
+    /// they came right after a line reset where it follows one.
+    fn may_hold(&self, n: u8, reset: bool) -> bool {
+        match reset {
+            true => self.since_reset == n,
+            false => self.known >= n,
         }
+    }
+
+    /// Whether any of the first `n` rises held is among the last bits where those have so far been a
+    /// masked sequence's.
+    fn in_a_sequence(&self, n: usize) -> bool {
+        let since = self.rises.len().saturating_sub(n);
+        let may = |n: u8, (bits, len, _, reset): (u128, u8, u8, bool)| {
+            (TELLS..len).contains(&n)
+                && usize::from(n) > since
+                && self.recent >> (BITS_AT_MOST - n) == bits & !(u128::MAX << n)
+                && self.may_hold(n, reset)
+        };
+        // One after a line reset can only have begun where that ended, and another wherever its first
+        // bits are among the last.
+        let [alert, dormant, swj @ ..] = MASKED;
+        swj.into_iter().any(|m| may(self.since_reset, m))
+            || begins::<{ MASKED[0].0 }>(self.recent).any(|n| may(n, alert))
+            || begins::<{ MASKED[1].0 }>(self.recent).any(|n| may(n, dormant))
     }
 
     /// Lets the first rise go, which begins no request. One of a line reset's ones sets the
     /// turnaround back to one cycle (DLCR.TURNROUND resets to 0b00).
     fn pass(&mut self) {
+        let low = self.rises.front().is_some_and(|r| !r.level);
+        self.idle = self.idle.filter(|_| low).map(|n| IDLE_BITS.min(n + 1));
+        self.doubt = self.doubt.saturating_sub(1);
         self.let_go(1);
         if self.high >= 50 {
-            self.turnaround = 1;
+            (self.dp.turnaround, self.doubt) = (1, 0);
         }
     }
 
@@ -689,83 +848,196 @@ impl Link {
         }
     }
 
-    /// The first transfer among the rises held, which then begin with its own: once enough are held
-    /// to be sure of it, or where the input `ends`. None there where they hold no whole one: they
-    /// then begin with the transfer or the request that the end cuts, or none are left.
-    fn next(&mut self, ends: bool) -> Option<Transfer> {
-        loop {
-            if !ends && self.rises.len() < HELD {
+    /// The first transfer among the rises held, which then begin with its own: once the lines have
+    /// told all of it, or where the input `ends`. `fell` says whether the clock has fallen since the
+    /// last rise. None there where they hold no whole one: they then begin with the transfer or the
+    /// request that the end cuts, or none are left.
+    fn next(&mut self, ends: bool, fell: bool) -> Option<Transfer> {
+        while !self.rises.is_empty() {
+            let held = self.rises.len();
+            if !ends && held < self.header() {
+                (self.wants, self.wants_end) = (self.header(), false);
                 return None;
             }
-            let trn = usize::from(self.turnaround);
-            let (ack_at, header) = (8 + trn, 11 + trn);
-            let b = &self.rises;
-            if b.len() < header {
-                while !self.rises.is_empty() && !self.may_begin_a_request() {
-                    self.pass();
-                }
-                return None;
-            }
-            let valid = b[0].level
-                && !b[6].level
-                && b[7].level
-                && (b[1].level ^ b[2].level ^ b[3].level ^ b[4].level) == b[5].level
-                && (0..8).all(|i| b[i].run < 50)
-                && (0..header).all(|i| !b[i].masked);
-            if !valid {
+            let framed = self.framed(0, self.dp);
+            // Bits that have been a sequence's to the input's end are taken for one.
+            if matches!(framed, Framed::No) || ends && self.in_a_sequence(self.header()) {
                 self.pass();
                 continue;
             }
-            let ack = (0..3).fold(0, |v, k| v | u8::from(b[ack_at + k].level) << k);
-            let data_phase = ack == 1 || self.orundetect && matches!(ack, 2 | 4);
-            // The rises after its header are its own, as they are where the rest of it is held: a
-            // request among them is data.
-            if b.len() < rises(data_phase, trn) {
+            let t = match framed {
+                Framed::Whole(t) => t,
+                Framed::Part { rises, probe_ends } => {
+                    self.wants = rises + usize::from(!probe_ends);
+                    self.wants_end = !probe_ends;
+                    return None;
+                }
+                Framed::No => continue,
+            };
+            // Only another rise tells more, but for what the last one's period does.
+            (self.wants, self.wants_end) = (held + 1, false);
+            if self.doubt > 0 && self.idle != Some(IDLE_BITS) {
+                let first = self.in_step(ends)?;
+                (0..first).for_each(|_| self.pass());
+                self.doubt = 0;
+                continue;
+            }
+            let n = t.rises();
+            if !t.probe_ends() && !fell && held == n && self.rises[n - 1].change.is_none() {
+                self.wants_end = true;
                 return None;
             }
-            let read = b[2].level;
-            let data_at = header + if read { 0 } else { trn };
-            // A WAIT or FAULT read's data cycles are undriven, so they hold no word.
-            let word = (ack == 1 || data_phase && !read)
-                .then(|| (0..32).fold(0u32, |v, k| v | u32::from(b[data_at + k].level) << k));
-            let parity = word.map(|w| (w.count_ones() % 2 == 1) == b[data_at + 32].level);
-            return Some(Transfer {
-                ap: b[1].level,
-                read,
-                address: (u8::from(b[3].level) | u8::from(b[4].level) << 1) * 4,
-                ack,
-                word,
-                parity,
-                turnaround: trn,
-                data_phase,
-            });
+            if !ends && self.in_a_sequence(self.header()) {
+                return None;
+            }
+            return Some(t);
+        }
+        self.wants = 0;
+        None
+    }
+
+    /// The rises of a request and its acknowledge.
+    fn header(&self) -> usize {
+        11 + usize::from(self.dp.turnaround)
+    }
+
+    /// The first of the rises held whose transfer is one, where known input may have started inside
+    /// one: the first held is a whole transfer's, as its bits read. None while the rises to come can
+    /// tell.
+    ///
+    /// The bits of a transfer that known input starts in can read as another's, but what follows that
+    /// one is then seldom a request. So this is the first from which `FOLLOW` more transfers follow in
+    /// step, all sound, or nothing after it speaks against it. One that only idle bits come before
+    /// needs no soundness, as it likely shows a real error. Where there is no such one, it is the
+    /// first that nothing speaks against, sound or not, and else the first.
+    fn in_step(&self, ends: bool) -> Option<usize> {
+        let (mut open, mut unsound) = (false, None);
+        let mut idle = self.idle.is_some();
+        for k in 0..usize::from(self.doubt) {
+            let Some(r) = self.rises.get(k) else {
+                open |= !ends;
+                break;
+            };
+            match self.chain(k, ends) {
+                Chain::No | Chain::Broken => {}
+                Chain::Open => open = true,
+                Chain::Stands(sound) if sound || idle => return (!open).then_some(k),
+                Chain::Stands(_) => unsound = unsound.or(Some(k)),
+            }
+            idle &= !r.level;
+        }
+        (!open).then(|| unsound.unwrap_or(0))
+    }
+
+    /// How the transfers read from the `k`th rise held go together.
+    fn chain(&self, mut k: usize, ends: bool) -> Chain {
+        let held = self.rises.len();
+        let (mut dp, mut sound) = (self.dp, true);
+        let undecided = |sound| match ends {
+            true => Chain::Stands(sound),
+            false => Chain::Open,
+        };
+        for follows in 0..=FOLLOW {
+            match self.framed(k, dp) {
+                Framed::Whole(t) => {
+                    sound &= t.is_sound();
+                    dp.follow(&t);
+                    k += t.rises();
+                }
+                Framed::No if follows == 0 => return Chain::No,
+                Framed::No => return Chain::Broken,
+                Framed::Part { .. } if ends && follows == 0 => return Chain::No,
+                Framed::Part { .. } => return undecided(sound),
+            }
+            // The line is low until the next request, or high where nobody asks for one.
+            let run = |from: usize, level: bool| {
+                (self.rises.range(from..))
+                    .take_while(|r| r.level == level)
+                    .count()
+            };
+            let low = run(k, false);
+            k += low;
+            let high = run(k, true);
+            if low >= LOW || high >= HIGH || self.rises.get(k).is_some_and(|r| r.masked) {
+                break;
+            }
+            if k + high == held {
+                return undecided(sound);
+            }
+        }
+        Chain::Stands(sound)
+    }
+
+    /// What the rises held are from the `k`th on, with the link as `dp` has it.
+    fn framed(&self, k: usize, dp: Dp) -> Framed {
+        let trn = usize::from(dp.turnaround);
+        let (ack_at, header) = (8 + trn, 11 + trn);
+        let held = self.rises.len().saturating_sub(k);
+        let bits = self.bits(k);
+        let bit = |i: usize| bits >> i & 1 != 0;
+        // The high bits in a row where it begins; the stop bit ends them.
+        let high = usize::from(self.high_before(k)) + bits.trailing_ones() as usize;
+        let begins = (held > 0 && bit(0))
+            && (held <= 6 || !bit(6))
+            && (held <= 7 || bit(7))
+            && (held <= 5 || (bits >> 1 & 0xF).count_ones() % 2 == u32::from(bit(5)))
+            && high < 50
+            && (self.unmasked >= held || self.rises.range(k..).take(header).all(|r| !r.masked));
+        if !begins {
+            return Framed::No;
+        }
+        if held < header {
+            return Framed::Part {
+                rises: header,
+                probe_ends: true,
+            };
+        }
+        let read = bit(2);
+        let ack = (bits >> ack_at & 7) as u8;
+        let data_phase = ack == 1 || dp.orundetect && matches!(ack, 2 | 4);
+        // The rises after its header are its own, as they are where the rest of it is held: a
+        // request among them is data.
+        let rises = rises(data_phase, trn);
+        if held < rises {
+            return Framed::Part {
+                rises,
+                probe_ends: data_phase && !read,
+            };
+        }
+        let data_at = header + if read { 0 } else { trn };
+        // A WAIT or FAULT read's data cycles are undriven, so they hold no word.
+        let word = (ack == 1 || data_phase && !read).then(|| (bits >> data_at) as u32);
+        let parity = word.map(|w| (w.count_ones() % 2 == 1) == bit(data_at + 32));
+        Framed::Whole(Transfer {
+            ap: bit(1),
+            read,
+            address: (bits >> 3 & 3) as u8 * 4,
+            ack,
+            word,
+            parity,
+            turnaround: trn,
+            data_phase,
+        })
+    }
+
+    /// The bits of the rises held from the `k`th on, the first the lowest, as many as the longest
+    /// transfer's at least.
+    #[inline]
+    fn bits(&self, k: usize) -> u64 {
+        let held = self.rises.len().saturating_sub(k);
+        match held {
+            0 => 0,
+            1..=128 => (self.recent >> (128 - held)) as u64,
+            _ => (self.rises.range(k..).take(RISES_AT_MOST).rev())
+                .fold(0, |bits, r| bits << 1 | u64::from(r.level)),
         }
     }
 
-    /// Whether the rises held, fewer than a request and its acknowledge take, can still begin one.
-    fn may_begin_a_request(&self) -> bool {
-        let b = &self.rises;
-        b.front().is_some_and(|r| r.level)
-            && b.iter().take(8).all(|r| r.run < 50)
-            && !b.iter().any(|r| r.masked)
-            && (b.len() < 6 || (b[1].level ^ b[2].level ^ b[3].level ^ b[4].level) == b[5].level)
-            && b.get(6).is_none_or(|r| !r.level)
-            && b.get(7).is_none_or(|r| r.level)
-    }
-
-    /// Lets go of the rises transfer `t` took, and follows the DP's link state where it is an OK
-    /// write to the DP whose data's parity held.
+    /// Lets go of the rises transfer `t` took, and follows the DP's link state.
     fn take(&mut self, t: &Transfer) {
         self.let_go(t.rises());
-        let (1, false, false, Some(w), Some(true)) = (t.ack, t.ap, t.read, t.word, t.parity) else {
-            return;
-        };
-        match (t.address, self.bank) {
-            (0x8, _) => self.bank = Some((w & 0xF) as u8),
-            (0x4, Some(0)) => self.orundetect = w & 1 == 1,
-            (0x4, Some(1)) => self.turnaround = (w >> 8 & 3) as u8 + 1,
-            _ => {}
-        }
+        self.doubt = 0;
+        self.dp.follow(t);
     }
 
     /// The earliest a transfer from the first rise held can start: the midpoint with the rise
@@ -1072,7 +1344,7 @@ mod tests {
     fn a_state_holds_a_turnaround_swd_has_and_its_rises_in_order() {
         let restores = |turnaround, ats: &[Tick]| {
             let mut link = SWD.start(None);
-            link.turnaround = turnaround;
+            link.dp.turnaround = turnaround;
             ats.iter().for_each(|&at| link.push(at, true));
             SWD.restore(&mut link).is_ok()
         };
@@ -1088,7 +1360,7 @@ mod tests {
                 link.push(i as Tick, v == 1);
             }
             let mut whole = 0;
-            while let Some(t) = link.next(true) {
+            while let Some(t) = link.next(true, true) {
                 link.take(&t);
                 whole += 1;
             }

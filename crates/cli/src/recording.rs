@@ -8,8 +8,12 @@ use anyhow::{Context, Result, bail};
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::MAGIC;
 
-/// The recording at `path`, open, its length, and its footer, read from its end.
+use crate::input::{READS_RECORDINGS, needs_recording};
+
+/// The recording at `path`, open, its length, and its footer, read from its end. A capture there is
+/// refused with the command that converts it.
 pub fn read_footer(path: &Path) -> Result<(fs::File, u64, Footer)> {
+    needs_recording(path, READS_RECORDINGS)?;
     let mut file = fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
     let (len, footer) = footer_of(&mut file, path)?;
     Ok((file, len, footer))

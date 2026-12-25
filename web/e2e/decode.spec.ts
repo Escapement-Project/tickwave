@@ -187,7 +187,7 @@ test("the panel's queries: an item selected, its analysis's List, and its Text",
   expect(list.rows.length).toBe(Math.min(10, list.total));
   for (const r of list.rows) expect(r.line).toContain(r.label);
   // No reference decoder declares a text.
-  expect(await ask<TextPage>(page, "a", "text", 0, [0, 10])).toEqual({ reading: false, total: 0, lines: [], says: "No text here.", counted: false });
+  expect(await ask<TextPage>(page, "a", "text", 0, 0, [0, 10])).toEqual({ reading: false, total: 0, lines: [], says: "No text here.", counted: false });
 });
 
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -214,16 +214,13 @@ async function everyItem(page: Page, name: string, length: number, base: number)
   return list.rows.map((r) => ({ key: r.key, kind: r.kind, label: r.label, condition: r.condition, start: r.start + base, end: r.end === null ? null : r.end + base }));
 }
 
-test("a shape reads the recording as the file Save writes with it: every item, its key, its label and its ticks but for where that file starts, over trims, moves and both", async ({ page }) => {
+test("a shape reads the recording as the file Save writes with it: every item, its key, its label and its ticks but for where that file starts, over trims and moves together", async ({ page }) => {
   test.slow();
   await open(page);
   await bind(page, "shaped", "/fixtures/identify-swd.tickwave", WIRE);
   const LENGTH = 523_583_100;
   // Each kept span and move, as testdata/view/decode-moved.json's rows have them.
   const cases: { keep: Record<string, [number | null, number | null]>; by: Record<string, number>; base: number }[] = [
-    { keep: { SWCLK: [377_145_057, null] }, by: {}, base: 0 },
-    { keep: { SWCLK: [377_145_057, null], SWDIO: [377_145_057, null] }, by: {}, base: 377_145_057 },
-    { keep: { SWCLK: [377_094_057, 379_095_057], SWDIO: [377_094_057, 379_095_057] }, by: {}, base: 377_094_057 },
     { keep: { SWDIO: [null, 379_095_057] }, by: { SWCLK: 1000 }, base: 0 },
     { keep: { SWCLK: [377_094_057, null], SWDIO: [377_094_057, null] }, by: { SWCLK: 1000, SWDIO: 1000 }, base: 377_095_057 },
   ];

@@ -168,6 +168,9 @@ fn gap_bounds(gaps: &[Gap], map: &Mapping, out: &mut Vec<Boundary>) {
     }
 }
 
+/// A bound's tick on the timeline, and the level from there; None where it isn't known.
+pub(super) type At = (i64, Option<bool>);
+
 impl DigitalCursor {
     /// Digital channel `channel`'s source, and where a finished file's channel ends on the source's
     /// timeline: what `source` and `end` say of a cursor on it, read from the header alone.
@@ -770,6 +773,68 @@ impl DigitalCursor {
         Ok(Batch { taken, reached })
     }
 
+    /// Whether its channel is as the file has it, and the file is finished: neither moved, trimmed
+    /// nor still written.
+    pub(super) fn is_plain(&self, rec: &Recording) -> bool {
+        self.shift == 0 && self.cut.is_none() && matches!(rec.store, Store::Finished(_))
+    }
+
+    /// Holds the block with its next edge. False where there is none.
+    pub(super) fn hold_next(
+        &mut self,
+        rec: &Recording,
+        budget: &Budget,
+        cancel: &AtomicBool,
+    ) -> Result<bool, Error> {
+        if !self.pos.revision.same_recording(rec.revision) {
+            return Err(Error::OtherRecording);
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
+        if (self.pos.held.as_ref()).is_some_and(|h| edge_in(h, self.pos.next).is_some()) {
+            return Ok(true);
+        }
+        let mut p = self.pos.clone();
+        let next = self.peek(rec, &mut p, budget, cancel)?;
+        self.pos = p;
+        Ok(next.is_some())
+    }
+
+    /// The source ticks of its next edges, those of the block it holds that come before its next
+    /// bound, and that bound on the source's timeline with the level from there. No bound where the
+    /// next block's edges may come before it. `done` says there is no next edge.
+    pub(super) fn held_edges(
+        &mut self,
+        rec: &Recording,
+        done: bool,
+        cancel: &AtomicBool,
+    ) -> Result<(&[i64], Option<At>), Error> {
+        let mut p = self.pos.clone();
+        let bound = self.bound(rec, &mut p, &mut false, cancel)?;
+        self.pos = p;
+        let ticks = match (&self.pos.held, done) {
+            (Some(h), false) => ticks_from(h, self.pos.next),
+            _ => &[],
+        };
+        let before = bound.map_or(ticks.len(), |b| {
+            ticks.partition_point(|&s| s < b.source_tick)
+        });
+        let known = done || before < ticks.len();
+        let bound = bound.filter(|_| known);
+        Ok((
+            &ticks[..before],
+            bound.map(|b| (self.timeline(b.source_tick), b.level)),
+        ))
+    }
+
+    /// Goes past so many edges, and its next bound where `bound`, to where its level is `level`.
+    pub(super) fn pass(&mut self, edges: usize, level: Option<bool>, bound: bool) {
+        self.pos.next += edges as u64;
+        self.pos.level = level;
+        self.pos.boundary += usize::from(bound);
+    }
+
     /// Edge `p.next`'s source tick and axis tick, moving `p` to its block; None past the last.
     fn peek(
         &self,
@@ -833,6 +898,18 @@ impl DigitalCursor {
         }
         Ok(p.bounds.get(p.boundary).copied())
     }
+}
+
+/// The source ticks of the edges `h` holds from edge `next` on.
+fn ticks_from(h: &Held, next: u64) -> &[i64] {
+    let BlockChannel::Digital { edges, source, .. } = &h.block.data else {
+        return &[];
+    };
+    let ticks = source.as_deref().unwrap_or(edges);
+    let from = next
+        .checked_sub(h.first)
+        .and_then(|k| usize::try_from(k).ok());
+    from.and_then(|k| ticks.get(k..)).unwrap_or_default()
 }
 
 /// Edge `next`'s source tick and axis tick, where `h` holds it.

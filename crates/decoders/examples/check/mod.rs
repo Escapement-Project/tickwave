@@ -7,7 +7,7 @@ pub mod rows;
 
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Cut, Definition, Factory, Got, Host, InputSpec, Item, KindDecl, KindId,
-    Mode, Out, Schema, StackedDecoder, Status, Tick, UpstreamDecl, Value, name,
+    Mode, Out, Refusal, Schema, StackedDecoder, Status, Tick, UpstreamDecl, Value, name,
 };
 use escapement_tickwave_decoders::jtag;
 use escapement_tickwave_view::Recording;
@@ -219,8 +219,8 @@ impl StackedDecoder for ZeroBits {
             .with_inputs([paths])
     }
 
-    fn bind(_: &Bound) -> Self {
-        Self
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
     }
 
     fn start(&self, _: Option<Tick>) -> Passed {

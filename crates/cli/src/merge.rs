@@ -12,13 +12,14 @@ use escapement_tickwave_import::input::map;
 use escapement_tickwave_import::merge;
 use tracing::{info, warn};
 
+use crate::input::{READS_RECORDINGS, needs_recording};
 use crate::output::write_atomically;
 use crate::progress::Bars;
-use crate::recording::{is_recording, read_footer};
+use crate::recording::read_footer;
 use crate::sidecar::{
     read_sidecar, reported, resolve_bundled, resolve_sidecar, say_later_merged, sidecar_beside,
 };
-use crate::words::blocks;
+use crate::words::{channels_of, say_details, seconds, size};
 use crate::{Given, MergeArgs, TARGET, check, record};
 
 /// Merges the recordings `args` names with its settings, and opens the merge where it says to.
@@ -99,11 +100,7 @@ fn stem_of(path: &Path) -> String {
 /// The recording at `path` for a merge, with its bundled sidecar, or else the one beside it, as
 /// `tickwave open` finds one. The caller says which file a failure is about.
 fn merge_input(path: &Path) -> Result<merge::Input> {
-    let input = map(path)?;
-    if !is_recording(path) {
-        bail!("it isn't a tickwave recording: convert a capture with `tickwave convert` first");
-    }
-    let mut input = merge::Input::read(input, stem_of(path))?;
+    let mut input = merge::Input::read(map(path)?, stem_of(path))?;
     let bundled = input.bundled.is_some();
     if !bundled {
         let beside = sidecar_beside(path);
@@ -249,6 +246,9 @@ pub fn merge_files(
     output: &Path,
     settings: &merge::Settings,
 ) -> Result<merge::Merged> {
+    for input in inputs {
+        needs_recording(input, READS_RECORDINGS)?;
+    }
     let started = Instant::now();
     let sidecars: Vec<PathBuf> = inputs.iter().map(|p| sidecar_beside(p)).collect();
     let reads = inputs.iter().chain(&sidecars).map(PathBuf::as_path);
@@ -288,16 +288,16 @@ pub fn merge_files(
             info!(target: TARGET, "{note}");
         }
     }
-    let len = fs::metadata(output)?.len();
+    let h = &merged.header;
     info!(
         target: TARGET,
-        "{}: {:.2} MB, {} blocks, {} in {:.1} s",
+        "{}: {}, {}, {}",
         output.display(),
-        len as f64 / 1e6,
-        blocks(&merged.header),
-        merged.header.content_id,
-        started.elapsed().as_secs_f64()
+        channels_of(h),
+        seconds(h.length, h),
+        size(fs::metadata(output)?.len())
     );
+    say_details(output, h, started);
     if let Some(files) = &merged.sidecar {
         let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
         info!(target: TARGET, "its sidecar, beside it: {}", names.join(", "));

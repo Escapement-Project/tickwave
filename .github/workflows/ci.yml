@@ -1,8 +1,9 @@
 # The test suites, on every push to main, every pull request and every group the merge queue tests:
 # the Rust workspace, the browser build with its unit and browser tests and the converter with its
-# viewer, each fuzz target over its seeds, and the copies of the design system's files. A release
-# runs it first (release.yml). The tests that need web/fixtures-local or web/dev/vendor skip here,
-# and the fuzz targets only replay their seeds.
+# viewer, each fuzz target over its seeds, and the copies of the design system's files. The web's
+# are several jobs, which share one build of the browser modules, the converter and the generated
+# fixtures, and `web` passes when each of them has. A release runs it first (release.yml). The unit
+# test that needs web/fixtures-local skips here, and the fuzz targets only replay their seeds.
 name: ci
 
 on:
@@ -80,9 +81,10 @@ jobs:
           cargo build -p escapement-tickwave-decode --target wasm32-unknown-unknown --no-default-features
           cargo build -p escapement-tickwave-present --target wasm32-unknown-unknown
 
-  web:
+  # What the web's other jobs use: the browser modules, the converter and the generated fixtures.
+  web-build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -134,24 +136,106 @@ jobs:
           path: web/fixtures/identify-swd.swd.jsonl
           if-no-files-found: error
 
-      # The viewer's tests that read the files written above, which skip in the rust job.
+      # In a tar, as an artifact's zip drops the converter's permission to run.
+      - run: tar -czf web-build.tar.gz crates/{wasm,convert-wasm,decode-wasm}/pkg target/release/tickwave web/fixtures
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-build
+          path: web-build.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  # The types, the lint and the unit tests, some of which run examples of the format's crate.
+  web-check:
+    needs: web-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TICKWAVE_CLI: ${{ github.workspace }}/target/release/tickwave
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: ./.github/actions/web-build
+
+      - working-directory: web
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+
+  # The viewer's tests that read the generated fixtures, which skip in the rust job.
+  web-viewer:
+    needs: web-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: ./.github/actions/web-build
+        with:
+          node: false
+
       - run: cargo test -p escapement-tickwave-viewer
 
-      # The browsers @playwright/test's version in package-lock.json pins.
-      - working-directory: web
-        run: npx playwright install --with-deps chromium firefox
+  # The browser tests, each browser's in as many parts as leave the parts about as long as each other.
+  web-browsers:
+    needs: web-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: chromium, part: 1, parts: 2 }
+          - { browser: chromium, part: 2, parts: 2 }
+          - { browser: firefox, part: 1, parts: 3 }
+          - { browser: firefox, part: 2, parts: 3 }
+          - { browser: firefox, part: 3, parts: 3 }
+    env:
+      TICKWAVE_CLI: ${{ github.workspace }}/target/release/tickwave
+    steps:
+      - uses: actions/checkout@v7
 
+      - uses: ./.github/actions/web-build
+
+      # The browser @playwright/test's version in package-lock.json pins.
       - working-directory: web
-        run: npm run check
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+
+      # The generated fixtures are web-build's, so this runs Playwright alone, not `npm run e2e`.
+      - working-directory: web
+        run: npx playwright test --project=${{ matrix.browser }} --shard=${{ matrix.part }}/${{ matrix.parts }}
 
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright
+          name: playwright-${{ matrix.browser }}-${{ matrix.part }}
           path: |
             web/playwright-report
             web/test-results
           if-no-files-found: ignore
+
+  # Passes when every web job has. It always runs: a required check that is skipped counts as passed.
+  web:
+    needs: [web-build, web-check, web-viewer, web-browsers]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "$RESULTS"
+          jq -e 'all(. == "success")' <<< "$RESULTS"
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
 
   # The copies of the design system's files, against a fresh build of the site repository's main:
   # the desktop crate's tokens and fonts, and the site's tokens, fonts, marks and shared files.
@@ -191,9 +275,9 @@ jobs:
             ../tickwave/site/mark.js ../tickwave/site/doc.css ../tickwave/site/doc.js \
             ../tickwave/site/search.js
 
-  # After the web job has uploaded the generated annotations, whether or not its tests then pass.
+  # After web-build has uploaded the generated annotations, whether or not its later steps pass.
   fuzz:
-    needs: web
+    needs: web-build
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45

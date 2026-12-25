@@ -15,10 +15,10 @@ First get it out of the program you captured it with:
 - **Logic 2:** click Options at the bottom right, then Export Raw Data, and choose the binary
   format. You get a folder with a file for each channel. Logic 2's own `.sal` files won't open.
 - **PulseView:** use the `.sr` session it saves. sigrok-cli writes the same kind.
-- **Anything else:** save a VCD file, which can only hold digital channels. CSV files don't open
-  yet.
-- **A recorder you built yourself:** have it write a VCD file too, or if it has analog channels,
-  tickwave's own files, with the [Rust crate](../../crates/format/README.md) for them.
+- **Anything else:** save a VCD file, which can only hold digital channels, or a CSV file with a
+  column of times.
+- **A recorder you built yourself:** have it write one of those, or tickwave's own files, with the
+  [Rust crate](../../crates/format/README.md) for them.
 
 Then drop the file or the folder on [the Open
 page](https://escapement-project.github.io/tickwave/open.html). It's converted in your browser, so
@@ -38,7 +38,7 @@ for a trackpad, a phone and the keyboard.
 ## Read the bus
 
 Press ⋯ beside Panel, choose Add decoder… and type the name of your bus. tickwave knows SWD, JTAG,
-cJTAG, UART and I2C, but not SPI or CAN yet. The example is SWD, so type `swd`:
+cJTAG, UART, I2C, SPI and CAN. The example is SWD, so type `swd`:
 
 ![The Add decoder dialog with "swd" typed, offering SWD on its own and the stack "SWD, ADIv5, MEM-AP"](img/getting-started/add-day.webp)
 
@@ -142,7 +142,7 @@ yourself](../../README.md#building-and-testing).
 
 ### Convert and open
 
-A PulseView session or a VCD file needs only a name for the result:
+A PulseView session, a VCD file or a CSV file needs only a name for the result:
 
 ```sh
 tickwave convert sigrok capture.sr -o capture.tickwave

@@ -727,8 +727,8 @@ bind is left out with those that read it, `Decode::left_out` says why, and the o
 The pass keeps no items. It tallies each analysis's items as they close, each in its kind's row, and a track
 draws that tally zoomed out as a crowded lane draws its edges. In each row, a column where its items
 start is filled to the row's height, shaded by the rate they start at on the lanes' scale, so a
-steady run reads as one band. The parts row, named "bits", shows where the rows' items start
-together, since a part lies inside its item. Rows of summary kinds, such as SWD's sessions and
+steady run reads as one band. A bits row, named "bits" where the schema names none, shows where
+the items start whose bits it draws, since a part lies inside its item. Rows of summary kinds, such as SWD's sessions and
 groups, still draw their items there, from a decode record or as the pass hands them over, wherever
 few enough fall in the window to stand 3 points apart. The pointer on a column where a row's items
 start washes it under a zoom-in cursor, and a click there zooms in on it until the track draws those
@@ -842,10 +842,11 @@ The side panel holds the decode's results, in three tabs:
   its kind where the List names it, its label, and "!" where its track marks it, tab-separated, as
   the web viewer's List copies them.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
-  analysis chosen from a dropdown where there are several: MEM-AP's reads give theirs, each read's
-  bytes in memory order, and so do a UART's bytes, in the order its line sent them, and an I2C bus's
-  data bytes, those written among those read. The
-  characters of an item whose track marks it, or with a field at the name its declaration calls
+  analysis chosen from a dropdown where there are several, and each kind apart where one has several: MEM-AP's reads give theirs, each read's
+  bytes in memory order, and so do a UART's bytes, in the order its line sent them, an I2C bus's data
+  bytes, those written among those read, and an SPI bus's words of 8 bits, MOSI's, MISO's and those
+  on several lines each a text of its own. The
+characters of an item whose track marks it, or with a field at the name its declaration calls
   wrong (`FieldDecl::with_wrong`), are underlined in the attention ink, and their row marked with
   "!". Where the tracks count the window's items, the window is decoded for the Text alone once it
   has stood still for a frame, as a span is for the List and within the same bound. The two take
@@ -856,7 +857,7 @@ With nothing decoded, Selected says to add a decoder with "Add decoder…".
 Where you turn saving on (`PanelState::enable_export`), each tab's ⋯ menu saves what it copies too,
 for you to write where the reader picks (`PanelState::take_export`), offering a name after the
 analysis's id, as the web viewer names its downloads: the List's rows as `swd.tsv`, the Text's lines
-as `mem.txt`, the selected item as `swd-item.txt`. An analysis with no id gives `items.tsv`,
+as `mem.txt`, with the kind after the id where the analysis has several, the selected item as `swd-item.txt`. An analysis with no id gives `items.tsv`,
 `text.txt` and `item.txt`.
 
 The panel's keys are the web viewer's. The tab row is one Tab stop: ← → choose the tab before or

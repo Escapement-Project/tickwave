@@ -117,6 +117,9 @@ pub fn open(path: &Path) -> Result<(Data, u64, Footer)> {
     Ok((Data::Memory(Cursor::new(bytes)), len, footer))
 }
 
+/// Why a command that has no better reason needs a recording.
+pub const READS_RECORDINGS: &str = "this command reads recordings";
+
 /// Refuses a capture at `path` to a command that needs a recording there, `why` saying so of it.
 pub fn needs_recording(path: &Path, why: &str) -> Result<()> {
     if is_recording(path) {
@@ -167,6 +170,7 @@ fn line(capture: &Capture, described: &Described, path: &Path) -> String {
     let from = match capture {
         Capture::Saleae(_) => "saleae",
         Capture::Sigrok { .. } => "sigrok",
+        Capture::Csv { .. } => "csv",
         _ => "vcd",
     };
     let mut line = format!("tickwave convert {from} {}", word(path));

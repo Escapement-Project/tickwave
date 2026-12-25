@@ -197,8 +197,8 @@ export type DecodeRequest =
   /** `choices` ranked against `typed` as a fuzzy filter does, best first, those it doesn't match
    * left out: `Ranked`. Every choice in order where `typed` is empty. */
   | { id: number; op: "rank"; typed: string; choices: readonly string[] }
-  /** Lines [a, b) of an analysis's text: `TextPage`. */
-  | { id: number; op: "text"; key: string; analysis: number; lines: readonly [number, number]; columns: number }
+  /** Lines [a, b) of the text of an analysis's items of one kind: `TextPage`. */
+  | { id: number; op: "text"; key: string; analysis: number; kind: number; lines: readonly [number, number]; columns: number }
   /** Where alias `alias` stands in this decode, and whether its chain's settings differ from the
    * recording's: `AliasState`, or null for no alias of that id. */
   | { id: number; op: "aliasState"; key: string; alias: string }
@@ -343,12 +343,13 @@ export interface AnalysisInfo {
   readonly rows: readonly (readonly [number, string])[];
   /** Each row of more than one lane, named or not, by its first lane and its lanes. */
   readonly spans: readonly (readonly [number, number])[];
-  /** Whether its items' parts are drawn on the wire, under them. */
-  readonly parts: boolean;
+  /** The rows under them that draw its items' parts and bits, on the wire: each one's name, and the
+   * rows whose items' it draws, by their first lanes. None for one that reads another analysis. */
+  readonly bits: readonly (readonly [string, readonly number[]])[];
   readonly kinds: readonly string[];
   readonly roles: readonly string[];
-  /** Whether it has a Text tab. */
-  readonly text: boolean;
+  /** Its kinds that read as text, by their place in `kinds`, and what the Text tab calls each. */
+  readonly texts: readonly (readonly [number, string])[];
   readonly inputs: readonly (readonly [string, string | { readonly analysis: string }])[];
   readonly settings: readonly SettingInfo[];
   /** Its line about the decode record, in the worker's words and in plain ones. */
@@ -377,7 +378,18 @@ export interface DecoderInfo {
   readonly version: number;
   readonly label: string;
   readonly wire: boolean;
-  readonly ports: readonly { readonly name: string; readonly optional: boolean; readonly about: string | null }[];
+  /** Each wire port. `called` is what a form calls it, both its names where it has two. */
+  readonly ports: readonly { readonly name: string; readonly called: string; readonly optional: boolean; readonly about: string | null }[];
+  /** Its runs of ports of which a binding gives the first few. */
+  readonly lines: readonly LinesInfo[];
+}
+
+/** A run of a decoder's ports, such as the data lines of a bus that comes in several widths: how many
+ * it takes, the fewest first, and the place of its first among the decoder's. */
+export interface LinesInfo {
+  readonly name: string;
+  readonly counts: readonly number[];
+  readonly first: number;
 }
 
 /** Where a span decoded for the List or the Text stands (`listSpan`): decoding it, with the share
@@ -650,6 +662,9 @@ export interface Selected {
   readonly beyond: { readonly previous: boolean; readonly next: boolean };
   /** Its readers, previous and next are still being read. */
   readonly reading: boolean;
+  /** Read from a window decoded ahead of the pass, which knows nothing before that window: once the
+   * pass has come to it, the item can say more. */
+  readonly provisional: boolean;
   /** What the tab shows, as lines of text. */
   readonly text: string;
 }

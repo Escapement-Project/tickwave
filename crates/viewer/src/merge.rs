@@ -22,13 +22,13 @@ use escapement_tickwave_import::merge;
 use crate::capture::Capture;
 use crate::capture_list::{First, TableFields};
 use crate::capture_words::{
-    added_unopened, capture_name, failed, input_name, merged_name, no_channels, not_added,
-    not_merged, unread_to_add,
+    added_unopened, capture_name, failed, input_name, left_out, merged_name, no_channels,
+    not_added, not_merged, unread_to_add,
 };
 use crate::convert::{self, Progress, Unconverted};
 use crate::explain::Failure;
 use crate::facts::finest;
-use crate::files::CaptureFiles;
+use crate::files::{CaptureFiles, beside_capture, sidecar};
 use crate::source::{self, Hand, Item, Source};
 use crate::spool;
 
@@ -275,11 +275,17 @@ pub fn add(
     if let Some(chosen) = capture {
         let first = chosen.files.first().map_or("", |&i| items[i].name.as_str());
         let captured = capture_name(chosen.kind, &chosen.stem, first);
-        let converted = convert::convert(&chosen, &items, spools, progress, cancelled);
+        // A sidecar among the files goes with a recording there, not with the capture.
+        let names = items.iter().map(|i| &i.name).filter(|n| !sidecar(n));
+        let beside = beside_capture(&names.cloned().collect::<Vec<_>>());
+        let converted = convert::convert(&chosen, &items, beside, spools, progress, cancelled);
         let (source, first) = converted.map_err(|why| {
             say(match why {
                 Unconverted::Unread(why) => unread_to_add(&captured, &why),
-                Unconverted::Empty(_) => no_channels(&captured),
+                Unconverted::Empty(skipped) => {
+                    let words = [no_channels(&captured), left_out(&skipped)];
+                    words.join(" ").trim_end().to_owned()
+                }
                 Unconverted::Failed(why) => failed(&why, false),
             })
         })?;
