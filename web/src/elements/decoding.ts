@@ -279,6 +279,7 @@ export class Decoding {
     this.#decodeKey = key;
     this.#decodeAt = at;
     this.#recipes = [];
+    const had = this.#decode;
     this.#decode?.close();
     this.#decode = null;
     const plot = this.#plot;
@@ -286,7 +287,8 @@ export class Decoding {
     this.#trackIds = [];
     this.hover(null);
     this.selectItem(null);
-    this.#panel.reset();
+    // A panel the reader opened before there was anything to decode stays, on its tab.
+    if (had) this.#panel.reset();
     this.#showRecordLine(null, true);
     this.#merged = null;
     plot.annotate(l.annotations);
@@ -346,6 +348,7 @@ export class Decoding {
         plot.decoded = { ...plot.decoded, specs: decode.specs, order: decode.order, answers: decode.answers };
         this.#trackIds = bound.analyses.analyses.map((a) => a.id);
         this.#showRecordLine(decode.line);
+        this.#panel.tracksChanged(() => null);
       }
       plot.decodeHeld = false;
       this.#host.layout(true);
@@ -486,10 +489,8 @@ export class Decoding {
    * set or a decoder added needs one: the panel stays as it was. */
   #bareDecode(l: Loaded): void {
     if (this.#decode || l.annotations.decode.analyses.length > 0) return;
-    const shown = this.#panel.shown;
     this.#bareFor = l.src.href;
     this.decodeFor(l);
-    if (shown) this.#panel.open();
   }
 
   async #applyRecipe(): Promise<void> {

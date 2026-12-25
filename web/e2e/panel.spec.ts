@@ -6,7 +6,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { answered, holdable } from "./held-decode.ts";
+import { answered, hold, holdable, letGo, waiting } from "./held-decode.ts";
 import { fromMenu, menuButton, menuItems, pick, pickerButton, pickerField, pickerOptions } from "./menus.ts";
 import type { LaneAnswer } from "../src/decode/protocol.ts";
 
@@ -1914,4 +1914,58 @@ test("a gap leaves a pending selection without an end, another event or more rea
     expect(await item(view)).toEqual(pending);
     expect(await seen(page, "items")).toEqual([pending]);
   }
+});
+
+for (const when of ["its recording is read", "its sidecar is read", "its decode is bound"])
+  for (const tab of ["selected", "list"])
+    test(`a panel opened on the ${tab} tab before ${when} stays open there, and shows what one opened after does`, async ({ page, context }) => {
+      // Recorded, the decode makes no pass, whose end would tell the panel.
+      const query = `${when === "its decode is bound" ? `src=${RECORD}` : "annotations=fixtures/persistence.annotations.toml"}&window=${READ.start}%20${READ.end}`;
+      const press = async (view: Locator) => {
+        await panelButton(view).click();
+        await view.locator(`[role=tab][data-tab=${tab}]`).click();
+      };
+      const shown = (view: Locator) =>
+        view.locator(".panel").evaluate((p) => ({
+          shut: (p as HTMLElement).hidden,
+          tab: p.querySelector("[role=tab][aria-selected=true]")!.textContent,
+          analyses: [...p.querySelectorAll("select[data-key=analysis] option")].map((o) => o.textContent),
+          kinds: p.querySelector("[data-key=kinds]")?.getAttribute("aria-label") ?? null,
+          body: [...p.querySelectorAll(".body p, .rows .row")].map((e) => e.textContent),
+        }));
+      const after = await open(await context.newPage(), query);
+      await press(after);
+      if (tab === "list") await expect(after.locator(".panel .rows .row").first()).toBeVisible();
+      const want = await shown(after);
+
+      await holdable(page);
+      let release!: () => void;
+      const released = new Promise<void>((r) => (release = r));
+      const late = when === "its recording is read" ? "**/identify-swd.tickwave*" : "**/persistence.annotations.toml";
+      await page.route(late, async (route) => {
+        await released;
+        await route.continue();
+      });
+      await page.goto(`${VIEW}?${query}`);
+      const view = page.locator("#v");
+      await view.evaluate((v) => (v as HTMLElement).style.setProperty("--tickwave-panel-beside", "none"));
+      if (when === "its decode is bound") await hold(page);
+      await view.evaluate((v) => v.setAttribute("open", ""));
+      if (when === "its decode is bound") await expect.poll(() => waiting(page)).toBeGreaterThan(0);
+      if (when === "its sidecar is read") await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height)).not.toBe("");
+      await press(view);
+      expect(await shown(view)).not.toEqual(want);
+      if (when === "its decode is bound") await letGo(page);
+      else release();
+      await settled(view);
+      await expect.poll(() => shown(view), { timeout: 10_000 }).toEqual(want);
+    });
+
+test("another recording puts away a panel opened over one with nothing decoded", async ({ page }) => {
+  const view = await open(page, "src=fixtures/identify-swd.tickwave");
+  await panelButton(view).click();
+  await expect(view.locator(".panel")).toBeVisible();
+  await view.evaluate((v) => v.setAttribute("src", "../../fixtures/identify-jtag.tickwave"));
+  await settled(view);
+  await expect(view.locator(".panel")).toBeHidden();
 });

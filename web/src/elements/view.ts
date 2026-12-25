@@ -1116,6 +1116,8 @@ export class TickwaveView extends TickwaveElement {
       this.#rowSet = rows;
       this.#readout.measureFirstDigital();
       if (l.src.href !== this.#shownSrc) {
+        // A panel opened while the first one loads stays.
+        if (this.#shownSrc !== "") this.#panel.reset();
         this.#shownSrc = l.src.href;
         this.#forget();
       }
@@ -1242,7 +1244,6 @@ export class TickwaveView extends TickwaveElement {
    * annotations mean nothing in it. */
   #forget(): void {
     this.#decoding.selectItem(null);
-    this.#panel.reset();
     this.#setCursors(null, null);
     this.#plot.selection = null;
     this.#plot.focus = null;
