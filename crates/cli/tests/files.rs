@@ -623,7 +623,10 @@ fn an_interrupted_command_leaves_no_unfinished_file() {
         // write its output. Held open here, it has no end for the command to read.
         let made = Command::new("mkfifo").arg(path("input")).status();
         assert!(made.unwrap().success());
-        let both = fs::File::options().read(true).write(true).open(path("input"));
+        let both = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(path("input"));
         let mut input = both.unwrap();
         std::io::Write::write_all(&mut input, &escapement_tickwave_format::header::MAGIC).unwrap();
         fs::write(path("out"), "the old file\n").unwrap();
