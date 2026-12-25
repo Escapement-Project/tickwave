@@ -475,7 +475,7 @@ export class TickwaveInset extends TickwaveElement {
       sidecarAhead(src, annotations);
       const head = loadHead(src);
       this.opening(head);
-      head
+      this.#loading = head
         .then(async (head) => ({ ...head, annotations: await this.#annotated(head.src, annotations) }))
         .then(
           (l) => {
@@ -497,6 +497,9 @@ export class TickwaveInset extends TickwaveElement {
     }
     this.#show();
   }
+
+  /** The load under way, or the last one; it never rejects. */
+  #loading: Promise<void> = Promise.resolve();
 
   /** The ticks a bundled sidecar's annotations are read for while some are still to read. */
   #readSpans: [number, number][] = [];
@@ -570,6 +573,9 @@ export class TickwaveInset extends TickwaveElement {
   /** Resolves after the next frame drawn with every row's data, and for an alias of a decoded
    * item, its track's. */
   async settled(): Promise<void> {
+    // What the page set in this task is taken up in a microtask queued before this one.
+    await Promise.resolve();
+    await this.#loading;
     await this.#finding;
     // A table shown in place of the timeline: its fold, and any refold a move asked for.
     if (this.#persistence.id !== null) return this.#persistence.settled();

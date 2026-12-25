@@ -252,3 +252,20 @@ test("a chart takes a setting selected while it was off the page", async ({ page
   });
   await expect(chart.locator(".tw-readout")).toContainText(next);
 });
+
+test("an inset's settled() waits for the recording just set", async ({ page }) => {
+  await host(page, `<tickwave-inset id="i" src="${SWD}" annotations="/fixtures/identify-swd.annotations.toml" annotation="dpidr-read"></tickwave-inset>`);
+  const inset = page.locator("#i");
+  await settled(inset);
+  await page.route("**/*.toml?again", async (route) => {
+    await new Promise((r) => setTimeout(r, 500));
+    await route.continue();
+  });
+  const shown = await inset.evaluate(async (i) => {
+    i.setAttribute("annotations", "/fixtures/identify-swd.annotations.toml?again");
+    i.setAttribute("annotation", "attach");
+    await (i as View).settled();
+    return (i as unknown as { annotation: { id: string } | null }).annotation?.id;
+  });
+  expect(shown).toBe("attach");
+});
