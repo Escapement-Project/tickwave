@@ -436,7 +436,7 @@ fn a_lines_span_reads_as_a_map_of_json_values_would() {
     }
 }
 
-/// FORMAT.md, "tickwave's writer": a generator's part goes out once its lines since its last part
+/// WRITER.md: a generator's part goes out once its lines since its last part
 /// reach 64 KiB, right after the record whose line takes them there; before a line that would
 /// take them past 4 MiB, the lines held go in a part first. A line alone past 4 MiB is refused.
 #[test]
@@ -1748,7 +1748,7 @@ fn bundling_a_recut_recording_with_markers_reads_the_given_sidecar_back() {
 
 mod common;
 
-/// FORMAT.md, "Re-cutting" and "tickwave's writer": an edgeless channel's gaps with flushes
+/// FORMAT.md, "Re-cutting", and WRITER.md: an edgeless channel's gaps with flushes
 /// between them, as a lossy link's range flags come. A re-cutter hands a gap on once a later
 /// input block of its channel shows the input kept it, so it holds no more than two blocks' gaps,
 /// and the writer's waiting gaps close blocks as they reach its target. 250,000 gaps: held until

@@ -293,6 +293,14 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
   },
   { href: "docs/format.html", group: "the-files", name: "Format", markdown: readFileSync(join(repo, "FORMAT.md"), "utf8"), description: "The recording format: times in whole ticks, the records a writer streams out, and the footer a reader reads first.", source: "FORMAT.md" },
   {
+    href: "docs/decode-record.html",
+    group: "the-files",
+    name: "Decode record",
+    markdown: readFileSync(join(repo, "DECODE-RECORD.md"), "utf8"),
+    description: "What decoding a recording gave, kept in the file: its summaries, its density overview and its checkpoints.",
+    source: "DECODE-RECORD.md",
+  },
+  {
     href: "docs/annotations.html",
     group: "the-files",
     name: "Sidecar",

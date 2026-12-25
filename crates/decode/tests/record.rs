@@ -199,7 +199,7 @@ fn a_checkpoint_the_record_cant_hold_is_left_out_and_the_record_kept() {
     assert_eq!(w.chains[0].checkpoints.len(), 0, "{:?}", w.stats);
 }
 
-/// The writer's checkpoint spacing is the one FORMAT.md's "Writing the record" states.
+/// The writer's checkpoint spacing is the one DECODE-RECORD.md's "Writing the record" states.
 #[test]
 fn the_writers_spacing_is_the_one_format_md_states() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../FORMAT.md");
@@ -212,7 +212,7 @@ fn the_writers_spacing_is_the_one_format_md_states() {
     assert_eq!(Options::default().spacing, record::SPACING);
 }
 
-/// The steps, the units and the checkpoints between them as FORMAT.md's "Writing the record" says,
+/// The steps, the units and the checkpoints between them as DECODE-RECORD.md's "Writing the record" says,
 /// worked out here from the edges alone, for `Spans` on `recording`.
 #[test]
 fn checkpoints_come_where_format_md_says() {

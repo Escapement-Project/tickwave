@@ -246,7 +246,7 @@ const SETTLE_STEP: usize = 16;
 pub const OVERVIEW_BLOCK_LEVEL: i32 = 3;
 
 /// The most a writer's block size target can be: half the most a block holds, so a block can
-/// take the items that come before it can close (FORMAT.md, "tickwave's writer").
+/// take the items that come before it can close (WRITER.md).
 pub const MAX_TARGET: usize = MAX_BLOCK / 2;
 
 pub use crate::record::MAX_WAITING_GAPS;
@@ -1698,7 +1698,7 @@ impl Writer {
     }
 
     /// The gaps digital channel `c` has taken that end before axis tick `p` and wait for their
-    /// block, at 17 bytes each: they count toward the target (FORMAT.md, "tickwave's writer").
+    /// block, at 17 bytes each: they count toward the target (WRITER.md).
     fn waiting_bytes(&self, c: usize, p: i64) -> usize {
         match &self.chans[c].data {
             // In order of their ends, as they come.

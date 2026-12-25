@@ -240,7 +240,7 @@ impl Recording {
         Ok(Some(json.expect("annotations serialise")))
     }
 
-    /// Whether the file holds a decode record (FORMAT.md, "Decode record"): written from its
+    /// Whether the file holds a decode record (DECODE-RECORD.md): written from its
     /// sidecar's `[[decode]]` tables.
     #[wasm_bindgen(js_name = decodeRecorded)]
     pub fn decode_recorded(&self) -> bool {

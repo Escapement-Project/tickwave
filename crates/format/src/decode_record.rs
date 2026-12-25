@@ -1,4 +1,4 @@
-//! The decode record (FORMAT.md, "Decode record"): what decoding a recording gives, kept beside it
+//! The decode record (DECODE-RECORD.md): what decoding a recording gives, kept beside it
 //! in an auxiliary record of kind 192. Its payload's prefix, its head, its density overview and its
 //! checkpoint frames, written and read, every tick on its analysis's timeline. This module holds
 //! the record to its own rules: lengths, bounds, order and ranges. What an item means, its kind,
@@ -1788,7 +1788,7 @@ pub fn head_length(payload: &[u8]) -> Option<u64> {
     Some(record::PAYLOAD_AT as u64 + p.frames_at as u64)
 }
 
-/// A record's result (FORMAT.md, "Payload"): its version, and its head, density overview and
+/// A record's result (DECODE-RECORD.md, "Payload"): its version, and its head, density overview and
 /// checkpoint frames decoded. Two records hold the same result where these are equal, whatever
 /// their frames' compressed bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]

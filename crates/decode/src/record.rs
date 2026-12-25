@@ -1,4 +1,4 @@
-//! A recipe's decode record over a recording (FORMAT.md, "Decode record"): the forward pass that
+//! A recipe's decode record over a recording (DECODE-RECORD.md): the forward pass that
 //! writes one, and what a reader takes of one where it matches what the reader runs: each
 //! analysis's summaries and density overview, and windows derived from a chain's checkpoints.
 
@@ -591,7 +591,7 @@ pub struct At {
     pub entry: rec::Entry,
 }
 
-/// What a reader takes of a decode record, by the rules of FORMAT.md's "Using a record": for
+/// What a reader takes of a decode record, by the rules of DECODE-RECORD.md's "Using a record": for
 /// each analysis it runs, the record's summaries and density overview where the record holds the
 /// analysis and each one it reads as the reader runs them; for each chain, the checkpoints where
 /// the record holds every analysis of the chain so, with its decoders' state versions and the

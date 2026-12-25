@@ -53,6 +53,8 @@ reader's computer.
   reader reads it from its end, in order, or repairs one cut off.
 - [`testdata/format/README.md`](testdata/format/README.md): the format's reference vectors, for
   another implementation to check itself against.
+- [`DECODE-RECORD.md`](DECODE-RECORD.md): what decoding a recording gave, kept in the file: what is
+  in it, when a reader may use it, and how it is written.
 - [`ANNOTATIONS.md`](ANNOTATIONS.md): the sidecar annotations that sit beside a recording.
 - [`CHARTS.md`](CHARTS.md): `<tickwave-chart>`, its data, and the recipes `tickwave chart` writes it
   from.

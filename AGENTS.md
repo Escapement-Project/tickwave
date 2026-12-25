@@ -74,7 +74,7 @@ accurate views.
 
 The user answers for the core, so has to be able to follow it, and leaves the drawing and the web to
 agents. The core is `crates/format`, `crates/view` and `crates/decode`, with `FORMAT.md`,
-`ANNOTATIONS.md` and `DECODING.md`. These rules keep it small enough to hold in one head.
+`DECODE-RECORD.md`, `ANNOTATIONS.md` and `DECODING.md`. These rules keep it small enough to hold in one head.
 
 **A change to the core waits for the user.** Say what a caller could rely on before, what they can
 rely on now, and which one or two functions to read first. Don't merge it until the user says they
