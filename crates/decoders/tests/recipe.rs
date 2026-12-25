@@ -357,9 +357,9 @@ fn a_table_that_doesnt_bind_is_left_out_with_what_reads_it_and_the_rest_decode()
     assert_eq!((counted.len(), said.len()), (0, 1), "none left");
 }
 
-/// Each reference decoder has an output and a state version, and the sessions', the UART's and the
-/// clock's own kinds are summary kinds: each session, each SWD group, each stretch's rate and each
-/// clock example.
+/// Each reference decoder has an output and a state version, and the sessions', the UART's, SPI's
+/// and the clock's own kinds are summary kinds: each session, each SWD group, each stretch's rate,
+/// the mode read in and each clock example.
 #[test]
 fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
     let r = registry();
@@ -369,7 +369,7 @@ fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
         let versions = match d.name.as_ref() {
             "swd" => (6, 6),
             "clock" => (3, 3),
-            "can" | "uart" | "i2c" => (1, 1),
+            "can" | "uart" | "i2c" | "spi" => (1, 1),
             "jtag-dp" | "mem-ap" => (2, 2),
             _ => (3, 2),
         };
@@ -384,6 +384,7 @@ fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
             "swd-sessions/session",
             "swd-sessions/group",
             "uart/rate",
+            "spi/mode",
             "clock/session",
             "clock/clock"
         ]

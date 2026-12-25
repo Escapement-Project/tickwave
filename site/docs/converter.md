@@ -611,7 +611,7 @@ tickwave decode boot.sr -d uart:line=TX --list
 4.0000000 s  tick 2, temp 20.2\n
 ```
 
-Where several decoders run, each line names its own after the start, as in `uart/byte`. The counts go to stderr. Nothing is kept but the lines waiting for an item that started before them, so a list can be of any length; an item that more than 65,536 others wait for comes after them, once it ends.
+Where several decoders run, each line names its own after the start, as in `uart/byte`. A decoder with more than one text, such as SPI's two directions, gives each its own lines, and each line names its kind. The counts go to stderr. Nothing is kept but the lines waiting for an item that started before them, so a list can be of any length; an item that more than 65,536 others wait for comes after them, once it ends.
 
 `--json` writes each item as a line of JSON instead, each analysis's in the order they close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives the line, and the measure its kind takes:
 

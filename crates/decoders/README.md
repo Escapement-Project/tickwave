@@ -15,13 +15,14 @@ contract alone, as a decoder loaded at run time would be.
 | `uart` | one direction of a UART's line | each byte with its start, data, parity and stop bits; framing errors, wrong parity, breaks and glitches; the rate the line is read at, as given or measured from its bytes, and the rate it runs at where that differs |
 | `i2c` | SCL and SDA | I2C transfers: the address, of 7 or 10 bits, the direction and each byte with its acknowledge, and their bits; who should drive SDA; addresses nobody answers and written bytes refused; where SCL is held low; pulses too short to count |
 | `can` | a CAN bus on one line, as a transceiver gives it | classic CAN and CAN FD frames: identifier, format, length, data, CRC and acknowledge, their bits with the stuffed ones marked, and each data byte; stuff and form errors, a wrong CRC and a missing acknowledge; error and overload flags |
+| `spi` | SCK, a select or none, and 1 to 8 data lines | SPI transactions with the words on MOSI and on MISO, or on several lines together, and their bits; bits left over, short clocks and pauses inside a word; the clock mode, as given or measured from the data |
 | `clock` | any clock line | a clock's sessions, its bursts grouped by median period with each group's share, and an example run of each group |
 
 So the stacks are SWD, ADIv5 and MEM-AP; JTAG, JTAG-DP, ADIv5 and MEM-AP; and cJTAG with the same
-stack on its JTAG. SWD's sessions stack on SWD beside ADIv5. The clock reads any channel, I2C a
-bus's two, CAN one line, and a UART one line, so a port's two directions are two analyses side by
-side. Nothing here stacks on any of these four. Each module's doc says what its decoder follows and
-what it leaves unknown, with the reason.
+stack on its JTAG. SWD's sessions stack on SWD beside ADIv5. The clock reads any channel, I2C and
+SPI a whole bus, CAN one line, and a UART one line, so a port's two directions are two analyses side
+by side. Nothing here stacks on any of these five. Each module's doc says what its decoder follows
+and what it leaves unknown, with the reason.
 
 ## SWD's parts, paint, errors and runs of WAITs
 
@@ -306,6 +307,68 @@ edge, and so does any recording whose ticks are as long as the setting.
 
 A byte in which the lines change more than 65,536 times is cut there with its transfer, and says so.
 
+## SPI's transactions, words and lines
+
+`spi` reads each time a select is on as a transaction, and the words each line carries in it. SPI has
+no specification of its own. What a bus's parts do here is from their documents, named in the
+module's doc, and no capture of a real bus has been read with it.
+
+| Kind | Row | Span | Anchor | Parent |
+| --- | --- | --- | --- | --- |
+| `transaction` | transactions | from its select's start to its end; with no select, from a run's first clock to its last | where it starts | none |
+| `mosi`, `wide` | MOSI | from its first bit's launch to its last clock's end | the edge that samples its first bit | its transaction |
+| `miso` | MISO | the same | the same | its transaction |
+| `left-over` | notes | from the first bit left over to what cuts it | its first bit's launch | its transaction |
+| `odd-clock` | notes | the clock's level | where that starts | its transaction |
+| `mode` | mode | the first transaction read in it | where that starts | none |
+
+A word's `data` is a field of 8 bits, or `sized data` where the setting `bits` gives another size, in
+whole bytes. `place` counts the words of its transaction from 1. `wide` is a word on several lines,
+whose `lines` says how many. Its bits are one hex digit a clock, the first line's bit the lowest.
+Fields name who drives a line, `controller` for MOSI and `device` for MISO; nothing says who drives a
+wide word, so it names nobody.
+
+### The mode
+
+Modes 0 and 3 sample at the clock's rise, and 1 and 2 at its fall. With `mode` at `measured`, the
+edge comes from the data: a line that changes at one edge is sampled at the other. The controller's
+line decides, by its first 16 changes. A device answers late, so its line counts only where the
+controller's never changes. Where neither says, the rise is assumed, and the `mode` item says so. The
+clock's level as the select turns on gives the rest. The mode is measured where the input begins and
+again after a gap. So a pass over a recording cut short may measure another mode than one over the
+whole.
+
+### Without a select
+
+A pause of 8 clocks ends a run of words. Words before the first such pause may begin anywhere, so
+their `start` is unknown, and says why, unless the clock was quiet that long where the input begins.
+A pause inside a word cuts it. What follows is a run of its own.
+
+### Several data lines
+
+The ports are a run of 2, 4 or 8, and the channels given say how many (DECODING.md, "The decoder").
+`together` says which words come on all of them:
+
+- `measured`: those from the word in which a line past MISO first moves, to the transaction's end. A
+  move before the first clock doesn't count, and one after a word's last sample is the next word's. On
+  two lines that's none, so dual reads need one of the others. So does blank data on lines pulled up.
+- `flash commands`: those that the first byte says, by 15 commands of serial flash that use several
+  lines and 12 that keep to one. A line that moves sooner is believed over a command for four. After
+  any other byte it's as `measured`. It needs words of 8 bits.
+- `always`: every one.
+
+A word's bits have to come out even on the lines, so with several of them 9 bits are refused.
+
+### What it leaves out
+
+- Which clocks are dummy clocks: they come out as words.
+- Reads that sample at both edges (DTR), and flash whose own command set comes on four lines without
+  `always`.
+- A command that means different things on different parts. 0x32 has an address of 2 bytes on the
+  W25N01GV and of 3 on the W25Q128JV, and it's read as the second. Commands of a flash set to
+  addresses of 4 bytes are read as if of 3, but for those with a number of their own.
+- Several selects at once: each device's select is an analysis of its own.
+
 ## Summaries
 
 `swd-sessions` and `clock` summarise many transfers or periods in a few items, whose fields are the
@@ -386,6 +449,10 @@ its label, "Turnaround cycles" for `turnaround`:
   switches its rate, each from 1,000 to 20,000,000: 500,000 and 2,000,000 by default. `sample_point`
   and `data_sample_point`, how far into a bit the nodes sample it at each rate, from 50 to 90 percent,
   75 by default. `inverted`, whether the line idles low.
+- `spi`: `mode`, `"measured"`, the default, or `"0"` to `"3"`; `together`, `"measured"`, the default,
+  `"flash commands"` or `"always"`; `bits`, a word's, from 4 to 32 and 8 by default; `lsb_first`,
+  whether a word's lowest bit comes first; and `active_high`, whether the select is high while it's
+  on.
 - `swd-sessions` and `clock`: their times and `share`, as Summaries says.
 
 A time is given with its unit, as `"50 ns"` or `"5 us"`, and binds to the nearest whole number of
@@ -396,7 +463,7 @@ the UART's `baud` are each a whole number or a number with up to 2 decimal place
 ## State as data
 
 SWD has output version 6 and state version 6, the clock 3 and 3, JTAG-DP and MEM-AP 2 and 2, the UART,
-I2C and CAN 1 and 1, and every other decoder here 3 and 2.
+I2C, CAN and SPI 1 and 1, and every other decoder here 3 and 2.
 
 The host writes the type each decoder names as its `State`, in postcard's encoding, with maps in key
 order. It holds each tick to 2^60 from 0 and each count to 2^62. A decoder's `restore` refuses only
@@ -423,6 +490,7 @@ holds and how to write it again). The fixtures and what they exercise:
 | `testdata/decoders/uart.tickwave` | `uart` on TX, at a rate given and measured, and on RX, an inverted 7O2 line |
 | `testdata/decoders/i2c.tickwave` | `i2c`, as it comes and with every edge counting |
 | `testdata/decoders/can.tickwave` | `can` |
+| `testdata/decoders/spi.tickwave` | `spi` on four lines, measured and by the flash's commands, and MOSI with no select |
 
 The clock's state isn't held, since the decode record takes no checkpoints of its chain.
 
@@ -459,7 +527,7 @@ cargo run --release -p escapement-tickwave-decoders --example cjtag_check -- cap
   view's forward pass on a worker, a seek through checkpoints, and a window decoded beside the
   pass.
 
-The tests run every stack, the UART, I2C and CAN on seeded random wires and through the host, and
-`fuzz/` has a target for each stack, the UART, I2C and CAN. I2C's and CAN's wires are all synthetic:
-their tests hold them to what the nodes were told to send. CAN rests on ISO 11898-1 alone, and has
-read no real bus.
+The tests run every stack, the UART, I2C, CAN and SPI on seeded random wires and through the host,
+and `fuzz/` has a target for each stack and one each for the UART, I2C, CAN and SPI. I2C's, CAN's and
+SPI's wires are all synthetic: their tests hold them to what the nodes, or a controller and devices,
+were told to send. CAN rests on ISO 11898-1 alone, and has read no real bus.

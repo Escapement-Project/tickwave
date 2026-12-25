@@ -1,6 +1,6 @@
 # Protocol decoding
 
-tickwave decodes the protocols in a recording, such as SWD, JTAG, cJTAG, UART and I2C, and draws
+tickwave decodes the protocols in a recording, such as SWD, JTAG, cJTAG, UART, I2C and SPI, and draws
 what they carried under the graph. This document is for you if you're writing a decoder, or a
 program that runs them. The API itself is documented in the crates: `crates/decode` holds the
 contract and the host, and `crates/decoders` the reference decoders.

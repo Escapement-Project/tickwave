@@ -11,6 +11,7 @@ mod sent;
 
 use common::can_wire;
 use common::i2c_wire::{Bus, SCL, SDA};
+use common::spi_wire;
 use common::uart_wire::{N81, Sender};
 use common::*;
 use escapement_tickwave_decode::recipe::{Entry, Recipe};
@@ -21,7 +22,7 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{
-    adiv5, can, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart,
+    adiv5, can, cjtag, clock, i2c, jtag, jtagdp, sessions, spi, swd, uart,
 };
 use escapement_tickwave_format::decode_record;
 use escapement_tickwave_view::{Cache, Recording};
@@ -573,6 +574,35 @@ fn i2cs_windows_and_checkpoints_give_what_its_pass_does() {
     let n = holds("I2C", 120, i2c_wire, |r| {
         let settings = vec![("pulse", ns(r.u64(0..30))), ("held", ns(r.u64(100..2_000)))];
         vec![layer(i2c::factory(), settings, None)]
+    });
+    assert!(n[0] > 2_000, "{n:?}");
+}
+
+#[test]
+fn spis_windows_and_checkpoints_give_what_its_pass_does() {
+    let wire = |r: &mut fastrand::Rng| {
+        let w = spi_wire::mixed(r);
+        match r.bool() {
+            true => w,
+            false => perturb(r, w),
+        }
+    };
+    let n = holds("SPI", 120, wire, |r| {
+        let name = |n: &str| Setting::Name(n.to_owned().into());
+        let mode = ["measured", "measured", "0", "1", "2", "3"][r.usize(..6)];
+        let together = ["measured", "flash commands", "always"][r.usize(..3)];
+        let settings = vec![
+            ("mode", name(mode)),
+            ("bits", Setting::Int([8, 8, 16, 32][r.usize(..4)])),
+            ("active_high", Setting::Flag(r.u8(..4) == 0)),
+            ("together", name(together)),
+        ];
+        // Flash commands have 8 bits.
+        let settings = match together {
+            "flash commands" => settings.into_iter().filter(|s| s.0 != "bits").collect(),
+            _ => settings,
+        };
+        vec![layer(spi::factory(), settings, None)]
     });
     assert!(n[0] > 2_000, "{n:?}");
 }

@@ -4897,6 +4897,7 @@ fn the_dialog_lies_inside_the_screen_and_scrolls_inside_itself() {
     });
     h.run_steps(2);
     super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP, a stack");
+    // Small only once the form is open, as a choice past the list's foot takes no click.
     h.set_size(egui::vec2(width, height));
     h.run_steps(2);
     let title = h.get_by_label("Add SWD, ADIv5, MEM-AP").rect();

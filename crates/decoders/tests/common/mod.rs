@@ -9,6 +9,7 @@ pub mod can_wire;
 pub mod cjtag_wire;
 pub mod i2c_wire;
 pub mod jtag_wire;
+pub mod spi_wire;
 pub mod uart_wire;
 
 #[allow(unused_imports)]
