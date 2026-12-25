@@ -24,6 +24,7 @@ wat = "1"
 clap = { version = "4.6.10", features = ["derive"] }
 escapement-tickwave-decode = { path = "../decode", features = ["record", "testing"] }
 escapement-tickwave-decoders = { path = "../decoders", features = ["recipe"] }
+escapement-tickwave-kit = { path = "../kit" }
 escapement-tickwave-format = { path = "../format" }
 escapement-tickwave-view = { path = "../view" }
 escapement-tickwave-import = { path = "../import" }

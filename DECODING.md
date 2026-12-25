@@ -824,11 +824,12 @@ written against the same traits as those built in, and checked as they are, in a
 and in a decode record. `tickwave decode` takes a module with `--module`, and a page gives the
 decode worker one's bytes when it binds (`BindOptions.decoders`).
 
-A module is a crate of its own, a `cdylib` that depends on `escapement-tickwave-decode` with its
-`guest` feature alone, and names the decoders it holds:
+A module is a crate of its own, a `cdylib` that depends on `escapement-tickwave-kit` with its `module`
+feature ("A decoder as one function"), or on `escapement-tickwave-decode` with its `guest` feature
+alone. It names the decoders it holds:
 
 ```rust
-export_decoders!(Factory::frames::<OneWire>());
+export_decoders!(factory::<OneWire>());
 ```
 
 ```sh
@@ -836,9 +837,10 @@ cargo build --release --target wasm32-unknown-unknown
 tickwave decode capture.tickwave --recipe one-wire.toml --module one_wire.wasm
 ```
 
-`crates/external/decoders/one-wire` is one whole. A module's decoder is named `<whose>/<decoder>`,
-as `example/one-wire` is, so it's never taken for one built in, and a recipe names it so. It may
-stack on any decoder whose name it gives. The reference decoders read only each other.
+`crates/external/decoders/one-wire` and `i2c` are two whole ones: copy one to begin your own. A
+module's decoder is named `<whose>/<decoder>`, as `example/one-wire` is, so it's never taken for one
+built in, and a recipe names it so. It may stack on any decoder whose name it gives. The reference
+decoders read only each other.
 
 **What a module can do.** It's given the edges or items a run would be, in batches of up to a few
 hundred edges, and answers with items. It imports nothing, so its code reaches no file, no clock, no
@@ -915,6 +917,31 @@ A decoder that views read well also does this:
   once.
 - It has a state version, so that a decode record can hold its checkpoints. It raises its output and
   state versions when either changes.
+
+### A decoder as one function
+
+`crates/kit` is a shorter way to write a decoder that reads the wire. Its `Protocol` has one function
+for a frame, which waits for the lines and says what they mean as it goes:
+
+```rust
+fn frame(&self, _: &mut (), wire: &mut Reader<'_, '_>) -> Result<(), Stop> {
+    let start = wire.rise(0)?.at;
+    let pulse = wire.item("pulse", start);
+    let end = wire.fall(0)?.at;
+    wire.set(pulse, "ticks", (end - start) as u64);
+    wire.close(pulse, end);
+    Ok(())
+}
+```
+
+It's a layer on `WireDecoder` and changes none of the rules here. The kit holds what a frame said and
+changed until the frame is whole, so `read` and `take` are one. Kinds, fields and settings go by
+name, so there are no ids to keep in step. An item that the input's end cuts is closed there, with
+what `if_short` said of it. A bus of several widths is `About::port_run`. The kit has no sequences,
+links, parents or stacked decoders. For those, write the trait, as the reference decoders do. A
+module can hold decoders of both kinds.
+
+### A decoder of tickwave's own
 
 A decoder added to `crates/decoders` also goes in these places:
 

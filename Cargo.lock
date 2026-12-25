@@ -1921,6 +1921,7 @@ dependencies = [
  "escapement-tickwave-decoders",
  "escapement-tickwave-format",
  "escapement-tickwave-import",
+ "escapement-tickwave-kit",
  "escapement-tickwave-view",
  "fastrand",
  "serde",
@@ -1973,6 +1974,15 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "zip",
+]
+
+[[package]]
+name = "escapement-tickwave-kit"
+version = "0.3.0"
+dependencies = [
+ "escapement-tickwave-decode",
+ "fastrand",
+ "serde",
 ]
 
 [[package]]
