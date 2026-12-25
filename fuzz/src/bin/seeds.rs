@@ -525,6 +525,7 @@ fn main() {
         .collect();
     for target in [
         "writer",
+        "csv_table",
         "decode_swd",
         "decode_jtag",
         "decode_cjtag",
