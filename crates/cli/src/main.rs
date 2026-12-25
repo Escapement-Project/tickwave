@@ -537,13 +537,15 @@ enum Source {
         #[command(flatten)]
         and_open: AndOpen,
     },
-    /// A value change dump (`.vcd`). One-bit signals only; the rest are listed as skipped.
+    /// A value change dump (`.vcd`). A bus goes in as a channel for each bit, and a level that
+    /// is neither 0 nor 1 as unknown. Real signals are listed as skipped.
     Vcd {
         file: PathBuf,
         #[arg(short, long)]
         output: PathBuf,
-        /// A signal to take, as `<scope path>=<name>`, such as `top.dut.clk=CLK`. Without any,
-        /// every one-bit signal goes in under its scope path.
+        /// A signal to take, as `<scope path>=<name>`, such as `top.dut.clk=CLK`, or
+        /// `top.dut.data[3]=D3` for a bit of a bus. Without any, every signal goes in under its
+        /// scope path.
         #[arg(long = "channel", value_name = "PATH=NAME", value_parser = named)]
         channels: Vec<(String, String)>,
         #[command(flatten)]

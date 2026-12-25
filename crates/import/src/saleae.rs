@@ -7,11 +7,15 @@
 //!   transition times in seconds. The file records no sample rate: see [`Headers::read`].
 //! - Version 0, analog: f64 begin, u64 sample rate, u64 downsample, u64 count, then `count` f32
 //!   volts.
-//! - Version 1: i64 chunk count, then one chunk (files with more are refused). Digital: u32 initial
-//!   level, f64 sample rate, f64 begin, f64 end, i64 count, then the times. Analog: f64 begin, f64
-//!   trigger, f64 sample rate, u64 downsample, u64 count, then the volts.
+//! - Version 1: i64 chunk count, then the chunks. Digital: u32 initial level, f64 sample rate, f64
+//!   begin, f64 end, i64 count, then the times. Analog: f64 begin, f64 trigger, f64 sample rate, u64
+//!   downsample, u64 count, then the volts.
 //!
-//! Only a downsample of 1 is read: no export at another has been checked.
+//! Saleae documents a digital file's chunks as stretches of a capture with data missing between
+//! them, so what lies between two is a gap. An analog file of more than one is refused. It
+//! documents an analog sample as `downsample / rate` seconds after the one before it, and the
+//! begin as the first one's time. No export from a device with more than one chunk, or with a
+//! downsample other than 1, has been checked.
 
 use std::fmt;
 use std::num::NonZeroU64;
@@ -101,11 +105,12 @@ pub enum Error {
         tick: i64,
         previous: i64,
     },
-    #[error("{path}: edge {index} at tick {tick} lies outside the capture, ticks 1..{end}")]
+    #[error("{path}: edge {index} at tick {tick} lies outside the capture, ticks {start}..{end}")]
     OutOfCapture {
         path: PathBuf,
         index: u64,
         tick: i64,
+        start: i64,
         end: i64,
     },
     #[error("{path}: {what} differs from {first}'s")]
@@ -248,10 +253,6 @@ impl File {
             0 => Version::V0,
             1 => {
                 file.need(24)?;
-                let chunks = file.i64_at(16);
-                if chunks != 1 {
-                    return Err(file.unsupported(format!("{chunks} chunks")));
-                }
                 Version::V1
             }
             v => return Err(file.unsupported(format!("export version {v}"))),
@@ -315,17 +316,46 @@ impl File {
     }
 }
 
-/// One digital file, its header checked.
+/// One digital file, its headers checked.
 struct DigitalFile {
     file: File,
     version: Version,
-    initial: bool,
     /// None in version 0, which records none.
     rate: Option<SampleRate>,
+    /// The first chunk's.
+    begin: f64,
+    /// Edges in every chunk.
+    count: u64,
+    /// One at least; a version 0 file is one.
+    chunks: Vec<Chunk>,
+}
+
+/// A stretch of a digital channel.
+#[derive(Clone, Copy)]
+struct Chunk {
+    initial: bool,
     begin: f64,
     end: f64,
     count: u64,
-    header: usize,
+    /// Where its times start in the file.
+    at: u64,
+}
+
+impl Chunk {
+    /// The level after its last edge.
+    fn last(&self) -> bool {
+        self.initial ^ (self.count % 2 == 1)
+    }
+}
+
+/// What a digital file's chunks say of its channel, in ticks from its begin.
+struct Known {
+    initial: bool,
+    end: i64,
+    gaps: Vec<Gap>,
+    /// Chunks that start where the one before them ends, at another level: an edge there, of no
+    /// chunk's, before chunk `.0`'s own.
+    joins: Vec<(usize, i64)>,
 }
 
 /// One analog file, its header checked.
@@ -336,6 +366,8 @@ struct AnalogFile {
     /// None in version 0, which records none.
     trigger: Option<f64>,
     rate: SampleRate,
+    /// Periods of `rate` from one sample to the next.
+    downsample: u64,
     count: u64,
     header: usize,
 }
@@ -379,28 +411,23 @@ fn open(path: PathBuf, input: Arc<dyn Input>) -> Result<Opened, Error> {
             const HEADER: usize = 44;
             file.need(HEADER)?;
             let initial = u32::from_le_bytes(file.head[16..20].try_into().unwrap());
-            let (begin, end) = (file.f64_at(20), file.f64_at(28));
-            let count = file.check_length(HEADER, file.i64_at(36), 8)?;
-            digital(file, version, initial, None, begin, end, count, HEADER)
-        }
-        (Version::V1, 0) => {
-            const HEADER: usize = 60;
-            file.need(HEADER)?;
-            let initial = u32::from_le_bytes(file.head[24..28].try_into().unwrap());
-            let (rate, begin, end) = (file.f64_at(28), file.f64_at(36), file.f64_at(44));
-            let count = file.check_length(HEADER, file.i64_at(52), 8)?;
-            let rate = file.check_rate(rate)?;
-            digital(
+            let chunk = Chunk {
+                initial: level(&file, initial)?,
+                begin: file.f64_at(20),
+                end: file.f64_at(28),
+                count: file.check_length(HEADER, file.i64_at(36), 8)?,
+                at: HEADER as u64,
+            };
+            Ok(Opened::Digital(DigitalFile {
                 file,
                 version,
-                initial,
-                Some(rate),
-                begin,
-                end,
-                count,
-                HEADER,
-            )
+                rate: None,
+                begin: chunk.begin,
+                count: chunk.count,
+                chunks: vec![chunk],
+            }))
         }
+        (Version::V1, 0) => chunked(file),
         (Version::V0, 1) => {
             const HEADER: usize = 48;
             file.need(HEADER)?;
@@ -411,6 +438,10 @@ fn open(path: PathBuf, input: Arc<dyn Input>) -> Result<Opened, Error> {
         }
         (Version::V1, 1) => {
             const HEADER: usize = 64;
+            let chunks = file.i64_at(16);
+            if chunks != 1 {
+                return Err(file.unsupported(format!("{chunks} analog chunks")));
+            }
             file.need(HEADER)?;
             let (begin, trigger, rate) = (file.f64_at(24), file.f64_at(32), file.f64_at(40));
             let downsample = file.i64_at(48);
@@ -430,29 +461,68 @@ fn open(path: PathBuf, input: Arc<dyn Input>) -> Result<Opened, Error> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn digital(
-    file: File,
-    version: Version,
-    initial: u32,
-    rate: Option<SampleRate>,
-    begin: f64,
-    end: f64,
-    count: u64,
-    header: usize,
-) -> Result<Opened, Error> {
-    if initial > 1 {
-        return Err(file.unsupported(format!("initial state {initial}")));
+fn level(file: &File, initial: u32) -> Result<bool, Error> {
+    match initial {
+        0 => Ok(false),
+        1 => Ok(true),
+        n => Err(file.unsupported(format!("initial state {n}"))),
+    }
+}
+
+/// A version 1 digital file, its chunks' headers read one after another.
+fn chunked(file: File) -> Result<Opened, Error> {
+    const START: u64 = 24;
+    const HEADER: u64 = 36;
+    let stated = file.i64_at(16);
+    if stated < 1 {
+        return Err(file.unsupported(format!("{stated} chunks")));
+    }
+    let length = |expected: u128| Error::Length {
+        path: file.path.clone(),
+        len: file.size,
+        expected,
+    };
+    let mut chunks: Vec<Chunk> = Vec::new();
+    let mut rate: Option<SampleRate> = None;
+    let mut count = 0;
+    let mut at = START;
+    for _ in 0..stated {
+        if file.size - at < HEADER {
+            return Err(length(u128::from(at + HEADER)));
+        }
+        let mut header = [0; HEADER as usize];
+        file.input.read_at(at, &mut header);
+        let eight = |i: usize| <[u8; 8]>::try_from(&header[i..i + 8]).unwrap();
+        at += HEADER;
+        let edges = i64::from_le_bytes(eight(28));
+        let bytes = 8 * edges.max(0) as u128;
+        if edges < 0 || bytes > u128::from(file.size - at) {
+            return Err(length(u128::from(at) + bytes));
+        }
+        let recorded = file.check_rate(f64::from_le_bytes(eight(4)))?;
+        if *rate.get_or_insert(recorded) != recorded {
+            return Err(file.unsupported("chunks at different sample rates".to_owned()));
+        }
+        chunks.push(Chunk {
+            initial: level(&file, u32::from_le_bytes(header[..4].try_into().unwrap()))?,
+            begin: f64::from_le_bytes(eight(12)),
+            end: f64::from_le_bytes(eight(20)),
+            count: edges as u64,
+            at,
+        });
+        count += edges as u64;
+        at += bytes as u64;
+    }
+    if at != file.size {
+        return Err(length(u128::from(at)));
     }
     Ok(Opened::Digital(DigitalFile {
         file,
-        version,
-        initial: initial == 1,
+        version: Version::V1,
         rate,
-        begin,
-        end,
+        begin: chunks[0].begin,
         count,
-        header,
+        chunks,
     }))
 }
 
@@ -467,103 +537,194 @@ fn analog(
     count: u64,
     header: usize,
 ) -> Result<Opened, Error> {
-    if downsample != 1 {
-        return Err(file.unsupported(format!("analog downsample {downsample}")));
-    }
     let rate = file.check_rate(rate)?;
+    let downsample = (u64::try_from(downsample).ok().filter(|&d| d > 0))
+        .ok_or_else(|| file.unsupported(format!("analog downsample {downsample}")))?;
     Ok(Opened::Analog(AnalogFile {
         file,
         version,
         begin,
         trigger,
         rate,
+        downsample,
         count,
         header,
     }))
 }
 
 impl DigitalFile {
-    /// The tick of the file's end time, where the level stops being known.
-    fn end(&self, rate: SampleRate) -> i64 {
-        tick_of(self.end, self.begin, rate).round() as i64
+    /// The ticks chunk `chunk` covers, from the file's begin: its level is known from the first to
+    /// the last.
+    fn span(&self, chunk: &Chunk, rate: SampleRate) -> (i64, i64) {
+        let tick = |t| tick_of(t, self.begin, rate).round() as i64;
+        (tick(chunk.begin), tick(chunk.end))
     }
 
-    /// The channel's initial level, its end and its gaps with tick 0 `shift` ticks before the
-    /// file's begin, or None where the end passes what a tick holds. Its level is not known before
-    /// the file begins: a gap to its begin, or, where the file ends there, never (FORMAT.md,
-    /// "Header").
-    fn known(&self, rate: SampleRate, shift: i64) -> Option<(bool, i64, Vec<Gap>)> {
-        let end = self.end(rate);
-        Some(if shift == 0 {
-            (self.initial, end, Vec::new())
-        } else if end >= 1 {
-            let gap = Gap {
-                from: 0,
-                to: shift,
-                level: self.initial,
-            };
-            (false, end.checked_add(shift)?, vec![gap])
-        } else {
-            (false, 0, Vec::new())
-        })
+    /// What the chunks say of the channel. A chunk that covers no tick says nothing.
+    fn known(&self, rate: SampleRate) -> Known {
+        let mut known = Known {
+            initial: false,
+            end: 0,
+            gaps: Vec::new(),
+            joins: Vec::new(),
+        };
+        let mut last = None;
+        for (i, chunk) in self.chunks.iter().enumerate() {
+            let (from, to) = self.span(chunk, rate);
+            if to <= from {
+                continue;
+            }
+            match last {
+                None if from == 0 => known.initial = chunk.initial,
+                Some(level) if from == known.end => {
+                    if level != chunk.initial {
+                        known.joins.push((i, from));
+                    }
+                }
+                _ => known.gaps.push(Gap {
+                    from: known.end,
+                    to: from,
+                    level: chunk.initial,
+                }),
+            }
+            known.end = to;
+            last = Some(chunk.last());
+        }
+        known
     }
 
+    /// `known` with tick 0 `shift` ticks before the file's begin, or None where the end passes
+    /// what a tick holds. The level is not known before the file begins: a gap to its begin, or,
+    /// where the file ends there, never (FORMAT.md, "Header").
+    fn known_from(&self, rate: SampleRate, shift: i64) -> Option<Known> {
+        let mut known = self.known(rate);
+        if shift == 0 || known.end < 1 {
+            return Some(known);
+        }
+        known.end = known.end.checked_add(shift)?;
+        for gap in &mut known.gaps {
+            gap.from += shift;
+            gap.to += shift;
+        }
+        for (_, tick) in &mut known.joins {
+            *tick += shift;
+        }
+        match known.gaps.first_mut() {
+            // Its first chunks cover no tick, so it starts with a gap already.
+            Some(gap) if gap.from == shift => gap.from = 0,
+            _ => known.gaps.insert(
+                0,
+                Gap {
+                    from: 0,
+                    to: shift,
+                    level: known.initial,
+                },
+            ),
+        }
+        known.initial = false;
+        Some(known)
+    }
+
+    fn chunk_times(&self, chunk: &Chunk) -> impl Iterator<Item = f64> + Send + use<> {
+        let input = Arc::clone(&self.file.input);
+        Items::<8>::new(input, chunk.at, chunk.count).map(f64::from_le_bytes)
+    }
+
+    /// Every edge's time, in the file's order.
     fn times(&self) -> impl Iterator<Item = f64> + Send + use<> {
-        self.file
-            .items::<8>(self.header, self.count)
+        let input = Arc::clone(&self.file.input);
+        (self.chunks.clone().into_iter())
+            .flat_map(move |c| Items::<8>::new(Arc::clone(&input), c.at, c.count))
             .map(f64::from_le_bytes)
     }
 
-    /// Checks every edge: on the grid, strictly increasing, inside the capture. `step` hears of
-    /// each run of `STEP` edges checked, and where it breaks, the check stops there.
+    /// Checks that the chunks follow one another on the grid, and every edge: on the grid,
+    /// strictly increasing, inside its chunk. `step` hears of each run of `STEP` edges checked,
+    /// and where it breaks, the check stops there.
     fn check(
         &self,
         rate: SampleRate,
         step: &mut dyn FnMut(u64) -> ControlFlow<()>,
     ) -> Result<ControlFlow<()>, Error> {
         let path = || self.file.path.clone();
-        let end = self.end(rate);
-        let mut previous = 0;
-        for (index, time) in (0..).zip(self.times()) {
-            if index % STEP == STEP - 1 && step(STEP).is_break() {
-                return Ok(ControlFlow::Break(()));
+        let mut index = 0;
+        let mut covered = 0;
+        for (n, chunk) in self.chunks.iter().enumerate() {
+            let (start, end) = self.span(chunk, rate);
+            // The first begins the grid. NaN is on no grid.
+            let exact = tick_of(chunk.begin, self.begin, rate);
+            let on_grid = (exact - exact.round()).abs() <= GRID_TOLERANCE;
+            if n > 0 && (!on_grid || start < covered) {
+                return Err(self.file.unsupported(format!(
+                    "chunk {n}'s begin, {}, {},",
+                    chunk.begin,
+                    if on_grid {
+                        "before the end of the one before it"
+                    } else {
+                        "off the sample grid"
+                    }
+                )));
             }
-            let exact = tick_of(time, self.begin, rate);
-            let tick = exact.round();
-            let residual = (exact - tick).abs();
-            if residual.is_nan() || residual > GRID_TOLERANCE {
-                return Err(Error::OffGrid {
-                    path: path(),
-                    index,
-                    residual,
-                });
+            if end < start {
+                return Err(self.file.unsupported("an end before its begin".to_owned()));
             }
-            let tick = tick as i64;
-            if tick < 1 || tick >= end {
-                return Err(Error::OutOfCapture {
-                    path: path(),
-                    index,
-                    tick,
-                    end,
-                });
+            covered = end;
+            let mut previous = start;
+            for time in self.chunk_times(chunk) {
+                if index % STEP == STEP - 1 && step(STEP).is_break() {
+                    return Ok(ControlFlow::Break(()));
+                }
+                let exact = tick_of(time, self.begin, rate);
+                let tick = exact.round();
+                let residual = (exact - tick).abs();
+                if residual.is_nan() || residual > GRID_TOLERANCE {
+                    return Err(Error::OffGrid {
+                        path: path(),
+                        index,
+                        residual,
+                    });
+                }
+                let tick = tick as i64;
+                if tick <= start || tick >= end {
+                    return Err(Error::OutOfCapture {
+                        path: path(),
+                        index,
+                        tick,
+                        start: start.saturating_add(1),
+                        end,
+                    });
+                }
+                if tick <= previous {
+                    return Err(Error::NotIncreasing {
+                        path: path(),
+                        index,
+                        tick,
+                        previous,
+                    });
+                }
+                previous = tick;
+                index += 1;
             }
-            if tick <= previous {
-                return Err(Error::NotIncreasing {
-                    path: path(),
-                    index,
-                    tick,
-                    previous,
-                });
-            }
-            previous = tick;
         }
         Ok(ControlFlow::Continue(()))
     }
 
-    fn edges(&self, rate: SampleRate) -> impl Iterator<Item = i64> + Send + use<> {
+    /// The edges `shift` ticks after the file's begin, those of `joins` among them.
+    fn edges(
+        &self,
+        rate: SampleRate,
+        shift: i64,
+        joins: Vec<(usize, i64)>,
+    ) -> impl Iterator<Item = i64> + Send + use<> {
         let begin = self.begin;
-        self.times()
-            .map(move |t| tick_of(t, begin, rate).round() as i64)
+        let input = Arc::clone(&self.file.input);
+        let mut joins = joins.into_iter().peekable();
+        (self.chunks.clone().into_iter().enumerate()).flat_map(move |(i, c)| {
+            let join = joins.next_if(|j| j.0 == i).map(|j| j.1);
+            let times = Items::<8>::new(Arc::clone(&input), c.at, c.count).map(f64::from_le_bytes);
+            join.into_iter()
+                .chain(times.map(move |t| tick_of(t, begin, rate).round() as i64 + shift))
+        })
     }
 }
 
@@ -615,7 +776,7 @@ fn infer_rate(
         .map(|d| {
             Items::<8>::with_chunk(
                 Arc::clone(&d.file.input),
-                d.header as u64,
+                d.chunks[0].at,
                 d.count.min(PROBE),
                 PROBE as usize,
             )
@@ -923,7 +1084,12 @@ impl Headers {
             });
         }
         // Whole: `read` and `infer_rate` hold every rate a file records to dividing the tick rate.
-        let period = rate.hz() / a.rate.hz();
+        let period = (rate.hz() / a.rate.hz())
+            .checked_mul(a.downsample)
+            .ok_or_else(|| {
+                a.file
+                    .unsupported(format!("analog downsample {}", a.downsample))
+            })?;
         let exact = tick_of(a.begin, self.begin, rate);
         let samples = exact / period as f64;
         let thousandths = (exact * PHASE_DEN as f64).round();
@@ -983,13 +1149,13 @@ impl Headers {
         for opened in &self.files {
             match opened {
                 Opened::Digital(d) => {
-                    let (_, end, _) = d.known(rate, shift).ok_or_else(|| {
+                    let known = d.known_from(rate, shift).ok_or_else(|| {
                         d.file.unsupported(format!(
                             "an end past what a tick holds, {shift} ticks after the analog \
                              channels' start"
                         ))
                     })?;
-                    length = length.max(end);
+                    length = length.max(known.end);
                     places.push(Place {
                         first: 0,
                         phase: None,
@@ -1023,15 +1189,16 @@ impl Headers {
                     // Past the last sample's time: the count's periods after the first sample's
                     // tick, and one more tick where its phase puts it past that tick.
                     let end = (a.count as i64)
-                        .checked_mul(period as i64)
+                        .checked_mul(i64::try_from(period).unwrap_or(i64::MAX))
                         .and_then(|span| span.checked_add(first + i64::from(phase > 0)))
                         .ok_or_else(far)?;
                     length = length.max(end);
                     places.push(Place {
                         first,
                         phase: Ratio::new(phase, PHASE_DEN as u64).map(Ratio::lowest),
-                        period: Ratio::integer(period)
-                            .expect("a rate divides one at least as fast"),
+                        period: Ratio::integer(period).expect(
+                            "a rate divides one at least as fast, and a downsample is 1 or more",
+                        ),
                     });
                 }
             }
@@ -1096,15 +1263,14 @@ impl Export {
                 source: 0,
                 data: match opened {
                     Opened::Digital(d) => {
-                        let (initial, end, gaps) = d
-                            .known(rate, shift)
-                            .expect("`check` held the end to an i64");
+                        let known =
+                            (d.known_from(rate, shift)).expect("`check` held the end to an i64");
                         ChannelData::Digital(Digital {
-                            initial,
-                            end,
-                            edges: Box::new(d.edges(rate).map(move |e| e + shift)),
-                            count: d.count,
-                            gaps,
+                            initial: known.initial,
+                            end: known.end,
+                            count: d.count + known.joins.len() as u64,
+                            edges: Box::new(d.edges(rate, shift, known.joins)),
+                            gaps: known.gaps,
                         })
                     }
                     Opened::Analog(a) => ChannelData::Analog(Analog {
