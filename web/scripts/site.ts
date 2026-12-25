@@ -488,7 +488,8 @@ for (const name of ["index.html", "open.html"]) {
     return m[1];
   };
   const title = /<!-- title: (.*?) -->/.exec(text)?.[1] ?? titled(name === GROUP[0].href ? null : GROUP.find((g) => g.href === name)!.name);
-  const content = highlightBlocks(text, name)
+  // The published version's own address, which never changes, for a page to load tickwave from.
+  const content = highlightBlocks(text.replaceAll("<!-- address -->", `https://escapement-project.github.io/tickwave/v${VERSION}/`), name)
     .replace(/^<!-- \w+: .*? -->\n/gm, "")
     .replace("<!-- mark -->", () => plateMark)
     .replace("<!-- motion -->", () => motion)

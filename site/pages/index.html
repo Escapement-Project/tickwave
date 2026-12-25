@@ -1,4 +1,4 @@
-<!-- description: A web viewer for mixed-signal captures, with a converter and elements that cite a capture in a page's text. -->
+<!-- description: Open a logic analyser's capture in the browser, send it to somebody who has nothing installed, or put it in the page you're writing, beside the sentence it backs up. -->
 <!-- kind: overview -->
 <div class="wrap product-head">
   <div class="product-id">
@@ -10,93 +10,88 @@
   </div>
   <div class="two">
     <div>
-      <p class="lede">tickwave shows a logic or mixed-signal capture inside a web page, beside the text that cites it.</p>
-      <p>It draws digital channels from their edges and analog channels from their samples, on one time axis. A phrase in the text can name a stretch of the capture: point at it to see that stretch, or click it to open the whole capture there. The Escapement Project's pages show their bench's recordings with it.</p>
-      <p class="ways"><a href="docs/getting-started.html">Get started</a><a href="open.html">Open a recording</a><a href="#page">See it in a page</a><a href="docs/index.html">All docs</a></p>
+      <p class="lede">tickwave opens a logic analyser's capture in the browser. You can send one to somebody who has nothing installed, or put it in the page you're writing, right beside the sentence it backs up.</p>
+      <p>It doesn't do the recording itself. Capture with Logic 2, PulseView or anything else that can save a VCD file, and open the result here. It runs in your browser, so nothing is uploaded.</p>
+      <p class="ways"><a href="open.html">Open a recording</a><a href="#page">Put one on your page</a><a href="#convert">What it opens</a><a href="docs/index.html">All docs</a></p>
     </div>
     <div class="product-figure">
       <figure>
         <tickwave-inset src="fixtures/identify-swd.tickwave" annotations="fixtures/identify-swd.annotations.toml" annotation="dpidr-read" channels="SWCLK SWDIO" href="open.html"></tickwave-inset>
         <noscript><p class="quiet">The figure needs JavaScript. Its recording is <a href="fixtures/identify-swd.tickwave" download>identify-swd.tickwave</a>, with its sidecar <a href="fixtures/identify-swd.annotations.toml" download>identify-swd.annotations.toml</a>.</p></noscript>
-        <figcaption>A debug probe's first read over SWD. The probe drives the request; the target drives the acknowledge and the data. The clock rate under the trace comes from the capture's own edges.<span class="needs-script"> Point at a part to read it. Zoom in with Ctrl or Cmd and the wheel, or a pinch, and drag to move along. Click to open the capture there.</span></figcaption>
+        <figcaption>A debug probe reading a chip's ID over SWD.<span class="needs-script"> Point at a part to see what it is, or click to open the whole recording there.</span></figcaption>
       </figure>
-      <p><a href="open.html?src=fixtures/identify-swd.tickwave&amp;annotations=fixtures/identify-swd.annotations.toml">Open the whole capture</a></p>
+      <p><a href="open.html?src=fixtures/identify-swd.tickwave&amp;annotations=fixtures/identify-swd.annotations.toml">Open the whole recording</a></p>
     </div>
   </div>
 </div>
 
 <section id="reading">
   <div class="wrap">
-    <div class="head"><h2><a href="docs/viewer.html">Reading a capture</a></h2><p class="kicker">Zoom, measure and place cursors, on one time axis</p></div>
+    <div class="head"><h2><a href="docs/viewer.html">What you can do with it</a></h2><p class="kicker">In the browser, or in the app</p></div>
     <ul class="steps">
-      <li><h3>Move and zoom</h3><p>Ctrl or Cmd with the wheel, or a pinch, zooms about the pointer. A drag or a sideways swipe moves along the capture. Over an analog channel's scale, the same zooms and moves its values.</p></li>
-      <li><h3>Read a pulse</h3><p>Point at a digital channel for the pulse's width, period, duty and frequency, or at an analog channel for its value.</p></li>
-      <li><h3>Cursors and spans</h3><p>Two clicks place cursors and give the interval between them. A drag selects a span and measures a channel's clock in it.</p></li>
-      <li><h3>Annotations</h3><p>A sidecar names spans and points, shown above the channels. Step through one kind of them, such as every WAIT.</p></li>
+      <li><h3>Read the bus</h3><p>Say which channel is which, and the transfers are written over the signal. On a debug probe's bus it goes on to the memory reads and writes behind them. It knows SWD, JTAG, cJTAG, UART and I2C, but not SPI or CAN yet.</p></li>
+      <li><h3>Combine two captures</h3><p>If two instruments saw the same thing, put both on one time axis. You line them up by something they both caught.</p></li>
+      <li><h3>Find the odd one out</h3><p>Lay every transfer over the others, or every edge of a clock. The one that comes late or stops short stands out from the rest.</p></li>
+      <li><h3>Leave notes</h3><p>Put a name on the transfer that failed, and save it with the recording. Whoever opens it next can go straight there.</p></li>
     </ul>
-    <p class="after">Try them on this capture of an SWD bus, from a mixed-signal analyser's two analog inputs at a billion samples a second. The analyser read each sample as an integer code, and the recording stores those codes. One code step is about 2.5 mV, so a readout stops at the millivolt.</p>
+    <p class="after">Here's SWD again, this time recorded as voltages. Hold Ctrl or Cmd and turn the wheel to zoom, and drag to move along.</p>
     <noscript><p class="quiet">The view needs JavaScript. Its recording is <a href="fixtures/session50-cut.tickwave" download>session50-cut.tickwave</a>.</p></noscript>
     <tickwave-view id="analog" class="held" src="fixtures/session50-cut.tickwave" channels="SWCLK SWDIO" window="0 ns 2 us" open><span slot="title">session50-cut.tickwave</span><span slot="facts">50.0 µs; 2 of 3 channels: SWCLK, SWDIO; 121 KiB</span></tickwave-view>
-    <p><a href="open.html?src=fixtures/session50-cut.tickwave">Open the capture in the viewer</a></p>
+    <p><a href="open.html?src=fixtures/session50-cut.tickwave">Open it in the viewer</a></p>
   </div>
 </section>
 
 <section id="convert">
   <div class="wrap">
-    <div class="head"><h2><a href="docs/converter.html">Convert</a></h2><p class="kicker">From a Saleae Logic 2 export, a sigrok session or a VCD file</p></div>
-    <ol class="steps">
-      <li><h3>Get the converter</h3><p>Download it from <a href="https://github.com/Escapement-Project/tickwave/releases">tickwave's releases</a>, for Linux on x86_64, macOS on Apple silicon or Windows on x86_64. Or convert on <a href="open.html">the Open page</a>, in your browser, on the same code.</p></li>
-      <li><h3>Convert</h3><div class="console"><code><span aria-hidden="true">$</span>tickwave convert <i>sigrok session.sr</i> <i>-o session.tickwave</i></code><p>A Saleae export and a VCD file convert the same way. It checks what it wrote against the capture, edge by edge.</p></div></li>
-      <li><h3>Describe</h3><div class="console"><code><span aria-hidden="true">$</span>tickwave info <i>session.tickwave</i></code><p>The recording's length and resolution, its channels and their edges.</p></div></li>
-    </ol>
-    <p class="after">Each time is counted in the capture's own ticks, so a recording never shows more resolution than its source had. <a href="docs/converter.html">The converter's doc</a> has every option.</p>
+    <div class="head"><h2><a href="docs/converter.html">What it opens</a></h2><p class="kicker">Drop the file on <a href="open.html">the Open page</a>, or use the command</p></div>
+    <div class="two">
+      <dl class="specs">
+        <div><dt>Logic 2</dt><dd>An export of the raw data, in the binary format. Logic 2's own .sal files won't open, so export first.</dd></div>
+        <div><dt>PulseView</dt><dd>The .sr session it saves. sigrok-cli writes the same kind.</dd></div>
+        <div><dt>Others</dt><dd>A VCD file, with digital channels only. CSV files don't open yet.</dd></div>
+        <div><dt>Browsers</dt><dd>It's tested in Firefox and in Chromium, which Chrome and Edge are built on.</dd></div>
+        <div><dt>The app</dt><dd>The same viewer as a program of its own, for Linux and Windows on x86-64 and for Macs with Apple silicon. It's in <a href="https://github.com/Escapement-Project/tickwave/releases">the releases</a>, and so is the command.</dd></div>
+        <div><dt>Licence</dt><dd>MIT or Apache 2.0, whichever suits you. The source is <a href="https://github.com/Escapement-Project/tickwave">on GitHub</a>.</dd></div>
+      </dl>
+      <div>
+        <p>With the command you can do the same from a script. It turns a capture into a tickwave recording, and checks every edge of it against the original.</p>
+        <div class="console"><code><span aria-hidden="true">$</span>tickwave convert <i>sigrok session.sr</i> <i>-o session.tickwave</i></code><p>Make a recording of a PulseView session.</p></div>
+        <div class="console"><code><span aria-hidden="true">$</span>tickwave open <i>session.tickwave</i></code><p>Look at it in your browser.</p></div>
+        <div class="console"><code><span aria-hidden="true">$</span>tickwave render <i>session.tickwave</i> <i>--window 8ms..27ms</i> <i>-o figure.svg</i></code><p>Draw a part of it for a report, as an SVG or a PNG.</p></div>
+      </div>
+    </div>
   </div>
 </section>
 
 <section id="page">
   <div class="wrap">
-    <div class="head"><h2><a href="docs/elements.html">In your page</a></h2><p class="kicker">A capture cited the way a page cites a figure</p></div>
-    <p class="needs-script">Each underlined phrase below names a stretch of a real capture. Point at one, or reach it with Tab, to see that stretch. Click it to open the whole capture there.</p>
-    <p>A logic analyser recorded a debug probe opening an SWD session, at a billion samples a second, so one tick is one nanosecond. The probe starts with a <tickwave-ref for="capture" annotation="line-reset">line reset</tickwave-ref>: it holds SWDIO high for 51 clocks. Then it sends the <tickwave-ref for="capture" annotation="jtag-to-swd">JTAG-to-SWD select sequence</tickwave-ref> and resets the line again.</p>
-    <p>Its first transfer <tickwave-ref for="capture" annotation="dpidr-read">reads the debug port's ID register</tickwave-ref>. The probe drives the <tickwave-ref for="capture" annotation="dpidr-request">request</tickwave-ref>. The target drives the <tickwave-ref for="capture" annotation="dpidr-ack">acknowledge</tickwave-ref> and the data. Later on, the target <tickwave-ref for="capture" annotation="first-wait">answers WAIT</tickwave-ref> to a read it isn't ready for.</p>
-    <p class="needs-script">Here is the whole capture, closed. It says what it holds before any of its data downloads.</p>
-    <noscript><p class="quiet">The capture needs JavaScript. Its recording is <a href="fixtures/identify-swd.tickwave" download>identify-swd.tickwave</a>, with its sidecar <a href="fixtures/identify-swd.annotations.toml" download>identify-swd.annotations.toml</a>.</p></noscript>
+    <div class="head"><h2><a href="docs/elements.html">On your own page</a></h2><p class="kicker">For a blog post, a bug report or your project's docs</p></div>
+    <p class="needs-script">This is what your readers would get. Each underlined phrase is a stretch of a real recording: point at one to see it, or click to open the whole recording there.</p>
+    <p>Here a debug probe connects to a chip, with a logic analyser listening in. The probe starts with a <tickwave-ref for="capture" annotation="line-reset">line reset</tickwave-ref>, which means holding SWDIO high for 51 clocks. Then it sends the <tickwave-ref for="capture" annotation="jtag-to-swd">sequence that switches the chip from JTAG to SWD</tickwave-ref>, and resets the line again.</p>
+    <p>Now it can ask the chip <tickwave-ref for="capture" annotation="dpidr-read">who it is</tickwave-ref>. The probe drives <tickwave-ref for="capture" annotation="dpidr-request">the request</tickwave-ref>, and the chip answers with <tickwave-ref for="capture" annotation="dpidr-ack">an acknowledge</tickwave-ref> and its ID. A bit later the probe asks for something the chip hasn't got ready, and the chip <tickwave-ref for="capture" annotation="first-wait">tells it to wait</tickwave-ref>.</p>
+    <p class="needs-script">And here's the whole recording. It stays closed until somebody opens it. Before that your page only downloads the end of the file, which says what's in it.</p>
+    <noscript><p class="quiet">The recording needs JavaScript to show. You can download <a href="fixtures/identify-swd.tickwave" download>identify-swd.tickwave</a> and its notes, <a href="fixtures/identify-swd.annotations.toml" download>identify-swd.annotations.toml</a>.</p></noscript>
     <tickwave-view id="capture" src="fixtures/identify-swd.tickwave" annotations="fixtures/identify-swd.annotations.toml"><span slot="title">identify-swd.tickwave</span><span slot="facts">524 ms; 2 channels: SWCLK, SWDIO; 4.6 KiB</span></tickwave-view>
-    <h3 class="how">How this page does it</h3>
+    <h3 class="how">What goes in the page</h3>
+    <pre><code class="language-html">&lt;link rel="stylesheet" href="<!-- address -->tickwave.css"&gt;
+&lt;script type="module" src="<!-- address -->tickwave.js"&gt;
+&lt;/script&gt;
+
+&lt;p&gt;Now it can ask the chip
+  &lt;tickwave-ref for="capture" annotation="dpidr-read"&gt;who it is&lt;/tickwave-ref&gt;.&lt;/p&gt;
+
+&lt;tickwave-view id="capture" src="identify-swd.tickwave"
+  annotations="identify-swd.annotations.toml"&gt;
+&lt;/tickwave-view&gt;</code></pre>
     <div class="two">
       <div>
-        <p>The page includes one script, and a stylesheet that lays out the closed capture before the script has loaded. The capture and its sidecar of annotations sit beside them as files.</p>
-        <pre><code class="language-html">&lt;script type="module" src="tickwave.js"&gt;
-&lt;/script&gt;
-&lt;link rel="stylesheet" href="tickwave.css"&gt;
-
-&lt;p&gt;Its first transfer
-  &lt;tickwave-ref for="capture"
-    annotation="dpidr-read"&gt;reads
-  the ID register&lt;/tickwave-ref&gt;.&lt;/p&gt;
-
-&lt;tickwave-view id="capture"
-  src="identify-swd.tickwave"
-  annotations="identify-swd.annotations.toml"&gt;
-  &lt;span slot="title"&gt;identify-swd.tickwave&lt;/span&gt;
-  &lt;span slot="facts"&gt;524 ms; 2 channels:
-    SWCLK, SWDIO; 4.6 KiB&lt;/span&gt;
-&lt;/tickwave-view&gt;</code></pre>
-        <p>The sidecar is a short TOML file. This entry names a transfer an SWD decoder found, and asks for the clock's rate over it:</p>
-        <pre><code class="language-toml">[[annotation]]
-id = "dpidr-read"
-ref = "swd/read/377094557"
-label = "Reading the debug port's ID register"
-measure = { channel = "SWCLK", what = "rate" }</code></pre>
+        <p>The link and the script load tickwave. Their address is a real one, so you can copy them as they are. The files there never change, so your page won't change under you either.</p>
       </div>
-      <dl class="specs elements">
-        <div><dt><code>tickwave-view</code></dt><dd>A whole recording, shown as its title and a summary until the reader opens it.</dd></div>
-        <div><dt><code>tickwave-inset</code></dt><dd>One annotation's span, magnified, with a reading under it. Point at a part to read it.</dd></div>
-        <div><dt><code>tickwave-ref</code></dt><dd>A phrase that cites an annotation. Pointing at it opens an inset.</dd></div>
-        <div><dt><code>tickwave-chart</code></dt><dd>Measurements against a setting. A point can open the recording behind it.</dd></div>
-      </dl>
+      <div>
+        <p>The recording goes beside your page, like a picture would. So does the file with its notes, called a sidecar, which is where <code>dpidr-read</code> gets its name and its place. You can make both on <a href="open.html">the Open page</a>.</p>
+      </div>
     </div>
-    <p class="after">A reference loads nothing until it scrolls into view. Then it fetches the recording's head and the sidecar, and the data for a stretch arrives when someone points at it. <a href="docs/annotations.html">The sidecar's doc</a> lists its fields.</p>
+    <p><a href="docs/getting-started.html">Getting started</a> goes through it from the beginning. <a href="docs/elements.html">Elements</a> has the rest, such as charts and matching your page's colours.</p>
   </div>
 </section>
 

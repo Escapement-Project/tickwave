@@ -394,8 +394,8 @@ test("the overview: tickwave on its plate, the ways on, a capture beside them, a
   await page.goto(`${SITE}index.html`);
   await expect(page.locator(".product-id h1")).toHaveText("tickwave");
   await expect(page.locator(".product-id .plate svg")).toHaveCount(1);
-  await expect(page.locator(".product-head .ways a")).toHaveText(["Get started", "Open a recording", "See it in a page", "All docs"]);
-  await expect(page.locator(".product-head .ways a").first()).toHaveAttribute("href", "docs/getting-started.html");
+  await expect(page.locator(".product-head .ways a")).toHaveText(["Open a recording", "Put one on your page", "What it opens", "All docs"]);
+  await expect(page.locator(".product-head .ways a").first()).toHaveAttribute("href", "open.html");
   // Beside them, a capture at one annotation, its clock read from the capture's edges.
   const inset = page.locator(".product-figure tickwave-inset");
   await expect(inset.locator("figcaption")).toHaveText("Reading the debug port's ID register");
@@ -405,7 +405,7 @@ test("the overview: tickwave on its plate, the ways on, a capture beside them, a
   await expect(page.locator("#analog + p a")).toHaveAttribute("href", "open.html?src=fixtures/session50-cut.tickwave");
   // Each section's heading leads to its doc, and the docs' rows are their groups on the docs' index.
   const heads = page.locator("section .head h2 a");
-  await expect(heads).toHaveText(["Reading a capture", "Convert", "In your page", "Docs"]);
+  await expect(heads).toHaveText(["What you can do with it", "What it opens", "On your own page", "Docs"]);
   expect(await heads.evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual(["docs/viewer.html", "docs/converter.html", "docs/elements.html", "docs/index.html"]);
   const groups = page.locator(".doc-rows dt a");
   await expect(groups).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
@@ -567,9 +567,9 @@ test("the overview without scripts says what needs them, and offers its recordin
   const page = await context.newPage();
   await page.goto(new URL(`${SITE}index.html`, baseURL).href);
   // Playwright's text search skips <noscript>, so the notices are found by where they are.
-  await expect(page.locator("noscript > p")).toHaveText([/^The figure needs JavaScript\./, /^The view needs JavaScript\./, /^The capture needs JavaScript\./]);
-  await expect(page.getByText("Point at one, or reach it with Tab")).toBeHidden();
-  await expect(page.getByText("Here is the whole capture, closed")).toBeHidden();
+  await expect(page.locator("noscript > p")).toHaveText([/^The figure needs JavaScript\./, /^The view needs JavaScript\./, /^The recording needs JavaScript to show\./]);
+  await expect(page.getByText("Point at a part to see what it is")).toBeHidden();
+  await expect(page.getByText("And here's the whole recording")).toBeHidden();
   const downloads = await page.locator("a[download]").evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
   expect(downloads).toHaveLength(5);
   for (const href of downloads) expect((await request.get(href)).ok(), href).toBe(true);
@@ -811,9 +811,8 @@ test("a command in the docs has a Copy button, and a command's output has none",
 
 test("the main page's code takes the project's colours as a doc's does", async ({ page }) => {
   await page.goto(`${SITE}index.html`);
-  const string = (lang: string, text: string) => page.locator(`pre > code.language-${lang} span`, { hasText: text }).first();
-  await expect(string("html", '"identify-swd.tickwave"')).toHaveAttribute("style", "color:var(--code-string)");
-  await expect(string("toml", '"dpidr-read"')).toHaveAttribute("style", "color:var(--code-string)");
+  const string = page.locator("pre > code.language-html span", { hasText: '"identify-swd.tickwave"' }).first();
+  await expect(string).toHaveAttribute("style", "color:var(--code-string)");
 });
 
 test("a doc's code takes the project's colours, follows the face, and its output stays plain", async ({ page }) => {
