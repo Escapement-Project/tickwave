@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { ASK_AGAIN_MS, HttpBytes, SILENT_MS, type Fetch } from "../src/wasm/bytes.ts";
 
 const FILE = Uint8Array.from({ length: 100_000 }, (_, i) => (i * 7) & 255);
-const URL_ = "https://files.example/r/f.tickwave";
+/** Its name holds a bare `%`, which does not decode. */
+const URL_ = "https://files.example/r/f%.tickwave";
 
 /** What a server does with a request: answers it, never answers, or sends half and stops. */
 type Does = "answers" | "nothing" | "half" | "refuses";
@@ -92,7 +93,7 @@ test("a read that no answer comes to fails after a while, says so, and is read w
   await s.pass(SILENT_MS - ASK_AGAIN_MS - 1);
   assert.deepEqual(read, {});
   await s.pass(1);
-  assert.deepEqual([read.error?.name, read.error?.message], ["TickwaveNetworkError", "f.tickwave: no answer from files.example for 30 s"]);
+  assert.deepEqual([read.error?.name, read.error?.message], ["TickwaveNetworkError", "f%.tickwave: no answer from files.example for 30 s"]);
   assert.ok(s.log.slice(1).every((r) => r.signal.aborted));
   assert.deepEqual(await s.bytes.read(0, 1000), FILE.slice(0, 1000));
 });
@@ -106,7 +107,7 @@ test("an answer that stops part way fails after a while, and is read when asked 
   await s.pass(SILENT_MS - 1);
   assert.deepEqual(read, {});
   await s.pass(1);
-  assert.deepEqual([read.error?.name, read.error?.message], ["TickwaveNetworkError", "f.tickwave: files.example sent nothing more for 30 s"]);
+  assert.deepEqual([read.error?.name, read.error?.message], ["TickwaveNetworkError", "f%.tickwave: files.example sent nothing more for 30 s"]);
   assert.ok(s.log[1].signal.aborted);
   assert.deepEqual(await s.bytes.read(0, 1000), FILE.slice(0, 1000));
 });
@@ -147,11 +148,11 @@ test("where no request is answered at all, an open says so, and doesn't start ov
   const open = outcome(s.bytes.tail(100));
   await s.pass(ASK_AGAIN_MS);
   await s.pass(SILENT_MS);
-  assert.equal(open.error?.message, "f.tickwave: no answer from files.example for 30 s");
+  assert.equal(open.error?.message, "f%.tickwave: no answer from files.example for 30 s");
   assert.equal(s.log.length, 2);
 });
 
 test("where the network refuses every request, an open says so", async (t) => {
   const refused = server(t, ["refuses", "refuses"]);
-  await assert.rejects(refused.bytes.tail(100), { name: "TickwaveNetworkError", message: "f.tickwave: no answer from files.example (Failed to fetch)" });
+  await assert.rejects(refused.bytes.tail(100), { name: "TickwaveNetworkError", message: "f%.tickwave: no answer from files.example (Failed to fetch)" });
 });

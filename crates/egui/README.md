@@ -421,11 +421,13 @@ frame waits on a query.
   the pulse doesn't restart the rest. A measured pulse then reads at once anywhere within it,
   except where the answer says for certain the tick is at the other level, and not past a gap of
   lost edges that bounds it. A measurement that
-  fails reads the level alone, and the pulse isn't asked again until the rest ends. While a
-  recording is being written, a measured pulse that runs to the end of what is known is
-  measured again after each rest, its end searched for from where it was known to, and its
-  figures read meanwhile. A graph handed another `Viewer` under the same id reads nothing the
-  old one measured.
+  fails reads the level alone, and the pulse isn't asked again until the rest ends. So does a
+  pointer at a tick before the channel's data starts or past its end, in a column that holds some of
+  it: there is no pulse there to measure, and the next tick the pointer comes to is asked anew.
+  While a recording is being written, a measured pulse that runs to the end of what is known is
+  measured again after each rest, its end searched for from where it was known to, and its figures
+  read meanwhile. A graph handed another `Viewer` under the same id reads nothing the old one
+  measured.
 - **Where it sits.** The reading sits beside the row it reads, on the side toward the middle of the
   rows. A measured pulse's is centred under the pulse. Any other sits beside the pointer's x, as far
   from it on either side. It takes the left, or the right where the left has no room on screen, and

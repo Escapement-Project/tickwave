@@ -9,6 +9,7 @@ import { registerLoader, type RawAnnotation, type Role, type Sidecar, type Sourc
 import { resolveRaw } from "../src/annotations.ts";
 import { readFixture } from "../src/fixture-file.ts";
 import { MemorySource } from "../src/memory-source.ts";
+import { beside } from "../src/names.ts";
 
 async function fetchOk(url: URL): Promise<Response> {
   const r = await fetch(url);
@@ -72,7 +73,7 @@ async function rawAnnotations(url: URL): Promise<{ annotations: RawAnnotation[];
   const files = url.pathname.endsWith(".jsonl") ? [jsonLines(text)] : [];
   if (files.length === 0) {
     const file = JSON.parse(text) as { include?: string[]; annotation?: RawAnnotation[]; role?: RawRole[] };
-    const included = await Promise.all((file.include ?? []).map(async (name) => jsonLines(await (await fetchOk(new URL(name, url))).text())));
+    const included = await Promise.all((file.include ?? []).map(async (name) => jsonLines(await (await fetchOk(beside(name, url))).text())));
     files.push({ annotations: file.annotation ?? [], roles: file.role ?? [] }, ...included);
   }
   const roles = new Map<string, Role>();

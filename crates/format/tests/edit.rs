@@ -315,6 +315,56 @@ stretched = "3 us"
     );
 }
 
+/// What a later version adds to a `measure` is left out of the fields read, and the change that takes
+/// them to others leaves it in the file.
+#[test]
+fn fields_read_past_what_a_later_version_adds_to_a_measure() {
+    let measure = |text: &str| {
+        let table = format!("[[annotation]]\nid = \"a\"\nmeasure = {text}\n");
+        fields(&table).unwrap()[0].measure.clone().unwrap()
+    };
+    let m = measure("{ channel = \"CLK\", what = \"rate\", edge = \"fall\", over = [1, 2] }");
+    assert_eq!((m.channel.as_str(), m.what.as_str()), ("CLK", "rate"));
+    let m = measure("{ what = \"ripple\", of = \"CLK\" }");
+    assert_eq!((m.channel.as_str(), m.what.as_str()), ("", "ripple"));
+    assert!(fields("[[annotation]]\nid = \"a\"\nmeasure = { channel = \"CLK\" }\n").is_err());
+}
+
+#[test]
+fn changes_name_the_fields_a_form_changed_and_no_other() {
+    let read = |json: &str| serde_json::from_str::<Fields>(json).unwrap();
+    let was = r#"{"id": "a", "start": 5, "end": "6 us", "channels": ["B", "A"], "label": "",
+        "kind": "k", "measure": {"channel": "A", "what": "jitter"}}"#;
+    for (now, set, remove) in [
+        (was, "{}", &[][..]),
+        // As a form gives them back: an empty text as none, the channels in their own order.
+        (
+            r#"{"id": "a", "start": 5, "end": "6 us", "channels": ["A", "B"], "kind": "k", "text": "",
+                "measure": {"channel": "A", "what": "jitter"}}"#,
+            "{}",
+            &[],
+        ),
+        (
+            r#"{"id": "b", "start": "5 ns", "channels": ["A"], "label": "l", "text": "t", "paint": "p",
+                "measure": {"channel": "A", "what": "rate"}}"#,
+            r#"{"id": "b", "start": "5 ns", "channels": ["A"], "label": "l", "text": "t", "paint": "p",
+                "measure": {"channel": "A", "what": "rate"}}"#,
+            &["kind", "end"],
+        ),
+        (
+            r#"{"id": "a", "ref": "gen/read", "kind": "k"}"#,
+            r#"{"ref": "gen/read"}"#,
+            &["channels", "start", "end", "measure"],
+        ),
+    ] {
+        let (given, gone) = read(now).changes_from(&read(was));
+        assert_eq!(given, read(set), "{now}");
+        assert_eq!(gone, remove, "{now}");
+    }
+    let empty = read(r#"{"channels": []}"#);
+    assert_eq!(empty.changes_from(&read("{}")), Default::default());
+}
+
 /// A file of a later minor version, with a `measure` and keys this one doesn't know, and values
 /// that a form would write otherwise or leave out: a change touches the fields it names alone.
 #[test]

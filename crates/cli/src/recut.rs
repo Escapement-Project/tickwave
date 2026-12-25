@@ -36,6 +36,7 @@ pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<
         left_out: recut.left_out,
         carried: recut.carried,
         trimmed: recut.trimmed,
+        hand_written: recut.hand_written,
     }
     .report();
     info!(

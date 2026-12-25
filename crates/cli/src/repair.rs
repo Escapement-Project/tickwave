@@ -37,6 +37,7 @@ pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
         left_out: repaired.left_out,
         carried: repaired.carried,
         trimmed: repaired.trimmed,
+        hand_written: repaired.hand_written,
     }
     .report();
     let h = &repaired.header;

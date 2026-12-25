@@ -13,6 +13,7 @@ import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tra
 import { sameKey, countedAt, stoppedAt, LANE_PX, NAME_LEFT, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
+import { isMergePreview } from "../merge-preview.ts";
 import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
 import type { DecoderDialog } from "./decoders.ts";
 import { el, scroller } from "./dom.ts";
@@ -606,6 +607,17 @@ export class Decoding {
     }
     this.#panel.open();
     this.#panel.el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+  }
+
+  /** Why the view can't decode what it shows, beside "Add decoder…" in the menu and in the panel;
+   * null where it can, or shows nothing. The decode worker reads one file, and a merge's preview is
+   * in none. */
+  get cannot(): { readonly menu: string; readonly panel: string } | null {
+    const src = this.#host.loaded()?.src;
+    if (!src || decodeTarget(src)) return null;
+    return isMergePreview(src)
+      ? { menu: "save the merge first", panel: "A merge decodes once it's saved. Save it, then add a decoder." }
+      : { menu: "not for this recording", panel: "This page can't decode this recording." };
   }
 
   /** "Add decoder…": the decoder dialog on the list of what can be added, the focus going back to
