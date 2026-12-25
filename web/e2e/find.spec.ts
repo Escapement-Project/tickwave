@@ -5,7 +5,7 @@
 // comes behind the pass. swd-longer has 16,000, which a find reads in pieces.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { fromMenu, pick } from "./menus.ts";
 
 const RECORD = "fixtures/swd-long.record.tickwave";
@@ -46,10 +46,15 @@ const line = (view: Locator) => view.locator(".panel .tab-note");
 const rows = (view: Locator) => view.locator(".panel .rows .row");
 const labels = (view: Locator) => rows(view).locator(".label").allTextContents();
 const tag = () => `find-${test.info().testId}-${test.info().repeatEachIndex}-${Date.now()}`;
-/** The recording's bytes the server was asked for by the page of `tag`, and how many times. */
-async function asked(page: Page, tag: string): Promise<{ reads: number; bytes: number }> {
+/** The ranges of the recording the page of `tag` has asked the server for, in order. */
+async function read(page: Page, tag: string): Promise<RegExpExecArray[]> {
   const log = (await (await page.request.get(`/__log?tag=${tag}`)).json()) as { url: string; range: string | null }[];
-  const ranges = log.flatMap((e) => (e.range ? [/bytes=(\d*)-(\d*)/.exec(e.range)!] : []));
+  return log.flatMap((e) => (e.range ? [/bytes=(\d*)-(\d*)/.exec(e.range)!] : []));
+}
+
+/** How many times it has, and for how many bytes. */
+async function asked(page: Page, tag: string): Promise<{ reads: number; bytes: number }> {
+  const ranges = await read(page, tag);
   return { reads: ranges.length, bytes: ranges.reduce((n, m) => n + (m[1] === "" ? Number(m[2]) : Number(m[2]) - Number(m[1]) + 1), 0) };
 }
 
@@ -371,20 +376,23 @@ test("a page that never types fetches no more for the List than for its tracks; 
 test("a pan while a find runs goes first: the find's requests stop for it, and go on after", async ({ page }) => {
   const at = tag();
   const view = await list(page, `src=${LONGER}&window=0%20100000&tag=${at}&${SLOW}`);
-  /** The reads of a pan to `to`, until it shows its items. */
+  /** Where each read since a pan to `to` starts, as a share of the file, once it shows its items. */
   const pan = async (to: number) => {
-    const { reads } = await asked(page, at);
+    const { length } = await read(page, at);
     await view.evaluate((v, to) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(to, to + 100_000), to);
     await settled(view);
-    return (await asked(page, at)).reads - reads;
+    return (await read(page, at)).slice(length).map((r) => Number(r[1]) / statSync(LONGER).size);
   };
-  const alone = await pan(300_000_000);
+  await pan(300_000_000);
   await box(view).fill(SOME);
   await expect(line(view)).toHaveText("None found, 0 %");
   const before = await asked(page, at);
-  // Six of the find's are under way as it comes, and six again once it is answered; its first piece
-  // alone has some 70.
-  expect(await pan(200_000_000)).toBeLessThan(alone + 40);
+  const since = await pan(200_000_000);
+  // The pan's reads lie past a third of the file, which the find comes to seconds later. Few of the
+  // find's go out before the last of them: its first piece alone has some 70.
+  const last = since.findLastIndex((s) => s > 1 / 3);
+  expect(last).toBeGreaterThan(5);
+  expect(since.slice(0, last).filter((s) => s < 1 / 3).length).toBeLessThan(40);
   await expect(line(view)).toHaveText("None found, 0 %");
   await expect(line(view)).toHaveText(/^\d+ found in the whole capture$/, { timeout: 25_000 });
   expect((await asked(page, at)).reads - before.reads).toBeGreaterThan(100);
