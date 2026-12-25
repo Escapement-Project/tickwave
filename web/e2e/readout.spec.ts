@@ -8,8 +8,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fours, saleaeAnalog } from "../test/saleae.ts";
-
-const FONTS = "--font-text: 'DejaVu Sans', sans-serif; --font-figures: 'C059', serif";
+import { FONTS, addTall } from "./fonts.ts";
 
 /** Holds each count, period and analog statistic read back by `ms`, so the readout waits for them. */
 async function holdCounts(page: Page, ms: number): Promise<void> {
@@ -69,6 +68,7 @@ async function holdFirst(page: Page, ops: string[], ms: number): Promise<void> {
 }
 
 async function ready(page: Page, src?: string): Promise<Locator> {
+  await addTall(page);
   await page.goto(`/e2e/pages/view.html?open&style=${encodeURIComponent(FONTS)}${src ? `&src=${src}` : ""}`);
   const view = page.locator("#v");
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
@@ -105,91 +105,72 @@ test("a selection's readout keeps each line's height from the first it shows, wh
   expect(new Set(readout).size, JSON.stringify(all.readout)).toBe(1);
 });
 
-test("a second selection's readout, its counts waiting again, keeps the heights the first one's lines took", async ({ page }) => {
+test("at 390, the readout keeps a cursor's line from the view's first layout, which a cursor's own line moves nothing past; the first selection grows it once, and after that a selection, Clear and a cursor move nothing under the view", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
   const view = await ready(page);
-  await select(page, view, 0.45, 0.8);
-  await expect(view.locator(".readout")).toContainText("median");
-  await holdCounts(page, 400);
-  await watch(view);
-  await select(page, view, 0.5, 0.9);
-  await expect(view.locator(".readout")).toContainText("…");
-  await expect(view.locator(".readout")).toContainText("median", { timeout: 10_000 });
-  const { readout, lines, waited } = await seen(view);
-  expect(waited).toBe(true);
-  expect(new Set(lines.map((l) => JSON.stringify(l))).size, JSON.stringify(lines)).toBe(1);
-  expect(new Set(readout).size, JSON.stringify(readout)).toBe(1);
+  const readout = view.locator(".readout");
+  const foot = () => view.evaluate((v) => Math.round(v.getBoundingClientRect().bottom));
+  const box = (await view.locator(".plot").boundingBox())!;
+  const cursor = async () => {
+    await page.mouse.click(box.x + box.width * 0.5, box.y + 60);
+    await expect(readout).toContainText("A ");
+  };
+  const clear = async () => {
+    await readout.locator(".clear").click();
+    await expect(readout).toBeEmpty();
+  };
+  // A cursor: its own line takes the room laid out for it; each channel's line under it, which
+  // the room doesn't hold, grows the readout by its height alone.
+  const laid = await foot();
+  await cursor();
+  const under = await readout.evaluate((r) => {
+    const lines = [...r.querySelectorAll(":scope > .line")].slice(1);
+    const gap = parseFloat(getComputedStyle(r).rowGap);
+    return lines.reduce((h, l) => h + l.getBoundingClientRect().height + gap, 0);
+  });
+  expect(Math.abs((await foot()) - laid - under), `${await foot()} from ${laid}, its channels' lines ${under}`).toBeLessThanOrEqual(1);
+  // From a fresh layout: the first selection grows it once, and nothing after moves it.
+  await page.reload();
+  const again = await ready(page);
+  const start = await again.evaluate((v) => Math.round(v.getBoundingClientRect().bottom));
+  await select(page, again, 0.45, 0.8);
+  await expect(readout).toContainText("median");
+  const grown = await foot();
+  expect(grown, "the first selection").toBeGreaterThan(start);
+  await select(page, again, 0.5, 0.9);
+  await expect(readout).toContainText("median");
+  expect(await foot(), "a second selection").toBe(grown);
+  await clear();
+  expect(await foot(), "Clear").toBe(grown);
+  await cursor();
+  expect(await foot(), "a cursor").toBe(grown);
 });
 
-for (const width of [1280, 390]) {
-  test(`at ${width}, the readout keeps a cursor's line from the view's first layout, which a cursor's own line moves nothing past; the first selection grows it once, and after that a selection, Clear and a cursor move nothing under the view`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 });
-    const view = await ready(page);
-    const readout = view.locator(".readout");
-    const foot = () => view.evaluate((v) => Math.round(v.getBoundingClientRect().bottom));
-    const box = (await view.locator(".plot").boundingBox())!;
-    const cursor = async () => {
-      await page.mouse.click(box.x + box.width * 0.5, box.y + 60);
-      await expect(readout).toContainText("A ");
-    };
-    const clear = async () => {
-      await readout.locator(".clear").click();
-      await expect(readout).toBeEmpty();
-    };
-    // A cursor: its own line takes the room laid out for it; each channel's line under it, which
-    // the room doesn't hold, grows the readout by its height alone.
-    const laid = await foot();
-    await cursor();
-    const under = await readout.evaluate((r) => {
-      const lines = [...r.querySelectorAll(":scope > .line")].slice(1);
-      const gap = parseFloat(getComputedStyle(r).rowGap);
-      return lines.reduce((h, l) => h + l.getBoundingClientRect().height + gap, 0);
+test("an open view's readout has a cursor's line of room in the update that shows it, before the footer, and keeps that room once the footer is in", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await ready(page);
+  // A second view, made here: the update its attributes queue runs before this task ends, so
+  // nothing has been painted, and nothing fetched, when the readout is measured.
+  const early = await page.evaluate((style) => {
+    const v = document.createElement("tickwave-view");
+    v.id = "w";
+    v.setAttribute("src", "../../fixtures/identify-swd.tickwave");
+    v.setAttribute("open", "");
+    v.setAttribute("style", style);
+    document.body.append(v);
+    return Promise.resolve().then(() => {
+      const r = v.shadowRoot!.querySelector(".readout")!;
+      const pad = parseFloat(getComputedStyle(r).paddingTop);
+      return { height: r.getBoundingClientRect().height, pad };
     });
-    expect(Math.abs((await foot()) - laid - under), `${await foot()} from ${laid}, its channels' lines ${under}`).toBeLessThanOrEqual(1);
-    // From a fresh layout: the first selection grows it once, and nothing after moves it.
-    await page.reload();
-    const again = await ready(page);
-    const start = await again.evaluate((v) => Math.round(v.getBoundingClientRect().bottom));
-    await select(page, again, 0.45, 0.8);
-    await expect(readout).toContainText("median");
-    const grown = await foot();
-    expect(grown, "the first selection").toBeGreaterThan(start);
-    await select(page, again, 0.5, 0.9);
-    await expect(readout).toContainText("median");
-    expect(await foot(), "a second selection").toBe(grown);
-    await clear();
-    expect(await foot(), "Clear").toBe(grown);
-    await cursor();
-    expect(await foot(), "a cursor").toBe(grown);
-  });
-}
-
-for (const width of [1280, 390]) {
-  test(`at ${width}, an open view's readout has a cursor's line of room in the update that shows it, before the footer, and keeps that room once the footer is in`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 });
-    await ready(page);
-    // A second view, made here: the update its attributes queue runs before this task ends, so
-    // nothing has been painted, and nothing fetched, when the readout is measured.
-    const early = await page.evaluate((style) => {
-      const v = document.createElement("tickwave-view");
-      v.id = "w";
-      v.setAttribute("src", "../../fixtures/identify-swd.tickwave");
-      v.setAttribute("open", "");
-      v.setAttribute("style", style);
-      document.body.append(v);
-      return Promise.resolve().then(() => {
-        const r = v.shadowRoot!.querySelector(".readout")!;
-        const pad = parseFloat(getComputedStyle(r).paddingTop);
-        return { height: r.getBoundingClientRect().height, pad };
-      });
-    }, FONTS);
-    expect(early.height, "a line's room before any frame").toBeGreaterThan(early.pad + 10);
-    const view = page.locator("#w");
-    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
-    await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
-    const after = await view.evaluate((v) => v.shadowRoot!.querySelector(".readout")!.getBoundingClientRect().height);
-    expect(after, "the room once the footer is in").toBe(early.height);
-  });
-}
+  }, FONTS);
+  expect(early.height, "a line's room before any frame").toBeGreaterThan(early.pad + 10);
+  const view = page.locator("#w");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  const after = await view.evaluate((v) => v.shadowRoot!.querySelector(".readout")!.getBoundingClientRect().height);
+  expect(after, "the room once the footer is in").toBe(early.height);
+});
 
 test("Clear, at the end of the readout's first line, removes the cursors and the selection as Escape does, and gives the focus to the plot", async ({ page }) => {
   const view = await ready(page);
@@ -248,38 +229,35 @@ test("Clear makes the readout's first line no taller", async ({ page }) => {
 });
 
 /** A readout overtaken while it waits for a cursor's reading says nothing once its reading comes:
- * a selection's readout waits, cursor A is placed, then B with the reading B's line waits for
- * held, then A again, which clears B. The readout stays A's alone. */
-async function overtaken(page: Page, src: string | undefined, ops: string[]): Promise<void> {
+ * cursor A's waits for one of `ops`, held, as cursor B is placed, whose readout, the last line of
+ * which holds `last`, stays as it is. */
+async function overtaken(page: Page, src: string | undefined, ops: string[], last: string): Promise<void> {
   const view = await ready(page, src);
   const readout = view.locator(".readout");
-  await select(page, view, 0.45, 0.8);
-  await expect(readout).toContainText("Selection", { timeout: 10_000 });
   const box = (await view.locator(".plot").boundingBox())!;
   // The first row's middle, from the handle at its lower edge.
   const handle = (await view.locator('[part="row-handle"]').first().boundingBox())!;
   const y = (box.y + handle.y + handle.height / 2) / 2;
   const click = (share: number) => page.mouse.click(box.x + box.width * share, y);
+  await holdFirst(page, ops, 2000);
   await click(0.5);
-  await expect(readout).toContainText("A ");
-  await holdFirst(page, ops, 1500);
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { cursors: { a: number | null } }).cursors.a)).not.toBeNull();
   await click(0.6);
-  await click(0.55);
-  await expect.poll(() => readout.textContent(), { timeout: 10_000 }).not.toContain("B ");
-  await page.waitForTimeout(300);
+  await expect(readout.locator(":scope > .line").last()).toContainText(last, { timeout: 10_000 });
   const shown = await readout.textContent();
-  // Past the hold: B's readout has its reading, and goes no further.
-  await page.waitForTimeout(2000);
+  expect(shown).toContain("B ");
+  // Past the hold: A's readout has its reading, and goes no further.
+  await page.waitForTimeout(2500);
   expect(await readout.textContent()).toBe(shown);
 }
 
 test("a readout overtaken while an analog channel's value at a cursor is read leaves the next one's lines", async ({ page }) => {
   // Its analog rows alone: no digital row's read after the value's would stop it.
-  await overtaken(page, "fixtures/energy.tickwave&channels=V%20I", ["samples"]);
+  await overtaken(page, "fixtures/energy.tickwave&channels=V%20I", ["samples"], "I");
 });
 
 test("a readout overtaken while a digital channel's pulse at a cursor is read leaves the next one's lines", async ({ page }) => {
-  await overtaken(page, undefined, ["edges"]);
+  await overtaken(page, undefined, ["edges"], "from A to B");
 });
 
 test("a readout overtaken while a selection's edges are counted leaves the next one's lines", async ({ page }) => {

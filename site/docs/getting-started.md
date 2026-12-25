@@ -148,7 +148,7 @@ tickwave convert saleae identify-swd/ --channel digital_3_0=SWCLK --channel digi
 ```
 
 ```text
-identify-swd.tickwave: 0.00 MB, 2 blocks, blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697 in 0.0 s
+identify-swd.tickwave: 2 channels, 0.523583100 s, 5 kB
 ```
 
 That's the export the example above came from, and tickwave's repository keeps it in

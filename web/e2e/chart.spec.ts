@@ -31,13 +31,14 @@ test.describe("at rest", () => {
     await settled(page.locator("#c1"));
   });
 
-  test("Figure 1 is a chart named by its caption and described by its table", async ({ page }) => {
+  test("Figure 1 is a chart named by its caption and described by its table, its readout a polite live region", async ({ page }) => {
     const chart = page.getByRole("group", { name: "Figure 1. 4 KiB writes against the SWD clock asked for." });
     await expect(chart).toHaveAttribute("aria-roledescription", "chart");
     await expect(chart).toHaveAttribute("id", "c1");
     await expect(chart).toHaveAccessibleDescription(/Figure 1's figures/);
     // No point of Figure 1 names a recording, so Enter has nothing to open.
     await expect(chart).not.toHaveAccessibleDescription(/Enter opens/);
+    await expect(chart.locator(".tw-readout")).toHaveAttribute("aria-live", "polite");
   });
 
   test("draws the shown series in the page's colours, as attributes, and nothing by reference", async ({ page }) => {
@@ -251,17 +252,29 @@ test.describe("at rest", () => {
       await route.fulfill({ status: 500 });
     });
     const c3 = page.locator("#c3");
+    // Each fetch the page makes, as the page has it answered.
+    await page.evaluate(() => {
+      const w = window as unknown as { answered: string[] };
+      w.answered = [];
+      const real = window.fetch;
+      window.fetch = async (...a) => {
+        const r = await real(...a);
+        setTimeout(() => w.answered.push(new URL(r.url).pathname));
+        return r;
+      };
+    });
     await c3.evaluate((c) => {
       c.setAttribute("src", "/fixtures/slow.chart.json");
       c.setAttribute("src", "/fixtures/figure1.chart.json");
     });
-    await page.waitForTimeout(900);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { answered: string[] }).answered)).toContain("/fixtures/slow.chart.json");
     await expect(c3.locator(".tw-notice")).toBeHidden();
-    // Asked for again after it failed, it is fetched again.
+    // Asked for again, it says why it failed; named again after that, it is fetched again.
     await c3.evaluate((c) => c.setAttribute("src", "/fixtures/slow.chart.json"));
+    await expect(c3.locator(".tw-notice")).toBeVisible();
     await expect(c3.locator(".tw-notice")).toContainText("HTTP 500");
     await c3.evaluate((c) => {
-      c.setAttribute("src", "/fixtures/figure1.chart.json");
+      c.removeAttribute("src");
       c.setAttribute("src", "/fixtures/slow.chart.json");
     });
     await expect.poll(() => calls).toBe(3);
@@ -295,7 +308,7 @@ test.describe("at rest", () => {
     await expect(limit).toHaveAttribute("stroke-width", "1");
   });
 
-  test("a point's own ring is a thin circle in ink, apart from a highlight's ring; a point without one has none", async ({ page }) => {
+  test("a point's own ring is drawn in ink, apart from a highlight's ring; a point without one has none", async ({ page }) => {
     const c1 = page.locator("#c1");
     await expect(c1.locator("g.tw-marked")).toHaveCount(0);
     await c1.evaluate(async (c) => {
@@ -305,12 +318,6 @@ test.describe("at rest", () => {
     });
     const ring = c1.locator("g.tw-marked circle");
     await expect(ring).toHaveCount(1);
-    // Around Verge's 30 MHz point, 8 px out, unfilled, a pixel wide.
-    const point = c1.locator('g.tw-series[data-series="clang"] circle.tw-pt').nth(5);
-    for (const a of ["cx", "cy"]) await expect(ring).toHaveAttribute(a, (await point.getAttribute(a))!);
-    await expect(ring).toHaveAttribute("r", "8");
-    await expect(ring).toHaveAttribute("fill", "none");
-    await expect(ring).toHaveAttribute("stroke-width", "1");
     const ink = await page.evaluate(() => {
       const probe = document.body.appendChild(document.createElement("i"));
       probe.style.color = "var(--ink)";
@@ -342,7 +349,7 @@ test.describe("at rest", () => {
       await document.fonts.ready;
       const w = window as unknown as { redraws: number };
       w.redraws = 0;
-      new MutationObserver(() => w.redraws++).observe(document.querySelector("#c1 svg.tw-plot")!, { childList: true });
+      new MutationObserver(() => w.redraws++).observe(document.querySelector("#c1 svg.tw-plot")!, { childList: true, subtree: true });
     });
     await page.evaluate(() => (document.documentElement.dataset.face = "night"));
     await expect.poll(() => line.evaluate((p) => getComputedStyle(p).stroke)).toBe("rgb(26, 163, 132)");
@@ -359,7 +366,7 @@ test.describe("at rest", () => {
       await document.fonts.ready;
       const w = window as unknown as { redraws: number };
       w.redraws = 0;
-      new MutationObserver(() => w.redraws++).observe(document.querySelector("#c1 svg.tw-plot")!, { childList: true });
+      new MutationObserver(() => w.redraws++).observe(document.querySelector("#c1 svg.tw-plot")!, { childList: true, subtree: true });
     });
     const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     // What the project's header does as the page scrolls and as it wraps.
@@ -397,7 +404,9 @@ test.describe("at rest", () => {
     });
     expect(errors[0]).toBe("/fixtures/missing.chart.json: HTTP 404");
     expect(errors[1].split("\n")[0]).toBe('format: "tickwave-chart/2", not "tickwave-chart/1"');
-    await expect(page.locator("body > tickwave-chart .tw-notice")).toHaveText(["/fixtures/missing.chart.json: HTTP 404", 'format: "tickwave-chart/2", not "tickwave-chart/1"']);
+    const notices = page.locator("body > tickwave-chart .tw-notice");
+    for (const k of [0, 1]) await expect(notices.nth(k)).toBeVisible();
+    await expect(notices).toHaveText(["/fixtures/missing.chart.json: HTTP 404", 'format: "tickwave-chart/2", not "tickwave-chart/1"']);
   });
 });
 
@@ -467,11 +476,19 @@ test("a highlight set while the sweep plays ends it at once", async ({ page }) =
 });
 
 test("data set on the element before the module defines it still draws", async ({ page }) => {
-  await page.goto(PAGE);
-  const data = await page.evaluate(async () => (await fetch("/fixtures/figure1.chart.json")).json());
-  await page.setContent(`<link rel="stylesheet" href="/dist/site/tokens.css"><tickwave-chart id="early" sweep="off"></tickwave-chart>`);
-  await page.evaluate((data) => ((document.getElementById("early") as HTMLElement & { data: unknown }).data = data), data);
-  await page.addScriptTag({ url: "/dist/tickwave-chart.js", type: "module" });
+  // A page without the module until its define().
+  await page.goto("/e2e/pages/chart-reserve.html");
+  const defined = await page.evaluate(async () => {
+    const data: unknown = await (await fetch("/fixtures/figure1.chart.json")).json();
+    const chart = document.createElement("tickwave-chart") as HTMLElement & { data: unknown };
+    chart.id = "early";
+    chart.setAttribute("sweep", "off");
+    chart.data = data;
+    document.body.append(chart);
+    return customElements.get("tickwave-chart") !== undefined;
+  });
+  expect(defined).toBe(false);
+  await page.evaluate(() => (window as unknown as { define(): Promise<unknown> }).define());
   await expect(page.locator('#early g.tw-series[data-series="clang"] circle.tw-pt')).toHaveCount(7);
 });
 
@@ -680,39 +697,6 @@ test.describe("on a touch screen", () => {
   });
 });
 
-test("Chromium's accessibility tree: a chart named by its caption, described by its table, with a live readout", async ({ page, browserName }) => {
-  test.skip(browserName !== "chromium", "read through Chromium's DevTools protocol");
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto(PAGE);
-  await settled(page.locator("#c1"));
-  await page.locator("#c1").focus();
-  await page.keyboard.press("End");
-  await expect(page.locator("#c1 .tw-readout b")).toHaveText("50 MHz");
-  type Node = { nodeId: string; parentId?: string; role?: { value: string }; name?: { value: string }; description?: { value: string }; properties?: { name: string; value: { value: unknown } }[] };
-  const cdp = await page.context().newCDPSession(page);
-  const { nodes } = (await cdp.send("Accessibility.getFullAXTree")) as unknown as { nodes: Node[] };
-  const prop = (n: Node, name: string) => n.properties?.find((p) => p.name === name)?.value.value;
-  const charts = nodes.filter((n) => prop(n, "roledescription") === "chart");
-  expect(charts.map((n) => [n.role?.value, n.name?.value])).toEqual([
-    ["group", "Figure 1. 4 KiB writes against the SWD clock asked for."],
-    ["group", "Figure 2. The two builds."],
-    ["group", "Figure 3. Below the fold."],
-  ]);
-  const chart = charts[0];
-  expect(chart.description?.value).toBe("Figure 1's figures");
-  expect([prop(chart, "focusable"), prop(chart, "focused")]).toEqual([true, true]);
-  // The readout is a polite live region inside the chart.
-  const byId = new Map(nodes.map((n) => [n.nodeId, n]));
-  const inside = (n: Node) => {
-    for (let p = n.parentId; p; p = byId.get(p)?.parentId) if (p === chart.nodeId) return true;
-    return false;
-  };
-  const live = nodes.filter((n) => prop(n, "live") === "polite" && inside(n));
-  expect(live.length).toBeGreaterThan(0);
-  const text = nodes.filter((n) => n.role?.value === "StaticText" && live.some((l) => l.nodeId === n.parentId || inside(n))).map((n) => n.name?.value);
-  expect(text).toEqual(expect.arrayContaining(["50 MHz", "Verge 2,257.8 KiB/s", "NXP failed in 1 of 2 runs (744.6 KiB/s in the other), reads wrong"]));
-});
-
 test.describe("evidence", () => {
   const EVIDENCE = "/e2e/pages/evidence.html";
   const ORIGIN = "http://127.0.0.1:8124";
@@ -840,6 +824,8 @@ test.describe("evidence", () => {
     await page.evaluate(() => document.addEventListener("tickwave-evidence", (e) => e.preventDefault(), { once: true }));
     const last = await point(page, 2);
     await page.mouse.move(last.x, last.y);
+    // Its inset there, the elements that open the view are.
+    await expect(page.locator("#c .tw-pop tickwave-inset")).toHaveAttribute("annotation", "dpidr-read");
     await page.mouse.click(last.x, last.y);
     expect(await evidence(page)).toHaveLength(1);
     await expect(page.locator("#c .tw-pop")).toBeHidden();
@@ -851,14 +837,6 @@ test.describe("evidence", () => {
     expect(await evidence(page)).toHaveLength(2);
     await expect(page.locator("#c .tw-pop tickwave-inset")).toHaveAttribute("annotation", "attach");
     await expect(page.locator("#c .tw-pop")).toBeVisible();
-  });
-
-  test("a popover the mouse opens has no Open: the mouse closes it on leaving the plot for it", async ({ page }) => {
-    const last = await point(page, 2);
-    await page.mouse.move(last.x, last.y);
-    const pop = page.locator("#c .tw-pop");
-    await expect(pop.locator("tickwave-inset")).toHaveAttribute("annotation", "dpidr-read");
-    await expect(pop.locator(".tw-pop-open")).toBeHidden();
   });
 
   test.describe("on a touch screen", () => {

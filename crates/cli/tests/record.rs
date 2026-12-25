@@ -481,7 +481,7 @@ fn a_cut_session_keeps_its_citation_values_and_record() {
         let out = c.args(flags).output().unwrap();
         let err = String::from_utf8(out.stderr).unwrap();
         assert!(out.status.success(), "{err}");
-        assert!(!err.contains("WARN"), "{err}");
+        assert!(!err.contains("Warning"), "{err}");
         (out.stdout, err)
     };
     run(&["decode"], &["--record"]);

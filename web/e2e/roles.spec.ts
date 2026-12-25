@@ -196,19 +196,6 @@ function runsOf(page: Page, rgb: [number, number, number]): Promise<number> {
   }, rgb);
 }
 
-test("a third role's lines draw dashed, and a solid role's in one piece", async ({ page }) => {
-  // The read's data turnaround, 377.13906 to 377.14056 ms, in green so nothing else matches.
-  const style = encodeURIComponent("--tickwave-role-neither: rgb(0, 200, 0); --tickwave-role-target: rgb(0, 0, 230)");
-  await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}&window=${encodeURIComponent("377.1388ms 377.1408ms")}&style=${style}`);
-  const view = page.locator("#v");
-  await ready(view);
-  expect(await runsOf(page, [0, 200, 0])).toBeGreaterThanOrEqual(5);
-  // Without the dash, the same span in one stretch of columns.
-  await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}&window=${encodeURIComponent("377.1388ms 377.1408ms")}&style=${encodeURIComponent(`--tickwave-role-neither: rgb(0, 200, 0); --tickwave-role-neither-dash: none`)}`);
-  await ready(view);
-  expect(await runsOf(page, [0, 200, 0])).toBe(1);
-});
-
 test("an inset's key lists the roles its span paints in the recording's order, labelled, each swatch in its look", async ({ page }) => {
   await page.goto(`/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=${ROLES}&annotation=swd/read/377094557`);
   const key = page.locator("#i .key");

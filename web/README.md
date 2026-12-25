@@ -27,7 +27,7 @@ npm run dev                               # http://127.0.0.1:8123/dev/
 | `npm run generate` | the files the tests generate rather than commit (below) |
 | `npm run typecheck` | `tsc` over the sources, tests and scripts |
 | `npm run lint` | oxlint over the same, for a promise that nothing awaits or catches. One left running on purpose is marked with `void` |
-| `npm test` | the unit tests, with Node's test runner. The converter's compare its output with the CLI's, which they run through `cargo`. Those of the readouts, times, value scale, time axis, columns and probes read their fixed cases from `testdata/view/`, which `crates/view`'s tests read too |
+| `npm test` | the unit tests, with Node's test runner. The converter's compare its output with the CLI's, which they run through `cargo`, or as the built one that `TICKWAVE_CLI` gives the absolute path of. Those of the readouts, times, value scale, time axis, columns and probes read their fixed cases from `testdata/view/`, which `crates/view`'s tests read too |
 | `npm run site` | tickwave's site into `dist/site/`, from `site/` at the repository's root (below) |
 | `npm run e2e` | generates, then runs Playwright in Chromium and Firefox; screenshots go to `screenshots/` |
 | `npm run check` | typecheck, lint, unit tests, build and e2e, in that order |
@@ -36,11 +36,11 @@ The browser tests run against `e2e/server.ts`, which serves `web/` twice: on por
 HTTP Range, and on 8125 it ignores it. It logs every request, a worker's included, so a test can
 check what was fetched.
 
-The stress cases and the screenshots need the ignored `fixtures-local/`, which `scripts/fixtures.ts`
-writes from the Escapement Project's captures, outside this repository. `--exports` names the
-folder of Saleae exports, one folder per capture, `--energy` names verge's energy CSV, and
-`--converted` the folder of converted recordings. The script skips what it isn't given, and says
-so, and the tests that need it skip without it.
+The dev page's stress cases and one unit test need the ignored `fixtures-local/`, which
+`scripts/fixtures.ts` writes from the Escapement Project's captures, outside this repository.
+`--exports` names the folder of Saleae exports, one folder per capture, `--energy` names verge's
+energy CSV, and `--converted` the folder of converted recordings. The script skips what it isn't
+given, and says so, and the test skips without it.
 
 ## The site
 

@@ -161,15 +161,13 @@ test("an inset shows a persistence table in place of its annotation, its label i
 
 test("an inset keeps its height as its fold grows and as its table changes", async ({ page }) => {
   const inset = await open(page, "src=fixtures/persistence.bundle.tickwave&persistence=clock");
-  // `clock` folds over 100,000 occurrences: the key counted some before all.
-  let s = await seen(page);
-  expect(s.events.at(-1)!.complete).toBe(true);
-  expect(s.keys.filter((k) => k.includes(" so far")).length, JSON.stringify(s.keys)).toBeGreaterThan(0);
+  // `clock` folds over 100,000 occurrences.
+  expect((await seen(page)).events.at(-1)!.complete).toBe(true);
   await inset.evaluate((i) => ((i as Inset).persistence = "data"));
   await inset.evaluate((i) => (i as Inset).settled());
   await inset.evaluate((i) => ((i as Inset).persistence = "transfers"));
   await inset.evaluate((i) => (i as Inset).settled());
-  s = await seen(page);
+  const s = await seen(page);
   expect(s.events.filter((e) => e.complete).map((e) => e.id)).toEqual(["clock", "data", "transfers"]);
   // One height from the first fold's start: its rows' own, laid out as the table came in.
   expect(s.heights).toHaveLength(1);

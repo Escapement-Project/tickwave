@@ -63,8 +63,9 @@ doesn't read doesn't stop the render, which draws every channel in a row of its 
 ## SVG or PNG
 
 `--format` chooses `svg` or `png`. Without it, `-o`'s extension does, `.svg` or `.png`, and any
-other is refused. Without either, the render is an SVG. Without `-o` it goes to standard output.
-The file is written whole once it's drawn, so Ctrl-C during a render leaves nothing behind.
+other is refused. Without either, the render is an SVG. Without `-o`, or with `-o -`, it goes to
+standard output. The file is written whole once it's drawn, so Ctrl-C during a render leaves nothing
+behind.
 
 An SVG stands alone and loads nothing. Its text stays text, set in subsets of the site's fonts,
 Hanken Grotesk and Martian Mono, that the file carries. Every colour is one of the design system's

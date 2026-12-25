@@ -10,7 +10,7 @@ const BIT: u64 = 8681;
 
 /// `decode` of a capture of a console line `TX`, a clock `CLK`, a line `SLOW` that is low for 3 ms
 /// at a time and a line `QUIET` that never moves, with `args`: its output, and what it says from
-/// "WARN" on. It ends well either way.
+/// "Warning" on. It ends well either way.
 fn decode(args: &[&str]) -> (String, String) {
     let dir = tempfile::tempdir().unwrap();
     let capture = dir.path().join("lines.vcd");
@@ -27,7 +27,7 @@ fn decode(args: &[&str]) -> (String, String) {
     let path = capture.to_str().unwrap();
     let (ok, out, err) = tickwave(&[&["decode", path], args].concat());
     assert!(ok, "{args:?}: {err}");
-    let warned = err.lines().filter(|l| l.contains("WARN"));
+    let warned = err.lines().filter(|l| l.starts_with("Warning: "));
     let warned = warned.map(|l| l.split(&format!("{path}: ")).last().unwrap());
     (out, warned.collect::<Vec<_>>().join("\n"))
 }

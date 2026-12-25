@@ -127,20 +127,30 @@ test("a local file the page registers links its blob under its own name; a merge
       { src: "/fixtures/identify-swd.tickwave", stem: "a" },
       { src: "/fixtures/energy.tickwave", stem: "b" },
     ]);
-    const links = async (s: string) => {
+    for (const [id, s] of [
+      ["registered", src],
+      ["merged", merged.src],
+    ]) {
       const v = document.createElement("tickwave-view");
+      v.id = id;
       v.setAttribute("src", s);
       v.setAttribute("download", "");
       document.body.append(v);
-      for (let i = 0; i < 100 && !(v as unknown as { summary: unknown }).summary; i++) await new Promise((r) => setTimeout(r, 50));
-      const a = v.shadowRoot!.querySelector<HTMLAnchorElement>(".download")!;
-      return { hidden: a.hidden, href: a.href, name: a.download, src: s };
-    };
-    return [await links(src), await links(merged.src)];
+    }
+    return src;
   });
-  expect(got[0]).toEqual({ hidden: false, href: got[0].src, name: "my capture.tickwave", src: got[0].src });
-  expect(got[0].src.startsWith("blob:")).toBe(true);
-  expect(got[1].hidden).toBe(true);
+  expect(got.startsWith("blob:")).toBe(true);
+  // A view loads its summary once it is in sight.
+  const loaded = async (id: string) => {
+    const view = page.locator(`#${id}`);
+    await view.scrollIntoViewIfNeeded();
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { summary: unknown }).summary !== null), { timeout: 20_000 }).toBe(true);
+    return view.locator("a.download");
+  };
+  const link = await loaded("registered");
+  await expect(link).toBeVisible();
+  expect(await link.evaluate((a) => [(a as HTMLAnchorElement).href, (a as HTMLAnchorElement).download])).toEqual([got, "my capture.tickwave"]);
+  await expect(await loaded("merged")).toBeHidden();
 });
 
 // The Download control's list: the recording, the sidecar's hand-written file, then each file it

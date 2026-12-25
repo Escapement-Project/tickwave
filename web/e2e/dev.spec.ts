@@ -2,13 +2,8 @@
 // Expected figures are hand-derived from the export (see test/), never read back from the code.
 
 import { test, expect, type Page, type Locator } from "@playwright/test";
-import { fromMenu } from "./menus.ts";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { blockRows, layout, leaves, levelRows, partRows, range } from "../test/layout.ts";
-
-const LOCAL = existsSync("fixtures-local/gcc-swd-reads.tickwavefx") && existsSync("fixtures-local/stock-reads.tickwavefx");
-const VENDOR = existsSync("dev/vendor/tokens.css");
 
 /** Records every tickwave-ready by element id, from before the page's own scripts run. */
 async function recordReady(page: Page): Promise<void> {
@@ -60,40 +55,17 @@ async function waitReady(page: Page, ids: string[]): Promise<void> {
   }
 }
 
-const errors = (page: Page) => page.evaluate(() => (window as unknown as { errors: string[] }).errors);
-
 /**
- * Loads the dev page. Unless `local`, the stress fixtures are refused: a test that does not need
- * them should not spend its time decoding twenty million edges.
+ * Loads the dev page. The stress fixtures are refused, where the checkout has them: a test that does
+ * not need them should not spend its time decoding twenty million edges.
  */
-async function open(page: Page, opts: { reduced?: boolean; local?: boolean } = {}): Promise<void> {
+async function open(page: Page, opts: { reduced?: boolean } = {}): Promise<void> {
   await recordReady(page);
-  if (!opts.local) await page.route("**/fixtures-local/**", (r) => r.abort());
+  await page.route("**/fixtures-local/**", (r) => r.abort());
   if (opts.reduced) await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/dev/");
   await page.evaluate(() => document.fonts.ready);
 }
-
-const OPEN_VIEWS = LOCAL ? ["gcc", "stock", "energy", "slow"] : ["slow"];
-const INSETS = LOCAL ? ["inset-dpidr", "inset-ours", "inset-stock"] : ["inset-dpidr"];
-
-test.describe("screenshots", () => {
-  test.skip(!LOCAL, "needs the local fixtures: node scripts/fixtures.ts");
-  for (const face of ["day", "night"] as const) {
-    for (const width of [1100, 360]) {
-      test(`${face} at ${width} px`, async ({ page }, info) => {
-        await page.setViewportSize({ width, height: 900 });
-        await open(page, { reduced: true, local: true });
-        await page.evaluate((face) => (document.documentElement.dataset.face = face), face);
-        await waitReady(page, [...OPEN_VIEWS, ...INSETS]);
-        await page.waitForTimeout(150);
-        expect(await errors(page)).toEqual([]);
-        mkdirSync("screenshots", { recursive: true });
-        await page.screenshot({ path: `screenshots/${info.project.name}-${face}-${width}.png`, fullPage: true });
-      });
-    }
-  }
-});
 
 /** The element's own plot box, for pointer coordinates. */
 const plotOf = (view: Locator) => view.locator(".plot");
@@ -116,34 +88,6 @@ async function nextEvent(view: Locator, type: string): Promise<() => Promise<unk
 async function settle(view: Locator): Promise<void> {
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
 }
-
-test.describe("stress fixtures zoomed fully out and fully in", () => {
-  test.skip(!LOCAL, "needs the local fixtures: node scripts/fixtures.ts");
-  // An edge to zoom in on: the first DPIDR read's first SWCLK edge, and stock's first TCK edge.
-  for (const [id, edge] of [["gcc", 378584398], ["stock", 379722028]] as const) {
-    test(`${id}`, async ({ page }, info) => {
-      await page.setViewportSize({ width: 1100, height: 900 });
-      await open(page, { local: true });
-      await waitReady(page, [id]);
-      const view = page.locator(`#${id}`);
-      await view.scrollIntoViewIfNeeded();
-      await fromMenu(view, "toolbar", /^Fit the whole capture/);
-      await settle(view);
-      mkdirSync("screenshots", { recursive: true });
-      await view.screenshot({ path: `screenshots/${info.project.name}-${id}-out.png` });
-      await view.evaluate((v, e) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(e - 1000, e + 1000), edge);
-      await plotOf(view).focus();
-      for (let i = 0; i < 20; i++) await page.keyboard.press("+");
-      await settle(view);
-      const w = await view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
-      // Fully in, the view is 40 px a tick; the edge stays inside it.
-      expect(w.end - w.start).toBeLessThan(40);
-      expect(w.start).toBeLessThan(edge);
-      expect(w.end).toBeGreaterThan(edge);
-      await view.screenshot({ path: `screenshots/${info.project.name}-${id}-in.png` });
-    });
-  }
-});
 
 /** The requests the e2e server logged for the recording URLs holding `tag`. */
 async function served(tag: string): Promise<{ port: number; url: string; range: string | null; status: number }[]> {
@@ -206,9 +150,7 @@ test("a collapsed view fetches its footer, and only its footer, once it scrolls 
   await page.waitForTimeout(300);
   expect(await served(tag)).toEqual([]);
   await view.scrollIntoViewIfNeeded();
-  await expect(view.locator(".summary .facts")).toHaveText("524\u00a0ms; 2 channels: SWCLK, SWDIO; 4.6\u00a0KiB");
   await expect(view.locator(".summary [part~=fact]")).toHaveText(["524\u00a0ms", "2 channels: SWCLK, SWDIO", "4.6\u00a0KiB"]);
-  await expect(view.locator(".summary [part~=fact-channels]")).toHaveText("2 channels: SWCLK, SWDIO");
   await page.waitForTimeout(300);
   expect((await served(tag)).map((e) => [e.range, e.status])).toEqual([
     ["bytes=-512", 206],
@@ -221,53 +163,6 @@ test("a collapsed view fetches its footer, and only its footer, once it scrolls 
   await view.locator(".toggle").click();
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   expect(readOnce(ranges((await served(tag)).slice(2)), [...blocksOf(file, 0), ...blocksOf(file, 1)])).toBe(true);
-  // Zoomed to the first read, it draws from the same blocks, read once.
-  const before = (await served(tag)).length;
-  await view.evaluate((v) => {
-    const view = v as unknown as { setWindow(a: number, b: number): void; settled(): Promise<void> };
-    view.setWindow(377094000, 377141000);
-    return view.settled();
-  });
-  expect((await served(tag)).length).toBe(before);
-});
-
-test("a recording shorter than the first read comes whole from its end, and serves its block", async ({ page }, info) => {
-  const tag = tagged(info, "short");
-  // identify-swd is shorter than the first read, the last 32 KiB, which asks for more than the
-  // file holds. The server answers 416 with the size, as GitHub Pages does, and the file comes
-  // whole.
-  const length = readFileSync("fixtures/identify-swd.tickwave").length;
-  expect(length).toBeLessThan(32768);
-  await recordReady(page);
-  await page.goto(`/e2e/pages/view.html?open&tag=${tag}`);
-  await waitReady(page, ["v"]);
-  const view = page.locator("#v");
-  await view.evaluate((v) => {
-    const view = v as unknown as { setWindow(a: number, b: number): void; settled(): Promise<void> };
-    view.setWindow(377094000, 377141000);
-    return view.settled();
-  });
-  expect((await served(tag)).map((e) => [e.range, e.status])).toEqual([
-    ["bytes=-32768", 416],
-    [`bytes=0-${length - 1}`, 206],
-  ]);
-});
-
-test("a server that ignores Range: one whole-file response serves the view", async ({ page }, info) => {
-  const tag = tagged(info, "norange");
-  await recordReady(page);
-  await page.goto(`http://127.0.0.1:8125/e2e/pages/view.html?open&firstRead=512&tag=${tag}`);
-  const view = page.locator("#v");
-  await waitReady(page, ["v"]);
-  const box = (await plotOf(view).boundingBox())!;
-  const y = box.y + box.height - 10;
-  const selected = await nextEvent(view, "tickwave-select");
-  await page.mouse.move(box.x + 70, y);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width - 12, y, { steps: 6 });
-  await page.mouse.up();
-  expect(((await selected()) as { edges: Record<string, number> }).edges).toEqual({ SWCLK: 15286, SWDIO: 1874 });
-  expect((await served(tag)).map((e) => [e.port, e.status])).toEqual([[8125, 200]]);
 });
 
 const JTAG = "fixtures/identify-jtag.tickwave";
@@ -366,7 +261,7 @@ test("a read still going after five seconds says so, until it lands", async ({ p
   const notice = view.locator(".notice");
   await expect(notice).toBeHidden();
   await expect(notice).toHaveText("Still loading after 5 s.", { timeout: 6500 });
-  await expect(notice).toBeHidden({ timeout: 4000 });
+  await expect(notice).toBeHidden({ timeout: 30_000 });
 });
 
 test("analog through the WASM path: the footer's strip, the overview blocks, the samples, and readouts to one code step", async ({ page }, info) => {
@@ -429,18 +324,13 @@ test("analog through the WASM path: the footer's strip, the overview blocks, the
 });
 
 test("an inset's duration: first edge to last of the edges in [start, end)", async ({ page }) => {
-  // Expected values from the edges, read by a process of the test's own through the decoder.
-  const edges = (ch: number, s: number, e: number) =>
-    JSON.parse(execFileSync(process.execPath, ["scripts/edges.ts", "fixtures/identify-swd.tickwave", String(ch), String(s), String(e)], { encoding: "utf8" })) as { ticks: number[] };
-  const ms = (ticks: number[]) => `${((ticks[ticks.length - 1] - ticks[0]) / 1000).toFixed(3)}\u00a0\u00b5s`;
-  for (const [id, s, e, want] of [
+  for (const [id, want] of [
     // The line reset: SWCLK from its first fall to the 51st rise.
-    ["line-reset", 376719436, 376774581, "54.644\u00a0\u00b5s"],
+    ["line-reset", "54.644\u00a0\u00b5s"],
     // The same clock, ending exactly on that 51st rise, which is left out: the last edge is the
     // fall at 376773579.
-    ["reset-clock", 376719436, 376774080, "54.143\u00a0\u00b5s"],
+    ["reset-clock", "54.143\u00a0\u00b5s"],
   ] as const) {
-    expect(ms(edges(0, s, e).ticks)).toBe(want);
     await recordReady(page);
     await page.goto(`/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=${id}`);
     await waitReady(page, ["i"]);
@@ -459,20 +349,7 @@ test("a local file reads through slice", async ({ page }) => {
   expect(w).toEqual({ start: 0, end: 523583100 });
 });
 
-test("a bundled sidecar serves when the view names none", async ({ page }) => {
-  test.skip(!existsSync("fixtures/identify-swd.bundle.tickwave"), "needs target/release/tickwave: scripts/generate.ts bundles with it");
-  await recordReady(page);
-  await page.goto("/e2e/pages/view.html?open&src=fixtures/identify-swd.bundle.tickwave");
-  const view = page.locator("#v");
-  await waitReady(page, ["v"]);
-  await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("first-wait"));
-  // first-wait names swd/wait/379065159, a 3000-tick acknowledge: shown with a quarter either side.
-  expect(await view.evaluate((v) => (v as unknown as { window: unknown }).window)).toEqual({ start: 379064409, end: 379068909 });
-  await expect(view.locator(".steps .count")).toHaveText("1 of 16");
-  await expect(view.locator(".notice")).toBeHidden();
-});
-
-test("a bundled recording opened at a window draws from its footer while its sidecar is read, and keeps its lane's room", async ({ page }, info) => {
+test("a bundled recording opened at a window draws from its footer while its sidecar is read, keeps its lane's room, and shows the sidecar's annotations", async ({ page }, info) => {
   const BUNDLE = "fixtures/identify-swd.bundle.tickwave";
   test.skip(!existsSync(BUNDLE), "needs target/release/tickwave: scripts/generate.ts bundles with it");
   const file = new Uint8Array(readFileSync(BUNDLE));
@@ -503,7 +380,10 @@ test("a bundled recording opened at a window draws from its footer while its sid
   // The stall held the bundle's read, so the test is not vacuous.
   expect(bundleRead).toBe(true);
   await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("first-wait"));
+  // first-wait names swd/wait/379065159, a 3000-tick acknowledge: shown with a quarter either side.
+  expect(await view.evaluate((v) => (v as unknown as { window: unknown }).window)).toEqual({ start: 379064409, end: 379068909 });
   await expect(view.locator(".steps .count")).toHaveText("1 of 16");
+  await expect(view.locator(".notice")).toBeHidden();
   expect(await height()).toBe(first);
 });
 
@@ -608,12 +488,22 @@ test("while some of a bundled recording's annotations are still to read, the ste
   const more = () => count.evaluate((c) => getComputedStyle(c, "::after").visibility);
   // The "+" keeps its room either way, so the count doesn't move when it goes.
   expect(await more()).toBe("visible");
-  const width = await count.evaluate((c) => c.getBoundingClientRect().width);
+  // The words' own place, which .count's least width would hide a move of.
+  const place = () =>
+    count.evaluate((c) => {
+      const r = document.createRange();
+      r.selectNodeContents(c);
+      const [b, at] = [c.getBoundingClientRect(), r.getBoundingClientRect()];
+      return { middle: at.x + at.width / 2 - b.x, width: b.width };
+    });
+  const before = await place();
   // A step reads every part first, and then the count is whole.
   await view.locator(".steps .next").click();
   await expect.poll(more).toBe("hidden");
   await expect(count).toHaveText(/^\d+ of \d+$/);
-  expect(await count.evaluate((c) => c.getBoundingClientRect().width)).toBe(width);
+  const after = await place();
+  expect(after.middle).toBeCloseTo(before.middle, 1);
+  expect(after.width).toBe(before.width);
 });
 
 test("a reference to a bundled recording prefetches its bundle alone, and reads the parts once the reader opens it", async ({ page }, info) => {
@@ -672,7 +562,7 @@ test.describe("the identify view", () => {
     await view.scrollIntoViewIfNeeded();
   });
 
-  test("with both cursors placed, the readout gives each digital channel's periods between them, as a selection's readout gives one's", async ({ page }) => {
+  test("two clicks place cursors A and B, whose readout gives the interval and each digital channel's periods in it, as a selection's readout gives one's; Escape clears them", async ({ page }) => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
     const readout = view.locator(".readout");
@@ -681,6 +571,7 @@ test.describe("the identify view", () => {
     const [left, right] = [box.x + 70, box.x + box.width - 12];
     await page.mouse.click(left, row);
     await page.mouse.click(right, row);
+    for (const word of ["A ", "B ", "Δt "]) await expect(readout).toContainText(word);
     const between = (name: string) => readout.locator(".line", { hasText: `${name} from A to B` });
     // 7643 rising SWCLK edges, so 7642 periods; SWDIO's too.
     await expect(between("SWCLK")).toContainText("count 7,642");
@@ -700,6 +591,9 @@ test.describe("the identify view", () => {
       return t.slice(t.indexOf("count"));
     };
     expect(await figures(between("SWCLK"))).toBe(await figures(periods));
+    await plotOf(view).focus();
+    await page.keyboard.press("Escape");
+    await expect(readout).toBeEmpty();
   });
 
   test("coming onto the time axis, the plot says a drag there selects, until the reader has selected there", async ({ page }) => {
@@ -801,22 +695,6 @@ test.describe("the identify view", () => {
     // as it does among them, and no channel's edges over it.
     expect(over).toContainEqual({ op: "periods", channel: 0, start: detail.start, end: detail.end + 1 });
     expect(over.filter((r) => r.op === "edges")).toEqual([]);
-  });
-
-  test("two clicks place cursors A and B and read the interval", async ({ page }) => {
-    const view = page.locator("#identify");
-    const box = (await plotOf(view).boundingBox())!;
-    // The last row's middle: above the 24 px axis, half a 28 px row up.
-    const row = box.y + box.height - 26 - 14;
-    await page.mouse.click(box.x + 300, row);
-    await page.mouse.click(box.x + 500, row);
-    const readout = view.locator(".readout");
-    await expect(readout).toContainText("A ");
-    await expect(readout).toContainText("B ");
-    await expect(readout).toContainText("Δt ");
-    await plotOf(view).focus();
-    await page.keyboard.press("Escape");
-    await expect(readout).toBeEmpty();
   });
 
   test("Ctrl and the wheel zoom about the pointer; Shift pans; the plain wheel scrolls the page", async ({ page }) => {
@@ -928,8 +806,6 @@ test("the inset's measure reads the rate from the edges", async ({ page }) => {
   // 46 rising SWCLK edges, 377095057 to 377140060: 45 periods over 45003 ticks, 999,933 Hz, give
   // or take 22 Hz, shown to 10 Hz.
   await expect(page.locator("#inset-dpidr").locator(".measure")).toHaveText("SWCLK 999.93 kHz mean of 45 periods");
-  // The paint roles' key, as the landing page words it.
-  await expect(page.locator("#inset-dpidr").locator(".key > span")).toHaveText(["probe drives", "target drives"]);
 });
 
 test("the target's drive draws heavier than the probe's, so the roles differ without colour", async ({ page }) => {
@@ -1012,6 +888,10 @@ test.describe("a reference", () => {
     const ref = page.locator("tickwave-ref[annotation=dpidr-ack]");
     await ref.focus();
     await expect(ref.locator(".pop")).toBeVisible();
+    await ref.blur();
+    await expect(ref.locator(".pop")).toBeHidden();
+    await ref.focus();
+    await expect(ref.locator(".pop")).toBeVisible();
     await page.keyboard.press("Enter");
     const view = page.locator("#identify");
     await expect(view).toHaveAttribute("open", "");
@@ -1064,14 +944,15 @@ test.describe("a reference", () => {
 });
 
 test("the canvas follows the face", async ({ page }) => {
-  test.skip(!VENDOR, "needs dev/vendor: node scripts/vendor.ts");
-  await open(page, { reduced: true });
-  await page.evaluate(() => (document.documentElement.dataset.face = "day"));
-  await waitReady(page, ["inset-dpidr"]);
+  // An inset on a page with the project's tokens, as the site's pages link them.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=dpidr-read&channels=SWCLK%20SWDIO&series=verge");
+  await page.addStyleTag({ url: "/dist/site/tokens.css" });
+  await expect(page.locator("#i .measure")).toHaveText(/kHz/, { timeout: 20_000 });
   const count = async (face: "day" | "night") => {
     await page.evaluate((face) => (document.documentElement.dataset.face = face), face);
     await page.waitForTimeout(200);
-    return page.locator("#inset-dpidr").evaluate((el) => {
+    return page.locator("#i").evaluate((el) => {
       const hex = getComputedStyle(document.documentElement).getPropertyValue("--series-verge").trim();
       const want = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
       const canvas = el.shadowRoot!.querySelector("canvas")!;

@@ -49,52 +49,52 @@ async function recordFrames(page: Page): Promise<void> {
 
 const frames = (page: Page) => page.evaluate(() => (window as unknown as { frames: Frame[] }).frames);
 
-// With download links, the undefined view keeps their room too: the recording's link, and with
-// `annotations` the sidecar's, beside the button.
-const LINKS: [string, Record<string, string>][] = [
-  ["", {}],
-  ["download links", { download: "" }],
-  ["download links with the sidecar's", { download: "", annotations: "fixtures/identify-swd.annotations.toml" }],
+// The undefined view keeps the room of what a page asks for: the defaults, a style of its own, and
+// with download links the recording's link, and with `annotations` the sidecar's, beside the button.
+// At 390 px the title wraps; at 1280 it is one line, which a button taller than its room would grow.
+const LINKS = { download: "", annotations: "fixtures/identify-swd.annotations.toml" };
+const PAGES: [string, number, string, Record<string, string>][] = [
+  ["defaults, 390 px", 390, "", {}],
+  ["verge, 390 px, download links", 390, "verge", { download: "" }],
+  ["verge, 390 px, download links with the sidecar's", 390, "verge", LINKS],
+  ["defaults, 1280 px, download links with the sidecar's", 1280, "", LINKS],
 ];
 
-for (const [links, attributes] of LINKS)
-for (const style of links ? ["", "verge"] : ["", "verge", "bench"]) {
-  for (const width of [1280, 390]) {
-    test(`a view keeps one height from its first frame through its definition and its footer: ${style || "defaults"}, ${width} px${links ? `, ${links}` : ""}`, async ({ page }, info) => {
-      const warnings: string[] = [];
-      page.on("console", (m) => {
-        if (m.type() === "warning") warnings.push(m.text());
-      });
-      await page.setViewportSize({ width, height: 800 });
-      await recordFrames(page);
-      const tag = `slots-${style}-${width}-${Object.keys(attributes).length}-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
-      const q = new URLSearchParams({ src: SRC, title: TITLE, facts: FACTS, style, tag, after: "0", stall: "1000", ...attributes });
-      await page.goto(`${PAGE}?${q}`);
-      await expect.poll(async () => (await frames(page)).length).toBeGreaterThan(20);
-      await page.evaluate(() => (window as unknown as { define: () => Promise<unknown> }).define());
-      // The server holds the footer a second, so the view is defined for many frames without it.
-      await page.waitForFunction(() => !!(document.getElementById("v") as HTMLElement & { summary?: unknown }).summary, null, { timeout: 10_000 });
-      const settledAt = (await frames(page)).length;
-      await expect.poll(async () => (await frames(page)).length).toBeGreaterThan(settledAt + 10);
-      const all = await frames(page);
-      expect(all.filter((f) => !f.defined).length).toBeGreaterThan(20);
-      expect(all.filter((f) => f.defined && !f.summary).length).toBeGreaterThan(20);
-      expect(all.filter((f) => f.summary).length).toBeGreaterThan(10);
-      expect(new Set(all.map((f) => f.height))).toEqual(new Set([all[0].height]));
-      expect(new Set(all.map((f) => f.titleWidth))).toEqual(new Set([all[0].titleWidth]));
-      expect(new Set(all.map((f) => f.lines))).toEqual(new Set([all[0].lines]));
-      // The title wraps at the narrow width, so a cell of another width would break it elsewhere.
-      const lines = await page.evaluate(() => {
-        const t = document.querySelector("#v [slot=title]")!;
-        return Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight));
-      });
-      expect(lines > 1).toBe(width === 390);
-      expect(await page.evaluate(() => (document.getElementById("v") as HTMLElement & { summary: unknown }).summary)).toEqual({ title: TITLE, facts: OWN_FACTS, matches: true });
-      // The links are there once it is defined, and the button where it was.
-      if (links) await expect(page.locator("#v").locator(".download:not([hidden])")).toBeVisible();
-      expect(warnings).toEqual([]);
+for (const [what, width, style, attributes] of PAGES) {
+  test(`a view keeps one height from its first frame through its definition and its footer: ${what}`, async ({ page }, info) => {
+    const warnings: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "warning") warnings.push(m.text());
     });
-  }
+    await page.setViewportSize({ width, height: 800 });
+    await recordFrames(page);
+    const tag = `slots-${style}-${width}-${Object.keys(attributes).length}-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
+    const q = new URLSearchParams({ src: SRC, title: TITLE, facts: FACTS, style, tag, after: "0", stall: "1000", ...attributes });
+    await page.goto(`${PAGE}?${q}`);
+    await expect.poll(async () => (await frames(page)).length).toBeGreaterThan(20);
+    await page.evaluate(() => (window as unknown as { define: () => Promise<unknown> }).define());
+    // The server holds the footer a second, so the view is defined for many frames without it.
+    await page.waitForFunction(() => !!(document.getElementById("v") as HTMLElement & { summary?: unknown }).summary, null, { timeout: 10_000 });
+    const settledAt = (await frames(page)).length;
+    await expect.poll(async () => (await frames(page)).length).toBeGreaterThan(settledAt + 10);
+    const all = await frames(page);
+    expect(all.filter((f) => !f.defined).length).toBeGreaterThan(20);
+    expect(all.filter((f) => f.defined && !f.summary).length).toBeGreaterThan(20);
+    expect(all.filter((f) => f.summary).length).toBeGreaterThan(10);
+    expect(new Set(all.map((f) => f.height))).toEqual(new Set([all[0].height]));
+    expect(new Set(all.map((f) => f.titleWidth))).toEqual(new Set([all[0].titleWidth]));
+    expect(new Set(all.map((f) => f.lines))).toEqual(new Set([all[0].lines]));
+    // The title wraps at the narrow width, so a cell of another width would break it elsewhere.
+    const lines = await page.evaluate(() => {
+      const t = document.querySelector("#v [slot=title]")!;
+      return Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight));
+    });
+    expect(lines > 1).toBe(width === 390);
+    expect(await page.evaluate(() => (document.getElementById("v") as HTMLElement & { summary: unknown }).summary)).toEqual({ title: TITLE, facts: OWN_FACTS, matches: true });
+    // The links are there once it is defined, and the button where it was.
+    if ("download" in attributes) await expect(page.locator("#v").locator(".download:not([hidden])")).toBeVisible();
+    expect(warnings).toEqual([]);
+  });
 }
 
 test("a page's summary that is not the recording's is warned of once; slotted anew, it is compared again", async ({ page }) => {

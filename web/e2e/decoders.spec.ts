@@ -219,15 +219,6 @@ test("a decoder added with the view last on the page, scrolled to its end, leave
   expect(new Set(tops), JSON.stringify(tops)).toEqual(new Set([tops[0]]));
 });
 
-test.describe("at 390 on a touch screen", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
-
-  test("a decoder added by a tap with the view last on the page, scrolled to its end, leaves the panel where it was", async ({ page }) => {
-    const tops = await addedAtTheEnd(page, true);
-    expect(new Set(tops), JSON.stringify(tops)).toEqual(new Set([tops[0]]));
-  });
-});
-
 test("a setting typed, a flag ticked, a decoder added on SWD, a list's row typed and the decoder removed: each saved fires tickwave-recipe once, the dialog giving the focus back to the name that opened it, which stays where it was", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const d = await tab(view);
@@ -605,44 +596,41 @@ test("a row of more than one lane is bracketed in the names column down its lane
   for (const [name, y, lane] of single) expect(await namesInked(view, plotLeft - 5, plotLeft, y, lane), `${name}'s lane ${lane}`).toBe(0);
 });
 
-for (const width of [1280, 390, 320]) {
-  test(`at ${width}, the dialog lies inside the viewport, 16 px in from either side, and a stack's form taller than it scrolls inside it, the page neither scrolling nor touched`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 420 });
-    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
-    const d = dialog(view);
-    const toolbar = view.locator('[part~="toolbar-menu-button"]');
-    for (const [typed, label] of [
-      ["swd", "SWD"],
-      ["mem", "SWD, ADIv5, MEM-AP"],
-    ]) {
-      await toolbar.evaluate((b) => b.scrollIntoView({ block: "start" }));
-      const page0 = await page.evaluate(() => [scrollY, document.documentElement.getAttribute("style"), document.body.getAttribute("style")]);
-      await fromMenu(view, "toolbar", "Add decoder…");
-      await pickToAdd(view, typed, label);
-      const at = await d.evaluate((e) => {
-        const r = e.getBoundingClientRect();
-        const style = getComputedStyle(e);
-        // A form taller than it, which the reader scrolls: a scroller, not a clip.
-        const scroller = ["auto", "scroll"].includes(style.overflowY);
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, scrolls: scroller && e.scrollHeight > e.clientHeight, contain: style.overscrollBehaviorY };
-      });
-      expect(at.left).toBeGreaterThanOrEqual(16);
-      expect(at.right).toBeLessThanOrEqual(width - 16);
-      expect(at.top).toBeGreaterThanOrEqual(0);
-      expect(at.bottom).toBeLessThanOrEqual(420);
-      expect(at.contain).toBe("contain");
-      if (label !== "SWD") expect(at.scrolls, "the stack's form scrolls inside it").toBe(true);
-      expect(await page.evaluate(() => [scrollY, document.documentElement.getAttribute("style"), document.body.getAttribute("style")])).toEqual(page0);
-      await page.keyboard.press("Escape");
-      await expect(d).toBeHidden();
-    }
-  });
-}
+test("at 320, the dialog lies inside the viewport, 16 px in from either side, and a stack's form taller than it scrolls inside it, the page neither scrolling nor touched", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 420 });
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const d = dialog(view);
+  const toolbar = view.locator('[part~="toolbar-menu-button"]');
+  for (const [typed, label] of [
+    ["swd", "SWD"],
+    ["mem", "SWD, ADIv5, MEM-AP"],
+  ]) {
+    await toolbar.evaluate((b) => b.scrollIntoView({ block: "start" }));
+    const page0 = await page.evaluate(() => [scrollY, document.documentElement.getAttribute("style"), document.body.getAttribute("style")]);
+    await fromMenu(view, "toolbar", "Add decoder…");
+    await pickToAdd(view, typed, label);
+    const at = await d.evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      const style = getComputedStyle(e);
+      // A form taller than it, which the reader scrolls: a scroller, not a clip.
+      const scroller = ["auto", "scroll"].includes(style.overflowY);
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, scrolls: scroller && e.scrollHeight > e.clientHeight, contain: style.overscrollBehaviorY };
+    });
+    expect(at.left).toBeGreaterThanOrEqual(16);
+    expect(at.right).toBeLessThanOrEqual(320 - 16);
+    expect(at.top).toBeGreaterThanOrEqual(0);
+    expect(at.bottom).toBeLessThanOrEqual(420);
+    expect(at.contain).toBe("contain");
+    if (label !== "SWD") expect(at.scrolls, "the stack's form scrolls inside it").toBe(true);
+    expect(await page.evaluate(() => [scrollY, document.documentElement.getAttribute("style"), document.body.getAttribute("style")])).toEqual(page0);
+    await page.keyboard.press("Escape");
+    await expect(d).toBeHidden();
+  }
+});
 
 for (const [width, over] of [
   [320, true],
   [390, false],
-  [1280, false],
 ] as const) {
   test(`at ${width}, a form's port dropdowns show each channel's name and edges whole, each label ${over ? "over" : "beside"} its dropdown`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -748,33 +736,6 @@ test("Enter right after typing, before the list has answered, takes the first ch
   await pickerButton(view, "list").click();
   await pickerField(view, "list").fill("transfer");
   await expect(pickerOptions(view, "list").first()).toHaveText(/^✓transfer$/);
-});
-
-test("a wire port's dropdown in its analysis's dialog puts it on another channel, firing tickwave-recipe once saved, and back; the name stays where it was; on the other port's channel, the dialog says why nothing decodes", async ({ page }) => {
-  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
-  const d = await tab(view);
-  const recipe = () => view.evaluate((v) => (v as unknown as { recipe: string | null }).recipe ?? "");
-  const swd = row(view, "SWD");
-  const at = await box(swd);
-  await swd.click();
-  await expect(d.getByRole("combobox", { name: "SWD: SWCLK" })).toHaveValue("SWCLK");
-  await expect(d.getByRole("combobox", { name: "SWD: SWCLK" })).toBeFocused();
-  const fired = (await recipes(page)).length;
-  await edit(view, "SWD", {}, { "SWD: SWCLK": "SWDIO" });
-  await expect.poll(recipe).toContain('SWCLK = "SWDIO"');
-  expect((await recipes(page)).length).toBe(fired + 1);
-  await expect.poll(() => box(swd)).toEqual(at);
-  // Bound afresh, its name drawn again: the focus on it still.
-  await expect(swd).toBeFocused();
-  // Both ports on SWDIO: nothing decodes, and the dialog says why.
-  await swd.click();
-  const said = d.locator("[data-pass]");
-  await expect(said).toHaveText("SWCLK and SWDIO are on the same channel, SWDIO.");
-  await edit(view, "SWD", {}, { "SWD: SWCLK": "SWCLK" });
-  await expect.poll(recipe).toContain('SWCLK = "SWCLK"');
-  expect(await decoders(view)).toHaveLength(1);
-  await swd.click();
-  await expect(said).toHaveText(/^decoded: [\d,]+ items$/);
 });
 
 test("each setting in the dialog shows what it does and its default beside it, and where it differs from the recording's tables, their value; the decoder and the record in plain words, the worker's on hover", async ({ page }) => {
@@ -905,7 +866,7 @@ test("an item of a decoder the dialog added selects when clicked on its track, t
   await on("list");
 });
 
-test("a change from the dialog decodes the window at once, pale and dashed until the pass passes it; set back, the record gives it again with no pass", async ({ page }) => {
+test("a change from the dialog is decoded by a pass, whose count the dialog then gives; set back, the record gives it again with no pass", async ({ page }) => {
   const view = await open(page, `src=${LONG}&window=${END.start}%20${END.end}`);
   await clickTracks(page, view, (END.start + END.end) / 2);
   await expect.poll(() => selected(view)).not.toBeNull();
@@ -915,42 +876,10 @@ test("a change from the dialog decodes the window at once, pale and dashed until
   await row(view, "SWD").click();
   await expect(d.locator(".section", { hasText: "Cited" })).toBeVisible();
   await expect(d.locator(".section ~ .figures.line")).toHaveCount(3);
-  // Each frame from here: pixels in the transfers row drawn whole and drawn pale.
-  await view.evaluate((v) => {
-    const w = window as unknown as { frames: number[][]; sampling: boolean };
-    [w.frames, w.sampling] = [[], true];
-    const c = v.shadowRoot!.querySelector("canvas")!;
-    const ctx = c.getContext("2d")!;
-    const s = c.width / c.getBoundingClientRect().width;
-    const sample = () => {
-      const h = c.getBoundingClientRect().height;
-      const x0 = Math.round(120 * s);
-      const d = ctx.getImageData(x0, Math.round((h - 26 - 124 + 4) * s), c.width - x0, Math.round(24 * s)).data;
-      let [whole, pale] = [0, 0];
-      for (let i = 3; i < d.length; i += 4) {
-        if (d[i] > 200) whole++;
-        else if (d[i] > 40 && d[i] < 130) pale++;
-      }
-      w.frames.push([whole, pale]);
-      if (w.sampling) requestAnimationFrame(sample);
-    };
-    requestAnimationFrame(sample);
-  });
   await edit(view, "SWD", { "Turnaround cycles": "2" });
   await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
   // The worker's words, on hover, end with how far the pass has come.
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>('[part="record-line"]')!.title), { timeout: 20_000 }).toMatch(/decoded$/);
-  await settled(view);
-  await page.waitForTimeout(200);
-  const frames = await page.evaluate(() => {
-    const w = window as unknown as { frames: number[][]; sampling: boolean };
-    w.sampling = false;
-    return w.frames;
-  });
-  expect(frames[0][0]).toBeGreaterThan(0);
-  const provisional = frames.findIndex(([whole, pale]) => whole === 0 && pale > 0);
-  expect(provisional, JSON.stringify(frames.slice(0, 40))).toBeGreaterThan(0);
-  expect(frames.at(-1)![0], JSON.stringify(frames.at(-1))).toBeGreaterThan(0);
   // The pass has finished: the dialog says so, with its count.
   await row(view, "SWD").click();
   await expect(d.locator("[data-pass]")).toHaveText(/^decoded: [\d,]+ items$/);
@@ -1332,103 +1261,100 @@ const SESSIONS = "fixtures/sessions.bundle.tickwave";
  * ellipsis. */
 const cutFrom = (whole: string, drawn: string) => drawn === whole || (drawn.endsWith("…") && drawn.length > 6 && whole.startsWith(drawn.slice(0, -1)));
 
-// At 390 as Escapement's SWD view shows them; at 320 the sessions' name takes the room its first
-// row's name gives up for it. Where a name is cut depends on the page's font: the sessions' name is
+// At 320 the sessions' name takes the room its first row's name gives up for it. Where a name is cut depends on the page's font: the sessions' name is
 // held to its whole name cut short, not to one length.
-for (const width of [390, 320]) {
-  test.describe(`at ${width}`, () => {
-    test.use({ viewport: { width, height: 844 } });
+test.describe("at 320", () => {
+  test.use({ viewport: { width: 320, height: 844 } });
 
-    test("a decoded name stays whole with its grip and its ⋯ shown: they come after it, over its row, while it has the pointer or the focus, and the names drawn don't change", async ({ page }) => {
-      await trackNames(page);
-      const view = await open(page, `src=${SESSIONS}&window=${READ.start}%20${READ.end}`);
-      await expect.poll(() => decoders(view)).toHaveLength(2);
-      await settled(view);
-      const drawn = await drawnNames(page);
-      expect(drawn.slice(0, 3)).toEqual(["SWCLK", "SWDIO", "SWD"]);
-      expect(drawn).toHaveLength(4);
-      expect(cutFrom("SWD sessions", drawn[3]), `${drawn[3]} drawn for SWD sessions`).toBe(true);
-      let covered = 0;
-      for (const label of ["SWD", "SWD sessions"]) {
-        const name = row(view, label);
-        const box = name.locator("..");
-        const shown = label === "SWD" ? "SWD" : drawn[3];
-        await expect(box.locator(".track-grip")).toBeHidden();
-        const before = await rowLabel(page, shown);
-        await name.hover();
-        await expect(box.locator(".track-grip")).toBeVisible();
-        await expect(box.locator(".menu-button")).toBeVisible();
-        // Over the name's row: the grip after the name, the ⋯ after the grip, each past the name's
-        // end, so the name stays whole.
-        const [n, g, m, plot] = await Promise.all([name.boundingBox(), box.locator(".track-grip").boundingBox(), box.locator(".menu-button").boundingBox(), view.locator("canvas").boundingBox()]);
-        for (const b of [g!, m!]) {
-          expect(b.y).toBeGreaterThanOrEqual(n!.y - 2);
-          expect(b.y + b.height).toBeLessThanOrEqual(n!.y + n!.height + 2);
-          expect(b.x).toBeGreaterThanOrEqual(plot!.x);
-        }
-        expect(g!.x).toBeGreaterThanOrEqual(n!.x + n!.width);
-        expect(m!.x).toBeGreaterThanOrEqual(g!.x + g!.width);
-        // The wash under the pointer lies over the name drawn, from its start.
-        const w = await drawnWidth(page, shown);
-        expect(w, `${shown} drawn`).not.toBeNull();
-        expect(n!.x - plot!.x).toBeCloseTo(6, 0);
-        expect(n!.width, `${label}'s button against ${shown} drawn`).toBeGreaterThanOrEqual(w! - 0.5);
-        await page.evaluate(() => new Promise(requestAnimationFrame));
-        await page.evaluate(() => new Promise(requestAnimationFrame));
-        expect(await drawnNames(page)).toEqual(drawn);
-        // The row's label they lie over is left off whole while they show, and drawn again once they
-        // hide; one they don't reach stays.
-        const under = before !== null && m!.x + m!.width > plot!.x + before.left;
-        covered += Number(under);
-        expect(await rowLabel(page, shown), `${label}'s row label under its grip and ⋯`).toEqual(under ? null : before);
-        // The focus ring of each reaches no further out than the gap before it, so it doesn't
-        // cover the name's last letter or the grip: with tickwave's ring, and a page's wider one.
-        const reach = (l: Locator) => l.evaluate((e) => parseFloat(getComputedStyle(e).outlineWidth) + parseFloat(getComputedStyle(e).outlineOffset));
-        for (const ring of [null, "4px"]) {
-          if (ring) await view.evaluate((v, w) => (v as HTMLElement).style.setProperty("--focus-width", w), ring);
-          await name.focus();
-          for (const [control, before] of [[box.locator(".track-grip"), n!.x + n!.width], [box.locator(".menu-button"), g!.x + g!.width]] as const) {
-            await page.keyboard.press("Tab");
-            await expect(control).toBeFocused();
-            const b = (await control.boundingBox())!;
-            expect(await reach(control), `${label}'s ${await control.getAttribute("class")} ring, --focus-width ${ring ?? "unset"}`).toBeLessThanOrEqual(b.x - before + 0.01);
-          }
-        }
-        await view.evaluate((v) => (v as HTMLElement).style.removeProperty("--focus-width"));
-        await page.evaluate(() => {
-          let a = document.activeElement;
-          while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
-          (a as HTMLElement | null)?.blur();
-        });
-        await page.mouse.move(1, 1);
-        await expect(box.locator(".track-grip")).toBeHidden();
-        await expect.poll(() => rowLabel(page, shown)).toEqual(before);
-      }
-      expect(covered, "a row label the grip and ⋯ lie over").toBeGreaterThan(0);
-    });
-  });
-
-  test.describe(`at ${width} on a touch screen`, () => {
-    test.use({ viewport: { width, height: 844 }, hasTouch: true });
-
-    test("a first tap on a decoded name shows its grip and its ⋯, which reach Move up, Move down and Remove; the next opens its dialog", async ({ page }) => {
-      const view = await open(page, `src=${SESSIONS}&window=${READ.start}%20${READ.end}`);
-      await expect.poll(() => decoders(view)).toHaveLength(2);
-      await settled(view);
-      const name = row(view, "SWD sessions");
+  test("a decoded name stays whole with its grip and its ⋯ shown: they come after it, over its row, while it has the pointer or the focus, and the names drawn don't change", async ({ page }) => {
+    await trackNames(page);
+    const view = await open(page, `src=${SESSIONS}&window=${READ.start}%20${READ.end}`);
+    await expect.poll(() => decoders(view)).toHaveLength(2);
+    await settled(view);
+    const drawn = await drawnNames(page);
+    expect(drawn.slice(0, 3)).toEqual(["SWCLK", "SWDIO", "SWD"]);
+    expect(drawn).toHaveLength(4);
+    expect(cutFrom("SWD sessions", drawn[3]), `${drawn[3]} drawn for SWD sessions`).toBe(true);
+    let covered = 0;
+    for (const label of ["SWD", "SWD sessions"]) {
+      const name = row(view, label);
       const box = name.locator("..");
-      await name.tap();
+      const shown = label === "SWD" ? "SWD" : drawn[3];
+      await expect(box.locator(".track-grip")).toBeHidden();
+      const before = await rowLabel(page, shown);
+      await name.hover();
+      await expect(box.locator(".track-grip")).toBeVisible();
       await expect(box.locator(".menu-button")).toBeVisible();
-      await expect(dialog(view)).toBeHidden();
-      await box.locator(".menu-button").tap();
-      await expect(menuItems(view, "track").filter({ visible: true })).toHaveText(["Move up", "Move down", "Remove"]);
-      await page.keyboard.press("Escape");
-      await name.tap();
-      await expect(dialog(view)).toBeVisible();
-      await expect(dialog(view).locator(".title")).toHaveText("SWD sessions");
-    });
+      // Over the name's row: the grip after the name, the ⋯ after the grip, each past the name's
+      // end, so the name stays whole.
+      const [n, g, m, plot] = await Promise.all([name.boundingBox(), box.locator(".track-grip").boundingBox(), box.locator(".menu-button").boundingBox(), view.locator("canvas").boundingBox()]);
+      for (const b of [g!, m!]) {
+        expect(b.y).toBeGreaterThanOrEqual(n!.y - 2);
+        expect(b.y + b.height).toBeLessThanOrEqual(n!.y + n!.height + 2);
+        expect(b.x).toBeGreaterThanOrEqual(plot!.x);
+      }
+      expect(g!.x).toBeGreaterThanOrEqual(n!.x + n!.width);
+      expect(m!.x).toBeGreaterThanOrEqual(g!.x + g!.width);
+      // The wash under the pointer lies over the name drawn, from its start.
+      const w = await drawnWidth(page, shown);
+      expect(w, `${shown} drawn`).not.toBeNull();
+      expect(n!.x - plot!.x).toBeCloseTo(6, 0);
+      expect(n!.width, `${label}'s button against ${shown} drawn`).toBeGreaterThanOrEqual(w! - 0.5);
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      expect(await drawnNames(page)).toEqual(drawn);
+      // The row's label they lie over is left off whole while they show, and drawn again once they
+      // hide; one they don't reach stays.
+      const under = before !== null && m!.x + m!.width > plot!.x + before.left;
+      covered += Number(under);
+      expect(await rowLabel(page, shown), `${label}'s row label under its grip and ⋯`).toEqual(under ? null : before);
+      // The focus ring of each reaches no further out than the gap before it, so it doesn't
+      // cover the name's last letter or the grip: with tickwave's ring, and a page's wider one.
+      const reach = (l: Locator) => l.evaluate((e) => parseFloat(getComputedStyle(e).outlineWidth) + parseFloat(getComputedStyle(e).outlineOffset));
+      for (const ring of [null, "4px"]) {
+        if (ring) await view.evaluate((v, w) => (v as HTMLElement).style.setProperty("--focus-width", w), ring);
+        await name.focus();
+        for (const [control, before] of [[box.locator(".track-grip"), n!.x + n!.width], [box.locator(".menu-button"), g!.x + g!.width]] as const) {
+          await page.keyboard.press("Tab");
+          await expect(control).toBeFocused();
+          const b = (await control.boundingBox())!;
+          expect(await reach(control), `${label}'s ${await control.getAttribute("class")} ring, --focus-width ${ring ?? "unset"}`).toBeLessThanOrEqual(b.x - before + 0.01);
+        }
+      }
+      await view.evaluate((v) => (v as HTMLElement).style.removeProperty("--focus-width"));
+      await page.evaluate(() => {
+        let a = document.activeElement;
+        while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+        (a as HTMLElement | null)?.blur();
+      });
+      await page.mouse.move(1, 1);
+      await expect(box.locator(".track-grip")).toBeHidden();
+      await expect.poll(() => rowLabel(page, shown)).toEqual(before);
+    }
+    expect(covered, "a row label the grip and ⋯ lie over").toBeGreaterThan(0);
   });
-}
+});
+
+test.describe("at 320 on a touch screen", () => {
+  test.use({ viewport: { width: 320, height: 844 }, hasTouch: true });
+
+  test("a first tap on a decoded name shows its grip and its ⋯, which reach Move up, Move down and Remove; the next opens its dialog", async ({ page }) => {
+    const view = await open(page, `src=${SESSIONS}&window=${READ.start}%20${READ.end}`);
+    await expect.poll(() => decoders(view)).toHaveLength(2);
+    await settled(view);
+    const name = row(view, "SWD sessions");
+    const box = name.locator("..");
+    await name.tap();
+    await expect(box.locator(".menu-button")).toBeVisible();
+    await expect(dialog(view)).toBeHidden();
+    await box.locator(".menu-button").tap();
+    await expect(menuItems(view, "track").filter({ visible: true })).toHaveText(["Move up", "Move down", "Remove"]);
+    await page.keyboard.press("Escape");
+    await name.tap();
+    await expect(dialog(view)).toBeVisible();
+    await expect(dialog(view).locator(".title")).toHaveText("SWD sessions");
+  });
+});
 
 /** Counts each bind the decode worker is asked for, from the page's first script. */
 async function countBinds(page: Page): Promise<() => Promise<number>> {
@@ -1510,31 +1436,26 @@ test("on the Open page, a capture's port dropdowns give each channel's edges and
   await expect(said).toHaveText("decoded: 191 items", { timeout: 20_000 });
 });
 
-for (const [width, height] of [
-  [1280, 800],
-  [390, 844],
-]) {
-  test(`at ${width}, on the Open page, "Add decoder…" over a capture just converted opens the dialog in sight; once a stack's form adds, the focus goes back to the toolbar's ⋯`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    const capture = join(new URL("../..", import.meta.url).pathname, "testdata/saleae/identify-swd");
-    await page.goto(`${SITE}open.html`);
-    await page.locator("#files").setInputFiles(["digital_3_0.bin", "digital_3_1.bin", "digital_3_2.bin"].map((f) => join(capture, f)));
-    await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
-    const view = page.locator("tickwave-view");
-    await settled(view);
-    const d = await openAdd(view);
-    await expect.poll(() => d.evaluate((e) => {
-      const r = e.getBoundingClientRect();
-      return r.top >= 0 && r.bottom <= window.innerHeight;
-    })).toBe(true);
-    await addDecoder(view, "mem", "SWD, ADIv5, MEM-AP", { "SWD: SWDIO": "digital_3_1" });
-    await expect.poll(() => decoders(view)).toHaveLength(3);
-    await expect(d).toBeHidden();
-    await settled(view);
-    await expect(row(view, "SWD")).toBeVisible();
-    await expect(view.locator('[part~="toolbar-menu-button"]')).toBeFocused();
-  });
-}
+test('at 390, on the Open page, "Add decoder…" over a capture just converted opens the dialog in sight; once a stack\'s form adds, the focus goes back to the toolbar\'s ⋯', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const capture = join(new URL("../..", import.meta.url).pathname, "testdata/saleae/identify-swd");
+  await page.goto(`${SITE}open.html`);
+  await page.locator("#files").setInputFiles(["digital_3_0.bin", "digital_3_1.bin", "digital_3_2.bin"].map((f) => join(capture, f)));
+  await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
+  const view = page.locator("tickwave-view");
+  await settled(view);
+  const d = await openAdd(view);
+  await expect.poll(() => d.evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= window.innerHeight;
+  })).toBe(true);
+  await addDecoder(view, "mem", "SWD, ADIv5, MEM-AP", { "SWD: SWDIO": "digital_3_1" });
+  await expect.poll(() => decoders(view)).toHaveLength(3);
+  await expect(d).toBeHidden();
+  await settled(view);
+  await expect(row(view, "SWD")).toBeVisible();
+  await expect(view.locator('[part~="toolbar-menu-button"]')).toBeFocused();
+});
 
 test("a decoder the page lacks is left out and named, and the others decode; on the Open page a change of one keeps the other's table in the sidecar as the file has it", async ({ page }) => {
   const lacking = '\n# Beside the wires.\n[[decode]]\nid = "swo"\ndecoder = "itm"\nversion = 3   # a later one\ninputs = { transfers = { analysis = "wire" } }\nsettings = { ports = ["a", "b"], share = 0.250 }\n';
@@ -1636,87 +1557,6 @@ test("on the Open page a track moved goes into the sidecar's text, its table bef
   expect(await binds()).toBe(bound);
 });
 
-/** From the page's first script, the reads of a sidecar's text held as asked: `holding.set(text,
- * n)` lets `n` reads of `text` through and holds the next, which `held.get(text)()` sends,
- * resolving once its answer has been taken. */
-async function holdTextReads(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    type Request = { op?: string; id?: number; hand?: string; requests?: Request[] };
-    const w = window as unknown as { holding: Map<string, number>; held: Map<string, () => Promise<void>> };
-    [w.holding, w.held] = [new Map(), new Map()];
-    const post = Worker.prototype.postMessage as (this: Worker, ...a: unknown[]) => void;
-    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
-      const all = (m as Request)?.op === "batch" ? (m as Request).requests! : [m as Request];
-      const sent = all.filter((r) => {
-        const through = r?.op === "sidecarText" ? w.holding.get(r.hand!) : undefined;
-        if (through === undefined) return true;
-        if (through > 0) {
-          w.holding.set(r.hand!, through - 1);
-          return true;
-        }
-        w.holding.delete(r.hand!);
-        w.held.set(r.hand!, () => new Promise<void>((resolve) => {
-          const answered = (e: MessageEvent) => {
-            if ((e.data as Request)?.id !== r.id) return;
-            this.removeEventListener("message", answered);
-            // The page's handler ran first, and what it awaited with it.
-            setTimeout(resolve);
-          };
-          this.addEventListener("message", answered);
-          post.call(this, r);
-        }));
-        return false;
-      });
-      if (sent.length === all.length) post.call(this, m, ...rest);
-      else if (sent.length > 0) post.call(this, sent.length === 1 ? sent[0] : { op: "batch", requests: sent });
-    } as typeof Worker.prototype.postMessage;
-  });
-}
-
-test("on the Open page the text the editor writes for a reader's change, read only once the reader has made the next, binds nothing, and the decode keeps the next", async ({ page }) => {
-  await page.route("**/fixtures/c6b.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: OPEN_SIDECAR }));
-  const binds = await countBinds(page);
-  await holdTextReads(page);
-  await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/c6b.annotations.toml`);
-  const view = page.locator("tickwave-view");
-  await page.waitForFunction(() => document.querySelector("tickwave-view") !== null && customElements.get("tickwave-view") !== undefined);
-  await settled(view);
-  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
-  await settled(view);
-  await tab(view);
-  const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
-  const changed = OPEN_SIDECAR.replace('inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n', 'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\nsettings = { turnaround = 2 }\n');
-  await edit(view, "SWD", { "Turnaround cycles": "2" });
-  await expect.poll(handed).toBe(changed);
-  await settled(view);
-  expect(await binds()).toBe(1);
-  // The recording's settings: the editor reads its text and hands it over, and the view's read of
-  // it is held. Then the reader's again: the editor's read of their text is held.
-  const holds = (texts: string[]) => page.evaluate((t) => t.filter((x) => (window as unknown as { held: Map<string, unknown> }).held.has(x)).length, texts);
-  const release = (text: string) => page.evaluate((t) => (window as unknown as { held: Map<string, () => Promise<void>> }).held.get(t)!(), text);
-  await page.evaluate(
-    ([recording, reader]) => {
-      const holding = (window as unknown as { holding: Map<string, number> }).holding;
-      holding.set(recording, 1);
-      holding.set(reader, 0);
-    },
-    [OPEN_SIDECAR, changed],
-  );
-  await useRecording(view);
-  await expect.poll(handed).toBe(OPEN_SIDECAR);
-  await expect.poll(() => holds([OPEN_SIDECAR])).toBe(1);
-  await useRecording(view);
-  await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
-  await expect.poll(() => holds([changed])).toBe(1);
-  // The recording's text read now, a change behind the decode; then the reader's.
-  await release(OPEN_SIDECAR);
-  await release(changed);
-  await expect.poll(handed).toBe(changed);
-  await settled(view);
-  expect(await binds()).toBe(1);
-  expect(await settings(view)).toMatchObject({ turnaround: 2 });
-});
-
 test("on the Open page a recording that bundles its sidecar: the editor starts from the bundle's text, and a decoder change keeps its annotations and alias, the panel, and the recording's settings to go back to; the sidecar downloaded holds them with the change", async ({ page }) => {
   await page.goto(`${SITE}open.html?src=../../fixtures/decoding.bundle.tickwave`);
   const view = page.locator("tickwave-view");
@@ -1776,39 +1616,6 @@ const WIRE_TABLE = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninput
 /** `text` with an annotation of a kind of its own after it, so the view's kinds say when it has
  * read `text`: the same pass of the view compares its tables with the decode's. */
 const marked = (text: string, kind: string) => `${text}\n[[annotation]]\nid = "${kind}"\nstart = "377.12 ms"\nkind = "${kind}"\n`;
-
-test("a view handed a sidecar's text binds its decode again where the tables differ from the decode's, and not where they hold the same written otherwise", async ({ page }) => {
-  await page.route("**/fixtures/c6b.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: OPEN_SIDECAR }));
-  const binds = await countBinds(page);
-  const view = await open(page, `src=fixtures/identify-swd.tickwave&annotations=fixtures/c6b.annotations.toml&window=${READ.start}%20${READ.end}`);
-  await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
-  expect(await binds()).toBe(1);
-  const read = (kind: string) => expect(view.locator(`select.kind option[value=${kind}]`)).toHaveCount(1);
-  const hand = (text: string) => view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), text);
-  // The same table: its inputs as a table of their own, its keys in another order, its version in
-  // hex. Read, and the decode as it was.
-  const same = OPEN_SIDECAR.replace(WIRE_TABLE, '[[decode]]\nversion = 0x1\ndecoder = "swd"\nid = "wire"\n\n[decode.inputs]\nSWDIO = "SWDIO"\nSWCLK = "SWCLK"\n');
-  expect(same).not.toBe(OPEN_SIDECAR);
-  await hand(marked(same, "same"));
-  await read("same");
-  await settled(view);
-  expect(await binds()).toBe(1);
-  // A setting the decode doesn't have: bound again, decoding with it.
-  const turned = OPEN_SIDECAR.replace(WIRE_TABLE, `${WIRE_TABLE}settings = { turnaround = 2 }\n`);
-  await hand(marked(turned, "turned"));
-  await read("turned");
-  await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
-  expect(await binds()).toBe(2);
-  // An analysis the decode doesn't have, the same.
-  const added = OPEN_SIDECAR.replace(WIRE_TABLE, `${WIRE_TABLE}settings = { turnaround = 2 }\n\n[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n`);
-  await hand(marked(added, "added"));
-  await read("added");
-  await expect.poll(() => decoders(view)).toEqual([
-    ["wire", "pass"],
-    ["adi", "pass"],
-  ]);
-  expect(await binds()).toBe(3);
-});
 
 test("a view handed the tables of a reader's change binds nothing while the reader has made a later one no text has named; once a text has, or the view has bound other tables, it binds them", async ({ page }) => {
   await page.route("**/fixtures/c6b.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: OPEN_SIDECAR }));

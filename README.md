@@ -278,7 +278,7 @@ done
 Last, the copies of the project's design system, against its site's repository:
 [`web/README.md`](web/README.md#the-site) has the command for those in `site/`, and
 [`crates/desktop/README.md`](crates/desktop/README.md#taking-a-new-build) the one for the native
-viewer's. In CI, the tests that need the ignored `web/fixtures-local/` or `web/dev/vendor/` skip.
+viewer's. In CI, the unit test that needs the ignored `web/fixtures-local/` skips.
 
 CI can't check two more rules:
 

@@ -28,7 +28,7 @@ async function ready(page: Page): Promise<void> {
         new MutationObserver(() => {
           clearTimeout(timer);
           timer = setTimeout(done, 500);
-        }).observe(document.querySelector("#c svg")!, { childList: true });
+        }).observe(document.querySelector("#c svg")!, { childList: true, subtree: true });
       }),
   );
 }
@@ -41,7 +41,7 @@ async function turn(page: Page): Promise<Frame[]> {
     w.frames = [];
     const svg = document.querySelector("#c svg")!;
     let rebuilds = 0;
-    new MutationObserver(() => rebuilds++).observe(svg, { childList: true });
+    new MutationObserver(() => rebuilds++).observe(svg, { childList: true, subtree: true });
     const view = document.querySelector("#v")!.shadowRoot!;
     const canvas = view.querySelector("canvas")!;
     const ctx = canvas.getContext("2d")!;

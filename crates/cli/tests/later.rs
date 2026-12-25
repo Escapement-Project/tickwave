@@ -431,11 +431,11 @@ fn run_in(dir: &std::path::Path, args: &str) -> (Option<i32>, String, String) {
     (out.status.code(), text(&out.stdout), text(&out.stderr))
 }
 
-/// What `said` names as left out, a line each: the text after the log's own `tickwave: `.
+/// What `said` names as left out, a line each: the text after "Warning: ".
 fn left_out(said: &str) -> Vec<&str> {
     (said.lines())
         .filter(|l| l.contains("is newer than this reader"))
-        .map(|l| l.split_once("tickwave: ").unwrap().1)
+        .map(|l| l.strip_prefix("Warning: ").unwrap())
         .collect()
 }
 

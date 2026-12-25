@@ -105,7 +105,9 @@ decode with it.
 
 `tickwave info`, `decode` and `render` take a capture without converting it first: a sigrok session, a
 VCD file or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps
-the recording. For Rust hosts, `Capture::at` in the import crate tells what a file or folder holds.
+the recording. The commands that work on recordings alone, such as `verify`, `merge` and `open`, say
+what a capture is and give that line too, where they called it a recording cut off. For Rust hosts,
+`Capture::at` in the import crate tells what a file or folder holds.
 
 `tickwave decode` and `render` take a decoder on the command line, with no recipe file:
 `tickwave decode x.sr -d uart:line=D5,baud=115200`. Give `-d` once for each decoder; one that reads
@@ -289,6 +291,10 @@ means something is wrong.
 
 Over "the window", the panel's List lists the items on screen, in both viewers. It could list others
 to either side, as far as the decode had read.
+
+An item you select on a page before the decode has reached it shows the rest of what is known about
+it, such as the write that chose its register bank, once the decode gets there. The panel could leave
+that out until the whole capture was decoded, or for good.
 
 An item you selected stays in the panel's Selected tab when you move the view away from it, in the
 native viewer as in a page, where it said the item wasn't decoded. In both, previous and next go on
@@ -675,6 +681,29 @@ For Rust hosts, `Recipe::bind_rest` binds what it can and says what it left out,
 `Recording::with_sidecar` leaves out what breaks a rule rather than refusing the sidecar.
 `annotations::Resolved::refused` says when none of it is the recording's to show. For a page,
 `resolveSidecar` and `readSidecar` still reject a sidecar with any problem.
+
+`tickwave convert` and `tickwave verify --against` name the `.sr` or `.vcd` file they can't read.
+
+`tickwave render --channel`, given a name the recording has no channel by, lists the channels it
+has.
+
+`-o -` no longer writes a file called `-`. `tickwave render` takes it as standard output, and keeps
+a PNG off a terminal. The other commands refuse it.
+
+A command whose output replaces a file says so on standard error. `tickwave repair` says it of each
+generator's file it writes beside its output too.
+
+Ctrl-C, or closing the terminal, during a conversion or any other command that writes a file no
+longer leaves a `tickwave-….partial` beside its output.
+
+`tickwave --help` is one short page: a line on each command, and an example of each. `tickwave
+<command> --help` has the rest, wrapped to the terminal, and no longer leaves options such as `-o`
+and `--title` unexplained. `-h` after a command gives a summary.
+
+A conversion, a merge, a `repair` or a `recut` says in one line what it made: how many channels, how
+long, and the file's size. No command's lines have the time, `INFO` and the program's name in front,
+and a line that warns starts with "Warning:". `-v` or `--verbose` puts them back, and adds the
+blocks, the content id and how long it took. Standard output is as it was.
 
 ## v0.3.0
 

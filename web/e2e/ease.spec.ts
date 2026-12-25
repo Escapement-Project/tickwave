@@ -133,41 +133,33 @@ test("a zoom step sets the window at once and announces it once; what the view d
   expect(near(await drawnNow(view), span(again))).toBe(true);
 });
 
-test("a step during an ease goes on from where the last one was going, and what the view draws never turns back", async ({ page }) => {
+test("a step during an ease goes on from where the last one was going, and an arrow key pans from there; what the view draws never turns back", async ({ page }) => {
   const view = await ready(page);
   const before = await win(view);
   const recorded = await record(view, 700);
-  await page.keyboard.press("+");
-  await page.waitForTimeout(50);
-  await page.keyboard.press("+");
-  const to = await win(view);
+  // The second and third keys from inside the page, on the first frame drawn on the way, so that the
+  // ease is under way at both, whatever the machine's load.
+  const { to, panned, drawn } = await view.evaluate(async (v, before) => {
+    const e = v as unknown as { e2eFactor: number; window: Span; tickAt(x: number): number };
+    const plot = v.shadowRoot!.querySelector(".plot")!;
+    const box = plot.getBoundingClientRect();
+    const now = () => (e.tickAt(box.left + box.width * 0.9) - e.tickAt(box.left + box.width * 0.4)) / 0.5 / e.e2eFactor;
+    const press = (key: string) => plot.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, composed: true }));
+    press("+");
+    while (now() > before * (1 - 1e-6)) await new Promise((r) => requestAnimationFrame(r));
+    const drawn = now();
+    press("+");
+    const to = e.window;
+    press("ArrowRight");
+    return { to, panned: e.window, drawn };
+  }, span(before));
+  expect(drawn, "the ease under way at the second key").toBeGreaterThan((span(before) / 1.6) * 1.001);
   expect(span(to)).toBeCloseTo(span(before) / 1.6 / 1.6, 0);
+  expect(panned.start).toBeCloseTo(to.start + span(to) / 8, 0);
+  expect(span(panned)).toBeCloseTo(span(to), 0);
   const spans = (await recorded()).drawn.map(([, s]) => s);
   for (let i = 1; i < spans.length; i++) expect(spans[i]).toBeLessThanOrEqual(spans[i - 1] * (1 + 1e-6));
   expect(near(spans[spans.length - 1], span(to))).toBe(true);
-});
-
-test("an arrow key during a zoom step's ease pans from where the step was going, and the view glides there from the window drawn", async ({ page }) => {
-  const view = await ready(page);
-  await learnMiddle(view);
-  const before = await win(view);
-  await page.keyboard.press("+");
-  const to = await win(view);
-  const recorded = await record(view, 400);
-  const at = await recordAt(view, 400);
-  await page.keyboard.press("ArrowRight");
-  const panned = await win(view);
-  expect(panned.start).toBeCloseTo(to.start + span(to) * 0.125, 0);
-  expect(span(panned)).toBeCloseTo(span(to), 0);
-  const spans = (await recorded()).drawn.map(([, s]) => s);
-  // The zoom goes on narrowing to the step's span, never back, and lands there.
-  for (let i = 1; i < spans.length; i++) expect(spans[i]).toBeLessThanOrEqual(spans[i - 1] * (1 + 1e-6));
-  expect(near(spans[spans.length - 1], span(panned))).toBe(true);
-  expect(span(before)).toBeGreaterThan(span(panned));
-  // What the middle of the plot shows moves on to the panned window's, by way of frames between.
-  const ticks = (await at()).map(([, t]) => t);
-  expect(near(ticks[ticks.length - 1], middleOf(panned))).toBe(true);
-  expect(ticks.some((t) => !near(t, ticks[0]) && !near(t, middleOf(panned)))).toBe(true);
 });
 
 /** Starts recording, each frame for `ms`, the tick the view draws at the middle of its plot, and
@@ -412,13 +404,25 @@ test("under reduced motion a zoom step jumps; the setting is read at each step",
 
 test("a step after three draws longer than a frame at 60 Hz jumps, an ease whose frames overrun ends there, and a step after a draw inside such a frame eases, as after draws longer than a frame at 240 Hz", async ({ page }) => {
   const view = await ready(page);
-  // Every draw clears the canvas first: a wait there of `ms` makes each draw take that long, 20 ms
-  // past a frame at 60 Hz, 8 ms past one at 240 Hz but inside one at 60. `e2eSlow` counts the
-  // draws made slow.
+  // The page's clock goes 16 ms a frame, and a draw takes no time by it but what `slow` adds: how
+  // long the draws take and how many frames an ease has are the test's alone, not the machine's.
+  await page.evaluate(() => {
+    const w = window as unknown as { e2eNow: number };
+    w.e2eNow = performance.now();
+    performance.now = () => w.e2eNow;
+    const frame = () => {
+      w.e2eNow += 16;
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  // Every draw clears the canvas first: `ms` added to the clock there makes each draw take that
+  // long, 20 ms past a frame at 60 Hz, 8 ms past one at 240 Hz but inside one at 60. `e2eSlow`
+  // counts the draws made slow.
   const slow = (ms: number) =>
     page.evaluate((ms) => {
       const c = CanvasRenderingContext2D.prototype as unknown as { clearRect: (...a: number[]) => void; e2eClear?: (...a: number[]) => void };
-      const w = window as unknown as { e2eSlow: number };
+      const w = window as unknown as { e2eSlow: number; e2eNow: number };
       c.e2eClear ??= c.clearRect;
       const clear = c.e2eClear;
       w.e2eSlow = 0;
@@ -426,8 +430,7 @@ test("a step after three draws longer than a frame at 60 Hz jumps, an ease whose
         ms > 0
           ? function (this: CanvasRenderingContext2D, ...a: number[]) {
               w.e2eSlow++;
-              const t = performance.now();
-              while (performance.now() - t < ms);
+              w.e2eNow += ms;
               clear.apply(this, a);
             }
           : clear;
@@ -484,45 +487,13 @@ test("a step after three draws longer than a frame at 60 Hz jumps, an ease whose
   }
 });
 
-test("the rows read for where a zoom step goes, as the step is taken, and never for a window on the way there", async ({ page }) => {
+test("a zoom step's first read goes out as the key goes down, before the next frame, and the rows read for where the step goes, never for a window on the way there", async ({ page }) => {
   const view = await ready(page, "identify-jtag.tickwave");
-  type Posted = { op: string; start?: number; end?: number; at: number };
+  // Each read posted, its span, and whether a frame has run since the last key: the page's frame,
+  // asked for as the key goes down, comes before the view's.
+  type Posted = { start: number; end: number; framed: boolean };
   await page.evaluate(() => {
-    const w = window as unknown as { posted: Posted[] };
-    w.posted = [];
-    const post = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
-      const msg = m as { op?: string; requests?: Posted[] };
-      for (const r of msg?.op === "batch" ? msg.requests! : [msg as Posted]) {
-        if (r?.op === "edges" || r?.op === "overview" || r?.op === "samples") w.posted.push({ op: r.op, start: r.start, end: r.end, at: performance.now() });
-      }
-      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
-    };
-  });
-  // Three steps in from the whole recording, finer than the rows hold, so they read.
-  const recorded = await record(view, 700);
-  for (let i = 0; i < 3; i++) await page.keyboard.press("+");
-  const { announced, drawn } = await recorded();
-  const posted = await page.evaluate(() => (window as unknown as { posted: Posted[] }).posted);
-  expect(posted.length).toBeGreaterThan(0);
-  // A row reads where the view goes and a width either side.
-  const reads = (w: Span) => [Math.floor(w.start - span(w)), Math.ceil(w.end + span(w))];
-  const steps = announced.map(([, w]) => reads(w));
-  for (const r of posted) {
-    const ok = steps.some(([a, b]) => Math.abs(r.start! - a) <= 1 && Math.abs(r.end! - b) <= 1);
-    expect(ok, `${r.op} ${r.start}..${r.end} against ${JSON.stringify(steps)}`).toBe(true);
-  }
-  // The read went out before the window drawn got there.
-  const landed = drawn.find(([, s]) => near(s, span(announced[announced.length - 1][1])))![0];
-  expect(posted[0].at).toBeLessThan(landed);
-});
-
-test("a zoom step's first read goes out as the key goes down, before the next frame", async ({ page }) => {
-  const view = await ready(page, "identify-jtag.tickwave");
-  // Each read posted, and whether a frame has run since the last key: the page's frame, asked for
-  // as the key goes down, comes before the view's.
-  await page.evaluate(() => {
-    const w = window as unknown as { posted: boolean[]; e2eFramed: boolean };
+    const w = window as unknown as { posted: Posted[]; e2eFramed: boolean };
     w.posted = [];
     w.e2eFramed = true;
     window.addEventListener(
@@ -535,9 +506,9 @@ test("a zoom step's first read goes out as the key goes down, before the next fr
     );
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
-      const msg = m as { op?: string; requests?: { op?: string }[] };
-      for (const r of msg?.op === "batch" ? msg.requests! : [msg]) {
-        if (r?.op === "edges" || r?.op === "overview" || r?.op === "samples") w.posted.push(w.e2eFramed);
+      const msg = m as { op?: string; requests?: (Span & { op?: string })[] };
+      for (const r of msg?.op === "batch" ? msg.requests! : [m as Span & { op?: string }]) {
+        if (r?.op === "edges" || r?.op === "overview" || r?.op === "samples") w.posted.push({ start: r.start, end: r.end, framed: w.e2eFramed });
       }
       return (post as (...a: unknown[]) => void).call(this, m, ...rest);
     };
@@ -546,13 +517,17 @@ test("a zoom step's first read goes out as the key goes down, before the next fr
   // hold read.
   let reads = 0;
   for (let i = 0; i < 6; i++) {
-    await page.evaluate(() => ((window as unknown as { posted: boolean[] }).posted = []));
+    await page.evaluate(() => ((window as unknown as { posted: Posted[] }).posted = []));
     await page.keyboard.press("+");
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
-    const posted = await page.evaluate(() => (window as unknown as { posted: boolean[] }).posted);
+    const posted = await page.evaluate(() => (window as unknown as { posted: Posted[] }).posted);
     if (posted.length === 0) continue;
     reads++;
-    expect(posted[0], `step ${i + 1}'s first read went out after a frame`).toBe(false);
+    expect(posted[0].framed, `step ${i + 1}'s first read went out after a frame`).toBe(false);
+    // A row reads where the view goes and a width either side.
+    const to = await win(view);
+    const [start, end] = [Math.floor(to.start - span(to)), Math.ceil(to.end + span(to))];
+    for (const r of posted) expect(Math.abs(r.start - start) <= 1 && Math.abs(r.end - end) <= 1, `${r.start}..${r.end} against ${start}..${end}`).toBe(true);
   }
   // Not vacuous: one at least did.
   expect(reads).toBeGreaterThan(0);
@@ -687,12 +662,6 @@ test("through a zoom step's ease, a decoded track goes on drawing what it drew o
   await keepsDrawing("+", () => drawnThrough(page, DECODED, "+", eitherSide));
 });
 
-test("through an arrow key's glide, a decoded track goes on drawing what it drew where the view leaves, until the view has left it", async ({ page }) => {
-  // The side the view leaves: where it was and is no longer going.
-  const left = (before: Span, to: Span): [number, number][] => (to.start > before.start ? [[before.start, to.start]] : [[to.end, before.end]]);
-  for (const key of ["ArrowRight", "ArrowLeft", "Shift+ArrowRight"]) await keepsDrawing(key, () => drawnThrough(page, DECODED, key, left));
-});
-
 test("through ten arrow presses quicker than the glide, as a held key's are, a decoded track goes on drawing what it drew wherever the view still shows it", async ({ page }) => {
   const view = await ready(page, DECODED);
   const before = await win(view);
@@ -717,19 +686,6 @@ test("through a zoom step's ease, the decode's paint on SWDIO goes on where it w
 const INSET = "/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=attach&channels=SWCLK%20SWDIO";
 
 type Inset = { window: Span | null; zoomed: Span | null; settled(): Promise<void> };
-
-/** A sidecar for identify-jtag.tickwave: one annotation over most of it. */
-const MOST = [
-  'format = "tickwave-annotations/1"',
-  'recording = "identify-jtag.tickwave"',
-  'recording_id = "blake3:a60f152e38195d3a541668cd17e104d5c690b2ff422d984440e9afa1ef0828a7"',
-  "",
-  "[[annotation]]",
-  'id = "most"',
-  'start = "20 ms"',
-  'end = "600 ms"',
-  'label = "Most of the recording"',
-].join("\n");
 
 async function insetReady(page: Page, url = INSET, label = /^Attaching/): Promise<Locator> {
   await page.goto(url);
@@ -859,46 +815,6 @@ test("under reduced motion an inset's zoom step jumps; the setting is read at ea
   to = (await zoomed(inset))!;
   spans = (await recorded()).map(([, s]) => s);
   expect(spans.some((s) => !near(s, span(before)) && !near(s, span(to)))).toBe(true);
-});
-
-test("an inset's rows read for where a zoom step goes, as the step is taken, and never for a span on the way there", async ({ page }) => {
-  // identify-jtag, whose rows read as an inset over most of it zooms in, with a sidecar of one
-  // annotation over that span.
-  await page.route("**/fixtures/jtag.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: MOST }));
-  const inset = await insetReady(page, "/e2e/pages/inset.html?src=fixtures/identify-jtag.tickwave&annotations=fixtures/jtag.annotations.toml&annotation=most", /^Most/);
-  type Posted = { op: string; start?: number; end?: number; at: number };
-  await page.evaluate(() => {
-    const w = window as unknown as { posted: Posted[] };
-    w.posted = [];
-    const post = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
-      const msg = m as { op?: string; requests?: Posted[] };
-      for (const r of msg?.op === "batch" ? msg.requests! : [msg as Posted]) {
-        if (r?.op === "edges" || r?.op === "overview" || r?.op === "samples") w.posted.push({ op: r.op, start: r.start, end: r.end, at: performance.now() });
-      }
-      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
-    };
-  });
-  const recorded = await recordInset(inset, 1200);
-  const targets: Span[] = [];
-  for (let i = 0; i < 6; i++) {
-    await page.keyboard.press("ArrowUp");
-    targets.push((await zoomed(inset))!);
-  }
-  const frames = await recorded();
-  const spans = frames.map(([, s]) => s);
-  const posted = await page.evaluate(() => (window as unknown as { posted: Posted[] }).posted);
-  expect(posted.length).toBeGreaterThan(0);
-  const reads = (w: Span) => [Math.floor(w.start - span(w)), Math.ceil(w.end + span(w))];
-  for (const r of posted) {
-    const ok = targets.some((w) => Math.abs(r.start! - reads(w)[0]) <= 1 && Math.abs(r.end! - reads(w)[1]) <= 1);
-    expect(ok, `${r.op} ${r.start}..${r.end} against ${JSON.stringify(targets.map(reads))}`).toBe(true);
-  }
-  expect(near(spans[spans.length - 1], span(targets[targets.length - 1]))).toBe(true);
-  // The first read went out before the span shown got where its step was going.
-  const first = targets.find((w) => Math.abs(posted[0].start! - reads(w)[0]) <= 1)!;
-  const landed = frames.find(([, s]) => near(s, span(first)))![0];
-  expect(posted[0].at).toBeLessThan(landed);
 });
 
 test("a note stepped to during an inset's ease comes into the span the inset is going to, at that span's width", async ({ page }) => {

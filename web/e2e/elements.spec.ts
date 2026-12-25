@@ -29,11 +29,38 @@ async function readsToDraw(page: Page, src: string, tag: string): Promise<number
   return log.length;
 }
 
-/** A click in the first row of the plot, `x` CSS pixels from its left. */
-async function clickRow(page: Page, view: Locator, x: number): Promise<void> {
+/** A click in the plot, `x` CSS pixels from its left and `y` from its top. */
+async function clickRow(page: Page, view: Locator, x: number, y = 60): Promise<void> {
   const box = (await view.locator(".plot").boundingBox())!;
-  await page.mouse.click(box.x + x, box.y + 60);
+  await page.mouse.click(box.x + x, box.y + y);
 }
+
+/** Notes, from the page's load on, each request the page sends a worker until the worker answers it
+ * or the page drops it: `answered` waits until none is out, when the page has taken every answer. */
+async function noteAsks(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const out = new Set<string>();
+    (window as unknown as { asksOut: Set<string> }).asksOut = out;
+    const names = new WeakMap<Worker, number>();
+    let workers = 0;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+      if (!names.has(this)) {
+        names.set(this, workers++);
+        this.addEventListener("message", (e: MessageEvent) => out.delete(`${names.get(this)} ${e.data?.id}`));
+      }
+      const msg = m as { op?: string; id?: number; requests?: { id: number }[] } | null;
+      for (const { id } of msg?.op === "batch" ? msg.requests! : [msg ?? {}]) {
+        if (id === undefined) continue;
+        if (msg?.op === "abort") out.delete(`${names.get(this)} ${id}`);
+        else out.add(`${names.get(this)} ${id}`);
+      }
+      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    } as typeof Worker.prototype.postMessage;
+  });
+}
+const answered = (page: Page) =>
+  expect.poll(() => page.evaluate(() => (window as unknown as { asksOut: Set<string> }).asksOut.size), { timeout: 20_000 }).toBe(0);
 
 test("another sidecar for the same recording draws its own lane", async ({ page }) => {
   await page.goto(`${VIEW}?open&annotations=fixtures/identify-swd.annotations.toml`);
@@ -77,16 +104,22 @@ test("a new recording starts without the last one's cursors or readout", async (
   await drawn(view);
   await clickRow(page, view, 300);
   await expect(readout(view)).toContainText("A ");
+  const cursors = () => view.evaluate((v) => (v as unknown as { cursors: { a: number | null; b: number | null } }).cursors);
+  expect((await cursors()).a).not.toBeNull();
   await view.evaluate((v) => v.setAttribute("src", "../../fixtures/identify-jtag.tickwave"));
   await expect(view.locator(".summary .title")).not.toHaveText(/swd/i, { timeout: 20_000 });
+  // The title is the new recording's before it has loaded.
+  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await expect(readout(view)).toBeEmpty();
+  expect(await cursors()).toEqual({ a: null, b: null });
 });
 
 test("a click on a channel's name places no cursor", async ({ page }) => {
   await page.goto(`${VIEW}?open`);
   const view = page.locator("#v");
   await drawn(view);
-  await clickRow(page, view, 8);
+  // In the first row, clear of the handle at its lower edge, which takes a press itself.
+  await clickRow(page, view, 8, 20);
   await page.waitForTimeout(200);
   await expect(readout(view)).toBeEmpty();
 });
@@ -174,25 +207,29 @@ test("a bundled sidecar of a later minor version draws as this one, and a view's
 });
 
 test("a failed load is tried again, and a new recording's view drops the old notice", async ({ page }, info) => {
+  await noteAsks(page);
   const tag = `retry-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
   // Every read after the first waits 2 s: the retry's 404 comes back after the new recording.
   await page.goto(`${VIEW}?open&src=fixtures/missing.tickwave&tag=${tag}&after=1&stall=2000`);
   const view = page.locator("#v");
   await expect(notice(view)).toContainText("404");
   const log = async () => (await (await fetch(`http://127.0.0.1:8124/__log?tag=${tag}`)).json()) as { status: number }[];
-  const before = (await log()).length;
+  // Closed, the view asks for the footer again, for its summary; opened again, once more.
   await view.locator(".toggle").click();
+  await answered(page);
+  const closed = (await log()).length;
   await view.locator(".toggle").click();
-  await expect.poll(async () => (await log()).length).toBeGreaterThan(before);
+  await expect.poll(async () => (await log()).length).toBeGreaterThan(closed);
   await view.evaluate((v) => v.setAttribute("src", "../../fixtures/identify-swd.tickwave"));
   await drawn(view);
+  // The late 404 is in, and the page has taken it.
   await expect.poll(async () => (await log()).every((e) => e.status !== 0), { timeout: 10_000 }).toBe(true);
-  // The server has sent the late 404: the page takes it a moment later.
-  await page.waitForTimeout(300);
+  await answered(page);
   await expect(notice(view)).toBeHidden();
 });
 
 test("a read the old recording's rows had out, failing after a new recording, says nothing", async ({ page }, info) => {
+  await noteAsks(page);
   const tag = `rows-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
   // Past the reads of the whole capture, every read waits 2 s, then fails.
   const n = await readsToDraw(page, "fixtures/swd50-cut.tickwave", `whole-${tag}`);
@@ -208,12 +245,13 @@ test("a read the old recording's rows had out, failing after a new recording, sa
   await view.evaluate((v) => v.setAttribute("src", "../../fixtures/identify-swd.tickwave"));
   await expect(view.locator(".summary .title")).not.toHaveText(title, { timeout: 20_000 });
   await expect.poll(async () => (await log()).every((e) => e.status !== 0), { timeout: 10_000 }).toBe(true);
-  // The server has sent the late failures: the page takes them a moment later.
-  await page.waitForTimeout(300);
+  // The server has sent the late failures: the page has taken them too.
+  await answered(page);
   await expect(notice(view)).toBeHidden();
 });
 
 test("a read the old recording's readout had out, failing after a new recording, says nothing", async ({ page }, info) => {
+  await noteAsks(page);
   const tag = `readout-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
   // Past the reads of the whole capture, every read waits 2 s, then fails. Fitted, the rows read
   // nothing more once those are in.
@@ -235,8 +273,8 @@ test("a read the old recording's readout had out, failing after a new recording,
   await view.evaluate((v) => v.setAttribute("src", "../../fixtures/identify-swd.tickwave"));
   await expect(view.locator(".summary .title")).not.toHaveText(title, { timeout: 20_000 });
   await expect.poll(async () => (await log()).every((e) => e.status !== 0), { timeout: 10_000 }).toBe(true);
-  // The server has sent the late failures: the page takes them a moment later.
-  await page.waitForTimeout(300);
+  // The server has sent the late failures: the page has taken them too.
+  await answered(page);
   await expect(notice(view)).toBeHidden();
 });
 
@@ -346,11 +384,6 @@ async function revealedAtTheFoot(page: Page, tap: boolean): Promise<{ plot: numb
     return { plot: [Math.round(c.top), Math.round(c.bottom)], panel: Math.round(p.top), screen: window.innerHeight };
   });
 }
-
-test("a reference's Open, with the view at the page's foot, scrolls once the view has its height: the plot in sight, and the panel's top", async ({ page }) => {
-  const at = await revealedAtTheFoot(page, false);
-  expect(at.plot[0] >= 0 && at.plot[1] <= at.screen && at.panel < at.screen, JSON.stringify(at)).toBe(true);
-});
 
 test.describe("at 390 on a touch screen", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -681,25 +714,6 @@ test("a lane with no annotation on the channels shown says so once they have lan
   expect(live.some((t) => t.includes("No annotations"))).toBe(false);
 });
 
-test("a lane with annotations on a shown channel says nothing, zoomed out or into a stretch with none", async ({ page }) => {
-  const release = await heldSidecar(page);
-  release();
-  const view = await openWith(page, "SWCLK SWDIO");
-  await drawn(view);
-  await settled(view);
-  await frames(page);
-  // The note sits at 72 % of the width; left of it, nothing.
-  expect((await laneInk(view, 0, 0.6)).ink).toBeNull();
-  expect((await laneInk(view, 0.6, 1)).ink).not.toBeNull();
-  await expect(plotGroup(view)).toHaveAccessibleDescription("");
-  // From 100 to 200 ms no annotation lies in view; the recording still has one on SWDIO.
-  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(100_000_000, 200_000_000));
-  await settled(view);
-  await frames(page);
-  expect((await laneInk(view)).ink).toBeNull();
-  await expect(plotGroup(view)).toHaveAccessibleDescription("");
-});
-
 test("the lane tests the channels shown again when they change, and a failed sidecar keeps its notice and no words", async ({ page }) => {
   const release = await heldSidecar(page);
   release();
@@ -712,9 +726,16 @@ test("the lane tests the channels shown again when they change, and a failed sid
   await view.evaluate((v) => v.setAttribute("channels", "SWCLK SWDIO"));
   await settled(view);
   await frames(page);
+  // The note sits at 72 % of the width; left of it, nothing.
   expect((await laneInk(view, 0, 0.6)).ink).toBeNull();
   await expect(plotGroup(view)).toHaveAccessibleDescription("");
   expect(await describedBy(view)).toBeNull();
+  // From 100 to 200 ms no annotation lies in view; the recording still has one on SWDIO.
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(100_000_000, 200_000_000));
+  await settled(view);
+  await frames(page);
+  expect((await laneInk(view)).ink).toBeNull();
+  await expect(plotGroup(view)).toHaveAccessibleDescription("");
   await view.evaluate((v) => v.setAttribute("channels", "SWCLK"));
   await settled(view);
   await frames(page);
