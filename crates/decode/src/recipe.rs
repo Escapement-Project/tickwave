@@ -747,7 +747,7 @@ pub fn reading(
 /// The channel shown as `name`, letters' case aside: by its whole name, else by the part after its
 /// last `.` or `/`, as a value change dump's scopes and a merge's file names go before a channel's
 /// own, where one channel alone has it.
-fn called<'a>(
+pub fn called<'a>(
     channels: &'a [String],
     shown: &impl Fn(&'a str) -> &'a str,
     name: &str,

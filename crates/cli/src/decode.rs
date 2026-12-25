@@ -48,6 +48,7 @@ pub struct Asked {
 pub fn run(args: DecodeArgs) -> Result<()> {
     let DecodeArgs {
         recording,
+        decoders,
         recipe,
         sidecar,
         kinds,
@@ -59,12 +60,13 @@ pub fn run(args: DecodeArgs) -> Result<()> {
         check,
         full,
     } = args;
+    let registry = escapement_tickwave_decoders::recipe::registry();
     let tables = match (&recipe, &sidecar) {
         (Some(r), _) => record::Tables::Recipe(r),
         (None, Some(s)) => record::Tables::Sidecar(s),
+        (None, None) if !decoders.is_empty() => record::Tables::Given(&registry, &decoders),
         (None, None) => record::Tables::Bundled,
     };
-    let registry = escapement_tickwave_decoders::recipe::registry();
     let options = escapement_tickwave_decode::record::Options::default();
     if record {
         let why = "a decode record is written into a recording";

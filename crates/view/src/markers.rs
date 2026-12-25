@@ -733,7 +733,7 @@ impl Recording {
 
     /// The roles and view the sidecar declares: a host's sidecar's, else the bundle's, read the
     /// first time; none for a live recording or one without a bundle.
-    fn declared(&self) -> Result<&Declared, Error> {
+    pub(crate) fn declared(&self) -> Result<&Declared, Error> {
         if let Some(d) = self.declared.get() {
             return Ok(d);
         }

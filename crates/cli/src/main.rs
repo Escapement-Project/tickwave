@@ -8,6 +8,7 @@ mod chart;
 mod check;
 mod convert;
 mod decode;
+mod decoders;
 mod info;
 mod input;
 mod merge;
@@ -134,6 +135,12 @@ enum Command {
     /// Where a decoder breaks a rule of its contract, it's stopped there: what came before is
     /// written, and the command says where and why and exits with status 1.
     Decode(DecodeArgs),
+    /// List the decoders `tickwave decode` and `render` run, each with what it reads. Given one,
+    /// say what it takes: its channels, its inputs and its settings, and a `-d` line to copy.
+    Decoders {
+        /// The decoder to say more of, by its name or the start of it.
+        name: Option<String>,
+    },
     /// Draw a window of a recording as an SVG or a PNG, as the web view draws it: its channels in
     /// rows on one time axis, overlaid where its sidecar overlays them, its annotations in a lane
     /// over the rows, and under them the tracks of any decode its sidecar's [[decode]] tables give.
@@ -264,9 +271,22 @@ struct DecodeArgs {
     /// The recording, or a capture: a sigrok session, a VCD file or the folder of a Saleae
     /// export. A capture is converted in memory, and nothing is written.
     recording: PathBuf,
+    /// A decoder to run, such as `uart:line=D0,baud=115200`. Give it once for each. A key is one
+    /// of the decoder's channels, inputs or settings, which `tickwave decoders <NAME>` lists. A
+    /// channel left out is found by its name, a clock by its edges, or as the only one no decoder
+    /// reads yet, and a line says which it is. A decoder that reads another's output, such as
+    /// adiv5, reads the last one before it. ID= names it, as in `tx=uart:line=D0`: citations of
+    /// its items start with its ID.
+    #[arg(
+        short,
+        long = "decoder",
+        value_name = "[ID=]DECODER[:KEY=VALUE,...]",
+        conflicts_with_all = ["recipe", "sidecar"]
+    )]
+    decoders: Vec<String>,
     /// A recipe: a TOML file of `[[decode]]` tables, each naming a decoder and the channels or
-    /// the analysis it reads. Without it or --sidecar, the tables of the sidecar bundled in the
-    /// recording.
+    /// the analysis it reads. Without it, -d or --sidecar, the tables of the sidecar bundled in
+    /// the recording.
     #[arg(long, conflicts_with = "sidecar")]
     recipe: Option<PathBuf>,
     /// A sidecar's hand-written TOML file, whose `[[decode]]` tables to run. Its includes are
@@ -316,6 +336,15 @@ struct DecodeArgs {
 #[derive(Args)]
 struct RenderArgs {
     recording: PathBuf,
+    /// A decoder to draw the track of, in place of those the sidecar's [[decode]] tables give, as
+    /// `tickwave decode` takes one, such as `uart:line=D0,baud=115200`. Give it once for each.
+    #[arg(
+        short,
+        long = "decoder",
+        value_name = "[ID=]DECODER[:KEY=VALUE,...]",
+        conflicts_with = "sidecar"
+    )]
+    decoders: Vec<String>,
     /// The window, as START..END: both ends whole numbers of the recording's ticks or both
     /// decimals with a unit, as `tickwave open --window` takes it, such as 8ms..27ms. Without it
     /// or --annotation, the span the recording's stored view opens at (its sidecar's `[view]`),
@@ -889,6 +918,11 @@ fn execute(command: Command, max: usize) -> Result<()> {
             &mut std::io::stdout(),
         ),
         Command::Decode(args) => decode::run(args),
+        Command::Decoders { name } => decoders::list(
+            &escapement_tickwave_decoders::recipe::registry(),
+            name.as_deref(),
+            &mut std::io::stdout().lock(),
+        ),
         Command::Render(args) => {
             render::run(&escapement_tickwave_decoders::recipe::registry(), args)
         }

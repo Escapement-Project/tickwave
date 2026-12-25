@@ -145,7 +145,9 @@ render runs them and draws each analysis as a track under the rows, as the viewe
 ([Reading the tracks](viewer.md#reading-the-tracks)). A track is shaded from where its decoder
 stopped, if it broke a rule, and render says on stderr when and why. Here is one SWD transfer of the
 decoders' synthetic fixture, `testdata/decoders/swd-wait-runs.tickwave`, drawn by its citation, with
-a sidecar holding one SWD `[[decode]]` table:
+a sidecar holding one SWD `[[decode]]` table. `-d swd:swclk=SWCLK,swdio=SWDIO` would do in the
+sidecar's place: it gives a decoder as [`tickwave decode`](converter.md#decoding-a-recording) takes
+one, once for each, and render draws those instead of the bundled sidecar's:
 
 ```sh
 tickwave render swd-wait-runs.tickwave --sidecar swd.annotations.toml \

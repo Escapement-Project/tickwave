@@ -107,6 +107,12 @@ decode with it.
 VCD file or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps
 the recording. For Rust hosts, `Capture::at` in the import crate tells what a file or folder holds.
 
+`tickwave decode` and `render` take a decoder on the command line, with no recipe file:
+`tickwave decode x.sr -d uart:line=D5,baud=115200`. Give `-d` once for each decoder; one that reads
+another's output reads the one before it. `tickwave decoders` lists them, and `tickwave decoders
+uart` says what one takes and gives a line to copy. For Rust hosts, `Recording::with_analyses` puts
+analyses in place of the bundled sidecar's.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 

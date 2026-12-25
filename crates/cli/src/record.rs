@@ -40,6 +40,8 @@ pub enum Tables<'a> {
     Recipe(&'a Path),
     /// A sidecar's hand-written file, its includes beside it.
     Sidecar(&'a Path),
+    /// The decoders `-d` gives, of a registry.
+    Given(&'a Registry, &'a [String]),
     /// The sidecar bundled in the recording.
     Bundled,
 }
@@ -69,12 +71,15 @@ pub fn recipe_of(
             let text = fs::read_to_string(r).with_context(|| format!("reading {}", r.display()))?;
             return Recipe::parse(&text).with_context(|| format!("reading {}", r.display()));
         }
+        Tables::Given(registry, given) => {
+            return crate::decoders::recipe(registry, &footer.header, given);
+        }
         Tables::Sidecar(s) => (s.to_owned(), crate::sidecar::read_sidecar(s)?),
         Tables::Bundled => match bundled(path, file, footer)? {
             Some(sidecar) => sidecar,
             None => bail!(
-                "{}: bundles no sidecar to take [[decode]] tables from; give --sidecar or \
-                 --recipe",
+                "{}: bundles no sidecar to say what to decode. Give a decoder with -d, such as \
+                 `-d uart` (`tickwave decoders` lists them), or --recipe or --sidecar",
                 path.display()
             ),
         },
@@ -203,7 +208,7 @@ pub fn write(
         dest,
         match tables {
             Tables::Recipe(p) | Tables::Sidecar(p) => Some(p),
-            Tables::Bundled => None,
+            Tables::Given(..) | Tables::Bundled => None,
         },
     )?;
     let in_place = same_file(dest, path);

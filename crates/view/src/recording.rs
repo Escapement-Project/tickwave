@@ -1858,6 +1858,14 @@ impl Recording {
         Ok(self)
     }
 
+    /// The analyses `tables`, in place of the `[[decode]]` tables the recording's sidecar holds.
+    pub fn with_analyses(mut self, tables: Vec<annotations::Analysis>) -> Result<Self, Error> {
+        let mut declared = self.declared()?.clone();
+        declared.external_analyses = Some((tables, vec![]));
+        self.declared = OnceLock::from(declared);
+        Ok(self)
+    }
+
     /// Check external annotations against the finished recording.
     pub fn check_sidecar(&self, hand: &str, included: &[Included<'_>]) -> Result<(), Error> {
         let finished = self.finished().ok_or(Error::Unfinished)?;

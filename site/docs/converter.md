@@ -570,7 +570,15 @@ adi/ap-write: 20
 adi/ap-read: 84
 ```
 
-`decode` runs the decoders from the recording's start and counts the items of each kind. Without `--recipe`, it takes the `[[decode]]` tables of a sidecar: the hand-written file `--sidecar` names, checked first, or the sidecar bundled in the recording. `--kinds` counts only the kinds it names, each as `dp-read` or `adi/dp-read`, and runs only the decoders they need. `--from` and `--to` keep the items that meet that stretch of the recording, in ticks or as times with a unit, and stop the decoders once every item that starts before `--to` has closed.
+`-d` gives a decoder without a file, once for each, and makes the same recipe:
+
+```sh
+tickwave decode identify-swd.tickwave -d swd:swclk=SWCLK,swdio=SWDIO -d adi=adiv5
+```
+
+It reads `[ID=]DECODER[:KEY=VALUE,...]`, where a key is one of the decoder's channels, inputs or settings. `tickwave decoders` lists the decoders, and `tickwave decoders uart` what the UART one takes, with a `-d` to copy. Without an ID, an analysis takes its decoder's name, a second of the same decoder `uart-2`. A decoder that reads another's output reads the last one before it that gives it, unless you name one, as in `-d adiv5:transfers=swd`. A channel you leave out is the one the viewers' form would start on: found by its name, a clock by its edges, or as the only one no decoder reads yet. `decode` says which it took, and refuses where there's none. A channel's name can hold a comma: one parts two keys only where a key and `=` follow it. `-d` goes with neither `--recipe` nor `--sidecar`.
+
+`decode` runs the decoders from the recording's start and counts the items of each kind. Without `--recipe` or `-d`, it takes the `[[decode]]` tables of a sidecar: the hand-written file `--sidecar` names, checked first, or the sidecar bundled in the recording. `--kinds` counts only the kinds it names, each as `dp-read` or `adi/dp-read`, and runs only the decoders they need. `--from` and `--to` keep the items that meet that stretch of the recording, in ticks or as times with a unit, and stop the decoders once every item that starts before `--to` has closed.
 
 `--json` writes each item as a line of JSON instead, each analysis's in the order they close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives the line, and the measure its kind takes:
 
