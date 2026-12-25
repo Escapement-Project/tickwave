@@ -456,7 +456,7 @@ pub fn file(data: &[u8]) -> Vec<u8> {
     let fix = flags & FIX_INDEX != 0;
     let mut out = Vec::new();
     if flags & NO_PREAMBLE == 0 {
-        out.extend_from_slice(&Preamble::CURRENT.to_bytes());
+        out.extend_from_slice(&Preamble::stating(&[]).to_bytes());
     }
     let mut written = Written::default();
     let mut footer: Option<(u64, u32)> = None;
