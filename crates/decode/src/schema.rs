@@ -545,11 +545,12 @@ pub struct FieldDecl {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Notation {
-    /// Hex digits, as many as the bits take.
+    /// Hex digits, as many as the bits take: a word's after `0x`, a bit string's alone and the last
+    /// bit's first.
     Hex,
     /// A word in decimal, as a length, a count or an index reads.
     Decimal,
-    /// A binary digit for each bit.
+    /// A binary digit for each bit: a word's after `0b`, a bit string's alone and the last first.
     Binary,
     /// A word in decimal with its thousands grouped by commas, as a count of many reads: 33,690.
     Grouped,
@@ -590,6 +591,7 @@ impl Label {
         self
     }
 
+    /// Field `f` as its notation writes it, a word in hex with its `0x`.
     pub fn field(mut self, f: FieldId) -> Self {
         self.0.push(LabelPiece::Field(f));
         self

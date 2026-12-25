@@ -38,12 +38,17 @@ pub struct Broke {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Breach {
+    /// Its frames go on without taking an edge or any time: 16 in a row may.
     #[error("more than {} frames in a row took no input", run::STILL_AT_MOST)]
     Still,
+    /// An item, a field's span or an element starts where views already draw the input as final.
     #[error("what a frame gave starts before it, and before anything the decoder held")]
     Late,
+    /// What `holds` gives went back.
     #[error("the decoder holds what starts before a tick it had let go of")]
     Back,
+    /// A read asked a [`Wire`] for what it can't tell, or made a wait of another cursor's after its
+    /// frame.
     #[error(
         "a read asked for a level from before its frame or a line that isn't there, or waited once \
          it was over"
@@ -55,10 +60,12 @@ pub enum Breach {
     /// None of its waits gave it: it was kept from another read.
     #[error("a read ended with a `Stop` that isn't its own")]
     Kept,
+    /// More than the host takes of one frame, or a text past `MAX_TEXT` or bits past `MAX_BITS`.
     #[error(
         "one frame gave more records than a batch takes, or a text or bits longer than a field's"
     )]
     TooMuch,
+    /// Only a run that isn't one of this crate's can: it gave more input as taken than it had.
     #[error("the run answered for input it wasn't given")]
     Lied,
     /// It asked the binding for another type than its definition gives the setting, or for one past

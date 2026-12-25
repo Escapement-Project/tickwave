@@ -22,6 +22,11 @@ use serde::{Serialize, de::DeserializeOwned};
 /// Where the input at hand runs out inside a frame, the host drops the read and calls it again from
 /// the same place once there is more.
 ///
+/// A frame here needn't be what the protocol calls one. It's the protocol's own where what it holds
+/// means nothing until its end, as with CAN's, which its CRC proves. It's less where the parts mean
+/// something alone, as in I2C. A frame of more than 256 edges is read again with twice the input
+/// each time, which at worst costs as much as reading it once more.
+///
 /// # What nothing checks
 ///
 /// The types keep some of the contract's rules, and the host refuses a decoder that breaks most of

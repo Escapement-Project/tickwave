@@ -116,6 +116,8 @@ mod tests {
             i2c::factory(),
             clock::factory(),
         ];
+        #[cfg(feature = "recipe")]
+        assert_eq!(defs.len(), recipe::registry().decoders.len());
         for d in defs.iter().map(|f| f.definition()) {
             for p in &d.ports {
                 assert!(p.about.is_some(), "{} port {}", d.name, p.name);

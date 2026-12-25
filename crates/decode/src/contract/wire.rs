@@ -155,7 +155,8 @@ pub(super) enum Stage {
 }
 
 /// A second cursor, to look ahead with. The host then holds all that the read passes: a find after
-/// it lets go of nothing.
+/// it lets go of nothing. Where one comes to the input's end, the other may still wait from where it
+/// is, so a read can try a frame on the clone and, if it doesn't hold, go on from its start.
 impl Clone for Wire<'_> {
     fn clone(&self) -> Self {
         if self.waits.stage.get() == Stage::Fresh {
@@ -363,7 +364,10 @@ impl<'a> Wire<'a> {
     }
 
     /// `line`'s next change from here and before tick `t`, left where it is; None once the line is
-    /// read to `t` with none.
+    /// read to `t` with none. A change at `t` itself is none before it, though [`level_at`] there takes
+    /// it in: to hear of every change up to a sample at `t`, ask for `t + 1`.
+    ///
+    /// [`level_at`]: Self::level_at
     #[inline]
     pub fn change_before(&mut self, line: u8, t: Tick) -> Result<Option<Edge>, Stop> {
         self.look()?;

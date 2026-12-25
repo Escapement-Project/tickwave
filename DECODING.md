@@ -165,11 +165,12 @@ A link may name an item that's still open. Each SWD WAIT names the run of WAITs 
 example, and the transfer that ends the run closes it.
 
 A kind lists its labels fullest first, and a view heads an item with the first one that applies to
-it. A label writes text and the item's fields, each in its field's notation: hex, decimal, binary,
-or a count with its thousands marked, as in 33,690. A label may also name a field of the item that
-one of its links points to, in the same analysis. That's how an SWD transfer's label gives its
-group's count: "one of 900 whose data periods are mostly 27 ns". Such a label applies once the item
-it reads has closed, so the transfer is headed without the count until its group closes.
+it. A label writes text and the item's fields, each in its field's notation: hex (with its `0x`),
+decimal, binary, or a count with its thousands marked, as in 33,690. A label may also name a field
+of the item that one of its links points to, in the same analysis. That's how an SWD transfer's
+label gives its group's count: "one of 900 whose data periods are mostly 27 ns". Such a label
+applies once the item it reads has closed, so the transfer is headed without the count until its
+group closes.
 
 ## Settings
 
@@ -799,6 +800,17 @@ A decoder that views read well also does this:
   once.
 - It has a state version, so that a decode record can hold its checkpoints. It raises its output and
   state versions when either changes.
+
+A decoder added to `crates/decoders` also goes in these places:
+
+| Where | What | Left out |
+| --- | --- | --- |
+| `src/lib.rs` | its module, and its factory in the test that asks each port, setting and input for a sentence | the test fails |
+| `src/recipe.rs` | an `Entry` in the registry, which recipes and both viewers offer | no recipe finds it |
+| `tests/expected.rs` | a case, with a fixture of its own in `testdata/decoders` where none fits | the test fails |
+| `tests/recipe.rs` | its versions, in the test that lists them, and its summary kinds | the test fails |
+| `tests/contract/main.rs` | a random wire, for windows and checkpoints | nothing fails |
+| `README.md`, and `testdata/decoders/README.md` for a fixture | what it reads and gives | nothing fails |
 
 A `Factory` makes the decoder's runs in a host: `Factory::frames::<Uart>()`, `Factory::edges` or
 `Factory::items`. `Host::add` takes one, and so does a registry's `Entry`, which a recipe binds. The
