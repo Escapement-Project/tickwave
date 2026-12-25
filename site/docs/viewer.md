@@ -631,5 +631,5 @@ names it, it goes through decoded items of that kind.
 - [The converter](converter.md): converting captures, and everything the command does.
 - [Rendering a figure](render.md): a part of a recording as an SVG or a PNG.
 - [Elements](../../web/README.md#the-elements): a recording in your own page.
-- [A worked example](worked-example.md): a published capture's claims, checked from the command
-  line.
+- [A worked example](worked-example.md): a measurement from a published recording, put in a page's
+  text.

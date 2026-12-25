@@ -1,28 +1,32 @@
-# A worked example: checking a capture's citations
+# A worked example
 
-A page that cites decoded items wants to know they're there, and that they stay put. Here you'll
-check the citations a page makes into a published capture, first from the command line and then in
-the viewer. It follows on from [Getting started](getting-started.md), on a much larger capture.
+[Verge's page](https://escapement-project.github.io/verge/) says that a bit of JTAG takes 127 ns
+over cJTAG. Point at the number there, and the stretch of wire it was read from opens under it. Here
+you'll write a page that does the same. You start from the recording, find the bit, read its time,
+and put that in a sentence. At the end, one command checks that the sentence still points at
+something.
 
-The capture is the Escapement Project's gcc-oscan1-probe-rs: 29.5 seconds of a debug probe working
-a target over cJTAG. It holds cJTAG's two lines, TCKC and TMSC, with 200 million clock edges, and
-SWO. The project's pages cite three of its items. The Verge page cites a cJTAG frame it gives as
-127 ns, and the TDO packet inside that frame, and a measurement page cites another frame.
+cJTAG is JTAG over two wires, a clock called TCKC and a data line called TMSC. Each bit of JTAG goes
+over them as a frame of three packets, and the last one is TDO, the chip's answer. That's all you
+need to know about it to follow along.
 
-## What you need
+## Get the recording
 
-You'll need `tickwave`, which [Getting started](getting-started.md#install-tickwave) says how to
-install, and the recording:
+You need the [`tickwave` command](getting-started.md#install-tickwave) and this file:
 
 ```sh
 curl -O https://escapement-project.github.io/mculink-recordings/2026-11-04/gcc-oscan1-probe-rs.tickwave
 ```
 
+It's a recording, tickwave's own copy of what a logic analyser saved. It has 29.5 seconds of a debug
+probe talking to a chip, with 200 million edges on the clock alone. With a capture of your own,
+you'd [convert it](converter.md) first.
+
 ## Write its sidecar
 
-A recording's sidecar says how to decode it, in `[[decode]]` tables
-([Decoding](../../ANNOTATIONS.md#decoding)). Save this beside the recording, as
-`gcc-oscan1-probe-rs.annotations.toml`:
+A sidecar is a text file beside a recording, with the decoders to run on it and the notes on it. The
+Open page can [write one for you](getting-started.md#leave-a-note). This one has six decoders, so
+copy it instead, and save it beside the recording as `gcc-oscan1-probe-rs.annotations.toml`:
 
 ```toml
 format = "tickwave-annotations/1.1"
@@ -88,138 +92,42 @@ ref = "cjtag/tdo/28412491210"
 label = "The target's TDO"
 ```
 
-The tables run cJTAG on TCKC and TMSC, with JTAG, JTAG-DP, ADIv5 and MEM-AP stacked on it, and a
-clock decoder on TCKC. They're the tables the project decodes this recording with.
-JTAG's `chain` gives the target's scan chain: a 4-bit TAP nearest TDO, then a 6-bit one. The roles
-name who drives TMSC, which cJTAG paints. The annotation at the end is an alias, which gives the
-TDO packet the page cites a label of its own, and an id a page can cite it by.
+- **`recording_id`** says which recording the sidecar is for. `tickwave info` prints it, in its
+  first line.
+- **Each `[[decode]]`** is a decoder. cJTAG reads the two wires. JTAG, JTAG-DP, ADIv5 and MEM-AP
+  each read the one before, all the way up to the memory accesses. The last one measures the clock.
+- **`chain = [4, 6]`** says that the chip has two devices on its JTAG chain, and how long the
+  instruction register of each is, starting from the one nearest TDO. [The
+  decoders](decoders.md#jtag) says how to find yours.
+- **Each `[[role]]`** is a name for who's driving the data line, the probe or the chip.
+- **The `[[annotation]]`** is a note on something that a decoder found, the chip's answer in the bit
+  you're about to look at. It has an id of its own, `tdo-packet`.
 
-Each command below gives your sidecar with `--sidecar`, so it decodes with these tables whatever the
-recording carries.
-
-## Check for a decode record
-
-A decode record holds what a recording's decoders give: their summaries, how many items start
-where, and checkpoints to decode any stretch from. With one, a view and a check don't decode the
-whole recording first. `--check` says whether the recording holds one that's current for these
-tables:
+## Find the bit
 
 ```sh
-tickwave decode gcc-oscan1-probe-rs.tickwave --sidecar gcc-oscan1-probe-rs.annotations.toml --check
+tickwave open gcc-oscan1-probe-rs.tickwave --at cjtag/frame/28412491163
 ```
 
-```text
-gcc-oscan1-probe-rs.tickwave: its decode record is current for 6 analyses
-```
+That opens it in your browser, at the bit that Verge's page is about. What comes after `--at` is a
+citation: the decoder, the kind of item, and the tick it starts at. A tick is the recording's own
+unit of time, here 1 ns, so this is 28.4 seconds in. In a capture of your own you'd [look for
+it](getting-started.md#find-the-transfer), click its box, and copy the citation from the panel.
 
-`--check` writes nothing. It exits with status 0 where the record is current, as here. Where the
-recording holds none, it says "no decode record", and where the record is stale for the tickwave you
-run, it names the analysis that differs. Either way it exits with 3, and you write the record, as
-the next section does.
+![The view opened at cjtag/frame/28412491163: 192 ns of TCKC, TMSC and SWO with the cJTAG, JTAG, JTAG-DP, ADIv5, MEM-AP and TCKC clock tracks under them, the alias's label "The target's TDO: TDO packet" bracketed over the TDO packet, the frame outlined in the frames row, and the panel's Selected tab on "3 packets", "28.412491163 s for 128 ns"](img/worked-example/opened-day.webp)
 
-## Where the record is missing or stale
+The box with the thick outline is your frame. Over the plot is the note from the sidecar, on the TDO
+packet. That's the longest of the three, because the probe waits for the chip to answer.
+
+## Read its time
+
+The panel says "28.412491163 s for 128 ns", but Verge's page says 127. A box takes in its last edge,
+so it's a tick longer than the time from its first edge to its last. The decoder gives that time as
+the frame's measure. Press Ctrl-C to stop `tickwave open`, and ask for it:
 
 ```sh
-tickwave decode gcc-oscan1-probe-rs.tickwave --sidecar gcc-oscan1-probe-rs.annotations.toml --record
-```
-
-```text
-gcc-oscan1-probe-rs.tickwave: decode record of 6 analyses, 2934 checkpoints, 1317841 bytes, in 82.6 s
-```
-
-`--record` decodes the whole recording once and writes the record into it, in place. For this
-recording, that adds 1.3 MB to a file that holds none. Where the record already holds what it would
-write, it leaves the file as it is. Either way, `--check` then says the record is current, as
-above.
-
-A tickwave release that changes a decoder's output raises the decoder's version, so `--check` then
-says the record is stale. Run `--record` again after an upgrade.
-
-## Check the citations
-
-Give the check each citation the page makes with a `--cite` of its own, as
-`<analysis>/<kind>/<anchor>`:
-
-```sh
-tickwave annotations check gcc-oscan1-probe-rs.tickwave \
-    --decode --full --cite cjtag/frame/28412491163 --cite cjtag/tdo/28412491210 \
-    --cite cjtag/frame/28420785224
-```
-
-```text
-gcc-oscan1-probe-rs.annotations.toml: resolved 1 alias of a decoded item and 3 citations from the decode record and by a pass from the start, and compared them
-```
-
-`--cite` checks that each citation names an item, of the kind it gives, and `--decode` resolves the
-alias too. Both take each item from the record's nearest checkpoint before it, so they decode the
-recording only from there, not from its start. `--full` then resolves each item again by decoding
-from the recording's start, and compares the two: the items' spans, parents, status, fields, links
-and parts. Status 0 says every item is there, and that the record gives it as a pass from the start
-does. So run the check in a page's build before it publishes, and stop on any other status
-([Checking what a sidecar decodes](converter.md#checking-what-a-sidecar-decodes)).
-
-With `--json`, the check prints the alias as it resolves, and each citation's kind and span, in
-ticks:
-
-```sh
-tickwave annotations check gcc-oscan1-probe-rs.tickwave \
-    --cite cjtag/frame/28412491163 --cite cjtag/tdo/28412491210 --cite cjtag/frame/28420785224 --json
-```
-
-```text
-{
-  "annotations": [
-    {
-      "channels": [
-        "TCKC",
-        "TMSC"
-      ],
-      "end": 28412491291,
-      "id": "tdo-packet",
-      "kind": "tdo",
-      "label": "The target's TDO: TDO packet",
-      "measure": {
-        "channel": "TCKC",
-        "what": "period"
-      },
-      "paint": null,
-      "ref": "cjtag/tdo/28412491210",
-      "source": null,
-      "start": 28412491210,
-      "text": null,
-      "values": null
-    }
-  ],
-  "cited": [
-    {
-      "citation": "cjtag/frame/28412491163",
-      "end": 28412491291,
-      "kind": "frame",
-      "start": 28412491163
-    },
-    {
-      "citation": "cjtag/tdo/28412491210",
-      "end": 28412491291,
-      "kind": "tdo",
-      "start": 28412491210
-    },
-    {
-      "citation": "cjtag/frame/28420785224",
-      "end": 28420785358,
-      "kind": "frame",
-      "start": 28420785224
-    }
-  ]
-}
-```
-
-## Read one item
-
-`decode --json` writes out each item it decodes in full, and `--kinds` with a short span between
-`--from` and `--to` keeps one frame:
-
-```sh
-tickwave decode gcc-oscan1-probe-rs.tickwave --sidecar gcc-oscan1-probe-rs.annotations.toml \
+tickwave decode gcc-oscan1-probe-rs.tickwave \
+    --sidecar gcc-oscan1-probe-rs.annotations.toml \
     --kinds frame --json --from 28412491200 --to 28412491250
 ```
 
@@ -227,70 +135,120 @@ tickwave decode gcc-oscan1-probe-rs.tickwave --sidecar gcc-oscan1-probe-rs.annot
 {"citation":"cjtag/frame/28412491163","analysis":"cjtag","kind":"frame","start":28412491163,"end":28412491291,"incomplete":null,"parent":null,"label":"3 packets","fields":{"packets":{"value":"3"}},"links":[],"paint":[],"measure":{"channel":"TCKC","what":"duration","value":"127 ns","note":"first edge to last","text":"TCKC 127 ns first edge to last"}}
 ```
 
-The frame holds three packets. Its span is 128 ns, from its first element's rise to the rise after
-its TDO element. Its measure, the page's 127 ns, is the time from TCKC's first edge in that span to
-its last. This decode doesn't read the record: it runs from the recording's start, and stops once
-every frame that starts before `--to` has closed.
+It's near the end of that line, under `measure`: "TCKC 127 ns first edge to last". The command
+decodes the recording from its start to get there, so it takes a while.
 
-## Open it at the item
+## Put it in a page
+
+Save this as `page.html`, in the same folder:
+
+```html
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light dark">
+<title>A bit of JTAG over two wires</title>
+<link rel="stylesheet"
+  href="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave.css">
+<script type="module"
+  src="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave.js"></script>
+
+<p>Over cJTAG, a bit of JTAG takes <tickwave-ref for="capture"
+  annotation="cjtag/frame/28412491163">127 ns</tickwave-ref>. Most of that is
+  <tickwave-ref for="capture" annotation="tdo-packet">the chip's answer</tickwave-ref>.</p>
+
+<tickwave-view id="capture" src="gcc-oscan1-probe-rs.tickwave"
+  annotations="gcc-oscan1-probe-rs.annotations.toml"
+  channels="TCKC TMSC"></tickwave-view>
+```
+
+A browser won't let a page on your disk read the files beside it, so serve the folder:
 
 ```sh
-tickwave open gcc-oscan1-probe-rs.tickwave
+python3 -m http.server
+```
+
+Now open `http://localhost:8000/page.html` and point at "127 ns". The frame opens under the phrase,
+with its packets, and the line at its foot says "TCKC 127 ns first edge to last". So your reader can
+see where the number comes from. Click the phrase, and the whole recording opens there.
+
+The two phrases name their stretch in the two ways you can: by a decoded item's citation, or by the
+id of a note. [Elements](../../web/README.md#the-elements) has everything else a page can do.
+
+To publish it, put all three files on your site.
+
+## Check the citations
+
+If you change a decoder's settings later, or capture the bus again, there may be no frame at that
+citation any more, and your reader is told it's missing. So have the command look first:
+
+```sh
+tickwave annotations check gcc-oscan1-probe-rs.tickwave \
+    --cite cjtag/frame/28412491163
 ```
 
 ```text
-gcc-oscan1-probe-rs.tickwave: with its sidecar gcc-oscan1-probe-rs.annotations.toml, 1 annotation
-http://127.0.0.1:35451/open.html?src=88f4cd3e2cdc398b138248546d622e92/gcc-oscan1-probe-rs.tickwave&annotations=88f4cd3e2cdc398b138248546d622e92/gcc-oscan1-probe-rs.annotations.toml&save=88f4cd3e2cdc398b138248546d622e92/gcc-oscan1-probe-rs.annotations.toml&local
-serving the viewer until Ctrl-C
+gcc-oscan1-probe-rs.annotations.toml: resolved 1 alias of a decoded item and 1 citation from the decode record
 ```
 
-The Open page takes a citation in its address, as `annotation`. So add
-`&annotation=cjtag/frame/28412491163` to the address `tickwave open` printed, and open that. The
-view opens 192 ns wide on the frame, with the frame selected and the panel open on "3 packets",
-"28.412491163 s for 128 ns":
+Give a `--cite` for each citation in your page. The notes in the sidecar are checked without one.
+That's the "alias" it speaks of, a note that names a decoded item. If one of them isn't there, the
+command says "names no item" and fails, so put it in the build of your page. It looks for the item,
+not at your sentence: the 127 is still yours to get right.
 
-![The view opened at cjtag/frame/28412491163: 192 ns of TCKC, TMSC and SWO with the cJTAG, JTAG, JTAG-DP, ADIv5, MEM-AP and TCKC clock tracks under them, the alias's label "The target's TDO: TDO packet" bracketed over the TDO packet, the frame outlined in the frames row, and the panel's Selected tab on "3 packets", "28.412491163 s for 128 ns"](img/worked-example/opened-day.webp)
+With `--full` it also decodes the whole recording again, and compares that with the record. Do that
+once, before you publish.
 
-Every track draws from the decode record at once, so there's no line over the plot saying the view
-is decoding. Over the plot, the alias's label reads "The target's TDO: TDO packet", bracketed over
-the TDO packet.
+## Make sure it opens at once
 
-## Change a setting, and set it back
+Your page didn't have to decode 200 million edges, because the recording has a decode record. That's
+a copy of what the decoders found, kept in the file. It was made with the same six decoders as in
+your sidecar, and this says whether it still fits them:
 
-1. Press the cJTAG track's name. Its dialog says "From the recording's decode record.", and how many
-   items cJTAG has decoded:
+```sh
+tickwave decode gcc-oscan1-probe-rs.tickwave \
+    --sidecar gcc-oscan1-probe-rs.annotations.toml --check
+```
+
+```text
+gcc-oscan1-probe-rs.tickwave: its decode record is current for 6 analyses
+```
+
+If you change a decoder in the sidecar, or a newer tickwave has changed one, it says "its decode
+record is stale". Your page still works then, but each reader waits while their browser decodes. Put
+`--record` in place of `--check`, and the command decodes the recording once and writes a new record
+into it. A recording you've converted yourself has none, so do that before you publish.
+
+## Try another setting
+
+How much of this depends on the settings somebody chose? You can try others without losing your
+place, and so can your readers. Open the recording as before, with `tickwave open` and `--at`.
+
+1. Click cJTAG, the track's name. Its settings open:
 
 ![The cJTAG track's dialog: "cjtag decoder, version 1", "From the recording's decode record.", the 66,910,248 items cJTAG has decoded, its inputs TCKC and TMSC with their edges, and its settings, among them Least TDO element at 50 ns, then under Cited the alias's item, cjtag/tdo/28412491210, "current, from the decode record"](img/worked-example/dialog-day.webp)
 
-2. Set Least TDO element to `100 ns`, and press Save. That setting is the least time a TDO element
-   runs, from fall to fall, for the target to have driven it, and the sidecar's table gives 50 ns.
-
-The tracks redraw at once with their final items. The frame row keeps its frames, the alias keeps
-its label over the TDO packet, and the panel keeps the selected frame. cJTAG outlines the OScan1
-packets in the attention ink, as each holds a value it couldn't know. That's who drove its TDO
-element, which runs shorter than 100 ns.
-
-Least TDO element only decides whether the target drove a TDO element, so cJTAG reads the same
-packets and frames whatever its value. The record's checkpoints still apply, and the browser
-decodes the window from the nearest one before it. The line over the plot says cJTAG is decoding
-from the start. That pass gives the counts and summaries of cJTAG and the decoders stacked on it,
-as the record's were made with 50 ns. Press the track's name again, and its dialog says "Its items
-from the decode record, its counts from the pass".
+2. Set Least TDO element to `100 ns` and press Save. That's how long the last packet's bit has to be
+   for the decoder to believe that the chip drove it. The one here is shorter than that.
 
 ![The tracks after Save, drawn with their final items: the line over the plot says cJTAG is decoding from the start, the OScan1 packets are outlined in the attention ink, the frame row holds the selected frame, the alias's label is over the TDO packet, and the panel shows the selected frame.](img/worked-example/changed-day.webp)
 
-3. Press ⋯ beside Panel and choose Use the recording's settings.
+The packets have an orange outline, because the decoder can't say any more who drove their last bit.
+But your frame is where it was, and as long as it was, so the 127 ns doesn't depend on this setting.
 
-The line goes away, and so do the packets' outlines. The tracks take everything from the record
-again, their counts included. The frame stays selected. Choose Use my settings to put your 100 ns
-back.
+3. Press ⋯ beside Panel, and choose Use the recording's settings. The outlines go. Use my settings
+   brings your 100 ns back:
 
 ![The restored tracks with the frame selected and Use my settings in the menu beside Panel.](img/worked-example/restored-day.webp)
 
+If a reader of your page changes a setting in the recording there, the phrase "127 ns" still shows
+the frame with yours.
+
 ## Where next
 
-- [The viewer: Reading a bus](viewer.md#reading-a-bus): the tracks, the panel and the decoder dialog.
-- [The converter: Decoding a recording](converter.md#decoding-a-recording): `decode` and its
-  options.
-- [Sidecar: Decoded items](../../ANNOTATIONS.md#decoded-items): citations and aliases, exactly.
-- [Elements](../../web/README.md#the-elements): citing an item on a page.
+- [The viewer](viewer.md#reading-a-bus): reading the tracks and the panel.
+- [Elements](../../web/README.md#the-elements): everything you can set on a page.
+- [The converter](converter.md#checking-what-a-sidecar-decodes): checking a sidecar in a build.
+- [Sidecar](../../ANNOTATIONS.md#decoded-items): what a citation is, exactly, and notes on decoded
+  items.

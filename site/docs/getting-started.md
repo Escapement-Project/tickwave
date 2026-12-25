@@ -189,5 +189,5 @@ That prints a line for each thing it decoded, starting with:
 - [The native viewer](native-viewer.md): the same viewer as a program of its own.
 - [The converter](converter.md): everything the command does.
 - [Elements](../../web/README.md#the-elements): a recording in your own page.
-- [A worked example](worked-example.md): a published capture's claims, checked from the command
-  line.
+- [A worked example](worked-example.md): a measurement from a published recording, put in a page's
+  text.

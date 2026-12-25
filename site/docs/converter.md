@@ -918,7 +918,7 @@ your memory. `--max-decoded-mib` raises that, but tickwave doesn't make blocks t
 - [The viewer](viewer.md): what you do with a recording once you have it.
 - [The decoders](decoders.md): what each one needs, and what it shows.
 - [Rendering a figure](render.md): a part of a recording as an SVG or a PNG.
-- [A worked example](worked-example.md): a published capture's claims, checked from the command
-  line.
+- [A worked example](worked-example.md): a measurement from a published recording, put in a page's
+  text.
 - [Sidecar](../../ANNOTATIONS.md): what goes in one, if you write it by hand.
 - [Format](../../FORMAT.md): what's in a `.tickwave` file, for a program that reads or writes one.
