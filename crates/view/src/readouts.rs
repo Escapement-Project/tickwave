@@ -526,25 +526,25 @@ pub struct PeriodStats {
     pub source_span: i64,
 }
 
-/// The distinct periods a counter tallies as they come, before any batch: a clock's few.
+/// The distinct values a tally counts as they come, before any batch: a clock's few periods.
 const HOT: usize = 8;
 
-/// The periods a counter takes in a batch before its first merge.
+/// The values a tally takes in a batch before its first merge.
 const BATCH: usize = 1 << 16;
 
-/// A sorted list of distinct periods and how many times each occurs.
+/// A sorted list of distinct values and how many times each occurs.
 #[derive(Clone, Debug, Default)]
-struct Counts {
+pub(crate) struct Counts {
     values: Vec<i64>,
     counts: Vec<u64>,
 }
 
 impl Counts {
-    /// `periods`, sorted in place, as distinct values and their counts.
-    fn of(periods: &mut [i64]) -> Self {
-        periods.sort_unstable();
+    /// `values`, sorted in place, each distinct one and its count.
+    fn of(values: &mut [i64]) -> Self {
+        values.sort_unstable();
         let mut out = Self::default();
-        for &p in periods.iter() {
+        for &p in values.iter() {
             match out.values.last() {
                 Some(&v) if v == p => *out.counts.last_mut().expect("a count per value") += 1,
                 _ => {
@@ -590,8 +590,24 @@ impl Counts {
         out
     }
 
-    /// The sorted period at index `i`.
-    fn at(&self, i: u64) -> i64 {
+    /// How many distinct values there are.
+    pub(crate) fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// How many values there are.
+    pub(crate) fn total(&self) -> u64 {
+        self.counts.iter().sum()
+    }
+
+    /// How many of the values are below `v`.
+    pub(crate) fn below(&self, v: i64) -> u64 {
+        let k = self.values.partition_point(|&x| x < v);
+        self.counts[..k].iter().sum()
+    }
+
+    /// The sorted value at index `i`.
+    pub(crate) fn at(&self, i: u64) -> i64 {
         let mut seen = 0;
         for (&value, &count) in self.values.iter().zip(&self.counts) {
             seen += count;
@@ -600,6 +616,102 @@ impl Counts {
             }
         }
         self.values.last().copied().unwrap_or_default()
+    }
+}
+
+/// How many times each distinct value of a long list occurs, the values given in any order: a batch
+/// at a time, sorted and merged. Past `at_most` distinct values it lets the counts go.
+#[derive(Clone, Debug)]
+pub(crate) struct Tally {
+    at_most: usize,
+    /// The values since the last merge, merged once it holds `batch_size`.
+    batch: Vec<i64>,
+    batch_size: usize,
+    /// Up to `HOT` distinct values since the last merge, each with its count, kept out of the
+    /// batch; `hit` the one the last value was.
+    hot: [(i64, u64); HOT],
+    hot_len: usize,
+    hit: usize,
+    /// The counts merged so far: None past the cap.
+    counts: Option<Counts>,
+}
+
+impl Tally {
+    pub(crate) fn new(at_most: usize) -> Self {
+        Self {
+            at_most,
+            batch: Vec::new(),
+            batch_size: BATCH,
+            hot: [(0, 0); HOT],
+            hot_len: 0,
+            hit: 0,
+            counts: Some(Counts::default()),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn add(&mut self, v: i64) {
+        if self.counts.is_none() {
+            return;
+        }
+        if self.hit < self.hot_len && self.hot[self.hit].0 == v {
+            self.hot[self.hit].1 += 1;
+            return;
+        }
+        self.other(v);
+    }
+
+    /// Value `v` counted where it isn't the hot one the last value was: another hot one, a new hot
+    /// one, or the batch's.
+    #[inline(never)]
+    fn other(&mut self, v: i64) {
+        if let Some(k) = self.hot[..self.hot_len].iter().position(|h| h.0 == v) {
+            self.hot[k].1 += 1;
+            self.hit = k;
+            return;
+        }
+        if self.hot_len < HOT {
+            self.hot[self.hot_len] = (v, 1);
+            self.hit = self.hot_len;
+            self.hot_len += 1;
+            return;
+        }
+        if self.batch.len() == self.batch_size {
+            self.merge();
+            if self.counts.is_none() {
+                return;
+            }
+        }
+        self.batch.push(v);
+    }
+
+    /// The batch and the hot values merged into the counts; a batch at least as long as the counts
+    /// after.
+    fn merge(&mut self) {
+        let Some(counts) = &self.counts else {
+            return;
+        };
+        let mut hot = self.hot[..self.hot_len].to_vec();
+        hot.sort_unstable_by_key(|h| h.0);
+        let hot = Counts {
+            values: hot.iter().map(|h| h.0).collect(),
+            counts: hot.iter().map(|h| h.1).collect(),
+        };
+        let all = Counts::merged(&Counts::merged(counts, &hot), &Counts::of(&mut self.batch));
+        self.batch.clear();
+        (self.hot_len, self.hit) = (0, 0);
+        if all.values.len() > self.at_most {
+            (self.counts, self.batch) = (None, Vec::new());
+            return;
+        }
+        self.batch_size = self.batch_size.max(all.values.len().next_power_of_two());
+        self.counts = Some(all);
+    }
+
+    /// The counts of every value so far; None past `at_most` distinct ones.
+    pub(crate) fn counts(&mut self) -> Option<&Counts> {
+        self.merge();
+        self.counts.as_ref()
     }
 }
 
@@ -628,7 +740,6 @@ struct Fence {
 #[derive(Clone, Debug)]
 pub struct PeriodCounter {
     level: bool,
-    distinct_at_most: usize,
     rising: bool,
     last: Option<i64>,
     count: u64,
@@ -639,16 +750,7 @@ pub struct PeriodCounter {
     sum: i64,
     runs: u64,
     in_run: bool,
-    /// The periods since the last merge, merged once it holds `batch_size`.
-    batch: Vec<i64>,
-    batch_size: usize,
-    /// Up to `HOT` distinct periods since the last merge, each with its count, kept out of the
-    /// batch; `hit` the one the last period was.
-    hot: [(i64, u64); HOT],
-    hot_len: usize,
-    hit: usize,
-    /// The counts merged so far: None past the cap.
-    counts: Option<Counts>,
+    tally: Tally,
     fence: Option<Fence>,
 }
 
@@ -658,7 +760,6 @@ impl PeriodCounter {
     pub fn new(level: bool, distinct_at_most: usize) -> Self {
         Self {
             level,
-            distinct_at_most,
             rising: !level,
             last: None,
             count: 0,
@@ -667,12 +768,7 @@ impl PeriodCounter {
             sum: 0,
             runs: 0,
             in_run: false,
-            batch: Vec::new(),
-            batch_size: BATCH,
-            hot: [(0, 0); HOT],
-            hot_len: 0,
-            hit: 0,
-            counts: Some(Counts::default()),
+            tally: Tally::new(distinct_at_most),
             fence: None,
         }
     }
@@ -709,70 +805,15 @@ impl PeriodCounter {
             self.runs += 1;
         }
         self.in_run = true;
-        if self.counts.is_none() {
-            return;
-        }
-        if self.hit < self.hot_len && self.hot[self.hit].0 == p {
-            self.hot[self.hit].1 += 1;
-            return;
-        }
-        self.tally(p);
-    }
-
-    /// Period `p` counted where it isn't the hot period the last one was: another hot one, a new
-    /// hot one, or the batch's.
-    #[inline(never)]
-    fn tally(&mut self, p: i64) {
-        if let Some(k) = self.hot[..self.hot_len].iter().position(|h| h.0 == p) {
-            self.hot[k].1 += 1;
-            self.hit = k;
-            return;
-        }
-        if self.hot_len < HOT {
-            self.hot[self.hot_len] = (p, 1);
-            self.hit = self.hot_len;
-            self.hot_len += 1;
-            return;
-        }
-        if self.batch.len() == self.batch_size {
-            self.merge();
-            if self.counts.is_none() {
-                return;
-            }
-        }
-        self.batch.push(p);
-    }
-
-    /// The batch and the hot periods merged into the counts; a batch at least as long as the
-    /// counts after.
-    fn merge(&mut self) {
-        let Some(counts) = &self.counts else {
-            return;
-        };
-        let mut hot = self.hot[..self.hot_len].to_vec();
-        hot.sort_unstable_by_key(|h| h.0);
-        let hot = Counts {
-            values: hot.iter().map(|h| h.0).collect(),
-            counts: hot.iter().map(|h| h.1).collect(),
-        };
-        let all = Counts::merged(&Counts::merged(counts, &hot), &Counts::of(&mut self.batch));
-        self.batch.clear();
-        (self.hot_len, self.hit) = (0, 0);
-        if all.values.len() > self.distinct_at_most {
-            (self.counts, self.batch) = (None, Vec::new());
-            return;
-        }
-        self.batch_size = self.batch_size.max(all.values.len().next_power_of_two());
-        self.counts = Some(all);
+        self.tally.add(p);
     }
 
     /// Ends the first pass. Whether a second pass over the same edges is wanted, with `again`:
     /// not where the span has fewer than two rising edges, nor past `distinct_at_most` distinct
     /// periods.
     pub fn fences(&mut self) -> bool {
-        self.merge();
         let n = self.count;
-        let Some(counts) = self.counts.as_ref().filter(|_| n > 0) else {
+        let Some(counts) = self.tally.counts().filter(|_| n > 0) else {
             return false;
         };
         // Tukey's fences: Q1 = p[⌊(n − 1)/4⌋], Q3 = p[⌈3(n − 1)/4⌉], IQR at least one tick, the
@@ -825,7 +866,7 @@ impl PeriodCounter {
             return None;
         }
         let (min, max) = (self.min, self.max);
-        let (Some(counts), Some(f)) = (&self.counts, &self.fence) else {
+        let (Some(counts), Some(f)) = (&self.tally.counts, &self.fence) else {
             return Some(PeriodStats {
                 count,
                 source_median: None,
@@ -1096,20 +1137,20 @@ mod tests {
             counter.edge(t);
             counter.edge(t + 1);
             t += 10 + k % cap as i64 + (k / (2 * cap as i64)) * cap as i64;
-            let distinct = counter.counts.as_ref().map(|c| c.values.len());
+            let distinct = counter.tally.counts.as_ref().map(|c| c.values.len());
             assert!(
                 distinct.is_none_or(|n| n <= cap),
                 "{k}: {distinct:?} distinct"
             );
-            assert!(counter.batch.len() <= counter.batch_size, "{k}");
+            assert!(counter.tally.batch.len() <= counter.tally.batch_size, "{k}");
             assert!(
-                counter.batch_size <= cap.max(BATCH),
+                counter.tally.batch_size <= cap.max(BATCH),
                 "{k}: {}",
-                counter.batch_size
+                counter.tally.batch_size
             );
         }
         assert!(!counter.fences());
-        assert!(counter.counts.is_none() && counter.batch.capacity() == 0);
+        assert!(counter.tally.counts.is_none() && counter.tally.batch.capacity() == 0);
         let s = counter.stats().unwrap();
         assert_eq!((s.count, s.source_median), (3 * cap as u64 - 1, None));
     }

@@ -21,6 +21,18 @@
         {"fn":"typed_time","args":{"text":"12","shown":"–","timebase":[1000000,1]},"expect":null,"note":"No unit to take."},
         {"fn":"typed_time","args":{"text":"soon","shown":"1.010 ms","timebase":[1000000,1]},"expect":null}
       ]
+    },
+    {
+      "name": "the whole ticks of a source around a time",
+      "rows": [
+        {"fn":"ticks_around","args":{"text":"6 us","timebase":[1000000,1],"m":[1,1]},"expect":[6,6]},
+        {"fn":"ticks_around","args":{"text":"6.6 us","timebase":[1000000,1],"m":[1,1]},"expect":[6,7]},
+        {"fn":"ticks_around","args":{"text":"6 us","timebase":[1000000,1],"m":[2,3]},"expect":[9,9],"note":"Each of the source's ticks two thirds of the recording's."},
+        {"fn":"ticks_around","args":{"text":"6.7 us","timebase":[1000000,1],"m":[2,3]},"expect":[10,11],"note":"10.05 of them."},
+        {"fn":"ticks_around","args":{"text":"3","timebase":[1000000,1],"m":[2,1]},"expect":[1,2],"note":"A number alone is the recording's ticks."},
+        {"fn":"ticks_around","args":{"text":"-6.6 us","timebase":[1000000,1],"m":[1,1]},"expect":[-7,-6]},
+        {"fn":"ticks_around","args":{"text":"-6 us","timebase":[1000000,1],"m":[1,1]},"expect":[-6,-6]}
+      ]
     }
   ]
 }

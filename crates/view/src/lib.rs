@@ -14,6 +14,7 @@ mod js;
 mod markers;
 pub mod notes;
 pub mod overlay;
+pub mod pairs;
 mod periods;
 pub mod persistence;
 pub mod probe;

@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 #[cfg(feature = "live")]
 use std::collections::VecDeque;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard};
@@ -1599,11 +1599,12 @@ fn parts_by_origin(rec: &Recording, moves: &[i64]) -> Vec<i64> {
     }
     let mut along: Vec<i64> = moves.iter().enumerate().map(part).collect();
     let stored = rec.places.len() - rec.products.len();
-    let mut by_source: Vec<(u32, usize)> = (0..stored)
+    let by_source: BinaryHeap<(u32, usize)> = (0..stored)
         .filter(|&c| m_of(c).is_some())
         .map(|c| (crate::cursor::source_of(rec, c), c))
         .collect();
-    by_source.sort_unstable();
+    // A heap's sort, a few hundred bytes of the page's module where a slice's is 7 kB.
+    let by_source = by_source.into_sorted_vec();
     for one in by_source.chunk_by(|a, b| a.0 == b.0) {
         let Some(m) = m_of(one[0].1) else { continue };
         if one.iter().all(|&(_, c)| along[c] == 0) {
