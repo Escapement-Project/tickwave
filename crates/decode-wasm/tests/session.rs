@@ -192,11 +192,11 @@ fn recorded_bits(bits: &[bool], spread: bool, quiet: i64) -> Vec<u8> {
     file
 }
 
-/// `synthetic(2000, false)`, about 48 ms, with its decode record written in at checkpoints every 2^9
+/// `synthetic(2000, false)`, about 48 ms, with its decode record written in at checkpoints every 2^7
 /// units of work: a record long enough that its head lies before the tail an open reads first.
 fn synthetic_recorded() -> Vec<u8> {
     static FILE: OnceLock<Vec<u8>> = OnceLock::new();
-    (FILE.get_or_init(|| recorded_every(&synthetic(2000, false), SYNTHETIC, 1 << 9))).clone()
+    (FILE.get_or_init(|| recorded_every(&synthetic(2000, false), SYNTHETIC, 1 << 7))).clone()
 }
 
 /// A window of 100 µs in the synthetic recording's middle.

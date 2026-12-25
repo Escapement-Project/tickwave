@@ -231,12 +231,14 @@ fn holds_each(
 
 /// Cuts `seeds` wires of `wire` short, each at a few places, by the recording's end and by a gap, and
 /// runs them through the stack `stack` gives. An item given as whole must be one the longer input
-/// gives too. A summary is of the input so far, so its kinds are left out.
+/// gives too, but for one from where the decoder is `in_doubt`. A summary is of the input so far, so
+/// its kinds are left out.
 fn cut_short(
     what: &str,
     seeds: u64,
     wire: fn(&mut fastrand::Rng) -> Wires,
     stack: fn(&mut fastrand::Rng) -> Stack,
+    in_doubt: fn(&Wires, Tick) -> Option<Tick>,
 ) {
     let mut whole_ones = 0;
     for seed in seeds_of(0..seeds) {
@@ -278,11 +280,15 @@ fn cut_short(
                 short.of.end = at + 11;
             }
             let (early, _) = run(&short);
+            let doubt = in_doubt(&w.of, at).unwrap_or(Tick::MAX);
             for &a in &ids {
                 let (schema, whole) = (&early.definition(a).schema, pass.store(a).items());
                 let claimed = early.store(a).items().values().filter(|i| {
                     let summary = schema.kind(i.id.kind).is_some_and(|k| k.summary);
-                    i.status == Some(Status::Complete) && i.cut.is_none() && !summary
+                    i.status == Some(Status::Complete)
+                        && i.cut.is_none()
+                        && !summary
+                        && i.start < doubt
                 });
                 for i in claimed {
                     whole_ones += 1;
@@ -449,8 +455,26 @@ fn uneven(r: &mut fastrand::Rng, mut w: Wires) -> Wires {
 }
 
 fn swd_wire(r: &mut fastrand::Rng) -> Wires {
-    let w = wires(&bits(&transfers(r)).0, r.i64(2..=20));
+    let b = bits(&transfers(r)).0;
+    // Half start where the session does, and half somewhere in its first transfers.
+    let from = if r.bool() {
+        0
+    } else {
+        r.usize(..100.min(b.len()))
+    };
+    let w = wires(&b[from..], r.i64(2..=20));
     spoilt(r, w)
+}
+
+/// Where SWD can still take a transfer cut from the input's last stretch for another, with more of it:
+/// the stretch's start, where it has few of the clock's rises. A first transfer in doubt begins among
+/// its first 52, and two more follow it, each after 50 idle bits at most.
+fn swd_in_doubt(w: &Wires, cut: Tick) -> Option<Tick> {
+    let gaps = w.lines.iter().flat_map(|l| &l.gaps);
+    let from = gaps.map(|g| g.end).filter(|&t| t < cut).max().unwrap_or(0);
+    let edges = w.lines[0].edges.iter();
+    let rises = edges.filter(|&&e| from <= e && e < cut).count() / 2;
+    (rises <= 4 * 52 + 2 * 50).then_some(from)
 }
 
 /// `of`, a stack's wires, with time stretched here and there, and spoilt.
@@ -636,26 +660,32 @@ fn cjtags_windows_and_checkpoints_give_what_its_pass_does() {
 #[test]
 fn an_input_cut_short_gives_nothing_as_whole_that_the_longer_one_lacks() {
     // At the rate given: one measured from less of the line can be another.
-    cut_short("UART", 60, uart_wire, |r| {
-        let baud = [115_207_373, 303_030_303, 25_000_000][r.usize(..3)];
-        vec![layer(
-            uart::factory(),
-            vec![("baud", Setting::Int(baud))],
-            None,
-        )]
-    });
-    cut_short("SWD", 60, swd_wire, swd_layers);
-    cut_short("CAN", 60, can_bus, can_layers);
+    cut_short(
+        "UART",
+        60,
+        uart_wire,
+        |r| {
+            let baud = [115_207_373, 303_030_303, 25_000_000][r.usize(..3)];
+            vec![layer(
+                uart::factory(),
+                vec![("baud", Setting::Int(baud))],
+                None,
+            )]
+        },
+        |_, _| None,
+    );
+    cut_short("SWD", 60, swd_wire, swd_layers, swd_in_doubt);
+    cut_short("CAN", 60, can_bus, can_layers, |_, _| None);
     let wire = |r: &mut fastrand::Rng| {
         let w = sent::jtag(r);
         spoilt(r, w)
     };
-    cut_short("JTAG", 60, wire, jtag_layers);
+    cut_short("JTAG", 60, wire, jtag_layers, |_, _| None);
     let wire = |r: &mut fastrand::Rng| {
         let w = sent::cjtag(r);
         spoilt(r, w)
     };
-    cut_short("cJTAG", 6, wire, cjtag_layers);
+    cut_short("cJTAG", 6, wire, cjtag_layers, |_, _| None);
 }
 
 #[test]

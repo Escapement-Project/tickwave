@@ -362,6 +362,11 @@ been there, nor in the counts of SWD's sessions. A selection sequence cut short 
 transfer too. A line reset of little more than 50 clocks that a gap follows at once now sets the
 turnaround back to one cycle.
 
+A recording still being written shows each SWD transfer as soon as it is over. The last four or more
+stayed hidden until 212 more clocks came or the recording ended. Where a recording starts or a gap
+ends inside a transfer, the bits of its rest are now seldom taken for transfers of their own, which
+also hid some of the real ones after it.
+
 The decode records that 0.3.0 wrote are stale, and a view decodes those recordings from the start.
 `tickwave decode --record` writes them anew, as version 3 of the record. For an older one,
 `tickwave decode --check` exits with status 3. The new ones are smaller for JTAG and cJTAG, and
@@ -422,7 +427,7 @@ For Rust hosts that run decoders:
 - `Host::observed` is `edges_taken`, and counts edges. `Keeping::with_events` and `events` are
   `with_edges` and `edges`, `Checkpoint::observed` is `edges`, and `Kept::widest_observed` is
   `widest_edges`. `Host::stats` and `Stats` are gone.
-- The decoders 0.3.0 had have new state versions: SWD's is 5, the clock's 3 and the others' 2.
+- The decoders 0.3.0 had have new state versions: SWD's is 6, the clock's 3 and the others' 2.
 - `HostOptions` holds `recent_at_most`, `open_at_most` and `window_steps`.
 - An analysis you add to a chain that you have just restored to a checkpoint gets the chain's items
   from the start. It got only those past the checkpoint.

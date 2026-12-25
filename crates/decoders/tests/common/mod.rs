@@ -20,6 +20,44 @@ use escapement_tickwave_decode::{
 use escapement_tickwave_decoders::{cjtag, jtag};
 use escapement_tickwave_format::decode_record::Checkpoint;
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+/// `of` as a recording still being written gives it: known up to `settled`, with more to come.
+#[derive(Clone, Debug)]
+pub struct Live {
+    pub of: Wires,
+    pub settled: Arc<AtomicI64>,
+}
+
+impl Source for Live {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        let settled = self.settled.load(Ordering::Relaxed);
+        (self.of).window(from, upto.min(settled).max(from), most, w)
+    }
+    fn binding(&self) -> escapement_tickwave_decode::Binding {
+        self.of.binding()
+    }
+    fn ports(&self) -> Vec<bool> {
+        self.of.ports()
+    }
+    fn tick(&self) -> Option<escapement_tickwave_decode::TickLength> {
+        self.of.tick()
+    }
+}
+
+/// Has `h` read what `live` gives analysis `a` up to `tick`.
+pub fn settle(h: &mut Host, a: AnalysisId, live: &AtomicI64, tick: Tick) {
+    live.store(tick, Ordering::Relaxed);
+    let reads = (0..100).take_while(|_| h.consumed(a) < tick && h.step().unwrap());
+    assert!(reads.count() < 100, "it reads up to {tick}");
+}
 
 /// Wires on a timeline of other ticks than a nanosecond, or of ticks nobody knows the length of.
 #[derive(Clone, Debug)]

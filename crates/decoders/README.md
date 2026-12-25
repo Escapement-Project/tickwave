@@ -55,7 +55,29 @@ line left high) or `bad-ack` (any other pattern, its bits written most significa
 OK transfer whose data parity is wrong has a `parity` item over its data and parity.
 
 A transfer that a gap or the recording's end cuts has no item. Nor does anything its bits look like,
-since they are its own: what a recording gives up to a cut is what a longer one gives there.
+since they are its own.
+
+A transfer is emitted at its last rise, or where the target drove last, once SWCLK falls or SWDIO
+changes after it. So a recording still being written shows its last transfer where the clock stops.
+Two kinds wait longer:
+
+- One that reads out of what may be a selection sequence waits until the sequence ends or turns out
+  not to be one. No transfer between a probe and a target reads so.
+- Where the recording starts or a gap ends, a transfer may be under way, and its bits can read as
+  another's. So a first transfer that begins in the 52 rises from there, the longest transfer's, waits
+  for two more to follow it in step. Of the ways to read those rises, the decoder takes the first
+  whose transfers follow each other with only low bits between, all with a valid acknowledge and
+  parity. A first transfer that only low bits come before needs no valid acknowledge or parity, and
+  after eight low bits or a line reset it doesn't wait. Where the recording ends or a gap begins
+  before two follow, the decoder takes what the bits it has say best, and a longer recording can give
+  other transfers there.
+
+Bits alone can't always tell, so a capture that starts inside a transfer still shows a false one now
+and then.
+
+A probe that clocks with SWDIO high between transfers, which the protocol doesn't have, gives none
+that follow in step. A capture of one can then begin with a wrong transfer though it starts between
+two: in a model with two high bits between transfers, 2 to 6% did.
 
 A transfer retries the one before it where that one was a WAIT to the same request, and its link
 `retry of` names it. A run of WAITs is the WAIT'd transfers linked so, an item of kind `wait-run` in
@@ -373,14 +395,14 @@ the UART's `baud` are each a whole number or a number with up to 2 decimal place
 
 ## State as data
 
-SWD has output version 5 and state version 5, the clock 3 and 3, JTAG-DP and MEM-AP 2 and 2, the UART,
+SWD has output version 6 and state version 6, the clock 3 and 3, JTAG-DP and MEM-AP 2 and 2, the UART,
 I2C and CAN 1 and 1, and every other decoder here 3 and 2.
 
 The host writes the type each decoder names as its `State`, in postcard's encoding, with maps in key
 order. It holds each tick to 2^60 from 0 and each count to 2^62. A decoder's `restore` refuses only
 what it would panic on, such as a turnaround outside 1 to 4 cycles, a scan's bits that don't fit its
-length, or more zero-bit scans than cJTAG counts. SWD's state is the largest, as it looks 160 clock
-rises ahead.
+length, or more zero-bit scans than cJTAG counts. SWD's holds the clock rises of the transfer under
+way, and where known input starts, those of the few that say whether the first is one.
 
 `swd-sessions`' `session` and `group` are summary kinds, and so are the clock's `session` and
 `clock` and the UART's `rate`.
