@@ -214,7 +214,7 @@ tickwave-view { margin: 12px 0; }
 .notes .move { font: inherit; font-size: 14px; color: var(--ink); background: transparent; border: 1px solid var(--rule); border-radius: 6px; width: 2em; padding: 2px 0; cursor: pointer; }
 .notes .move:hover { background: var(--wash); }
 .notes .move:disabled { visibility: hidden; }
-.button:disabled, .button:disabled:hover { opacity: .45; cursor: default; background: transparent; }
+.button:disabled, .button:disabled:hover, .button[aria-disabled="true"], .button[aria-disabled="true"]:hover { opacity: .45; cursor: default; background: transparent; }
 #note-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* A doc's figure: a screenshot or a clip of the viewer, taken in both faces, shown in the page's. */
