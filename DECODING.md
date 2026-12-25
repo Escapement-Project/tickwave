@@ -774,6 +774,19 @@ The host refuses most mistakes. These it can't see, and they're yours to keep:
   window another answer than the forward pass.
 - The state keeps the rules of "Versions and state as data".
 
+The checks in `escapement_tickwave_decode::testing` find most ways of breaking those, and need no
+expected answers, because each compares the decoder with itself. The feature `testing` turns them
+on, for a dev-dependency. A test writes lines in memory (`Wires`), and `Checks` runs the decoder on
+them, alone or as a stack. `Checks::without` leaves ports without a channel, as a binding may an
+optional one: check a decoder that has one with it and without.
+
+`Checks::all` asks that the decoder gives the same when it's put back from a checkpoint, over a
+window, and with changes on lines it doesn't declare; that it gives nothing as whole where the input
+ends early that the whole input doesn't; and that it gives after a gap what it would were the input
+to begin there. The last two aren't every decoder's to keep. cJTAG keeps over a gap what a scan told
+it of the controller, and JTAG gives a scan as whole as far as the input went. Call the others one
+by one then.
+
 A decoder that views read well also does this:
 
 - It declares everything it emits, with a sentence for each port, setting and input.

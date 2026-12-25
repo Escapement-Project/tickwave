@@ -440,8 +440,8 @@ fn a_change_at_a_rise_counts_after_it_in_either_order() {
 }
 
 fn without_tdo(wires: Wires) -> Without {
-    let port = jtag::TDO;
-    Without { wires, port }
+    let ports = vec![jtag::TDO];
+    Without { wires, ports }
 }
 
 #[test]

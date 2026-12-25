@@ -291,7 +291,10 @@ fn a_port_left_out_is_not_read_and_the_others_keep_their_numbers() {
     let (bound, without, only) = read(vec![None, Some(1)]);
     assert_eq!((both, bound), (vec![true, true], vec![false, true]));
     assert_eq!(all, window(&mut w, 0, Tick::MAX, usize::MAX));
-    let mut data = Without { wires: w, port: 0 };
+    let mut data = Without {
+        wires: w,
+        ports: vec![0],
+    };
     let first = window(&mut data, 0, Tick::MAX, usize::MAX);
     assert!(first.edges().len() > 2, "SWDIO changes");
     assert_eq!(only, first, "what port 1 does, still numbered 1");

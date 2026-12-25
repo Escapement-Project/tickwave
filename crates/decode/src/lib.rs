@@ -34,6 +34,8 @@ pub mod recipe;
 pub mod record;
 mod schema;
 mod store;
+#[cfg(feature = "testing")]
+pub mod testing;
 #[cfg(feature = "wire")]
 pub mod wire;
 

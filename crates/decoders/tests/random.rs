@@ -38,6 +38,8 @@ fn clocked(r: &mut fastrand::Rng, data: usize) -> Wires {
         };
         let n = r.usize(0..=clocks.max(1) * 2);
         l.edges = (0..n).map(|_| r.i64(0..=span / grid) * grid).collect();
+        l.edges.sort_unstable();
+        l.edges.dedup();
         lines.push(l);
     }
     Wires {
@@ -265,8 +267,8 @@ fn jtag_never_panics_and_never_breaks_a_rule() {
         let input = match r.bool() {
             true => wire(Few { of: w, most }, local),
             false => {
-                let (wires, port) = (w, jtag::TDO);
-                let of = Without { wires, port };
+                let (wires, ports) = (w, vec![jtag::TDO]);
+                let of = Without { wires, ports };
                 wire(Few { of, most }, local)
             }
         };
