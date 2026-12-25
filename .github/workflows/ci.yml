@@ -25,7 +25,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
+      # A pull request's commit here is its merge into its base, whose tip is the first parent.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      # AGENTS.md's "Code a person can follow", for the core.
+      - run: .github/scripts/simple.py check
+
+      - if: github.event_name == 'pull_request'
+        run: .github/scripts/simple.py core HEAD^1
 
       - uses: dtolnay/rust-toolchain@stable
         with:
