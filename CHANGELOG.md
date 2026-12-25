@@ -85,6 +85,8 @@ pages, a span of it often takes one round trip fewer. `cacheBytes` now bounds th
 recordings keep as well as what they decoded. `tickwave.wasm` is larger and `tickwave-worker.js`
 smaller.
 
+Inkscape draws the SVG of `tickwave render` in its colours. It drew all of it black.
+
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
 

@@ -67,7 +67,7 @@ where the reader's system asks for dark. So an SVG shown as an image follows its
 night, and one set inline in a page of the project takes that page's tokens. A trace's series
 colour, such as the load current's `verge`, falls back the same way: the page's `--series-verge`,
 else the design system's value of it. A series the design system doesn't name takes the trace's own
-colour instead.
+colour instead. A program that knows no tokens, such as Inkscape, draws the day's colours.
 
 A PNG takes one face's colours, the ones the SVG falls back on: `--face day`, the default, or
 `--face night`. An SVG takes no `--face`, as it carries both. A PNG has a pixel for each device

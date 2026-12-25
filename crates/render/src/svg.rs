@@ -270,20 +270,23 @@ fn style(scene: &Scene) -> Result<String, Error> {
             face.weight()
         );
     }
-    let rules = |night: bool| {
+    let rules = |css: fn(&Value) -> String, night: bool| {
         (used.iter())
             .map(|&(paint, use_)| {
-                let v = value(paint, scene, night).css();
+                let v = css(&value(paint, scene, night));
                 format!(".{}{{{}:{v}}}", class(paint, use_), use_.property())
             })
             .collect::<Vec<_>>()
             .join("\n")
     };
-    css.push_str(&rules(false));
+    // Inkscape draws black what a `var()` colours, and passes over both blocks. A block nested in
+    // the first would have it read that one too.
     let _ = write!(
         css,
-        "\n@media (prefers-color-scheme: dark) {{\n{}\n}}",
-        rules(true)
+        "{}\n@supports (color:var(--a)) {{\n{}\n}}\n@media (prefers-color-scheme: dark) {{\n{}\n}}",
+        rules(|v| v.colour.clone(), false),
+        rules(Value::css, false),
+        rules(Value::css, true)
     );
     Ok(css)
 }

@@ -4,6 +4,15 @@
 @font-face{font-family:"tickwave-text-500";font-weight:500;src:url(data:font/ttf;base64,…8204 bytes…) format("truetype")}
 .t400{font-family:"tickwave-text-400","Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;font-weight:400}
 .t500{font-family:"tickwave-text-500","Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;font-weight:500}
+.f-attention-ink{fill:#924a03}
+.s-hair{stroke:#bccbd3}
+.f-ink{fill:#11171d}
+.f-ink-2{fill:#525f6a}
+.s-ink-2{stroke:#525f6a}
+.f-surface{fill:#eef4f6}
+.f-trace{fill:#11171d}
+.s-trace{stroke:#11171d}
+@supports (color:var(--a)) {
 .f-attention-ink{fill:var(--attention-ink,#924a03)}
 .s-hair{stroke:var(--hair,#bccbd3)}
 .f-ink{fill:var(--ink,#11171d)}
@@ -12,6 +21,7 @@
 .f-surface{fill:var(--surface,#eef4f6)}
 .f-trace{fill:var(--ink,#11171d)}
 .s-trace{stroke:var(--ink,#11171d)}
+}
 @media (prefers-color-scheme: dark) {
 .f-attention-ink{fill:var(--attention-ink,#f1710d)}
 .s-hair{stroke:var(--hair,#29333c)}

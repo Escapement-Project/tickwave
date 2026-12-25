@@ -73,7 +73,8 @@ and the night's under `prefers-color-scheme: dark`. So the image follows its rea
 and set inline in a page of the project it takes that page's tokens. A trace's series colour falls
 back the same way, on the series' value in `site/tokens.css`, and on the trace's own colour where
 that names no such series. None of the roles it draws with is one the reader's contrast setting
-changes.
+changes. A program that reads no `var()`, such as Inkscape, draws it in the day's values, which come
+first, without tokens.
 
 `Scene::png`, with the `png` feature, on by default, writes a PNG of one face, `Colours::Day` or
 `Colours::Night`: a pixel for each device pixel, in the colours the SVG falls back on for that
