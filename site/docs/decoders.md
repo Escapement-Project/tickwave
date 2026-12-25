@@ -20,7 +20,7 @@ carried under the signal. These are the ones tickwave has:
 | [Clock](#a-clock) | any digital channel | nothing | |
 
 To add one, press ⋯ beside Panel in the viewer, choose Add decoder… and type its name. In [the
-app](native-viewer.md#decoding), it's under Decoders. [Adding a decoder](viewer.md#adding-a-decoder)
+app](native-viewer.md#where-things-are), it's under Decoders. [Adding a decoder](viewer.md#adding-a-decoder)
 goes through the form. If your channels have the names in the table, the form starts on them. Each
 decoder gets a track with a few rows, and a row called bits takes the others apart.
 

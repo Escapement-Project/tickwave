@@ -248,7 +248,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Native viewer",
     markdown: readFileSync(join(site, "docs/native-viewer.md"), "utf8"),
-    description: "tickwave-viewer, the desktop app: getting it, opening recordings, captures and addresses, reading and measuring, annotations and decoders, persistence views, shaping, saving and merging captures, and its command line.",
+    description: "tickwave-viewer, the desktop app: when it's worth having, getting it past macOS and Windows, where things are if you know the page, and what it does that the page doesn't.",
     source: "site/docs/native-viewer.md",
   },
   {
