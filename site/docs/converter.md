@@ -19,7 +19,7 @@
 
 A command's status lines go to standard error with the time and a level in front, such as `2026-12-22T14:06:12.770716Z  INFO tickwave:`, and the examples here leave that out.
 
-A command writes its output whole, or leaves what was there as it was. It refuses to write to a file you have made read-only, to a file it reads, and to anything that isn't a file, such as `/dev/stdout`. `render` alone takes `-o -`, for standard output. Two commands can update the recording they read: `decode --record`, and `bundle` with that recording as its output. If another recording takes that one's place meanwhile, they stop and leave it alone.
+A command writes its output whole, or leaves what was there as it was. Where it replaces a file, it says so. It refuses to write to a file you have made read-only, to a file it reads, and to anything that isn't a file, such as `/dev/stdout`. `render` alone takes `-o -`, for standard output. Two commands can update the recording they read: `decode --record`, and `bundle` with that recording as its output. If another recording takes that one's place meanwhile, they stop and leave it alone.
 
 ## Getting it
 

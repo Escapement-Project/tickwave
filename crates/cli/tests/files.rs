@@ -245,6 +245,13 @@ fn a_command_writes_through_a_link_and_touches_nothing_beside_it() {
                 wrong.push(format!("{name}: changed in {folder} folder: {names:?}"));
             }
         }
+        // One that updates its recording is told to; the others say what they replace.
+        let says = err.matches(": replaced the file that was there").count();
+        if says != usize::from(name != "decode --record") {
+            wrong.push(format!(
+                "{name}: says {says} times that it replaced a file: {err}"
+            ));
+        }
         if new == case.before {
             wrong.push(format!("{name}: the file the link leads to isn't written"));
         }
@@ -576,4 +583,23 @@ fn a_dash_is_standard_output_or_refused() {
     let named = run(&["recut", &swd, "-o", "./-"]);
     assert!(named.status.success(), "{named:?}");
     assert!(dir.path().join("-").is_file());
+}
+
+/// A command that writes a new file says nothing of replacing one, and `repair` names each
+/// generator's file it replaces beside its output.
+#[test]
+fn a_command_says_what_it_replaced_and_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let whole = fs::read(root().join("web/fixtures/energy.tickwave")).unwrap();
+    fs::write(path("cut.tickwave"), &whole[..whole.len() - 1]).unwrap();
+    for replaced in [0, 2] {
+        let (ok, _, err) = tickwave(&["repair", &path("cut.tickwave"), "-o", &path("a.tickwave")]);
+        assert!(ok, "{err}");
+        assert_eq!(
+            err.matches(": replaced the file").count(),
+            replaced,
+            "{err}"
+        );
+    }
 }

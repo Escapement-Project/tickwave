@@ -686,6 +686,9 @@ has.
 `-o -` no longer writes a file called `-`. `tickwave render` takes it as standard output, and keeps
 a PNG off a terminal. The other commands refuse it.
 
+A command whose output replaces a file says so on standard error. `tickwave repair` says it of each
+generator's file it writes beside its output too.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

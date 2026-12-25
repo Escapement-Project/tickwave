@@ -188,6 +188,11 @@ impl Staged {
         self.file.path()
     }
 
+    /// Whether the destination held a file when this began, which placing the contents replaces.
+    pub fn replaces(&self) -> bool {
+        self.old.is_some()
+    }
+
     /// Puts the contents at the destination. On an error the destination is as it was. On Windows,
     /// some filesystems can't replace a file that a program has open, and that is an error too.
     pub fn place(self) -> io::Result<()> {

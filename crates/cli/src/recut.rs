@@ -12,6 +12,7 @@ use tracing::info;
 
 use crate::TARGET;
 use crate::input::{READS_RECORDINGS, needs_recording};
+use crate::output::say_replaced;
 use crate::words::{Rewritten, blocks};
 
 pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<()> {
@@ -41,6 +42,9 @@ pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<
         hand_written: recut.hand_written,
     }
     .report();
+    if recut.replaced {
+        say_replaced(output);
+    }
     info!(
         target: TARGET,
         "{}: {:.2} MB from {:.2} MB, {} blocks, {} in {:.1} s",

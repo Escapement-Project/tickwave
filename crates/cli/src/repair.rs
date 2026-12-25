@@ -10,6 +10,7 @@ use tracing::info;
 
 use crate::TARGET;
 use crate::input::{READS_RECORDINGS, needs_recording};
+use crate::output::say_replaced;
 use crate::words::{Rewritten, annotations, blocks, seconds};
 
 pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
@@ -33,6 +34,9 @@ pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
             Err(e) => return Err(e.into()),
         };
     for g in &repaired.generated {
+        if g.replaced {
+            say_replaced(&g.path);
+        }
         info!(target: TARGET, "{}: {}", g.path.display(), annotations(g.lines));
     }
     Rewritten {
@@ -42,6 +46,9 @@ pub fn repair_file(file: &Path, output: &Path, level: i32) -> Result<()> {
         hand_written: repaired.hand_written,
     }
     .report();
+    if repaired.replaced {
+        say_replaced(output);
+    }
     let h = &repaired.header;
     match repaired.made {
         repair::Made::Kept { bytes } => info!(

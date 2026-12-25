@@ -6,6 +6,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 use escapement_tickwave_files::{Original, Staged, same_file};
+use tracing::info;
+
+use crate::TARGET;
 
 /// Whether `output` is the `-` that many programs take for standard output.
 pub fn is_standard(output: &Path) -> bool {
@@ -35,15 +38,24 @@ fn writing(path: &Path) -> String {
     format!("writing {}", path.display())
 }
 
-/// Writes `path` through `write`, which may read back what it wrote. On an error, `write`'s or its
-/// own, `path` is as it was.
+/// Says that a command replaced the file it found at `path`.
+pub fn say_replaced(path: &Path) {
+    info!(target: TARGET, "{}: replaced the file that was there", path.display());
+}
+
+/// Writes `path` through `write`, which may read back what it wrote, and says so where that replaces
+/// a file. On an error, `write`'s or its own, `path` is as it was.
 pub fn write_atomically<T>(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> Result<T>,
 ) -> Result<T> {
     let mut staged = Staged::replacing(path).with_context(|| writing(path))?;
     let written = write(staged.file())?;
+    let replaces = staged.replaces();
     staged.place().with_context(|| writing(path))?;
+    if replaces {
+        say_replaced(path);
+    }
     Ok(written)
 }
 
