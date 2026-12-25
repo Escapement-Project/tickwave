@@ -472,6 +472,11 @@ mod tests {
                     )
                     .into(),
                     "channel_about" => channel_about(b("analog"), a["count"].as_u64()).into(),
+                    "derived_about" => {
+                        let d: escapement_tickwave_import::derive::Derive =
+                            serde_json::from_value(a["derived"].clone()).unwrap();
+                        d.about().into()
+                    }
                     "recording_about" => {
                         recording_about(b("analog"), a["unit"].as_str().unwrap_or("")).into()
                     }

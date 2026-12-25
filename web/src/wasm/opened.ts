@@ -463,7 +463,8 @@ export class Opened {
     // operand's samples are (they share first, period, count, breaks and losses).
     for (const [d, dc] of (h.derived ?? []).entries()) {
       const o = h.channels.length + d;
-      const [a, b] = dc.operands.map((name) => channels.findIndex((c) => c.name === name));
+      const over = dc.operands.map((name) => channels.findIndex((c) => c.name === name));
+      const [a] = over;
       // The decoder checked that its operands name channels, which give its place.
       this.#maps.push(this.#maps[a] ?? IDENTITY);
       this.#starts.push(this.#starts[a] ?? 0);
@@ -473,8 +474,7 @@ export class Opened {
         continue;
       }
       const ca = channels[a];
-      const cb = channels[b];
-      if (ca?.kind !== "analog" || cb?.kind !== "analog") throw named("TickwaveNotRecording", `${bytes.name}: ${dc.name} is derived from channels it doesn't hold`);
+      if (ca?.kind !== "analog" || over.some((i) => channels[i]?.kind !== "analog")) throw named("TickwaveNotRecording", `${bytes.name}: ${dc.name} is derived from channels it doesn't hold`);
       channels.push({
         ...ca,
         name: dc.name,

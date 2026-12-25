@@ -69,6 +69,17 @@ if (new URLSearchParams(location.search).has("local")) document.documentElement.
       <thead><tr><th scope="col">Take</th><th id="from-col" scope="col">In the capture</th><th scope="col">Name</th><th scope="col">Unit</th><th scope="col">Time</th></tr></thead>
       <tbody id="channels"></tbody>
     </table></div>
+    <p id="derive-open" hidden><button type="button" class="button" aria-expanded="false" aria-controls="derive">Add a channel worked out from these</button></p>
+    <div id="derive" class="derive" hidden>
+      <label>What<select data-field="what"><option value="sensor">A sensor's reading</option><option value="power">Power</option><option value="difference">A difference</option></select></label>
+      <label><span data-field="a-label">From</span><select data-field="a"></select></label>
+      <label data-for="power difference"><span data-field="b-label"></span><select data-field="b"></select></label>
+      <span class="run" data-for="sensor"><label>Its output<input data-field="output" type="text" size="8" placeholder="100 mV" spellcheck="false" autocomplete="off"></label> <span class="is">is</span> <label>a reading of<input data-field="reading" type="text" size="8" placeholder="1 mA" spellcheck="false" autocomplete="off"></label></span>
+      <label data-for="sensor">Output at 0<input data-field="zero" type="text" size="7" placeholder="0 V" spellcheck="false" autocomplete="off"></label>
+      <label>Name<input data-field="name" type="text" size="8" spellcheck="false" autocomplete="off"></label>
+      <button data-field="add" type="button" class="button">Add</button>
+      <p data-field="problem" class="problem" role="alert" hidden></p>
+    </div>
     <p id="merge-note" class="quiet" hidden>Each recording heads its own rows. Drag its grip, by its name, sideways to move the whole recording in time and line it up with the others: an edge of it lands on another's edge when they come within a few pixels, and anywhere with Alt held. Its Aligned by field takes the time too. A channel's own grip moves only that channel, and keeps it among its recording's rows. Times here are each recording's own, such as <code>-40 ns</code>. A recording's generated annotations come with it; annotations written by hand don't, as their times are the recording's own.</p>
     <p id="shape-note" class="quiet">Drag a row's grip in the view sideways to move the channel in time, or up and down to change its place; drag the bars at its data's ends to trim it. A row's Time gives the times exactly: the capture's, such as <code>-40 ns</code> or <code>1.2 ms</code>.</p>
     <div id="skipped" class="quiet" hidden></div>
