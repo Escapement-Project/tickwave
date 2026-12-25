@@ -54,7 +54,7 @@
         <div><dt>Licence</dt><dd>MIT or Apache 2.0, whichever suits you. The source is <a href="https://github.com/Escapement-Project/tickwave">on GitHub</a>.</dd></div>
       </dl>
       <div>
-        <p>With the command you can do the same from a script. It turns a capture into a tickwave recording, and checks every edge of it against the original.</p>
+        <p>With the command you can do the same from a script. It turns a capture into a tickwave recording, and <code>tickwave verify</code> compares the two, edge by edge.</p>
         <div class="console"><code><span aria-hidden="true">$</span>tickwave convert <i>sigrok session.sr</i> <i>-o session.tickwave</i></code><p>Make a recording of a PulseView session.</p></div>
         <div class="console"><code><span aria-hidden="true">$</span>tickwave open <i>session.tickwave</i></code><p>Look at it in your browser.</p></div>
         <div class="console"><code><span aria-hidden="true">$</span>tickwave render <i>session.tickwave</i> <i>--window 8ms..27ms</i> <i>-o figure.svg</i></code><p>Draw a part of it for a report, as an SVG or a PNG.</p></div>

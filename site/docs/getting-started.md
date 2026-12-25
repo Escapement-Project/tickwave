@@ -155,8 +155,8 @@ tickwave convert saleae identify-swd/ --channel digital_3_0=SWCLK --channel digi
     -o identify-swd.tickwave
 ```
 
-Before it keeps the recording, the command checks every edge and sample of it against the capture.
-Then look at it in your browser:
+If you want to be sure of it before you delete the capture, `tickwave verify identify-swd.tickwave
+--against identify-swd/` compares the two, edge by edge. Now look at it in your browser:
 
 ```sh
 tickwave open identify-swd.tickwave
