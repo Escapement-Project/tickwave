@@ -1491,11 +1491,9 @@ impl Session {
     }
 
     /// Whether the window last asked for, zoomed out, counts analysis `a`'s items rather than
-    /// holding them. False for an analysis not held, which a request that crosses a change of
-    /// recipe may name.
+    /// holding them.
     fn counted(&self, a: usize) -> bool {
-        let asked = self.asked.as_ref().filter(|_| a < self.running.lanes.len());
-        asked.is_some_and(|(asked, _)| {
+        self.asked.as_ref().is_some_and(|(asked, _)| {
             let w = &asked.window;
             self.running.source(a, w).counted(w, asked.width)
         })
@@ -1503,7 +1501,8 @@ impl Session {
 
     /// Rows `from..to` of analysis `a`'s List, its kinds `hidden` left out, or only the items
     /// holding a condition, the row of `item` where it lists it, and why it shows none where it
-    /// shows none (`says`): none while its store is still being read.
+    /// shows none (`says`): none while its store is still being read. An analysis no longer held
+    /// has none, and isn't being read: the page asks again while one is.
     /// With `span`, the rows of the span decoded for the List (`list_span`), while it is listed.
     pub fn list(
         &self,
@@ -1515,12 +1514,14 @@ impl Session {
         span: bool,
     ) -> Json {
         let r = &self.running;
-        let reading = json!({
-            "reading": true, "total": 0, "rows": [], "row": null, "header": null,
-            "says": list_empty(false, 0, span, false),
-        });
+        let none = |reading: bool| {
+            json!({
+                "reading": reading, "total": 0, "rows": [], "row": null, "header": null,
+                "says": list_empty(!reading, 0, span, false),
+            })
+        };
         let Some(lane) = r.lanes.get(a) else {
-            return reading;
+            return none(false);
         };
         let read = match span {
             true => {
@@ -1528,12 +1529,9 @@ impl Session {
             }
             false => (self.indexes.get(a)).map(|i| (i, r.source(a, &self.window_asked()).items)),
         };
-        let Some((index, items)) = read else {
-            return reading;
+        let Some((index, items)) = read.filter(|(index, _)| index.read()) else {
+            return none(true);
         };
-        if !index.read() {
-            return reading;
-        }
         let hidden: Vec<KindId> = hidden.iter().map(|&k| KindId(k)).collect();
         let mut shown = index.shown(&hidden, conditions);
         if !span {
@@ -1575,17 +1573,24 @@ impl Session {
 
     /// Lines `from..to` of the text of analysis `a`'s items of kind `kind`, each with its start on the axis and as a time,
     /// and the item each character came from, and why it shows none where it shows none
-    /// (`says`): none while its store is still being read. `counted` where the window counts its
+    /// (`says`): none while its store is still being read, and an analysis no longer held is
+    /// answered as `list` answers it. `counted` where the window counts its
     /// items: the lines are then those of the window last decoded for the Text (`list_span`), and
     /// until that is read, `says` how far it has come, none where it wasn't asked for.
     pub fn text(&self, a: usize, kind: u16, lines: Range<usize>, columns: usize) -> Json {
         let r = &self.running;
+        let Some(lane) = r.lanes.get(a) else {
+            return json!({
+                "reading": false, "counted": false, "total": 0, "lines": [],
+                "says": text_empty(true, 0),
+            });
+        };
         let counted = self.counted(a);
         let index = match counted {
             true => self.spanned(SpanFor::Text, a),
             false => self.indexes.get(a),
         };
-        let (Some(read), Some(lane)) = (index.filter(|i| i.read()), r.lanes.get(a)) else {
+        let Some(read) = index.filter(|i| i.read()) else {
             let (refused, says) = match (counted, index) {
                 (false, _) => (false, text_empty(false, 0).map(str::to_owned)),
                 (true, None) => (false, None),

@@ -1021,33 +1021,28 @@ fn without_its_second() -> Session {
 /// The places no analysis is at once the second has gone.
 const GONE: [usize; 2] = [1, usize::MAX];
 
+/// Nothing is being read there: a panel that asks again while something is would never rest.
 #[test]
-fn the_text_of_an_analysis_no_longer_held_reads_as_its_list_does() {
-    let s = without_its_second();
-    for a in GONE {
-        let (text, list) = (
-            s.text(a, 0, 0..10, 0),
-            s.list(a, &[], false, 0..10, None, false),
-        );
-        let nothing = |v: &Value| (v["reading"].clone(), v["total"].clone(), v["says"].clone());
-        assert_eq!(nothing(&text), nothing(&list), "{a}");
-        assert_eq!(
-            (&text["reading"], &text["lines"]),
-            (&json!(true), &json!([]))
-        );
-        assert_eq!(text["counted"], false, "nothing asks for its window");
-    }
-}
-
-#[test]
-fn the_list_of_an_analysis_no_longer_held_is_still_read() {
+fn an_analysis_no_longer_held_lists_nothing_and_has_no_text() {
     let s = without_its_second();
     for (a, span) in GONE.into_iter().flat_map(|a| [(a, false), (a, true)]) {
         let list = s.list(a, &[0, 99], true, 0..10, None, span);
         assert_eq!(
-            (&list["reading"], &list["rows"]),
-            (&json!(true), &json!([]))
+            (&list["reading"], &list["total"], &list["rows"]),
+            (&json!(false), &json!(0), &json!([])),
+            "{a}"
         );
+        assert!(list["says"].is_string(), "{a}: {list}");
+    }
+    for a in GONE {
+        let text = s.text(a, 0, 0..10, 0);
+        assert_eq!(
+            (&text["reading"], &text["total"], &text["lines"]),
+            (&json!(false), &json!(0), &json!([])),
+            "{a}"
+        );
+        assert_eq!(text["says"], "No text here.", "{a}");
+        assert_eq!(text["counted"], false, "nothing asks for its window");
     }
 }
 
@@ -4313,7 +4308,7 @@ fn the_list_lists_a_span_decoded_for_it_whatever_the_window() {
     assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
     // An analysis there is none of: nothing listed, either way.
     for span in [false, true] {
-        assert_eq!(s.list(9, &[], false, 0..1, None, span)["reading"], true);
+        assert_eq!(s.list(9, &[], false, 0..1, None, span)["reading"], false);
     }
 }
 
