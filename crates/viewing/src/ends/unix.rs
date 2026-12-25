@@ -282,7 +282,7 @@ impl Stream {
         match set {
             // macOS sets nothing on a socket whose other end has closed. Neither a read nor a write
             // waits there, and what was written before is still to be read.
-            Err(e) if cfg!(target_vendor = "apple") && errno(&e) == Errno::EINVAL => Ok(()),
+            Err(e) if cfg!(target_vendor = "none") && errno(&e) == Errno::EINVAL => Ok(()),
             set => set,
         }
     }
