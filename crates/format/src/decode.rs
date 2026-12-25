@@ -2806,6 +2806,46 @@ fn ticks(n: usize) -> Result<Vec<i64>, Result<DecodeError, &'static str>> {
     Ok(v)
 }
 
+/// How many intervals `digital_edges_in` takes together where each is a byte, and the bits that say
+/// one of them isn't.
+const SHORT: usize = 8;
+const LONG: u64 = 0x8080_8080_8080_8080;
+
+const PAST: &str = "an edge lies past source tick 2^53";
+const CUT: &str = "an interval is cut short";
+
+/// Adds to `out` the next `n` edges of `section` from `at` on, an interval at a time, the first
+/// after `k`. Gives the last one's tick. Apart from its caller, whose loop over bytes would
+/// otherwise cost this one a few instructions an edge.
+#[inline]
+fn one_by_one(
+    section: &[u8],
+    at: &mut usize,
+    mut k: u64,
+    (step, most): (u64, u64),
+    n: usize,
+    out: &mut Vec<i64>,
+) -> Result<u64, &'static str> {
+    if step == 1 {
+        // Most sections: no multiply on the per-edge path.
+        for _ in 0..n {
+            let interval = get_uleb(section, at).ok_or(CUT)?;
+            k = k.checked_add(interval).ok_or(PAST)?;
+            out.push(k as i64);
+        }
+        return Ok(k);
+    }
+    for _ in 0..n {
+        let interval = get_uleb(section, at).ok_or(CUT)?;
+        if interval > most {
+            return Err(PAST);
+        }
+        k = k.checked_add(interval * step).ok_or(PAST)?;
+        out.push(k as i64);
+    }
+    Ok(k)
+}
+
 /// `digital_edges`, a format error as `Err(Err(message))`.
 #[allow(clippy::type_complexity)]
 fn digital_edges_in(
@@ -2834,7 +2874,6 @@ fn digital_edges_in(
     }
     let first = get_uleb(section, &mut at).ok_or(Err("the first edge is cut short"))?;
     let limit = JSON_SAFE;
-    const PAST: &str = "an edge lies past source tick 2^53";
     let past = || Err(PAST);
     if first >= limit {
         return Err(past());
@@ -2843,26 +2882,31 @@ fn digital_edges_in(
     let mut k = first;
     out.push(k as i64);
     let lo = first as i64;
-    let cut = || Err("an interval is cut short");
-    if step == 1 {
-        // Most sections: no multiply on the per-edge path.
-        for _ in 1..count {
-            let interval = get_uleb(section, &mut at).ok_or_else(cut)?;
-            k = k.checked_add(interval).ok_or_else(past)?;
-            out.push(k as i64);
+    // Eight intervals of a byte each come to less than 2^10 steps, so at a step and a place this
+    // small neither the products nor the sums overflow.
+    let small = step < 1 << 32;
+    // An interval of more steps ends past the limit, and the rest can't overflow. In WASM a
+    // `checked_mul` of 64 bits is a call for each edge.
+    let most = limit / step;
+    while out.len() < count {
+        let left = count - out.len();
+        if small
+            && left >= SHORT
+            && k < limit
+            && let Some(bytes) = section[at..].first_chunk::<SHORT>()
+            && u64::from_le_bytes(*bytes) & LONG == 0
+        {
+            // Most intervals: a byte each, taken together with one check for all of them.
+            let edges: [i64; SHORT] = std::array::from_fn(|i| {
+                k += u64::from(bytes[i]) * step;
+                k as i64
+            });
+            out.extend_from_slice(&edges);
+            at += SHORT;
+            continue;
         }
-    } else {
-        // An interval of more steps ends past the limit, and the rest can't overflow. In WASM a
-        // `checked_mul` of 64 bits is a call for each edge.
-        let most = limit / step;
-        for _ in 1..count {
-            let interval = get_uleb(section, &mut at).ok_or_else(cut)?;
-            if interval > most {
-                return Err(past());
-            }
-            k = k.checked_add(interval * step).ok_or_else(past)?;
-            out.push(k as i64);
-        }
+        let n = left.min(SHORT);
+        k = one_by_one(section, &mut at, k, (step, most), n, &mut out).map_err(Err)?;
     }
     // The edges ascend, so the last is the one past the limit if any is.
     if k >= limit {
@@ -3168,5 +3212,93 @@ mod tests {
             .expect_err("refused")
             .to_string();
         assert!(err.contains("outside its channel's start and end"), "{err}");
+    }
+
+    /// `digital_edges`'s ticks for an identity map, or its error, an interval at a time.
+    fn edges_one_by_one(section: &[u8], count: usize) -> Result<Vec<i64>, String> {
+        let past = || "an edge lies past source tick 2^53".to_owned();
+        let mut at = 0;
+        let step = get_uleb(section, &mut at).unwrap();
+        let mut k = get_uleb(section, &mut at).unwrap();
+        let mut out = vec![k as i64];
+        for _ in 1..count {
+            let interval =
+                get_uleb(section, &mut at).ok_or_else(|| "an interval is cut short".to_owned())?;
+            // At a step of 1 the interval is held to the sum alone.
+            if step > 1 && interval > JSON_SAFE / step {
+                return Err(past());
+            }
+            k = (interval.checked_mul(step))
+                .and_then(|d| k.checked_add(d))
+                .ok_or_else(past)?;
+            out.push(k as i64);
+        }
+        if k >= JSON_SAFE {
+            return Err(past());
+        }
+        if at != section.len() {
+            return Err("bytes follow the last edge".to_owned());
+        }
+        Ok(out)
+    }
+
+    /// Intervals of one byte and of more in every mix, at steps and first edges up to where a sum
+    /// passes 2^53 and 2^64, whole, cut short and with a byte too many.
+    #[test]
+    fn edges_read_together_are_those_read_one_by_one() {
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut below = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        let (mut read, mut refused) = (0, 0);
+        for _ in 0..20_000 {
+            let count = 1 + below(70) as usize;
+            let step = match below(4) {
+                0 => 1,
+                1 => 1 + below(1000),
+                2 => (1 << 32) - 2 + below(4),
+                _ => 1 << below(64),
+            };
+            let first = match below(3) {
+                0 => JSON_SAFE - 1 - below(20_000),
+                _ => below(1 << 20),
+            };
+            let long = [0, 2, 20][below(3) as usize];
+            let mut values = vec![step, first];
+            for _ in 1..count {
+                values.push(match long > 0 && below(long) == 0 {
+                    true => 1 << below(64),
+                    false => below(128),
+                });
+            }
+            let mut section = uleb(&values);
+            match below(6) {
+                0 => section.push(below(256) as u8),
+                1 => section.truncate(section.len() - below(12).min(count as u64 / 2) as usize),
+                _ => {}
+            }
+            // As `digital_edges` refuses it before it reads an interval.
+            if count >= section.len() {
+                continue;
+            }
+            let all = i64::MIN..i64::MAX;
+            let got = digital_edges(&section, count, &Mapping::IDENTITY, all.clone(), all)
+                .map(|(edges, _)| edges);
+            match (got, edges_one_by_one(&section, count)) {
+                (Ok(got), Ok(want)) => {
+                    assert_eq!(got, want, "{values:?}");
+                    read += 1;
+                }
+                (Err(DecodeError::Corrupt(got)), Err(want)) => {
+                    assert_eq!(got, want, "{values:?}");
+                    refused += 1;
+                }
+                (got, want) => panic!("{got:?}, not {want:?}: {values:?}"),
+            }
+        }
+        assert!(read > 5000 && refused > 5000, "{read} read, {refused} not");
     }
 }

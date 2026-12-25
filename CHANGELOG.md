@@ -250,6 +250,9 @@ the names have more room, up to two fifths of the width, so an overlaid row's ke
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
 
+In the native viewer, the decoders you add to a merge before you save it go into the recording Save
+writes. They were lost, and nothing said so.
+
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.
 
@@ -822,6 +825,10 @@ A conversion, a merge, a `repair` or a `recut` says in one line what it made: ho
 long, and the file's size. No command's lines have the time, `INFO` and the program's name in front,
 and a line that warns starts with "Warning:". `-v` or `--verbose` puts them back, and adds the
 blocks, the content id and how long it took. Standard output is as it was.
+
+Long digital channels read faster, in both viewers and on the command line. In the native viewer and
+on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an
+analog channel drawn as a line.
 
 ## v0.3.0
 
