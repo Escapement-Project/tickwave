@@ -106,8 +106,8 @@ test("a pulse whose edges lie past the data drawn is measured once the pointer r
     await settle(view);
     const [top, bottom] = await rowSpan(view, row);
     await page.mouse.move(await xOf(view, (start + end) / 2), (top + bottom) / 2);
-    await expect(probe(view)).toHaveText(/measuring…/);
-    await expect(probe(view)).not.toHaveText(/measuring…/, { timeout: 10_000 });
+    // It may say first that it's measuring: not where a frame takes longer than the pointer's rest.
+    await expect(probe(view)).toHaveText(/\d\s[µm]s/, { timeout: 10_000 });
     return read(view);
   };
   // 100 ns of SWDIO's 4.494 µs high pulse.
