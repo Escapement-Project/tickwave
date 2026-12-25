@@ -145,7 +145,9 @@ rerun.
 
 A field can be spanned, covering part of its item's time, as a transfer's acknowledge and data do. A
 spanned field may name the role that drives the line through it. A sequence holds the elements an
-item is made of, such as the bits of a scan, each with the tick it was sampled at. A part that a
+item is made of, such as the bits of a scan, each with the tick it was sampled at. An element is a
+bit, a name from a list, or what up to 8 lines held at one clock, which a view writes in hex
+(`ElementType::Lines`). On a wider bus each clock is a word, so give each an item. A part that a
 citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent.
 
 A kind names the row of its analysis's track that its items draw in, and how many of them may

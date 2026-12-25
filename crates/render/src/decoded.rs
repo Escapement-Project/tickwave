@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry, Stop};
-use escapement_tickwave_decode::{Item, Schema, SeqId, Tick};
+use escapement_tickwave_decode::{ElementType, Item, Schema, SeqId, Tick};
 use escapement_tickwave_present::decoding::cite::{Aliased, Cited};
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, DecodeOptions, Lane, Running, Source,
@@ -505,14 +505,16 @@ fn parts_of(
                 .filter(|&d| d < schema.roles.len());
             let name = kind.and_then(|k| k.fields.get(usize::from(f.field.0)).map(|d| &d.name));
             let seq = kind.and_then(|k| {
-                (k.sequences.iter())
-                    .position(|q| Some(&q.name) == name)
-                    .map(|i| SeqId(i as u16))
+                (k.sequences.iter().enumerate())
+                    .find(|(_, q)| Some(&q.name) == name)
+                    .map(|(i, q)| (SeqId(i as u16), &q.element))
             });
-            let elements = seq.map_or(&[][..], |q| item.seq(q));
-            let shown = every_cell(elements, map, |w| w / per >= bit).then(|| {
+            let elements = seq.map_or(&[][..], |(q, _)| item.seq(q));
+            let of = seq.map_or(&ElementType::Bit, |(_, of)| of);
+            let cell = bit * f64::from(of.digits(elements));
+            let shown = every_cell(elements, map, |w| w / per >= cell).then(|| {
                 (elements.iter())
-                    .map(|e| (axis(e.cell.start), axis(e.cell.end), e.value.to_string()))
+                    .map(|e| (axis(e.cell.start), axis(e.cell.end), of.figure(e.value)))
                     .collect()
             });
             Some(Part {

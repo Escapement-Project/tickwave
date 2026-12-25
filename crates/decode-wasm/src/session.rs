@@ -8,7 +8,8 @@
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
-    AnalysisId, Decimal, Id, Item, KindId, Schema, SeqId, Setting, SettingDecl, SettingType, Tick,
+    AnalysisId, Decimal, ElementType, Id, Item, KindId, Schema, SeqId, Setting, SettingDecl,
+    SettingType, Tick,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
@@ -2142,15 +2143,17 @@ fn parts_of(schema: &Schema, map: &Mapping, item: &Item, per: f64, bit: f64) -> 
                 .filter(|&d| usize::from(d) < schema.roles.len());
             let name = kind.and_then(|k| k.fields.get(usize::from(f.field.0)).map(|d| &d.name));
             let seq = kind.and_then(|k| {
-                (k.sequences.iter())
-                    .position(|q| Some(&q.name) == name)
-                    .map(|i| SeqId(i as u16))
+                (k.sequences.iter().enumerate())
+                    .find(|(_, q)| Some(&q.name) == name)
+                    .map(|(i, q)| (SeqId(i as u16), &q.element))
             });
-            let elements = seq.map_or(&[][..], |q| item.seq(q));
+            let elements = seq.map_or(&[][..], |(q, _)| item.seq(q));
+            let of = seq.map_or(&ElementType::Bit, |(_, of)| of);
+            let cell = bit * f64::from(of.digits(elements));
             let shown: Option<Vec<Json>> =
-                every_cell(elements, map, |w| w / per >= bit).then(|| {
+                every_cell(elements, map, |w| w / per >= cell).then(|| {
                     (elements.iter())
-                        .map(|e| json!([axis(e.cell.start), axis(e.cell.end), e.value.to_string()]))
+                        .map(|e| json!([axis(e.cell.start), axis(e.cell.end), of.figure(e.value)]))
                         .collect()
                 });
             let part = json!({
@@ -2249,5 +2252,24 @@ mod tests {
             "8 points against 7.5"
         );
         assert_eq!(elements(2.5, 8.5), Json::Null);
+    }
+
+    /// Several lines at a clock are a hex digit for four of them, and take the room of two past that.
+    #[test]
+    fn a_part_on_several_lines_gives_each_clock_in_hex() {
+        let (_, mut item) = write();
+        let schema = Schema::new(vec![
+            KindDecl::new("transfer")
+                .with_fields(vec![FieldDecl::new("data", FieldType::Word { bits: 32 })])
+                .with_sequences(vec![SeqDecl::new("data", ElementType::Lines(8))]),
+        ]);
+        let first = |item: &Item, per: f64| {
+            parts_of(&schema, &Mapping::IDENTITY, item, per, 9.0)[0]["elements"][0][2].clone()
+        };
+        item.seqs[0].1[0].value = 0xC;
+        assert_eq!(first(&item, 2.0), "C");
+        item.seqs[0].1[0].value = 0xA5;
+        assert_eq!(first(&item, 2.0), Json::Null, "10 points for two digits");
+        assert_eq!(first(&item, 1.0), "A5");
     }
 }

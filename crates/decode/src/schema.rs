@@ -4,7 +4,7 @@
 //! every item against it.
 
 use crate::Mode;
-use crate::output::{FieldId, Id, KindId, LinkId, Ref, Value};
+use crate::output::{Element, FieldId, Id, KindId, LinkId, Ref, Value};
 use crate::store::Item;
 use std::{borrow::Cow, collections::HashSet, fmt};
 
@@ -688,8 +688,40 @@ pub enum FieldType {
 #[non_exhaustive]
 pub enum ElementType {
     Bit,
+    /// What so many lines held at one clock, the first line in the lowest bit, 1 to
+    /// [`Self::LINES_AT_MOST`] lines. On a wider bus each clock is a word, and so an item, of its own.
+    Lines(u8),
     /// An index into a declared list of at most 256 names, such as TAP states.
     Name(Vec<Name>),
+}
+
+impl ElementType {
+    /// The most lines an element holds the levels of.
+    pub const LINES_AT_MOST: u8 = 8;
+
+    /// The most an element's value may be.
+    pub(crate) fn most(&self) -> usize {
+        match self {
+            Self::Bit => 1,
+            Self::Lines(n) => (1 << (*n).min(Self::LINES_AT_MOST)) - 1,
+            Self::Name(names) => names.len().saturating_sub(1),
+        }
+    }
+
+    /// `value` as a view draws it in its cell: in hex for several lines, otherwise in decimal.
+    pub fn figure(&self, value: u8) -> String {
+        match self {
+            Self::Lines(_) => format!("{value:X}"),
+            _ => value.to_string(),
+        }
+    }
+
+    /// How many digits wide a view makes each cell of a sequence: 2 where a figure of several lines
+    /// takes two, 1 for anything else.
+    pub fn digits(&self, elements: &[Element]) -> u8 {
+        let two = matches!(self, Self::Lines(_)) && elements.iter().any(|e| e.value > 0xF);
+        1 + u8::from(two)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1532,6 +1564,16 @@ pub enum SchemaError {
     RowLanes(usize),
     #[error("role {0} is declared twice")]
     DuplicateRole(Name),
+    #[error(
+        "kind {kind}'s sequence {sequence} has {lines} lines an element, and an element holds 1 to \
+         {}: on a wider bus, give each clock's word an item of its own",
+        ElementType::LINES_AT_MOST
+    )]
+    ElementLines {
+        kind: Name,
+        sequence: Name,
+        lines: u8,
+    },
     #[error("port {0} is declared twice")]
     DuplicatePort(Name),
     #[error("lines {0}: its counts don't rise to as many as its ports, or its ports were replaced")]
@@ -2016,6 +2058,15 @@ impl Schema {
             }
             if let ElementType::Name(list) = &s.element {
                 name_list(list, MAX_LIST, &k.name, &s.name)?;
+            }
+            if let ElementType::Lines(lines) = s.element
+                && !(1..=ElementType::LINES_AT_MOST).contains(&lines)
+            {
+                return Err(SchemaError::ElementLines {
+                    kind: k.name.clone(),
+                    sequence: s.name.clone(),
+                    lines,
+                });
             }
         }
         let mut parents = vec![];

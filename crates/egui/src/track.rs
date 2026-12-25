@@ -16,7 +16,7 @@
 //! nothing in it is left bare, so the three differ without hue.
 
 use egui::{Align2, CursorIcon, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2};
-use escapement_tickwave_decode::{Element, Id, Item, Schema, Span, Tick};
+use escapement_tickwave_decode::{Element, ElementType, Id, Item, Schema, SeqId, Span, Tick};
 use escapement_tickwave_present as present;
 use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::Role;
@@ -942,12 +942,13 @@ impl Track<'_> {
             // The sequence named as the field holds its bits.
             let name = kind.and_then(|k| k.fields.get(usize::from(f.field.0)).map(|d| &d.name));
             let seq = kind.and_then(|k| {
-                (k.sequences.iter())
-                    .position(|q| Some(&q.name) == name)
-                    .map(|i| escapement_tickwave_decode::SeqId(i as u16))
+                (k.sequences.iter().enumerate())
+                    .find(|(_, q)| Some(&q.name) == name)
+                    .map(|(i, q)| (SeqId(i as u16), &q.element))
             });
-            let elements: &[Element] = seq.map_or(&[], |q| item.seq(q));
-            let bit = least.bit(&p.figures);
+            let elements: &[Element] = seq.map_or(&[], |(q, _)| item.seq(q));
+            let of = seq.map_or(&ElementType::Bit, |(_, of)| of);
+            let bit = least.bit(&p.figures) * f32::from(of.digits(elements));
             if present::every_cell(elements, &self.map, |w| (w / s.per) as f32 >= bit) {
                 for e in elements {
                     let (a, b) = (s.x(axis(e.cell.start)), s.x(axis(e.cell.end)));
@@ -963,7 +964,7 @@ impl Track<'_> {
                     ));
                     let galley =
                         ui.painter()
-                            .layout_no_wrap(e.value.to_string(), p.figures.clone(), p.ink);
+                            .layout_no_wrap(of.figure(e.value), p.figures.clone(), p.ink);
                     let at = pos2(
                         (a + b) / 2.0 - galley.size().x / 2.0,
                         row.center().y - galley.size().y / 2.0,

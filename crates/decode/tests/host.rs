@@ -173,6 +173,16 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
         ),
         (
             schema(vec![
+                KindDecl::new("k").with_sequences(vec![seq("s", ElementType::Lines(16))]),
+            ]),
+            SchemaError::ElementLines {
+                kind: name("k"),
+                sequence: name("s"),
+                lines: 16,
+            },
+        ),
+        (
+            schema(vec![
                 KindDecl::new("k").with_sequences(vec![seq("s", ElementType::Name(vec![]))]),
             ]),
             SchemaError::EmptyNames {

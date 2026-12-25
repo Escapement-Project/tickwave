@@ -5,18 +5,18 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    BindError, Bound, Cut, Definition, Edge, EdgeDecoder, Factory, FieldType, Host, InputSpec,
-    KindDecl, KindId, LineSet, LinesDecl, LinesId, Out, PortDecl, Refusal, Schema, SchemaError,
-    Source, SourceError, Tick, Val, Value, Window, field, name,
+    BindError, Bound, Cut, Definition, Edge, EdgeDecoder, Element, ElementType, Factory, FieldType,
+    Host, InputSpec, KindDecl, KindId, LineSet, LinesDecl, LinesId, Out, PortDecl, Refusal, Schema,
+    SchemaError, SeqId, Source, SourceError, Span, Tick, Val, Value, Window, field, name, seq,
 };
 
 const STROBE: u8 = 0;
 const DATA: LinesId = LinesId(0);
 
-/// A bus read at each rise of its strobe.
-struct Strobed(LineSet);
+/// A bus read at each rise of its strobe, its lines there an element of `ROW` lines.
+struct Strobed<const ROW: u8>(LineSet);
 
-impl EdgeDecoder for Strobed {
+impl<const ROW: u8> EdgeDecoder for Strobed<ROW> {
     type State = ();
 
     fn definition() -> Definition {
@@ -24,6 +24,7 @@ impl EdgeDecoder for Strobed {
             field("value", FieldType::Word { bits: 16 }),
             field("lines", FieldType::Word { bits: 8 }),
         ]);
+        let word = word.with_sequences(vec![seq("value", ElementType::Lines(ROW))]);
         Definition::new("strobed", 1, Schema::new(vec![word]))
             .with_ports([PortDecl::new("WR")])
             .with_optional_ports([PortDecl::new("CS")])
@@ -41,6 +42,19 @@ impl EdgeDecoder for Strobed {
             let mut word = out.item(KindId(0), e.at);
             word.set(V, Val::Word(e.all_before(self.0)));
             word.set(N, Val::Word(self.0.count().into()));
+            let cell = Span {
+                start: e.at,
+                end: e.at,
+            };
+            let value = e.all_before(self.0) as u8;
+            word.elements(
+                SeqId(0),
+                [Element {
+                    at: e.at,
+                    cell,
+                    value,
+                }],
+            );
             word.close(e.at);
         }
     }
@@ -164,7 +178,13 @@ fn ports(data: &[u8]) -> Vec<bool> {
 fn refused(data: &[u8]) -> Option<String> {
     let mut h = Host::default();
     let input = on_wire(Nothing(ports(data), None));
-    match h.add(name("bus"), Factory::edges::<Strobed>(), input, &[], all()) {
+    match h.add(
+        name("bus"),
+        Factory::edges::<Strobed<8>>(),
+        input,
+        &[],
+        all(),
+    ) {
         Ok(_) => None,
         Err(e @ (BindError::Lines(_) | BindError::Unbound(_))) => Some(e.to_string()),
         Err(e) => panic!("{e}"),
@@ -196,17 +216,23 @@ fn a_run_takes_its_counts_and_no_other() {
 #[test]
 fn a_decoder_reads_its_lines_as_a_number() {
     for count in [1_u8, 2, 4, 8] {
-        let words = vec![0xA5, 0x00, 0xFF, 0x3C, 0x81];
+        let words = [0xA5, 0x00, 0xFF, 0x3C, 0x81];
         let source = Words {
             ports: ports(&(0..count).collect::<Vec<_>>()),
-            words: words.clone(),
+            words: words.to_vec(),
         };
         let mut h = Host::default();
         let input = InputSpec::Wire {
             source: Box::new(source),
             local: None,
         };
-        let a = h.add(name("bus"), Factory::edges::<Strobed>(), input, &[], all());
+        let a = h.add(
+            name("bus"),
+            Factory::edges::<Strobed<8>>(),
+            input,
+            &[],
+            all(),
+        );
         let a = a.unwrap();
         h.run_until(|_| false).unwrap();
         let mask = (1_u64 << count) - 1;
@@ -220,7 +246,56 @@ fn a_decoder_reads_its_lines_as_a_number() {
             })
             .collect();
         assert_eq!(got, want, "{count} lines");
+        let rows = (h.store(a).items().values()).map(|i| i.seq(SeqId(0))[0].value);
+        assert_eq!(rows.collect::<Vec<_>>(), words.map(|w| w & mask as u8));
     }
+}
+
+/// An element holds no more than its lines do: `0x81` is refused of four, and `0xC` isn't.
+#[test]
+fn an_element_of_several_lines_holds_what_they_do() {
+    let mut h = Host::default();
+    let input = InputSpec::Wire {
+        source: Box::new(Words {
+            ports: ports(&[0, 1, 2, 3, 4, 5, 6, 7]),
+            words: vec![0xC, 0xF, 0x81, 0x1],
+        }),
+        local: None,
+    };
+    let a = h.add(
+        name("bus"),
+        Factory::edges::<Strobed<4>>(),
+        input,
+        &[],
+        all(),
+    );
+    let a = a.unwrap();
+    h.run_until(|_| false).unwrap();
+    assert_eq!(h.store(a).items().len(), 2);
+    let stopped = h.stopped(a).unwrap();
+    assert_eq!(
+        (stopped.at, stopped.why.to_string().as_str()),
+        (28, "item 0:28: KindId(0)'s sequence 0 has no element 129")
+    );
+    let four = ElementType::Lines(4);
+    assert_eq!(
+        (four.figure(0xC), ElementType::Bit.figure(1)),
+        ("C".to_owned(), "1".to_owned())
+    );
+    let said = Definition::new(
+        "wide",
+        1,
+        Schema::new(vec![
+            KindDecl::new("word").with_sequences(vec![seq("data", ElementType::Lines(16))]),
+        ]),
+    );
+    let input = on_wire(Nothing(vec![], None));
+    let e = swallow(&mut h, "wide", said.into(), input, &[]).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "kind word's sequence data has 16 lines an element, and an element holds 1 to 8: on a \
+         wider bus, give each clock's word an item of its own"
+    );
 }
 
 #[test]

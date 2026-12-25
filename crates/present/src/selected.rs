@@ -242,7 +242,7 @@ pub fn part_elements(
                 ElementType::Name(names) => names
                     .get(usize::from(e.value))
                     .map_or_else(|| "?".to_owned(), |v| v.to_string()),
-                _ => e.value.to_string(),
+                of => of.figure(e.value),
             };
             // From the part's start, which the section's line gives in full.
             let at = match f.span {
@@ -347,6 +347,12 @@ mod tests {
         let (elements, _) = part_elements(&schema, &map, ns, &i, &i.fields[0]);
         let times: Vec<&str> = elements.iter().map(|e| e.2.as_str()).collect();
         assert_eq!(times, ["\u{2212}999.9\u{a0}ns", "+999.9\u{a0}ns"]);
+        let mut wide = schema;
+        wide.kinds[0].sequences[0].element = ElementType::Lines(8);
+        i.seqs[0].1[0].value = 0xA5;
+        let (elements, _) = part_elements(&wide, &map, ns, &i, &i.fields[0]);
+        let values: Vec<&str> = elements.iter().map(|e| e.1.as_str()).collect();
+        assert_eq!(values, ["A5", "1"], "several lines in hex");
     }
 
     /// An item is cited by its analysis's id and read as by its name; a link to the analysis it is
