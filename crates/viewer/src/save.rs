@@ -25,7 +25,7 @@ use escapement_tickwave_import::saleae::SampleRate;
 use crate::annotation_bundle;
 use crate::capture::Capture;
 use crate::capture_words::{failed, merge_report, stored, took};
-use crate::carry::{self, Axis, Kept, Note, Opens, Saved};
+use crate::carry::{self, Axis, Carried, Kept, Note, Opens, Saved};
 use crate::convert::Progress;
 use crate::merge::Input;
 use crate::sidecar::Sidecar;
@@ -250,11 +250,13 @@ fn refuse_read<'a>(
     }
 }
 
-/// What a merge's Save writes: `inputs` merged with `settings` at `destination`, to open as `opens`
-/// says.
+/// What a merge's Save writes: `inputs` merged with `settings` at `destination`, with the decoders on
+/// it, to open as `opens` says.
 pub struct MergePlan {
     pub inputs: Vec<Input>,
     pub settings: merge::Settings,
+    /// The decoders on the merge, by the names Save gives its channels.
+    pub decoders: Carried,
     pub opens: Opens,
     pub destination: PathBuf,
 }
@@ -272,6 +274,7 @@ pub fn save_merge(
     let MergePlan {
         inputs,
         settings,
+        decoders,
         opens,
         destination,
     } = plan;
@@ -307,25 +310,37 @@ pub fn save_merge(
         let files = annotation_bundle::files(&*bytes, &footer).map_err(|e| could_not(&e))?;
         (footer.header, files)
     };
-    let mut carried = None;
-    match opens.stored(&header) {
-        Some((op, said)) => {
-            let path = Sidecar::adjacent(&destination);
-            let sidecar = match files {
-                Some(files) => Sidecar::from_bundle(path, files)?,
-                None => Sidecar {
-                    hand: new_sidecar(&header, &name)?,
-                    path,
-                    files: Vec::new(),
-                },
-            };
-            let hand = edit::edit(&sidecar.hand, &op).map_err(|e| could_not(&e))?;
-            let files = sidecar.bundle_files(hand);
-            let bundled = with_files(&written, &destination, &header, files)?;
-            bundled.place().map_err(|e| could_not(&e))?;
-            carried = Some(said);
-        }
-        None => out.place().map_err(|e| could_not(&e))?,
+    let mut said: Vec<String> = Vec::new();
+    let mut ops = Vec::new();
+    if !decoders.decode.is_empty() {
+        ops.push(Op::Decode {
+            recipe: Some(annotations::recipe_text(&decoders.decode).map_err(|e| could_not(&e))?),
+            tables: None,
+        });
+    }
+    said.extend(carry::carried_text(&decoders, "merge"));
+    if let Some((op, words)) = opens.stored(&header) {
+        ops.push(op);
+        said.push(words);
+    }
+    if ops.is_empty() {
+        out.place().map_err(|e| could_not(&e))?;
+    } else {
+        let path = Sidecar::adjacent(&destination);
+        let sidecar = match files {
+            Some(files) => Sidecar::from_bundle(path, files)?,
+            None => Sidecar {
+                hand: new_sidecar(&header, &name)?,
+                path,
+                files: Vec::new(),
+            },
+        };
+        let hand = (ops.iter())
+            .try_fold(sidecar.hand.clone(), |hand, op| edit::edit(&hand, op))
+            .map_err(|e| could_not(&e))?;
+        let files = sidecar.bundle_files(hand);
+        let bundled = with_files(&written, &destination, &header, files)?;
+        bundled.place().map_err(|e| could_not(&e))?;
     }
     let capture =
         Capture::open_source(ctx, Source::File(destination), None).map_err(|f| f.words())?;
@@ -334,7 +349,7 @@ pub fn save_merge(
         capture,
         took: took(size, started.elapsed().as_secs_f64(), true),
         stored: merge_report(&report),
-        carried,
+        carried: (!said.is_empty()).then(|| said.join(" ")),
     })
 }
 
@@ -420,7 +435,7 @@ fn carried(
         length: header.length,
     };
     let c = carry::carry(&notes, &tables, &saved);
-    let said = carry::carried_text(&c);
+    let said = carry::carried_text(&c, "capture");
     if c.fields.is_empty() && c.decode.is_empty() {
         return Ok((None, said));
     }

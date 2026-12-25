@@ -71,7 +71,7 @@ fn channel(app: &App, name: &str) -> usize {
 }
 
 /// Copies of identify-swd and the energy fixture, identify-swd shown and the energy fixture added.
-fn merging(ctx: &Context) -> (tempfile::TempDir, App) {
+pub(super) fn merging(ctx: &Context) -> (tempfile::TempDir, App) {
     let dir = copies(&[
         ("identify-swd.tickwave", "identify-swd.tickwave"),
         ("energy.tickwave", "energy.tickwave"),
@@ -840,6 +840,7 @@ fn save_takes_each_time_on_its_own_ticks() {
     let plan = crate::save::MergePlan {
         inputs: merging.inputs.clone(),
         settings,
+        decoders: crate::carry::Carried::default(),
         opens: crate::carry::Opens::default(),
         destination: dir.path().join("moved.tickwave"),
     };
@@ -888,6 +889,41 @@ fn a_saved_merge_opens_as_the_view_stood() {
     assert!(nodes.iter().any(|(l, _)| l.contains(said)), "{nodes:?}");
 }
 
+/// A merge's Save keeps the decoders on it, each reading its channels by the names Save gives them,
+/// but one whose channel Save leaves out.
+#[test]
+fn a_merges_save_keeps_the_decoders_on_it() {
+    let ctx = desktop_context();
+    let (dir, mut app) = merging(&ctx);
+    crate::testing::set_save_to(&ctx, dir.path().join("decoded.tickwave"));
+    typed(&mut app, &ctx, "Name for SWCLK", "clk");
+    let clock = |channel: &str| {
+        format!(
+            "[[decode]]\nid = \"{channel}\"\ndecoder = \"clock\"\nversion = 1\ninputs = {{ clock = \"{channel}\" }}\n"
+        )
+    };
+    let recipe = clock("SWCLK") + &clock("SWDIO");
+    let recipe = escapement_tickwave_decode::recipe::Recipe::parse(&recipe).unwrap();
+    (app.capture.as_mut().unwrap()).decode_with(&ctx, recipe);
+    press(&mut app, &ctx, "Take SWDIO");
+    press(&mut app, &ctx, "Save identify-swd+energy.tickwave");
+    run_until(&mut app, &ctx, SIZE, "the save", |app| {
+        app.capture.as_ref().unwrap().stage.saved().is_some()
+    });
+    settled(&mut app, &ctx, "the saved merge");
+    let capture = app.capture.as_ref().unwrap();
+    let (decode, ..) = capture.decoding().expect("the saved merge decodes");
+    let tables = decode.recipe().to_tables();
+    let read: Vec<_> = (tables.iter())
+        .map(|t| (&*t.id, serde_json::to_value(&t.inputs).unwrap()))
+        .collect();
+    assert_eq!(read, [("SWCLK", serde_json::json!({ "clock": "clk" }))]);
+    let said =
+        "The recording holds 1 decoder from the merge. Left out: 1 decoder on channels not kept.";
+    let nodes = quiet(&mut app, &ctx);
+    assert!(nodes.iter().any(|(l, _)| l.contains(said)), "{nodes:?}");
+}
+
 /// A merge's Save over one of its recordings is refused in the bar's words, and they stay.
 #[test]
 fn a_merges_save_over_an_input_is_refused() {
@@ -925,6 +961,7 @@ fn a_merges_save_cancelled_at_its_end_places_nothing() {
     let plan = crate::save::MergePlan {
         inputs: merging.inputs.clone(),
         settings,
+        decoders: crate::carry::Carried::default(),
         opens: crate::carry::Opens::default(),
         destination: to.clone(),
     };

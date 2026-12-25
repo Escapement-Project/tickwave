@@ -905,6 +905,7 @@ fn a_table_the_page_cant_run_outlives_a_change_of_the_others() {
              no decoder of that name"
         ])
     );
+    assert_eq!(a["leftOutIds"], json!(["swo"]));
     let recorded = |a: &Value| {
         assert_eq!(a["analyses"][0]["held"], true, "from the record");
         assert_eq!(a["analyses"][0]["record"], "decode record: in use");

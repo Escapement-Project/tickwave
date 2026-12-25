@@ -28,7 +28,7 @@ reader's computer.
 | `crates/format` | the `.tickwave` recording format: encoding, decoding, the block index, and the sidecar annotations' resolver |
 | `crates/import` | readers for Saleae Logic 2's binary export, sigrok session files, VCD and CSV, the conversion and the merge the CLI, the browser and the native viewer share, and the repair the CLI and the native viewer share |
 | `crates/files` | how the CLI and the native viewer write a file: whole or not at all, through a link, with the permissions of the file it replaces |
-| `crates/cli` | `tickwave`, the command-line converter: convert, merge, describe, open, verify, check, bundle, decode, render, chart, repair and re-cut |
+| `crates/cli` | `tickwave`, the command-line converter: convert, merge, describe, open, read an open viewer, verify, check, bundle, decode, render, chart, repair and re-cut |
 | `crates/wasm` | what a page asks of a recording, for the browser: `crates/view`'s reads of a span and the annotations a file bundles, compiled to WASM |
 | `crates/convert-wasm` | the converter compiled to WASM, for the site's Open page |
 | `crates/decode-wasm` | protocol decoding compiled to WASM, for the browser's decode worker: a recording's analyses as `crates/present` runs them, read by byte range, answering a view's windows and its side panel, and folding its persistence views |
@@ -36,6 +36,7 @@ reader's computer.
 | `crates/egui` | the native renderer: draws analog traces, in rows of their own or overlaid, and digital lanes through `crates/view`, with an overview strip, and a sidecar's persistence views in their place. The `decode` feature adds protocol tracks and a panel for inspecting decoded items. |
 | `crates/render` | `tickwave render`'s drawing: a window of a recording, or one of its persistence views, laid out as the web view lays it out, through `crates/view` and `crates/present`, its text shaped in the site's fonts, written as an SVG or a PNG |
 | `crates/viewer` | `tickwave-viewer`, the native desktop app for opening captures |
+| `crates/viewing` | what an open viewer shows, told to a program of the same user that asks: the answer, the local socket or named pipe a viewer answers on, and the asking. The native viewer, `tickwave open` and `tickwave viewing` use it |
 | `crates/desktop` | the Escapement Project's face for its desktop apps, the native viewer and Verge: the design tokens, the fonts, egui's widgets set in them, following the desktop's day or night and reduced motion, and work and file dialogs that leave the window drawing |
 | `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |
 | `crates/decoders` | the reference protocol decoders, written against `crates/decode`'s contract alone: SWD, JTAG and cJTAG, with JTAG-DP, ADIv5 and MEM-AP stacked on them, SWD's sessions stacked on SWD, a UART's line, I2C, with SMBus stacked on it, a CAN bus, SPI, and a clock's sessions and bursts on any channel |

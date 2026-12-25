@@ -376,6 +376,7 @@ impl Session {
                 .map(|(table, name)| json!({"table": table, "name": name})),
             "differs": self.differs(),
             "leftOut": r.left_out().collect::<Vec<_>>(),
+            "leftOutIds": r.left_out_each().map(|(id, _)| id).collect::<Vec<_>>(),
             "recordingTables": !self.bound_recipe.analyses.is_empty(),
             "mine": self.mine.is_some(),
             "channels": r.channels,

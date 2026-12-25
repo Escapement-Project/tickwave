@@ -1,9 +1,10 @@
 # The test suites, on every push to main, every pull request and every group the merge queue tests:
 # the Rust workspace, the browser build with its unit and browser tests and the converter with its
-# viewer, each fuzz target over its seeds, and the copies of the design system's files. The web's
-# are several jobs, which share one build of the browser modules, the converter and the generated
-# fixtures, and `web` passes when each of them has. A release runs it first (release.yml). The unit
-# test that needs web/fixtures-local skips here, and the fuzz targets only replay their seeds.
+# viewer, the viewers' sockets on macOS and Windows, each fuzz target over its seeds, and the
+# copies of the design system's files. The web's are several jobs, which share one build of the
+# browser modules, the converter and the generated fixtures, and `web` passes when each of them has.
+# A release runs it first (release.yml). The unit test that needs web/fixtures-local skips here, and
+# the fuzz targets only replay their seeds.
 name: ci
 
 on:
@@ -245,6 +246,22 @@ jobs:
           jq -e 'all(. == "success")' <<< "$RESULTS"
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
+
+  # The sockets viewers answer on, which differ on each system.
+  viewing:
+    strategy:
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo test -p escapement-tickwave-viewing
 
   # The copies of the design system's files, against a fresh build of the site repository's main:
   # the desktop crate's tokens and fonts, and the site's tokens, fonts, marks and shared files.

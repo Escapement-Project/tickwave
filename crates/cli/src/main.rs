@@ -1,6 +1,6 @@
 //! `tickwave`: convert captures into tickwave's recording format, describe a recording, check one
 //! against its source, repair one cut off before its end, re-cut one into full-size blocks, run
-//! protocol decoders over one, and open one in a viewer.
+//! protocol decoders over one, open one in a viewer, and say what the viewers open show.
 
 mod annotations;
 mod bundle;
@@ -24,6 +24,7 @@ mod render;
 mod repair;
 mod sidecar;
 mod verify;
+mod viewing;
 mod words;
 
 use std::convert::Infallible;
@@ -72,6 +73,7 @@ Examples:
   tickwave repair cut.tickwave -o whole.tickwave
   tickwave recut live.tickwave -o compact.tickwave
   tickwave open capture.tickwave
+  tickwave viewing
 
 `tickwave <COMMAND> --help` says all a command does, and its options.";
 
@@ -104,7 +106,7 @@ enum Command {
         #[command(subcommand)]
         from: Source,
     },
-    /// Describe a recording, or a capture as the recording it converts to.
+    /// Describe a recording, or what a capture converts to.
     Info {
         /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder
         /// of a Saleae export. A capture is converted in memory, and nothing is written.
@@ -259,6 +261,34 @@ enum Command {
     /// In the browser, the viewer and the files are served on 127.0.0.1 until Ctrl-C. The page can
     /// save annotations to the sidecar.
     Open(OpenArgs),
+    /// Say what the viewers open on this computer show.
+    ///
+    /// It's for a program to work from what its reader is looking at: the recording, the window,
+    /// what's selected, the cursors, the channels, and the decoders with the settings they run
+    /// with, saved or not. It asks each viewer now, tickwave-viewer and the pages of `tickwave
+    /// open`, and only reads: nothing in them changes.
+    ///
+    /// Exits with status 0 where one viewer answers and something is selected in it, 5 where
+    /// nothing is, and 6 where more than one answers, the one last used first. 3 says that no
+    /// viewer is open, or none on RECORDING; 7 that one is with nothing to say, as with no
+    /// recording open in it; and 4 that this program may not look, as in a sandbox, which doesn't
+    /// say that none is open. Any other problem exits with status 1.
+    Viewing(ViewingArgs),
+}
+
+#[derive(Args)]
+struct ViewingArgs {
+    /// Only the viewers on this recording: its file, a copy of it, or its content id.
+    recording: Option<PathBuf>,
+    /// Print one JSON object: `viewers`, each with what it shows, its times in ticks and as times
+    /// with units, and `unanswered`, those with nothing to say and why.
+    #[arg(long, conflicts_with = "recipe")]
+    json: bool,
+    /// Print only the decoders with their settings, as the `[[decode]]` tables that `tickwave
+    /// decode --recipe` takes. The status is then 0 whether or not something is selected, and
+    /// where more than one viewer answers, nothing is printed but their names.
+    #[arg(long)]
+    recipe: bool,
 }
 
 #[derive(Args)]
@@ -1146,6 +1176,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
                 .with_compression(Compression::Offload),
         ),
         Command::Open(args) => open::run(args),
+        Command::Viewing(args) => viewing::run(&args),
     }
 }
 
