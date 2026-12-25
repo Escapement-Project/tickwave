@@ -14,6 +14,7 @@ mod js;
 mod markers;
 pub mod notes;
 pub mod overlay;
+pub mod pairs;
 mod periods;
 pub mod persistence;
 pub mod probe;
@@ -45,7 +46,9 @@ pub use query::{
 pub use raw::{Listed, Overview};
 pub use recording::{ChannelInfo, ChannelKind, Error, Recording, Resolution, Revision};
 pub use render::Oversample;
-pub use statistics::{ChannelStatistics, Statistics, Sum, Ticks};
+pub use statistics::{
+    ChannelStatistics, Statistics, StatisticsCost, Sum, Ticks, statistics_names, total_name,
+};
 
 /// The answer and its parts are `non_exhaustive`, so a field added later breaks no host: outside
 /// the view core none is built, by a literal or by a struct update, a pattern of one names its

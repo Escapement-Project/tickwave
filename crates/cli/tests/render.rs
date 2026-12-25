@@ -15,7 +15,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_render::{Ask, Colours, Values, render};
+use escapement_tickwave_render::{Ask, Background, Colours, Values, render};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 
 mod common;
@@ -66,21 +66,17 @@ fn expected_of(
     drawn(rec, &Ask::new(window, channels).oversample(over))
 }
 
-/// `expected_of`, with the lane an inset over the annotation from `span.0` to `span.1` draws,
-/// leaving out `own`.
-fn inset_of(
+/// `expected_of`, as the figure of the annotation `id` from `span.0` to `span.1`.
+fn figure_of(
     rec: &Arc<Recording>,
     window: std::ops::Range<i64>,
     channels: &[&str],
+    id: &str,
     span: (i64, i64),
-    own: &[&str],
 ) -> String {
     let channels = channels.iter().map(|n| rec.channel(n).unwrap()).collect();
-    let own = own.iter().map(|s| (*s).to_owned()).collect();
-    drawn(
-        rec,
-        &Ask::new(window, channels).inset(span.0, Some(span.1), own),
-    )
+    let ask = Ask::new(window, channels).annotation(id, span.0, Some(span.1));
+    drawn(rec, &ask)
 }
 
 /// Fails where two SVGs differ, naming the first line that does.
@@ -220,10 +216,9 @@ fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_view
     // The sidecar given draws its decode's track too.
     let given = f.with(&f.sidecar);
     // 100,000 to 200,000: 6,000 either side. The annotation names SWDIO, but its channels aren't
-    // the view's, as an inset doesn't take them: every channel. The inset's lane, of the
-    // annotations inside this one, holds none.
+    // the view's, as an inset doesn't take them: every channel.
     let span = (100_000, 200_000);
-    let want = inset_of(&given, 94_000..206_000, &ALL, span, &["span"]);
+    let want = figure_of(&given, 94_000..206_000, &ALL, "span", span);
     same(
         f.render(&["--annotation", "span", "--sidecar", f.sidecar()]),
         &want,
@@ -233,26 +228,14 @@ fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_view
     let viewing = f.dir.path().join("viewing.annotations.toml");
     let view = "[view]\nchannels = [\"EXTRA\", \"SWCLK\"]\n";
     std::fs::write(&viewing, format!("{text}\n{view}")).unwrap();
-    let stored = inset_of(
-        &given,
-        94_000..206_000,
-        &["EXTRA", "SWCLK"],
-        span,
-        &["span"],
-    );
+    let stored = figure_of(&given, 94_000..206_000, &["EXTRA", "SWCLK"], "span", span);
     let viewing = viewing.to_str().unwrap();
     same(
         f.render(&["--annotation", "span", "--sidecar", viewing]),
         &stored,
     );
     // --channel says which channels, whatever the stored view shows.
-    let both = inset_of(
-        &given,
-        94_000..206_000,
-        &["SWCLK", "SWDIO"],
-        span,
-        &["span"],
-    );
+    let both = figure_of(&given, 94_000..206_000, &["SWCLK", "SWDIO"], "span", span);
     let asked = [
         "--annotation",
         "span",
@@ -277,14 +260,14 @@ fn a_citation_and_an_alias_of_it_are_shown_over_the_items_span() {
     // 46,000 long: 2,760 either side.
     assert_eq!((end - start) * 6 / 100, 2_760);
     let window = start - 2_760..end + 2_760;
-    // A citation names no channel: every one. No annotation lies inside the transfer.
-    let all = inset_of(&given, window.clone(), &ALL, TRANSFER_SPAN, &[TRANSFER]);
+    // A citation names no channel: every one.
+    let all = figure_of(&given, window.clone(), &ALL, TRANSFER, TRANSFER_SPAN);
     same(
         f.render(&["--annotation", TRANSFER, "--sidecar", f.sidecar()]),
         &all,
     );
     // The alias takes the item's span, and not its channels, the two wires: every channel too.
-    let alias = inset_of(&given, window, &ALL, TRANSFER_SPAN, &["second", TRANSFER]);
+    let alias = figure_of(&given, window, &ALL, "second", TRANSFER_SPAN);
     same(
         f.render(&["--annotation", "second", "--sidecar", f.sidecar()]),
         &alias,
@@ -332,56 +315,172 @@ fn a_render_says_when_no_current_decode_record_gives_its_decode_and_draws_the_sa
     }
 }
 
+/// Whether `svg` draws each of `words` as a text of its own.
+fn labels<const N: usize>(svg: &str, words: [&str; N]) -> [bool; N] {
+    words.map(|w| svg.contains(&format!(">{w}</text>")))
+}
+
 #[test]
-fn an_annotations_lane_holds_the_spans_inside_it_in_one_row_as_an_insets_does() {
+fn an_annotations_figure_labels_it_and_the_spans_inside_it() {
     let f = fixture();
     let text = std::fs::read_to_string(&f.sidecar).unwrap();
     let span =
         "[[annotation]]\nid = \"span\"\nstart = 100000\nend = 200000\nchannels = [\"SWDIO\"]\n";
     assert!(text.contains(span));
     // The span labelled, a span inside it, one across its end, a point inside it clear of the
-    // others, a span inside it on EXTRA, and one inside it over the first.
+    // others, and a span inside it on EXTRA.
     let nested = text.replace(span, &format!("{span}label = \"The span\"\n"))
         + concat!(
-            "\n[[annotation]]\nid = \"inner\"\nstart = 120000\nend = 150000\nlabel = \"Inner\"\n",
+            "\n[[annotation]]\nid = \"inner\"\nstart = 120000\nend = 150000\nchannels = [\"SWDIO\"]\nlabel = \"Inner\"\n",
             "\n[[annotation]]\nid = \"across\"\nstart = 150000\nend = 250000\nlabel = \"Across\"\n",
             "\n[[annotation]]\nid = \"dot\"\nstart = 196000\nlabel = \"Dot\"\n",
             "\n[[annotation]]\nid = \"extra\"\nstart = 160000\nend = 190000\nchannels = [\"EXTRA\"]\nlabel = \"On EXTRA\"\n",
-            "\n[[annotation]]\nid = \"over\"\nstart = 125000\nend = 145000\nlabel = \"Over\"\n",
         );
     let path = f.dir.path().join("nested.annotations.toml");
     std::fs::write(&path, nested).unwrap();
     let sidecar = path.to_str().unwrap();
-    let labels = |svg: &str| {
-        let words = ["The span", "Inner", "Across", "Dot", "On EXTRA", "Over"];
-        words.map(|w| svg.contains(&format!(">{w}</text>")))
-    };
-    // The inset's lane: the spans inside alone, in one row of 18 px with 2 over and under it, so
-    // the one over the first has no label; the rows under it from 26 px, SWCLK's name 18 px down
-    // its lane, at 2 device px a px.
-    let inset = f.render(&["--annotation", "span", "--sidecar", sidecar]);
-    assert_eq!(labels(&inset), [false, true, false, false, true, false]);
-    assert!(
-        inset.contains("y=\"88\" class=\"f-ink-2 t500\" font-size=\"24\">SWCLK<"),
-        "{inset}"
-    );
+    let words = ["The span", "Inner", "Across", "Dot", "On EXTRA"];
+    let figure = f.render(&["--annotation", "span", "--sidecar", sidecar]);
+    assert_eq!(labels(&figure, words), [true, true, false, false, true]);
     let given = f.with(&path);
-    let want = inset_of(&given, 94_000..206_000, &ALL, (100_000, 200_000), &["span"]);
-    same(inset, &want);
+    let want = figure_of(&given, 94_000..206_000, &ALL, "span", (100_000, 200_000));
+    same(figure, &want);
     // EXTRA not shown: its span is left out.
     let mut args = vec!["--annotation", "span", "--sidecar", sidecar];
     args.extend(["--channel", "SWCLK", "--channel", "SWDIO"]);
-    assert_eq!(
-        labels(&f.render(&args)),
-        [false, true, false, false, false, false]
-    );
-    // A view over the same window: its lane takes each of them, the rows from 62 px.
+    let two = f.render(&args);
+    assert_eq!(labels(&two, words), [true, true, false, false, false]);
+    // The span's own channel not shown: it is the figure's all the same.
+    let mut args = vec!["--annotation", "span", "--sidecar", sidecar];
+    args.extend(["--channel", "SWCLK"]);
+    let one = f.render(&args);
+    assert_eq!(labels(&one, words), [true, false, false, false, false]);
+    // A point's own label alone, though the span lies around it.
+    let point = f.render(&["--annotation", "dot", "--sidecar", sidecar]);
+    assert_eq!(labels(&point, words), [false, false, false, true, false]);
+    // A view over the same window takes each of them.
     let view = f.render(&["--window", "94000..206000", "--sidecar", sidecar]);
-    assert_eq!(labels(&view), [true, true, true, true, true, true]);
-    assert!(
-        view.contains("y=\"160\" class=\"f-ink-2 t500\" font-size=\"24\">SWCLK<"),
-        "{view}"
-    );
+    assert_eq!(labels(&view, words), [true; 5]);
+}
+
+#[test]
+fn a_figure_of_an_alias_labels_it_with_its_own_words_and_the_items() {
+    let f = fixture();
+    let text = std::fs::read_to_string(&f.sidecar).unwrap();
+    let around =
+        "\n[[annotation]]\nid = \"around\"\nstart = 20000\nend = 80000\nlabel = \"Around\"\n";
+    let path = f.dir.path().join("labelled.annotations.toml");
+    std::fs::write(&path, format!("{text}label = \"The second\"\n{around}")).unwrap();
+    let sidecar = path.to_str().unwrap();
+    // The alias's label then its item's; and a bracket's own.
+    let drawn = |args: &[&str]| {
+        let svg = f.render(&[args, &["--sidecar", sidecar]].concat());
+        [">The second: ", ">Around<"].map(|w| svg.contains(w))
+    };
+    assert_eq!(drawn(&["--annotation", "second"]), [true, false]);
+    // One over its item takes no alias but itself, as an inset takes none.
+    assert_eq!(drawn(&["--annotation", "around"]), [false, true]);
+    assert_eq!(drawn(&["--window", "20000..80000"]), [true, true]);
+}
+
+/// The PNG's width and height, and its pixels a metre where it says.
+fn png_size(png: &[u8]) -> (u32, u32, Option<(u32, u32)>) {
+    let u32_at = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    // Chunks from byte 8: a length, a type, the data and a checksum.
+    let mut at = 8;
+    let mut a_metre = None;
+    while at < png.len() {
+        if &png[at + 4..at + 8] == b"pHYs" {
+            // Its unit is 1, the metre.
+            assert_eq!(png[at + 16], 1);
+            a_metre = Some((u32_at(at + 8), u32_at(at + 12)));
+        }
+        at += u32_at(at) as usize + 12;
+    }
+    (u32_at(16), u32_at(20), a_metre)
+}
+
+#[test]
+fn a_width_in_mm_is_the_images_size_on_paper_at_as_many_pixels_an_inch_as_asked() {
+    let f = fixture();
+    let png = |args: &[&str]| {
+        let out = f.dir.path().join("out.png");
+        let rec = f.rec.to_str().unwrap();
+        let mut all = vec!["render", rec, "-o", out.to_str().unwrap()];
+        all.extend(["--window", "100000..300000"]);
+        all.extend(args);
+        let (ok, _, err) = tickwave(&all);
+        assert!(ok, "{args:?}: {err}");
+        png_size(&std::fs::read(out).unwrap())
+    };
+    // 85 mm is 3.3465 inches: 1003.9 pixels at 300 an inch, which is 11,811 a metre.
+    let (w, h, a_metre) = png(&["--width", "85mm"]);
+    assert_eq!((w, a_metre), (1004, Some((11_811, 11_811))));
+    assert_eq!(png(&["--width", "85 mm", "--dpi", "300"]), (w, h, a_metre));
+    // A width of whole pixels is as many, and not one more for its last bit: 10 a mm here.
+    let (w, _, a_metre) = png(&["--width", "26.1mm", "--dpi", "254"]);
+    assert_eq!((w, a_metre), (261, Some((10_000, 10_000))));
+    // CSS px aren't a size on paper: the PNG says none.
+    let (w, _, a_metre) = png(&["--width", "480"]);
+    assert_eq!((w, a_metre), (960, None));
+    // An SVG says it in mm, whatever the dpi.
+    for dpi in ["150", "300"] {
+        let svg = f.render(&["--window", "0..1000", "--width", "85mm", "--dpi", dpi]);
+        assert!(svg.contains(" width=\"85mm\" height=\""), "{dpi}: {svg}");
+    }
+}
+
+#[test]
+fn a_background_is_drawn_under_the_ink_that_reads_on_it() {
+    let f = fixture();
+    let window = ["--window", "100000..300000"];
+    let on = |colour: &str| f.render(&[&window[..], &["--background", colour]].concat());
+    // The surface as asked, and day's ink on white, night's on a dark blue, in plain colours: no
+    // page's token and no reader's face changes them.
+    for (colour, surface, ink) in [
+        ("white", "#ffffff", "#11171d"),
+        ("#0b2545", "#0b2545", "#e6ebee"),
+    ] {
+        let svg = on(colour);
+        for rule in [
+            format!(".f-surface{{fill:{surface}}}"),
+            format!(".s-trace{{stroke:{ink}}}"),
+        ] {
+            assert!(svg.contains(&rule), "{colour}: no {rule}");
+        }
+        assert!(!svg.contains("var(") && !svg.contains("@media"), "{colour}");
+    }
+    let plain = f.render(&window);
+    assert!(plain.contains("var(--surface,") && plain.contains("@media"));
+}
+
+#[test]
+fn a_figure_on_nothing_lets_what_it_lies_on_show_in_the_ink_of_the_face_asked() {
+    let f = fixture();
+    let rec = open(&f.rec);
+    let channels = ALL.iter().map(|n| rec.channel(n).unwrap()).collect();
+    let ask = Ask::new(100_000..300_000, channels)
+        .decoders(registry())
+        .background(Background::Transparent);
+    let scene = render(&rec, &ask, &AtomicBool::new(false), &|_, _, _| {}).unwrap();
+    let window = ["--window", "100000..300000", "--background", "none"];
+    let out = f.dir.path().join("none.png");
+    let png = |face: &[&str]| {
+        let rec = f.rec.to_str().unwrap();
+        let mut all = vec!["render", rec, "-o", out.to_str().unwrap()];
+        all.extend(window);
+        all.extend(face);
+        let (ok, _, err) = tickwave(&all);
+        assert!(ok, "{face:?}: {err}");
+        std::fs::read(&out).unwrap()
+    };
+    let (day, night) = (png(&["--face", "day"]), png(&["--face", "night"]));
+    // The header's colour type: 6, RGBA.
+    assert_eq!((day[25], night[25]), (6, 6));
+    assert!(day == scene.png(Colours::Day).unwrap() && day == png(&[]));
+    assert!(night == scene.png(Colours::Night).unwrap() && night != day);
+    let svg = f.render(&window);
+    assert!(!svg.contains("f-surface") && svg.contains("@media"));
 }
 
 #[test]
@@ -391,17 +490,18 @@ fn a_bundled_sidecar_answers_for_its_annotations() {
     let (ok, _, err) = tickwave(&[
         "bundle",
         f.rec.to_str().unwrap(),
+        "--sidecar",
         f.sidecar(),
         "-o",
         bundled.to_str().unwrap(),
     ]);
     assert!(ok, "{err}");
-    let want = inset_of(
+    let want = figure_of(
         &open(&bundled),
         94_000..206_000,
         &ALL,
+        "span",
         (100_000, 200_000),
-        &["span"],
     );
     let out = f.dir.path().join("b.svg");
     let (ok, _, err) = tickwave(&[
@@ -466,7 +566,34 @@ fn what_render_refuses_it_says() {
             vec!["--window", "0..1000", "--oversample", "0"],
             "a whole number from 1",
         ),
-        (vec!["--window", "0..1000", "--width", "0"], "--width"),
+        (vec!["--window", "0..1000", "--width", "0"], "--width 0: "),
+        (vec!["--width", "0mm"], "--width 0mm: "),
+        (vec!["--width", "8.5cm"], "such as 85mm"),
+        (vec!["--width", "40000"], "80000 device pixels across"),
+        (
+            vec!["--width", "480", "--dpi", "300"],
+            "give --width in millimetres",
+        ),
+        (
+            vec!["--width", "85mm", "--scale", "2"],
+            "give --dpi in place of --scale",
+        ),
+        (vec!["--width", "85mm", "--dpi", "10"], "at least 24"),
+        (
+            vec!["--background", "red"],
+            "give white, none, or a colour as '#rrggbb'",
+        ),
+        (
+            vec![
+                "--background",
+                "white",
+                "--face",
+                "day",
+                "-o",
+                png.to_str().unwrap(),
+            ],
+            "leave out --face",
+        ),
         (
             vec!["--window", "0..1000", "--annotation", "span"],
             "cannot be used with",
@@ -479,6 +606,34 @@ fn what_render_refuses_it_says() {
         assert!(err.contains(says), "{args:?}: {err}");
     }
     assert!(!png.exists() && !jpg.exists());
+}
+
+#[test]
+fn an_svg_is_drawn_at_a_size_whose_png_has_too_many_pixels() {
+    let f = fixture();
+    // So many that without the refusal the PNG's memory isn't given, rather than taken.
+    let drawn = |name: &str| {
+        let out = f.dir.path().join(name);
+        let (ok, _, err) = tickwave(&[
+            "render",
+            f.rec.to_str().unwrap(),
+            "--width",
+            "20",
+            "--scale",
+            "3276",
+            "-o",
+            out.to_str().unwrap(),
+        ]);
+        (ok, out.exists(), err)
+    };
+    let (ok, written, err) = drawn("a.png");
+    assert!(!ok && !written, "{err}");
+    assert!(
+        err.contains("--width 20 at --scale 3276 is a PNG of 65520 by "),
+        "{err}"
+    );
+    let (ok, written, err) = drawn("a.svg");
+    assert!(ok && written, "{err}");
 }
 
 #[test]
@@ -571,6 +726,7 @@ fn the_overlays_a_bundle_declares_share_rows_unless_asked_not_to() {
     let (ok, _, err) = tickwave(&[
         "bundle",
         fixtures.join("overlaid.tickwave").to_str().unwrap(),
+        "--sidecar",
         fixtures.join("overlaid.annotations.toml").to_str().unwrap(),
         "-o",
         bundle.to_str().unwrap(),

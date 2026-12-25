@@ -16,6 +16,7 @@ import type {
   DecodeRequest,
   DecodeWindow,
   Fetched,
+  FoundPage,
   FromDecodeWorker,
   ItemKey,
   LaneAnswer,
@@ -145,6 +146,8 @@ export class Decoding {
       return (d = new Decoding(key, bound));
     } catch (e) {
       listeners.delete(key);
+      // Its answer may have crossed the abort.
+      if (signal?.aborted && worker) void call({ op: "close", key }).catch(() => {});
       throw e;
     }
   }
@@ -191,9 +194,21 @@ export class Decoding {
     return call({ op: "list", key: this.key, analysis, hidden, conditions, rows, item, span }, signal);
   }
 
-  /** Has analysis `analysis`'s chain decode `span` for the List, or with null lets it go. */
-  listSpan(analysis: number, span: readonly [number, number] | null, signal?: AbortSignal): Promise<SpanListed> {
-    return call({ op: "listSpan", key: this.key, analysis, span }, signal);
+  /** Has analysis `analysis`'s chain decode `span` for the List, or for the Text where `text`, or
+   * with null lets it go. */
+  listSpan(analysis: number, span: readonly [number, number] | null, text = false, signal?: AbortSignal): Promise<SpanListed> {
+    return call({ op: "listSpan", key: this.key, text, analysis, span }, signal);
+  }
+
+  /** Finds what `typed` spells among the items of analysis `analysis`, by its id, over `span` or the
+   * whole capture: whether it looks for anything. */
+  find(analysis: string, span: readonly [number, number] | null, typed: string, signal?: AbortSignal): Promise<boolean> {
+    return call({ op: "find", key: this.key, analysis, span, typed }, signal);
+  }
+
+  /** Rows `rows` of what the find has found so far; null where there is none. */
+  found(hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null = null, signal?: AbortSignal): Promise<FoundPage | null> {
+    return call({ op: "found", key: this.key, hidden, conditions, rows, item }, signal);
   }
 
   /** Rows `lines` of analysis `analysis`'s text, each line as rows of `columns` characters at most
@@ -222,12 +237,17 @@ export class Decoding {
     return call({ op: "useRecordingAll", key: this.key, on });
   }
 
-  change(change: Change, signal?: AbortSignal): Promise<Analyses> {
+  /** A reader's change; null where the decode no longer holds the analysis it is of. */
+  change(change: Change, signal?: AbortSignal): Promise<Analyses | null> {
     return call({ op: "change", key: this.key, change }, signal);
   }
 
   setShape(shape: Shape): Promise<Analyses> {
     return call({ op: "shape", key: this.key, shape });
+  }
+
+  setNames(names: Readonly<Record<string, string>>): Promise<Analyses> {
+    return call({ op: "names", key: this.key, names });
   }
 
   fetched(): Promise<Fetched> {
@@ -240,8 +260,9 @@ export class Decoding {
   }
 }
 
-/** What a fold pushes: its image as it grows, or the read that stopped it. */
-export type FoldPush = Extract<DecodePush, { push: "persisted" } | { push: "failed" }>;
+/** What a fold pushes: its image as it grows, and the reads that fail and land again, or what
+ * stopped it. */
+export type FoldPush = Extract<DecodePush, { push: "persisted" | "failed" | "recovered" }>;
 
 /** A persistence view's fold, in the decode worker beside the recording's decode. */
 export class Persisting {
@@ -266,7 +287,7 @@ export class Persisting {
   ): Promise<Persisting> {
     const key = `persisting-${nextKey++}`;
     listeners.set(key, (p) => {
-      if (p.push === "persisted" || p.push === "failed") onPush(p);
+      if (p.push === "persisted" || p.push === "failed" || p.push === "recovered") onPush(p);
     });
     const { signal, ...rest } = options;
     try {
@@ -274,6 +295,7 @@ export class Persisting {
       return new Persisting(key);
     } catch (e) {
       listeners.delete(key);
+      if (signal?.aborted && worker) void call({ op: "persistStop", key }).catch(() => {});
       throw e;
     }
   }

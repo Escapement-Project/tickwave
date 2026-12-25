@@ -432,9 +432,15 @@ impl Recipe {
     }
 
     /// The recipe with each wire port given one of `channels`: the channel it names where that is
-    /// one of them, else the one named as the port is, letters' case aside, else none, as an
-    /// optional port may be left. A form that binds it starts from this.
-    pub fn on_channels(&self, registry: &Registry, channels: &[String]) -> Recipe {
+    /// one of them, else the one whose name, as `shown` gives it, is the one it names or the
+    /// port's (`called`), else none, as an optional port may be left. A form that binds it starts
+    /// from this.
+    pub fn on_channels<'a>(
+        &self,
+        registry: &Registry,
+        channels: &'a [String],
+        shown: impl Fn(&'a str) -> &'a str,
+    ) -> Recipe {
         let mut recipe = self.clone();
         for a in &mut recipe.analyses {
             let Some(entry) = registry.find(&a.decoder, a.version) else {
@@ -448,19 +454,15 @@ impl Recipe {
             }
             let mut inputs = vec![];
             for p in &entry.definition().ports {
-                let named = (a.inputs.iter())
-                    .find(|(n, _)| p.name == n.as_str())
-                    .and_then(|(_, i)| match i {
-                        Input::Channel(c) if channels.contains(c) => Some(c.clone()),
-                        _ => None,
-                    });
-                let by_port = || {
-                    (channels.iter())
-                        .find(|c| c.eq_ignore_ascii_case(&p.name))
-                        .cloned()
-                };
-                if let Some(c) = named.or_else(by_port) {
-                    inputs.push((p.name.to_string(), Input::Channel(c)));
+                let names = a.inputs.iter().find_map(|(n, i)| match i {
+                    Input::Channel(c) if p.name == n.as_str() => Some(c.as_str()),
+                    _ => None,
+                });
+                let on = (names.and_then(|n| channels.iter().find(|c| *c == n)))
+                    .or_else(|| names.and_then(|n| called(channels, &shown, n)))
+                    .or_else(|| called(channels, &shown, &p.name));
+                if let Some(c) = on {
+                    inputs.push((p.name.to_string(), Input::Channel(c.clone())));
                 }
             }
             a.inputs = inputs;
@@ -788,6 +790,22 @@ pub fn reading(
     ))
 }
 
+/// The channel shown as `name`, letters' case aside: by its whole name, else by the part after its
+/// last `.` or `/`, as a value change dump's scopes and a merge's file names go before a channel's
+/// own, where one channel alone has it.
+pub fn called<'a>(
+    channels: &'a [String],
+    shown: &impl Fn(&'a str) -> &'a str,
+    name: &str,
+) -> Option<&'a String> {
+    let own = |c: &'a String| shown(c).rsplit(['.', '/']).next().unwrap_or_default();
+    let whole = (channels.iter()).find(|c| shown(c).eq_ignore_ascii_case(name));
+    whole.or_else(|| {
+        let mut parts = (channels.iter()).filter(|c| own(c).eq_ignore_ascii_case(name));
+        parts.next().filter(|_| parts.next().is_none())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -945,7 +963,7 @@ inputs = { TCK = "TCK" }
         let channels = ["swclk", "D1", "TMS", "SWDIO"].map(String::from);
         let r = Recipe::parse(STACK)
             .unwrap()
-            .on_channels(&registry, &channels);
+            .on_channels(&registry, &channels, |c| c);
         let channel = |a: &Analysis| -> Vec<(String, String)> {
             (a.inputs.iter())
                 .map(|(p, i)| match i {
@@ -968,5 +986,21 @@ inputs = { TCK = "TCK" }
             pairs(&[("TMS", "TMS")]),
             "TCK and TDO left without a channel the recording has"
         );
+    }
+
+    #[test]
+    fn a_channel_is_called_by_its_shown_name_or_the_last_part_of_it() {
+        let find = |channels: &[&str], name: &str| {
+            let channels: Vec<String> = channels.iter().map(|c| c.to_string()).collect();
+            let shown = |c| if c == "D7" { "SDA" } else { c };
+            called(&channels, &shown, name).cloned()
+        };
+        let some = |c: &str| Some(c.to_owned());
+        assert_eq!(find(&["top.scl", "top.sda"], "SDA"), some("top.sda"));
+        assert_eq!(find(&["left/SDA", "right/SCL"], "SDA"), some("left/SDA"));
+        assert_eq!(find(&["D6", "D7"], "SDA"), some("D7"), "as it is shown");
+        assert_eq!(find(&["top.SDA", "SDA"], "SDA"), some("SDA"), "whole first");
+        assert_eq!(find(&["left/SDA", "right/SDA"], "SDA"), None, "either");
+        assert_eq!(find(&["MSDA", "SDA.en"], "SDA"), None, "another's name");
     }
 }

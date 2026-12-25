@@ -125,6 +125,40 @@ fn shift_and_the_wheel_or_a_sideways_swipe_move_along_time() {
     assert_eq!(h.state().scroll_left, Vec2::ZERO);
 }
 
+/// A right click says which row it was on, for a menu of the host's: on a lane's name or its plot,
+/// or on a trace's scale; for that frame alone. The time axis is no row.
+#[test]
+fn a_right_click_says_which_row_it_was_on() {
+    let (mut h, _gate) = showing(fixture().write(), at(SHOWN), true);
+    wait(&mut h);
+    let layout = drawn(&h).layout;
+    let (names, middle) = (layout.gutter.center().x, layout.plot.center().x);
+    let trace = h.state().trace;
+    let lanes = h.state().lanes.clone();
+    for (at, row) in [
+        (pos2(names, layout.lanes[0].center().y), Some(lanes[0])),
+        (pos2(middle, layout.lanes[1].center().y), Some(lanes[1])),
+        (
+            pos2(names, layout.traces[0].center().y),
+            Some(trace.unwrap()),
+        ),
+        (pos2(middle, layout.axis.center().y), None),
+    ] {
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            h.step();
+        }
+        assert_eq!(drawn(&h).menu_row, row.map(|c| vec![c]), "{at:?}");
+        h.step();
+        assert_eq!(drawn(&h).menu_row, None);
+    }
+}
+
 /// Over the names column, the scales aside, the wheel is left to the `Ui`, for a scroll area around
 /// the graph: beside a lane, and beside the time axis. Over the plot, the graph takes it.
 #[test]

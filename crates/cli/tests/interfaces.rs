@@ -164,6 +164,7 @@ fn annotations_check_json_gives_each_annotation_resolved_with_every_field() {
         "annotations".as_ref(),
         "check".as_ref(),
         recording.as_ref(),
+        "--sidecar".as_ref(),
         sidecar.as_ref(),
         "--json".as_ref(),
     ]);
@@ -232,6 +233,7 @@ fn annotations_check_json_gives_an_alias_of_a_decoded_item_with_no_span() {
             "annotations".as_ref(),
             "check".as_ref(),
             recording.as_ref(),
+            "--sidecar".as_ref(),
             sidecar.as_ref(),
         ];
         if json {
@@ -290,6 +292,7 @@ fn annotations_check_holds_overlays_to_their_rules() {
             "annotations".as_ref(),
             "check".as_ref(),
             recording.as_ref(),
+            "--sidecar".as_ref(),
             sidecar.as_ref(),
         ])
     };

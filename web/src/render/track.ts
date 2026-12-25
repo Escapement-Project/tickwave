@@ -7,6 +7,7 @@ import {
   channelStart,
   isAbort,
   listedOnAxis,
+  RETRY_MS,
   type AnalogChannel,
   type AnalogOverview,
   type Channel,
@@ -42,12 +43,6 @@ export function grain(t: Tile): number {
 
 /** An analog row reads samples until a column holds this many. */
 const SAMPLES_PER_COLUMN = 32;
-
-/**
- * After a failed read, the row asks again no sooner than this. Every redraw asks, and a pointer
- * moving over the plot redraws, so without it a server that keeps failing gets a read a frame.
- */
-const RETRY_MS = 3000;
 
 /**
  * The most edges a digital row reads for a view, and an analog row samples. Past it, by the index's
@@ -321,6 +316,8 @@ export class Track {
     }
     p?.abort.abort();
     this.#pending = null;
+    // Every redraw asks, and a pointer moving over the plot redraws: without the wait, a server
+    // that keeps failing gets a read a frame.
     if (performance.now() < this.#retryAt) return;
     const [lo, hi] = this.#reads(start, end);
     const abort = new AbortController();

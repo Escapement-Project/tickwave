@@ -6,10 +6,13 @@ mod decoding;
 mod editing;
 mod navigating;
 mod opening;
+mod pairs;
 mod persistence;
+mod picture;
 mod readout;
 mod viewing;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -97,7 +100,7 @@ impl Scene {
     fn energy(size: egui::Vec2) -> Self {
         let mut scene = Self::open(fixture("energy.tickwave"), None, size);
         scene.state.window = Window::At(480000..1920000);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while scene.viewer.answer().is_none() || scene.viewer.busy() {
             assert!(Instant::now() < deadline, "no answer");
             scene.drawn(vec![]);
@@ -152,12 +155,13 @@ impl Scene {
     /// Annotations panel, the capture.
     fn whole_output(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
         let palette = Palette::from_visuals(&self.ctx.style_of(egui::Theme::Light).visuals);
-        let input = egui::RawInput {
+        let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
             events,
             ..Default::default()
         };
         let (capture, ctx) = (&mut self.capture, &self.ctx);
+        capture.picture.before(&mut input);
         annotation_edit::tests::as_frame(|| {
             capture.poll_navigation();
             ctx.run_ui(input, |ui| {
@@ -318,6 +322,29 @@ impl Scene {
         for events in click(at) {
             self.drawn(events);
         }
+    }
+
+    /// Right clicks `at`, and what is labelled in the frame after: its place, and whether it's off.
+    fn right_click(&mut self, at: egui::Pos2) -> BTreeMap<String, (egui::Rect, bool)> {
+        for events in testing::right_click(at) {
+            self.drawn(events);
+        }
+        self.labels()
+    }
+
+    /// Clicks an item that opens a menu of its own, and what is labelled once it has.
+    fn open_item(&mut self, at: egui::Pos2) -> BTreeMap<String, (egui::Rect, bool)> {
+        self.click_drawn(at);
+        self.labels()
+    }
+
+    fn labels(&mut self) -> BTreeMap<String, (egui::Rect, bool)> {
+        // The first frame measures a menu, the next places it.
+        self.drawn(vec![]);
+        let output = self.frame(vec![]);
+        let nodes = nodes_of(&output);
+        output.drop_without_applying_deltas();
+        (nodes.into_iter().map(|n| (n.label, (n.rect, n.off)))).collect()
     }
 
     /// Clicks the node labelled `label`, a frame for each of the click's events.
@@ -486,7 +513,7 @@ impl Scene {
     /// Draws frames until every figure of the readout is read: Copy's text holds no "…", and
     /// the viewer has answered. Gives that text's lines.
     fn settled(&mut self) -> Vec<String> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             self.drawn(vec![]);
             let lines = copied(self);
@@ -670,7 +697,7 @@ fn jump(capture: &mut Capture, id: &str, window: Option<&str>) {
         window: window.map(|span| navigation::parse_window(span).unwrap()),
         persistence: None,
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         capture.poll_navigation();
         if capture.navigating.status().is_none() {

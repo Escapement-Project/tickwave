@@ -115,6 +115,8 @@ export interface DecodingHost {
   say(text: string): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
+  /** A problem `fail` told of has gone. */
+  recovered(message: string): void;
 }
 
 /** `v` as JSON with each object's keys in order, so tables that hold the same read the same. */
@@ -127,6 +129,15 @@ function ordered(v: unknown): string {
 /** What selecting `s` shows the reader, as JSON: all of it but `frameEnd`. */
 function shownOf(s: Selected): string {
   return ordered({ ...s, frameEnd: 0 });
+}
+
+/** A look past the window for an item (`#seek`). */
+interface Look {
+  readonly which: "previous" | "next";
+  /** The window it began from. */
+  readonly from: { readonly start: number; readonly end: number };
+  /** Whether it goes on: the view stands where it last put it, with the same item selected. */
+  on(): boolean;
 }
 
 export class Decoding {
@@ -170,6 +181,8 @@ export class Decoding {
   #selectedFull: Selected | null = null;
   /** The steps the stepper looked past the window for and found nothing, for the item selected. */
   #seekedNone = new Set<"previous" | "next">();
+  /** The look past the window under way (`#seek`). */
+  #look: Look | null = null;
   /** Whether the panel stands beside the plot; and the page's `--tickwave-panel-beside` as last
    * read, with the view's width it gives in pixels, null for never. */
   #beside = false;
@@ -267,6 +280,7 @@ export class Decoding {
     this.#decodeKey = key;
     this.#decodeAt = at;
     this.#recipes = [];
+    const had = this.#decode;
     this.#decode?.close();
     this.#decode = null;
     const plot = this.#plot;
@@ -274,7 +288,8 @@ export class Decoding {
     this.#trackIds = [];
     this.hover(null);
     this.selectItem(null);
-    this.#panel.reset();
+    // A panel the reader opened before there was anything to decode stays, on its tab.
+    if (had) this.#panel.reset();
     this.#showRecordLine(null, true);
     this.#merged = null;
     plot.annotate(l.annotations);
@@ -299,12 +314,12 @@ export class Decoding {
         this.#panel.progressed();
         this.#dialog.refresh();
       },
-      decoders: () => {
+      decoders: (changed) => {
         if (this.#decode !== decode) return;
         // What was drawn before a change of the analyses stands for none of them now, and a track
         // being moved was placed among analyses that may be others now.
         plot.decoded = { ...plot.decoded, kept: decode.kept, paint: decode.paint, preview: null };
-        this.#tracksOf(decode);
+        this.#tracksOf(decode, changed);
         this.placeTrackNames();
         void this.#reselect(decode);
         this.#panel.analysesChanged();
@@ -317,9 +332,15 @@ export class Decoding {
       aliased: () => {
         if (this.#decode === decode) this.aliased();
       },
-      failed: (e) => {
-        if (this.#decode === decode) this.#host.fail(e);
+      failed: (e, again) => {
+        if (this.#decode !== decode) return;
+        this.#host.fail(e);
+        // The rows wait for no bind whose reads fail: its tracks join them once it lands.
+        if (!again || !plot.decodeHeld) return;
+        plot.decodeHeld = false;
+        this.#host.layout(true);
       },
+      recovered: (message) => this.#host.recovered(message),
     }, { generators: d.generators, shape });
     this.#decode = decode;
     void decode.ready.then((bound) => {
@@ -328,6 +349,7 @@ export class Decoding {
         plot.decoded = { ...plot.decoded, specs: decode.specs, order: decode.order, answers: decode.answers };
         this.#trackIds = bound.analyses.analyses.map((a) => a.id);
         this.#showRecordLine(decode.line);
+        this.#panel.tracksChanged(() => null);
       }
       plot.decodeHeld = false;
       this.#host.layout(true);
@@ -338,6 +360,7 @@ export class Decoding {
         void this.#applyRecipe();
         void this.#applyCite();
         void this.#applyShape();
+        if (plot.shownNames.size > 0) void this.#applyNames();
       }
     });
   }
@@ -349,6 +372,24 @@ export class Decoding {
    * so does one the trims leave out. */
   shapeSettled(): void {
     void this.#applyShape();
+  }
+
+  /** The view shows its channels under other names: what the decoder dialog can add starts its
+   * ports by them. */
+  namesChanged(): void {
+    void this.#applyNames();
+  }
+
+  async #applyNames(): Promise<void> {
+    const decode = this.#decode;
+    if (!decode?.bound) return;
+    try {
+      await decode.setNames(this.#plot.shownNames);
+    } catch (e) {
+      if (this.#decode === decode && !isAbort(e)) this.#host.fail(e);
+      return;
+    }
+    if (this.#decode === decode) this.#dialog.refresh();
   }
 
   async #applyShape(): Promise<void> {
@@ -371,10 +412,13 @@ export class Decoding {
   /** The tracks laid out again where the analyses changed: one added, left out or bound afresh,
    * as `recipe` can make them. The selection and the panel's analyses keep what they stood for,
    * at its place now, where it is still bound; the panel keeps its tab. */
-  #tracksOf(decode: ViewDecode): void {
+  #tracksOf(decode: ViewDecode, changed: boolean): void {
     const plot = this.#plot;
     const specs = decode.specs;
-    if (JSON.stringify([specs, decode.order]) === JSON.stringify([plot.decoded.specs, plot.decoded.order])) return;
+    if (JSON.stringify([specs, decode.order]) === JSON.stringify([plot.decoded.specs, plot.decoded.order])) {
+      if (changed) this.#panel.decodeChanged();
+      return;
+    }
     const ids = (decode.analyses?.analyses ?? []).map((a) => a.id);
     const was = this.#trackIds;
     const place = (k: number): number | null => {
@@ -447,10 +491,8 @@ export class Decoding {
    * set or a decoder added needs one: the panel stays as it was. */
   #bareDecode(l: Loaded): void {
     if (this.#decode || l.annotations.decode.analyses.length > 0) return;
-    const shown = this.#panel.shown;
     this.#bareFor = l.src.href;
     this.decodeFor(l);
-    if (shown) this.#panel.open();
   }
 
   async #applyRecipe(): Promise<void> {
@@ -479,10 +521,12 @@ export class Decoding {
   }
 
   /** A reader's change, from the decoder dialog or a track's name: fires `tickwave-recipe` once
-   * made. One refused changes nothing; the dialog says why of a change it sent. The panel keeps its
-   * place on screen: the record line takes its room at once, as the change may have the record
-   * give less, and the page scrolls by what grew above the panel, a track added or the line. */
-  async readerChange(make: (d: ViewDecode) => Promise<void>): Promise<void> {
+   * made. One refused changes nothing; the dialog says why of a change it sent. Nor does one of an
+   * analysis gone meanwhile, as where Remove is pressed again before the first press is answered.
+   * The panel keeps its place on screen: the record line takes its room at once, as the change may
+   * have the record give less, and the page scrolls by what grew above the panel, a track added or
+   * the line. */
+  async readerChange(make: (d: ViewDecode) => Promise<boolean>): Promise<void> {
     const decode = this.#decode;
     if (!decode?.bound) return;
     const top = this.#panel.el.getBoundingClientRect().top;
@@ -496,8 +540,9 @@ export class Decoding {
       const lined = this.#panel.el.getBoundingClientRect().top - top;
       if (lined !== 0) scroller(this.#host.element)?.scrollBy(0, lined);
     }
+    let made: boolean;
     try {
-      await make(decode);
+      made = await make(decode);
     } catch (e) {
       if (this.#decode === decode && !isAbort(e)) this.#host.fail(e);
       return;
@@ -505,7 +550,7 @@ export class Decoding {
       const grew = this.#panel.el.getBoundingClientRect().top - top;
       if (grew !== 0) scroller(this.#host.element)?.scrollBy(0, grew);
     }
-    if (this.#decode === decode && decode.analyses?.refused === null) this.#fireRecipe(decode.analyses);
+    if (made && this.#decode === decode && decode.analyses?.refused === null) this.#fireRecipe(decode.analyses);
   }
 
   /** The view's `[USE_RECORDING]`: a reader's change, from a reference's control. */
@@ -642,11 +687,16 @@ export class Decoding {
       this.#panel.openForItem();
       this.#opening = null;
       void this.select({ analysis: box.analysis, key: box.key, start: box.start, end: null, frameEnd: box.end }, false);
-      if (this.#panel.el.getBoundingClientRect().top >= (window.visualViewport?.height ?? window.innerHeight)) this.#host.say(DETAILS_BELOW);
+      if (this.panelBelow()) this.#host.say(DETAILS_BELOW);
       return;
     }
     ++this.#selectSeq;
     this.#none(null, false);
+  }
+
+  /** The panel lies under the screen's foot. */
+  panelBelow(): boolean {
+    return this.#panel.el.getBoundingClientRect().top >= (window.visualViewport?.height ?? window.innerHeight);
   }
 
   /** Nothing selected, with `why` in the panel; `tickwave-item` null where an item was selected,
@@ -736,7 +786,9 @@ export class Decoding {
    * is of the kind, it goes on past. Within a stretch wider than the window, as counts a bucket
    * coarser than the view give, and past where the pass has come, which its tally can't say, each
    * window is twice as wide as the last. `SEEK_MOVES` moves at most. The one found is selected,
-   * at the view's width; where none turns up, the view goes back and the plot says so.
+   * at the view's width; where none turns up, the view goes back and the plot says so. A window or
+   * an item the reader chooses meanwhile ends the look where it is. The same step pressed again
+   * leaves it going, and the other one looks from where it began.
    */
   async #seek(which: "previous" | "next"): Promise<boolean> {
     const sel = this.#selectedItem;
@@ -749,43 +801,65 @@ export class Decoding {
     const kind = kinds.indexOf(sel.kind);
     const hidden = kinds.flatMap((name, i) => (name === sel.kind ? [] : [i]));
     const next = which === "next";
-    const seek = new Seek(which, this.#plot.view, length, sel.start);
+    const going = this.#look;
+    if (going?.which === which && going.on()) return true;
+    let shown = this.#plot.target;
+    const from = going?.on() ? going.from : shown;
+    const look: Look = {
+      which,
+      from,
+      on: () => {
+        const at = this.#plot.target;
+        return this.#look === look && at.start === shown.start && at.end === shown.end && this.#selectedItem?.citation === sel.citation && this.#plot.selectedItem?.analysis === k;
+      },
+    };
+    this.#look = look;
+    const show = (to: { start: number; end: number }) => {
+      this.#host.setWindow(to.start, to.end);
+      shown = this.#plot.target;
+    };
+    const seek = new Seek(which, from, length, sel.start);
     let rows: ListPage["rows"] = [];
-    for (let step = seek.begin(); ; ) {
-      if ("none" in step) {
-        this.#host.setWindow(step.start, step.end);
-        this.#host.say(`No ${which} ${sel.kind} found past this one`);
-        return false;
+    try {
+      for (let step = seek.begin(); ; ) {
+        if ("none" in step) {
+          show(step);
+          this.#host.say(`No ${which} ${sel.kind} found past this one`);
+          return false;
+        }
+        if ("found" in step) {
+          const row = rows[step.found];
+          show(step);
+          await this.select({ analysis: k, key: row.key, start: row.start, end: row.end, frameEnd: row.frameEnd }, true);
+          return true;
+        }
+        if (step.ask === "stretch") {
+          const counted = kind < 0 ? null : await decode.stretch(k, kind, step.at, next);
+          if (!look.on()) return true;
+          step = seek.stretched(counted);
+        } else if (step.ask === "show") {
+          show(step);
+          await this.#host.settled();
+          if (!look.on()) return true;
+          step = seek.shown(!!this.#plot.decoded.answers[k]?.lane.density);
+        } else {
+          const first = await decode.list(k, hidden, false, [0, 1], null);
+          const page = first && first.total > 0 ? await decode.list(k, hidden, false, [0, first.total], null) : null;
+          if (!look.on()) return true;
+          rows = page?.rows ?? [];
+          step = seek.listed(rows.map((r) => ({ start: r.start, end: r.frameEnd })));
+        }
       }
-      if ("found" in step) {
-        const row = rows[step.found];
-        this.#host.setWindow(step.start, step.end);
-        await this.select({ analysis: k, key: row.key, start: row.start, end: row.end, frameEnd: row.frameEnd }, true);
-        return true;
-      }
-      if (step.ask === "stretch") {
-        const counted = kind < 0 ? null : await decode.stretch(k, kind, step.at, next);
-        if (this.#selectedItem?.citation !== sel.citation) return true;
-        step = seek.stretched(counted);
-      } else if (step.ask === "show") {
-        this.#host.setWindow(step.start, step.end);
-        await this.#host.settled();
-        // The reader chose another item meanwhile.
-        if (this.#selectedItem?.citation !== sel.citation) return true;
-        step = seek.shown(!!this.#plot.decoded.answers[k]?.lane.density);
-      } else {
-        const first = await decode.list(k, hidden, false, [0, 1], null);
-        const page = first && first.total > 0 ? await decode.list(k, hidden, false, [0, first.total], null) : null;
-        rows = page?.rows ?? [];
-        step = seek.listed(rows.map((r) => ({ start: r.start, end: r.frameEnd })));
-      }
+    } finally {
+      if (this.#look === look) this.#look = null;
     }
   }
 
   /**
    * Selects item `at` and opens the panel. With `move`, as a panel action does, an item the window
-   * doesn't show whole is brought into view, and shown again from the window it is then in; a
-   * click on a track doesn't move the plot. `known` is the item in full where it is.
+   * doesn't show whole is brought into view, and shown again from the window it is then in, as is
+   * one its track there only counts, zoomed in on; a click on a track doesn't move the plot.
+   * `known` is the item in full where it is.
    */
   async select(at: ItemAt, move: boolean, known: Selected | null = null): Promise<void> {
     const seq = ++this.#selectSeq;
@@ -799,6 +873,7 @@ export class Decoding {
     const start = at.start ?? known?.start ?? null;
     const end = at.frameEnd ?? known?.frameEnd ?? null;
     this.#opening = start !== null && end !== null ? { start, frameEnd: end } : null;
+    this.#panel.setNote(null);
     this.#panel.open();
     this.#opening = null;
     this.#plot.selectedItem = { analysis: at.analysis, key: at.key, start: start ?? 0 };
@@ -806,8 +881,9 @@ export class Decoding {
     try {
       // An item the window doesn't hold, as a row of a span the List decoded for itself, is
       // brought into view first: the decode finds it in the window it then shows.
-      if (move && !known && at.start !== null && at.frameEnd !== null && this.#bringIntoView(at.start, at.frameEnd)) {
-        await this.#plot.whenSettled();
+      if (move && !known && at.start !== null && at.frameEnd !== null) {
+        if (this.#counts(at)) await this.#zoomIn(at.analysis, at.start, at.frameEnd);
+        else if (this.#bringIntoView(at.start, at.frameEnd)) await this.#plot.whenSettled();
         if (seq !== this.#selectSeq) return;
       }
       const s = known ?? (await decode.select(at.analysis, at.key));
@@ -871,6 +947,24 @@ export class Decoding {
     return l ? { start: t.start, end: t.end, width: l.plotRight - l.plotLeft } : undefined;
   }
 
+  /** Whether item `at`'s track counts its items in the window drawn, rather than drawing it. */
+  #counts(at: ItemAt): boolean {
+    const lane = this.#plot.decoded.answers[at.analysis]?.lane;
+    return !!lane?.density && !lane.items?.some((i) => sameKey(i.key, at.key));
+  }
+
+  /** Zooms to ticks [start, end] of track `k`, as `frame` does, and on in where that window still
+   * counts the items there or they have no length. */
+  async #zoomIn(k: number, start: number, end: number): Promise<void> {
+    if (end > start) {
+      this.frame(start, end);
+      await this.#plot.whenSettled();
+      if (!this.#plot.decoded.answers[k]?.lane.density) return;
+    }
+    if (this.#bringIntoView(start, start)) await this.#plot.whenSettled();
+    await this.zoomTo(k, { start, end: start });
+  }
+
   /** Brings ticks [start, end] into view where the window doesn't show them whole: the window
    * keeps its span with them in its middle, or fits a span longer than it with a quarter of its
    * length either side. Whether the window moved. */
@@ -915,6 +1009,11 @@ export class Decoding {
     if (found || this.#selectedFull?.citation !== s.citation) return;
     this.#seekedNone.add(which);
     this.#host.renderSteps();
+  }
+
+  /** Ends the look past the window under way, where it is. */
+  stopLook(): void {
+    this.#look = null;
   }
 
   /** The place in `list` of the annotation that names the selected decoded item, else -1. */
@@ -1228,7 +1327,7 @@ export class Decoding {
     const from = at.siblings.indexOf(at.k);
     const place = Math.max(0, Math.min(at.siblings.length - 1, to));
     if (place === from) return;
-    await this.readerChange((d) => d.change({ move: { analysis: at.k, to: place } }));
+    await this.readerChange((d) => d.change({ move: { analysis: id, to: place } }));
   }
 
   #trackName(id: string): { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu; top: number } {
@@ -1255,7 +1354,7 @@ export class Decoding {
             title: `Remove ${label}, and every decoder that reads it`,
             disabled: !at,
             run: () => {
-              if (at) void this.readerChange((d) => d.change({ remove: at.k }));
+              if (at) void this.readerChange((d) => d.change({ remove: id }));
             },
           },
         ];

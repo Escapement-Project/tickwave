@@ -97,6 +97,17 @@ pub fn click(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
     ]
 }
 
+/// A right click at `at`, a frame for each of its events.
+pub fn right_click(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
+    let mut events = click(at);
+    for event in events.iter_mut().flatten() {
+        if let egui::Event::PointerButton { button, .. } = event {
+            *button = egui::PointerButton::Secondary;
+        }
+    }
+    events
+}
+
 /// A gate a worker waits at while it is shut, for a test to catch it part way.
 #[derive(Default)]
 pub struct Gate {

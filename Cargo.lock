@@ -1545,6 +1545,7 @@ dependencies = [
  "escapement-tickwave-files",
  "escapement-tickwave-format",
  "escapement-tickwave-import",
+ "escapement-tickwave-present",
  "escapement-tickwave-render",
  "escapement-tickwave-view",
  "getrandom 0.4.3",
@@ -1700,7 +1701,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "vcd",
  "zip",
 ]
 
@@ -1774,6 +1774,7 @@ dependencies = [
  "escapement-tickwave-import",
  "escapement-tickwave-present",
  "etcetera",
+ "png",
  "rustix 1.1.6",
  "rustls",
  "serde",
@@ -5496,12 +5497,6 @@ name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
-
-[[package]]
-name = "vcd"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4505774fc84de82eb04caa74d859342b0daa376f4c6df45149593245dd62c004"
 
 [[package]]
 name = "vello_common"

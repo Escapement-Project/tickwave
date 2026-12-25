@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{Keep, Pass, Progress, Settings, Step};
+use escapement_tickwave_import::derive::{self, Derive, Offered};
 use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::saleae::SampleRate;
 use serde::{Deserialize, Serialize};
@@ -200,6 +201,32 @@ struct Request {
     /// one.
     #[serde(default)]
     keeps_begin_s: Option<f64>,
+    /// Channels to add, each `{name, rule: "sensor", from, output, reading, zero}`, or `{name,
+    /// rule: "power" | "difference", from: [name, name]}`.
+    #[serde(default)]
+    derived: Vec<Derive>,
+}
+
+#[derive(Deserialize)]
+struct DeriveRequest {
+    /// `[name, unit]`, the unit null for a digital channel.
+    channels: Vec<(String, Option<String>)>,
+    derived: Vec<Derive>,
+}
+
+/// The unit of each channel `derived` asks for over `channels`, as a JSON array of strings; throws
+/// why where one can't be worked out. `request` is `{channels, derived}`, `derived` as `convert`
+/// takes it.
+#[wasm_bindgen]
+pub fn derive(request: &str) -> Result<String, JsError> {
+    hook();
+    let DeriveRequest { channels, derived } = serde_json::from_str(request).map_err(js)?;
+    let channels: Vec<Offered<'_>> = (channels.iter())
+        .map(|(name, unit)| (name.as_str(), unit.as_deref()))
+        .collect();
+    let derived = derive::resolve(&channels, &derived).map_err(js)?;
+    let units: Vec<&str> = derived.iter().map(|d| d.unit.as_str()).collect();
+    serde_json::to_string(&units).map_err(js)
 }
 
 struct Report;
@@ -295,9 +322,9 @@ pub fn unzip(request: &str) -> Result<String, JsError> {
 /// index, fields}`, `{op: "change", index, fields, remove}`, which leaves every field it doesn't
 /// name as it is, `{op: "remove", index}`, `{op: "move", from, to}`, or `{op: "decode",
 /// recipe}` or `{op: "decode", tables}`, which puts a recipe's `[[decode]]` tables, or tables
-/// given as JSON, in place of the file's. Throws with a message
-/// when the edit can't be made. Needs nothing from `tickwaveConvert`, so a page can call it from
-/// a worker that never converts.
+/// given as JSON, in place of the file's, or `{op: "view", channels, start, end}`, which stores
+/// how the recording opens. Throws with a message when the edit can't be made. Needs nothing from
+/// `tickwaveConvert`, so a page can call it from a worker that never converts.
 #[wasm_bindgen(js_name = editAnnotations)]
 pub fn edit_annotations(text: &str, op: &str) -> Result<String, JsError> {
     escapement_tickwave_format::edit::edit_json(text, op).map_err(js)
@@ -329,7 +356,9 @@ pub fn convert(request: &str) -> Result<Converted, JsError> {
         units: r.units,
         offsets: r.offsets,
         keeps: r.keeps,
+        keep_all: Default::default(),
         keeps_begin_s: r.keeps_begin_s,
+        derived: r.derived,
     };
     let rate = (r.rate.as_deref())
         .map(str::parse::<SampleRate>)
@@ -360,6 +389,10 @@ struct MergeInput {
     /// `[name, new name or null]`, in the order to store them; none takes every channel.
     #[serde(default)]
     channels: Vec<(String, Option<String>)>,
+    /// `[name, new name or null]`: the derived channels that don't come along under their own names,
+    /// null for one left out.
+    #[serde(default)]
+    derived: Vec<(String, Option<String>)>,
     /// The sidecar beside the file, name to text, for a recording that bundles none.
     #[serde(default)]
     annotations: Option<std::collections::BTreeMap<String, String>>,
@@ -410,7 +443,7 @@ impl MergedFile {
 
 /// Merges .tickwave recordings as `tickwave merge` does, with the same defaults and checks. It
 /// decodes only the channels the merge takes.
-/// `request` is `{inputs: [{file, stem, align, stretch, channels, annotations}], offsets, keeps, units,
+/// `request` is `{inputs: [{file, stem, align, stretch, channels, derived, annotations}], offsets, keeps, units,
 /// title, meta, level, blockKib, stem}`, as JSON.
 #[wasm_bindgen]
 pub fn merge(request: &str) -> Result<MergedFile, JsError> {
@@ -425,11 +458,13 @@ pub fn merge(request: &str) -> Result<MergedFile, JsError> {
                 align: i.align.clone().filter(|a| !a.is_empty()),
                 stretch: i.stretch.clone().filter(|s| !s.is_empty()),
                 channels: i.channels.clone(),
+                derived: i.derived.clone(),
                 anchor: None,
             })
             .collect(),
         offsets: r.offsets,
         keeps: r.keeps,
+        keep_all: Default::default(),
         units: r.units,
         title: r.title.filter(|t| !t.is_empty()),
         meta: r.meta.into_iter().collect(),

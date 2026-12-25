@@ -2,6 +2,10 @@
 //! a zoomed-in one draws, letting go of the file and taking it again, and the widget over a
 //! graph, on tickwave's own SWD capture.
 
+mod find;
+mod reads;
+mod worker;
+
 use super::{finished, palette, until};
 use crate::decode::{Asked, Decode, DecodeOptions, DecodeState, Phase, Place, Progress, Running};
 use crate::{Graph, ViewState, Viewer, Window};
@@ -2167,6 +2171,46 @@ fn escape_in_the_panel_gives_the_plot_the_focus() {
         "the menu closed"
     );
     assert!(!plot(&h), "the menu alone");
+    // An item taken by the keys closes it too.
+    let more = (h.get_all_by_label("⋯"))
+        .find(|n| n.rect().left() >= panel.left())
+        .unwrap();
+    more.focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    h.get_by_label("Copy the rows").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(
+        h.query_by_label("Copy the rows").is_none(),
+        "the menu closed as the rows were copied"
+    );
+}
+
+/// Enter in the List with no row marked takes its first.
+#[test]
+fn enter_in_a_list_with_no_row_marked_takes_its_first() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let window = transfers[0].1.start - 10_000..transfers[2].1.end + 10_000;
+    let mut h = stepping(&rec, window);
+    h.get_by_label("List").click();
+    h.run_steps(3);
+    assert_eq!(h.state().decoded.panel.selected, None);
+    h.get(by().role(Role::ListBox)).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let first = (h.state().decoded.panel.selected).expect("the first row's item");
+    h.key_press(egui::Key::Home);
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().decoded.panel.selected, Some(first));
 }
 
 /// The SWD fixture's items of `kind`, in order: each one's id and span.
@@ -2700,7 +2744,8 @@ fn zoomed_out_the_sessions_track_draws_the_session_from_the_pass_and_a_click_sel
 struct Configuring {
     viewer: Viewer,
     state: ViewState,
-    decode: Decode,
+    /// Shared, for a test that calls it from another thread as a host may.
+    decode: Arc<Decode>,
     decoded: DecodeState,
     lanes: Vec<usize>,
     /// The host's cursors A and B, where it has them.
@@ -2712,6 +2757,8 @@ struct Configuring {
     add: bool,
     /// The graph's `names`.
     names: Vec<(usize, &'static str)>,
+    /// How wide the panel is, beside the plot.
+    beside: f32,
 }
 
 fn configuring(recipe: &str, window: Range<i64>) -> Harness<'static, Configuring> {
@@ -2765,7 +2812,7 @@ fn configured_on(
                     .names(&v.names)
                     .motion(v.motion)
                     .decoded(&v.decode, &mut v.decoded)
-                    .panel(Place::Beside(480.0));
+                    .panel(Place::Beside(v.beside));
                 if let Some((a, b)) = v.cursors {
                     g = g.cursors(a, b);
                 }
@@ -2782,19 +2829,20 @@ fn configured_on(
                     window: Window::At(window),
                     ..ViewState::default()
                 },
-                decode: Decode::start(
+                decode: Arc::new(Decode::start(
                     &ctx,
                     options,
                     registry(),
                     Recipe::parse(recipe).unwrap(),
                     opening(path),
-                ),
+                )),
                 decoded: DecodeState::default(),
                 lanes,
                 cursors: None,
                 motion: true,
                 add: false,
                 names: vec![],
+                beside: 480.0,
             },
         )
 }
@@ -3431,6 +3479,19 @@ fn a_wire_ports_chooser_shows_the_names_the_graph_shows() {
     h.get_by_label("SWCLK and SWDIO are on the same channel, DATA.");
 }
 
+/// The add list's form starts each port on the channel the graph shows under its name.
+#[test]
+fn a_form_starts_its_ports_by_the_names_the_graph_shows() {
+    let mut h = configuring("", 0..1_000_000);
+    let (clk, dio) = (h.state().lanes[0], h.state().lanes[1]);
+    h.state_mut().names = vec![(clk, "SWDIO"), (dio, "SWCLK")];
+    h.run_steps(2);
+    super::add_from_list(&mut h, "SWD");
+    let on = |port: &str, c: &str| (port.to_owned(), recipe::Input::Channel(c.to_owned()));
+    let inputs = h.state().decode.recipe().analyses[0].inputs.clone();
+    assert_eq!(inputs, [on("SWCLK", "SWDIO"), on("SWDIO", "SWCLK")]);
+}
+
 /// Where the graph shows two channels under one name, the dialog's words name each by its own,
 /// which tells them apart.
 #[test]
@@ -3453,6 +3514,37 @@ fn channels_shown_alike_are_named_by_their_own_names_in_the_dialogs_words() {
     }
     h.run_steps(2);
     h.get_by_label("SWCLK and SWDIO are on the same channel, SWDIO.");
+}
+
+/// The dialog opened again, a port's list opens over it, a press and its release in one frame, as a
+/// quick click between two slow frames is.
+#[test]
+fn a_ports_list_opens_over_the_dialog_each_time() {
+    use egui::accesskit::Role;
+    let mut h = configuring("", 0..1_000_000);
+    for form in ["Add SWD", "Add SWD again"] {
+        super::take_from_list(&mut h, "SWD");
+        let chooser = (h.get_all_by_role(Role::ComboBox).next().expect("a port")).rect();
+        let click = |h: &mut Harness<'_, Configuring>, pos: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            h.event(egui::Event::PointerMoved(pos));
+            h.step();
+            (h.input_mut().events).extend([button(true), button(false)]);
+            h.run_steps(3);
+        };
+        click(&mut h, chooser.center());
+        let list = (h.get_by_label("SWDIO (1,874 edges)")).rect();
+        let layer = |pos| h.ctx.layer_id_at(pos).expect("a layer").id;
+        assert_ne!(layer(list.center()), layer(chooser.center()), "{form}");
+        click(&mut h, list.center());
+        h.get_by_label("Save").click();
+        h.run_steps(3);
+    }
 }
 
 /// Escape in the decoder dialog while one of its dropdowns is open closes the dropdown alone;
@@ -3764,14 +3856,10 @@ fn a_span_with_too_many_items_is_not_decoded_and_the_list_says_so() {
     h.run_steps(3);
     items_over(&mut h, "the selection");
     h.run_steps(3);
-    // The counts' figure: the items of SWD and ADIv5 that are no part of another.
+    // Every item of SWD and ADIv5, the parts of others too.
     let all = kept();
-    let top = |id: &str| {
-        (all.store(all.index(id).unwrap()).items().values())
-            .filter(|i| i.parent.is_none())
-            .count()
-    };
-    let items = top("swd") + top("adi");
+    let held = |id: &str| all.store(all.index(id).unwrap()).items().len();
+    let items = held("swd") + held("adi");
     let said = (h.query_all_by_label_contains("This span holds about "))
         .next()
         .expect("the List's line")
@@ -3878,7 +3966,7 @@ fn a_restart_binds_again_and_keeps_what_the_decode_started_with() {
     // Each binding opens the recording: counted, since a worker can bind before a frame sees it.
     let opened = Arc::new(AtomicUsize::new(0));
     let (open, by_worker) = (opening(fixture()), Arc::clone(&opened));
-    h.state_mut().decode = Decode::start(
+    h.state_mut().decode = Arc::new(Decode::start(
         &h.ctx.clone(),
         DecodeOptions::default(),
         registry(),
@@ -3887,7 +3975,7 @@ fn a_restart_binds_again_and_keeps_what_the_decode_started_with() {
             by_worker.fetch_add(1, Ordering::Relaxed);
             open()
         },
-    );
+    ));
     let running = |d: &Decode| matches!(d.progress(), Progress::Running(_));
     stepped(&mut h, "bound", running);
     h.run_steps(2);
@@ -4593,9 +4681,15 @@ fn the_dialog_gives_the_focus_back_to_what_opened_it() {
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(2);
-    h.get_by_label("Add decoder…").click();
+    h.get_by_label("Add decoder…").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
     h.run_steps(super::DIALOG_STEPS);
     h.get_by_label("Add decoder");
+    assert!(
+        h.query_by_label("Add decoder…").is_none(),
+        "the menu closed"
+    );
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
     assert!(h.query_by_label("Add decoder").is_none(), "closed");
@@ -5093,7 +5187,7 @@ fn an_analysis_one_bound_stands_for_is_not_added_again() {
         .find(|p| p.name == "SWD, ADIv5, MEM-AP")
         .unwrap()
         .recipe;
-    let on = preset.on_channels(&reg, &r.channels);
+    let on = preset.on_channels(&reg, &r.channels, |c| c);
     assert!(
         not_bound(&recipe, &on, &reg).is_ok(),
         "offered while MEM-AP is not here"
@@ -5255,9 +5349,10 @@ fn the_tracks_follow_the_stack_whenever_an_analysis_was_added() {
 /// past it.
 #[test]
 fn a_window_ahead_of_a_pass_after_a_change_derives_on_the_count_before_it() {
-    let ctx = egui::Context::default();
-    let d = decoding(&ctx, SWD);
-    until("the pass finishes", || finished(&d));
+    let recipe = Recipe::parse(SWD).unwrap();
+    let options = DecodeOptions::default();
+    let mut r = Running::bind(&opening(fixture()), &registry(), &recipe, &options).unwrap();
+    while r.host.step().unwrap() | r.after_step() {}
     let all = kept();
     let last = (all.store(all.index("swd").unwrap()).items().values())
         .last()
@@ -5270,10 +5365,6 @@ fn a_window_ahead_of_a_pass_after_a_change_derives_on_the_count_before_it() {
         width: 1000.0,
         per_second: 1.0,
     };
-    let mut g = d.lock();
-    let Phase::Running(r) = &mut g.phase else {
-        panic!("running");
-    };
     let turnaround = [("turnaround".to_owned(), Setting::Int(1))];
     let estimated = |r: &crate::decode::Running| -> Vec<u64> {
         let count = |l: &crate::decode::Lane| l.estimate.as_ref().map_or(0, |e| e.items());
@@ -5281,11 +5372,11 @@ fn a_window_ahead_of_a_pass_after_a_change_derives_on_the_count_before_it() {
     };
     r.rebind(0, &turnaround).unwrap();
     assert!(r.lanes.iter().all(|l| l.tally.items() == 0));
-    let full = estimated(r);
+    let full = estimated(&r);
     assert!(full.iter().all(|&n| n > 0), "{full:?}");
     // Changed again before the new pass finishes: what it counted is cut short.
     r.rebind(0, &turnaround).unwrap();
-    assert_eq!(estimated(r), full, "the finished pass's count stays");
+    assert_eq!(estimated(&r), full, "the finished pass's count stays");
     r.ask(&asked).unwrap();
     let pending = r.chains[0]
         .pending
@@ -5598,8 +5689,8 @@ const RX: (&str, &[&str]) = ("ok, go on\r\n", &["  ok, go on\\n"]);
 const UART_END: i64 = 2_700_000;
 
 /// A UART's two lines at 115,200 baud, 8 data bits, no parity and 1 stop bit, on 1 ns ticks: TX's
-/// text from 100 µs on, and RX's from 1.5 ms.
-fn uart_lines() -> Vec<u8> {
+/// text, `tx`, from 100 µs on, and RX's from 1.5 ms; the recording ends at `end`.
+fn uart_lines(tx: &str, end: i64) -> Vec<u8> {
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
     };
@@ -5616,7 +5707,7 @@ fn uart_lines() -> Vec<u8> {
     )
     .unwrap();
     let mut edges = vec![];
-    for (c, from, text) in [(0, 100_000, TX.0), (1, 1_500_000, RX.0)] {
+    for (c, from, text) in [(0, 100_000, tx), (1, 1_500_000, RX.0)] {
         // Each byte's start bit, its data from the least significant bit on, and its stop bit.
         let frames = text.bytes().map(|b| u16::from(b) << 1 | 1 << 9);
         let bits = frames.flat_map(|f| (0..10).map(move |k| f >> k & 1 == 1));
@@ -5633,21 +5724,40 @@ fn uart_lines() -> Vec<u8> {
         w.edge(c, t).unwrap();
     }
     let mut file = w.take_output();
-    file.extend(
-        w.finish(UART_END, &[UART_END; 2], Finish::default())
-            .unwrap()
-            .tail,
-    );
+    file.extend(w.finish(end, &[end; 2], Finish::default()).unwrap().tail);
     file
 }
 
 /// `uart_lines` open with nothing decoded yet, and the folder that holds its file while it is kept.
 fn uart() -> (Harness<'static, Configuring>, tempfile::TempDir) {
+    uart_sending(TX.0, UART_END)
+}
+
+/// `uart`, its TX sending `tx`, its recording ending at `end`.
+fn uart_sending(tx: &str, end: i64) -> (Harness<'static, Configuring>, tempfile::TempDir) {
+    uart_decoding(tx, end, "")
+}
+
+/// `uart_sending`, opened with `recipe`'s tables.
+fn uart_decoding(
+    tx: &str,
+    end: i64,
+    recipe: &str,
+) -> (Harness<'static, Configuring>, tempfile::TempDir) {
+    uart_with(tx, end, recipe, DecodeOptions::default())
+}
+
+/// `uart_decoding` with `options`.
+fn uart_with(
+    tx: &str,
+    end: i64,
+    recipe: &str,
+    options: DecodeOptions,
+) -> (Harness<'static, Configuring>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("uart.tickwave");
-    std::fs::write(&path, uart_lines()).unwrap();
-    let options = DecodeOptions::default();
-    let mut h = configured_on(path, vec![0, 1], "", 0..UART_END, options, 1.0 / 4.0);
+    std::fs::write(&path, uart_lines(tx, end)).unwrap();
+    let mut h = configured_on(path, vec![0, 1], recipe, 0..end, options, 1.0 / 4.0);
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
     });
@@ -5721,6 +5831,132 @@ fn the_text_tab_reads_as_the_text_a_uart_sent() {
     reads_as(&mut h, TX.1);
 }
 
+/// A UART's table, decoding TX.
+const UART_TX: &str = r#"
+[[decode]]
+id = "tx"
+decoder = "uart"
+version = 1
+inputs = { line = "TX" }
+"#;
+
+/// Over a window whose items the track counts, the Text reads the window decoded for it, and goes
+/// on with the last window's lines until a new one's are read. A character's item shows in
+/// Selected, though the window doesn't hold it, and another tab lets the window's decode go.
+#[test]
+fn the_text_reads_a_window_whose_items_the_track_only_counts() {
+    use crate::decode::SpanFor;
+    use crate::panel::Tab;
+    let end = 2_000_000_000;
+    let (mut h, _dir) = uart_decoding(TX.0, end, UART_TX);
+    stepped(&mut h, "decoded", finished);
+    let counted = |h: &Harness<'_, Configuring>| match &h.state().decode.lock().phase {
+        Phase::Running(r) => (r.source(0, &(0..end)).to_counts, r.list_tab()),
+        _ => unreachable!(),
+    };
+    assert_eq!(counted(&h), (true, None));
+    reads_as(&mut h, TX.1);
+    assert_eq!(counted(&h), (true, Some(SpanFor::Text)));
+
+    // Moved, the lines stay in every frame until those of the new window are read.
+    h.state_mut().state.window = Window::At(500_000..end);
+    let mut whole = true;
+    let t = Instant::now();
+    while whole {
+        h.step();
+        h.get_by_label_contains(" from TX");
+        whole = h.query_by_label_contains("hello from TX").is_some();
+        assert!(t.elapsed() < Duration::from_secs(20), "the new window read");
+    }
+
+    // Past the last byte there is none.
+    h.state_mut().state.window = Window::At(end / 2..end);
+    reads_as(&mut h, &["No text here."]);
+
+    h.state_mut().state.window = Window::At(0..end);
+    reads_as(&mut h, TX.1);
+
+    // Started again, as after a trim, the decode is asked for the same window again.
+    let Configuring {
+        decode, decoded, ..
+    } = h.state_mut();
+    decode.restart(decoded);
+    stepped(&mut h, "decoded again", finished);
+    reads_as(&mut h, TX.1);
+    h.run_steps(5);
+    assert!(h.query_by_label_contains("hello from TX").is_some());
+    let row = h.get_by_label_contains("hello from TX").rect();
+    let mut at = row.left_center();
+    while h.state().decoded.panel.lit.is_none() {
+        at.x += 8.0;
+        assert!(row.contains(at), "a character under the pointer");
+        h.hover_at(at);
+        h.run_steps(2);
+    }
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+    assert!(h.state().decoded.panel.selected.is_some());
+    h.state_mut().decoded.panel.tab = Tab::Selected;
+    h.run_steps(3);
+    assert!(
+        h.query_by_label("The item selected is not decoded here.")
+            .is_none()
+    );
+    assert_eq!(counted(&h), (true, None), "let go");
+}
+
+/// The List's span and the Text's window take turns: each is decoded again as its tab comes back.
+#[test]
+fn the_lists_span_comes_back_after_the_text() {
+    use crate::decode::SpanFor;
+    use crate::panel::Tab;
+    let (mut h, _dir) = uart_decoding(TX.0, 2_000_000_000, UART_TX);
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.tab = Tab::List;
+    h.state_mut().state.selection = Some(0..1_000_000);
+    h.run_steps(3);
+    items_over(&mut h, "the selection");
+    let tab = |d: &Decode| match &d.lock().phase {
+        Phase::Running(r) => r.list_tab(),
+        _ => None,
+    };
+    stepped(&mut h, "listed", |d| listed(d, 0).is_some());
+    let rows = listed(&h.state().decode, 0).unwrap();
+    assert!(rows.len() >= 9, "{} rows", rows.len());
+    reads_as(&mut h, TX.1);
+    assert_eq!(tab(&h.state().decode), Some(SpanFor::Text));
+    h.state_mut().decoded.panel.tab = Tab::List;
+    h.run_steps(2);
+    stepped(&mut h, "listed again", |d| {
+        tab(d) == Some(SpanFor::List) && listed(d, 0).is_some()
+    });
+    assert_eq!(listed(&h.state().decode, 0).unwrap(), rows);
+}
+
+/// A window with more items than are decoded for the Text says so, and what to do.
+#[test]
+fn a_window_with_too_much_text_says_to_zoom_in() {
+    let options = DecodeOptions {
+        list_at_most: 10,
+        ..DecodeOptions::default()
+    };
+    let (mut h, _dir) = uart_with(TX.0, 2_000_000_000, UART_TX, options);
+    stepped(&mut h, "decoded", finished);
+    reads_as(
+        &mut h,
+        &["items, and the Text decodes 10 at most: zoom in."],
+    );
+    assert!(listed(&h.state().decode, 0).is_none(), "nothing decoded");
+}
+
 /// The preset of a UART's two directions: its form starts each on the channel of its name, and
 /// saved, each has a track of its own that reads that line.
 #[test]
@@ -5744,4 +5980,359 @@ fn the_uart_preset_adds_a_track_for_each_direction() {
         h.state_mut().decoded.panel.texted = Some(k);
         reads_as(&mut h, sent);
     }
+}
+
+/// Every text drawn in the panel that crosses its right edge, or comes within 2 points of
+/// another.
+fn cut_or_crowded(h: &Harness<'_, Configuring>) -> Vec<String> {
+    use egui::epaint::Shape;
+    let left = 1400.0 - h.state().beside;
+    let texts: Vec<_> = (h.output().shapes.iter())
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) if t.pos.x >= left && !t.galley.text().is_empty() => Some((
+                t.galley.text().to_owned(),
+                t.galley.mesh_bounds.translate(t.pos.to_vec2()),
+                s.clip_rect,
+            )),
+            _ => None,
+        })
+        .filter(|(_, r, clip)| r.intersects(*clip))
+        .collect();
+    let mut wrong = vec![];
+    for (k, (text, r, clip)) in texts.iter().enumerate() {
+        if r.right() > clip.right() {
+            wrong.push(format!("{text:?} cut"));
+        }
+        for (other, o, _) in &texts[k + 1..] {
+            if r.expand(1.0).intersects(o.expand(1.0)) {
+                wrong.push(format!("{text:?} against {other:?}"));
+            }
+        }
+    }
+    wrong
+}
+
+/// A label longer than its row's room in the List ends there, clear of the mark at its right.
+#[test]
+fn a_long_label_in_the_list_ends_within_its_row() {
+    let mut h = configuring(SWD, 378_800_000..379_100_000);
+    h.state_mut().beside = 360.0;
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.run_steps(3);
+    let drawn = super::texts_of(&h.output().shapes);
+    assert!(
+        drawn.iter().any(|t| t.starts_with("Turnaround and ack")),
+        "a label longer than its room: {drawn:?}"
+    );
+    assert_eq!(cut_or_crowded(&h), [""; 0]);
+    // ADIv5's, one of them marked, in a panel too narrow for it.
+    h.state_mut().beside = 280.0;
+    h.state_mut().decoded.panel.listed = Some(1);
+    h.run_steps(3);
+    let drawn = super::texts_of(&h.output().shapes);
+    assert!(drawn.iter().any(|t| t == "!"), "{drawn:?}");
+    assert_eq!(cut_or_crowded(&h), [""; 0]);
+}
+
+/// A line of text longer than the panel goes on in the rows under it, whose first alone has its
+/// time, and none of it is cut.
+#[test]
+fn a_long_line_of_text_goes_on_in_the_rows_under_it() {
+    let sent = "a line too long for a panel this wide goes on under it, no word of it lost\n";
+    let (mut h, _dir) = uart_sending(sent, 7_000_000);
+    h.state_mut().beside = 360.0;
+    super::take_from_list(&mut h, "UART");
+    choose_line(&mut h, "TX");
+    h.get_by_label("Save").click();
+    stepped(&mut h, "decoded", finished);
+    reads_as(&mut h, &["100"]);
+    assert_eq!(cut_or_crowded(&h), [""; 0]);
+    let drawn: Vec<(String, egui::Pos2)> = (h.output().shapes.iter())
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos)),
+            _ => None,
+        })
+        .filter(|(t, _)| !t.is_empty())
+        .collect();
+    let first = (drawn.iter())
+        .position(|(t, _)| t.starts_with("a line"))
+        .expect("the line's first row");
+    let rows = &drawn[first..first + 3];
+    let text: String = rows.iter().map(|(t, _)| t.as_str()).collect();
+    assert!(text.starts_with(&sent.replace('\n', "\\n")), "{rows:?}");
+    // The second row's first character lights its own byte.
+    h.hover_at(rows[1].1 + egui::vec2(2.0, 4.0));
+    h.run_steps(2);
+    let lit = h.state().decoded.panel.lit.expect("a byte lit");
+    let byte = rows[0].0.chars().count() as i64;
+    assert_eq!(lit.start, 100_000 + byte * 10 * 1_000_000_000 / 115_200);
+}
+
+/// A character whose parity or stop bit is wrong is underlined in the Text tab, in the ink of a
+/// track's marks, and its row is marked. Each here is sent with 8 data bits, the last low. Read as 7
+/// and even parity, one with an odd number of ones has its parity wrong. Read as 7 and no parity,
+/// every one has its stop bit low.
+#[test]
+fn a_character_read_with_an_error_is_marked_in_the_text() {
+    for (settings, doubted, others) in [
+        ("data = 7, parity = \"even\"", &["h"][..], "  ee\\n"),
+        ("data = 7", &["hello\\n"], "  ee\\n  !"),
+    ] {
+        let recipe = format!(
+            r#"
+[[decode]]
+id = "uart"
+decoder = "uart"
+version = 1
+inputs = {{ line = "TX" }}
+settings = {{ {settings} }}
+"#
+        );
+        let (mut h, _dir) = uart_decoding("hello\nee\n", UART_END, &recipe);
+        stepped(&mut h, "decoded", finished);
+        reads_as(&mut h, &["  hello\\n  !", others]);
+        let ink = super::palette().attention_ink;
+        let marked: Vec<String> = (h.output().shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text().contains("ell") => Some(&t.galley.job),
+                _ => None,
+            })
+            .flat_map(|job| {
+                (job.sections.iter())
+                    .filter(|s| s.format.color == ink && s.format.underline.width > 0.0)
+                    .map(|s| job.text[s.byte_range.start.0..s.byte_range.end.0].to_owned())
+            })
+            .collect();
+        assert_eq!(marked, doubted, "{settings}");
+    }
+}
+
+/// What `f` gives of analysis `k`'s items as the decode holds them for `window`.
+fn decoded_over<T>(
+    h: &Harness<'static, Stepped>,
+    k: usize,
+    window: &Range<i64>,
+    f: impl FnOnce(
+        &std::collections::BTreeMap<
+            escapement_tickwave_decode::Id,
+            escapement_tickwave_decode::Item,
+        >,
+    ) -> T,
+) -> T {
+    let g = h.state().decode.lock();
+    let Phase::Running(r) = &g.phase else {
+        unreachable!("bound");
+    };
+    f(r.source(k, window).items)
+}
+
+/// Sets the window and draws frames until the decode holds it, and two more for the panel.
+fn pan(h: &mut Harness<'static, Stepped>, window: Range<i64>) {
+    h.state_mut().state.window = Window::At(window);
+    frames_until(h, "the decode holds the window", ready);
+    h.run_steps(2);
+}
+
+/// Panned far from the selected item, Selected goes on showing it, and next and previous go on
+/// from it, not from the window: the transfers just after and before it.
+#[test]
+fn an_item_off_screen_stays_in_selected_and_a_step_goes_on_from_it() {
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let around = |i: usize| transfers[i].1.start - 5_000..transfers[i].1.end + 5_000;
+    let (near, far) = (2, transfers.len() / 2);
+    for (label, to) in [
+        ("next transfer \u{25b8}", near + 1),
+        ("\u{25c2} previous transfer", near - 1),
+    ] {
+        let mut h = stepping(&rec, around(near));
+        select(&mut h, transfers[near].0);
+        let selected = h.state().decode.selected(&h.state().decoded);
+        pan(&mut h, around(far));
+        assert!(
+            decoded_over(&h, 0, &around(far), |i| !i.contains_key(&transfers[near].0)),
+            "the window's decode holds it no more"
+        );
+        assert_eq!(h.state().decode.selected(&h.state().decoded), selected);
+        h.get_by_label(&selected.unwrap().citation);
+        assert!(enabled(&h, label));
+        h.get_by_label(label).click();
+        frames_until(&mut h, label, |v| {
+            v.decoded.panel.selected != Some((0, transfers[near].0))
+        });
+        assert_eq!(
+            h.state().decoded.panel.selected,
+            Some((0, transfers[to].0)),
+            "{label}"
+        );
+    }
+    // Another item, which no window has shown: Selected doesn't show the last one as though it were.
+    let mut h = stepping(&rec, around(near));
+    select(&mut h, transfers[near].0);
+    h.state_mut().decoded.panel.selected = Some((0, transfers[far].0));
+    h.run_steps(2);
+    h.get_by_label("The item selected is not decoded here.");
+}
+
+/// The link of an item off screen names one the window's decode doesn't hold either: it is
+/// selected, and brought into view.
+#[test]
+fn a_link_to_an_item_out_of_the_window_brings_it_into_view() {
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let around = |i: usize| transfers[i].1.start - 5_000..transfers[i].1.end + 5_000;
+    let mut h = stepping(&rec, around(2));
+    let of = escapement_tickwave_decode::Ref::Upstream(transfers[2].0);
+    let reader = decoded_over(&h, 1, &around(2), |items| {
+        let mut reads = items
+            .values()
+            .filter(|i| i.links.iter().any(|(_, r)| *r == of));
+        reads.next().unwrap().id
+    });
+    h.state_mut().decoded.panel.selected = Some((1, reader));
+    frames_until(&mut h, "the access", |v| {
+        v.decode.selected(&v.decoded).is_some()
+    });
+    h.run_steps(2);
+    pan(&mut h, around(transfers.len() / 2));
+    h.get_by_label_contains("the SWD transfer").click();
+    frames_until(&mut h, "the transfer", |v| {
+        let selected = v.decode.selected(&v.decoded);
+        selected.is_some_and(|s| s.kind == "transfer")
+    });
+    let Window::At(w) = h.state().state.window.clone() else {
+        unreachable!("a window set by the panel");
+    };
+    assert!(
+        w.start < transfers[2].1.end && transfers[2].1.start < w.end,
+        "{w:?}"
+    );
+}
+
+/// The List over the window lists the items that meet it, the one the window cuts too, and not
+/// those its decode holds past its ends.
+#[test]
+fn the_list_over_the_window_leaves_out_what_lies_outside_it() {
+    use crate::panel::Tab;
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    // From the middle of one to past the end of the sixth after it.
+    let middle = i64::midpoint(transfers[10].1.start, transfers[10].1.end);
+    let window = middle..transfers[16].1.end + 1_000;
+    let mut h = stepping(&rec, window.clone());
+    let past = |i: usize| decoded_over(&h, 0, &window, |d| d.contains_key(&transfers[i].0));
+    assert!(past(9) || past(17), "decoded, though out of the window");
+    let map = escapement_tickwave_view::format::mapping::Mapping::new(
+        0,
+        0,
+        escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
+    );
+    h.state_mut().decoded.panel.tab = Tab::List;
+    h.run_steps(3);
+    let listed = |i: &usize| {
+        let at = escapement_tickwave_present::time(&map, rec.timebase(), transfers[*i].1.start);
+        let row = format!("{at}  transfer  ");
+        h.query_by_label_contains(&row).is_some()
+    };
+    let rows: Vec<usize> = (0..transfers.len()).filter(listed).collect();
+    assert_eq!(rows, (10..=16).collect::<Vec<_>>());
+}
+
+/// Two graph cursors, which a decode's tracks draw on through and let the reader drag there.
+#[test]
+fn a_cursor_is_drawn_and_dragged_across_the_decodes_tracks() {
+    struct Dragging {
+        viewer: Viewer,
+        state: ViewState,
+        decode: Decode,
+        decoded: DecodeState,
+        cursors: crate::Cursors,
+        rect: egui::Rect,
+    }
+    let rec = open();
+    let lanes = vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()];
+    let ctx = egui::Context::default();
+    let window = 377_000_000..377_600_000;
+    let mut h = Harness::builder()
+        .with_step_dt(1.0 / 60.0)
+        .with_size(egui::vec2(1000.0, 500.0))
+        .build_ui_state(
+            |ui, v: &mut Dragging| {
+                let palette = palette();
+                let g = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                    .lanes(&lanes)
+                    .cursors(&mut v.cursors)
+                    .decoded(&v.decode, &mut v.decoded);
+                v.rect = ui.add(g).rect;
+            },
+            Dragging {
+                viewer: Viewer::open(&ctx, &fixture()).unwrap(),
+                state: ViewState {
+                    window: Window::At(window.clone()),
+                    ..ViewState::default()
+                },
+                decode: decoding(&ctx, SWD),
+                decoded: DecodeState::default(),
+                cursors: crate::Cursors::default(),
+                rect: egui::Rect::NOTHING,
+            },
+        );
+    let t = Instant::now();
+    while !finished(&h.state().decode) || h.state().viewer.answer().is_none() {
+        assert!(t.elapsed() < Duration::from_secs(20), "decoded");
+        h.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.state_mut().cursors.place_at(377_300_000);
+    h.run_steps(3);
+    // Under the graph's own rect.
+    let top = h.state().rect.bottom();
+    let tracks = top..top + h.state().decode.tracks_height();
+    assert!(tracks.end - tracks.start > 20.0, "{tracks:?}");
+    // The line's dashes in the tracks, by their x.
+    let ink = palette().ink;
+    let dashes = |h: &Harness<'_, Dragging>| -> Vec<f32> {
+        (h.output().shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { points, stroke } if stroke.color == ink => {
+                    let y = points[0].y;
+                    let in_tracks = tracks.contains(&y) && s.clip_rect.y_range().contains(y);
+                    (in_tracks && points[0].x == points[1].x).then_some(points[0].x)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let xs = dashes(&h);
+    assert!(xs.len() > 2 && xs.iter().all(|x| *x == xs[0]), "{xs:?}");
+    let at = egui::pos2(xs[0], tracks.end - 6.0);
+    h.event(egui::Event::PointerMoved(at));
+    h.run_steps(3);
+    let icon = |h: &Harness<'_, Dragging>| h.output().platform_output.cursor_icon;
+    assert_eq!(icon(&h), egui::CursorIcon::ResizeHorizontal);
+    super::drag(&mut h, at, egui::vec2(60.0, 0.0), 6);
+    h.run_steps(3);
+    let to = h.state().cursors.ticks()[0].unwrap();
+    assert!(to > 377_310_000, "{to}");
+    assert_eq!(h.state().state.window, Window::At(window));
+    let moved = dashes(&h);
+    assert!(
+        (moved[0] - xs[0] - 60.0).abs() < 1.0,
+        "{} {}",
+        xs[0],
+        moved[0]
+    );
+    // Zoomed out, where a track counts its items and shows the pointer that zooms in on them, the
+    // cursor's is over it.
+    h.state_mut().state.window = Window::At(376_000_000..390_000_000);
+    h.run_steps(5);
+    let line = dashes(&h)[0];
+    let mut over = |x: f32| {
+        h.event(egui::Event::PointerMoved(egui::pos2(x, tracks.end - 6.0)));
+        h.run_steps(3);
+        icon(&h)
+    };
+    assert_eq!(over(line + 6.0), egui::CursorIcon::ZoomIn);
+    assert_eq!(over(line + 1.0), egui::CursorIcon::ResizeHorizontal);
 }

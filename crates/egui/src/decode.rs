@@ -1,24 +1,26 @@
 //! A decode view's analyses on a worker thread, and the widget that draws them. `Decode` binds a
-//! recipe over a recording, as `present`'s `decoding::Running` holds it, and steps its host on a
-//! thread of its own. `Graph::decoded` draws the analyses under a graph, and the decoder dialog
-//! changes them, opened from a track's name or the host's menu (`Decode::menu`): a setting changed
-//! decodes the analysis's chain again, a decoder added joins the host, and one removed binds the
-//! recipe again without it. A track's name also moves its analysis among its siblings, which
-//! decodes nothing again. A span the panel's List asks for is decoded on the same worker, in a
-//! chain of its own (`Running::list_span`).
+//! recipe over a recording, as `present`'s `decoding::Running` holds it, and runs its host on a
+//! thread of its own, which makes every read with nothing locked, so a frame waits for none of
+//! them. `Graph::decoded` draws the analyses under a graph, and the decoder dialog changes them,
+//! opened from a track's name or the host's menu (`Decode::menu`): a setting changed decodes the
+//! analysis's chain again, a decoder added joins the host, and one removed binds the recipe again
+//! without it. A track's name also moves its analysis among its siblings, which decodes nothing
+//! again. A span the panel's List asks for is decoded on the same worker, in a chain of its own
+//! (`Running::list_span`).
 
 mod seek;
 
+use crate::cursors;
 use crate::dialog::{Configured, Dialog, DialogState, Stack};
 use crate::graph::{
-    self as graphs, CitedLook, CitedMarker, DecodedPaint, Driven, EASE, Graph, Shown,
+    self as graphs, CitedLook, CitedMarker, DecodedPaint, Driven, EASE, Graph, Shown, View,
 };
 use crate::keyboard;
 use crate::palette::{Palette, mix};
-use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans, Tab};
+use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Sought, Spans, Tab, menu_item};
 use crate::state::Window;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
-use crate::viewer::{Fed, FoldPost, Viewer};
+use crate::viewer::{Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
 use egui::emath::TSTransform;
 use egui::layers::{GraphicLayers, ShapeIdx};
 use egui::{
@@ -28,18 +30,18 @@ use egui::{
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, citation};
 use escapement_tickwave_present::Kept;
-use escapement_tickwave_present::decoding::Open;
 use escapement_tickwave_present::decoding::cite::Marker;
 use escapement_tickwave_present::decoding::persist::Feed;
-use escapement_tickwave_view::Recording;
+use escapement_tickwave_present::decoding::{Open, Own, Read};
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::{self as view, Recording};
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::{JoinHandle, Thread};
-use std::time::Instant;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use seek::{Ask, Counted, Planner};
 
@@ -48,7 +50,7 @@ pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
 pub(crate) use escapement_tickwave_present::decoding::{
-    Asked, Change, Running, bring, shown_as, tab_added, why_none_shown,
+    Asked, Change, Running, SpanFor, bring, shown_as, tab_added, why_none_shown,
 };
 #[cfg(test)]
 pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
@@ -61,7 +63,7 @@ pub enum Progress {
     Binding,
     /// Each analysis's, in the order of their tracks.
     Running(Vec<Reached>),
-    /// Why binding was refused, or a read failed.
+    /// Why binding was refused, or why the last read failed: until the worker has made it again.
     Refused(String),
     /// Released, until `reopen`.
     Released,
@@ -79,20 +81,25 @@ pub struct RecordLine {
 
 /// A recording's analyses, as a recipe names them, decoded on a worker thread. Send and Sync: a
 /// host keeps it beside its `Viewer`, and may call `release` and `reopen` from another thread.
+/// Dropping it waits for nothing: the file closes once a read under way returns. `release` waits.
 pub struct Decode {
     shared: Arc<Shared>,
     open: Arc<Open>,
     registry: Arc<Registry>,
     ctx: egui::Context,
     options: DecodeOptions,
-    worker: Mutex<Option<(JoinHandle<()>, Thread)>>,
+    /// The worker whose turn it is, last, and those before it that may not have ended.
+    workers: Mutex<Vec<JoinHandle<()>>>,
 }
 
 struct Shared {
     inner: Mutex<Inner>,
     /// The UI waits for `inner`: the worker leaves it be between steps.
     wants: AtomicBool,
-    stop: AtomicBool,
+    /// The worker whose turn it is, by number. One whose turn has passed ends after its step or the
+    /// read it makes, which it drops, and writes nothing more to `inner`. It passes under `inner`'s
+    /// lock, except at a drop, which doesn't wait for the lock.
+    turn: AtomicU64,
     /// The window the view shows, each frame.
     asked: Mutex<Option<Asked>>,
     /// The persistence view's fold the worker feeds, where the decoded graph shows one that needs
@@ -100,7 +107,22 @@ struct Shared {
     fold: Mutex<Option<Feeding>>,
     /// The feeds started, each walking the decode from its start, for the tests.
     #[cfg(test)]
-    feeds: std::sync::atomic::AtomicU64,
+    feeds: AtomicU64,
+}
+
+impl Shared {
+    /// Ends the turn of the worker whose it is. The next one's number.
+    fn pass_on(&self) -> u64 {
+        self.turn.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn is_turn(&self, turn: u64) -> bool {
+        self.turn.load(Ordering::Acquire) == turn
+    }
+
+    fn asked(&self) -> MutexGuard<'_, Option<Asked>> {
+        self.asked.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// A fold the worker feeds: present's feed of its table, where it posts, and the run of the decode
@@ -117,6 +139,9 @@ struct Feeding {
 
 pub(crate) struct Inner {
     pub(crate) phase: Phase,
+    /// Why the last read failed, while the worker waits to make it again. The analyses stay as
+    /// they were.
+    unread: Option<String>,
     /// The window last asked for, kept across a reopen.
     shown: Option<Asked>,
     /// The analyses as the reader has them, which a reopen binds.
@@ -131,6 +156,9 @@ pub(crate) struct Inner {
     refused: Option<String>,
     /// Counts the hosts the worker has run: a new one walks nothing a fold was fed from.
     run: u64,
+    /// Counts the times the recording was asked for again: a `reopen` that another call has
+    /// overtaken gives way to it.
+    opens: u64,
 }
 
 pub(crate) enum Phase {
@@ -155,86 +183,115 @@ impl Decode {
             shared: Arc::new(Shared {
                 inner: Mutex::new(Inner {
                     phase: Phase::Binding,
+                    unread: None,
                     shown: None,
                     started: recipe.clone(),
                     recipe,
                     mine: None,
                     refused: None,
                     run: 0,
+                    opens: 0,
                 }),
                 wants: AtomicBool::new(false),
-                stop: AtomicBool::new(false),
+                turn: AtomicU64::new(0),
                 asked: Mutex::new(None),
                 fold: Mutex::new(None),
                 #[cfg(test)]
-                feeds: std::sync::atomic::AtomicU64::new(0),
+                feeds: AtomicU64::new(0),
             }),
             open: Arc::new(open),
             registry: Arc::new(registry),
             ctx: ctx.clone(),
             options,
-            worker: Mutex::new(None),
+            workers: Mutex::new(vec![]),
         };
-        d.spawn(None);
+        d.spawn(&mut d.lock(), None);
         d
     }
 
-    /// Runs a worker; with a host bound already, from it, else binding first.
-    fn spawn(&self, bound: Option<Running>) {
+    /// Runs a worker in place of the one whose turn it is, without waiting for that one to end;
+    /// with a host bound already, from it, else binding first.
+    fn spawn(&self, g: &mut Inner, bound: Option<Running>) {
+        (g.phase, g.unread) = (Phase::Binding, None);
+        let turn = self.shared.pass_on();
         let shared = Arc::clone(&self.shared);
         let (open, registry) = (Arc::clone(&self.open), Arc::clone(&self.registry));
         let (ctx, options) = (self.ctx.clone(), self.options.clone());
-        shared.stop.store(false, Ordering::Release);
         let handle = std::thread::Builder::new()
             .name("tickwave decode".into())
             .spawn(move || {
                 let bind = || {
                     let recipe = lock(&shared).recipe.clone();
-                    Running::bind(&*open, &registry, &recipe, &options)
+                    let failed = Arc::new(AtomicBool::new(false));
+                    let (open, seen) = (Arc::clone(&open), Arc::clone(&failed));
+                    let open = move || {
+                        open().inspect_err(|why| seen.store(unread(why), Ordering::Relaxed))
+                    };
+                    Running::bind(&open, &registry, &recipe, &options).map_err(|why| Unbound {
+                        why,
+                        unread: failed.load(Ordering::Relaxed),
+                    })
                 };
-                work(&shared, bound.map_or_else(bind, Ok), &ctx, &options);
+                work(&shared, turn, bound, bind, &ctx, &options);
             })
             .expect("the decode worker starts");
-        let thread = handle.thread().clone();
-        *self.lock_worker() = Some((handle, thread));
+        let mut workers = self.lock_workers();
+        workers.retain(|w| !w.is_finished());
+        // One parked sees that its turn has passed.
+        workers.iter().for_each(|w| w.thread().unpark());
+        workers.push(handle);
     }
 
-    fn lock_worker(&self) -> MutexGuard<'_, Option<(JoinHandle<()>, Thread)>> {
-        self.worker.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Stops the worker after the step under way and waits for it.
-    fn stop(&self) {
-        self.shared.stop.store(true, Ordering::Release);
-        let worker = self.lock_worker().take();
-        if let Some((handle, thread)) = worker {
-            thread.unpark();
-            let _ = handle.join();
-        }
+    fn lock_workers(&self) -> MutexGuard<'_, Vec<JoinHandle<()>>> {
+        self.workers.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Lets go of the file, as `Viewer::release` does: stops the worker after the step under way
     /// and drops the host, its checkpoints with it. The tracks draw nothing until `reopen`.
     pub fn release(&self) {
-        self.stop();
-        self.lock().phase = Phase::Released;
+        let mut g = self.lock();
+        self.shared.pass_on();
+        (g.phase, g.unread) = (Phase::Released, None);
+        let workers = std::mem::take(&mut *self.lock_workers());
+        drop(g);
+        for worker in workers {
+            worker.thread().unpark();
+            let _ = worker.join();
+        }
     }
 
     /// Opens the recording and binds the recipe again, on the calling thread, and starts the
-    /// pass from the beginning.
+    /// pass from the beginning. Of two calls on two threads, or one and a `restart`, the last to
+    /// begin is the one whose recording is decoded.
     pub fn reopen(&self) -> Result<(), BindFailure> {
-        self.stop();
-        let recipe = self.lock().recipe.clone();
-        match Running::bind(&*self.open, &self.registry, &recipe, &self.options) {
-            Ok(bound) => {
-                self.lock().phase = Phase::Binding;
-                self.spawn(Some(bound));
-                Ok(())
+        let opens = {
+            let mut g = self.lock();
+            self.shared.pass_on();
+            g.opens += 1;
+            g.opens
+        };
+        self.wake();
+        loop {
+            let recipe = self.recipe();
+            let bound = Running::bind(&*self.open, &self.registry, &recipe, &self.options);
+            let mut g = self.lock();
+            if g.opens != opens {
+                return bound.map(drop).map_err(Into::into);
             }
-            Err(why) => {
-                self.lock().phase = Phase::Refused(why.clone());
-                Err(why.into())
+            // The reader changed a setting meanwhile.
+            if g.recipe != recipe {
+                continue;
             }
+            return match bound {
+                Ok(bound) => {
+                    self.spawn(&mut g, Some(bound));
+                    Ok(())
+                }
+                Err(why) => {
+                    (g.phase, g.unread) = (Phase::Refused(why.clone()), None);
+                    Err(why.into())
+                }
+            };
         }
     }
 
@@ -260,17 +317,16 @@ impl Decode {
 
     /// Binds `recipe` in place of the one bound, on the worker, from the beginning.
     fn rebuild(&self, recipe: Recipe) {
-        self.stop();
         let mut g = self.lock();
-        (g.phase, g.recipe, g.refused) = (Phase::Binding, recipe, None);
-        drop(g);
-        self.spawn(None);
+        (g.recipe, g.refused) = (recipe, None);
+        g.opens += 1;
+        self.spawn(&mut g, None);
     }
 
     /// Wakes the worker, parked where it had nothing to run.
     pub(crate) fn wake(&self) {
-        if let Some((_, thread)) = self.lock_worker().as_ref() {
-            thread.unpark();
+        if let Some(worker) = self.lock_workers().last() {
+            worker.thread().unpark();
         }
     }
 
@@ -278,6 +334,9 @@ impl Decode {
     /// runs no pass, and has finished at the recording's end.
     pub fn progress(&self) -> Progress {
         let g = self.lock();
+        if let Some(why) = &g.unread {
+            return Progress::Refused(why.clone());
+        }
         match &g.phase {
             Phase::Binding => Progress::Binding,
             Phase::Refused(why) => Progress::Refused(why.clone()),
@@ -301,11 +360,13 @@ impl Decode {
         })
     }
 
-    /// Why the worker refused the current recipe or a decoding step.
+    /// Why the worker refused the current recipe, or why its last read failed, until one
+    /// succeeds.
     pub fn failure(&self) -> Option<String> {
-        match &self.lock().phase {
+        let g = self.lock();
+        match &g.phase {
             Phase::Refused(why) => Some(why.clone()),
-            _ => None,
+            _ => g.unread.clone(),
         }
     }
 
@@ -374,7 +435,7 @@ impl Decode {
         let Phase::Running(r) = &g.phase else {
             return None;
         };
-        let item = held(r, window, at)?;
+        let item = selected_item(r, &state.panel, window, at)?;
         let lane = &r.lanes[k];
         Some(SelectedItem {
             citation: citation(r.host.name(lane.id), &lane.schema, &id),
@@ -430,14 +491,18 @@ impl Decode {
     /// Hands the worker the window the view shows, on the axis, over a plot `width` points wide,
     /// the axis's ticks `per_second` a second.
     pub(crate) fn show(&self, window: Range<i64>, width: f32, per_second: f64) {
-        let mut asked = self.shared.asked.lock().unwrap_or_else(|e| e.into_inner());
-        *asked = Some(Asked {
+        *self.shared.asked() = Some(Asked {
             window,
             width,
             per_second,
         });
-        drop(asked);
         self.wake();
+    }
+
+    /// Workers no `release` has let go of yet, for the tests.
+    #[cfg(test)]
+    pub(crate) fn workers(&self) -> usize {
+        self.lock_workers().len()
     }
 
     /// The window of the last `show` the worker has taken in and asked for, for the tests.
@@ -457,7 +522,8 @@ impl Decode {
 
 impl Drop for Decode {
     fn drop(&mut self) {
-        self.stop();
+        self.shared.pass_on();
+        self.wake();
     }
 }
 
@@ -476,87 +542,194 @@ impl std::ops::DerefMut for InnerGuard<'_> {
     }
 }
 
-/// The worker: runs the host `bound` gave, or shows why there is none, stepping it until stopped,
-/// taking in the window the view asks for and what the forward pass tallied after each step. It
-/// parks while nothing runs.
+/// Why a recipe did not bind.
+struct Unbound {
+    why: String,
+    /// The recording didn't read: it may later.
+    unread: bool,
+}
+
+/// Whether an opener failed for a read that may succeed later.
+fn unread(why: &BindFailure) -> bool {
+    let kind = match (why.downcast_ref(), why.downcast_ref()) {
+        (Some(view::Error::Io(e)), _) | (_, Some(e)) => e.kind(),
+        _ => return false,
+    };
+    kind != REPLACED
+}
+
+/// A read of the recording that failed, until it's made again and succeeds.
+struct Failed {
+    /// What it was of; None for the decode host's.
+    of: Option<Own>,
+    why: String,
+    /// When it is made again by itself; never where another file has taken the recording's place.
+    due: Option<Instant>,
+    /// Whether the decode still needs it.
+    needed: bool,
+}
+
+impl Failed {
+    fn is_due(&self, now: Instant) -> bool {
+        self.due.is_some_and(|due| due <= now)
+    }
+}
+
+/// The worker of turn `turn`: runs the host `bound`, or the one `bind` gives, or shows why there
+/// is none, until its turn passes. It makes each read the decode needs without holding `shared`'s
+/// lock, and under it hands the read back, takes in the window the view asks for and what the
+/// forward pass tallied. It parks while nothing runs. A read that fails is said and made again as
+/// the plot asks a failed query again: `RETRY` later, or for another window. What doesn't need it
+/// goes on meanwhile.
 fn work(
     shared: &Shared,
-    bound: Result<Running, String>,
+    turn: u64,
+    mut bound: Option<Running>,
+    bind: impl Fn() -> Result<Running, Unbound>,
     ctx: &egui::Context,
     options: &DecodeOptions,
 ) {
-    let running = match bound {
-        Ok(r) => r,
-        Err(why) => {
-            lock(shared).phase = Phase::Refused(why);
-            ctx.request_repaint();
+    let retry = Duration::from_secs_f64(RETRY);
+    let mut running = loop {
+        let Unbound { why, unread } = match bound.take().map_or_else(&bind, Ok) {
+            Ok(r) => break r,
+            Err(unbound) => unbound,
+        };
+        let mut g = lock(shared);
+        if !shared.is_turn(turn) {
             return;
         }
+        g.phase = Phase::Refused(why);
+        drop(g);
+        ctx.request_repaint();
+        if !unread {
+            return;
+        }
+        let due = Instant::now() + retry;
+        while Instant::now() < due {
+            std::thread::park_timeout(due.saturating_duration_since(Instant::now()));
+            if !shared.is_turn(turn) {
+                return;
+            }
+        }
     };
+    running.read_apart();
     let mut g = lock(shared);
+    if !shared.is_turn(turn) {
+        return;
+    }
     g.phase = Phase::Running(Box::new(running));
     g.run += 1;
     let shown = g.shown.clone();
     drop(g);
     if let Some(s) = shown {
-        let mut asked = shared.asked.lock().unwrap_or_else(|e| e.into_inner());
-        asked.get_or_insert(s);
+        shared.asked().get_or_insert(s);
     }
     ctx.request_repaint();
     let mut repainted = Instant::now();
     // Parked, the view repainted for where the worker left off, and nothing done since.
     let mut idle = false;
+    let mut made: Option<Read> = None;
+    let mut failed: Vec<Failed> = vec![];
+    // The window last asked for, in or not, and why the decode refused it.
+    let mut tried: Option<Asked> = None;
+    let mut refused = None;
     loop {
         while shared.wants.load(Ordering::Acquire) {
             std::thread::yield_now();
         }
-        if shared.stop.load(Ordering::Acquire) {
-            return;
-        }
-        let asked = (shared.asked.lock().unwrap_or_else(|e| e.into_inner())).take();
         let mut g = lock(shared);
-        // The view asks for its window every frame; only another window can need a new frame.
-        let moved = asked.as_ref().is_some_and(|a| g.shown.as_ref() != Some(a));
-        if let Some(a) = &asked {
-            g.shown = Some(a.clone());
+        // What was read for a decode another worker's has replaced goes with it.
+        if !shared.is_turn(turn) {
+            return;
         }
-        let run = g.run;
-        let Phase::Running(r) = &mut g.phase else {
+        let Inner {
+            phase: Phase::Running(r),
+            shown,
+            unread,
+            run,
+            ..
+        } = &mut *g
+        else {
             return;
         };
-        if let Some(a) = asked
-            && let Err(why) = r.ask(&a)
-        {
-            g.phase = Phase::Refused(why);
-            ctx.request_repaint();
-            return;
-        }
-        let ran = match r.host.step() {
-            Ok(ran) => ran,
-            Err(why) => {
-                g.phase = Phase::Refused(why.to_string());
-                ctx.request_repaint();
-                return;
+        let mut ran = false;
+        if let Some(read) = made.take() {
+            let of = read.own().cloned();
+            failed.retain(|f| f.of != of);
+            match r.take_read(read) {
+                Ok(had) => ran = had,
+                Err(e) => {
+                    let gone = e.error.inner().downcast_ref().is_some_and(replaced_under);
+                    failed.push(Failed {
+                        of,
+                        why: e.why,
+                        due: (!gone).then(|| Instant::now() + retry),
+                        needed: true,
+                    });
+                }
             }
-        };
+        }
+        let mut moved = false;
+        let asked = shared.asked().take();
+        if let Some(a) = asked {
+            if tried.as_ref() != Some(&a) {
+                (failed.iter_mut()).for_each(|f| f.due = Some(Instant::now()));
+                tried = Some(a.clone());
+            }
+            let taken = r.take_in(&a);
+            if let Ok(false) = taken {
+                // Asked for again once what it needs is read.
+                *shown = None;
+                shared.asked().get_or_insert(a);
+            } else {
+                // The view asks for its window every frame; only another needs a new frame.
+                moved = shown.as_ref() != Some(&a);
+                *shown = Some(a);
+            }
+            refused = taken.err();
+        }
         let drawn = r.after_step();
-        let fed = feed(shared, r, run);
+        let fed = feed(shared, r, *run);
+        let now = Instant::now();
+        failed.iter_mut().for_each(|f| f.needed = f.of.is_none());
+        let next = r.next_read(|of| {
+            let Some(f) = failed.iter_mut().find(|f| f.of.as_ref() == of) else {
+                return true;
+            };
+            f.needed = true;
+            f.is_due(now)
+        });
+        // One of the decode host's that was due and isn't made is needed no longer.
+        failed.retain(|f| f.needed && (f.of.is_some() || next.is_some() || !f.is_due(now)));
+        let said = refused
+            .clone()
+            .or_else(|| failed.first().map(|f| f.why.clone()));
+        let says = *unread != said;
+        *unread = said;
         drop(g);
-        if drawn {
+        if drawn || says {
             ctx.request_repaint();
         } else if ran && repainted.elapsed() >= options.repaint_every {
             ctx.request_repaint();
             repainted = Instant::now();
         }
-        // Resolving a citation can enqueue a derive after the last runnable turn.
-        if !ran && !drawn && !fed {
+        if let Some(mut read) = next {
+            idle = false;
+            read.read();
+            made = Some(read);
+        } else if ran || drawn || fed {
+            // Resolving a citation can enqueue a derive after the last read.
+            idle = false;
+        } else {
             if !idle || moved {
                 ctx.request_repaint();
             }
             idle = true;
-            std::thread::park();
-        } else {
-            idle = false;
+            match failed.iter().filter_map(|f| f.due).min() {
+                Some(due) => std::thread::park_timeout(due.saturating_duration_since(now)),
+                None => std::thread::park(),
+            }
         }
     }
 }
@@ -1307,6 +1480,19 @@ fn tracked(
             ui.ctx().request_repaint();
         }
         state.tracks = tracks;
+        let foot = ui.min_rect().bottom();
+        let plot = Rect::from_x_y_ranges(shown.plot.start..=shown.plot.end, origin..=foot);
+        cursors::paint_rules(
+            ui,
+            shown.marks,
+            &View::new(shown.window.clone(), plot),
+            plot,
+            palette,
+        );
+        // A track sets the pointer's shape for what lies under a cursor's line.
+        if shown.on_cursor {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
         // Until the worker has decoded the window shown, an item may yet come.
         let taken = g.shown.as_ref().is_some_and(|a| a.window == shown.window);
         let settled = taken && (0..r.lanes.len()).all(|k| !r.deriving(k, &shown.window));
@@ -1324,7 +1510,12 @@ fn tracked(
         }
         if let Some(z) = state.zoom.take() {
             let width = shown.plot.end - shown.plot.start;
-            state.zoom = zoomed(r, z, &shown.window, width, per_second, &mut state.jump);
+            let asked = Asked {
+                window: shown.window.clone(),
+                width,
+                per_second,
+            };
+            state.zoom = zoomed(r, z, &asked, taken, &mut state.jump);
             if state.jump.is_some() {
                 ui.ctx().request_discard("a click zoomed in on a column");
                 ui.ctx().request_repaint();
@@ -1332,6 +1523,9 @@ fn tracked(
         }
     }
     drop(g);
+    if state.zoom.is_some() {
+        decode.wake();
+    }
     state.shown = Some(shown);
     response
 }
@@ -1487,10 +1681,30 @@ fn beyond(r: &Running, state: &DecodeState, at: (usize, ItemId), start: i64) -> 
     [before && !vain[0], after && !vain[1]]
 }
 
-/// The selected item, of analysis `k`, as the window `window` holds it.
-fn held<'r>(r: &'r Running, window: &Range<i64>, (k, id): (usize, ItemId)) -> Option<&'r Item> {
+/// The selected item `at` as `window` holds it, else as the panel last had it.
+fn selected_item<'a>(
+    r: &'a Running,
+    panel: &'a PanelState,
+    window: &Range<i64>,
+    at @ (k, id): (usize, ItemId),
+) -> Option<&'a Item> {
     r.lanes.get(k)?;
-    r.source(k, window).store.items().get(&id)
+    r.item_in(k, window, &id).or_else(|| panel.kept(at))
+}
+
+/// The items of its kind before and after item `at` among those `window` holds, where it holds
+/// `at` too: past its ends, others may lie between.
+fn neighbours(
+    r: &Running,
+    panel: &PanelState,
+    window: &Range<i64>,
+    at @ (k, id): (usize, ItemId),
+) -> [Option<ItemId>; 2] {
+    if !r.source(k, window).store.items().contains_key(&id) {
+        return [None; 2];
+    }
+    let (previous, next) = panel.neighbours(at);
+    [previous, next]
 }
 
 /// `Decode::can_step` on the decode `r`.
@@ -1498,11 +1712,11 @@ fn can_step_with(r: &Running, state: &DecodeState, step: Step) -> bool {
     let (Some(shown), Some(at)) = (&state.shown, state.panel.selected) else {
         return false;
     };
-    let Some(item) = held(r, &shown.window, at) else {
+    let Some(item) = selected_item(r, &state.panel, &shown.window, at) else {
         return false;
     };
-    let (previous, next) = state.panel.neighbours(at);
-    [previous, next][step.index()].is_some() || beyond(r, state, at, item.start)[step.index()]
+    let near = neighbours(r, &state.panel, &shown.window, at);
+    near[step.index()].is_some() || beyond(r, state, at, item.start)[step.index()]
 }
 
 /// Selects item `at`, a step's, and shows it: the panel open on Selected, as the web view's
@@ -1527,16 +1741,16 @@ fn step_with(r: &Running, state: &mut DecodeState, step: Step) {
         return;
     }
     state.stepping = None;
-    let Some(item) = held(r, window, at) else {
+    let Some(item) = selected_item(r, &state.panel, window, at) else {
         return;
     };
+    let start = item.start;
     let (k, id) = at;
     let lane = &r.lanes[k];
     let span = |i: &Item| {
         lane.map.axis_saturating(i.start)..lane.map.axis_saturating(i.end.unwrap_or(i.start))
     };
-    let (previous, next) = state.panel.neighbours(at);
-    if let Some(near) = [previous, next][step.index()] {
+    if let Some(near) = neighbours(r, &state.panel, window, at)[step.index()] {
         stepped_to(&mut state.panel, (k, near));
         let items = r.source(k, window).store.items();
         if let Some(to) = items.get(&near).and_then(|i| bring(window, span(i))) {
@@ -1547,12 +1761,12 @@ fn step_with(r: &Running, state: &mut DecodeState, step: Step) {
     let Some(kind) = lane.schema.kind(id.kind) else {
         return;
     };
-    if !beyond(r, state, at, item.start)[step.index()] {
+    if !beyond(r, state, at, start)[step.index()] {
         return;
     }
     let from = (window.start as f64, window.end as f64);
     let length = r.recording.length() as f64;
-    let selected = lane.map.axis_saturating(item.start) as f64;
+    let selected = lane.map.axis_saturating(start) as f64;
     let mut plan = Planner::new(step, from, length, selected);
     let ask = plan.begin();
     state.stepping = Some(Stepping {
@@ -1850,35 +2064,33 @@ fn shifted(ui: &mut Ui, track: Track<'_>, offset: f32, alpha: f32) -> Response {
     t
 }
 
-/// A step of `z` over the window the graph shows, `width` points wide: once lane `z.lane`'s chain
-/// has drawn it, the next window where its track still counts its items there, set in `jump`;
-/// what is left of `z`, none once it is done or the reader has moved on.
+/// A step of `z` over the window the graph shows, `asked`: once the worker has `taken` it and lane
+/// `z.lane`'s chain has drawn it, the next window where its track still counts its items there, set
+/// in `jump`; what is left of `z`, none once it is done or the reader has moved on. While finding
+/// that window takes a read, the worker makes it.
 fn zoomed(
     r: &Running,
     mut z: Zoom,
-    window: &Range<i64>,
-    width: f32,
-    per_second: f64,
+    asked: &Asked,
+    taken: bool,
     jump: &mut Option<Range<i64>>,
 ) -> Option<Zoom> {
+    let window = &asked.window;
     match &z.shown {
         None => z.shown = Some(window.clone()),
         Some(w) if w != window => return None,
         Some(_) => {}
     }
-    if r.deriving(z.lane, window) {
+    if !taken || r.deriving(z.lane, window) {
         return Some(z);
     }
     let src = r.source(z.lane, window);
-    if !src.counted(window, width) || z.left == 0 {
+    if !src.counted(window, asked.width) || z.left == 0 {
         return None;
     }
-    let asked = Asked {
-        window: window.clone(),
-        width,
-        per_second,
+    let Some(to) = r.apart_window(z.lane, z.at, asked) else {
+        return Some(z);
     };
-    let to = r.window_apart(z.lane, z.at, &asked);
     if to == *window {
         return None;
     }
@@ -1943,31 +2155,44 @@ fn panel(
     let item = state.panel.selected.and_then(|(k, id)| {
         let lane = r.lanes.get(k)?;
         let kind = lane.schema.kind(id.kind).filter(|k| k.summary)?;
-        let item = analyses[k].store.items().get(&id)?;
+        let item = selected_item(r, &state.panel, &window, (k, id))?;
         let (start, end) = (item.start, item.recorded_end()?);
         let span = lane.map.axis_saturating(start)..lane.map.axis_saturating(end);
         (span.end > span.start).then(|| (kind.name.to_string(), span))
     });
-    let mut ask = None;
+    let (mut ask, mut find) = (None, None);
     let mut step = None;
     let beyond = (state.panel.selected)
-        .and_then(|at| Some(beyond(r, state, at, held(r, &window, at)?.start)))
+        .and_then(|at| {
+            let item = selected_item(r, &state.panel, &window, at)?;
+            Some(beyond(r, state, at, item.start))
+        })
         .unwrap_or_default();
+    let counted: Vec<bool> = (0..r.lanes.len())
+        .map(|k| r.source(k, &window).counted(&window, plot.end - plot.start))
+        .collect();
     let spans = Spans {
+        window: window.clone(),
+        held: (state.panel.selected)
+            .filter(|(k, _)| *k < r.lanes.len())
+            .and_then(|(k, id)| r.item_in(k, &window, &id)),
         selection: marks.selection,
         cursors: marks.cursors,
         item,
+        tab: r.list_tab(),
         listing: r.listed(),
-        store: (state.panel.span.as_ref()).and_then(|s| r.listed_store(s.lane)),
+        store: r.list_lane().and_then(|k| r.listed_store(k)),
         at_most: r.list_at_most(),
-        counted: (0..r.lanes.len())
-            .map(|k| r.source(k, &window).counted(&window, plot.end - plot.start))
-            .collect(),
+        counted: &counted,
         stopped: (0..r.lanes.len())
             .map(|k| r.stopped_before(k, &window))
             .collect(),
         span_stopped: (state.panel.span.as_ref())
             .and_then(|s| r.stopped_before(s.lane, r.list_axis()?)),
+        finding: r.finding(),
+        find_line: &|rows| r.find_line(rows),
+        find_short: r.find_short(),
+        find: &mut find,
         ask: &mut ask,
         beyond,
         selected_provisional: state
@@ -1977,7 +2202,9 @@ fn panel(
         step: &mut step,
         back,
     };
-    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase).spans(spans);
+    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase)
+        .length(r.recording.length())
+        .spans(spans);
     let response = ui.add(match under {
         Some(h) => p.under(h),
         None => p,
@@ -1986,25 +2213,38 @@ fn panel(
     // brings it into view, set before the graph draws again. The panel draws after the graph, so
     // this frame is drawn once more, which sends the new window's queries a frame sooner; a host
     // that allows egui one pass gets it next frame. A row of the List's span may lie outside the
-    // window's items.
-    let chosen = Panel::went(&response).and_then(|(k, id)| {
+    // window's items, as one of its Find box may, and an item that a link names may be in none of
+    // them: its id says where it is.
+    let went = Panel::went(&response);
+    let chosen = went.and_then(|(k, id)| {
         let item = (analyses.get(k)?.store.items().get(&id))
-            .or_else(|| r.listed_store(k)?.items().get(&id))?;
+            .or_else(|| r.listed_store(k)?.items().get(&id))
+            .map(|i| (i.start, i.end));
+        let found = || {
+            let f = r.finding().filter(|f| f.lane() == k)?;
+            let m = f.found().iter().find(|m| m.id == id)?;
+            Some((m.start, m.end))
+        };
+        let (start, end) = item.or_else(found).unwrap_or((id.anchor, None));
         let map = r.lanes[k].map;
-        let end = item.end.unwrap_or(item.start);
-        Some(map.axis_saturating(item.start)..map.axis_saturating(end))
+        Some(map.axis_saturating(start)..map.axis_saturating(end.unwrap_or(start)))
+    });
+    // A row the List took from elsewhere than a window that only counts its items: the window
+    // zooms to it, for panned there it would hold no item to show.
+    let uncounted = went.is_some_and(|(k, id)| {
+        state.panel.tab == Tab::List && counted[k] && r.item_in(k, &window, &id).is_none()
     });
     // Zoomed to the selected item, as the graph frames it (`Graph::frame`).
     let framed = std::mem::take(&mut state.panel.frame)
         .then_some(state.panel.selected)
         .flatten()
-        .and_then(|(k, id)| {
-            let item = analyses.get(k)?.store.items().get(&id)?;
+        .and_then(|at @ (k, _)| {
+            let item = selected_item(r, &state.panel, &window, at)?;
             let map = r.lanes[k].map;
             let end = item.end.unwrap_or(item.start);
             Some(map.axis_saturating(item.start)..map.axis_saturating(end))
         });
-    if let Some(item) = framed {
+    if let Some(item) = framed.or(chosen.clone().filter(|_| uncounted)) {
         state.framing = Some(item);
     } else if let Some(to) = chosen.and_then(|item| bring(&window, item)) {
         state.jump = Some(to);
@@ -2017,13 +2257,36 @@ fn panel(
         ui.ctx().request_discard("a panel control moved the window");
         ui.ctx().request_repaint();
     }
-    // The List's span, decoded on the worker; one the decode refuses puts the List back on the
+    if let Some(sought) = find {
+        match sought {
+            Some(Sought { query, lane, axis }) => {
+                let labels = r.lanes[lane].labels.clone();
+                state.panel.unsought = r.find_matches(lane, axis, query, labels).err();
+            }
+            None => r.drop_find(),
+        }
+        decode.wake();
+        // Drawn again, for this frame's List is still the last find's.
+        ui.ctx()
+            .request_discard("the Find box asked for another find");
+        ui.ctx().request_repaint();
+    }
+    // A tab's span, decoded on the worker; one the decode refuses the List puts it back on the
     // window.
     if let Some(asked) = ask {
-        let listing = asked.is_some_and(|(k, axis)| r.list_span(k, axis).is_ok());
-        if !listing {
-            r.drop_list();
-            state.panel.span = None;
+        match asked {
+            Some((tab, k, axis)) => {
+                if r.list_span(tab, k, axis).is_err() {
+                    r.drop_list();
+                    match (tab, &mut state.panel.windowed) {
+                        (SpanFor::List, _) => state.panel.span = None,
+                        (SpanFor::Text, windowed) => {
+                            windowed.iter_mut().for_each(|t| t.refused = true);
+                        }
+                    }
+                }
+            }
+            None => r.drop_list(),
         }
         decode.wake();
         ui.ctx().request_repaint();
@@ -2194,14 +2457,14 @@ impl Decode {
         // What had the focus outside the menu as it opened: kept while the menu shows.
         let opener = state.opener(ui);
         state.dialog.menu = Some((ui.ctx().cumulative_pass_nr(), opener));
-        if ui.button("Add decoder…").clicked() {
+        if menu_item(ui, true, Button::new("Add decoder…")) {
             state.add_decoder(ui);
         }
         let words = match mine {
             true => "Use my settings",
             false => "Use the recording's settings",
         };
-        if ui.add_enabled(can, Button::new(words)).clicked() {
+        if menu_item(ui, can, Button::new(words)) {
             state.dialog.switch = Some(!mine);
             ui.ctx().request_repaint();
         }
@@ -2407,10 +2670,10 @@ fn name_controls(
     Popup::menu(&m).show(|ui| {
         let up = place.is_some_and(|k| k > 0);
         let down = place.is_some_and(|k| k + 1 < count);
-        if ui.add_enabled(up, Button::new("Move up")).clicked() {
+        if menu_item(ui, up, Button::new("Move up")) {
             asked = place.map(|k| Named::Move(k - 1));
         }
-        if ui.add_enabled(down, Button::new("Move down")).clicked() {
+        if menu_item(ui, down, Button::new("Move down")) {
             asked = place.map(|k| Named::Move(k + 1));
         }
         let remove = ui.button("Remove");
@@ -2419,6 +2682,7 @@ fn name_controls(
             .clicked()
         {
             asked = Some(Named::Remove);
+            ui.close();
         }
     });
     m.on_hover_text(format!("More for {label}"));

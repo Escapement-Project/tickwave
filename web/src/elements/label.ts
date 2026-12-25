@@ -32,6 +32,8 @@ export interface LabelHost {
   hoverColumn(): { top: number; height: number } | null;
   /** Past where a track's decoder stopped: the track, and what the tip says of it. */
   hoverStop(): { top: number; height: number; said: string } | null;
+  /** The note under the pointer, if any: the lane's room, its time and label, and its text. */
+  hoverNote(): { top: number; height: number; said: string; text: string | null } | null;
 }
 
 /** The tip over a column of counts. */
@@ -70,6 +72,9 @@ export class PointerLabel {
     const box = this.#probeBox();
     const p = this.#host.pointer();
     const l = this.#host.plot.layout;
+    const note = r ? null : this.#host.hoverNote();
+    // A note's text wraps, where a reading keeps to its lines.
+    box.classList.toggle("noted", note !== null);
     const item = this.#host.hoverBox();
     if (!r && item && p && l) {
       this.#showItem(item.hover.split("\n"), p, { top: item.y0, height: item.y1 - item.y0 });
@@ -83,6 +88,10 @@ export class PointerLabel {
     const stop = this.#host.hoverStop();
     if (!r && stop && p && l) {
       this.#showItem(stop.said.split("\n"), p, stop);
+      return;
+    }
+    if (note && p && l) {
+      this.#showItem(note.text ? [note.said, note.text] : [note.said], p, note);
       return;
     }
     if (!r || !p || !l) {

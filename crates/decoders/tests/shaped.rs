@@ -159,6 +159,7 @@ fn converted(file: &[u8], names: &[&str], cuts: &[Cut]) -> Vec<u8> {
         &model(file),
         &offsets(names, cuts),
         &keeps(names, cuts),
+        &Default::default(),
         None,
     )
     .unwrap();

@@ -1959,7 +1959,8 @@ ref = "groups/group/100"
         };
         let mut out = vec![];
         let recipe = Recipe::parse(tables).unwrap();
-        crate::decode::decode(&swd_registry(), rec, recipe, &asked, &mut out).unwrap();
+        let opened = crate::decode::tests::opened(rec);
+        crate::decode::decode(&swd_registry(), rec, opened, recipe, &asked, &mut out).unwrap();
         (String::from_utf8(out).unwrap().lines())
             .map(|l| {
                 let v: serde_json::Value = serde_json::from_str(l).unwrap();

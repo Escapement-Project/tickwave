@@ -74,6 +74,16 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
       return (await recording(m.key)).edgeCount(m.channel, m.start, m.end, signal);
     case "periods":
       return (await recording(m.key)).periods(m.channel, m.start, m.end, signal);
+    case "pairs":
+      return (await recording(m.key)).pairs(m.ask);
+    case "pairsOn":
+      return (await recording(m.key)).pairsOn(m.pairs, signal);
+    case "pairsPast":
+      return (await recording(m.key)).pairsPast(m.pairs, m.floor, m.ceil);
+    case "pairsClose":
+      return (await recording(m.key)).pairsClose(m.pairs);
+    case "statistics":
+      return (await recording(m.key)).statistics(m.channel, m.start, m.end, m.atMost, signal);
     case "overview":
       return (await recording(m.key)).overview(m.channel, m.start, m.end, m.maxBucket, signal);
     case "sidecar": {

@@ -631,7 +631,7 @@ fn a_field_reads_as_it_was_set() {
         // Fewer bytes than its bits fill, and more.
         item.set(crate::FieldId(7), Val::Bits(&[1], 12));
         item.set(crate::FieldId(8), Val::Bits(&[1, 2, 3], 7));
-        None
+        Tick::MAX
     });
     assert_eq!(gave, Ok(false));
     // In another order than the kind has them.
@@ -670,7 +670,7 @@ fn an_item_is_headed_by_the_fields_read_of_it() {
         let mut item = out.item(KindId(0), 0);
         item.set(FieldId(0), Val::Word(5));
         item.set(FieldId(1), Val::Word(0xC));
-        None
+        Tick::MAX
     });
     assert_eq!(gave, Ok(false));
     for (fields, want) in [(vec![1, 0], "at 0x0C: 0x05"), (vec![1], "at 0x0C")] {

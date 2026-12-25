@@ -2,7 +2,7 @@
 //! to those stacked on it as it comes, so a chain has nothing waiting between two steps.
 
 use super::{
-    AnalysisId, Bound, Host, Input, ReadError, Run, RunId, Window,
+    AnalysisId, Bound, Host, Input, ReadError, Run, RunId, Slot, Source, SourceError, Window,
     lines::{Fed, Lines},
 };
 use crate::{
@@ -95,9 +95,8 @@ impl Factory {
 
     fn on_wire(definition: Definition, run: fn(&Bound, Option<Tick>) -> Box<dyn WireRun>) -> Self {
         Self::new(definition, move |bound, from| {
-            let lines = bound.ports.iter().copied();
-            let from_tick = from.unwrap_or(0);
-            Hand::Wire(Box::new(Lines::new(run(bound, from), lines, from_tick)))
+            let run = run(bound, from);
+            Hand::Wire(Box::new(Lines::new(run, &bound.ports, from.unwrap_or(0))))
         })
     }
 
@@ -213,11 +212,38 @@ const NAMED_AT_MOST: usize = 1024;
 const PAST: Tick = 1 << 16;
 const PAST_TIME: Time = Time::us(100);
 
+/// A read of a wire run's input, on its own (`Host::next_read`): its source and the window that
+/// fills are here, so making it needs nothing of the host.
+pub struct WireRead {
+    run: RunId,
+    /// Whether the source is a window chain's, which goes with it.
+    windowed: bool,
+    source: Box<dyn Source>,
+    from: Tick,
+    upto: Tick,
+    most: usize,
+    window: Window,
+    made: Option<Result<(), SourceError>>,
+}
+
+impl WireRead {
+    /// The run it's for.
+    pub fn run(&self) -> RunId {
+        self.run
+    }
+
+    /// Makes it: all of a step that waits for the recording.
+    pub fn read(&mut self) {
+        let w = &mut self.window;
+        self.made = Some(self.source.window(self.from, self.upto, self.most, w));
+    }
+}
+
 impl Host {
     /// Where the host stopped analysis `a`'s forward run, and why, where its decoder broke a rule
     /// or is stacked on one that did.
     pub fn stopped(&self, a: AnalysisId) -> Option<&StoppedAt> {
-        self.analyses[a.index()].run.stopped.as_ref()
+        self.slot(a).run.stopped.as_ref()
     }
 
     /// The analysis whose decoder broke the rule that stopped analysis `a`'s forward run: `a`, or
@@ -233,61 +259,98 @@ impl Host {
     /// there: the first of them, and how many there were. It's a mistake of the decoder's, which
     /// should have closed them.
     pub fn left_open(&self, a: AnalysisId) -> (&[LeftOpen], u64) {
-        let run = &self.analyses[a.index()].run;
+        let run = &self.slot(a).run;
         (&run.left_open, run.left_open_total)
     }
 
     /// How far past its end a window derived of analysis `a`'s chain is read at first, in `a`'s
     /// ticks: 100 µs. Where an item needs more, it's read twice as far past each time.
     pub fn reads_past(&self, a: AnalysisId) -> Tick {
-        let tick = self.analyses[a.index()].bound.tick();
+        let tick = self.slot(a).bound.tick();
         tick.and_then(|t| PAST_TIME.ticks(t))
             .map_or(PAST, |t| t.max(1))
     }
 
-    /// Reads on for wire run `id`, and has it and every run stacked on it take what that gives.
-    pub(super) fn read_on(&mut self, id: RunId) -> Result<(), ReadError> {
-        let Some(r) = self.run_of_mut(id) else {
-            return Ok(());
+    /// The next read of wire run `id`'s input, its source and its window's buffer moved into it.
+    pub(super) fn lend(&mut self, id: RunId) -> Option<WireRead> {
+        let k = (self.chains.iter()).position(|c| c.id.generation == id.generation);
+        let far = k.map(|k| (self.chains[k].window.end, self.reads_past(id.analysis)));
+        let r = self.run_of_mut(id)?;
+        let Some(Hand::Wire(lines)) = &mut r.decoder else {
+            return None;
         };
         r.started = true;
-        let Some(mut hand) = r.decoder.take() else {
-            return Ok(());
-        };
-        let read = match &mut hand {
-            Hand::Wire(lines) => self.read_window(id, lines).map(|window| {
-                if let Some(w) = window {
-                    lines.read(w);
-                    self.feed(id, lines);
-                }
-            }),
-            Hand::Items(_) => Ok(()),
-        };
-        if let Some(r) = self.run_of_mut(id) {
-            r.decoder = Some(hand);
-        }
-        read
-    }
-
-    /// Reads the next window of run `id`'s input: none for a run that reads no lines.
-    fn read_window(&mut self, id: RunId, lines: &Lines) -> Result<Option<Window>, ReadError> {
-        let a = id.analysis.index();
         let (from, most) = lines.wants();
-        let chain = (self.chains.iter()).position(|c| c.id.generation == id.generation);
-        let far = chain.map_or(Tick::MAX, |k| {
-            // Twice as far past the window's end each time, for an item that ends far beyond it.
-            let end = self.chains[k].window.end;
-            let past = from.saturating_sub(end).max(self.reads_past(id.analysis));
+        let window = lines.lend();
+        // Twice as far past the window's end each time, for an item that ends far beyond it.
+        let upto = far.map_or(Tick::MAX, |(end, past)| {
+            let past = from.saturating_sub(end).max(past);
             from.max(end).saturating_add(past)
         });
-        let source = match (chain, &mut self.analyses[a].input) {
-            (Some(k), _) => &mut self.chains[k].source,
-            (None, Input::Wire(source)) => source,
-            (None, Input::Upstream { .. }) => return Ok(None),
+        let source = match (k, &mut self.analyses[id.analysis.index()].input) {
+            (Some(k), _) => self.chains[k].source.take(),
+            (None, Input::Wire { source, .. }) => source.take(),
+            (None, Input::Upstream { .. }) => None,
         };
-        let mut w = (source.window(from, far, most)).map_err(|why| ReadError { run: id, why })?;
-        w.end = w.end.map(|e| e.max(from));
-        Ok(Some(w))
+        Some(WireRead {
+            run: id,
+            windowed: k.is_some(),
+            source: source?,
+            from,
+            upto,
+            most,
+            window,
+            made: None,
+        })
+    }
+
+    /// Takes back a read of this host's, and has its run and every run stacked on it take what it
+    /// gave. Returns whether they did: not where the run was replaced or retired meanwhile, or is
+    /// held, as its id says, for what was read is then of no run. An error is the read's, and the
+    /// next one makes it again.
+    pub fn take(&mut self, read: WireRead) -> Result<bool, ReadError> {
+        let WireRead {
+            run: id,
+            windowed,
+            source,
+            window,
+            made,
+            ..
+        } = read;
+        if windowed {
+            let chain = (self.chains.iter_mut()).find(|c| c.id.generation == id.generation);
+            if let Some(c) = chain {
+                c.source = Some(source);
+            }
+        } else if let Input::Wire { source: slot, .. } =
+            &mut self.analyses[id.analysis.index()].input
+        {
+            *slot = Some(source);
+        }
+        let Some(r) = self.run_of_mut(id) else {
+            return Ok(false);
+        };
+        let held = r.held;
+        let Some(Hand::Wire(mut lines)) = r.decoder.take() else {
+            return Ok(false);
+        };
+        let read = match made {
+            Some(Ok(())) if !held => Ok(true),
+            Some(Err(why)) if !held => Err(ReadError { run: id, why }),
+            _ => Ok(false),
+        };
+        let fed = matches!(read, Ok(true));
+        lines.take(window, fed);
+        if fed {
+            self.feed(id, &mut lines);
+        }
+        if let Some(r) = self.run_of_mut(id) {
+            r.decoder = Some(Hand::Wire(lines));
+        }
+        if fed {
+            self.take_due();
+        }
+        read
     }
 
     /// Has run `id` take what `lines` was given.
@@ -298,7 +361,7 @@ impl Host {
             let Some(r) = self.run_of_mut(id) else { break };
             r.consumed = r.consumed.max(lines.taken());
             if let Ok(Fed::Reads { taken, .. }) = fed {
-                r.observed += taken as u64;
+                r.edges += taken as u64;
             }
             match fed {
                 Ok(Fed::Wants) => break,
@@ -360,10 +423,9 @@ impl Host {
 
     /// The runs stacked on run `id`.
     fn runs_on(&self, id: RunId) -> Vec<RunId> {
-        let stacked = self.analyses[id.analysis.index()].downstream.iter();
-        stacked
-            .filter_map(|&d| self.bound_to(d, id).map(|r| r.id))
-            .collect()
+        let stacked = self.slot(id.analysis).downstream.iter();
+        let on = |&d: &usize| self.analyses[d].runs().find(|r| r.bound == Some(id));
+        stacked.filter_map(on).map(|r| r.id).collect()
     }
 
     /// Tells stacked run `id` what its upstream's input came to.
@@ -404,21 +466,23 @@ impl Host {
         };
         let below = self.runs_on(id);
         let at_most = self.options.recent_at_most;
-        let slot = &mut self.analyses[a];
-        let Some(r) = std::iter::once(&mut slot.run)
-            .chain(&mut slot.windows)
-            .find(|r| r.id == id)
-        else {
+        let Slot {
+            def,
+            resolved,
+            run,
+            windows,
+            ..
+        } = &mut self.analyses[a];
+        let Some(r) = std::iter::once(run).chain(windows).find(|r| r.id == id) else {
             return;
         };
         let mut refused = None;
         r.store.pass(to);
         if !batch.items.is_empty() {
-            let (schema, whole) = (&slot.def.schema, !below.is_empty());
-            let (n, fault) = (r.store).admit(schema, &slot.resolved, batch, &mut r.seen, whole);
+            let (schema, whole) = (&def.schema, !below.is_empty());
+            let (n, fault) = (r.store).admit(schema, resolved, batch, &mut r.seen, whole);
             refused = fault.map(|(k, why)| (batch.items[k], why));
             batch.items.truncate(n);
-            self.stats.peak_batch = self.stats.peak_batch.max(n);
         }
         if let Some(floor) = floor.filter(|_| refused.is_none()) {
             r.frontier = r.frontier.max(floor);

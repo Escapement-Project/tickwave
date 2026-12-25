@@ -152,6 +152,74 @@ fn every_case_converts_to_the_content_and_facts_converted_json_pins() {
     );
 }
 
+/// A sensor's volts converted with the amps they stand for, the power from them and a difference:
+/// `info` says what each is worked out from, and the recording verifies against its capture.
+#[test]
+fn channels_worked_out_at_conversion_verify_against_the_capture() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.tickwave");
+    let out = out.to_str().unwrap();
+    let capture = data("saleae/session50-cut");
+    let capture = capture.to_str().unwrap();
+    let (ok, _, err) = tickwave(
+        &[
+            &["convert", "saleae", capture, "-o", out][..],
+            &["--channel", "analog_0=VDD", "--channel", "analog_1=A:B"],
+            &["--sensor", "I=A:B:100mV=1mA,0=3mV", "--power", "P=VDD,I"],
+            &["--difference", "D=VDD,A:B"],
+        ]
+        .concat(),
+    );
+    assert!(ok, "{err}");
+    let (_, says, _) = tickwave(&["info", out]);
+    let derived: Vec<&str> = (says.lines())
+        .filter(|l| l.contains("derived"))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        derived,
+        [
+            "I            derived, (A:B − 3/1000) × 1/100 in A",
+            "P            derived, VDD × (A:B − 3/1000) × 1/100 in W",
+            "D            derived, VDD − A:B in V",
+        ]
+    );
+    let (ok, _, err) = tickwave(&["verify", out, "--against", capture]);
+    assert!(ok, "{err}");
+}
+
+#[test]
+fn a_channel_to_work_out_that_reads_as_none_is_refused_with_its_form() {
+    for (flag, given, form) in [
+        (
+            "--sensor",
+            "I=VSENSE",
+            "<name>=<channel>:<output>=<reading>",
+        ),
+        (
+            "--sensor",
+            "I=VSENSE:100mV",
+            "<name>=<channel>:<output>=<reading>",
+        ),
+        (
+            "--sensor",
+            "I=VSENSE:100mV=1mA,3mV",
+            "<name>=<channel>:<output>=<reading>",
+        ),
+        (
+            "--sensor",
+            "I=VSENSE:100mV=1mA,0=",
+            "<name>=<channel>:<output>=<reading>",
+        ),
+        ("--power", "P=VDD", "<name>=<channel>,<channel>"),
+        ("--difference", "=DP,DN", "<name>=<channel>,<channel>"),
+    ] {
+        let (ok, _, err) = tickwave(&["convert", "vcd", "x.vcd", "-o", "y", flag, given]);
+        assert!(!ok, "{flag} {given}");
+        assert!(err.contains(&format!("expected {form}")), "{given}: {err}");
+    }
+}
+
 /// A command names the file it couldn't open and says that it isn't there, whatever it was to be.
 #[test]
 fn a_missing_file_is_named_as_missing() {

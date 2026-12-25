@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use super::reads::NotYet;
 use super::{Lane, NO_SUCH_ANALYSIS, Running};
 use escapement_tickwave_decode::{Id, Item, KindId, Span, WindowId};
 
@@ -53,12 +54,22 @@ pub(super) struct Walk {
 }
 
 /// One wire analysis's chain, walked a piece at a time.
-struct Pieces {
-    root: usize,
+pub(super) struct Pieces {
+    pub root: usize,
     /// Each item starting before this on the axis is handed over.
-    at: i64,
+    pub at: i64,
     /// The chain deriving the piece from `at`, and where the piece ends on the axis.
-    deriving: Option<(WindowId, i64)>,
+    pub deriving: Option<(WindowId, i64)>,
+}
+
+impl Pieces {
+    pub fn new(root: usize, at: i64) -> Self {
+        Self {
+            root,
+            at,
+            deriving: None,
+        }
+    }
 }
 
 impl Walk {
@@ -118,11 +129,7 @@ impl Running {
         waiting.sort_unstable();
         waiting.dedup();
         let pieces = (roots.into_iter())
-            .map(|root| Pieces {
-                root,
-                at: axis.start,
-                deriving: None,
-            })
+            .map(|root| Pieces::new(root, axis.start))
             .collect();
         self.walk = Some(Walk {
             axis,
@@ -235,39 +242,57 @@ impl Running {
         });
         w.waiting = waiting;
         let mut pieces = std::mem::take(&mut w.pieces);
-        let result = (pieces.iter_mut()).try_for_each(|p| self.piece_on(w, p));
+        let result = (pieces.iter_mut()).try_for_each(|p| {
+            self.piece_taken(p, |k, lane, items, piece| {
+                let paints = w.painting.contains(&k);
+                take_items(w, k, lane, items, piece, paints, false);
+            });
+            self.piece_next(p, w.axis.end)
+        });
         w.pieces = pieces;
         result
     }
 
-    /// Takes in piece `p`'s chain once it is derived and lets it go, then derives its next piece
-    /// where the counts reach one.
-    fn piece_on(&mut self, w: &mut Walk, p: &mut Pieces) -> Result<(), String> {
+    /// Hands `take` the items of piece `p` once its chain is derived, each of the chain's lanes'
+    /// with the piece on the axis, and lets the chain go.
+    pub(super) fn piece_taken(
+        &mut self,
+        p: &mut Pieces,
+        mut take: impl FnMut(usize, &Lane, &BTreeMap<Id, Item>, &Range<i64>),
+    ) {
         let root = p.root;
-        if let Some((id, end)) = p.deriving {
-            let until = self.lanes[root].map.first_at(end);
-            let derived = (self.lanes.iter().filter(|l| l.root == root)).all(|l| {
-                (self.host.window_run(id, l.id))
-                    .is_some_and(|r| r.over() || r.start_frontier() >= until)
-            });
-            if !derived {
-                return Ok(());
-            }
-            let piece = p.at..end;
-            for k in (0..self.lanes.len()).filter(|&k| self.lanes[k].root == root) {
-                let lane = &self.lanes[k];
-                let paints = w.painting.contains(&k);
-                if let Some(run) = self.host.window_run(id, lane.id) {
-                    take_items(w, k, lane, run.store().items(), &piece, paints, false);
-                }
-            }
-            self.host.retire(id);
-            (p.at, p.deriving) = (end, None);
+        let Some((id, end)) = p.deriving else {
+            return;
+        };
+        let until = self.lanes[root].map.first_at(end);
+        let derived = (self.lanes.iter().filter(|l| l.root == root)).all(|l| {
+            (self.host.window_run(id, l.id))
+                .is_some_and(|r| r.over() || r.start_frontier() >= until)
+        });
+        if !derived {
+            return;
         }
-        if p.at >= w.axis.end {
+        self.close_summaries(id);
+        let piece = p.at..end;
+        for (k, lane) in self.lanes.iter().enumerate() {
+            if lane.root == root
+                && let Some(run) = self.host.window_run(id, lane.id)
+            {
+                take(k, lane, run.store().items(), &piece);
+            }
+        }
+        self.host.retire(id);
+        (p.at, p.deriving) = (end, None);
+    }
+
+    /// Derives piece `p`'s next one towards `to` on the axis, where none is being derived and the
+    /// counts reach one.
+    pub(super) fn piece_next(&mut self, p: &mut Pieces, to: i64) -> Result<(), String> {
+        let root = p.root;
+        if p.deriving.is_some() || p.at >= to {
             return Ok(());
         }
-        let Some(end) = self.piece_end(root, p.at, w.axis.end) else {
+        let Some(end) = self.piece_end(root, p.at, to) else {
             return Ok(());
         };
         let map = self.lanes[root].map;
@@ -275,19 +300,20 @@ impl Running {
             start: map.first_at(p.at),
             end: map.first_at(end),
         };
-        let derived = match self.checkpoints(root).is_some() {
-            true => self.derive_recorded(root, span)?,
-            false => (self.host.derive(self.lanes[root].id, span)).map_err(|e| e.to_string())?,
-        };
-        p.deriving = Some((derived.window, end));
+        match self.derive_chain(root, span) {
+            Ok(derived) => p.deriving = Some((derived.window, end)),
+            Err(NotYet::Unread) => {}
+            Err(NotYet::Failed(why)) => return Err(why),
+        }
         Ok(())
     }
 
     /// Where the piece of wire analysis lane `root`'s chain from `at` ends, by its lanes' counts:
-    /// as far towards `end` as holds `list_at_most` items, or the finest bucket holding `at` where
-    /// that alone holds more. None while the counts reach neither `end` nor a whole piece's end.
-    /// The counts, and the context a derive starts from, reach all the way where the chain's pass
-    /// is over or the record gives the chain whole, else to where its pass has read.
+    /// as far towards `end` as holds `list_at_most` items, their parts included, or the finest
+    /// bucket holding `at` where that alone holds more. None while the counts reach neither `end`
+    /// nor a whole piece's end. The counts, and the context a derive starts from, reach all the way
+    /// where the chain's pass is over or the record gives the chain whole, else to where its pass
+    /// has read.
     fn piece_end(&self, root: usize, at: i64, end: i64) -> Option<i64> {
         let lane = &self.lanes[root];
         let reach = match self.host.over(lane.id) || self.whole(root) {
@@ -300,11 +326,12 @@ impl Running {
         if reach <= at {
             return None;
         }
-        let count = |to: i64| -> u64 {
-            (self.lanes.iter().filter(|l| l.root == root))
-                .map(|l| l.counting(true).count(at, to, 0.0).0)
-                .sum()
-        };
+        let counts = || (self.lanes.iter().filter(|l| l.root == root)).map(|l| l.counting(true));
+        // A pass asks this after each step: most are answered with no range to sum.
+        if counts().map(|d| d.items()).sum::<u64>() <= self.list_at_most {
+            return (reach == end).then_some(end);
+        }
+        let count = |to: i64| -> u64 { counts().map(|d| d.every(at, to)).sum() };
         let most = self.list_at_most.max(count(at.saturating_add(1)));
         if count(reach) <= most {
             return (reach == end).then_some(end);
@@ -387,7 +414,7 @@ pub(super) mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::*;
-    use crate::decoding::{BindFailure, DecodeOptions, Listing};
+    use crate::decoding::{BindFailure, DecodeOptions, Listing, SpanFor};
     use escapement_tickwave_decode::Setting;
     use escapement_tickwave_decode::recipe::Recipe;
     use escapement_tickwave_view::format::decode::Footer;
@@ -401,7 +428,7 @@ pub(super) mod tests {
     };
     use escapement_tickwave_view::{Bytes, Cache, Recording};
 
-    const WIRE: &str = "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+    pub(in crate::decoding) const WIRE: &str = "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
                         inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
 
     /// An SWD transfer's bits, one turnaround cycle and an OK acknowledge, then two idle bits: 48
@@ -491,7 +518,11 @@ pub(super) mod tests {
     }
 
     /// `recipe` bound over `rec`.
-    fn bound_to(rec: &Arc<Recording>, recipe: &str, options: &DecodeOptions) -> Running {
+    pub(in crate::decoding) fn bound_to(
+        rec: &Arc<Recording>,
+        recipe: &str,
+        options: &DecodeOptions,
+    ) -> Running {
         let rec = rec.clone();
         let open = move || -> Result<Arc<Recording>, BindFailure> { Ok(rec.clone()) };
         let registry = escapement_tickwave_decoders::recipe::registry();
@@ -526,12 +557,12 @@ pub(super) mod tests {
             .collect()
     }
 
-    /// A span from inside transfer 10 to inside transfer 1,990 of 2,000, walked in pieces of 300
-    /// items at most, hands over the start of each transfer in it and each stretch driven on SWDIO
-    /// by an item meeting it once, as the List's one chain over the whole recording holds them:
-    /// transfer 10's, begun before the span, and transfer 1,990's, which runs past its end. Each
-    /// piece's chain is let go before the next derives, and each hands over the starts of 300
-    /// transfers at most. Nothing comes over a tick before the one the walk had walked through.
+    /// A span from inside transfer 10 to inside transfer 1,990 of 2,000, walked in pieces, hands
+    /// over the start of each transfer in it and each stretch driven on SWDIO by an item meeting it
+    /// once, as the List's one chain over the whole recording holds them: transfer 10's, begun
+    /// before the span, and transfer 1,990's, which runs past its end. Each piece's chain is let go
+    /// before the next derives, and no more items than the limit start in each, the transfers'
+    /// parts included. Nothing comes over a tick before the one the walk had walked through.
     #[test]
     fn a_span_walked_in_pieces_hands_each_start_and_stretch_over_once() {
         let rec = opened(swd(2_000), None);
@@ -539,7 +570,7 @@ pub(super) mod tests {
         let span = 280 + 192 * 10 + 100..280 + 192 * 1990 + 100;
         let mut whole = bound(&rec, &DecodeOptions::default());
         while whole.host.step().unwrap() | whole.after_step() {}
-        whole.list_span(0, 0..length).unwrap();
+        whole.list_span(SpanFor::List, 0, 0..length).unwrap();
         while whole.listed() != Some(Listing::Listed) {
             whole.host.step().unwrap();
             whole.after_step();
@@ -564,52 +595,61 @@ pub(super) mod tests {
         assert!(paint.iter().any(|(s, _)| s.start < span.start));
         assert!(paint.iter().any(|(s, _)| s.end > span.end));
 
-        let options = DecodeOptions {
-            list_at_most: 300,
-            ..DecodeOptions::default()
-        };
-        let mut r = bound(&rec, &options);
-        r.walk_span(span.clone(), &[(0, transfer)], Some("SWDIO"))
-            .unwrap();
-        let (mut got, mut drove, mut chains, mut through) = (vec![], vec![], vec![], i64::MIN);
-        let mut most = 0;
-        walk_to_end(&mut r, |r, w| {
-            let deriving = r.walk.as_ref().unwrap().pieces[0].deriving;
-            if let Some((id, _)) = deriving
-                && chains.last() != Some(&id)
-            {
-                if let Some(&before) = chains.last() {
-                    assert!(r.host.window_run(before, r.lanes[0].id).is_none());
+        // Fewer than the transfers, and between them and what they hold with their parts.
+        for most in [300, 2_500] {
+            let options = DecodeOptions {
+                list_at_most: most,
+                ..DecodeOptions::default()
+            };
+            let mut r = bound(&rec, &options);
+            r.walk_span(span.clone(), &[(0, transfer)], Some("SWDIO"))
+                .unwrap();
+            let (mut got, mut drove, mut chains, mut through) = (vec![], vec![], vec![], i64::MIN);
+            let mut pieces = vec![];
+            walk_to_end(&mut r, |r, w| {
+                let p = &r.walk.as_ref().unwrap().pieces[0];
+                if let Some((id, end)) = p.deriving
+                    && chains.last() != Some(&id)
+                {
+                    if let Some(&before) = chains.last() {
+                        assert!(r.host.window_run(before, r.lanes[0].id).is_none());
+                    }
+                    chains.push(id);
+                    pieces.push(p.at..end);
                 }
-                chains.push(id);
+                // Nothing comes over a tick the walk said it had handed over whole.
+                for (i, s) in w.starts {
+                    assert_eq!(i, 0);
+                    assert!(s.iter().all(|&t| t >= through), "a start before {through}");
+                    got.extend(s);
+                }
+                for (k, s, role) in w.paint {
+                    assert_eq!(k, 0);
+                    assert!(s.start.max(span.start) >= through, "{s:?} before {through}");
+                    drove.push((s, role));
+                }
+                assert!(w.through >= through);
+                through = w.through;
+            });
+            assert_eq!(through, span.end);
+            assert!(got.is_sorted(), "each piece's starts after the last's");
+            assert_eq!(got, starts, "{most} at most");
+            drove.sort_unstable_by(|a, b| {
+                (a.0.start, a.0.end, &a.1).cmp(&(b.0.start, b.0.end, &b.1))
+            });
+            assert_eq!(drove, paint, "{most} at most");
+            let within = |p: &Range<i64>| {
+                (items.values())
+                    .filter(|i| p.contains(&axis(i.start)))
+                    .count()
+            };
+            let held: Vec<usize> = pieces.iter().map(within).collect();
+            let few = within(&span).div_ceil(most as usize);
+            assert!(held.iter().all(|&n| n <= most as usize), "{held:?}");
+            assert!((few..=few + few / 4).contains(&held.len()), "{held:?}");
+            for id in chains {
+                assert!(r.host.window_run(id, r.lanes[0].id).is_none());
             }
-            // Nothing comes over a tick the walk said it had handed over whole.
-            for (i, s) in w.starts {
-                assert_eq!(i, 0);
-                assert!(s.iter().all(|&t| t >= through), "a start before {through}");
-                most = most.max(s.len());
-                got.extend(s);
-            }
-            for (k, s, role) in w.paint {
-                assert_eq!(k, 0);
-                assert!(s.start.max(span.start) >= through, "{s:?} before {through}");
-                drove.push((s, role));
-            }
-            assert!(w.through >= through);
-            through = w.through;
-        });
-        assert_eq!(through, span.end);
-        assert!(got.is_sorted(), "each piece's starts after the last's");
-        assert_eq!(got, starts);
-        drove.sort_unstable_by(|a, b| (a.0.start, a.0.end, &a.1).cmp(&(b.0.start, b.0.end, &b.1)));
-        assert_eq!(drove, paint);
-        assert!(
-            (7..=10).contains(&chains.len()) && most <= 300,
-            "{} pieces, the most starts in one {most}",
-            chains.len()
-        );
-        for id in chains {
-            assert!(r.host.window_run(id, r.lanes[0].id).is_none());
         }
     }
 
@@ -636,7 +676,8 @@ pub(super) mod tests {
             starts += w.starts.iter().map(|s| s.1.len()).sum::<usize>();
         });
         assert_eq!(starts, 40);
-        assert!((2..=45).contains(&chains.len()), "{} pieces", chains.len());
+        // A transfer and its four parts start in five buckets at most.
+        assert!((2..=200).contains(&chains.len()), "{} pieces", chains.len());
     }
 
     /// SWCLK is no port two sides drive, so a walk takes no paint on it, though SWD's fields drive
@@ -766,7 +807,8 @@ inputs = { transfers = { analysis = "swd" } }
     fn listed_starts(r: &mut Running, k: usize, kind: KindId) -> Vec<i64> {
         while r.host.step().unwrap() | r.after_step() {}
         let root = r.lanes[k].root;
-        r.list_span(root, 0..r.recording.length()).unwrap();
+        r.list_span(SpanFor::List, root, 0..r.recording.length())
+            .unwrap();
         while r.listed() != Some(Listing::Listed) {
             r.host.step().unwrap();
             r.after_step();

@@ -569,7 +569,12 @@ fn with_header(file: &[u8], header: &Header) -> Vec<u8> {
     new.extend_from_slice(&json);
     new.extend_from_slice(&payload[8 + header_len..]);
     let mut out = file[..at].to_vec();
-    escapement_tickwave_format::record::write_footer(&mut out, 0, &new);
+    escapement_tickwave_format::record::write_footer(
+        &mut out,
+        0,
+        &new,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     out
 }
 
@@ -1505,7 +1510,12 @@ fn parts_repeated(file: &[u8], times: usize) -> Vec<u8> {
     let json = serde_json::to_vec(&header).unwrap();
     let end = footer.trailer.footer_len as usize - record::FRAMING;
     let bytes = record::footer_bytes(&json, &index, &payload[strips..end]).unwrap();
-    record::write_footer(&mut out, 0, &bytes);
+    record::write_footer(
+        &mut out,
+        0,
+        &bytes,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     out
 }
 

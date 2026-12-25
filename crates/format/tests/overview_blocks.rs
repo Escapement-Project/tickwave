@@ -484,7 +484,12 @@ fn verify_refuses_a_strip_whose_empty_bucket_holds_other_bytes() {
     edited[top + 12..top + 16].copy_from_slice(&(frame.len() as u32).to_le_bytes());
     edited.extend_from_slice(&frame);
     let mut changed = file[..at].to_vec();
-    record::write_footer(&mut changed, 0, &edited);
+    record::write_footer(
+        &mut changed,
+        0,
+        &edited,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     // A reader takes it: the strip parses as the one written.
     let read = Footer::parse_file(&changed).unwrap();
     assert_eq!(read.strip(0).unwrap(), footer.strip(0).unwrap());
@@ -798,7 +803,8 @@ fn with_strip(file: &[u8], edit: impl FnOnce(&mut [u8])) -> Vec<u8> {
     new[entry..entry + 4].copy_from_slice(&(frame.len() as u32).to_le_bytes());
     let at = footer.as_ptr() as usize - file.as_ptr() as usize;
     let mut out = file[..at].to_vec();
-    record::write_footer(&mut out, 0, &new);
+    let version = escapement_tickwave_format::header::Preamble::stating(&[]);
+    record::write_footer(&mut out, 0, &new, version);
     out
 }
 

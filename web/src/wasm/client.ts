@@ -4,9 +4,10 @@
 import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type CoreAnnotation, type DeclaredOverlay, type DeclaredPersistence, type Sidecar, type StoredView, type Waiting } from "../annotations.ts";
 import { fileNameOf } from "../names.ts";
 import type { Role } from "../roles.ts";
+import type { PairsAsk, PairsPast, PairsRead, PairsReading } from "../pairs.ts";
 import type { PeriodStats } from "../readouts.ts";
 import type { BundledRead, Loader } from "../registry.ts";
-import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source } from "../source.ts";
+import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics } from "../source.ts";
 import type { Version } from "./bytes.ts";
 import type { AnnotationsRead } from "./opened.ts";
 import { FIRST_READ, MAX_DECODED, type Reply, type Request } from "./protocol.ts";
@@ -165,6 +166,22 @@ export class WasmSource implements Source {
   async periods(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null> {
     await this.#open();
     return call<PeriodStats | null>({ op: "periods", key: this.#key, channel, start, end }, signal);
+  }
+
+  async pairs(ask: PairsAsk): Promise<PairsReading> {
+    await this.#open();
+    const key = this.#key;
+    const pairs = await call<number>({ op: "pairs", key, ask });
+    return {
+      on: () => call<PairsRead>({ op: "pairsOn", key, pairs }),
+      past: (floor, ceil) => call<PairsPast | null>({ op: "pairsPast", key, pairs, floor, ceil }),
+      close: () => void call({ op: "pairsClose", key, pairs }).catch(() => {}),
+    };
+  }
+
+  async statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
+    await this.#open();
+    return call<SpanStatistics>({ op: "statistics", key: this.#key, channel, start, end, atMost }, signal);
   }
 
   async samples(channel: number, start: number, end: number, signal?: AbortSignal): Promise<Samples> {

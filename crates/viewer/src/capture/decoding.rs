@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Analysis;
 use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::view::{Cache, Recording};
@@ -131,6 +132,16 @@ impl Decoding {
         self.restart();
     }
 
+    /// What the shaping does to the channels, as the decode reads them (`take_shape`).
+    pub(super) fn shape(&self) -> Vec<ChannelShape> {
+        self.shape.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_shape(&self, shape: Vec<ChannelShape>) {
+        *self.shape.lock().unwrap_or_else(|e| e.into_inner()) = shape;
+    }
+
     /// After a Discard, the decode takes the decoders the sidecar's `[[decode]]` tables give, none
     /// where it has none, starting again where the reader had changed them; `recipe` takes them too,
     /// so nothing is written back. Where the decoders are the sidecar's, it starts again only where
@@ -162,14 +173,14 @@ impl Decoding {
     pub(super) fn menu(&mut self, ui: &mut egui::Ui, source: &Source, viewed: &Viewed) {
         let start = match &mut self.decode {
             Some((decode, _)) if decode.failure().is_some() => {
-                ui.button("Start with no decoders").clicked()
+                menu_item(ui, true, egui::Button::new("Start with no decoders"))
             }
             Some((decode, state)) => {
                 decode.menu(ui, state);
                 false
             }
             // A decode of none, its dialog open on what can be added once it binds.
-            None if ui.button("Add decoder…").clicked() => {
+            None if menu_item(ui, true, egui::Button::new("Add decoder…")) => {
                 self.problem = None;
                 self.start(ui.ctx(), source, viewed, Recipe::default());
                 if let Some((_, state)) = &mut self.decode {
@@ -203,22 +214,33 @@ impl Decoding {
 
     /// The decode record line, as the web view's: why the decode record doesn't give every
     /// analysis and how far the pass has come, in plain words, with the record's own words as its
-    /// hover text.
-    pub(super) fn record_line(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+    /// hover text. At its other end, how many channels are `hidden`, where any are.
+    pub(super) fn record_line(&mut self, ui: &mut egui::Ui, palette: &Palette, hidden: usize) {
         let line = self.decode.as_ref().and_then(|(d, _)| d.record_line());
-        self.record_shown |= line.is_some();
+        self.record_shown |= line.is_some() || hidden > 0;
         if !self.record_shown {
             return;
         }
         let height = measurements::row_height(ui, palette);
-        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), layout, |ui| {
             ui.set_min_size(egui::vec2(ui.available_width(), height));
-            if let Some(line) = line {
-                let job = record_job(&line.said, ui, palette);
-                ui.add(egui::Label::new(job).truncate())
-                    .on_hover_text(line.worker);
+            if hidden > 0 {
+                let said = format!(
+                    "{hidden} channel{} hidden",
+                    if hidden == 1 { "" } else { "s" }
+                );
+                ui.weak(said)
+                    .on_hover_text("Channels, in the toolbar, shows them");
             }
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            ui.with_layout(layout, |ui| {
+                if let Some(line) = line {
+                    let job = record_job(&line.said, ui, palette);
+                    ui.add(egui::Label::new(job).truncate())
+                        .on_hover_text(line.worker);
+                }
+            });
         });
     }
 }

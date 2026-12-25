@@ -274,7 +274,8 @@ converter is built, `swd-long.tickwave`: 48 ms of synthetic SWD converted from a
 RX with one framing error in it. And it writes decode records into recordings with
 `tickwave decode --record`: `decoding.record.tickwave` with `decoding.bundle.tickwave`'s own table,
 `swd-long.record.tickwave` with SWD, and `jtag-dap.record.tickwave` and `cjtag.record.tickwave` with
-the recipes above. For persistence views it writes `persistence.bundle.tickwave`,
+the recipes above. `swd-longer.record.tickwave` is 384 ms of the same SWD, 2.9 MB, which a find in
+the List reads in several pieces. For persistence views it writes `persistence.bundle.tickwave`,
 `swd-long.tickwave` with an SWD table and three views bundled, and
 `persistence-analog.bundle.tickwave`, the overlaid rails of `overlaid.tickwave` with two.
 
@@ -347,8 +348,8 @@ there, and the three elements are defined:
 ```
 
 A published directory never changes, and its `SHA256SUMS` lists each file's SHA-256 digest. To serve
-the files from your own site instead, copy the whole directory. The snippets below leave the address
-out, as for files beside the page.
+the files from your own site instead, unpack the release's `tickwave-web-vX.Y.Z.zip` there and link
+the two from its folder. The snippets below leave the address out, as for files beside the page.
 
 `tickwave.js` reads recordings through a decoder in a worker. The first time a page needs a
 recording, it loads `tickwave-worker.js` and `tickwave.wasm` from beside itself, so keep the three
@@ -453,6 +454,7 @@ tell a match from a view whose footer never came.
 | `series` | a series name, such as `verge`: the traces take `--series-verge`. Lower-case letters, digits, `_` and `-`, starting with a letter. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
 | `download` | a Download control in the summary: a link to the recording, or, with `annotations`, a button that lists the recording and its sidecar's files to download (below) |
 | `values` | `fit`: each analog row's scale fits the values in view, and follows them as the window moves or data arrives. The scales take no wheel, pinch, drag, double click or key, and aren't Tab stops; a drag on a trace moves along the capture only, and Fit the whole capture fits time only. Without it, or with any other value, the scales take the gestures below. Set or removed at any time; removed, each scale keeps the range it shows |
+| `wheel` | `zoom`: the plain wheel over the plot zooms at once, with no press first, for a page whose reader came for the view. Over an analog channel's value scale it zooms the values, and over the other names at the left it still scrolls the page. Without it, or with any other value, the plain wheel zooms once the reader has pressed in the plot (below) |
 | `shaping` | the reader can move, trim and reorder the channels, as on the Open page ([Shaping a recording](#shaping-a-recording)). Without it, there are no grips or bars, and no room kept for them |
 | `persistence` | the id of one of the sidecar's persistence views, to show in place of the timeline (below). Set, changed or removed at any time; removed, the timeline is back as it was |
 
@@ -600,6 +602,24 @@ B at the middle of the view, or A where none is placed, on any view. A click's c
 edge within 6 pixels on the row clicked. A click on the annotation lane, between its notes, places a
 cursor too, on no row's edges.
 
+A drag that starts within 4 pixels of a cursor's rule, or on its flag in the axis band, moves the
+cursor. It snaps as a click does, to the edges of the row the pointer is on, and on the axis band to
+those of any row. Escape puts it back. A finger takes only the flag, within 14 pixels, as it pans
+over the rows. `tickwave-cursor` fires as the cursor goes, and the readout follows, read out only once
+it's let go. The panel's List of what lies between the cursors waits for that too.
+
+With the view focused, `.` and `,` take cursor A to the next edge and the one before, and `>` and `<`
+cursor B. They go along the digital channel a cursor was last placed or dragged on, or the first one
+shown, and with the focus on a row's lower edge, along that row. The plot names the channel as it
+changes. A step starts from the cursor, or from A where B isn't placed, and from the middle of the
+view where that isn't in it. The view pans to an edge outside it. The search reads the overview
+first, so a long quiet stretch downloads little.
+
+A cursor's time in the readout is a button (`::part(cursor-time)`) that turns into a box in the same
+place. Enter takes a time such as `12.4 ms`, or a number alone in the unit the time had, moves the
+cursor there and pans to it. The box stays, with `aria-invalid`, for what isn't a time or lies
+outside the capture.
+
 The readout gives both cursors' times, the interval between them, and each analog channel's value
 at each. That value is the sample whose time holds the cursor, to the digit one code step carries.
 Where samples were lost or the instrument paused there is none, and the readout shows a dash. Where
@@ -613,7 +633,8 @@ lines a cursor or a selection adds under it grow the readout the first time they
 the most it has been, so after that no readout, and no Clear, moves anything under the view. In a
 view the page gives a height, that first line comes out of the plot's.
 
-A drag along the time axis, or a Shift-drag anywhere on the plot, selects a span, and a plain drag
+A drag along the time axis that doesn't start on a cursor's flag, or a Shift-drag anywhere on the
+plot, selects a span, and a plain drag
 on the plot moves along the capture. A Shift-press that moves less than a drag's few pixels is a
 click, and places a cursor. As the pointer comes onto the axis, the plot says that a drag there
 selects, until the reader has selected there once on the page. A plain drag that can't move, with
@@ -632,6 +653,32 @@ is the mean of every period, the pauses included, and the note says so. `tickwav
 ticks, and need not be whole: a period is a whole number of its source's ticks, and in a merged or
 stretched recording one of those may not last a whole number of the recording's.
 
+Each analog channel has a line of its own: how many samples the span holds, their minimum, mean and
+maximum, and their integral over time, which is the charge of a channel in A and the energy of one in
+W. A sample counts for as long as it lasts inside the span, and time the recording lost or the
+instrument paused counts in neither the mean nor the integral. A channel stored as whole numbers, or
+a product of two, keeps sums in its overview, so a span of any length takes few reads. Any other,
+which is what most captures convert to, takes every sample of the span. The view reads at most
+4,000,000 of them for a selection, shared evenly between the analog channels shown. Past that the
+line gives how many samples the span holds, and says how many to select at most, and nothing is
+fetched for it. In a preview of a merge, each end of the span is taken to the tick of the channel's
+own recording.
+
+With both cursors placed and at rest, the readout has a button, "Every pair like this"
+(`::part(pairs-button)`). It finds the digital edge each cursor is on, of the channel the cursor was
+put on or else of the first shown with an edge there, and reads every pair of such edges in the
+recording, or in the selection. Where a cursor is on no edge, the plot says which. The rule for a pair
+is in `crates/view/src/pairs.rs`, which the native viewer reads them with too. The answer
+(`::part(pairs)`) opens under the readout's lines and stays as the cursors move. It gives the count,
+the least, the median and the greatest time, the pairs under and over a typed limit, those exactly at
+it in neither, and the edges in no pair. With a rise or a fall chosen for an end, a line gives the
+count and the least time with both, where that finds more pairs. The median is a dash past
+2,097,152 different times. The reading goes a stretch of the recording at a time in the worker, and
+the first line says how much is read. A figure pressed takes the cursors and the view to its pair,
+and the toolbar's stepper then goes through that list, whose first 1,000 it holds. The page scrolls
+by a row the toolbar takes for it, so the figure stays under the pointer. While a capture is shaped,
+the pairs are those of the shaped channels. The preview of a merge says to save it first.
+
 The stepper at the toolbar's end, a dropdown of kinds, ‹, a count and ›, steps through one kind of
 annotation, as "3 of 16". It starts with the kind of the annotation the view opened at, or else the
 kind of the sidecar's first annotation. From no place among them, › goes to the first that starts
@@ -648,10 +695,11 @@ width, to the nearest stretch where the row's counts say items start, and on pas
 none of the kind. Within counts coarser than the view, as a small recording's decode record keeps
 them, and past where the pass has come, each window is twice as wide as the last. Where the
 decode's counts say none lies that way, the step is disabled, and where it finds none, the plot
-says so and the window goes back. The decode counts a row's items, and a row may hold other kinds,
-so a decoded kind shows a dash for its count. Choosing an annotation kind steps through annotations
-again. The dropdown is as wide as the widest kind it can show, so the stepper holds its width as the
-selection moves.
+says so and the window goes back. A drag, a zoom or Escape on the plot meanwhile ends the look, and
+the window stays where the reader has it. The decode counts a row's items, and a row may hold other
+kinds, so a decoded kind shows a dash for its count. Choosing an annotation kind steps through
+annotations again. The dropdown is as wide as the widest kind it can show, so the stepper holds its
+width as the selection moves.
 
 Where the sidecar has `[[decode]]` tables (ANNOTATIONS.md, "Decoding"), the view decodes the
 recording in a worker of its own (Loading, above), and draws a track for each analysis under the
@@ -738,15 +786,31 @@ where the decode only counts the window, it shows the item as it was. Selected s
 marks an item that is one, in the ink it marks it with.
 
 List shows one analysis's items as rows, the analysis chosen from a dropdown where the view has
-several, and a second dropdown says what it lists. The window lists those the decode holds where
-the window is: zoomed in, the window's own decode, and zoomed out, the summaries the decode record
-holds or the pass keeps. The selection, A to B, and the selected session, or another item of a
+several, and a second dropdown says what it lists. The window lists those that meet the
+window: zoomed in, from the window's own decode, and zoomed out, from the summaries the decode
+record holds or the pass keeps. The selection, A to B, and the selected session, or another item of a
 summary kind, are each offered while they exist, and list their span instead. The decode then
 decodes that span for the List alone, exactly, wherever the window is. The List says how far it has
 come, or, where the pass hasn't reached the span's end and nothing counts its items yet, that it
 waits for it. A span of more than 150,000 items, every analysis of its chain counted, isn't decoded,
 and the List says about how many it holds. Going back to the window, choosing another span or
 putting the panel away lets the span's decode go.
+
+The Find box under the dropdowns lists the items that say what the reader types, in place of the
+others. It looks through the whole capture where the List is of the window, and through the span
+where it's of one. Words match in the order the items stand along a row of the track, and `"text"`
+in quotes matches its bytes, so `0x1A 0x20` finds a 0x1A with a 0x20 right after it. Each row is a
+match, named by its items, and selecting it selects the first of them. The line over the rows says
+how many are found and how far the find has looked. It's a live region for a screen reader once the
+find is over, and stays quiet while it runs. New rows go below those there, so nothing moves, and a
+find ends at 10,000 rows. The box keeps its text as the reader changes tab or puts the panel away.
+Choosing another analysis or span finds the same text there, and a changed setting finds it again. A
+recording opened in the view's place empties it.
+
+A find reads the capture from its start, whatever the window shows. With a decode record it fetches
+the blocks it needs, at most 1 MiB at a time, and a pan or a zoom stops that fetch and goes first.
+Without one it follows the pass and fetches nothing of its own, so a short capture's rows come
+together as the pass ends. Until something is typed, nothing is fetched or decoded for it.
 
 A Kinds button opens a list of the analysis's kinds, filtered as the reader types, each ticked while
 the List shows it. At its top is "marked only", which shows only the items their tracks mark: those
@@ -758,18 +822,23 @@ The List's ⋯ menu holds Copy the rows, which copies the rows the List shows as
 naming each column, then a row a line, its columns tab-separated: the item's start in milliseconds
 as a plain number, its kind where the List names each row's, its label, and "!" where the track
 marks it. The line beside the menu says "Copied 120 rows" for a moment. Download as `wire.tsv`,
-named after the analysis's id, saves the same. Both wait for a row, so where the window counts an
-analysis's items, zoomed out, the List says to zoom in to list them.
+named after the analysis's id, saves the same. While something is typed, both give the find's rows.
+Both wait for a row, so where the window counts an analysis's items, zoomed out, the List says to
+zoom in to list them.
 
 Text shows the lines an analysis's text kind declares, where one does, the analysis chosen from a
 dropdown where several do. MEM-AP's reads give theirs, each read's bytes in memory order, so a
 string or a log read from the target reads as it is. So do a UART's bytes, in the order its line
 sent them. A line ends at a newline, shown as `\n` with a carriage return before it left out. Any
 other byte that doesn't print shows as an escape: `\r`, `\t` or its hex, as `\x1b`. A line longer
-than the panel is wide goes on in the rows under it, which give no time. Text's ⋯ menu copies the
-text whole, a line a line, its start's time then its text, tab-separated, or downloads the same as
-`mem.txt`, named after the analysis's id. What the tabs say of the items comes from the decode, as
-the native renderer's panel has it.
+than the panel is wide goes on in the rows under it, which give no time. Where the tracks count the
+window's items, the decode decodes the window for the Text alone, once it has stood still for 250
+ms, as it does a span for the List and within the same bound. It decodes for one of the two at a
+time: the List's span is decoded again when its tab comes back. After a change in the decoder
+dialog, or of a channel's place in time, both are read again, and keep their rows until the new ones
+are in. Text's ⋯ menu copies the text whole, a line a line, its start's time then its text,
+tab-separated, or downloads the same as `mem.txt`, named after the analysis's id. What the tabs say
+of the items comes from the decode, as the native renderer's panel has it.
 
 The decoders are set in the decoder dialog, which opens over the page. The toolbar's ⋯ menu holds
 Add decoder…, after Fit and the zoom steps, and a decoded track's name opens its analysis's dialog.
@@ -840,20 +909,22 @@ one fires `tickwave-recipe`.
 
 A row, the stepper's ‹ and ›, a link or a reader selects its item. Where the window doesn't show the
 item whole, the plot moves to it: the window keeps its span with the item in its middle, or fits an
-item longer than it with a quarter of the item's length either side. A row of a span the List
-decoded for itself moves the plot first, and the item is selected from the window the plot then
-shows. A click on a track never moves the plot.
+item longer than it with a quarter of the item's length either side. A row of a find, or of a span
+the List decoded for itself, moves the plot first, and the item is selected from the window the plot
+then shows. Where the tracks only count the window's items, the plot zooms in to the item, as Zoom
+to it does. The row stays where it is in the List. A click on a track never moves the plot.
 
 Tab reaches the panel's tabs after the plot, and the arrow keys move between them. Beside the rows,
 the readout comes between, as it sits under the plot. In List, up and down move along the rows and
-Enter selects one. A ⋯ menu opens from its button with Enter, a click, or the down or up arrow, at
-its first or last item. The arrows, Home and End move along it, Enter takes an item, and Escape
-closes it, giving the focus back to the button. Each ⋯ is named for its place to a screen reader:
-"More for the view", "More for the List" and so on. A filtered list takes the focus in its field,
-where typing filters it, the arrows move along it, Enter takes the lit choice, and Escape closes
-it. Escape anywhere else in the panel gives the focus back to the plot. Tab reaches each decoded
-track's name after the plot's row handles. Enter opens its dialog, and Tab goes on to its grip,
-then its ⋯. A key the dialog, a menu or a track's controls act on reaches the page marked as handled
+Enter selects one. In the Find box, Escape empties it and keeps the focus there. A ⋯ menu opens from
+its button with Enter, a click, or the down or up arrow, at its first or last item. The arrows, Home
+and End move along it, Enter takes an item, and Escape closes it, giving the focus back to the
+button. Each ⋯ is named for its place to a screen reader: "More for the view", "More for the List"
+and so on. A filtered list takes the focus in its field, where typing filters it, the arrows move
+along it, Enter takes the lit choice, and Escape closes it. Escape anywhere else in the panel, an
+empty Find box included, gives the focus back to the plot. Tab reaches each decoded track's name
+after the plot's row handles. Enter opens its dialog, and Tab goes on to its grip, then its ⋯. A key
+the dialog, a menu or a track's controls act on reaches the page marked as handled
 (`defaultPrevented`), but none is stopped, so the page's own handlers still see it.
 
 Where the decode record doesn't give every analysis whole, a line between the toolbar and the plot
@@ -956,7 +1027,7 @@ and again as it ends, not each count between, and the keys.
 | `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its panel, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
-| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed |
+| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record. It waits for a `src`, `annotations` or `annotationsText` just set, and while a read that failed waits to go out again. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed |
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
 | `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to |
@@ -980,9 +1051,9 @@ and again as it ends, not each count between, and the keys.
 |---|---|
 | `tickwave-open` | the view opens: `{src}` |
 | `tickwave-window` | the span shown changes: `{start, end}` |
-| `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel, in ticks that need not be whole |
-| `tickwave-cursor` | a cursor is placed or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
-| `tickwave-annotation` | an annotation's label is clicked: `{id}` |
+| `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel, in ticks that need not be whole, and `statistics` by analog channel: `samples`, `min`, `mean`, `max` and `integral`, in the channel's unit, the integral times seconds. The last four are null where the span holds too many samples to read, and the three before the integral where it holds none. It fires once they are all read |
+| `tickwave-cursor` | a cursor is placed, moved or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
+| `tickwave-annotation` | an annotation's label is clicked: `{id}`. Cancel it where the page shows the note itself: the view's panel then stays closed, where it would open on a note that has a text |
 | `tickwave-persistence` | a persistence view's fold starts, with none folded, once the annotations and the decode it waits for are in; its first fold is complete; or the view goes back to the timeline: `{id, folded, total, complete}`, the table's id, or null on the timeline, and for each anchor, in the key's order, the occurrences folded and how many there are, null until that's known. A fold that a move or a resize starts fires no event |
 | `tickwave-persistences` | the view has read its sidecar, and again whenever its persistence views change: `{persistences}`, each `{id, label}` in the sidecar's order. The `persistences` property holds the same list as the event fires, so a page that listens late reads it there. The first read fires it even where the sidecar declares none, which tells "no tables" from "not read yet". A change is any change to the ids, the labels or their order, a channel's shown name in a label included. A read that fails, such as a sidecar part-way through an edit, empties the list where the view stops showing the tables, and fires it then |
 | `tickwave-item` | an item is selected, by a click, the panel or `selectedItem`, or the selection cleared: the `selectedItem`. The view fires the event once more with the same citation when it finds the selected item's end. A cut leaves the end null and fires no second event. A handler that acts only on a new selection can compare citations. Null where `selectedItem` was set to a citation the decode can't find, even where it was already null |
@@ -1118,7 +1189,7 @@ as a window decoded ahead of the pass gives it, pale and dashed, and that become
 same span once the pass resolves it. Where no window holds the item yet, or the decode holds none at
 the anchor, a note over the track says why, in the decode's words. The inset keeps one height
 through all of them. Where the decode fails to load, the inset lays out its rows, empty, and its
-notice says why.
+notice says why. While the decode's first reads fail, it waits for them, and its notice says why.
 
 With `persistence`, the inset shows that persistence view in place of its annotation, as a view
 shows it (above), and the annotation comes back once the attribute goes. The table's label, or its
@@ -1287,6 +1358,11 @@ not load" there, with the cause, and the stretch stays faded. The row asks again
 redraws, 3 s or more later, and the notice goes once the read lands. The notice says "Still loading"
 of a recording that takes as long to open, too.
 
+A decode's read from a server that fails puts its cause in the notice too. It goes out again every 3
+s until it lands, and the decode goes on from where it was, so the tracks, the pass and a
+persistence view's fold need nothing of the reader. Where the reads that open the decode fail, the
+rows draw without their tracks, which join them once those land.
+
 Each field of a role's look comes from the page's property where it sets one, then from the role's
 declaration. A colour neither gives comes from the role's place in the order of declarations: the
 first role in the trace's colour, the rest in ink. A dash neither gives is a solid line. A role's
@@ -1305,21 +1381,21 @@ Each element exposes its pieces to `::part()`. On the view: `summary`, `title`, 
 Download button), `download-menu-button` (the Download button), `download-menu` (the list it opens),
 `download-link` (each link in the list), `download-note` (why the list holds the hand-written file
 alone), `viewer`, `toolbar`, `key`, `plot`, `hint`, `reading` (the label at the pointer),
-`row-handle`, `readout`, `steps`, `notice`, `record-line` (the line on the decode record), `panel`,
+`row-handle`, `readout`, `pairs-button`, `pairs`, `steps`, `notice`, `record-line` (the line on the decode record), `panel`,
 `panel-bar` (its tabs), `panel-body` and `button` (each button, and the Download link). Each ⋯
 button is a `menu-button`, and its list a `menu`, each also named for its place:
 `toolbar-menu-button` and `toolbar-menu`, and likewise `selected-`, `list-`, `text-` and `track-` (a
 decoded track's ⋯); the Download button is a `menu-button` too. Each button that opens a filtered
 list is a `picker-button`, and its list a `picker`: `list-picker-button` and `list-picker` (Kinds).
-A decoded track's controls over its name are a `track-name`, holding its `track-grip`, its
-`track-name-button` (the name, which opens its dialog) and its ⋯. The decoder dialog is
-`decoder-dialog`, its add list's field `decoder-dialog-find` and the list `decoder-dialog-options`.
-Inside `facts`, each fact is a `fact` and also `fact-length`, `fact-channels` or `fact-size`, with a
-`fact-separator` ("; ") between two. On the inset: `inset`, `label`, `text`, `frame`, `canvas`,
-`plot` (over the canvas, what the pointer and the keys reach), `opens-at` (its "Opens here"),
-`foot`, `measure`, `reading` (what the pointer or the keys lit), `open` (Open, at the foot's end),
-`key`, `notice` and `decoded-note` (over an alias's track, why its item doesn't show). On the
-reference: `popover` and `differs` (the line on the view's settings).
+The List's Find box is `list-find`. A decoded track's controls over its name are a `track-name`,
+holding its `track-grip`, its `track-name-button` (the name, which opens its dialog) and its ⋯. The
+decoder dialog is `decoder-dialog`, its add list's field `decoder-dialog-find` and the list
+`decoder-dialog-options`. Inside `facts`, each fact is a `fact` and also `fact-length`,
+`fact-channels` or `fact-size`, with a `fact-separator` ("; ") between two. On the inset: `inset`,
+`label`, `text`, `frame`, `canvas`, `plot` (over the canvas, what the pointer and the keys reach),
+`opens-at` (its "Opens here"), `foot`, `measure`, `reading` (what the pointer or the keys lit),
+`open` (Open, at the foot's end), `key`, `notice` and `decoded-note` (over an alias's track, why its
+item doesn't show). On the reference: `popover` and `differs` (the line on the view's settings).
 
 A part an element hides stays hidden, whatever `display` a page's rule gives it. A page's slotted
 spans sit inside `title` and `facts`, and take the page's own rules.
@@ -1348,12 +1424,13 @@ breaks anywhere it must. To change that, or the facts' colour, a page styles its
 Nothing moves under the reader. A readout's figures are tabular, and an inset's reading sets a
 pulse's level as wide as "high" either way, so what follows it holds still as the pointer crosses
 edges. A line of a readout, or of an inset's foot, is as tall from the first as once its figures
-come, so a selection's counts and periods show "…" in the figures' font, and so does the periods'
-menu, while they're worked out. The label at a view's pointer keeps off the row it reads, and stays
-beside it, on screen. An inset takes its final height once its footer and sidecar are in, so the
-data arriving moves nothing below it. A control stays where the reader pressed it. One that opens
-or switches something undoes it when pressed again, so a view's Open button reads Close while the
-view is open, and it's as wide either way.
+come, so a selection's counts, periods and analog figures show "…" in the figures' font, and so does
+the periods' menu, while they're worked out. The analog figures keep their places too. The label at
+a view's pointer keeps off the row it reads, and stays beside it, on screen. An inset takes its
+final height once its footer and sidecar are in, so the data arriving moves nothing below it. A
+control stays where the reader pressed it. One that opens or switches something undoes it when
+pressed again, so a view's Open button reads Close while the view is open, and it's as wide either
+way.
 
 ### From the module
 

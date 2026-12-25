@@ -164,13 +164,9 @@ fn reads_on(bytes: &[u8], lines: &Lines) -> bool {
     if at.is_none() {
         feed.begin(stretch.start, stretch.levels);
     }
-    for &(t, line, level) in stretch
-        .changes
-        .iter()
-        .filter(|c| at.is_none_or(|at| c.0 >= at))
-    {
-        feed.changes([(t, line, level)]);
-    }
+    let edges = stretch.edges(2);
+    let from = edges.partition_point(|e| at.is_some_and(|at| e.at < at));
+    feed.edges(&edges[from..]);
     feed.known(stretch.end);
     feed.end(CutBy::Gap);
     let mut batch = Batch::default();
@@ -189,9 +185,8 @@ fn a_changed_checkpoint_is_an_error_or_a_state_and_never_a_panic() {
     let lines = wire(2, 0, 2000, changes.collect());
     let mut feed = Feed::new(frames::<Keeps>(), 2);
     feed.begin(0, 0);
-    for &(t, line, level) in &lines.stretches[0].changes[..200] {
-        feed.changes([(t, line, level)]);
-    }
+    let edges = lines.stretches[0].edges(2);
+    feed.edges(&edges[..edges.partition_point(|e| e.at < 809)]);
     feed.known(809);
     while feed.step(&mut Batch::default()) != Ok(Step::Wants) {}
     let mut saved = vec![];

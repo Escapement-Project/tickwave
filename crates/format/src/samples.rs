@@ -1,7 +1,7 @@
 //! Analog samples as blocks store them, and derived channels' products: the rules every writer
 //! and reader here share, so a value, a code's bytes and a product come out the same everywhere.
 
-use crate::header::{AnalogCoding, Exact, IntCoding, Op, Stored, code_value};
+use crate::header::{AnalogCoding, Derived, Exact, IntCoding, Op, Scale, Stored, code_value};
 use crate::model::Sample;
 
 /// A block's samples of one analog channel, in the type it stores: f32 values for an `f32` or a
@@ -249,7 +249,8 @@ pub fn decode_from(
 }
 
 /// How a derived channel's samples follow from its operands' (FORMAT.md, "Derived channels"):
-/// a product or a difference, as integer codes where the rule allows and as f64 otherwise.
+/// a product, a difference or a scaled channel, as integer codes where the rule allows and as f64
+/// otherwise.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Product {
     /// The integer product of two `int` channels' codes, neither with an offset, their bits
@@ -280,6 +281,16 @@ pub enum Product {
     },
     /// `f64(a) − f64(b)`, rounded once.
     F64Difference { a: AnalogCoding, b: AnalogCoding },
+    /// An `int` channel's own codes, under another scale and offset.
+    Scaled(IntCoding),
+    /// `f64(a)` through `by`.
+    F64Scaled { a: AnalogCoding, by: Scale },
+    /// `f64(a)` times `f64(b)` through `by`, the product rounded once.
+    F64ByScaled {
+        a: AnalogCoding,
+        b: AnalogCoding,
+        by: Scale,
+    },
 }
 
 fn gcd128(mut a: u128, mut b: u128) -> u128 {
@@ -354,14 +365,28 @@ fn signed_bits(lo: i128, hi: i128) -> u32 {
 }
 
 impl Product {
-    /// The rule for operation `op` on operands coded `a` and `b`; None for an operation this
-    /// version doesn't define.
-    pub fn rule(op: &Op, a: AnalogCoding, b: AnalogCoding) -> Option<Self> {
-        match op {
-            Op::Multiply => Some(Self::of(a, b)),
-            Op::Subtract => Some(Self::difference(a, b)),
-            Op::Other(_) => None,
-        }
+    /// The rule of `derived` on operands coded `a` and `b`; None for one this version can't
+    /// compute.
+    pub fn rule(derived: &Derived, a: AnalogCoding, b: AnalogCoding) -> Option<Self> {
+        let scaled = |c: AnalogCoding, by: Scale| match c {
+            AnalogCoding::Int(int) => by.of_codes(int),
+            _ => None,
+        };
+        Some(match derived.op {
+            Op::Multiply => Self::of(a, b),
+            Op::Subtract => Self::difference(a, b),
+            Op::Scale => {
+                let by = derived.terms()?;
+                scaled(a, by).map_or(Self::F64Scaled { a, by }, Self::Scaled)
+            }
+            Op::MultiplyScaled => {
+                let by = derived.terms()?;
+                scaled(b, by).map_or(Self::F64ByScaled { a, b, by }, |int| {
+                    Self::of(a, AnalogCoding::Int(int))
+                })
+            }
+            Op::Other(_) => return None,
+        })
     }
 
     /// The difference rule for operands coded `a` and `b` (FORMAT.md, "Derived channels").
@@ -405,8 +430,9 @@ impl Product {
     /// operands are `int` (FORMAT.md, "Derived channels"): an integer result's own; for an f64
     /// one, a product's scales multiplied where neither operand states an offset, and a
     /// difference's `s` from its offsets' difference. Every value the channel takes is then
-    /// `offset + k × scale` for a whole `k`, however the format keeps it. None for a float
-    /// operand, a product with an offset, or a term past i64.
+    /// `offset + k × scale` for a whole `k`, however the format keeps it. A scaled channel's are
+    /// its operand's, scaled. None for a float operand, a product with an offset, or a term past
+    /// i64.
     pub fn step(&self) -> Option<(Exact, Exact)> {
         let exact = |n: i128, d: i128| Exact::new(i64::try_from(n).ok()?, i64::try_from(d).ok()?);
         match *self {
@@ -437,7 +463,33 @@ impl Product {
                 let t = difference_terms(x, y);
                 Some((exact(t.snum, t.sden)?, exact(t.onum, t.oden)?))
             }
+            Self::Scaled(int) => Some((int.scale(), int.offset())),
             _ => None,
+        }
+    }
+
+    /// The magnitude of the result's step in f64, a scaled `codes` channel's too, and that of a
+    /// scale and an offset whose exact terms pass what `step` holds.
+    pub fn step_size(&self) -> Option<f64> {
+        let of = |scale: f64, by: Scale| Some(by.factor().times(scale).abs());
+        match *self {
+            Self::F64Scaled {
+                a: AnalogCoding::Codes { scale, .. },
+                by,
+            } => of(scale, by),
+            Self::F64Scaled {
+                a: AnalogCoding::Int(int),
+                by,
+            } => of(int.scale().times(1.0), by),
+            // The scaled operand's offset comes to 0 where `zero` is its own.
+            Self::F64ByScaled {
+                a: AnalogCoding::Int(a),
+                b: AnalogCoding::Int(b),
+                by,
+            } if a.offset.is_none() && b.offset() == by.zero() => {
+                of(a.scale().times(b.scale().times(1.0)), by)
+            }
+            _ => self.step().map(|(scale, _)| scale.times(1.0).abs()),
         }
     }
 
@@ -469,19 +521,28 @@ impl Product {
         match self {
             Self::Int { signed: false, .. } => Stored::U64,
             Self::Int { signed: true, .. } | Self::Difference { .. } => Stored::I64,
-            Self::F64 { .. } | Self::F64Difference { .. } => Stored::F64,
+            Self::Scaled(int) => AnalogCoding::Int(*int).stored(),
+            Self::F64 { .. }
+            | Self::F64Difference { .. }
+            | Self::F64Scaled { .. }
+            | Self::F64ByScaled { .. } => Stored::F64,
         }
     }
 
     /// An integer result's code width in bits; None for an f64 result.
     pub fn bits(&self) -> Option<u8> {
         match self {
-            Self::Int { bits, .. } | Self::Difference { bits, .. } => Some(*bits),
-            Self::F64 { .. } | Self::F64Difference { .. } => None,
+            Self::Int { bits, .. }
+            | Self::Difference { bits, .. }
+            | Self::Scaled(IntCoding { bits, .. }) => Some(*bits),
+            Self::F64 { .. }
+            | Self::F64Difference { .. }
+            | Self::F64Scaled { .. }
+            | Self::F64ByScaled { .. } => None,
         }
     }
 
-    /// Sample i of the derived channel from its operands' sample i.
+    /// Sample i of the derived channel from its operands' sample i, one alone as both.
     pub fn sample(&self, a: Sample, b: Sample) -> Sample {
         match (self, a, b) {
             (Self::Int { signed: false, .. }, Sample::U64(x), Sample::U64(y)) => Sample::U64(x * y),
@@ -504,6 +565,11 @@ impl Product {
             (Self::F64Difference { a: ca, b: cb }, x, y) => {
                 Sample::F64(value_f64(x, *ca) - value_f64(y, *cb))
             }
+            (Self::Scaled(_), x @ (Sample::U64(_) | Sample::I64(_)), _) => x,
+            (Self::F64Scaled { a: ca, by }, x, _) => Sample::F64(by.value(value_f64(x, *ca))),
+            (Self::F64ByScaled { a: ca, b: cb, by }, x, y) => {
+                Sample::F64(value_f64(x, *ca) * by.value(value_f64(y, *cb)))
+            }
             _ => unreachable!("an integer product's operands are int channels"),
         }
     }
@@ -515,6 +581,7 @@ impl Product {
         match (self, sample) {
             (Self::Int { .. } | Self::Difference { .. }, Sample::U64(c)) => self.scaled(c as f64),
             (Self::Int { .. } | Self::Difference { .. }, Sample::I64(c)) => self.scaled(c as f64),
+            (Self::Scaled(int), s) => value_f64(s, AnalogCoding::Int(*int)),
             (_, s) => value_f64(s, AnalogCoding::F64),
         }
     }
@@ -533,7 +600,11 @@ impl Product {
                 oden,
                 ..
             } => (x * num) / den + onum / oden,
-            Self::F64 { .. } | Self::F64Difference { .. } => x,
+            Self::Scaled(int) => int.scaled(x),
+            Self::F64 { .. }
+            | Self::F64Difference { .. }
+            | Self::F64Scaled { .. }
+            | Self::F64ByScaled { .. } => x,
         }
     }
 }
@@ -548,7 +619,7 @@ fn int_of(s: Sample) -> i128 {
 }
 
 /// A derived channel's samples in a block, from its operands' values there, which share their
-/// first index and their count.
+/// first index and their count. One operand alone is both.
 pub fn product_values(product: Product, a: &Values, b: &Values) -> Result<Values, String> {
     if a.len() != b.len() {
         return Err(format!(
@@ -588,6 +659,21 @@ pub fn product_values(product: Product, a: &Values, b: &Values) -> Result<Values
             each_f64(a, ca, |x| out.push(x));
             let mut slots = out.iter_mut();
             each_f64(b, cb, |y| *slots.next().expect("as many as a's") -= y);
+            Values::F64(out)
+        }
+        (Product::Scaled(_), Values::U64(_) | Values::I64(_), _) => a.clone(),
+        (Product::F64Scaled { a: ca, by }, a, _) => {
+            let mut out = Vec::with_capacity(a.len());
+            each_f64(a, ca, |x| out.push(by.value(x)));
+            Values::F64(out)
+        }
+        (Product::F64ByScaled { a: ca, b: cb, by }, a, b) => {
+            let mut out = Vec::with_capacity(a.len());
+            each_f64(a, ca, |x| out.push(x));
+            let mut slots = out.iter_mut();
+            each_f64(b, cb, |y| {
+                *slots.next().expect("as many as a's") *= by.value(y)
+            });
             Values::F64(out)
         }
         (Product::Difference { ka, kb, .. }, a, b) => {
@@ -962,15 +1048,28 @@ mod tests {
                 &Values::F64(vec![3.0, 0.1, -1e300, 7.0, 1e30]),
             ),
         ];
+        let ratio = |n, d| Exact::new(n, d).unwrap();
+        let by = Scale::new(ratio(1, 100), ratio(3, 1000)).unwrap();
+        // Past 2^53 with any scale but 1's, so in f64.
+        let past = Scale::new(ratio(1, (1 << 53) - 1), ratio(1, 7)).unwrap();
         for (ca, cb, a, b) in cases {
-            let p = Product::of(ca, cb);
-            let each: Vec<Sample> = a
-                .iter()
-                .zip(b.iter())
-                .map(|(x, y)| p.sample(x, y))
-                .collect();
-            let block = product_values(p, a, b).unwrap();
-            assert_eq!(block.iter().collect::<Vec<_>>(), each, "{p:?}");
+            for d in [
+                Derived::multiply("P", "", "A", "B"),
+                Derived::subtract("P", "", "A", "B"),
+                Derived::multiply_scaled("P", "", "A", "B", by),
+                Derived::multiply_scaled("P", "", "A", "B", past),
+                Derived::scale("P", "", "A", by),
+                Derived::scale("P", "", "A", past),
+            ] {
+                let one = d.op == Op::Scale;
+                let (cb, b) = if one { (ca, a) } else { (cb, b) };
+                let p = Product::rule(&d, ca, cb).unwrap();
+                let each: Vec<Sample> = (a.iter().zip(b.iter()))
+                    .map(|(x, y)| p.sample(x, y))
+                    .collect();
+                let block = product_values(p, a, b).unwrap();
+                assert_eq!(block.iter().collect::<Vec<_>>(), each, "{p:?}");
+            }
         }
     }
 

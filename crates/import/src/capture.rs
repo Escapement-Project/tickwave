@@ -3,15 +3,16 @@
 //! the CLI and convert-wasm to the same answers.
 
 use std::io::{Seek, Write};
+use std::path::Path;
 use std::sync::Arc;
 
 use escapement_tickwave_format::model::{ChannelData, Recording};
 
 use crate::convert::{self, Converted, Progress, Settings, select};
-use crate::input::{Input, in_order, read_all};
+use crate::input::{self, Input, in_order, read_all};
 use crate::saleae::{self, SampleRate};
 use crate::sigrok::{self, Skipped};
-use crate::vcd;
+use crate::{vcd, zipped};
 
 /// A capture to convert.
 #[non_exhaustive]
@@ -23,6 +24,28 @@ pub enum Capture {
     /// A VCD file, with its name, which goes into the recording's source.
     Vcd { name: String, input: Arc<dyn Input> },
 }
+
+/// Why what is at a path is no capture to convert, as a sentence that follows its name.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum NotCapture {
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    #[error("this folder holds no Saleae binary export: none of its files is a channel's .bin")]
+    Folder,
+    #[error("this is one channel of a Saleae export: give the folder it is in")]
+    OneChannel,
+    #[error("this zip holds no sigrok session: unzip it, and give what was in it")]
+    Zip,
+    #[error(
+        "this is no recording, and no capture tickwave converts: those are a sigrok session \
+         (.sr), a VCD file and the folder of a Saleae Logic 2 binary export"
+    )]
+    Unknown,
+}
+
+/// The most of a file read to tell what it is.
+const HEAD: u64 = 4 << 10;
 
 /// What a capture offers to convert.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +73,49 @@ pub struct Offered {
 }
 
 impl Capture {
+    /// What it is, in words.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Saleae(_) => "a Saleae export",
+            Self::Sigrok { .. } => "a sigrok session",
+            Self::Vcd { .. } => "a VCD file",
+        }
+    }
+
+    /// The capture at `path`, told by what is there and not by its name: a folder with a Saleae
+    /// export's files, a sigrok session or a VCD file.
+    pub fn at(path: &Path) -> Result<Self, NotCapture> {
+        if std::fs::metadata(path)?.is_dir() {
+            let files = saleae::export_files(path).map_err(|e| match e {
+                saleae::Error::Io { source, .. } => source,
+                e => std::io::Error::other(e),
+            })?;
+            return match files.iter().any(|(_, f)| saleae::is_export(&**f)) {
+                true => Ok(Self::Saleae(files)),
+                false => Err(NotCapture::Folder),
+            };
+        }
+        let input = input::map(path)?;
+        let name = (path.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut head = vec![0; input.size().min(HEAD) as usize];
+        input.read_at(0, &mut head);
+        let text = head.trim_ascii_start();
+        if saleae::is_export(&*input) {
+            Err(NotCapture::OneChannel)
+        } else if head.starts_with(b"PK") {
+            match zipped::directory(&*input) {
+                Ok(zip) if sigrok::is_session(&zip) => Ok(Self::Sigrok { name, input }),
+                _ => Err(NotCapture::Zip),
+            }
+        } else if text.starts_with(b"$") && text.get(1).is_some_and(u8::is_ascii_alphabetic) {
+            Ok(Self::Vcd { name, input })
+        } else {
+            Err(NotCapture::Unknown)
+        }
+    }
+
     /// The channels it offers. A Saleae export's are its files' stems, numbers in order
     /// (`analog_10` after `analog_9`): a file whose name doesn't end in `.bin` isn't listed, and
     /// one that isn't Saleae's is left out with why. A sigrok or VCD file's are as its reader
@@ -92,18 +158,26 @@ impl Capture {
                 }
             }
             Self::Sigrok { name, input } => {
-                let import = sigrok::read_bytes(read_all(&**input), name)?;
+                let session = sigrok::Session::read(read_all(&**input), name)?;
                 Described {
-                    channels: offered(&import.recording),
-                    skipped: import.skipped,
+                    channels: offered(&session.recording()),
+                    skipped: session.skipped().to_vec(),
                     rate_missing: false,
                 }
             }
             Self::Vcd { name, input } => {
-                let import = vcd::read_from(in_order(&**input), name)?;
+                let dump = vcd::Dump::read(in_order(&**input), name, vcd::Take::Counts)?;
+                let channels = (dump.channels())
+                    .map(|(name, count)| Offered {
+                        name: name.to_owned(),
+                        analog: false,
+                        count: Some(count),
+                        unit: None,
+                    })
+                    .collect();
                 Described {
-                    channels: offered(&import.recording),
-                    skipped: import.skipped,
+                    channels,
+                    skipped: dump.skipped().to_vec(),
                     rate_missing: false,
                 }
             }
@@ -154,18 +228,18 @@ impl Capture {
                 Box::new(move || Ok(export.recording()))
             }
             Self::Sigrok { name, input } => {
-                let bytes: Arc<[u8]> = read_all(&**input).into();
-                Box::new(move || {
-                    let import = sigrok::read_bytes(Arc::clone(&bytes), name)?;
-                    select(import.recording, channels)
-                })
+                let session = sigrok::Session::read(read_all(&**input), name)?;
+                Box::new(move || select(session.recording(), channels))
             }
-            Self::Vcd { name, input } => Box::new(move || {
-                select(
-                    vcd::read_from(in_order(&**input), name)?.recording,
-                    channels,
-                )
-            }),
+            Self::Vcd { name, input } => {
+                let wanted = channels.iter().map(|(from, _)| from.as_str()).collect();
+                let take = match channels {
+                    [] => vcd::Take::Every,
+                    _ => vcd::Take::Named(&wanted),
+                };
+                let dump = vcd::Dump::read(in_order(&**input), name, take)?;
+                Box::new(move || select(dump.recording(), channels))
+            }
         })
     }
 }

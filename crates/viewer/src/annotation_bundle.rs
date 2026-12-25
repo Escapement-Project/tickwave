@@ -1,28 +1,32 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use escapement_tickwave_egui::view::{Bytes, Error};
-use escapement_tickwave_files::{Staged, same_file};
+use escapement_tickwave_files::{Original, Staged, same_file};
 use escapement_tickwave_format::bundle::{Tail, bundled_tail};
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::ContentId;
+use escapement_tickwave_format::record::MAX_BUNDLE;
 use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::writer::WriteOptions;
 
+use crate::sidecar::Sidecar;
 use crate::source::Source;
 
 /// Bytes read at a time from the recording copied.
 const CHUNK: usize = 1 << 20;
 
+/// Writes the recording `capture` holds, with `files` bundled in it, at `path`; over a file there
+/// where `over`. The notes, as the new recording has them.
 pub fn write(
     capture: &Source,
     path: &Path,
     expected: ContentId,
     files: BTreeMap<String, String>,
     over: bool,
-) -> Result<(), Error> {
+) -> Result<Sidecar, Error> {
     if over && same_file(&capture.path(), path) {
         let why = "The copy can't take the place of the recording it copies.";
         return Err(io::Error::other(why).into());
@@ -43,18 +47,52 @@ pub fn write(
         true => Staged::replacing(path)?,
         false => Staged::creating(path)?,
     };
-    bundled(capture, out, expected, files)?.place()?;
-    Ok(())
+    let (out, notes) = bundled(capture, out, expected, files)?;
+    out.place()?;
+    Ok(notes)
+}
+
+/// Puts `files` in the recording at `path`, in the place of the notes `held` it had, None for none:
+/// its data stays as it was, and so does the file until the new one is whole. Refused where it holds
+/// other notes, as another program may have saved some there, or is written to meanwhile. The notes,
+/// as the recording has them now.
+pub fn put_in(
+    path: &Path,
+    expected: ContentId,
+    held: Option<&Sidecar>,
+    files: BTreeMap<String, String>,
+) -> Result<Sidecar, Error> {
+    let changed = "The recording's notes changed on disk. Reopen it before saving.";
+    let file = fs::File::open(path)?;
+    let was = Original::of(&file)?;
+    let there = notes(&footer(&file)?, &file)?;
+    let texts = |notes: &Sidecar| (notes.hand.clone(), notes.files.clone());
+    if there.as_ref().map(texts) != held.map(texts) {
+        return Err(io::Error::other(changed).into());
+    }
+    let capture = Source::File(path.to_owned());
+    let (out, notes) = bundled(&capture, Staged::replacing(path)?, expected, files)?;
+    match out.place_if(|| was.still_at(path))? {
+        true => Ok(notes),
+        false => Err(io::Error::other(changed).into()),
+    }
+}
+
+/// The notes the recording in `bytes`, whose footer is `footer`, has bundled.
+fn notes(footer: &Footer, bytes: &dyn Bytes) -> Result<Option<Sidecar>, Error> {
+    let bundle = footer.read_sidecar_limited(|at, len| read(bytes, at, len), MAX_BUNDLE)?;
+    let notes = bundle.map(|bundle| Sidecar::from_bundle(PathBuf::new(), bundle.files));
+    Ok(notes.transpose().map_err(io::Error::other)?)
 }
 
 /// `out` with the recording `capture` holds and `files` bundled in it, checked, for the caller to
-/// place.
+/// place, and those notes as it has them.
 pub fn bundled(
     capture: &Source,
     mut out: Staged,
     expected: ContentId,
     files: BTreeMap<String, String>,
-) -> Result<Staged, Error> {
+) -> Result<(Staged, Sidecar), Error> {
     let source = capture.bytes()?;
     let source = &*source;
     let head = footer(source)?;
@@ -89,13 +127,9 @@ pub fn bundled(
     if check.header.content_id != expected {
         return Err(io::Error::other("Bundling changed the capture's content ID.").into());
     }
-    if check
-        .read_bundle(|offset, len| read(out.file(), offset, len))?
-        .is_none()
-    {
-        return Err(io::Error::other("The saved capture has no annotation bundle.").into());
-    }
-    Ok(out)
+    let notes = notes(&check, out.file())?
+        .ok_or_else(|| io::Error::other("The saved capture has no annotation bundle."))?;
+    Ok((out, notes))
 }
 
 /// The first `end` bytes of `source`, through `take` a chunk at a time.
@@ -120,6 +154,14 @@ fn chunks(
         at += n as u64;
     }
     Ok(())
+}
+
+/// The files bundled in the recording `bytes` hold, of `footer`, by name.
+pub fn files(
+    bytes: &dyn Bytes,
+    footer: &Footer,
+) -> Result<Option<BTreeMap<String, String>>, Error> {
+    footer.read_bundle(|offset, len| read(bytes, offset, len))
 }
 
 /// The footer of the recording `bytes` hold, read from its end.

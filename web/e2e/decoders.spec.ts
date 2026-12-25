@@ -7,7 +7,8 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fromMenu, menuItems, pickerButton, pickerOptions } from "./menus.ts";
+import { hold, holdable, letGo } from "./held-decode.ts";
+import { fromMenu, menuItems, pickerButton, pickerField, pickerOptions } from "./menus.ts";
 
 const VIEW = "/e2e/pages/view.html";
 /** The SWD capture with its sidecar's table, and a record of it. */
@@ -688,6 +689,20 @@ test("a wire port's dropdown names each channel as the view's names show it, and
   await expect.poll(() => view.evaluate((v) => (v as unknown as { recipe: string | null }).recipe ?? "")).toContain('SWCLK = "SWDIO"');
 });
 
+test("a form's ports start on the channels the view's names show under theirs, whichever is renamed first or while the add list shows", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const names = (n: Record<string, string>) => view.evaluate((v, n) => ((v as unknown as { names: Record<string, string> }).names = n), n);
+  const ports = async (d: Locator) => Promise.all(["TCKC", "TMSC"].map((p) => d.getByRole("combobox", { name: `cJTAG: ${p}`, exact: true }).inputValue()));
+  await names({ SWCLK: "probe/TMSC", SWDIO: "probe/TCKC" });
+  const d = await pickToAdd(view, "cjtag", "cJTAG");
+  await expect.poll(() => ports(d)).toEqual(["SWDIO", "SWCLK"]);
+  await page.keyboard.press("Escape");
+  await openAdd(view);
+  await names({ SWCLK: "TCKC", SWDIO: "TMSC" });
+  await pickToAdd(view, "cjtag", "cJTAG");
+  await expect.poll(() => ports(d)).toEqual(["SWCLK", "SWDIO"]);
+});
+
 test("with two ports on one channel, the dialog says why nothing decodes by the name the view's names show the channel under, and follows a rename", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const d = await tab(view);
@@ -701,6 +716,35 @@ test("with two ports on one channel, the dialog says why nothing decodes by the 
   // Renamed while the dialog shows: the words follow, as the port's dropdown does.
   await names({ SWDIO: "WIRE" });
   await expect(said).toHaveText("SWCLK and SWDIO are on the same channel, WIRE.");
+});
+
+test("Enter right after typing, before the list has answered, takes the first choice for what was typed", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  const d = await openAdd(view);
+  await expect(options(d).first()).toBeVisible();
+  // In one task, so no answer comes between.
+  const typed = (field: Locator, text: string, ...then: string[]) =>
+    field.evaluate((f, [text, ...keys]) => {
+      (f as HTMLInputElement).value = text!;
+      f.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      for (const key of keys) f.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    }, [text, "Enter", ...then]);
+  await typed(d.locator("input.find"), "clock");
+  await expect(d.locator(".title")).toHaveText("Add Clock");
+  await page.keyboard.press("Escape");
+  // The List's kinds, a list of the panel's.
+  await view.getByRole("button", { name: "Panel", exact: true }).click();
+  await view.getByRole("tab", { name: "List" }).click();
+  await pickerButton(view, "list").click();
+  await expect(pickerOptions(view, "list").first()).toBeVisible();
+  await typed(pickerField(view, "list"), "transfer");
+  await expect(pickerOptions(view, "list").first()).toHaveText(/^transfer$/);
+  // Escape right behind it closes the list, and the choice still counts.
+  await typed(pickerField(view, "list"), "transfer", "Escape");
+  await expect(pickerOptions(view, "list").first()).toBeHidden();
+  await pickerButton(view, "list").click();
+  await pickerField(view, "list").fill("transfer");
+  await expect(pickerOptions(view, "list").first()).toHaveText(/^✓transfer$/);
 });
 
 test("a wire port's dropdown in its analysis's dialog puts it on another channel, firing tickwave-recipe once saved, and back; the name stays where it was; on the other port's channel, the dialog says why nothing decodes", async ({ page }) => {
@@ -1142,6 +1186,26 @@ async function dragGrip(page: Page, view: Locator, label: string, y: number): Pr
   await page.mouse.move(g.x + g.width / 2, y, { steps: 6 });
 }
 
+test("Remove pressed again before the first press is answered removes that decoder alone: one tickwave-recipe, and nothing said", async ({ page }) => {
+  // The sidecar with ADIv5 and the sessions on its SWD.
+  const on = (id: string, decoder: string) => `\n[[decode]]\nid = "${id}"\ndecoder = "${decoder}"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n`;
+  const three = `${OPEN_SIDECAR}${on("adi", "adiv5")}${on("sessions", "swd-sessions")}`;
+  await page.route("**/fixtures/three.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: three }));
+  await holdable(page);
+  const view = await open(page, `src=fixtures/identify-swd.tickwave&annotations=fixtures/three.annotations.toml&window=${READ.start}%20${READ.end}`);
+  const ids = () => decoders(view).then((d) => d.map(([id]) => id));
+  await expect.poll(ids).toEqual(["wire", "adi", "sessions"]);
+  await hold(page);
+  await fromTrackMenu(view, "ADIv5", "Remove");
+  await fromTrackMenu(view, "ADIv5", "Remove");
+  await letGo(page);
+  await expect.poll(ids).not.toContain("adi");
+  await settled(view);
+  expect(await ids()).toEqual(["wire", "sessions"]);
+  expect(await page.evaluate(() => (window as unknown as { recipes: string[] }).recipes.length)).toBe(1);
+  await expect(view.locator('[part="notice"]')).toBeHidden();
+});
+
 test("a track's grip with nothing to move among, as the only decoder reading what it reads, shows dimmed and says why; a drag of it moves nothing and fires no tickwave-recipe", async ({ page }) => {
   const view = await open(page, `src=${SESSIONS}&window=${READ.start}%20${READ.end}`);
   await expect.poll(() => decoders(view)).toHaveLength(2);
@@ -1416,6 +1480,16 @@ test("on the Open page, a capture's port dropdowns give each channel's edges and
   await expect(port("SWDIO")).toHaveValue("");
   const choices = await port("SWCLK").locator("option").allTextContents();
   expect(choices).toEqual(["none", "digital_3_0 (15,286 edges)", "digital_3_1 (1,874 edges)", "digital_3_2 (0 edges)"]);
+  // Named in the capture's list, the data line is the one its port starts on.
+  await page.keyboard.press("Escape");
+  const name = page.getByLabel("Name for digital_3_1");
+  await name.fill("SWDIO");
+  await pickToAdd(view, "swd", "SWD");
+  await expect(port("SWDIO")).toHaveValue("digital_3_1");
+  await page.keyboard.press("Escape");
+  await name.fill("digital_3_1");
+  await pickToAdd(view, "swd", "SWD");
+  await expect(port("SWDIO")).toHaveValue("");
   await port("SWDIO").selectOption("digital_3_2");
   await d.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => decoders(view)).toHaveLength(1);
@@ -1863,6 +1937,90 @@ test("the Text tab reads as the text a UART sent, a line at each newline", async
   await addDecoder(view, "uart", "UART", { "UART: line": "TX" });
   await settled(view);
   await expect(await textLines(view)).toHaveText(SENT.TX);
+});
+
+test("zoomed out over a track that counts its items, the Text tab reads the window decoded for it, keeps its lines until a new window's are read, and a character selects its item", async ({ page }) => {
+  // swd-long's whole recording: MEM-AP reads 0, then 0x9e3779b1, a word every 12 µs.
+  const view = await open(page, "src=fixtures/swd-long.tickwave");
+  const form = await pickToAdd(view, "mem", "SWD, ADIv5, MEM-AP");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(row(view, "MEM-AP")).toBeVisible();
+  await settled(view);
+  const lines = await textLines(view);
+  await expect(lines.first()).toHaveText(/^\\x00\\x00\\x00\\x00\\xb1y7\\x9e/);
+  // Moved: the lines stay in every frame until the new window's take their place.
+  await view.evaluate((v) => {
+    const w = window as unknown as { emptied: number; watching: boolean };
+    [w.emptied, w.watching] = [0, true];
+    const look = () => {
+      if (!v.shadowRoot!.querySelector(".panel .rows.text .row")) w.emptied++;
+      if (w.watching) requestAnimationFrame(look);
+    };
+    look();
+    (v as unknown as { setWindow(a: number, b: number): void }).setWindow(24_000_000, 48_000_000);
+  });
+  await expect(lines.first()).not.toHaveText(/^\\x00\\x00\\x00\\x00/);
+  await expect(view.locator(".panel .rows.text .time").first()).toHaveText(/^2[34]\./);
+  expect(await page.evaluate(() => {
+    const w = window as unknown as { emptied: number; watching: boolean };
+    w.watching = false;
+    return w.emptied;
+  })).toBe(0);
+  await lines.first().locator(".char").first().click();
+  await view.locator("[role=tab][data-tab=selected]").click();
+  await expect(view.locator(".panel .heading")).toHaveText(/^\S/);
+});
+
+test("the List's span and the Text's window are decoded in turn, each again as its tab comes back", async ({ page }) => {
+  const view = await open(page, "src=fixtures/swd-long.tickwave");
+  const form = await pickToAdd(view, "mem", "SWD, ADIv5, MEM-AP");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(row(view, "MEM-AP")).toBeVisible();
+  await settled(view);
+  const box = (await view.locator(".plot").boundingBox())!;
+  for (const at of [0.5, 0.55]) await page.mouse.click(box.x + box.width * at, box.y + 30);
+  await textLines(view);
+  await view.locator("[role=tab][data-tab=list]").click();
+  const panel = view.locator(".panel");
+  await panel.getByRole("combobox", { name: "Analysis", exact: true }).selectOption({ label: "MEM-AP" });
+  await expect(panel.locator(".note")).toHaveText("Zoom in to list items.");
+  await panel.getByRole("combobox", { name: "Items over", exact: true }).selectOption({ label: "A to B" });
+  const first = panel.locator(".rows .row").first();
+  await expect(first).toBeVisible();
+  const said = await first.textContent();
+  const lines = await textLines(view);
+  await expect(lines.first()).toHaveText(/^\\x00\\x00\\x00\\x00\\xb1y7\\x9e/);
+  await view.locator("[role=tab][data-tab=list]").click();
+  await expect(panel.getByRole("combobox", { name: "Items over", exact: true })).toHaveValue("cursors");
+  await expect(first).toHaveText(said!);
+});
+
+test("a character whose parity is wrong is underlined in the Text tab, its row marked, and the copied text says so", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { copied: string[] };
+    w.copied = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t: string) => void w.copied.push(t) } });
+  });
+  const view = await open(page, `src=${UART}&style=${encodeURIComponent("--attention-ink: rgb(230, 0, 0)")}`);
+  const form = await pickToAdd(view, "uart", "UART");
+  await form.getByRole("combobox", { name: "UART: line", exact: true }).selectOption("TX");
+  await form.getByRole("combobox", { name: "Parity bit", exact: true }).selectOption("even");
+  await edit(view, "UART", { "Data bits": "7" });
+  await settled(view);
+  // Each byte sent has 8 data bits, the last low, which reads as the parity bit here. A return in
+  // doubt shows, where one before a newline is dropped.
+  await expect(await textLines(view)).toHaveText(["hello from TX\\r\\n", "\\tand a tab\\r\\n"]);
+  const odd = (c: string) => [...c.charCodeAt(0).toString(2)].filter((b) => b === "1").length % 2 === 1;
+  const rows = view.locator(".panel .rows.text .row");
+  await expect(rows.first().locator(".char.doubted")).toHaveText([...[..."hello from TX"].filter(odd), "\\", "r"]);
+  await expect(rows.first().locator(".mark")).toHaveText("!");
+  const attention = "rgb(230, 0, 0)";
+  await expect(rows.first().locator(".char.doubted").first()).toHaveCSS("color", attention);
+  await expect(rows.first().locator(".mark")).toHaveCSS("color", attention);
+  await expect(rows.first().locator(".char:not(.doubted)").first()).not.toHaveCSS("color", attention);
+  await fromMenu(view, "text", "Copy the text");
+  const copied = () => page.evaluate(() => (window as unknown as { copied: string[] }).copied.at(-1) ?? "");
+  await expect.poll(copied).toMatch(/\thello from TX\\r\\n\t!\n/);
 });
 
 test("the preset of a UART's two directions adds a track for each, TX and RX, each reading the channel of its name", async ({ page }) => {

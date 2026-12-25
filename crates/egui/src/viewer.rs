@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::thread::JoinHandle;
 
 use escapement_tickwave_view::format::annotations::{Colour, Included, Role};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -24,7 +23,7 @@ use escapement_tickwave_view::{
     Answer, Bytes, Cache, ChannelInfo, Error, MarkerQuery, Query, Recording,
 };
 
-use crate::cursors::{PendingSnap, Snap};
+use crate::cursors::{Found, PendingSeek, SEEKS, Seek};
 use crate::graph;
 use crate::state::Window;
 
@@ -38,8 +37,9 @@ pub(crate) use fold::{FoldAsk, FoldState, Folding};
 /// `around` decodes about 80 MB.
 const CACHE_BYTES: usize = 256 << 20;
 /// Seconds of egui's input time after a frame first draws a failed query before the graph asks
-/// it again, as the web's tracks wait `RETRY_MS`.
-const RETRY: f64 = 3.0;
+/// it again, as the web's tracks wait `RETRY_MS`; a decode makes a failed read again as long after
+/// it.
+pub(crate) const RETRY: f64 = 3.0;
 
 /// How a viewer reads its recording. A host builds one with `default` and sets its fields:
 ///
@@ -76,6 +76,8 @@ pub(crate) struct Request {
     pub strip: Option<(usize, u32)>,
     /// The lanes' columns over the extent, which a lane draws past `around`.
     pub fallbacks: Vec<(usize, u32)>,
+    /// The answer holds the window's statistics, before the selection's.
+    pub measures_window: bool,
     pub selection: Option<Range<i64>>,
     pub markers: MarkerQuery,
 }
@@ -91,7 +93,7 @@ impl Request {
     pub(crate) fn query(&self, extent: Option<&Range<i64>>, live: bool) -> Query {
         let window = self.window.resolve(extent, self.now);
         let mut q = Query::new(window.clone(), self.columns);
-        q.statistics = std::iter::once(window)
+        q.statistics = (self.measures_window.then_some(window).into_iter())
             .chain(self.selection.clone())
             .collect();
         q.channels = self.channels.clone();
@@ -207,10 +209,7 @@ impl Facts {
             timebase: r.timebase(),
             step: finest_step(r.timebase(), r.sources()),
             channels: r.channels().into(),
-            // A sidecar of aliases alone has no marker until a decode resolves one. Where there is
-            // no marker, `decoded_aliases` reads nothing: a file without a bundle has none to read,
-            // and a host's sidecar or a writer's annotations are read already.
-            markers: r.has_markers() || r.decoded_aliases().is_ok_and(|a| !a.is_empty()),
+            markers: r.annotated(),
             live,
             length: r.length(),
             roles: r.roles().unwrap_or_default().into(),
@@ -229,21 +228,22 @@ struct Job {
     held: Option<Held>,
 }
 
-struct SnapJob {
-    query: Snap,
+struct SeekJob {
+    seek: Seek,
     cancel: Arc<AtomicBool>,
-    answer: Sender<Option<i64>>,
+    answer: Sender<Found>,
 }
 
+/// The edges the cursors look for.
 #[derive(Default)]
-struct Snaps {
-    pending: [Option<SnapJob>; 2],
+struct Seeks {
+    pending: [Option<SeekJob>; SEEKS],
     running: Option<Arc<AtomicBool>>,
 }
 
-impl Snaps {
+impl Seeks {
     fn cancel(&mut self) {
-        self.pending = [None, None];
+        self.pending = Default::default();
         if let Some(cancel) = &self.running {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -317,7 +317,7 @@ struct Slot {
     no_sketch: bool,
     /// The file is let go of until `reopen`: the query thread runs nothing.
     released: bool,
-    snaps: Snaps,
+    seeks: Seeks,
     /// The newest pulse a graph asked to have measured, not yet started, by its ask's number.
     measure: Option<(u64, Measure)>,
     /// The measurement running, which a newer ask or `cancel_measure` cancels.
@@ -338,10 +338,12 @@ struct Slot {
     fold: fold::FoldSlot,
 }
 
-/// Whether a read failed because another file has taken the place of the one it was opened on,
-/// which `Bytes` says by this kind: asking the same again brings nothing.
-fn replaced_under(e: &Error) -> bool {
-    matches!(e, Error::Io(e) if e.kind() == io::ErrorKind::StaleNetworkFileHandle)
+/// How `Bytes` says that another file has taken the place of the one it was opened on.
+pub(crate) const REPLACED: io::ErrorKind = io::ErrorKind::StaleNetworkFileHandle;
+
+/// Whether a read failed because the file was replaced: asking the same again brings nothing.
+pub(crate) fn replaced_under(e: &Error) -> bool {
+    matches!(e, Error::Io(e) if e.kind() == REPLACED)
 }
 
 type Answered = std::thread::Result<Result<(Answer, Query, Arc<[Mapping]>), Error>>;
@@ -354,7 +356,7 @@ impl Slot {
     fn put(&mut self, recording: Recording) -> u64 {
         self.replaces += 1;
         self.replace = Some((self.replaces, recording));
-        self.snaps.cancel();
+        self.seeks.cancel();
         #[cfg(feature = "live")]
         {
             self.finished_live |= self.facts.live;
@@ -467,7 +469,6 @@ impl Bytes for Releasable {
 
 struct Shared {
     ctx: egui::Context,
-    open: Opener,
     /// What the recording reads through, the latest opened. Set and taken only under `slot`'s
     /// lock, so a `release` and a `reopen` on two threads agree on which file is let go of.
     bytes: Mutex<Arc<Releasable>>,
@@ -503,10 +504,13 @@ impl Shared {
 /// A recording a graph shows, and the one thread that answers its queries off the UI thread. A
 /// newer query replaces one not yet started and cancels one running; only the newest one's answer
 /// is kept, and its arrival asks egui for a frame. It is `Send`, so a host may open it off the UI
-/// thread and hand it over.
+/// thread and hand it over. Dropping it waits for nothing: the file closes once a read under way
+/// returns. `release` waits.
 pub struct Viewer {
     shared: Arc<Shared>,
-    thread: Option<JoinHandle<()>>,
+    /// Not `shared`'s, which the query thread may hold a while longer: what the opener keeps goes
+    /// with the viewer.
+    open: Opener,
     /// Told apart from every other viewer in the process: a graph's id may be handed another.
     id: u64,
 }
@@ -628,7 +632,6 @@ impl Viewer {
     ) -> Self {
         let shared = Arc::new(Shared {
             ctx: ctx.clone(),
-            open,
             bytes: Mutex::new(bytes),
             cache_bytes,
             cache: Mutex::new(cache),
@@ -674,7 +677,7 @@ impl Viewer {
                 no_sketch: false,
                 released: false,
                 measure: None,
-                snaps: Snaps::default(),
+                seeks: Seeks::default(),
                 measuring: None,
                 measured: None,
                 measures: 0,
@@ -691,13 +694,13 @@ impl Viewer {
             replaced: Condvar::new(),
         });
         let work = Arc::clone(&shared);
-        let thread = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name("tickwave-query".into())
             .spawn(move || answer(&work))
             .expect("a thread for the queries");
         Self {
             shared,
-            thread: Some(thread),
+            open,
             id: VIEWERS.fetch_add(1, Ordering::Relaxed),
         }
     }
@@ -725,7 +728,7 @@ impl Viewer {
     /// where `release` let go of it.
     pub fn reopen(&self) -> Result<(), Error> {
         let _turn = self.shared.turn.lock().unwrap_or_else(|e| e.into_inner());
-        let opened = (self.shared.open)()?;
+        let opened = (self.open)()?;
         let bytes = Releasable::new(Arc::clone(&opened));
         let cache = Cache::new(self.shared.cache_bytes);
         let recording = match Recording::open(bytes.clone(), cache.clone()) {
@@ -804,7 +807,7 @@ impl Viewer {
         let bytes = {
             let mut slot = self.shared.slot();
             slot.released = true;
-            slot.snaps.cancel();
+            slot.seeks.cancel();
             if let Some(cancel) = &slot.running {
                 cancel.store(true, Ordering::Relaxed);
             }
@@ -816,8 +819,9 @@ impl Viewer {
         bytes.release();
     }
 
-    /// The latest answer: the window's and the selection's statistics for a host's panel, and the
-    /// marker pages its `Extras` asked for.
+    /// The latest answer: the window's statistics, where the graph asks for them
+    /// (`Graph::window_statistics`), and the selection's for a host's panel, and the marker pages its
+    /// `Extras` asked for.
     pub fn answer(&self) -> Option<Arc<Answer>> {
         self.shared
             .slot()
@@ -869,14 +873,14 @@ impl Viewer {
     }
 
     /// Has the query thread read the recording with each of `moves`' channels moved, in place of
-    /// the moves it had (`Recording::moved`), before the next query. Cancels what runs, a snap
-    /// and a measurement too, and has the graph ask again. It doesn't wait.
+    /// the moves it had (`Recording::moved`), before the next query. Cancels what runs, an edge
+    /// search and a measurement too, and has the graph ask again. It doesn't wait.
     pub(crate) fn shape(&self, moves: Vec<(usize, i64)>) {
         let mut slot = self.shared.slot();
         let moves: Moves = moves.into();
         slot.asked = Some(Arc::clone(&moves));
         slot.moving = Some(moves);
-        slot.snaps.cancel();
+        slot.seeks.cancel();
         slot.measure = None;
         if let Some((_, cancel)) = &slot.measuring {
             cancel.store(true, Ordering::Relaxed);
@@ -1014,20 +1018,22 @@ impl Viewer {
         }
     }
 
-    pub(crate) fn snap(&self, index: usize, query: Snap) -> PendingSnap {
+    /// Looks for an edge before any query, in the place of the last search `index` where that
+    /// hasn't started.
+    pub(crate) fn seek(&self, index: usize, seek: Seek) -> PendingSeek {
         let (send, answer) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let mut slot = self.shared.slot();
         if !slot.released && slot.replace.is_none() {
-            slot.snaps.pending[index] = Some(SnapJob {
-                query,
+            slot.seeks.pending[index] = Some(SeekJob {
+                seek,
                 cancel: Arc::clone(&cancel),
                 answer: send,
             });
         }
         drop(slot);
         self.shared.wake.notify_all();
-        PendingSnap { answer, cancel }
+        PendingSeek { answer, cancel }
     }
 
     /// Told apart from every other viewer in the process.
@@ -1180,16 +1186,13 @@ impl Drop for Viewer {
     fn drop(&mut self) {
         let mut slot = self.shared.slot();
         slot.stopped = true;
-        slot.snaps.cancel();
+        slot.seeks.cancel();
         if let Some(cancel) = &slot.running {
             cancel.store(true, Ordering::Relaxed);
         }
         slot.fold.cancel();
         drop(slot);
         self.shared.wake.notify_all();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
     }
 }
 
@@ -1226,8 +1229,8 @@ fn answer(shared: &Shared) {
                     slot = shape_job(shared, slot, moves);
                     continue;
                 }
-                if let Some(snap) = slot.snaps.pending.iter_mut().find_map(Option::take) {
-                    slot = snap_job(shared, slot, snap);
+                if let Some(seek) = slot.seeks.pending.iter_mut().find_map(Option::take) {
+                    slot = seek_job(shared, slot, seek);
                     continue;
                 }
                 if let Some((ask, m)) = slot.measure.take() {
@@ -1333,28 +1336,30 @@ fn shape_job<'s>(
     slot
 }
 
-/// Finds the edge a cursor snaps to for `snap`, unless it is cancelled, and sends it to the graph
-/// that asked.
-fn snap_job<'s>(
+/// Finds the edge `job` looks for, unless it is cancelled, and sends it to the graph that asked.
+fn seek_job<'s>(
     shared: &'s Shared,
     mut slot: MutexGuard<'s, Slot>,
-    snap: SnapJob,
+    job: SeekJob,
 ) -> MutexGuard<'s, Slot> {
-    if snap.cancel.load(Ordering::Relaxed) {
+    if job.cancel.load(Ordering::Relaxed) {
         return slot;
     }
-    slot.snaps.running = Some(Arc::clone(&snap.cancel));
+    slot.seeks.running = Some(Arc::clone(&job.cancel));
     drop(slot);
-    let edge = catch_unwind(AssertUnwindSafe(|| {
-        snap.query.find(&shared.read(), &snap.cancel)
-    }))
-    .ok()
-    .and_then(Result::ok)
-    .flatten();
+    let found = catch_unwind(AssertUnwindSafe(|| {
+        job.seek.find(&shared.read(), &job.cancel)
+    }));
     slot = shared.slot();
-    slot.snaps.running = None;
-    let edge = edge.filter(|_| !snap.cancel.load(Ordering::Relaxed));
-    if snap.answer.send(edge).is_ok() {
+    slot.seeks.running = None;
+    let found = match found {
+        _ if job.cancel.load(Ordering::Relaxed) => Found::Dropped,
+        Ok(Ok(Some((tick, channel)))) => Found::Edge(tick, channel),
+        Ok(Ok(None)) => Found::None,
+        Ok(Err(e)) => Found::Failed(e.to_string()),
+        Err(_) => Found::Failed("the search stopped on a fault".into()),
+    };
+    if job.answer.send(found).is_ok() {
         shared.ctx.request_repaint();
     }
     slot
@@ -1560,7 +1565,7 @@ mod tests {
     use escapement_tickwave_view::format::model::Ratio;
     use escapement_tickwave_view::{Cache, MarkerQuery, Recording};
 
-    use super::{Facts, Held, Job, Request, Slot, Snaps};
+    use super::{Facts, Held, Job, Request, Seeks, Slot};
     use crate::Window;
 
     fn slot(issued: u64, held: Option<Held>) -> Slot {
@@ -1609,7 +1614,7 @@ mod tests {
             idle: false,
             no_sketch: false,
             released: false,
-            snaps: Snaps::default(),
+            seeks: Seeks::default(),
             measure: None,
             measuring: None,
             measured: None,
@@ -1639,6 +1644,7 @@ mod tests {
             flags: Vec::new(),
             strip: None,
             fallbacks: Vec::new(),
+            measures_window: true,
             selection: None,
             markers: MarkerQuery::default(),
         };

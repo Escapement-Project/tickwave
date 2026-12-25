@@ -4,7 +4,7 @@
 // drawing what came last, shifted, until the worker catches up.
 
 import type { Analysis, Waiting } from "../annotations.ts";
-import { isAbort } from "../source.ts";
+import { isAbort, named } from "../source.ts";
 import type { Answered, DecodedPaint, KeptAnswers, TrackAnswer, TrackSpec } from "../render/decoded.ts";
 import { sourceFor } from "../registry.ts";
 import { isRegistered, registeredFile, WasmSource, type FileTail } from "../wasm/client.ts";
@@ -20,6 +20,8 @@ import {
   type Cited,
   type Columns,
   type DecodePush,
+  type Finding,
+  type FoundPage,
   type ItemKey,
   type LaneAnswer,
   type ListPage,
@@ -61,14 +63,17 @@ export type DecodeTarget = { readonly url: string; readonly tail?: FileTail } | 
 export interface DecodeHooks {
   /** What the tracks draw changed. */
   changed(): void;
-  /** The analyses as bound changed, or every pass is over. */
-  decoders?(): void;
+  /** The recipe or the shape changed (`changed`), or every pass is over. */
+  decoders?(changed: boolean): void;
   /** The passes' progress, or the line on the decode record, changed. */
   progressed?(): void;
   /** An alias's state changed. */
   aliased?(): void;
-  /** A problem to show: the decode goes on with what it has. */
-  failed(e: unknown): void;
+  /** A problem to show: the decode goes on with what it has, and with `again` reads again what
+   * failed until it lands. */
+  failed(e: Error, again: boolean): void;
+  /** A problem `failed` told of with `again` is over. */
+  recovered(message: string): void;
   /** What the worker sent unasked, for those listening. */
   pushed?(p: DecodePush): void;
 }
@@ -85,6 +90,7 @@ export class ViewDecode {
   #progress: readonly Progress[] = [];
   #line: RecordLine | null = null;
   #listing: SpanListed | null = null;
+  #finding: Finding | null = null;
   #answers: (TrackAnswer | null)[] = [];
   /** The answers drawn before the last window answered, newest first, while the view may still
    * show what they drew outside it; none once the analyses change. */
@@ -109,15 +115,17 @@ export class ViewDecode {
   /** Pushed before the bind's answer came, as the worker's first steps push: taken in once it
    * has, as they are newer than it. */
   #early: DecodePush[] = [];
-  /** The window last asked for again, once, after a pass went past it. */
-  #askedAgain: Asked | null = null;
+  /** What the reads that failed and wait to be made again said (`DecodePush`'s `failed`). */
+  readonly #failing = new Set<string>();
+  /** Lets the bind go, where the view closes first. */
+  readonly #stop = new AbortController();
   /** Who waits for a window answered as `decodedAt` says. */
   readonly #decoded = new Set<{ readonly at: (asked: Asked, lanes: readonly LaneAnswer[]) => boolean; readonly resolve: () => void }>();
   readonly ready: Promise<Bound | null>;
 
   constructor(target: DecodeTarget, tables: readonly Analysis[], aliases: readonly Waiting[], hooks: DecodeHooks, options: BindOptions = {}) {
     this.#hooks = hooks;
-    this.ready = withTail(target).then((t) => Decoding.bind(t, tables, aliases, (p) => this.#push(p), options)).then(
+    this.ready = withTail(target).then((t) => Decoding.bind(t, tables, aliases, (p) => this.#push(p), { ...options, signal: this.#stop.signal })).then(
       (d) => {
         this.#binding = false;
         if (this.#closed) {
@@ -136,7 +144,7 @@ export class ViewDecode {
       },
       (e) => {
         this.#binding = false;
-        if (!this.#closed) hooks.failed(e);
+        if (!this.#closed) hooks.failed(e, false);
         return null;
       },
     );
@@ -176,6 +184,11 @@ export class ViewDecode {
   /** Where the List's span stands, as last told; null where the List lists the window. */
   get listing(): SpanListed | null {
     return this.#listing;
+  }
+
+  /** Where the List's find stands, as last told; null where it looks for nothing. */
+  get finding(): Finding | null {
+    return this.#finding;
   }
 
   /** Whether every analysis's pass is over, or the record gives it whole. */
@@ -249,7 +262,7 @@ export class ViewDecode {
       (lanes) => this.#answer(asked, lanes, epoch, sent),
       (e) => {
         if (this.#asking === asked) this.#asking = null;
-        if (!isAbort(e) && !this.#closed) this.#hooks.failed(e);
+        if (!isAbort(e) && !this.#closed) this.#hooks.failed(e, false);
       },
     );
   }
@@ -294,6 +307,8 @@ export class ViewDecode {
       this.#decoded.delete(w);
       w.resolve();
     }
+    // A pass can have come far enough while the window was out.
+    this.#askAgain();
     this.#hooks.changed();
   }
 
@@ -316,24 +331,21 @@ export class ViewDecode {
     );
   }
 
-  /** Asks once more for the window answered where the decode skipped it and a pass has since
-   * gone past it: it skips one a pass behind it hasn't counted, and may derive it now. egui's
-   * view asks for its window every frame. */
+  /** Asks again for the window answered where the decode skipped it ahead of a pass that has since
+   * gone as far as it waits for: its answer then waits for that pass no more. egui's view asks for
+   * its window every frame. */
   #askAgain(): void {
-    const a = this.#answered;
-    if (!a || a === this.#askedAgain || this.#asking) return;
-    const again = this.#answers.some((x, k) => {
-      const p = this.#progress[k];
-      return x?.lane.skipped && p !== undefined && (p.over || p.settled === null || p.settled >= a.window.end);
+    if (!this.#answered || this.#asking || this.#answersEpoch !== this.#epoch) return;
+    const reached = this.#answers.some((x, k) => {
+      const [waits, p] = [x?.lane.waits ?? null, this.#progress[k]];
+      return waits !== null && p !== undefined && (p.over || p.settled === null || p.settled >= waits);
     });
-    if (!again) return;
-    this.#askedAgain = a;
-    this.#send(a);
+    if (reached) this.#send(this.#answered);
   }
 
   #push(p: DecodePush): void {
     if (this.#closed) return;
-    if (!this.#decoding && p.push !== "failed") {
+    if (!this.#decoding && p.push !== "failed" && p.push !== "recovered") {
       this.#early.push(p);
       return;
     }
@@ -341,18 +353,25 @@ export class ViewDecode {
     if (p.push === "window" && this.#asking) this.#answer(this.#asking, p.lanes, this.#askingEpoch, this.#askingSent, true);
     // Pushed after the answer to any change it follows: decoded as the analyses now are.
     else if (p.push === "window" && this.#answered) this.#answer(this.#answered, p.lanes, this.#epoch);
-    else if (p.push === "failed") this.#hooks.failed(Object.assign(new Error(p.message), { name: p.name }));
+    else if (p.push === "failed") {
+      if (p.again) this.#failing.add(p.message);
+      this.#hooks.failed(named(p.name, p.message), p.again);
+    } else if (p.push === "recovered") {
+      this.#recovered();
+      this.#hooks.changed();
+    }
     else if (p.push === "progress") {
       const was = this.over;
       this.#progress = p.progress;
       this.#line = p.line;
       this.#listing = p.listing;
+      this.#finding = p.finding;
       this.#hooks.progressed?.();
-      if (!was && this.over) this.#hooks.decoders?.();
+      if (!was && this.over) this.#hooks.decoders?.(false);
       this.#askAgain();
     } else if (p.push === "decoders") {
       this.#setAnalyses(p.analyses);
-      this.#hooks.decoders?.();
+      this.#hooks.decoders?.(true);
     } else if (p.push === "aliases") {
       if (this.#aliases) this.#aliases = withChanged(this.#aliases, p.changed);
       this.#hooks.aliased?.();
@@ -360,9 +379,16 @@ export class ViewDecode {
     this.#hooks.pushed?.(p);
   }
 
-  /** Whether the tracks hold their answer for `window`: none is out, and none is still deriving.
-   * Without a decode, as where the bind failed, there is none to wait for. */
+  #recovered(): void {
+    for (const m of this.#failing) this.#hooks.recovered(m);
+    this.#failing.clear();
+  }
+
+  /** Whether the tracks hold their answer for `window`: none is out, none is still deriving, and
+   * no read that failed waits to be made again. Without a decode, as where the bind was refused,
+   * there is none to wait for. */
   settled(window: { start: number; end: number }): boolean {
+    if (this.#failing.size > 0) return false;
     if (!this.#decoding) return !this.#binding;
     const a = this.#answered;
     if (this.#changes) return false;
@@ -427,15 +453,14 @@ export class ViewDecode {
 
   /** Every analysis on the recording's settings, as the tables bound it, or back on the
    * reader's. */
-  async useRecordingAll(on: boolean): Promise<void> {
-    if (!this.#decoding) return;
-    await this.#changed(this.#decoding.useRecordingAll(on));
+  async useRecordingAll(on: boolean): Promise<boolean> {
+    return !!this.#decoding && this.#changed(this.#decoding.useRecordingAll(on));
   }
 
-  /** A reader's change: made, or refused with why in the analyses' `refused`. */
-  async change(change: Change): Promise<void> {
-    if (!this.#decoding) return;
-    await this.#changed(this.#decoding.change(change));
+  /** A reader's change: made, or refused with why in the analyses' `refused`. False, and nothing
+   * changed, where the decode no longer holds the analysis it is of. */
+  async change(change: Change): Promise<boolean> {
+    return !!this.#decoding && this.#changed(this.#decoding.change(change));
   }
 
   /** The recording read with `shape`'s channels moved and trimmed, in place of the shape it had, the
@@ -446,14 +471,24 @@ export class ViewDecode {
     await this.#changed(this.#decoding.setShape(shape));
   }
 
-  async #changed(reply: Promise<Analyses>): Promise<void> {
-    this.#askedAgain = null;
+  /** The names the view shows its channels under: what the decoder dialog can add starts its ports
+   * by them. Nothing drawn changes. */
+  async setNames(names: ReadonlyMap<string, string>): Promise<void> {
+    if (!this.#decoding) return;
+    const [epoch, analyses] = [this.#epoch, await this.#decoding.setNames(Object.fromEntries(names))];
+    if (epoch === this.#epoch) this.#analyses = analyses;
+  }
+
+  async #changed(reply: Promise<Analyses | null>): Promise<boolean> {
     this.#changes++;
     try {
-      this.#setAnalyses(await reply);
+      const analyses = await reply;
+      if (!analyses) return false;
+      this.#setAnalyses(analyses);
       // The settings arrive before the worker pushes the window it decoded with them.
       this.#awaitingRedraw = true;
-      this.#hooks.decoders?.();
+      this.#hooks.decoders?.(true);
+      return true;
     } finally {
       this.#changes--;
       this.#hooks.changed();
@@ -516,14 +551,28 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.list(analysis, hidden, conditions, rows, item, span) : Promise.resolve(null);
   }
 
-  /** Has analysis `analysis`'s chain decode axis ticks `span` for the List alone, or with null
-   * lets that go: where it stands once decoded, too large, or let go; null before the bind. */
-  async listSpan(analysis: number, span: readonly [number, number] | null): Promise<SpanListed | null> {
+  /** Has analysis `analysis`'s chain decode axis ticks `span` for the List, or for the Text where
+   * `text`, or with null lets that go: where it stands once decoded, too large, or let go; null
+   * before the bind. */
+  async listSpan(analysis: number, span: readonly [number, number] | null, text = false): Promise<SpanListed | null> {
     if (!this.#decoding) return null;
     const at = span && ([Math.floor(span[0]), Math.ceil(span[1])] as const);
-    const got = await this.#decoding.listSpan(analysis, at);
+    const got = await this.#decoding.listSpan(analysis, at, text);
     this.#listing = span ? got : null;
     return got;
+  }
+
+  /** Finds what `typed` spells among analysis `analysis`'s items, over axis ticks `span` or the
+   * whole capture, in place of the last find: whether it looks for anything; false before the bind. */
+  find(analysis: number, span: readonly [number, number] | null, typed: string): Promise<boolean> {
+    const at = span && ([Math.floor(span[0]), Math.ceil(span[1])] as const);
+    const id = this.#analyses?.analyses[analysis]?.id ?? "";
+    return this.#decoding ? this.#decoding.find(id, at, typed) : Promise.resolve(false);
+  }
+
+  /** Rows of what the find has found so far. */
+  found(hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<FoundPage | null> {
+    return this.#decoding ? this.#decoding.found(hidden, conditions, rows, item) : Promise.resolve(null);
   }
 
   text(analysis: number, lines: readonly [number, number], columns: number): Promise<TextPage | null> {
@@ -531,7 +580,9 @@ export class ViewDecode {
   }
 
   close(): void {
+    this.#recovered();
     this.#closed = true;
+    this.#stop.abort();
     const d = this.#decoding;
     this.#decoding = null;
     if (d) void d.close().catch(() => {});

@@ -3,6 +3,8 @@
 //! conversion found, why one didn't happen, and a channel's move and trim as its Time fields write
 //! and read them, and as Save's settings write them. Both are held to testdata/view/capture.json.
 
+use std::ops::Range;
+
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::readouts::{
     TIME_UNITS, format_bytes, format_count, format_interval, format_scaled, format_source_interval,
@@ -342,6 +344,30 @@ pub fn not_merged(message: &str) -> String {
     format!("These recordings can't be merged: {message}")
 }
 
+/// A channel Save writes: where its data lies, its move, and the span it keeps where it's trimmed.
+pub struct Trimmed {
+    pub data: Range<i64>,
+    pub moved: i64,
+    pub keep: Option<Range<i64>>,
+}
+
+/// How much of the capture Save writes, where a channel is trimmed: from the first of what the
+/// channels keep to the last of it. None where none is trimmed.
+pub fn trimmed(channels: &[Trimmed], timebase: Ratio) -> Option<String> {
+    channels.iter().find(|c| c.keep.is_some())?;
+    let across = |span: &dyn Fn(&Trimmed) -> Range<i64>| {
+        let first = channels.iter().map(|c| span(c).start).min()?;
+        let last = channels.iter().map(|c| span(c).end).max()?;
+        Some(time_of(last.saturating_sub(first), timebase))
+    };
+    let kept = across(&|c| {
+        let of = c.keep.as_ref().unwrap_or(&c.data);
+        of.start.saturating_add(c.moved)..of.end.saturating_add(c.moved)
+    })?;
+    let whole = across(&|c| c.data.clone())?;
+    Some(format!("Save writes {kept} of {whole}"))
+}
+
 /// The recording's size, and the seconds its conversion or merge took.
 pub fn took(size: u64, seconds: f64, merged: bool) -> String {
     let what = if merged { "merged" } else { "converted" };
@@ -472,6 +498,11 @@ mod tests {
                     )
                     .into(),
                     "channel_about" => channel_about(b("analog"), a["count"].as_u64()).into(),
+                    "derived_about" => {
+                        let d: escapement_tickwave_import::derive::Derive =
+                            serde_json::from_value(a["derived"].clone()).unwrap();
+                        d.about().into()
+                    }
                     "recording_about" => {
                         recording_about(b("analog"), a["unit"].as_str().unwrap_or("")).into()
                     }
@@ -495,6 +526,20 @@ mod tests {
                     }
                     "pass_count" => pass_count(n("taken"), n("total")).into(),
                     "took" => took(n("size"), a["seconds"].as_f64().unwrap(), b("merged")).into(),
+                    "trimmed" => {
+                        let channels: Vec<Trimmed> = (a["channels"].as_array().unwrap().iter())
+                            .map(|c| {
+                                let t = |v: &Value, k: &str| v[k].as_i64().unwrap();
+                                let keep = Some(&c["keep"]).filter(|k| !k.is_null());
+                                Trimmed {
+                                    data: t(c, "start")..t(c, "end"),
+                                    moved: t(c, "moved"),
+                                    keep: keep.map(|k| t(k, "from")..t(k, "to")),
+                                }
+                            })
+                            .collect();
+                        trimmed(&channels, timebase(&a["timebase"])).into()
+                    }
                     "merge_report" => merge_report(&strings(&a["notes"])).into(),
                     "stored" => {
                         let codes: Vec<(String, Option<u8>)> = (pairs("codes").into_iter())

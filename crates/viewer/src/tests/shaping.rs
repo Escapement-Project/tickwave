@@ -55,6 +55,18 @@ pub(super) fn node<'a>(nodes: &'a [crate::testing::Node], label: &str) -> &'a cr
         .unwrap_or_else(|| panic!("{label}"))
 }
 
+/// Ticks each of `channels` in the Channels menu, on or off as it was, and closes the menu.
+pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
+    press(app, ctx, "Channels");
+    for name in channels {
+        let tick = (nodes(app, ctx).into_iter())
+            .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == *name)
+            .unwrap_or_else(|| panic!("{name}"));
+        click(app, ctx, tick.rect.center());
+    }
+    press(app, ctx, "Channels");
+}
+
 /// The top of the node whose label starts `start`, where one shows.
 fn top(nodes: &[(String, egui::Rect)], start: &str) -> Option<f32> {
     nodes
@@ -101,6 +113,11 @@ fn typing(app: &mut App, ctx: &Context, label: &str, text: &str) {
 
 /// Tab until the focus is on the node whose label starts `start`.
 pub(super) fn focus(app: &mut App, ctx: &Context, start: &str) {
+    focus_where(app, ctx, start, |l| l.starts_with(start));
+}
+
+/// Tab until the focus is on a node whose label `is` the one wanted, `what`.
+pub(super) fn focus_where(app: &mut App, ctx: &Context, what: &str, is: impl Fn(&str) -> bool) {
     for _ in 0..80 {
         let out = frame(app, ctx, vec![key(egui::Key::Tab)], false, None);
         let update = out.platform_output.accesskit_update.as_ref().unwrap();
@@ -108,11 +125,11 @@ pub(super) fn focus(app: &mut App, ctx: &Context, start: &str) {
             .find(|(id, _)| *id == update.focus)
             .and_then(|(_, n)| n.label().map(str::to_owned));
         out.drop_without_applying_deltas();
-        if focused.is_some_and(|l| l.starts_with(start)) {
+        if focused.is_some_and(|l| is(&l)) {
             return;
         }
     }
-    panic!("{start} never focused");
+    panic!("{what} never focused");
 }
 
 /// The toolbar's line says `said`, as a problem is said.
@@ -326,6 +343,64 @@ fn the_channels_menu_lists_the_names_typed_and_stays_open() {
     assert_eq!(top(&seen, "Move digital_4_0"), None, "ticked off");
 }
 
+/// A right click on a row opens a menu of what the list does for its channel: Rename… puts the
+/// reader in its Name with the name there to type over, and the reading opens the form under the
+/// list with the channel chosen, its output to type. Hide takes the row away, and its Take stays.
+#[test]
+fn a_right_click_on_a_row_does_what_the_list_does() {
+    let (ctx, mut app) = shaped();
+    let menu = |app: &mut App, row: &str| -> Vec<String> {
+        let grip = nodes(app, &ctx);
+        let grip = grip.iter().find(|n| n.label.starts_with(row)).unwrap().rect;
+        let at = egui::pos2(SIZE.x / 2.0, grip.center().y);
+        for events in crate::testing::right_click(at) {
+            frame(app, &ctx, events, false, None).drop_without_applying_deltas();
+        }
+        let items = [
+            "Rename…",
+            "Add a sensor's reading from it…",
+            "Fit its values",
+            "Hide",
+        ];
+        let nodes = nodes(app, &ctx);
+        let offered = |i: &&str| nodes.iter().any(|n| n.label == *i && !n.off);
+        (items.into_iter().filter(offered))
+            .map(str::to_owned)
+            .collect()
+    };
+    let typed = |app: &mut App, text: &str| {
+        frame(app, &ctx, vec![egui::Event::Text(text.into())], false, None)
+            .drop_without_applying_deltas();
+    };
+
+    let offered = menu(&mut app, "Move analog_1,");
+    assert_eq!(
+        offered,
+        ["Rename…", "Add a sensor's reading from it…", "Hide"]
+    );
+    press(&mut app, &ctx, "Rename…");
+    quiet(&mut app, &ctx);
+    typed(&mut app, "VBUS");
+    let seen = quiet(&mut app, &ctx);
+    assert!(top(&seen, "Move VBUS,").is_some(), "{seen:?}");
+    assert_eq!(top(&seen, "Hide"), None, "the menu closed");
+
+    menu(&mut app, "Move VBUS,");
+    press(&mut app, &ctx, "Add a sensor's reading from it…");
+    quiet(&mut app, &ctx);
+    typed(&mut app, "50 mV");
+    let seen = nodes(&mut app, &ctx);
+    assert_eq!(node(&seen, "Its output").value, "50 mV");
+    assert_eq!(node(&seen, "From").value, "VBUS");
+
+    assert_eq!(menu(&mut app, "Move digital_4_0,"), ["Rename…", "Hide"]);
+    press(&mut app, &ctx, "Hide");
+    let seen = quiet(&mut app, &ctx);
+    assert_eq!(top(&seen, "Move digital_4_0,"), None);
+    let taken = app.capture.as_ref().unwrap().stage.shaping().unwrap();
+    assert_eq!(taken.taken(channel(&app, "digital_4_0")), Some(true));
+}
+
 /// Opening Measurements over a capture takes its room from the list under the view, and the rows
 /// stay where they were; closed, the list has it back.
 #[test]
@@ -346,6 +421,32 @@ fn measurements_take_their_room_from_the_list() {
     press(&mut app, &ctx, "Measurements");
     assert_eq!(places(&mut app), before, "closed");
     assert_eq!(height(), list);
+}
+
+/// Before Save, Measurements calls a channel by the name typed for it, as its row does: its own may
+/// be another row's new one.
+#[test]
+fn measurements_take_the_names_the_rows_show() {
+    let (ctx, mut app) = shaped();
+    let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+    let names = [("analog_0", "analog_1"), ("analog_1", "VDD")];
+    list.take_as(&names.map(|(c, n)| (c.to_owned(), n.to_owned())));
+    let plot = (quiet(&mut app, &ctx).into_iter())
+        .find(|(l, _)| l.starts_with("Plot."))
+        .unwrap()
+        .1;
+    click(&mut app, &ctx, plot.center());
+    press(&mut app, &ctx, "Measurements");
+    run_until(&mut app, &ctx, SIZE, "the reading", |app| {
+        app.capture.as_ref().unwrap().placed()[0].is_some()
+    });
+    // The table's rows, above the list's, which say each channel's own name too.
+    let mut table = nodes(&mut app, &ctx);
+    table.retain(|n| ["analog_0", "analog_1", "VDD"].contains(&n.value.as_str()));
+    table.sort_by(|m, n| m.rect.top().total_cmp(&n.rect.top()));
+    let mut said: Vec<&str> = table.iter().map(|n| n.value.as_str()).collect();
+    said.dedup();
+    assert_eq!(said[..2], ["analog_1", "VDD"], "{said:?}");
 }
 
 /// Trim to the selection with nothing selected says to select a span first; with a span
@@ -372,6 +473,13 @@ fn trim_to_the_selection_trims_every_channel() {
     let seen = nodes(&mut app, &ctx);
     assert_eq!(node(&seen, "Keep analog_1 from").value, "10.040 µs");
     assert_eq!(node(&seen, "Keep analog_1 to").value, "20.040 µs");
+    // Beside Save, how much of the capture that leaves, in the place of its size.
+    let beside = |seen: &[crate::testing::Node]| {
+        let mut said = seen.iter().map(|n| n.value.clone());
+        said.find(|v| v.starts_with("Save writes "))
+    };
+    let of = beside(&seen).expect("how much Save writes");
+    assert!(of.starts_with("Save writes 10.000 µs of "), "{of}");
 
     // Past the analog channels' 50,000 samples: their last tick.
     app.capture
@@ -422,11 +530,69 @@ fn decoding_swd(ctx: &Context) -> App {
     let mut app = app(None);
     dropping(&mut app, ctx, &[data().join("saleae/identify-swd")]);
     settled(&mut app, ctx, "identify-swd");
+    app.capture.as_mut().unwrap().decode_with(ctx, swd());
+    app
+}
+
+/// SWD over the channels identify-swd's export names.
+fn swd() -> escapement_tickwave_decode::recipe::Recipe {
     let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
                inputs = { SWCLK = \"digital_3_0\", SWDIO = \"digital_3_1\" }\n";
-    let recipe = escapement_tickwave_decode::recipe::Recipe::parse(swd).unwrap();
-    app.capture.as_mut().unwrap().decode_with(ctx, recipe);
-    app
+    escapement_tickwave_decode::recipe::Recipe::parse(swd).unwrap()
+}
+
+/// The process ends with the app, so a capture's spool file goes before it does, whatever the
+/// viewer's queries and the decoders are reading of it then: a converted capture's, with decoders
+/// and with none, that of the one a Save was made from, and an address's file sent whole.
+#[test]
+fn closing_the_app_leaves_no_spool() {
+    use crate::http::tests::{Reply, head, serve};
+    let ctx = desktop_context();
+    let spool = |of: &Capture| match &of.source {
+        source::Source::Converted(c) => c.spool.path().to_owned(),
+        other => panic!("{} has no spool", other.name()),
+    };
+    let gone = |app: App, spool: PathBuf, what: &str| {
+        assert!(spool.exists(), "{what}");
+        drop(app);
+        assert!(!spool.exists(), "{what}");
+    };
+    let mut app = decoding_swd(&ctx);
+    quiet(&mut app, &ctx);
+    let kept = spool(app.capture.as_ref().unwrap());
+    gone(app, kept, "with decoders");
+
+    let (_, app) = shaped();
+    let kept = spool(app.capture.as_ref().unwrap());
+    gone(app, kept, "with none");
+
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("saved.tickwave");
+    let mut app = decoding_swd(&ctx);
+    crate::testing::set_save_to(&ctx, to.clone());
+    press(&mut app, &ctx, "Save identify-swd.tickwave");
+    super::saving::saved(&mut app, &ctx);
+    let Stage::Saved(saved) = &mut app.capture.as_mut().unwrap().stage else {
+        panic!("saved");
+    };
+    saved.again.decode_with(&ctx, swd());
+    let kept = spool(&saved.again);
+    gone(app, kept, "saved");
+    assert!(to.exists(), "what Save wrote stays");
+
+    let file = crate::testing::fixture_bytes("energy.tickwave");
+    let server = serve(move |_| Reply::Answer {
+        head: head("200 OK", &[("Content-Length", file.len().to_string())]),
+        body: file.clone(),
+    });
+    let spools = tempfile::tempdir().unwrap();
+    let mut app = super::app(None);
+    app.spools = spools.path().to_owned();
+    let url = server.url("/f/energy.tickwave");
+    app.open_address(&ctx, url, None, OpenAt::default());
+    settled(&mut app, &ctx, "the address");
+    let kept = std::fs::read_dir(&spools).unwrap().next().unwrap().unwrap();
+    gone(app, kept.path(), "an address's");
 }
 
 /// Where the span starts that the decode gives the item `citation` names, selected, once it

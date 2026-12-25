@@ -25,7 +25,7 @@ store, and the views read it from there.
 
 ```mermaid
 flowchart LR
-    rec[("Recording")] --> source["Wire source"] -- "observations" --> host
+    rec[("Recording")] --> source["Wire source"] -- "edges" --> host
     subgraph host ["Host"]
         direction TB
         swd["SWD<br/>wire analysis"] -- "items" --> adi["ADIv5<br/>stacked analysis"] -- "items" --> mem["MEM-AP<br/>stacked analysis"]
@@ -64,7 +64,7 @@ sequenceDiagram
     participant D as Decoder
     participant U as Decoders stacked on it
     H->>S: reads the lines on from where the last step ended
-    S-->>H: the observations (edges, levels known and not)
+    S-->>H: the lines' edges, and where a line stops or starts being known
     loop each frame, or each edge
         H->>D: the input, and the decoder's state
         D-->>H: items

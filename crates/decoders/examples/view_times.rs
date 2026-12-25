@@ -159,10 +159,7 @@ fn main() -> Result<(), Error> {
     }
 
     let (mut h, root) = stack(&rec, kind, false)?;
-    h.keep_checkpoints(
-        root,
-        Keeping::new(ticks(1.0), 64 << 20).with_events(100_000),
-    )?;
+    h.keep_checkpoints(root, Keeping::new(ticks(1.0), 64 << 20).with_edges(100_000))?;
     let host = Arc::new(Mutex::new(h));
     let (wants, stop) = (
         Arc::new(AtomicBool::new(false)),

@@ -144,6 +144,7 @@ fn a_check_fails_naming_the_table_and_a_chart_and_an_anchor_go_on() {
                 "annotations",
                 "check",
                 &recording,
+                "--sidecar",
                 &sidecar,
                 "--decode",
                 "--json",

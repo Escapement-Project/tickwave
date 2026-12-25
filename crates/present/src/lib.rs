@@ -16,18 +16,20 @@
 //! - Layout: the lanes a track lays its items on (`Lanes`), and the stretches of a wire a decode
 //!   paints by who drives them (`driver_paint`).
 //! - `selected`: the side panel's Selected tab, as text.
+//! - `find`: items by what a reader types, in the order their words stand along a row.
 //! - `rank`: a filtered list's choices ranked against what a reader typed.
 //!
 //! A view fits the text to its widths and draws it. Where a choice turns on a width, as whether a
 //! window is too crowded to draw items apart, the width is in points.
 
-use escapement_tickwave_decode::{Closed, Item, Status, Value};
+use escapement_tickwave_decode::{Closed, Item, Schema, Status, Value};
 
 // What a view calls for each item or column of a frame is `#[inline]`, with what it calls in turn:
 // a frame drawn in egui would otherwise call each out of line, across the crate boundary.
 
 pub mod decoding;
 mod density;
+pub mod find;
 mod index;
 mod layout;
 mod rank;
@@ -35,7 +37,7 @@ pub mod selected;
 mod text;
 
 pub use density::{Density, Reach, RowScale, SummaryRows, summary_rows};
-pub use index::{Found, Index, LINE_AT_MOST, Line, READ_AT_MOST, Shown};
+pub use index::{Found, Index, LINE_AT_MOST, Line, Lines, READ_AT_MOST, Shown, wrapped};
 pub use layout::{Driven, Kept, Lanes, driver_paint, every_cell, painted, spans};
 pub use rank::rank;
 pub use text::{
@@ -49,6 +51,17 @@ pub use text::{
 pub fn condition(item: &Item) -> bool {
     matches!(item.status, Some(Status::Incomplete(_)))
         || (item.fields.iter()).any(|f| matches!(f.value, Value::Unknown { .. }))
+}
+
+/// Whether an item's text is in doubt: it's a condition, or one of its fields holds the name its
+/// schema calls wrong (`FieldDecl::wrong`).
+pub fn doubted(schema: &Schema, item: &Item) -> bool {
+    let fields = schema.kind(item.id.kind).map_or(&[][..], |k| &k.fields);
+    condition(item)
+        || (item.fields.iter()).any(|f| match f.value {
+            Value::Name(n) => fields.get(usize::from(f.field.0)).and_then(|d| d.wrong) == Some(n),
+            _ => false,
+        })
 }
 
 /// `condition`, of an item as it closed.

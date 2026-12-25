@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use escapement_tickwave_import::capture::Capture as Captured;
 use escapement_tickwave_import::convert::{Pass, Progress, Settings, Step};
+use escapement_tickwave_import::derive::Derive;
 use serde_json::Value;
 
 use super::converting::{data, settled};
@@ -460,10 +461,33 @@ fn every_conversion_the_cli_makes_saves_alike() {
                 .collect()
         };
         let text = |k: &str| a[k].as_str().unwrap_or("").to_owned();
-        let list = shaping(&mut app);
         let channels = pairs(&a["channels"]);
+        // Channels worked out from others are added first, from the rows by the capture's names.
+        let derived: Vec<Derive> = (a["derived"].as_array().into_iter().flatten())
+            .map(|d| serde_json::from_value(d.clone()).unwrap())
+            .collect();
+        if !derived.is_empty() {
+            let of = |to: &str| {
+                let row = channels.iter().find(|(_, name)| name == to);
+                row.map_or(to.to_owned(), |(source, _)| source.clone())
+            };
+            let rows = derived.iter().map(|d| d.renamed(&d.name, of));
+            let adding = crate::capture_list::Adding {
+                units: Vec::new(),
+                derived: rows.collect(),
+            };
+            app.add_channel(&ctx, adding);
+            run_until(&mut app, &ctx, SIZE, "the channels", |app| {
+                app.opening.is_none()
+            });
+            settled(&mut app, &ctx, "the capture with the channels");
+            let capture = app.capture.as_ref().unwrap();
+            assert!(capture.capture_changed(), "{name}: a change to lose");
+        }
+        let list = shaping(&mut app);
         if !channels.is_empty() {
-            list.take_as(&channels);
+            let added = derived.iter().map(|d| (d.name.clone(), d.name.clone()));
+            list.take_as(&(channels.iter().cloned().chain(added)).collect::<Vec<_>>());
         }
         for (n, u) in pairs(&a["units"]) {
             list.unit_as(&n, &u);
@@ -502,6 +526,7 @@ fn every_conversion_the_cli_makes_saves_alike() {
         if !described {
             assert_eq!(chosen.channels, channels, "{name}");
         }
+        assert_eq!(chosen.derived, derived, "{name}");
         assert_eq!(chosen.units, pairs(&a["units"]), "{name}");
         assert_eq!(chosen.meta, pairs(&a["meta"]), "{name}");
         assert_eq!(
@@ -647,7 +672,7 @@ fn a_save_cancelled_at_its_end_places_nothing() {
         name: "demo-mixed.sr".into(),
         input,
     };
-    let chosen = crate::save::Chosen::first(&captured.describe().unwrap());
+    let chosen = crate::save::Chosen::plain(&captured.describe().unwrap());
     let to = dir.path().join("cancelled.tickwave");
     let plan = crate::save::Plan {
         origin: Arc::new(crate::save::Origin {
@@ -660,7 +685,7 @@ fn a_save_cancelled_at_its_end_places_nothing() {
             String::new(),
             String::new(),
         )),
-        carry: None,
+        carry: crate::save::Carry::default(),
         destination: to.clone(),
     };
     let progress = crate::convert::Progress::new(&ctx);

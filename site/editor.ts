@@ -37,8 +37,8 @@ export interface Sidecar {
   written?: boolean;
   /** The page's Save puts the file in the recording it saves. */
   pageSaves?: boolean;
-  /** Where the page holds the recording as it came: Save with its sidecar, which the editor's own
-   * button offers in its menu. */
+  /** Where the page holds the recording as it came: saves it with the file in it, which the editor's
+   * button does, the file alone in its menu. */
   bundle?: () => void;
 }
 
@@ -51,12 +51,17 @@ export interface Editor {
   notes(): Note[];
   /** The file's `[[decode]]` tables, which take the view's decoders as the reader changes them. */
   tables(): readonly Analysis[];
+  /** Puts `tables` in place of the file's decoders, which the view then runs. Where they can't go
+   * in, the line beside Edit annotations says why. */
+  decode(tables: readonly Analysis[]): Promise<void>;
   /** The view's shape changed: the list and the form show the notes where they are now drawn. */
   shaped(): void;
   /** The file's name. */
   readonly name: string;
   /** The page saved `text`, the file as `read` gave it, in the recording it names `recording`. */
   bundled(text: string, recording: string): void;
+  /** Downloads the hand-written file alone. */
+  download(): void;
   /** The hand-written file's text, reading it first where the editor hasn't; null where it can't. */
   read(): Promise<string | null>;
   /** Puts the editor away for another recording. */
@@ -108,6 +113,16 @@ class EditWorker {
   end(): void {
     this.#worker?.terminate();
     this.#worker = null;
+  }
+}
+
+/** `text`, a sidecar's hand-written file, with `edit` made. */
+export async function edited(text: string, edit: Edit): Promise<string> {
+  const worker = new EditWorker();
+  try {
+    return (await worker.run(text, edit)).text;
+  } finally {
+    worker.end();
   }
 }
 
@@ -204,15 +219,17 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   const unwritten = (why: readonly string[]) => `The decoders' change can't go into the sidecar: ${why.join("; ")}`;
   /** What the last save said it did, until the next change. */
   let done: string | null = null;
+  /** Save puts the file in the recording, whichever Save it is. */
+  const bundling = sidecar.bundle;
+  const inRecording = sidecar.pageSaves === true || bundling !== undefined;
   // A new file reads as one not saved yet until its first save, not as one with changes.
   const showState = () => {
-    const fresh = sidecar.bundle ? "New sidecar, not saved yet: Save with its sidecar puts it in the recording" : "New sidecar, not saved yet";
-    const changed = sidecar.pageSaves ? "Changes not saved: Save puts them in the recording" : "Changes not saved";
-    state.textContent = text === null || sidecar.held ? "" : !unsaved() ? (done ?? "") : saved === null && !sidecar.pageSaves ? fresh : changed;
+    const changed = inRecording ? "Changes not saved: Save puts them in the recording" : saved === null ? "New sidecar, not saved yet" : "Changes not saved";
+    state.textContent = text === null || sidecar.held ? "" : !unsaved() ? (done ?? "") : changed;
   };
   /** A new file that holds nothing yet. */
   const blank = () => saved === null && hand.length === 0 && decodeTables.length === 0;
-  const unsaved = () => text !== null && (sidecar.held ? hand.length > 0 : text !== saved && !(sidecar.pageSaves && blank()));
+  const unsaved = () => text !== null && (sidecar.held ? hand.length > 0 || decodeTables.length > 0 : text !== saved && !(inRecording && blank()));
   const warnOnLeave = (e: BeforeUnloadEvent) => {
     if (unsaved()) e.preventDefault();
   };
@@ -223,17 +240,17 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   let formMoved = 0;
   on(window, "beforeunload" as keyof HTMLElementEventMap, warnOnLeave as (e: Event) => void);
 
-  saveButton.textContent = sidecar.save ? "Save the sidecar" : "Download the sidecar";
-  saveButton.hidden = sidecar.held === true;
-  // The recording as it came, with its sidecar in it: the button's other choice.
-  const bundling = sidecar.bundle;
-  const others = bundling ? new Menu("sidecar", "More ways to save the sidecar", () => [{ label: "Save with its sidecar", run: bundling }], () => null) : null;
+  saveButton.textContent = bundling ? `Save ${sidecar.recording}` : sidecar.save ? "Save the sidecar" : "Download the sidecar";
+  // The page's own Save, over the view, puts the notes in the recording it writes.
+  const pages = sidecar.held === true || sidecar.pageSaves === true;
+  saveButton.hidden = pages;
+  const others = bundling ? new Menu("sidecar", "More ways to save the notes", () => [{ label: "Download the sidecar", run: () => void save() }], () => null) : null;
   if (others) {
     others.button.textContent = "▾";
     others.button.classList.add("button");
   }
   byId("sidecar-more").replaceChildren(...(others ? [others.button, others.list] : []));
-  nameLine.textContent = sidecar.held ? "Save puts the notes in the recording it writes." : sidecar.save ? `to ${ownName}, beside the recording` : `as ${ownName}`;
+  nameLine.textContent = pages ? "Save puts the notes in the recording it writes." : bundling ? "with the notes in it" : sidecar.save ? `to ${ownName}, beside the recording` : `as ${ownName}`;
 
   /** Reads the file to edit, or starts one. */
   async function start(): Promise<boolean> {
@@ -285,11 +302,15 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     return true;
   }
 
-  /** The editor on annotation `id`, where the sidecar holds it. */
-  function choose(id: string): void {
+  /** The editor on annotation `id`, picked on the plot, where the sidecar holds it. The form takes
+   * the focus where its first field is in sight: going to it would take the plot out of sight.
+   * Whether it is. */
+  function choose(id: string): boolean {
+    const { top, bottom } = f.label.getBoundingClientRect();
+    const seen = top >= 0 && bottom <= innerHeight;
     const a = resolved.find((x) => x.id === id);
-    if (!a) return;
-    edit(a.source === null ? { kind: "hand", index: hand.findIndex((h) => h.id === a.id) } : { kind: "generated", id: a.id });
+    if (a) edit(a.source === null ? { kind: "hand", index: hand.findIndex((h) => h.id === a.id) } : { kind: "generated", id: a.id }, seen);
+    return seen;
   }
 
   /** The view's decoders as a reader changed them, into the file's `[[decode]]` tables: null where
@@ -541,10 +562,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (focus) f.label.focus();
   }
 
-  /** The selection's span, or a point at cursor A, into the time fields. False when there is neither. */
+  /** The selection's span, else the one between the cursors, or a point at cursor A, into the time
+   * fields. False when there is none. */
   function takeSpan(): boolean {
-    const s = view.selection;
-    const a = view.cursors.a;
+    const { a, b } = view.cursors;
+    const s = view.selection ?? (a !== null && b !== null && a !== b ? { start: Math.min(a, b), end: Math.max(a, b) } : null);
     if (s) {
       f.start.value = String(timeText(s.start, tb));
       f.end.value = String(timeText(s.end, tb));
@@ -641,7 +663,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => void takeRecipe(e.detail.recipe)) as (e: Event) => void);
   on(view, "tickwave-annotation" as keyof HTMLElementEventMap, ((e: CustomEvent<{ id: string }>) => {
     if (reading) named = e.detail.id;
-    else if (!panel.hidden) choose(e.detail.id);
+    else if (panel.hidden || !choose(e.detail.id)) return;
+    // The form in sight has the note's text, so the view's panel stays put away.
+    e.preventDefault();
   }) as (e: Event) => void);
 
   /** Saves the file: back where `tickwave open` serves it, else as a download. */
@@ -696,7 +720,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     else say(problem, `${ownName} wasn't saved: the server answered ${r.status}${why ? `: ${why}` : ""}.`);
   }
 
-  on(saveButton, "click", () => void save());
+  on(saveButton, "click", () => (bundling ? bundling() : void save()));
 
   on(toggle, "click", async () => {
     const opening = panel.hidden === true;
@@ -736,12 +760,24 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       done = text === kept ? `Saved in ${recording}` : null;
       showState();
     },
+    download() {
+      void save();
+    },
     async read() {
       if (text === null) {
         starting ??= start();
         if (!(await starting)) starting = null;
       }
       return text;
+    },
+    async decode(tables) {
+      if (text === null) {
+        starting ??= start();
+        if (!(await starting)) starting = null;
+      }
+      if (text === null) return;
+      const refused = await attempt(text, { op: "decode", tables });
+      if (refused) state.textContent = unwritten(refused.why);
     },
     shaped() {
       if (text === null) return;

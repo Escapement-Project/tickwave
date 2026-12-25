@@ -6,24 +6,24 @@ use std::path::Path;
 
 use anyhow::Result;
 use escapement_tickwave_format::decode::{DecodeError, Footer, Index};
-use escapement_tickwave_format::header::{AnalogCoding, ChannelKind, Header, Op};
+use escapement_tickwave_format::header::{
+    AnalogCoding, ChannelKind, Derived, Exact, Header, Kept, Op,
+};
 use escapement_tickwave_format::model::{Break, Gap};
 use escapement_tickwave_format::samples::coding_name;
 use escapement_tickwave_import::drift;
-use escapement_tickwave_import::input::map;
 
-use crate::recording::read_footer;
-use crate::words::{describe_drift, origins, seconds};
+use crate::words::{describe_drift, origins, seconds, source_seconds};
 
 /// Describes the recording at `file` on standard output.
 pub fn run(file: &Path, json: bool, drift: bool) -> Result<()> {
-    let (_, len, head) = read_footer(file)?;
+    let (data, len, head) = crate::input::open(file)?;
     write_info(
         &mut std::io::stdout().lock(),
         head,
         len,
         json,
-        &*map(file)?,
+        &*data.input(file)?,
         drift,
     )
 }
@@ -143,6 +143,30 @@ impl Sizes {
 }
 
 /// What `info` prints of the recording `head` ends, `len` bytes long. It reads the index from
+/// Operand `a` as the scaled channel `d` takes it: its zero, then its factor.
+fn scaled(a: &str, d: &Derived) -> String {
+    let Some(terms) = d.terms() else {
+        return a.to_owned();
+    };
+    let ratio = |r: Exact| {
+        let sign = if r.num() < 0 { "−" } else { "" };
+        let num = r.num().unsigned_abs();
+        match r.den() {
+            1 => format!("{sign}{num}"),
+            den => format!("{sign}{num}/{den}"),
+        }
+    };
+    let (zero, factor) = (terms.zero(), ratio(terms.factor()));
+    match zero.num() {
+        0 => format!("{a} × {factor}"),
+        n if n < 0 => {
+            let up = Exact::new(-n, zero.den()).expect("positive");
+            format!("({a} + {}) × {factor}", ratio(up))
+        }
+        _ => format!("({a} − {}) × {factor}", ratio(zero)),
+    }
+}
+
 /// `input` a page at a time, and only `drift` reads blocks, holding the index whole to do so.
 fn write_info(
     out: &mut impl Write,
@@ -265,6 +289,15 @@ fn write_info(
         for (k, v) in &s.meta {
             writeln!(out, "    {k} = {v}")?;
         }
+        for (kept, channels) in kept_of(h, i) {
+            let time = |t| source_seconds(t, s.timebase);
+            writeln!(
+                out,
+                "    holds {} to {} of the original{channels}",
+                time(kept.from),
+                time(kept.to)
+            )?;
+        }
     }
     let several = h.sources.len() > 1;
     // Why this version can't read channel `o`, where it can't.
@@ -350,6 +383,10 @@ fn write_info(
         let of = match (&d.op, d.operands.as_slice()) {
             (Op::Multiply, [a, b]) if d.params.is_empty() => format!("{a} × {b}"),
             (Op::Subtract, [a, b]) if d.params.is_empty() => format!("{a} − {b}"),
+            (Op::Scale, [a]) if d.declared().known() => scaled(a, &d.declared()),
+            (Op::MultiplyScaled, [a, b]) if d.declared().known() => {
+                format!("{a} × {}", scaled(b, &d.declared()))
+            }
             (op, operands) => format!("{op}({})", operands.join(", ")),
         };
         writeln!(
@@ -471,6 +508,30 @@ fn losses(breaks: &[Break], before: u64, after: u64) -> String {
     out
 }
 
+/// The part of source `s` the channels taken from it hold, in its own ticks, where they state it:
+/// one for them all, else one for each part, with the channels that hold it.
+fn kept_of(h: &Header, s: usize) -> Vec<(Kept, String)> {
+    let mut parts: Vec<(Kept, Vec<&str>)> = vec![];
+    for c in h.channels.iter().filter(|c| c.source as usize == s) {
+        let Some(kept) = c.shaping.kept else {
+            continue;
+        };
+        match parts.iter_mut().find(|(k, _)| *k == kept) {
+            Some((_, names)) => names.push(&c.name),
+            None => parts.push((kept, vec![&c.name])),
+        }
+    }
+    let several = parts.len() > 1;
+    let named = |names: Vec<&str>| match several {
+        true => format!(": {}", names.join(", ")),
+        false => String::new(),
+    };
+    parts
+        .into_iter()
+        .map(|(k, names)| (k, named(names)))
+        .collect()
+}
+
 /// A coding as `info` shows it.
 fn describe_coding(coding: AnalogCoding) -> String {
     match coding {
@@ -493,7 +554,7 @@ fn describe_coding(coding: AnalogCoding) -> String {
 mod tests {
     use std::fs;
 
-    use escapement_tickwave_format::header::SourceHeader;
+    use escapement_tickwave_format::header::{Scale, SourceHeader};
     use escapement_tickwave_format::model::{Recording, SourceFormat};
     use escapement_tickwave_format::writer::WriteOptions;
     use escapement_tickwave_import::merge;
@@ -564,6 +625,19 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    /// A scaled channel reads as what works it out, its zero in its operand's unit.
+    #[test]
+    fn a_scaled_channel_reads_as_what_works_it_out() {
+        let by = |zero: (i64, i64), factor: (i64, i64)| {
+            let of = |(n, d)| Exact::new(n, d).unwrap();
+            let scale = Scale::new(of(factor), of(zero)).unwrap();
+            scaled("VSENSE", &Derived::scale("I", "A", "VSENSE", scale))
+        };
+        assert_eq!(by((0, 1), (1, 100)), "VSENSE × 1/100");
+        assert_eq!(by((5, 2), (-20, 1)), "(VSENSE − 5/2) × −20");
+        assert_eq!(by((-3, 1000), (1, 1)), "(VSENSE + 3/1000) × 1");
     }
 
     #[test]
@@ -647,7 +721,12 @@ mod tests {
         new.extend_from_slice(&json);
         new.extend_from_slice(&payload[8 + header_len..]);
         let mut edited = input.bytes[..at].to_vec();
-        escapement_tickwave_format::record::write_footer(&mut edited, 0, &new);
+        escapement_tickwave_format::record::write_footer(
+            &mut edited,
+            0,
+            &new,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
         let input = Counted {
             bytes: edited,
             reads: Default::default(),
@@ -990,7 +1069,12 @@ mod tests {
         new.extend_from_slice(&json);
         new.extend_from_slice(&payload[8 + header_len..]);
         let mut edited = file[..at].to_vec();
-        escapement_tickwave_format::record::write_footer(&mut edited, 0, &new);
+        escapement_tickwave_format::record::write_footer(
+            &mut edited,
+            0,
+            &new,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
 
         let input = Counted {
             bytes: edited,
@@ -1116,7 +1200,12 @@ mod tests {
         new.extend_from_slice(&json);
         new.extend_from_slice(&payload[8 + header_len..]);
         let mut edited = file[..at].to_vec();
-        record::write_footer(&mut edited, 0, &new);
+        record::write_footer(
+            &mut edited,
+            0,
+            &new,
+            escapement_tickwave_format::header::Preamble::stating(&[]),
+        );
         let input = Counted {
             bytes: edited,
             reads: Default::default(),

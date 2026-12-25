@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use anyhow::{Context, Result, anyhow, bail};
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_render::{Ask, Colours, Decode, render_with};
+use escapement_tickwave_render::{Ask, Background, Colours, Decode, Scene, render_with};
 use escapement_tickwave_view::notes::{Pad, inset_window};
 use escapement_tickwave_view::persistence::Persistence;
 use escapement_tickwave_view::time;
@@ -64,6 +64,134 @@ pub fn parse_oversample(s: &str) -> Result<Oversample, String> {
     }
 }
 
+/// `--width`'s value: CSS px on a screen, or millimetres on paper.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Width {
+    Px(f64),
+    Mm(f64),
+}
+
+/// `--width`'s value: a number of CSS px, or one with `mm` after it.
+pub fn parse_width(s: &str) -> Result<Width, String> {
+    let (number, of): (&str, fn(f64) -> Width) = match s.strip_suffix("mm") {
+        Some(n) => (n.trim_end(), Width::Mm),
+        None => (s, Width::Px),
+    };
+    match number.parse::<f64>() {
+        Ok(n) => Ok(of(n)),
+        Err(_) => Err("give CSS px as a number, such as 720, or millimetres, such as 85mm".into()),
+    }
+}
+
+/// `--background`'s value: `white`, `none` or `#rrggbb`.
+pub fn parse_background(s: &str) -> Result<Background, String> {
+    match s {
+        "white" => Ok(Background::Colour([255; 3])),
+        "none" => Ok(Background::Transparent),
+        _ => escapement_tickwave_view::roles::rgb(s)
+            .map(Background::Colour)
+            .ok_or_else(|| "give white, none, or a colour as '#rrggbb', in quotes".into()),
+    }
+}
+
+/// The most device pixels across a render draws, more than an A0 poster's long side takes at
+/// 600 dpi: past it, a width or a resolution is a typing mistake that would take the memory.
+const WIDEST: f64 = 65_536.0;
+
+/// The most device pixels a PNG takes, across by down. Drawing one holds about seven bytes for each,
+/// so 4 GB here; an SVG's memory grows with its width alone, which `WIDEST` holds.
+const MOST: u64 = 1 << 29;
+
+/// Refuses an image `across` device pixels wide past `WIDEST`: `asked` is the options that give
+/// it, the second of them `finely`.
+fn drawable(across: f64, asked: String, finely: &str) -> Result<()> {
+    let across = across.ceil();
+    if across > WIDEST {
+        bail!(
+            "{asked} is {across} device pixels across, and render draws at most {WIDEST}: give a \
+             smaller --width or {finely}"
+        );
+    }
+    Ok(())
+}
+
+/// How large a render is, and how finely it is drawn: a width in CSS px goes with a scale, and one
+/// in mm with a resolution, so no two of the three can disagree.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Size {
+    Screen { px: f64, scale: f64 },
+    Paper { mm: f64, dpi: f64 },
+}
+
+impl Size {
+    fn of(width: Width, scale: Option<f64>, dpi: Option<f64>) -> Result<Self> {
+        let above_0 = |n: f64| n.is_finite() && n > 0.0;
+        match (width, scale, dpi) {
+            (Width::Px(px), ..) if !above_0(px) => {
+                bail!("--width {px}: a width in CSS px above 0")
+            }
+            (Width::Mm(mm), ..) if !above_0(mm) => {
+                bail!("--width {mm}mm: a width in millimetres above 0")
+            }
+            (Width::Px(px), scale, None) => {
+                let scale = scale.unwrap_or(2.0);
+                if !(scale.is_finite() && scale >= 0.25) {
+                    bail!("--scale {scale}: device px a CSS px, at least 0.25");
+                }
+                let asked = format!("--width {px} at --scale {scale}");
+                drawable(px * scale, asked, "--scale")?;
+                Ok(Size::Screen { px, scale })
+            }
+            (Width::Mm(mm), None, dpi) => {
+                let dpi = dpi.unwrap_or(300.0);
+                if !(dpi.is_finite() && dpi >= 24.0) {
+                    bail!("--dpi {dpi}: device pixels an inch, at least 24");
+                }
+                let asked = format!("--width {mm}mm at --dpi {dpi}");
+                drawable(mm / 25.4 * dpi, asked, "--dpi")?;
+                Ok(Size::Paper { mm, dpi })
+            }
+            (Width::Px(px), _, Some(dpi)) => bail!(
+                "--dpi {dpi} is for a width on paper, and this one is {px} CSS px: give --width in \
+                 millimetres, such as --width 85mm, or --scale in place of --dpi"
+            ),
+            (Width::Mm(mm), Some(scale), _) => bail!(
+                "--scale {scale} is for a width in CSS px, and this one is {mm} mm: give --dpi in \
+                 place of --scale, such as --dpi 300"
+            ),
+        }
+    }
+
+    fn apply(self, ask: Ask) -> Ask {
+        match self {
+            Size::Screen { px, scale } => ask.width(px).scale(scale),
+            Size::Paper { mm, dpi } => ask.paper(mm, dpi),
+        }
+    }
+
+    /// `scene`, laid out at this size, as a PNG, where it takes no more than `MOST` pixels.
+    fn png(self, scene: &Scene, colours: Colours) -> Result<Vec<u8>> {
+        self.held(scene.pixels())?;
+        Ok(scene.png(colours)?)
+    }
+
+    /// Refuses a PNG `w` by `h` device pixels past `MOST` of them.
+    fn held(self, (w, h): (u32, u32)) -> Result<()> {
+        let pixels = u64::from(w) * u64::from(h);
+        if pixels > MOST {
+            let (asked, finely) = match self {
+                Size::Screen { px, scale } => (format!("{px} at --scale {scale}"), "--scale"),
+                Size::Paper { mm, dpi } => (format!("{mm}mm at --dpi {dpi}"), "--dpi"),
+            };
+            bail!(
+                "--width {asked} is a PNG of {w} by {h} device pixels, {pixels} in all, and render \
+                 draws at most {MOST}: draw an SVG, or give a smaller --width or {finely}"
+            );
+        }
+        Ok(())
+    }
+}
+
 /// The format to write: as asked, else `output`'s extension, else SVG.
 fn format_of(asked: Option<Format>, output: Option<&Path>) -> Result<Format> {
     if let Some(f) = asked {
@@ -87,15 +215,13 @@ fn axis_time(t: &str, timebase: escapement_tickwave_format::model::Ratio) -> Res
     time::to_ticks(&at, timebase).with_context(|| format!("--window: {t:?}: out of range"))
 }
 
-/// An annotation's span, a point where it has no end, and its id and the one it refers to, which
-/// an inset's lane leaves out.
+/// An annotation's span, a point where it has no end.
 struct Span {
     start: i64,
     end: Option<i64>,
-    own: Vec<String>,
 }
 
-/// Where a render's window comes from: given, with the annotation an inset shows where it is one's;
+/// Where a render's window comes from: given, with the annotation it is over where it is one's;
 /// or a decoded item's span, which the render's decode finds, `id` an alias of it or its citation,
 /// looked for in `sidecar`.
 enum Window {
@@ -107,7 +233,7 @@ enum Window {
 /// has none, as `id` is an alias of a decoded item or a citation, which the render's decode finds.
 fn annotation_of(
     path: &Path,
-    file: &mut std::fs::File,
+    file: &mut crate::input::Data,
     footer: &Footer,
     sidecar: Option<(&Path, &SidecarFiles)>,
     id: &str,
@@ -130,10 +256,6 @@ fn annotation_of(
     let span = (checked.annotations.iter().find(|a| a.id == id)).map(|a| Span {
         start: a.start,
         end: a.end,
-        own: [Some(id.to_owned()), a.target.clone()]
-            .into_iter()
-            .flatten()
-            .collect(),
     });
     Ok((name, span))
 }
@@ -146,7 +268,7 @@ fn decoded_span(decode: Option<&Decode>, sidecar: &Path, id: &str) -> Result<Spa
         None => Err("the sidecar binds no decoder".into()),
     };
     match found {
-        Ok((start, end, own)) => Ok(Span { start, end, own }),
+        Ok((start, end)) => Ok(Span { start, end }),
         Err(why) => bail!(
             "{}: no annotation or decoded item {id}: {why}",
             sidecar.display()
@@ -216,7 +338,7 @@ impl Folds {
 /// one; where it is left out, its problems, printed, fail.
 fn table_of(
     path: &Path,
-    file: &mut std::fs::File,
+    file: &mut crate::input::Data,
     footer: &Footer,
     sidecar: Option<(&Path, &SidecarFiles)>,
     rec: &Recording,
@@ -252,6 +374,25 @@ fn table_of(
     bail!("{}: no [[persistence]] table {id:?}", name.display())
 }
 
+/// Says that analysis `name` is decoded from the start, and the command whose decode record saves
+/// that. A capture holds no record.
+fn say_from_start(asked: &RenderArgs, name: &str) {
+    let path = asked.recording.display();
+    if !crate::recording::is_recording(&asked.recording) {
+        return;
+    }
+    let sidecar = asked
+        .sidecar
+        .iter()
+        .map(|s| format!(" --sidecar {}", s.display()));
+    let decoders = (asked.decoders.iter()).map(|d| format!(" -d {}", crate::words::quoted(d)));
+    let given: String = sidecar.chain(decoders).collect();
+    info!(
+        "{path}: decoding {name} from the start, as no current decode record gives it; \
+         `tickwave decode {path} --record{given}` writes one"
+    );
+}
+
 /// Names each analysis `decode`, over the recording at `path`, leaves out.
 fn say_left_out(path: &Path, decode: Option<&Decode>) {
     for why in decode.into_iter().flat_map(Decode::left_out) {
@@ -266,6 +407,7 @@ fn fold(
     asked: &RenderArgs,
     rec: &Arc<Recording>,
     table: Persistence,
+    size: Size,
     format: Format,
     colours: Colours,
 ) -> Result<()> {
@@ -276,20 +418,13 @@ fn fold(
     };
     say_left_out(path, decode.as_ref());
     if let Some(name) = decode.as_ref().and_then(|d| d.from_start()) {
-        let given = (asked.sidecar.as_ref())
-            .map_or_else(String::new, |s| format!(" --sidecar {}", s.display()));
-        info!(
-            "{}: decoding {name} from the start, as no current decode record gives it; \
-             `tickwave decode {} --record{given}` writes one",
-            path.display(),
-            path.display()
-        );
+        say_from_start(asked, name);
     }
     let anchors: Vec<String> = (table.anchors().iter())
         .map(|a| a.text(rec.channels()))
         .collect();
     let id = table.id().to_owned();
-    let ask = Ask::fold(table).width(asked.width).scale(asked.scale);
+    let ask = (size.apply(Ask::fold(table))).background(asked.background.unwrap_or_default());
     let cancel = AtomicBool::new(false);
     let folds = Folds::default();
     let scene = render_with(rec, &ask, decode, &cancel, &|a, folded, total| {
@@ -299,7 +434,7 @@ fn fold(
     drop(folds);
     let bytes = match format {
         Format::Svg => scene.svg()?.into_bytes(),
-        Format::Png => scene.png(colours)?,
+        Format::Png => size.png(&scene, colours)?,
     };
     match &asked.output {
         Some(o) => {
@@ -329,6 +464,12 @@ fn check_output(output: &Path, reads: [Option<&PathBuf>; 2]) -> Result<()> {
 /// Runs `tickwave render`.
 pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     let format = format_of(asked.format, asked.output.as_deref())?;
+    if let (Some(Background::Colour(_)), Some(_)) = (asked.background, asked.face) {
+        bail!(
+            "--face with a --background colour: a colour takes the ink that reads on it; leave out \
+             --face"
+        );
+    }
     let colours = match (format, asked.face) {
         (Format::Svg, Some(_)) => {
             bail!("--face is a PNG's: an SVG follows the reader's face, day or night")
@@ -336,17 +477,12 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
         (_, Some(Face::Night)) => Colours::Night,
         _ => Colours::Day,
     };
-    if !(asked.width.is_finite() && asked.width > 0.0) {
-        bail!("--width {}: a width in CSS px above 0", asked.width);
-    }
-    if !(asked.scale.is_finite() && asked.scale >= 0.25) {
-        bail!("--scale {}: device px a CSS px, at least 0.25", asked.scale);
-    }
+    let size = Size::of(asked.width, asked.scale, asked.dpi)?;
     let path = &asked.recording;
     if let Some(output) = &asked.output {
         check_output(output, [Some(path), asked.sidecar.as_ref()])?;
     }
-    let (mut file, _, footer) = crate::recording::read_footer(path)?;
+    let (mut file, _, footer) = crate::input::open(path)?;
     let sidecar = match &asked.sidecar {
         Some(s) => {
             let files = crate::sidecar::read_sidecar(s)?;
@@ -370,11 +506,26 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
             .with_context(|| format!("reading {}", s.display()))?,
         None => rec,
     };
+    let given = match &asked.decoders[..] {
+        [] => None,
+        given => Some(crate::decoders::recipe(registry, &footer.header, given)?),
+    };
+    let rec = match &given {
+        Some(recipe) => rec.with_analyses(recipe.to_tables())?,
+        None => rec,
+    };
+    // A citation of an item that one of the decoders given decodes.
+    let cites = |id: &str| {
+        let analyses = given.iter().flat_map(|r| &r.analyses);
+        analyses
+            .map(|a| a.id.as_str())
+            .any(|a| id.split('/').next() == Some(a))
+    };
     let rec = Arc::new(rec);
     if let Some(id) = &asked.persistence {
         let sidecar = sidecar.as_ref().map(|(s, files)| (*s, files));
         let table = table_of(path, &mut file, &footer, sidecar, &rec, id)?;
-        return fold(registry, &asked, &rec, table, format, colours);
+        return fold(registry, &asked, &rec, table, size, format, colours);
     }
     let tb = rec.timebase();
     // A sidecar that doesn't read stores no view: the whole recording and every channel.
@@ -392,6 +543,10 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
             }
             Window::Given(from..to, None)
         }
+        (None, Some(id)) if cites(id) => Window::Decoded {
+            sidecar: path.clone(),
+            id: id.clone(),
+        },
         (None, Some(id)) => {
             let given = sidecar.as_ref().map(|(s, files)| (*s, files));
             match annotation_of(path, &mut file, &footer, given, id)? {
@@ -440,19 +595,12 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     say_left_out(path, decode.as_ref());
     if let Some(d) = &mut decode {
         if let Some(name) = d.from_start() {
-            let given = (asked.sidecar.as_ref())
-                .map_or_else(String::new, |s| format!(" --sidecar {}", s.display()));
-            info!(
-                "{}: decoding {name} from the start, as no current decode record gives it; \
-                 `tickwave decode {} --record{given}` writes one",
-                path.display(),
-                path.display()
-            );
+            say_from_start(&asked, name);
         }
         d.run(&cancel)?;
     }
-    let (window, inset) = match window {
-        Window::Given(window, inset) => (window, inset),
+    let (window, over) = match window {
+        Window::Given(window, over) => (window, over),
         Window::Decoded { sidecar, id } => {
             let s = decoded_span(decode.as_ref(), &sidecar, &id)?;
             let window = inset_window(s.start, s.end, rec.length(), Pad::default());
@@ -463,19 +611,18 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     for stop in decode.iter().flat_map(|d| d.stops(window.end)) {
         warn!("{}: {stop}", path.display());
     }
-    let ask = Ask::new(window.clone(), channels)
-        .width(asked.width)
-        .scale(asked.scale)
+    let ask = size
+        .apply(Ask::new(window.clone(), channels))
+        .background(asked.background.unwrap_or_default())
         .oversample(asked.oversample)
         .overlays(asked.no_overlays.then(Vec::new))
         .values(match asked.values {
             Values::Whole => escapement_tickwave_render::Values::Whole,
             Values::Fit => escapement_tickwave_render::Values::Fit,
         });
-    // An inset's lane: the annotations inside this one.
-    let ask = match inset {
-        Some(s) => ask.inset(s.start, s.end, s.own),
-        None => ask,
+    let ask = match (over, &asked.annotation) {
+        (Some(s), Some(id)) => ask.annotation(id, s.start, s.end),
+        _ => ask,
     };
     let bars = Bars::default();
     let scene = render_with(&rec, &ask, decode, &cancel, &|row, done, total| {
@@ -484,7 +631,7 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     drop(bars);
     let bytes = match format {
         Format::Svg => scene.svg()?.into_bytes(),
-        Format::Png => scene.png(colours)?,
+        Format::Png => size.png(&scene, colours)?,
     };
     match &asked.output {
         Some(o) => {
@@ -523,6 +670,56 @@ mod tests {
             Format::Svg
         );
         assert!(format_of(None, Some(Path::new("a.jpg"))).is_err());
+    }
+
+    #[test]
+    fn a_width_draws_at_most_65536_device_pixels_across() {
+        let refusal = |width, scale, dpi| {
+            Size::of(width, scale, dpi)
+                .err()
+                .map(|e: anyhow::Error| e.to_string())
+        };
+        assert_eq!(refusal(Width::Px(32_768.0), None, None), None);
+        assert_eq!(
+            refusal(Width::Px(32_768.1), None, None).unwrap(),
+            "--width 32768.1 at --scale 2 is 65537 device pixels across, and render draws at most \
+             65536: give a smaller --width or --scale"
+        );
+        // An A0 poster's long side at 600 dpi is 28,087.
+        assert_eq!(refusal(Width::Mm(1189.0), None, Some(600.0)), None);
+        // 85 mm with two digits too many in its dpi.
+        assert_eq!(
+            refusal(Width::Mm(85.0), None, Some(30_000.0)).unwrap(),
+            "--width 85mm at --dpi 30000 is 100394 device pixels across, and render draws at most \
+             65536: give a smaller --width or --dpi"
+        );
+    }
+
+    #[test]
+    fn a_png_takes_at_most_2_to_the_29_device_pixels() {
+        let screen = Size::Screen {
+            px: 32_768.0,
+            scale: 2.0,
+        };
+        let paper = Size::Paper {
+            mm: 1189.0,
+            dpi: 600.0,
+        };
+        let refusal = |size: Size, px| size.held(px).err().map(|e| e.to_string());
+        assert_eq!(refusal(screen, (65_536, 8192)), None);
+        assert_eq!(
+            refusal(screen, (65_536, 8193)).unwrap(),
+            "--width 32768 at --scale 2 is a PNG of 65536 by 8193 device pixels, 536936448 in all, \
+             and render draws at most 536870912: draw an SVG, or give a smaller --width or --scale"
+        );
+        assert!(refusal(screen, (65_537, 8192)).is_some());
+        // An A0 sheet at 600 dpi.
+        assert_eq!(
+            refusal(paper, (28_087, 19_867)).unwrap(),
+            "--width 1189mm at --dpi 600 is a PNG of 28087 by 19867 device pixels, 558004429 in \
+             all, and render draws at most 536870912: draw an SVG, or give a smaller --width or \
+             --dpi"
+        );
     }
 
     #[test]
