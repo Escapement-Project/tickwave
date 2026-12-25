@@ -289,9 +289,12 @@ impl Session {
             .map(|e| {
                 let d = e.definition();
                 let ports: Vec<Json> = (d.ports.iter())
-                    .map(|p| json!({"name": p.name.as_ref(), "optional": p.optional, "about": p.about.as_deref()}))
+                    .map(|p| json!({"name": p.name.as_ref(), "called": p.called(), "optional": p.optional, "about": p.about.as_deref()}))
                     .collect();
-                json!({"name": d.name.as_ref(), "version": d.version, "label": e.label, "wire": d.wire_input().is_some(), "ports": ports})
+                let lines: Vec<Json> = (d.lines.iter())
+                    .map(|l| json!({"name": l.name, "counts": l.counts, "first": l.places().start}))
+                    .collect();
+                json!({"name": d.name.as_ref(), "version": d.version, "label": e.label, "wire": d.wire_input().is_some(), "ports": ports, "lines": lines})
             })
             .collect();
         let presets: Vec<&str> = (self.registry.presets.iter())

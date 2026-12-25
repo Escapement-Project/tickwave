@@ -378,7 +378,18 @@ export interface DecoderInfo {
   readonly version: number;
   readonly label: string;
   readonly wire: boolean;
-  readonly ports: readonly { readonly name: string; readonly optional: boolean; readonly about: string | null }[];
+  /** Each wire port. `called` is what a form calls it, both its names where it has two. */
+  readonly ports: readonly { readonly name: string; readonly called: string; readonly optional: boolean; readonly about: string | null }[];
+  /** Its runs of ports of which a binding gives the first few. */
+  readonly lines: readonly LinesInfo[];
+}
+
+/** A run of a decoder's ports, such as the data lines of a bus that comes in several widths: how many
+ * it takes, the fewest first, and the place of its first among the decoder's. */
+export interface LinesInfo {
+  readonly name: string;
+  readonly counts: readonly number[];
+  readonly first: number;
 }
 
 /** Where a span decoded for the List or the Text stands (`listSpan`): decoding it, with the share

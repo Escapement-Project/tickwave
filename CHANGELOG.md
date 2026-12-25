@@ -162,7 +162,8 @@ tickwave decodes SPI, in both viewers and in `tickwave decode`, on one data line
 It gives each transaction with its words on MOSI and MISO, or on all the lines at once, as serial
 flash sends them. It measures the clock mode from the data, or takes the one you give. Notes mark bits
 left over, a clock too short and one that pauses inside a word. Without a select, a pause of 8 clocks
-ends a run.
+ends a run. In its form, Data lines chooses how many there are, and Save waits until each has a
+channel.
 
 For Rust hosts, `LinesDecl::covering` and `check` say how many of a run of lines a form starts with
 and what the count chosen lacks, and `PortDecl::called` gives both of a port's names.
