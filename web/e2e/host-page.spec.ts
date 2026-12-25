@@ -227,3 +227,28 @@ test("in a shadow root, a reference finds its view, and a chart its table and it
   await page.locator("#cell").hover();
   await expect(page.locator("#c .tw-readout")).toContainText("1 MHz");
 });
+
+test("a chart whose drawing a framework took out draws again", async ({ page }) => {
+  await host(page, `<tickwave-chart id="c" src="/fixtures/figure1.chart.json"></tickwave-chart>`);
+  const chart = page.locator("#c");
+  await expect(chart.locator("svg.tw-plot path").first()).toBeAttached();
+  const height = () => chart.evaluate((c) => (c as HTMLElement).offsetHeight);
+  const was = await height();
+  await chart.evaluate((c) => c.replaceChildren());
+  await expect(chart.locator("svg.tw-plot path").first()).toBeAttached();
+  await expect.poll(height).toBe(was);
+});
+
+test("a chart takes a setting selected while it was off the page", async ({ page }) => {
+  await host(page, `<tickwave-chart id="c" src="/fixtures/figure1.chart.json" selected="1"></tickwave-chart>`);
+  const chart = page.locator("#c");
+  await expect(chart.locator(".tw-readout")).toContainText("1 MHz");
+  const next = await chart.evaluate(async (c) => {
+    const to = (c as unknown as { data: { x: { values: string[] } } }).data.x.values.find((x) => x !== "1")!;
+    c.remove();
+    c.setAttribute("selected", to);
+    document.body.append(c);
+    return to;
+  });
+  await expect(chart.locator(".tw-readout")).toContainText(next);
+});

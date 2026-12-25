@@ -232,6 +232,13 @@ export class TickwaveChart extends HTMLElement {
     takeEarly(this, (e) => this.#fail(e));
     const resize = new ResizeObserver(() => this.#draw());
     resize.observe(this);
+    // A framework that takes over a page the server rendered removes what it didn't put there.
+    const emptied = new MutationObserver(() => {
+      if (this.#svg?.parentNode === this) return;
+      this.#build();
+      this.#draw();
+    });
+    emptied.observe(this, { childList: true });
     // Shown once 60 % of it is, or, for a chart taller than the window, once it fills 60 % of the
     // window. isIntersecting alone is true at any share, the first report included.
     const seen = new IntersectionObserver(
@@ -260,6 +267,7 @@ export class TickwaveChart extends HTMLElement {
     addEventListener("beforeprint", print);
     this.#cleanups.push(
       () => resize.disconnect(),
+      () => emptied.disconnect(),
       () => seen.disconnect(),
       () => document.removeEventListener("pointerdown", outside),
       () => document.removeEventListener("keydown", escape),
@@ -296,8 +304,13 @@ export class TickwaveChart extends HTMLElement {
   }
 
   attributeChangedCallback(name: string, old: string | null, value: string | null): void {
-    // Before connectedCallback, an upgrade's attributes included: it reads them all.
-    if (!this.#connected || old === value) return;
+    if (old === value) return;
+    // Before connectedCallback, an upgrade's attributes included: it reads them all, but for the
+    // setting selected, which is taken with the data.
+    if (!this.#connected) {
+      if (name === "selected") this.#x = this.#indexOf(value);
+      return;
+    }
     if (name === "src") void this.#load();
     else if (name === "group") this.#join(value);
     else if (name === "selected") {
