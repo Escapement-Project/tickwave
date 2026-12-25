@@ -241,6 +241,9 @@ the names have more room, up to two fifths of the width, so an overlaid row's ke
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
 
+In the native viewer, the decoders you add to a merge before you save it go into the recording Save
+writes. They were lost, and nothing said so.
+
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.
 
