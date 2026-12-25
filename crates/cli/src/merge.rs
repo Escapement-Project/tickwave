@@ -19,7 +19,7 @@ use crate::recording::read_footer;
 use crate::sidecar::{
     read_sidecar, reported, resolve_bundled, resolve_sidecar, say_later_merged, sidecar_beside,
 };
-use crate::words::blocks;
+use crate::words::{channels_of, say_details, seconds, size};
 use crate::{Given, MergeArgs, TARGET, check, record};
 
 /// Merges the recordings `args` names with its settings, and opens the merge where it says to.
@@ -288,16 +288,16 @@ pub fn merge_files(
             info!(target: TARGET, "{note}");
         }
     }
-    let len = fs::metadata(output)?.len();
+    let h = &merged.header;
     info!(
         target: TARGET,
-        "{}: {:.2} MB, {} blocks, {} in {:.1} s",
+        "{}: {}, {}, {}",
         output.display(),
-        len as f64 / 1e6,
-        blocks(&merged.header),
-        merged.header.content_id,
-        started.elapsed().as_secs_f64()
+        channels_of(h),
+        seconds(h.length, h),
+        size(fs::metadata(output)?.len())
     );
+    say_details(output, h, started);
     if let Some(files) = &merged.sidecar {
         let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
         info!(target: TARGET, "its sidecar, beside it: {}", names.join(", "));

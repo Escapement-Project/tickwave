@@ -17,7 +17,7 @@
 
 [The Open page](https://escapement-project.github.io/tickwave/open.html) converts and merges in a browser too, on the same code. `tickwave help`, or `--help` after any command, lists the options.
 
-A command's status lines go to standard error with the time and a level in front, such as `2026-12-22T14:06:12.770716Z  INFO tickwave:`, and the examples here leave that out.
+A command's status lines go to standard error. With `-v`, each has the time and a level in front, such as `2026-12-22T14:06:12.770716Z  INFO tickwave:`, and a command that makes a recording also gives its blocks, its content id and how long it took.
 
 A command writes its output whole, or leaves what was there as it was. Where it replaces a file, it says so. It refuses to write to a file you have made read-only, to a file it reads, and to anything that isn't a file, such as `/dev/stdout`. `render` alone takes `-o -`, for standard output. Two commands can update the recording they read: `decode --record`, and `bundle` with that recording as its output. If another recording takes that one's place meanwhile, they stop and leave it alone.
 
@@ -58,10 +58,10 @@ tickwave convert saleae identify-swd/ --channel digital_3_0=SWCLK --channel digi
     --title identify-swd -o identify-swd.tickwave
 ```
 
-It reports the file it wrote, its size, its blocks and its content id:
+It reports the file it wrote: how many channels it holds, how long it is and its size.
 
 ```text
-identify-swd.tickwave: 0.00 MB, 2 blocks, blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697 in 0.0 s
+identify-swd.tickwave: 2 channels, 0.523583100 s, 5 kB
 ```
 
 An export's files can record different rates. A Logic MSO writes its analog files at the scope's rate, 25 MS/s say, beside digital files timestamped at 1 GHz. The recording then ticks at the fastest of the rates, and each analog channel's samples sit a whole number of ticks apart: 40 ticks at 25 MS/s. That needs the fastest rate to be a multiple of every other one. Where it isn't, the converter refuses the export and names both files. Convert them separately, then join the two recordings with `tickwave merge --align` ([Merging recordings](#merging-recordings)).
@@ -187,7 +187,7 @@ tickwave merge analyser.tickwave probe.tickwave -o both.tickwave
 ```
 
 ```text
-both.tickwave: 0.01 MB, 2 blocks, blake3:bf6d9b174fd87fdec0b2bd6811a2a82e032365ccc80a9d1e12da322df24115a9 in 0.0 s
+both.tickwave: 2 channels, 9.029020000 s, 9 kB
 ```
 
 `merge` puts several recordings on one time axis, such as a logic analyser's beside a probe's own stream from the same target. A capture goes through `tickwave convert` first. Every channel of every recording goes in, in order, under its own name, and a channel whose name an earlier recording took is named after its file as well, as `probe/CLK`.
@@ -671,7 +671,7 @@ tickwave repair identify-swd.cut.tickwave -o identify-swd.tickwave
 ```
 
 ```text
-identify-swd.tickwave: 2868 of 3000 bytes kept, 12 blocks to 0.381306210 s, blake3:fc7977ba429b8b9f5fcadfec048ace6eb58e8ff8310f229e0c388be9f9c537cd
+identify-swd.tickwave: 2868 of 3000 bytes kept, to 0.381306210 s
 ```
 
 A recorder that flushes notes, after each flush, the time up to which every channel's data is in the file. Where the file holds such a note, repair keeps every channel to the latest one. Otherwise it keeps each channel's blocks up to its last whole one, and the capture ends where the latest of those ends. The two channels a derived channel is computed from then keep only the samples both hold, and repair says how many it leaves out. Either way, what came after was lost with the rest of the file. Repair then writes the index and the footer, and writes the copy to `-o`. If the recorder generated annotations, each generator's file goes beside the copy, as `<name>.<generator>.jsonl`. A finished recording is refused, since there's nothing to repair. So is one with a channel moved or trimmed: convert it again from its capture.
@@ -687,7 +687,7 @@ tickwave recut energy.tickwave -o energy.recut.tickwave
 ```
 
 ```text
-energy.recut.tickwave: 0.01 MB from 0.02 MB, 5 blocks, blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326 in 0.0 s
+energy.recut.tickwave: 14 kB from 18 kB
 ```
 
 `tickwave info` counts 24 blocks of 13 to 360 bytes in the original and 5 of 21 to 530 bytes in the copy, 18 KB against 14 KB.

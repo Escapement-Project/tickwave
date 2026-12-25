@@ -15,6 +15,45 @@ fn tickwave(args: &[OsString]) -> (i32, String) {
     )
 }
 
+/// A conversion says in one line what it made, and what it left out as a warning. `-v`, wherever it
+/// stands, gives each line its time and level, and adds the blocks and the content id.
+#[test]
+fn a_run_says_what_it_made_and_with_v_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let dump = dir.path().join("a.vcd");
+    let text = "$timescale 1 ns $end\n$scope module t $end\n$var wire 1 a c $end\n\
+                $var real 64 ! r $end\n$upscope $end\n$enddefinitions $end\n#0\n0a\nr1.5 !\n\
+                #10\n1a\n";
+    std::fs::write(&dump, text).unwrap();
+    let run = |n: usize, before: &[&str], after: &[&str]| {
+        let out = dir.path().join(format!("{n}.tickwave"));
+        let mut args: Vec<OsString> = before.iter().map(Into::into).collect();
+        args.extend(["convert".into(), "vcd".into(), dump.clone().into()]);
+        args.extend(["-o".into(), out.clone().into()]);
+        args.extend(after.iter().map(Into::into));
+        let (code, err) = tickwave(&args);
+        assert_eq!(code, 0, "{err}");
+        (format!("{}: ", out.display()), err)
+    };
+    let (out, err) = run(0, &[], &[]);
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 2, "{err}");
+    assert!(lines[0].starts_with("Warning: left out t.r: "), "{err}");
+    let made = lines[1].strip_prefix(&out).unwrap();
+    assert!(made.starts_with("1 channel, 0.000000011 s, "), "{err}");
+    for (n, before, after) in [(1, &["-v"][..], &[][..]), (2, &[], &["--verbose"])] {
+        let (out, err) = run(n, before, after);
+        for said in [
+            " WARN tickwave: left out t.r: ".to_owned(),
+            format!(" INFO tickwave: {out}1 channel, "),
+            format!("DEBUG tickwave: {out}1 blocks, blake3:"),
+        ] {
+            assert!(err.contains(&said), "{said}: {err}");
+        }
+        assert!(err.lines().all(|line| line.starts_with("20")), "{err}");
+    }
+}
+
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }

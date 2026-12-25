@@ -696,6 +696,11 @@ longer leaves a `tickwave-….partial` beside its output.
 <command> --help` has the rest, wrapped to the terminal, and no longer leaves options such as `-o`
 and `--title` unexplained. `-h` after a command gives a summary.
 
+A conversion, a merge, a `repair` or a `recut` says in one line what it made: how many channels, how
+long, and the file's size. No command's lines have the time, `INFO` and the program's name in front,
+and a line that warns starts with "Warning:". `-v` or `--verbose` puts them back, and adds the
+blocks, the content id and how long it took. Standard output is as it was.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

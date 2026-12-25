@@ -13,7 +13,7 @@ use tracing::info;
 use crate::TARGET;
 use crate::input::{READS_RECORDINGS, needs_recording};
 use crate::output::say_replaced;
-use crate::words::{Rewritten, blocks};
+use crate::words::{Rewritten, say_details, size};
 
 pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<()> {
     let len = fs::metadata(input)
@@ -47,14 +47,12 @@ pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<
     }
     info!(
         target: TARGET,
-        "{}: {:.2} MB from {:.2} MB, {} blocks, {} in {:.1} s",
+        "{}: {} from {}",
         output.display(),
-        fs::metadata(output)?.len() as f64 / 1e6,
-        len as f64 / 1e6,
-        blocks(&recut.header),
-        recut.header.content_id,
-        started.elapsed().as_secs_f64()
+        size(fs::metadata(output)?.len()),
+        size(len)
     );
+    say_details(output, &recut.header, started);
     Ok(())
 }
 

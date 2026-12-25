@@ -13,11 +13,11 @@ use escapement_tickwave_import::convert::{self, Settings};
 use escapement_tickwave_import::input::{Input, map};
 use escapement_tickwave_import::saleae::{self, SampleRate};
 use escapement_tickwave_import::sigrok::Skipped;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::output::{check, write_atomically};
 use crate::progress::Bars;
-use crate::words::blocks;
+use crate::words::{channels_of, say_details, seconds, size};
 use crate::{Common, Source, TARGET};
 
 /// Converts the capture `from` names, and opens the recording where it says to.
@@ -151,20 +151,20 @@ pub fn convert(
     report_rate(&converted.header);
     for (name, bits) in &converted.codes {
         match bits {
-            Some(bits) => info!(target: TARGET, "{name}: {bits}-bit codes"),
-            None => info!(target: TARGET, "{name}: no exact codes, stored as f32"),
+            Some(bits) => debug!(target: TARGET, "{name}: {bits}-bit codes"),
+            None => debug!(target: TARGET, "{name}: no exact codes, stored as f32"),
         }
     }
-    let len = fs::metadata(output)?.len();
+    let h = &converted.header;
     info!(
         target: TARGET,
-        "{}: {:.2} MB, {} blocks, {} in {:.1} s",
+        "{}: {}, {}, {}",
         output.display(),
-        len as f64 / 1e6,
-        blocks(&converted.header),
-        converted.header.content_id,
-        started.elapsed().as_secs_f64()
+        channels_of(h),
+        seconds(h.length, h),
+        size(fs::metadata(output)?.len())
     );
+    say_details(output, h, started);
     Ok(())
 }
 

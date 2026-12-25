@@ -1,10 +1,13 @@
 //! What several commands say of a recording, in the same words.
 
+use std::path::Path;
+use std::time::Instant;
+
 use escapement_tickwave_format::header::{Header, SourceHeader};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_import::drift;
 use escapement_tickwave_view::readouts::{finest_step, tick_place};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::TARGET;
 
@@ -65,6 +68,37 @@ fn seconds_at(ticks: i64, timebase: Ratio, sources: &[SourceHeader]) -> String {
             width = p as usize
         ),
     }
+}
+
+/// `bytes` as a line says a file's size: "867 bytes", "9 kB", "2.9 MB".
+pub fn size(bytes: u64) -> String {
+    match bytes as f64 {
+        n if n < 1e3 => format!("{bytes} bytes"),
+        n if n < 999.5e3 => format!("{:.0} kB", n / 1e3),
+        n if n < 999.95e6 => format!("{:.1} MB", n / 1e6),
+        n => format!("{:.1} GB", n / 1e9),
+    }
+}
+
+/// How many channels a recording has, derived ones among them.
+pub fn channels_of(h: &Header) -> String {
+    match h.channels.len() + h.derived.len() {
+        1 => "1 channel".into(),
+        n => format!("{n} channels"),
+    }
+}
+
+/// Says, with --verbose, what `tickwave info` would of the recording written at `path`, and the
+/// time that took since `started`.
+pub fn say_details(path: &Path, h: &Header, started: Instant) {
+    debug!(
+        target: TARGET,
+        "{}: {} blocks, {} in {:.1} s",
+        path.display(),
+        blocks(h),
+        h.content_id,
+        started.elapsed().as_secs_f64()
+    );
 }
 
 /// The recording each source of a merged one came from: what to call it, and its number as `merge`
@@ -170,6 +204,28 @@ impl Rewritten {
                 "left out what the bundled hand-written file holds: {}",
                 listed(&self.hand_written)
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_size_takes_the_unit_it_reads_shortest_in() {
+        for (bytes, said) in [
+            (0, "0 bytes"),
+            (999, "999 bytes"),
+            (1_000, "1 kB"),
+            (18_376, "18 kB"),
+            (999_499, "999 kB"),
+            (999_500, "1.0 MB"),
+            (2_940_000, "2.9 MB"),
+            (999_949_999, "999.9 MB"),
+            (999_950_000, "1.0 GB"),
+        ] {
+            assert_eq!(size(bytes), said);
         }
     }
 }

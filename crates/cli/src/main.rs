@@ -39,15 +39,19 @@ use escapement_tickwave_import::merge::{Anchor, check_mark, parse_stretch};
 use escapement_tickwave_import::saleae::SampleRate;
 use escapement_tickwave_import::shape::{bare_ticks, check_time};
 use tracing_indicatif::IndicatifLayer;
-use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::Layer;
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::fmt::format::Writer;
+use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
 use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
 /// The most `--block-kib` takes: the writer's largest block size target, in KiB.
 const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
 
-/// The target the commands' lines are logged under, which each line prints: `INFO tickwave: …`,
-/// whichever file logs it.
+/// The target the commands' lines are logged under, which each line prints with --verbose:
+/// `INFO tickwave: …`, whichever file logs it.
 const TARGET: &str = "tickwave";
 
 /// An example of each command, in the order the first page of help lists them.
@@ -85,6 +89,10 @@ struct Cli {
     /// more is refused.
     #[arg(long, global = true, default_value_t = 64, value_name = "MIB")]
     max_decoded_mib: u16,
+    /// Say more on standard error: the time and level of each line, and of a recording made, its
+    /// blocks, its content id and how long it took.
+    #[arg(short, long, global = true)]
+    verbose: bool,
 }
 
 #[derive(Subcommand)]
@@ -977,23 +985,57 @@ impl std::fmt::Display for Exit {
 impl std::error::Error for Exit {}
 
 fn run() -> Result<()> {
-    let indicatif = IndicatifLayer::new();
-    tracing_subscriber::registry()
-        .with(LevelFilter::INFO)
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(indicatif.get_stderr_writer())
-                // Colour only for a person at a terminal: a pipe, a log or CI takes the codes as text.
-                .with_ansi(
-                    std::io::stderr().is_terminal()
-                        && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
-                ),
-        )
-        .with(indicatif)
-        .init();
     let cli = Cli::parse();
+    say_status(cli.verbose);
     interrupt::watch();
     execute(cli.command, usize::from(cli.max_decoded_mib) << 20)
+}
+
+/// Has the lines and the progress bars of a command go to standard error: each line as it reads, or
+/// where `verbose`, with its time, level and target, the debug lines of this program among them.
+fn say_status(verbose: bool) {
+    let indicatif = IndicatifLayer::new();
+    let lines = tracing_subscriber::fmt::layer()
+        .with_writer(indicatif.get_stderr_writer())
+        // Colour only for a person at a terminal: a pipe, a log or CI takes the codes as text.
+        .with_ansi(
+            std::io::stderr().is_terminal()
+                && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+        );
+    let (lines, own) = match verbose {
+        true => (lines.boxed(), LevelFilter::DEBUG),
+        false => (lines.event_format(Plain).boxed(), LevelFilter::INFO),
+    };
+    let shown = Targets::new()
+        .with_default(LevelFilter::INFO)
+        .with_target(TARGET, own);
+    tracing_subscriber::registry()
+        .with(shown)
+        .with(lines)
+        .with(indicatif)
+        .init();
+}
+
+/// A line as it reads, after "Warning: " where it is one.
+struct Plain;
+
+impl<S, N> FormatEvent<S, N> for Plain
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+    N: for<'a> FormatFields<'a> + 'static,
+{
+    fn format_event(
+        &self,
+        context: &FmtContext<'_, S, N>,
+        mut writer: Writer<'_>,
+        event: &tracing::Event<'_>,
+    ) -> std::fmt::Result {
+        if *event.metadata().level() <= tracing::Level::WARN {
+            writer.write_str("Warning: ")?;
+        }
+        context.format_fields(writer.by_ref(), event)?;
+        writeln!(writer)
+    }
 }
 
 /// Runs `command`, decoding at most `max` bytes from one frame.
@@ -1102,7 +1144,7 @@ mod tests {
             .to_string();
         let long: Vec<&str> = page.lines().filter(|l| l.chars().count() > 80).collect();
         assert!(long.is_empty(), "{long:#?}");
-        assert!(page.lines().count() <= 48, "{page}");
+        assert!(page.lines().count() <= 50, "{page}");
         let mut shown: Vec<String> = Vec::new();
         for line in page.lines().filter_map(|l| l.strip_prefix("  tickwave ")) {
             let args = std::iter::once("tickwave").chain(line.split_whitespace());
