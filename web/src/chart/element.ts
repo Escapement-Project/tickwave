@@ -5,6 +5,7 @@ import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/d
 import { escapeHtml } from "../escape.ts";
 import { browserKey } from "../keys.ts";
 import { onFaceChange, onFontsLoaded, reducedMotion } from "../face.ts";
+import { around, byId, takeEarly } from "../host.ts";
 import { normalise } from "../palette.ts";
 import { CITE, pointTokens, type CitedPoint, type CitedSetting, type Citing } from "./cite.ts";
 import { parseChart, type ChartData, type Evidence, type Pattern, type Series } from "./data.ts";
@@ -86,10 +87,18 @@ interface Pointed {
   readonly evidence: Evidence;
 }
 
-let styled = false;
-function addStyle(): void {
-  if (styled) return;
-  styled = true;
+const styled = new WeakSet<Node>();
+/** Gives the chart's rules to the tree it stands in, once each. */
+function addStyle(tree: Node): void {
+  if (styled.has(tree)) return;
+  styled.add(tree);
+  // Not a <style>, which a framework that renders into the root would take out.
+  if (tree instanceof ShadowRoot) {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(CSS);
+    tree.adoptedStyleSheets = [sheet, ...tree.adoptedStyleSheets];
+    return;
+  }
   const style = document.createElement("style");
   style.dataset.tickwaveChart = "";
   style.textContent = CSS;
@@ -214,21 +223,22 @@ export class TickwaveChart extends HTMLElement {
 
   connectedCallback(): void {
     this.#connected = true;
-    addStyle();
+    addStyle(this.getRootNode());
     if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
     this.setAttribute("role", "group");
     this.setAttribute("aria-roledescription", "chart");
     this.#name();
     this.#build();
-    // `data` set on the element before this class defined it is an own property that hides the
-    // setter: take it through the setter.
-    if (Object.hasOwn(this, "data")) {
-      const value = (this as { data?: unknown }).data;
-      delete (this as { data?: unknown }).data;
-      this.data = value;
-    }
+    takeEarly(this, (e) => this.#fail(e));
     const resize = new ResizeObserver(() => this.#draw());
     resize.observe(this);
+    // A framework that takes over a page the server rendered removes what it didn't put there.
+    const emptied = new MutationObserver(() => {
+      if (this.#svg?.parentNode === this) return;
+      this.#build();
+      this.#draw();
+    });
+    emptied.observe(this, { childList: true });
     // Shown once 60 % of it is, or, for a chart taller than the window, once it fills 60 % of the
     // window. isIntersecting alone is true at any share, the first report included.
     const seen = new IntersectionObserver(
@@ -257,6 +267,7 @@ export class TickwaveChart extends HTMLElement {
     addEventListener("beforeprint", print);
     this.#cleanups.push(
       () => resize.disconnect(),
+      () => emptied.disconnect(),
       () => seen.disconnect(),
       () => document.removeEventListener("pointerdown", outside),
       () => document.removeEventListener("keydown", escape),
@@ -293,8 +304,13 @@ export class TickwaveChart extends HTMLElement {
   }
 
   attributeChangedCallback(name: string, old: string | null, value: string | null): void {
-    // Before connectedCallback, an upgrade's attributes included: it reads them all.
-    if (!this.#connected || old === value) return;
+    if (old === value) return;
+    // Before connectedCallback, an upgrade's attributes included: it reads them all, but for the
+    // setting selected, which is taken with the data.
+    if (!this.#connected) {
+      if (name === "selected") this.#x = this.#indexOf(value);
+      return;
+    }
     if (name === "src") void this.#load();
     else if (name === "group") this.#join(value);
     else if (name === "selected") {
@@ -503,11 +519,15 @@ export class TickwaveChart extends HTMLElement {
     if (!src || src === this.#loadedSrc) return;
     this.#loadedSrc = src;
     try {
-      const response = await fetch(new URL(src, document.baseURI));
+      const url = new URL(src, document.baseURI);
+      const response = await fetch(url).catch((e: unknown) => {
+        // In a view's words: the browser's own name no file.
+        throw new Error(`${src}: no answer from ${url.host || "the server"}`, { cause: e });
+      });
       if (!response.ok) throw new Error(`${src}: HTTP ${response.status}`);
       const json: unknown = await response.json();
       if (this.#loadedSrc !== src) return;
-      this.#base = response.url || new URL(src, document.baseURI).href;
+      this.#base = response.url || url.href;
       this.#take(() => parseChart(json));
     } catch (e) {
       if (this.#loadedSrc !== src) return;
@@ -627,7 +647,7 @@ export class TickwaveChart extends HTMLElement {
       ink: paints("var(--ink, CanvasText)"),
       captureWidth: parseFloat(token("--capture-width", "1.5")) || 1.5,
       captureOpacity: opacity(token("--capture-opacity", "60%")),
-      fontText: token("--font-text", "system-ui, sans-serif"),
+      fontText: token("--font-text", style.fontFamily),
     };
     const c = this.#colours;
     this.#tokens = JSON.stringify([Object.values(dashes), c.captureWidth, c.captureOpacity, c.fontText]);
@@ -1132,7 +1152,7 @@ export class TickwaveChart extends HTMLElement {
       annotation: evidence.annotation,
     };
     const go = this.dispatchEvent(new CustomEvent("tickwave-evidence", { bubbles: true, composed: true, cancelable: true, detail }));
-    const view = [...document.querySelectorAll("tickwave-view")].find((v) => {
+    const view = around(this, "tickwave-view").find((v) => {
       const src = v.getAttribute("src");
       return src !== null && new URL(src, document.baseURI).href === recording;
     }) as (HTMLElement & { reveal(id: string): Promise<void> }) | undefined;
@@ -1199,8 +1219,7 @@ export class TickwaveChart extends HTMLElement {
    * `data-ref`, or the focus on one, picks what it names. A mouse leaving the table, or the focus,
    * lets the pick go; a finger lifting doesn't. The table's cells stay out of the tab order. */
   #bindTable(): void {
-    const id = this.getAttribute("table");
-    const table = this.#connected && id ? document.getElementById(id) : null;
+    const table = this.#connected ? byId(this, this.getAttribute("table")) : null;
     if (table === this.#table) return;
     this.#unbindTable();
     if (!table) return;

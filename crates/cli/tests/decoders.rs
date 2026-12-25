@@ -151,6 +151,19 @@ fn a_channel_left_out_is_found_by_its_name() {
     );
 }
 
+/// JTAG over cJTAG reads cJTAG's clocks, named or not, and takes no channel as its own.
+#[test]
+fn jtag_after_cjtag_reads_what_cjtag_gives() {
+    let capture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/decoders/cjtag.tickwave"
+    );
+    let decoded = |jtag: &str| succeeds(&["decode", capture, "-d", "cjtag", "-d", jtag]).0;
+    let given = decoded("jtag:clocks=cjtag");
+    assert!(given.contains("jtag/"), "{given}");
+    assert_eq!(decoded("jtag"), given);
+}
+
 #[test]
 fn a_given_decoder_that_cannot_run_is_refused_with_what_to_type() {
     let dir = tempfile::tempdir().unwrap();

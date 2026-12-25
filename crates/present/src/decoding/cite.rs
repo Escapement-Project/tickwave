@@ -459,9 +459,9 @@ impl Running {
             Some(_) => None,
             None => Some(Cited::Missing(
                 if record {
-                    "deriving it from the decode record found no item at it"
+                    "decoding from the decode record finds no item there"
                 } else {
-                    "reading its span again found no item at it"
+                    "the decoder finds no item there"
                 }
                 .into(),
             )),
@@ -521,7 +521,7 @@ impl Running {
             None => {}
         }
         if started_past(&self.host, a, id.anchor.saturating_add(1)) {
-            return Cited::Missing("the pass with these settings decoded no item at it".into());
+            return Cited::Missing("the decoder finds no item there with these settings".into());
         }
         let why = self.recorded(k);
         let why = why.strip_prefix("decode record: ").unwrap_or(&why);

@@ -347,6 +347,9 @@ export class TickwaveView extends TickwaveElement {
   #annotationsText: string | null = null;
   /** The stored view's span applied, by recording and span, so it sets the window once. */
   #storedSpanAt = "";
+  /** Where the view stood as the recording opened, by itself or at the stored span: null once the
+   * page has set a window. */
+  #opened: { start: number; end: number } | null = null;
   /** The stored view the facts count channels by, by recording and sidecar (`#storedKey`): what a
    * collapsed view read of it, or a load's sidecar declared. Settled once that read is done,
    * failed or not; the facts wait for it. */
@@ -616,6 +619,7 @@ export class TickwaveView extends TickwaveElement {
       decode: () => this.#decoding.decode,
       shaped: () => this.#editor.shaped.length > 0,
       shownName: (name) => this.#plot.shownName({ name }),
+      fitKey: () => this.#fitKey(),
       timelineKey: () => {
         this.#keyShown = null;
         this.#renderKey();
@@ -723,7 +727,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set open(v: boolean) {
-    this.toggleAttribute("open", v);
+    this.toggleAttribute("open", !!v);
   }
 
   /** The `values` attribute: `"fit"` keeps each analog row's values fitted. Null removes it. */
@@ -732,8 +736,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set values(v: string | null) {
-    if (v === null) this.removeAttribute("values");
-    else this.setAttribute("values", v);
+    this.reflect("values", v);
   }
 
   /**
@@ -753,8 +756,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set persistence(v: string | null) {
-    if (v === null) this.removeAttribute("persistence");
-    else this.setAttribute("persistence", v);
+    this.reflect("persistence", v);
   }
 
   /** The persistence views the sidecar declares that hold to the rules, in file order, each its id
@@ -764,9 +766,14 @@ export class TickwaveView extends TickwaveElement {
     return tables.map((t) => ({ id: t.id, label: tableLabel(t, (name) => this.#plot.shownName({ name })) }));
   }
 
-  /** The visible span in ticks. */
+  /** The visible span in ticks. Setting it, to a span or as the attribute gives one, sets the
+   * `window` attribute. */
   get window(): { start: number; end: number } {
     return { ...this.#plot.target };
+  }
+
+  set window(v: string | { readonly start: number; readonly end: number } | null) {
+    this.reflect("window", typeof v === "object" ? v && `${Math.round(v.start)} ${Math.round(v.end)}` : v);
   }
 
   /** Cursors A and B in ticks; null where one is not placed. */
@@ -790,7 +797,8 @@ export class TickwaveView extends TickwaveElement {
     return this.#annotationsText;
   }
 
-  set annotationsText(text: string | null) {
+  set annotationsText(v: string | null) {
+    const text = v ?? null;
     if (text === this.#annotationsText) return;
     this.#annotationsText = text;
     this.#plot.keepLane = text !== null || this.#laneKept;
@@ -808,7 +816,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set shaping(v: boolean) {
-    this.toggleAttribute("shaping", v);
+    this.toggleAttribute("shaping", !!v);
   }
 
   /**
@@ -822,7 +830,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set shape(v: Record<string, ChannelShape>) {
-    this.#editor.shape = v;
+    this.#editor.shape = v ?? {};
   }
 
   /**
@@ -864,7 +872,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set groups(v: readonly ChannelGroup[]) {
-    this.#editor.groups = v;
+    this.#editor.groups = v ?? [];
   }
 
   /** Each group's alignment, by its name: the ticks every channel in it is moved by, positive later,
@@ -874,7 +882,7 @@ export class TickwaveView extends TickwaveElement {
   }
 
   set aligns(v: Record<string, number>) {
-    this.#editor.aligns = v;
+    this.#editor.aligns = v ?? {};
   }
 
   /** The annotations again, from the text or the file, over the recording already shown. */
@@ -936,7 +944,7 @@ export class TickwaveView extends TickwaveElement {
     const src = this.getAttribute("src");
     this.showsRecording(open ? src : null);
     const annotations = this.getAttribute("annotations");
-    const key = src ? `${src}\n${annotations ?? ""}` : "";
+    const key = this.#askedNow();
     // Another recording or sidecar starts without the last one's notice, collapsed or not. The
     // next Open loads it afresh, so a sidecar's problems come back with it.
     if (key !== this.#askedKey) {
@@ -1028,6 +1036,18 @@ export class TickwaveView extends TickwaveElement {
       return;
     }
     this.#apply();
+  }
+
+  /** Whether the view stands where it opened: neither the page nor the reader has moved it. */
+  get #unmoved(): boolean {
+    const { start, end } = this.#plot.target;
+    return this.#opened !== null && start === this.#opened.start && end === this.#opened.end;
+  }
+
+  /** The recording and the sidecar the attributes name; empty for no recording. */
+  #askedNow(): string {
+    const src = this.getAttribute("src");
+    return src ? `${src}\n${this.getAttribute("annotations") ?? ""}` : "";
   }
 
   /** A collapsed view on screen fetches its recording's head, and only that. */
@@ -1213,14 +1233,23 @@ export class TickwaveView extends TickwaveElement {
     const fresh = recordingKey !== this.#recordingKey;
     if (fresh) {
       this.#recordingKey = recordingKey;
+      const other = l.src.href !== this.#shownSrc;
+      const was = this.window;
+      const whole = other || (was.start <= this.#start() && was.end >= this.#extent());
+      const unmoved = other || this.#unmoved;
       const rows = `${l.src.href}\n${[...opened.indices].sort((a, b) => a - b).join(" ")}`;
       this.#plot.setRecording(l.source, l.info, indices);
-      // The same rows in another order, as a move up or down makes, or with the hidden ones under
-      // them: the view keeps its place.
-      if (rows !== this.#rowSet) this.#plot.view = { start: this.#start(), end: this.#extent() };
+      // Other rows keep the view's place, but for one of the whole recording, which follows how far
+      // they reach. The same rows in another order, as a move up or down makes, or with the hidden
+      // ones under them, change nothing.
+      if (rows !== this.#rowSet) {
+        this.#plot.view = whole ? { start: this.#start(), end: this.#extent() } : this.#clamped(was);
+        if (unmoved) this.#opened = this.window;
+      }
       this.#rowSet = rows;
       this.#readout.measureFirstDigital();
-      if (l.src.href !== this.#shownSrc) {
+      if (other) {
+        this.#storedSpanAt = "";
         // A panel opened while the first one loads stays.
         if (this.#shownSrc !== "") this.#panel.reset();
         this.#shownSrc = l.src.href;
@@ -1246,6 +1275,7 @@ export class TickwaveView extends TickwaveElement {
     const w = this.getAttribute("window");
     if (w !== this.#windowAttr) {
       this.#windowAttr = w;
+      if (w === null) this.#opened = this.window;
       const spec = parseWindow(w);
       let problem = spec === null && w?.trim() ? unreadWindow(w) : null;
       if (spec?.kind === "annotation") void this.show(spec.id);
@@ -1258,12 +1288,16 @@ export class TickwaveView extends TickwaveElement {
       }
       this.attributeProblem("window", problem);
     }
-    // The stored view's span, where the page gives no window: once a recording, as it opens.
+    // The stored view's span, where the page gives no window: as the recording opens, and not once
+    // the page or the reader has moved the view.
     const stored = l.annotations.declared.view;
     const storedKey = `${l.src.href}\n${stored?.start ?? ""} ${stored?.end ?? ""}`;
     if (w === null && stored && (stored.start !== null || stored.end !== null) && storedKey !== this.#storedSpanAt) {
       this.#storedSpanAt = storedKey;
-      this.setWindow(stored.start ?? 0, stored.end ?? l.info.length);
+      if (this.#unmoved) {
+        this.#showTicks(stored.start ?? 0, stored.end ?? l.info.length);
+        this.#opened = this.window;
+      }
     }
     const pending = this.#pendingWindow;
     if (pending) this.#showTicks(pending[0], pending[1]);
@@ -1294,8 +1328,8 @@ export class TickwaveView extends TickwaveElement {
     return this.#decoding.recipe;
   }
 
-  set recipe(text: string) {
-    this.#decoding.recipe = text;
+  set recipe(text: string | null) {
+    if (text !== null && text !== undefined) this.#decoding.recipe = text;
   }
 
   [ALIAS](id: string): Promise<AliasState | null> {
@@ -1356,7 +1390,7 @@ export class TickwaveView extends TickwaveElement {
    * or null, with why in the panel, where the citation names none. Set before the decode binds, it
    * applies once it has. */
   set selectedItem(item: string | { readonly citation: string } | null) {
-    this.#decoding.selectedItem = item;
+    this.#decoding.selectedItem = item ?? null;
   }
 
   /**
@@ -1759,7 +1793,9 @@ export class TickwaveView extends TickwaveElement {
   }
 
   #showTicks(start: number | TimeSpec, end: number | TimeSpec): void {
-    const info = this.#loaded?.info;
+    this.#opened = null;
+    // A recording just set is taken up in a microtask: until then the last one is loaded.
+    const info = this.#askedKey === this.#askedNow() ? this.#loaded?.info : undefined;
     if (!info) {
       this.#pendingWindow = [start, end];
       return;

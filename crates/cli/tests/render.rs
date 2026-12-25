@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::header::{
@@ -26,6 +26,19 @@ const FIXTURE: &str = "testdata/decoders/swd-wait-runs.tickwave";
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The recording at `path`, from the repository's root, in a folder of its own: with no sidecar
+/// beside it, which `render` would take.
+fn alone(path: &str) -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("render-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&folder).unwrap();
+    let from = root().join(path);
+    let to = folder.join(from.file_name().unwrap());
+    std::fs::copy(from, &to).unwrap();
+    to
 }
 
 fn recording(path: &Path) -> Recording {
@@ -105,7 +118,7 @@ fn same(got: String, want: &str) {
 /// The fixture's SWCLK and SWDIO, written again at `path` with a third channel, EXTRA, an edge
 /// every 100,000 ticks, which no SWD item names.
 fn with_extra(path: &Path) {
-    let src = open(&root().join(FIXTURE));
+    let src = open(&alone(FIXTURE));
     let len = src.length();
     let never = AtomicBool::new(false);
     let mut edges: Vec<(i64, usize)> = (1..10).map(|k| (k * 100_000, 2)).collect();
@@ -155,7 +168,9 @@ fn fixture() -> Fixture {
     let rec = dir.path().join("swd.tickwave");
     with_extra(&rec);
     let id = open(&rec).content_id().unwrap();
-    let sidecar = dir.path().join("swd.annotations.toml");
+    // Not beside the recording, where `render` would take it unasked.
+    let sidecar = dir.path().join("given").join("swd.annotations.toml");
+    std::fs::create_dir(dir.path().join("given")).unwrap();
     std::fs::write(
         &sidecar,
         format!(
@@ -546,6 +561,10 @@ fn what_render_refuses_it_says() {
         ),
         (vec!["--window", "2000..1000"], "ends before it starts"),
         (vec!["--window", "5..5"], "holds no time"),
+        (
+            vec!["--window", "600s..700s"],
+            "none of the recording is in it. It runs from 0 to",
+        ),
         (vec!["--window", "5ns..5ns"], "holds no time"),
         (
             vec!["--window", "1..2ms"],
@@ -763,7 +782,7 @@ fn rails(dir: &Path) -> (PathBuf, PathBuf) {
         format!("{text}\n[view]\ncolour = [\"#d9480f\", \"#ff8a50\"]\n"),
     )
     .unwrap();
-    (fixtures.join("overlaid.tickwave"), sidecar)
+    (alone("web/fixtures/overlaid.tickwave"), sidecar)
 }
 
 /// `tickwave render` of `rec`'s whole length with `args`; its SVG, or its error.
@@ -805,11 +824,76 @@ fn a_sidecar_given_draws_its_overlays_and_stored_colour_without_an_annotation() 
     same(got.unwrap(), &want);
 }
 
+/// The one beside a recording by its name is taken by itself, as `open` takes it, and said; one
+/// that is given wins over it, and a capture, whose recording a sidecar names, takes none.
+#[test]
+fn a_sidecar_beside_the_recording_is_drawn_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let (kept, sidecar) = rails(dir.path());
+    let path = dir.path().join("overlaid.tickwave");
+    std::fs::copy(kept, &path).unwrap();
+    let given = |file: &Path| render_all(&path, 40_000, &["--sidecar", file.to_str().unwrap()]);
+    let beside = render_all(&path, 40_000, &[]).unwrap();
+    assert!(beside.contains("I / P"));
+    same(beside, &given(&sidecar).unwrap());
+    let out = dir.path().join("said.svg");
+    let (ok, _, said) = tickwave(&[
+        "render",
+        path.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+    ]);
+    assert!(ok && said.contains("overlaid.annotations.toml"), "{said}");
+
+    let plain = dir.path().join("plain.toml");
+    let text = std::fs::read_to_string(&sidecar).unwrap();
+    std::fs::write(&plain, text.split("[[overlay]]").next().unwrap()).unwrap();
+    assert!(!given(&plain).unwrap().contains("I / P"));
+
+    let capture = dir.path().join("wire.vcd");
+    let vcd =
+        "$timescale 1 ns $end\n$var wire 1 ! a $end\n$enddefinitions $end\n#0\n0!\n#5\n1!\n#9\n";
+    std::fs::write(&capture, vcd).unwrap();
+    std::fs::write(dir.path().join("wire.annotations.toml"), &text).unwrap();
+    let (ok, _, err) = tickwave(&["render", capture.to_str().unwrap()]);
+    assert!(ok, "{err}");
+}
+
+/// One beside the recording never keeps it from being drawn: what resolves of it is, and the rest
+/// is said. Of one for another recording, that is all.
+#[test]
+fn a_sidecar_beside_the_recording_with_a_problem_leaves_that_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let (kept, sidecar) = rails(dir.path());
+    let path = dir.path().join("overlaid.tickwave");
+    std::fs::copy(kept, &path).unwrap();
+    let text = std::fs::read_to_string(&sidecar).unwrap();
+    let lost = "\n[[annotation]]\nid = \"lost\"\nkind = \"note\"\nref = \"swd/read/1\"\n";
+    std::fs::write(&sidecar, format!("{text}{lost}")).unwrap();
+    let render = |recording: &Path| tickwave(&["render", recording.to_str().unwrap()]);
+    let (ok, svg, said) = render(&path);
+    assert!(ok && svg.contains("I / P"), "{said}");
+    assert!(said.contains("swd/read/1"), "{said}");
+    let given = render_all(&path, 40_000, &["--sidecar", sidecar.to_str().unwrap()]);
+    assert!(given.unwrap_err().contains("swd/read/1"));
+
+    let other = alone("web/fixtures/energy.tickwave");
+    let bare = render(&other).1;
+    std::fs::copy(&sidecar, other.with_extension("annotations.toml")).unwrap();
+    let (ok, svg, said) = render(&other);
+    assert!(ok && svg == bare, "{said}");
+    let why = [
+        "the TOML file is for",
+        "drawn without the sidecar beside it",
+    ];
+    assert!(why.iter().all(|w| said.contains(w)), "{said}");
+}
+
 #[test]
 fn a_sidecar_for_another_recording_is_refused_with_its_problem() {
     let dir = tempfile::tempdir().unwrap();
     let (_, sidecar) = rails(dir.path());
-    let other = root().join("web/fixtures/energy.tickwave");
+    let other = alone("web/fixtures/energy.tickwave");
     let err = render_all(&other, 1000, &["--sidecar", sidecar.to_str().unwrap()]).unwrap_err();
     // Checked against the recording first, as --annotation's lookup checks it.
     assert!(
@@ -821,7 +905,7 @@ fn a_sidecar_for_another_recording_is_refused_with_its_problem() {
 
 #[test]
 fn values_fit_draws_each_analog_row_over_the_values_in_the_window() {
-    let path = root().join("web/fixtures/energy.tickwave");
+    let path = alone("web/fixtures/energy.tickwave");
     let rec = open(&path);
     // The first 10 ms, before the samples were lost.
     let ask = Ask::new(0..960_000, (0..rec.channels().len()).collect());
@@ -864,7 +948,7 @@ fn render_bare(rec: &Path, args: &[&str]) -> Result<String, String> {
 #[test]
 fn without_a_window_or_channels_the_stored_view_gives_them_else_the_whole_and_every_channel() {
     let dir = tempfile::tempdir().unwrap();
-    let path = root().join("web/fixtures/overlaid.tickwave");
+    let path = alone("web/fixtures/overlaid.tickwave");
     // The stored view: I, then V5, from 5 ms to 20 ms, the fixture's ticks being microseconds.
     let sidecar = rails_viewing(
         dir.path(),
