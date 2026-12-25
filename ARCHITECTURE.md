@@ -129,7 +129,7 @@ In the native viewer:
 | the file format | `FORMAT.md`, then `crates/format/src/writer.rs`, `reader.rs` and `decode.rs` |
 | the sidecar | `ANNOTATIONS.md`, then `crates/format/src/annotations.rs` |
 | a capture format tickwave reads | `crates/import/src/capture.rs` |
-| a format tickwave exports to | `crates/import/src/export_vcd.rs` and `crates/cli/src/export.rs` |
+| a format tickwave exports to | `crates/import/src/export_vcd.rs` or `export_sr.rs`, and `crates/cli/src/export.rs` |
 | a protocol decoder | `DECODING.md`, "Writing a decoder", then `crates/decoders` |
 | what a readout says | `testdata/view/readouts.json`, then `web/src/readouts.ts` and `crates/view/src/readouts.rs` |
 | how a row draws | `web/src/render/plot.ts`, `crates/egui/src/draw.rs` and `crates/render/src/plot.rs` |

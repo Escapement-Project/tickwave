@@ -29,8 +29,8 @@ rather not install anything, [the Open page converts too](#converting-in-a-brows
 want to know what's in a capture, `tickwave info capture.sr` says so, and writes nothing.
 
 Once you have a recording, the same command [opens it](#opening-a-recording), [reads a bus from
-it](#decoding-a-recording), [puts it beside another one](#merging-recordings), and [draws a part of
-it](render.md) for a report.
+it](#decoding-a-recording), [puts it beside another one](#merging-recordings), [draws a part of
+it](render.md) for a report, and [exports it](#exporting-a-recording) for another program.
 
 ## Naming your channels
 
@@ -749,6 +749,57 @@ And how your readers see it:
 - **`<tickwave-inset>`** puts a stretch in the page as a figure.
 - **`<tickwave-view>`** is the whole capture, for somebody who wants to look around.
 
+## Exporting a recording
+
+To take a recording into another program, export it, as a VCD file or as a sigrok session. The end of
+the name you give it says which:
+
+```sh
+tickwave export identify-swd.tickwave -o identify-swd.vcd
+tickwave export identify-swd.tickwave -o identify-swd.sr
+```
+
+```text
+identify-swd.vcd: 2 channels, 0.523583100 s, timescale 1 ns, 240 kB
+identify-swd.sr: 2 channels, 0.523583100 s, 523583100 samples at 1 GHz, 568 kB
+```
+
+A VCD is what simulators and most waveform viewers read. A session is for PulseView and sigrok-cli.
+Give `--channel` once for each channel you want, and `--window 376ms..390ms` for only a part.
+
+Your notes stay behind, and so do decoded items, units, and any channel worked out from others.
+sigrok calls every analog channel volts, so say it if yours aren't.
+
+### What changes in a VCD
+
+The times stay the recording's own, so a part from 376 ms starts at 376 ms. Where samples were lost,
+or a channel wasn't recorded yet, a digital channel is `x` and an analog one is `nan`.
+
+A name can't have a space or an accent in it, so those become `_`. And a VCD counts in units from 1 s
+down to 1 fs, which some clocks don't fit: a tick of a 96 MHz clock is no whole number of any of
+them. Then the times are rounded, by less than a femtosecond unless the capture is over 9 seconds
+long. Whichever of these happens, a line says so.
+
+### What changes in a sigrok session
+
+A session is samples at one rate, and it starts at 0. You get the lowest rate that has a sample at
+every edge, so no edge moves. For a long capture with one edge out of step that can come to a lot of
+samples. Over 4 GB, `export` stops and names a rate that would do:
+
+```sh
+tickwave export identify-swd.tickwave --rate 50M -o identify-swd.sr
+```
+
+```text
+samples were lost or not recorded in 1 place: a digital channel holds the level before, or else the one after, and an analog one is NaN
+a change between two samples shows at the later one, up to 20 ns late
+between two samples, and so left out: 78 pulses
+identify-swd.sr: 2 channels, 0.523583100 s, 26179155 samples at 50 MHz, 49 kB
+```
+
+At a rate of your own, look at what it says it left out. A pulse shorter than the time between two
+samples can be gone.
+
 ## Repairing a recording
 
 If a recorder crashed, or the disk filled up, its file stops short and won't open. `tickwave repair`
@@ -789,8 +840,8 @@ Every edge and sample is the same, and so is its content id.
   error. So you can pipe `info`, `decode` and `--json` straight on.
 - **A file is written whole or not at all.** If there was one by that name, it's replaced, and a
   line says so. A command won't write over a file you made read-only, or one it's reading, except
-  that `decode --record` and `bundle` can change a recording in place. Only `render` writes a file
-  to standard output.
+  that `decode --record` and `bundle` can change a recording in place. Only `render` and
+  `export` write a file to standard output.
 - **`-v`** puts the time in front of each line. When it makes a recording, it also gives its content
   id and how long it took.
 
