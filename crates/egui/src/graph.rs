@@ -156,6 +156,7 @@ pub struct Graph<'a> {
     include_zero: bool,
     extras: Extras,
     height: Option<f32>,
+    lanes_fill: Option<f32>,
     now: Option<i64>,
     id_salt: IdSalt,
     motion: bool,
@@ -286,6 +287,7 @@ impl<'a> Graph<'a> {
             include_zero: false,
             extras: Extras::default(),
             height: None,
+            lanes_fill: None,
             now: None,
             id_salt: IdSalt::new("tickwave graph"),
             motion: true,
@@ -547,6 +549,15 @@ impl<'a> Graph<'a> {
     /// Without it, the traces come first, then the lanes.
     pub fn order(mut self, channels: &'a [usize]) -> Self {
         self.order = channels;
+        self
+    }
+
+    /// Has the lanes the reader hasn't sized share the room the rows leave of `height`, which the
+    /// whole graph may take: as much each as such a trace, up to 84 points. Without it, the default,
+    /// a lane keeps its own height whatever the room. A handle moved holds the lanes over it at the
+    /// height they are drawn, so that its edge follows the pointer.
+    pub fn lanes_fill(mut self, height: f32) -> Self {
+        self.lanes_fill = Some(height);
         self
     }
 
@@ -835,7 +846,8 @@ impl Layout {
 
 /// The rows a graph lays out: in order, the overlaid ones, how each is sized, the head bands as
 /// each headed row's place and its group, the band of the lane of notes over them, the key's
-/// height, and the least height the graph takes.
+/// height, the room the lanes grow into, the least height the graph takes, and the height it takes
+/// where none is given.
 struct Plan {
     order: Vec<Row>,
     overlaid: Vec<Overlaid>,
@@ -843,7 +855,9 @@ struct Plan {
     heads: Vec<(usize, usize)>,
     band: f32,
     key: f32,
+    grows: Option<f32>,
     least: f32,
+    natural: f32,
 }
 
 /// The window on screen, along the plot.
@@ -1603,7 +1617,7 @@ impl<'a> Graph<'a> {
         let gutter = ((gutter + 12.0).ceil().max(40.0) + grip).max(self.gutter);
         let height = match self.fixed() {
             true => self.height.unwrap_or_else(|| ui.available_height()),
-            false => plan.least,
+            false => plan.natural,
         }
         .max(plan.least);
         let width = ui.available_width().max(gutter + 40.0);
@@ -1802,7 +1816,7 @@ impl<'a> Graph<'a> {
             Some(_) => MIN_TRACE,
             None => MIN_NAMED_TRACE,
         };
-        let sized: Vec<Sized> = (order.iter())
+        let mut sized: Vec<Sized> = (order.iter())
             .map(|&r| {
                 if let Row::Trace(i) = r
                     && let Some(o) = overlaid.iter().find(|o| o.traces[0].0 == i)
@@ -1826,15 +1840,23 @@ impl<'a> Graph<'a> {
             true => notes_height(label_row),
             false => 0.0,
         };
-        let rows = rows::least(&sized, self.fixed());
         let heads = self.headed(&order, &traces);
+        let around = band + HEAD * heads.len() as f32 + AXIS_HEIGHT + key;
+        let least = around + rows::least(&sized, self.fixed());
+        let grows = self.lanes_fill.map(|height| height - around);
+        if let Some(room) = grows {
+            rows::grow(&mut sized, room);
+        }
+        let natural = around + rows::least(&sized, false);
         Plan {
             order,
             overlaid,
             sized,
             band,
             key,
-            least: band + HEAD * heads.len() as f32 + rows + AXIS_HEIGHT + key,
+            grows,
+            least,
+            natural,
             heads,
         }
     }
@@ -2762,6 +2784,17 @@ impl<'a> Graph<'a> {
         for (j, r) in plan.sized.iter().enumerate() {
             if !r.trace && r.set.is_some_and(|set| set > from[j] + 0.01) {
                 state.set_height(kept(layout.order[j]), from[j]);
+            }
+        }
+        // Lanes over it that would share the room anew are held as they are drawn, too.
+        if let (Some(room), Some(to), false) = (plan.grows, to, plan.sized[i].trace) {
+            let mut after = plan.sized.clone();
+            after[i].set = Some(rows::resized(from, &plan.sized, i, to, None)[i]);
+            rows::grow(&mut after, room);
+            for (j, r) in after.iter().enumerate().take(i) {
+                if !r.trace && r.set.is_none() && (r.own - from[j]).abs() > 0.01 {
+                    state.set_height(kept(layout.order[j]), from[j]);
+                }
             }
         }
         match (room, plan.sized[i].trace, to) {

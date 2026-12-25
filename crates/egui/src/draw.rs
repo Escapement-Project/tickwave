@@ -23,15 +23,14 @@ use crate::graph::{
 use crate::palette::Palette;
 use crate::viewer::{Facts, Held};
 
-/// A lane's high level sits this far under its top, its low level `LANE_SWING` under that.
+/// A lane's high level sits this far under its top, and its low level this far over its foot.
 const LANE_PAD: f32 = 3.0;
-const LANE_SWING: f32 = 14.0;
+const LANE_FOOT: f32 = 7.0;
 
 /// The heights of a lane's high and low levels in `rect`: what its lines are drawn at, and what a
 /// pulse's marks sit inside.
 pub(crate) fn lane_levels(rect: Rect) -> (f32, f32) {
-    let high = rect.top() + LANE_PAD;
-    (high, high + LANE_SWING)
+    (rect.top() + LANE_PAD, rect.bottom() - LANE_FOOT)
 }
 const DOT_RADIUS: f32 = 2.5;
 /// Single samples get a dot each once they stand this many points apart.

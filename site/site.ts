@@ -214,6 +214,45 @@ function openPage(): void {
     settingsForm.inert = false;
     save.removeAttribute("aria-disabled");
   };
+  /** Whether the page is a viewer: the recording fills the window, under a bar that opens another.
+   * Otherwise it is the page's words and the forms that open one. */
+  const fill = (on: boolean) => {
+    document.documentElement.classList.toggle("opened", on);
+    byId(on ? "bar-open" : "forms").append(opener);
+    opener.open = !on;
+  };
+  if (document.documentElement.classList.contains("opened")) fill(true);
+
+  // Beside the plot: a capture's channels, or the notes' editor in their place while it is open.
+  const showChannels = byId<HTMLButtonElement>("show-channels");
+  let channelsShut = false;
+  const beside = () => {
+    const editing = !byId("editor").hidden;
+    const shown = !settingsForm.hidden && !channelsShut && !editing;
+    settingsForm.classList.toggle("shut", !shown);
+    showChannels.hidden = settingsForm.hidden;
+    showChannels.setAttribute("aria-expanded", String(shown));
+  };
+  for (const el of [settingsForm, byId("editor")]) new MutationObserver(beside).observe(el, { attributes: true, attributeFilter: ["hidden"] });
+  showChannels.addEventListener("click", () => {
+    channelsShut = showChannels.getAttribute("aria-expanded") === "true";
+    if (!byId("editor").hidden) byId("edit").click();
+    beside();
+  });
+
+  // What the bar's buttons drop down goes away at a press elsewhere and at Escape.
+  const sheetsOpen = () => [...document.querySelectorAll<HTMLDetailsElement>(".opened .drop-down[open]")];
+  document.addEventListener("pointerdown", (e) => {
+    for (const d of sheetsOpen()) if (!d.contains(e.target as Node)) d.open = false;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    for (const d of sheetsOpen()) {
+      if (d.contains(document.activeElement)) d.querySelector("summary")!.focus();
+      d.open = false;
+    }
+  });
+
   /** Puts away whatever the page was showing or doing, for what was just asked. */
   const reset = () => {
     opened++;
@@ -275,6 +314,7 @@ function openPage(): void {
       return;
     }
     reset();
+    fill(true);
     // A converted capture keeps its settings in view, to convert again with others.
     settingsForm.hidden = !converted;
     const token = opened;
@@ -282,7 +322,10 @@ function openPage(): void {
     try {
       info = await recordingInfo(src);
     } catch (e) {
-      if (token === opened) say(converted ? `The recording was made, but it won't open: ${e instanceof Error ? e.message : e}` : explain(e, src, name));
+      if (token === opened) {
+        say(converted ? `The recording was made, but it won't open: ${e instanceof Error ? e.message : e}` : explain(e, src, name));
+        fill(false);
+      }
       return;
     }
     if (token !== opened) return;
@@ -308,6 +351,18 @@ function openPage(): void {
         });
       } else say(explain(error, src, name));
     });
+    // The bar says what the view's own summary would, which the page leaves out.
+    const named = () => {
+      const of = (view as TickwaveView).summary;
+      if (token !== opened || !of) return;
+      byId("shown-name").textContent = of.title;
+      byId("shown-facts").textContent = of.facts;
+      // Whole for a pointer, where the bar is too narrow for them.
+      byId("shown-facts").title = of.facts;
+    };
+    byId("shown-name").textContent = name;
+    byId("shown-facts").textContent = byId("took").textContent = "";
+    view.addEventListener("tickwave-summary", named);
     here.append(view);
     // The sidecar's tables, as it is read and each time they change, where it holds any: one
     // dropdown, None its first choice.
@@ -340,9 +395,6 @@ function openPage(): void {
     // A recording from this computer can take another to merge with; one by its address can't.
     adding.hidden = link;
     attached.hidden = true;
-    // The recording, not the forms that asked for it: they fold away.
-    opener.classList.add("folds");
-    opener.open = false;
     if (converted) converted(view as TickwaveView);
     if (!converted)
       // Once the view has drawn it comes into sight with the focus, so its keys work at once.
@@ -402,11 +454,10 @@ function openPage(): void {
   function showAttached(src: string, name: string): void {
     reset();
     pick.hidden = true;
+    fill(true);
     byId("attached-name").textContent = name;
     attachedLink.href = src;
     attached.hidden = false;
-    opener.classList.add("folds");
-    opener.open = false;
     history.replaceState(null, "", `?${new URLSearchParams({ src })}`);
     byId("attached-share").replaceChildren("A link that opens these steps: ", Object.assign(document.createElement("a"), { href: location.href, textContent: location.href }));
     attachedLink.focus();
@@ -505,8 +556,7 @@ function openPage(): void {
     // The list is what the page shows now: what was above it goes, so nothing moves it once a
     // recording opens below.
     attached.hidden = true;
-    opener.classList.add("folds");
-    opener.open = false;
+    fill(true);
     pick.hidden = false;
     pickList.querySelector("input")?.focus();
   }
@@ -1469,7 +1519,7 @@ function openPage(): void {
         fillShape(d.shape, d.channels);
         fillAligns(d.aligns);
       });
-      byId("edit").parentElement!.hidden = true;
+      byId("edit").hidden = true;
       save.textContent = `Save ${mergedStem()}.tickwave`;
       tookSaid = "";
       showTook();

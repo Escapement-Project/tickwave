@@ -81,6 +81,11 @@ the lanes give way, each in proportion to what it holds above 24, down to 24 poi
 their heights again as the graph grows. A handle moved while they give way keeps each lane at the
 height it is drawn. A graph with no trace and no height given is as tall as its rows, and a handle
 makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
+
+`Graph::lanes_fill` gives the lanes a height to grow into. Those the reader hasn't sized share what
+the rows leave of it, as much each as an unset trace, up to 84 points. A handle moved then keeps the
+lanes over it at the height they are drawn.
+
 `Graph::least_height` gives the least the graph draws at: its rows, each lane at 24 points where
 the graph's height is fixed, the head bands of a shaped graph's groups ([Shaping](#shaping)), the
 time axis, the key, and the lane of notes where it shows.
