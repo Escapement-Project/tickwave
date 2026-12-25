@@ -2342,9 +2342,12 @@ fn give(a: &mut recipe::Analysis, def: &Definition, port: &str, c: &str) {
 }
 
 /// Each wire decoder's clock port of `on` that has no channel on `busy`, where no other port of
-/// its table is on it.
+/// its table is on it. A table that reads another's items has no use for one.
 fn clocks_on(on: &mut Recipe, registry: &Registry, busy: &str) {
-    for a in &mut on.analyses {
+    let on_wires = |a: &&mut recipe::Analysis| {
+        !(a.inputs.iter()).any(|(_, i)| matches!(i, recipe::Input::Analysis(_)))
+    };
+    for a in on.analyses.iter_mut().filter(on_wires) {
         let Some(def) = registry.find(&a.decoder, a.version).map(|e| e.definition()) else {
             continue;
         };
@@ -3580,6 +3583,10 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
         let on = |channels: &[(&str, u64)]| started(&uart, channels);
         assert_eq!(on(&[("top.TX", 9), ("D1", 9)]), ["line=top.TX", "line=D1"]);
         assert_eq!(on(&[("D0", 9)]), ["line=D0"], "not both on one channel");
+        // JTAG has a clock port of its own, which stays empty where it reads cJTAG.
+        let cjtag = preset("cJTAG, JTAG, JTAG-DP, ADIv5, MEM-AP");
+        let on = |channels: &[(&str, u64)]| started(&cjtag, channels);
+        assert_eq!(on(&[("D0", 9), ("D1", 90)]), ["TCKC=D1", "TMSC=D0"]);
     }
 
     /// Two silent lines on a timeline of these ticks.
