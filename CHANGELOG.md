@@ -388,6 +388,8 @@ For Rust hosts that run decoders:
   sentence as the reason. `Bound`'s settings each give a `Result` too, for `?`. One read as another
   type than it's declared stops the decoder, where it gave None. `Breach` has two more variants for
   these, and isn't `Copy`.
+- The host stops a decoder that waits for a line it doesn't declare to change, where it read to the
+  input's end and gave nothing.
 - `Host::over` says whether an analysis gives nothing more: it has finished, or the host stopped it.
   Wait for a pass to end by that, as one that was stopped never finishes.
 - The host's calls for turns, requests and replies are gone, and so is `interrupt`. `Host::step`

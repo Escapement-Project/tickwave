@@ -137,6 +137,8 @@ pub(super) struct Waits {
     /// A level was asked for from before the frame, a time of a line that isn't there, or a wait
     /// made once the read was over.
     pub astray: Cell<bool>,
+    /// One waited for a line the decoder doesn't declare to change, in the frame that begins here.
+    pub undeclared: Cell<Option<Tick>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -266,19 +268,19 @@ impl<'a> Wire<'a> {
     /// Finds the next edge `line` rises at.
     #[inline]
     pub fn rise(&mut self, line: u8) -> Result<Edge, Stop> {
-        self.find(|e| e.rose(line))
+        self.find_on(Some(line), |e| e.rose(line))
     }
 
     /// Finds the next edge `line` falls at.
     #[inline]
     pub fn fall(&mut self, line: u8) -> Result<Edge, Stop> {
-        self.find(|e| e.fell(line))
+        self.find_on(Some(line), |e| e.fell(line))
     }
 
     /// Finds the next edge `line` goes to `level` at, for a line whose sense is a setting.
     #[inline]
     pub fn turn(&mut self, line: u8, level: bool) -> Result<Edge, Stop> {
-        self.find(|e| e.changed(line) && e.after(line) == level)
+        self.find_on(Some(line), |e| e.changed(line) && e.after(line) == level)
     }
 
     /// Passes the next edge that `wanted` takes, and every one before it. Where this is the read's
@@ -289,9 +291,16 @@ impl<'a> Wire<'a> {
     /// depends on the reads.
     #[inline]
     pub fn find(&mut self, wanted: impl Fn(&Edge) -> bool + Sync) -> Result<Edge, Stop> {
+        self.find_on(None, wanted)
+    }
+
+    /// `find`, of an edge of `line` where it's one line's.
+    #[inline]
+    fn find_on(&mut self, line: Option<u8>, wanted: impl Fn(&Edge) -> bool) -> Result<Edge, Stop> {
         let begins = self.waits.stage.get() == Stage::Fresh;
         self.look()?;
-        let found = self.edges[self.next..].iter().position(wanted);
+        let from = self.next;
+        let found = self.edges[from..].iter().position(wanted);
         // The last edge at hand is passed either way, for the levels after it.
         let to = found.map_or(self.edges.len(), |k| self.next + k + 1);
         if to > self.next {
@@ -309,7 +318,10 @@ impl<'a> Wire<'a> {
         }
         match found {
             Some(_) => Ok(self.edges[self.next - 1]),
-            None => Err(self.out()),
+            None => {
+                self.declared(line, (!begins).then_some(from));
+                Err(self.out())
+            }
         }
     }
 
@@ -355,6 +367,7 @@ impl<'a> Wire<'a> {
     #[inline]
     pub fn change_before(&mut self, line: u8, t: Tick) -> Result<Option<Edge>, Stop> {
         self.look()?;
+        let from = self.next;
         while let Some(&e) = self.edges.get(self.next)
             && e.at < t
         {
@@ -364,11 +377,26 @@ impl<'a> Wire<'a> {
             }
             self.pass(e);
         }
+        self.declared(Some(line), Some(from));
         if t > self.known {
             return Err(self.out());
         }
         self.at = self.at.max(t);
         Ok(None)
+    }
+
+    /// Notes a wait for `line` that found no change of it, where that's none the decoder declares: it
+    /// never has one. Asked only once nothing was found, so that a wait that finds an edge costs no
+    /// more. `from` is the edge the wait began at, or None for a find that the read begins with: how
+    /// far it came is how much input was at hand, and no part of the frame.
+    #[inline]
+    fn declared(&self, line: Option<u8>, from: Option<usize>) {
+        if line.is_some_and(|l| usize::from(l) >= self.since.len()) {
+            let at = from.map_or(self.began.at, |from| self.frame_to(from));
+            // The first of them, whatever the read goes on to.
+            let first = self.waits.undeclared.get().unwrap_or(at);
+            self.waits.undeclared.set(Some(first));
+        }
     }
 
     /// Notes a wait.
@@ -444,7 +472,13 @@ impl<'a> Wire<'a> {
     /// Where the frame begins.
     #[inline]
     pub(super) fn frame(&self) -> Tick {
-        match (self.asked, self.edges[self.first..self.next].first()) {
+        self.frame_to(self.next)
+    }
+
+    /// Where the frame begins, by the edges of it before `next`.
+    #[inline]
+    fn frame_to(&self, next: usize) -> Tick {
+        match (self.asked, self.edges[self.first..next].first()) {
             (Some(t), _) => t,
             (_, Some(e)) => e.at,
             _ if self.loose => self.known,

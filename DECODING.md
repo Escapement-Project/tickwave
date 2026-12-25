@@ -107,7 +107,8 @@ or item the decoder is given, and each item it gives:
   closes after its parts.
 - Nothing starts before the frame, edge or item it comes of, or before what the decoder holds back.
   What it says it holds back never moves back in time.
-- A read asks for no level from before its own frame, and waits for nothing once it has ended.
+- A read asks for no level from before its own frame, and waits for nothing once it has ended. It
+  waits for no line to change that its decoder doesn't declare.
 - No more than 16 frames in a row take no input.
 - Nothing passes the host's bounds: items open at once, what one frame gives, and the closed ids and
   the losses the host holds until the decoder can emit nothing before them.

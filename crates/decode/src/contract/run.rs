@@ -302,6 +302,11 @@ impl<D: WireDecoder> WireRun for OnFrames<D> {
         };
         let stop = loop {
             let frame = decoder.read(state, &mut wire);
+            // At the first wait for such a line, whatever input is at hand: more would change nothing.
+            if let Some(at) = waits.undeclared.get() {
+                let why = Breach::Undeclared;
+                break Stopped::Broke(Broke { at, why });
+            }
             // What a read makes of where the host's input stops is no frame: it's read again once
             // there is more. Nor is what one makes of a find that comes to the input's end.
             if waits.stage.get() == Stage::Starved {

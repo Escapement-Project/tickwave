@@ -49,6 +49,9 @@ pub enum Breach {
          it was over"
     )]
     Astray,
+    /// Such a line never changes, so the wait would last to the input's end.
+    #[error("a read waited for a line that the decoder doesn't declare")]
+    Undeclared,
     /// None of its waits gave it: it was kept from another read.
     #[error("a read ended with a `Stop` that isn't its own")]
     Kept,
