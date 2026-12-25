@@ -53,12 +53,13 @@ pub use output::{
     MAX_TEXT, Need, Reason, Ref, Role, SeqId, Span, Status, Tick, Value,
 };
 pub use schema::{
-    CONTRACT, Decimal, Definition, ElementType, FieldDecl, FieldType, Find, InputDecl, InputId,
-    KindDecl, Label, LabelPiece, LinesDecl, LinesId, LinkDecl, LinkTo, MAX_FIELD_NAMES, MAX_KINDS,
-    MAX_LABEL_PIECES, MAX_LABELS, MAX_LANES, MAX_LINK_ROLES, MAX_LINK_TARGETS, MAX_LIST, MAX_NAME,
-    MAX_PHRASE, MAX_ROLES, MAX_SEQUENCES, Measure, MeasureDecl, Mismatch, Name, Notation,
-    PULSE_AT_LEAST, PortDecl, Schema, SchemaError, SeqDecl, Setting, SettingDecl, SettingId,
-    SettingType, TickLength, Time, UpstreamDecl, WrongLines, field, grouped, name, seq,
+    BITS_ROW, BitsRow, CONTRACT, Decimal, Definition, ElementType, FieldDecl, FieldType, Find,
+    InputDecl, InputId, KindDecl, Label, LabelPiece, LinesDecl, LinesId, LinkDecl, LinkTo,
+    MAX_FIELD_NAMES, MAX_KINDS, MAX_LABEL_PIECES, MAX_LABELS, MAX_LANES, MAX_LINK_ROLES,
+    MAX_LINK_TARGETS, MAX_LIST, MAX_NAME, MAX_PHRASE, MAX_ROLES, MAX_SEQUENCES, Measure,
+    MeasureDecl, Mismatch, Name, Notation, PULSE_AT_LEAST, PortDecl, Schema, SchemaError, SeqDecl,
+    Setting, SettingDecl, SettingId, SettingType, TickLength, Time, UpstreamDecl, WrongLines,
+    field, grouped, name, seq,
 };
 pub use store::{
     CHANGES_AT_MOST, Closed, Counts, Field, Item, ItemFault, Refused, Revision, Store,

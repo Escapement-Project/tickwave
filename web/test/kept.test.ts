@@ -46,7 +46,7 @@ async function push(p: unknown): Promise<void> {
 
 /** One SWD analysis that paints SWDIO. */
 const analyses = {
-  analyses: [{ id: "wire", decoder: "swd", label: "SWD", lanes: 1, parts: false, rows: [], spans: [], roles: ["probe"] }],
+  analyses: [{ id: "wire", decoder: "swd", label: "SWD", lanes: 1, bits: [], rows: [], spans: [], roles: ["probe"] }],
   painted: [["SWDIO", 0]],
   order: [0],
 } as unknown as Analyses;

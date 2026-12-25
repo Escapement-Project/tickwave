@@ -15,7 +15,7 @@ use crate::Error;
 
 /// A face the web view draws with: Hanken Grotesk, `--font-text` (site/tokens.css), at the
 /// weights a lane's name and the time axis take; and Martian Mono at the stretch and weight
-/// `--font-figures` sets, which a track's parts row writes its values and bits in.
+/// `--font-figures` sets, which a track's bits row writes its values and bits in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Face {
     Text400,

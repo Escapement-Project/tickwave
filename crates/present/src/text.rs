@@ -92,7 +92,7 @@ fn closed<'a>(items: &'a BTreeMap<Id, Item>, id: &Id) -> Option<&'a Item> {
     items.get(id).filter(|i| i.status.is_some())
 }
 
-/// What a spanned field's stretch of a track's parts row tries, fullest first: its value, its
+/// What a spanned field's stretch of a track's bits row tries, fullest first: its value, its
 /// field's name, and the short name the field declares or the name's first three letters. Any may
 /// be empty. A track draws the first that fits.
 #[inline]

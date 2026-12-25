@@ -8,8 +8,8 @@
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
-    AnalysisId, Decimal, ElementType, Id, Item, KindId, Schema, SeqId, Setting, SettingDecl,
-    SettingType, Tick,
+    AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, Schema, SeqId, Setting,
+    SettingDecl, SettingType, Tick,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
@@ -460,6 +460,21 @@ impl Session {
         // Each row of more than one lane, named or not, by its first lane and its lanes.
         let spans: Vec<(usize, usize)> =
             (spans(&rows).iter()).map(|l| (l.start, l.len())).collect();
+        // Each row that draws its items' parts and bits, by its name and the first lane of each row
+        // whose items' it draws.
+        let wire = lane.reads.is_none();
+        let bits: Vec<(&str, Vec<usize>)> = (lane.schema.bits_rows().enumerate())
+            .filter(|_| wire)
+            .map(|(n, name)| {
+                let of = |kind: &KindDecl| lane.schema.bits_row(kind.row) == Some(n);
+                let mut drawn: Vec<usize> = (lane.schema.kinds.iter().zip(&rows))
+                    .filter_map(|(kind, l)| of(kind).then_some(l.start))
+                    .collect();
+                drawn.sort_unstable();
+                drawn.dedup();
+                (name, drawn)
+            })
+            .collect();
         let values: BTreeMap<String, Setting> = held(def, bound).into_iter().collect();
         // The recording's tables' settings; none where they hold no analysis of this one's id.
         let tabled = r.settings_in_bound(k, &self.bound_recipe);
@@ -507,7 +522,7 @@ impl Session {
             "version": def.version,
             "reads": lane.reads,
             "lanes": lanes,
-            "parts": lane.reads.is_none(),
+            "bits": bits,
             "rows": named,
             "spans": spans,
             "kinds": kinds,
@@ -2128,7 +2143,7 @@ fn given(v: &Json) -> settings::Given<'_> {
     }
 }
 
-/// An item's spanned fields in a track's parts row: each one's stretch on the axis, the role
+/// An item's spanned fields in a track's bits row: each one's stretch on the axis, the role
 /// that drives it by its place among the schema's, what its stretch tries to show, fullest
 /// first, and, where every cell of its sequence is at least `bit` points wide at `per` axis ticks
 /// a point, its elements.
@@ -2196,7 +2211,8 @@ mod stops;
 mod tests {
     use super::*;
     use escapement_tickwave_decode::{
-        Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, SeqDecl, Span, Value,
+        Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, SeqDecl, SeqId, Span,
+        Value,
     };
 
     /// A write's data part, its sequence's first cell 80 ticks, as after a turnaround held, and

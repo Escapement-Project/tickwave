@@ -343,8 +343,9 @@ export interface AnalysisInfo {
   readonly rows: readonly (readonly [number, string])[];
   /** Each row of more than one lane, named or not, by its first lane and its lanes. */
   readonly spans: readonly (readonly [number, number])[];
-  /** Whether its items' parts are drawn on the wire, under them. */
-  readonly parts: boolean;
+  /** The rows under them that draw its items' parts and bits, on the wire: each one's name, and the
+   * rows whose items' it draws, by their first lanes. None for one that reads another analysis. */
+  readonly bits: readonly (readonly [string, readonly number[]])[];
   readonly kinds: readonly string[];
   readonly roles: readonly string[];
   /** Whether it has a Text tab. */

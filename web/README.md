@@ -720,12 +720,12 @@ afresh.
 Zoomed out, each row shows where its items start the way a crowded channel shows its edges. A
 column where any starts is filled to the row's height, shaded by the rate they start at on the
 channels' scale, so a steady run reads as one band. A mark along the row's top shows where any of
-them is a condition. The parts row shows where the rows' items start, all together, since a part
-lies inside its item. A row of summary kinds, such as SWD's sessions and groups, keeps its boxes at
+them is a condition. A bits row shows where the items start whose bits it draws, since a part
+lies inside its item. A decoder of several lines at once has a bits row for each. A row of summary kinds, such as SWD's sessions and groups, keeps its boxes at
 every zoom beside the other rows' bands, from the decode record or as the pass hands them over,
 wherever few enough fall in the window to stand 3 px apart, and they select as any box does.
 
-Zoomed in, each item is a box with the fullest label that fits. The parts row shows each part in
+Zoomed in, each item is a box with the fullest label that fits. A bits row shows each part in
 the colour of the role that drives it, with its value, or with its bits once every cell of its bits
 is as wide as a digit's ink and a pixel. A channel on a port that several drivers take turns on,
 such as SWD's SWDIO or cJTAG's TMSC, is drawn in the look of the role that drives each part of its

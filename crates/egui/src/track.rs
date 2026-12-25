@@ -1,11 +1,11 @@
 //! A decode track: one analysis's items drawn under a graph, on the graph's time axis.
 //!
 //! Its rows are reserved from the first frame and keep their height: the rows its schema's kinds
-//! declare, each with its lanes, and where asked for, a row of their parts and bits. The gutter
+//! declare, each with its lanes, and where asked for, its bits rows, of their parts and bits. The gutter
 //! holds the analysis's name and the name the schema gives each row. The pointer resting on a box
 //! shows its fullest label, start and length. Zoomed out, where items would crowd, it draws where
 //! each row's items start from a `Density` ladder instead, as a crowded lane draws its edges, and
-//! in the parts row where its rows' items start together, so a frame's work follows the columns on
+//! in each bits row where the items start whose bits it draws, so a frame's work follows the columns on
 //! screen, not the capture. Rows of summary kinds draw their items there still, from the analysis's
 //! summaries, where few enough meet the window. The pointer on a column a row counts washes it, and
 //! a click there asks the host to zoom in on it (`Track::zoomed`). Conditions (an item closed
@@ -42,17 +42,21 @@ const HATCH: f32 = 6.0;
 const GUTTER_PAD: f32 = 6.0;
 /// How near a column the pointer finds it, in points: a crowded track's columns are a few wide.
 const COLUMN_PT: f32 = 3.0;
-/// The parts row's name: the row under a wire analysis's own, of its items' parts and their bits.
-pub const PARTS_ROW: &str = "bits";
 const NAME_GAP: f32 = 12.0;
 /// How far left of the plot a row of more than one lane has its bracket, between its name, which
 /// ends `GUTTER_PAD` left of the plot, and the plot.
 pub(crate) const BRACKET: f32 = 4.0;
 
-/// The height a track of `schema` takes, its parts row with `parts`: `Track::height` before there
+/// The height a track of `schema` takes, its bits rows with `parts`: `Track::height` before there
 /// is a track.
 pub(crate) fn track_height(schema: &Schema, parts: bool) -> f32 {
-    (schema.layout().0 + usize::from(parts)) as f32 * ROW
+    (schema.layout().0 + bits_rows(schema, parts).len()) as f32 * ROW
+}
+
+/// The names of the rows that draw the parts and bits of its schema's items, with `parts`; none
+/// without.
+fn bits_rows(schema: &Schema, parts: bool) -> Vec<&str> {
+    schema.bits_rows().filter(|_| parts).collect()
 }
 
 /// Each row its schema names, by the first lane it takes, in lane order.
@@ -66,8 +70,8 @@ fn named_rows<'s>(schema: &'s Schema, rows: &[std::ops::Range<usize>]) -> Vec<(u
 }
 
 /// The gutter a track of `schema` named `name` takes: its name at the left, then its rows'
-/// names. A host drawing tracks under a graph passes the widest to `Graph::gutter`. The parts
-/// row's name sits in a lane of its own, under the name, so it needs no room beside it.
+/// names. A host drawing tracks under a graph passes the widest to `Graph::gutter`. A bits row
+/// the schema names has its name in a lane of its own, so it needs no room beside the track's.
 pub fn gutter(ui: &Ui, palette: &Palette, name: &str, schema: &Schema) -> f32 {
     let measure = |t: String| {
         let galley = ui
@@ -79,7 +83,10 @@ pub fn gutter(ui: &Ui, palette: &Palette, name: &str, schema: &Schema) -> f32 {
     let widest = (named_rows(schema, &rows).into_iter())
         .map(|(_, n)| measure(n.to_owned()) + NAME_GAP)
         .fold(0.0, f32::max);
-    (2.0 * GUTTER_PAD + measure(name.to_owned()) + widest).ceil()
+    let bits = (schema.bits.iter())
+        .map(|row| measure(row.name.to_string()))
+        .fold(0.0, f32::max);
+    (2.0 * GUTTER_PAD + (measure(name.to_owned()) + widest).max(bits)).ceil()
 }
 
 /// Where a track drawn at `rect` draws its analysis's name, `name`: at the gutter's left, across
@@ -328,15 +335,15 @@ impl<'a> Track<'a> {
         self
     }
 
-    /// The height it takes: a lane's for each lane its schema's rows take, and a row for the parts
+    /// The height it takes: a lane's for each lane its schema's rows take, and for each bits row
     /// where they are drawn. An item past its row's lanes at once draws as an overflow mark.
     pub fn height(&self) -> f32 {
         self.strips() as f32 * ROW
     }
 
-    /// Its lanes, and the parts row where it has one.
+    /// Its lanes, and its bits rows where it draws them.
     fn strips(&self) -> usize {
-        self.lanes + usize::from(self.parts)
+        self.lanes + bits_rows(self.schema, self.parts).len()
     }
 }
 
@@ -397,8 +404,10 @@ impl Widget for Track<'_> {
             p.labels.clone(),
             p.ink,
         );
-        let parts = self.parts.then_some((self.lanes, PARTS_ROW));
-        for (lane, name) in named_rows(self.schema, &self.rows).into_iter().chain(parts) {
+        let bits = bits_rows(self.schema, self.parts);
+        let parts: Vec<Rect> = (0..bits.len()).map(|k| row(self.lanes + k)).collect();
+        let named = named_rows(self.schema, &self.rows).into_iter();
+        for (lane, name) in named.chain((self.lanes..).zip(bits)) {
             painter.text(
                 row_name_at(plot.left(), row(lane).center().y),
                 Align2::RIGHT_CENTER,
@@ -462,7 +471,6 @@ impl Widget for Track<'_> {
         let crowded = self.to_counts || self.density.crowded(w, plot.width());
         let lanes: Vec<Rect> = (0..self.lanes).map(row).collect();
         let drawn = shapes.len();
-        let parts = self.parts.then(|| row(self.lanes));
         let mut summary = present::SummaryRows::default();
         if crowded {
             if let Some((items, reach)) = &self.summaries {
@@ -470,14 +478,14 @@ impl Widget for Track<'_> {
                 summary = present::summary_rows(self.schema, items, reach, map, w, width, settled);
             }
             let grid = bin_columns(self.shown, &s, ui.pixels_per_point());
-            self.density_bins(&s, grid, &lanes, parts, &summary.rows, &mut shapes);
+            self.density_bins(&s, grid, &lanes, &parts, &summary.rows, &mut shapes);
             if let Some((items, _)) = self.summaries.filter(|_| !summary.rows.is_empty()) {
                 let meeting = summary.items.iter().copied();
                 (clicked, pointed, found) = self.items(
                     ui,
                     &s,
                     &lanes,
-                    parts,
+                    &parts,
                     click,
                     meeting,
                     items,
@@ -512,7 +520,7 @@ impl Widget for Track<'_> {
                 ui,
                 &s,
                 &lanes,
-                parts,
+                &parts,
                 click,
                 meeting,
                 self.items,
@@ -623,22 +631,24 @@ impl Track<'_> {
     /// Where each row's items start in each of `grid`'s columns, in the row's lanes, as a crowded
     /// lane draws its edges: a column where any does filled to the row's height, at the band's
     /// opacity for the rate they start at (`shade::band`), so a steady run reads as one band and
-    /// changes only at its edges; a mark along the row's top where any is a condition. In the parts
-    /// row, `parts`, where its rows' items start together: a part lies inside its item, so parts
-    /// are where items are. The rows numbered in `items` draw their items instead.
+    /// changes only at its edges; a mark along the row's top where any is a condition. In each bits
+    /// row, `parts`, where the items start whose parts it draws: a part lies inside its item, so
+    /// parts are where items are. The rows numbered in `items` draw their items instead.
     fn density_bins(
         &self,
         s: &Scale,
         grid: Grid,
         lanes: &[Rect],
-        parts: Option<Rect>,
+        parts: &[Rect],
         items: &[usize],
         shapes: &mut Vec<Shape>,
     ) {
         let p = self.palette;
         let d = self.density;
-        // Each row's place in the density, the lanes it takes, and its levels at this scale.
-        let rows: Vec<(usize, Rect, present::RowScale)> = (d.rows().iter().enumerate())
+        // Each row's place in the density, the lanes it takes, its levels at this scale, and which
+        // bits row draws its items' parts.
+        type Counted = (usize, Rect, present::RowScale, Option<usize>);
+        let rows: Vec<Counted> = (d.rows().iter().enumerate())
             .filter(|(_, n)| !items.contains(n))
             .filter_map(|(r, &n)| {
                 let (_, taken) =
@@ -647,7 +657,8 @@ impl Track<'_> {
                     lanes.get(taken.start)?,
                     lanes.get(taken.end.checked_sub(1)?)?,
                 );
-                Some((r, first.union(*last), d.row_scale(r, grid.per)))
+                let bits = self.schema.bits_row(n).filter(|&b| b < parts.len());
+                Some((r, first.union(*last), d.row_scale(r, grid.per), bits))
             })
             .collect();
         let lost = |a: i64, b: i64| {
@@ -659,14 +670,14 @@ impl Track<'_> {
                 la < b && a < lb
             })
         };
-        // The band's ink for `c` starts a column, the last worked kept for each strip, the parts
-        // row's last: a steady run's columns count alike.
+        // The band's ink for `c` starts a column, the last worked kept for each strip, the bits
+        // rows' last: a steady run's columns count alike.
         let opacity = |c: u64| {
             (self.timebase).map_or(1.0, |tb| {
                 shade::band(shade::rate(c as f64, grid.per, tb)) as f32
             })
         };
-        let mut last: Vec<(u64, f32)> = vec![(0, 0.0); rows.len() + 1];
+        let mut last: Vec<(u64, f32)> = vec![(0, 0.0); rows.len() + parts.len()];
         let mut ink = |strip: usize, c: u64| {
             let l = &mut last[strip];
             if l.0 != c {
@@ -676,6 +687,7 @@ impl Track<'_> {
         };
         // Every strip's bands and marks in one mesh, as a lane's fills are.
         let mut mesh = egui::Mesh::default();
+        let mut all = vec![0; parts.len()];
         for k in 0..grid.count {
             let (x0, x1) = (
                 grid.x0 + k as f64 * grid.per,
@@ -696,10 +708,12 @@ impl Track<'_> {
                     ink,
                 );
             };
-            let mut all = 0;
-            for (strip, &(r, rect, scale)) in rows.iter().enumerate() {
+            all.fill(0);
+            for (strip, &(r, rect, scale, bits)) in rows.iter().enumerate() {
                 let (c, m) = d.row_count(r, scale, a, b);
-                all += c;
+                if let Some(b) = bits {
+                    all[b] += c;
+                }
                 if c > 0 {
                     band(ink(strip, c), rect, &mut mesh);
                 }
@@ -710,10 +724,10 @@ impl Track<'_> {
                     );
                 }
             }
-            if let Some(prow) = parts
-                && all > 0
-            {
-                band(ink(rows.len(), all), prow, &mut mesh);
+            for (b, (&prow, &c)) in parts.iter().zip(&all).enumerate() {
+                if c > 0 {
+                    band(ink(rows.len() + b, c), prow, &mut mesh);
+                }
             }
         }
         if !mesh.is_empty() {
@@ -780,7 +794,7 @@ impl Track<'_> {
 
     /// The items of `meeting`, which meet the window, from `store`: boxes with the fullest label
     /// that fits, its linked fields read from `store`, conditions outlined in the attention ink,
-    /// and in the parts row their spanned fields and elements, each on the lane `kept` lays it on.
+    /// and in their bits rows their spanned fields and elements, each on the lane `kept` lays it on.
     /// The item drawn under `click`, a point clicked this frame, if any; the one under the
     /// pointer, with its store; and the topmost one whose box spans `self.under`.
     #[expect(clippy::too_many_arguments, reason = "each is the frame's own")]
@@ -789,7 +803,7 @@ impl Track<'_> {
         ui: &Ui,
         s: &Scale,
         lanes: &[Rect],
-        parts: Option<Rect>,
+        parts: &[Rect],
         click: Option<egui::Pos2>,
         meeting: impl Iterator<Item = &'s Item>,
         store: &'s std::collections::BTreeMap<Id, Item>,
@@ -897,7 +911,8 @@ impl Track<'_> {
                     shapes.push(Shape::galley(at, galley, p.ink));
                 }
             }
-            if let Some(prow) = parts {
+            let bits = (self.schema.kind(item.id.kind)).and_then(|k| self.schema.bits_row(k.row));
+            if let Some(&prow) = bits.and_then(|b| parts.get(b)) {
                 self.parts_of(ui, s, item, prow, &least, shapes);
             }
         }
@@ -1357,6 +1372,87 @@ pub(crate) mod tests {
         both.sort_by(|a, b| a.0.total_cmp(&b.0));
         both.dedup();
         assert_eq!(parts, both);
+    }
+
+    /// Two lines' words at once, each on a row of its own, draw their bits each in its own bits
+    /// row, in reach of its digits and zoomed out.
+    #[test]
+    fn two_lines_words_at_once_draw_their_bits_a_row_each() {
+        use escapement_tickwave_decode::{
+            Element, ElementType, Field, FieldId, FieldType, Item, KindDecl, SeqId, Value, field,
+            seq,
+        };
+        let word = |name: &'static str, row| {
+            KindDecl::new(name)
+                .with_row(row)
+                .with_fields(vec![field("data", FieldType::Word { bits: 8 })])
+                .with_sequences(vec![seq("data", ElementType::Lines(8))])
+        };
+        let schema = Schema::new(vec![word("out", 0), word("in", 1)])
+            .with_rows(["out", "in"])
+            .with_bits_row("out bits", [0])
+            .with_bits_row("in bits", [1]);
+        let item = |kind, value: u8| {
+            let mut item = Item::new(Id::new(KindId(kind), 0), 0);
+            item.end = Some(100);
+            let word = Value::Word {
+                value: value.into(),
+                bits: 8,
+            };
+            let mut f = Field::new(FieldId(0), word);
+            f.span = Some(Span { start: 0, end: 100 });
+            item.fields = vec![f];
+            let cell = Span { start: 0, end: 100 };
+            item.seqs = vec![(
+                SeqId(0),
+                vec![Element {
+                    at: 50,
+                    cell,
+                    value,
+                }],
+            )];
+            (item.id, item)
+        };
+        let items: std::collections::BTreeMap<Id, Item> = [item(0, 0x5A), item(1, 0xC)].into();
+        let map = Mapping::IDENTITY;
+        let density = Density::of(&schema, &items, &map, condition);
+        let (labels, palette) = (
+            Labels::default(),
+            Palette::from_visuals(&egui::Visuals::default()),
+        );
+        let drawn = |window: i64| {
+            let shown = Shown::new(0..window, 0.0..400.0);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 200.0))),
+                ..egui::RawInput::default()
+            };
+            let mut out = egui::Context::default().run_ui(input, |ui| {
+                let track = Track::new(
+                    &shown, "t", &schema, &items, &density, &labels, &palette, map,
+                );
+                ui.add(track.parts(true));
+            });
+            out.textures_delta.clear();
+            out.shapes
+        };
+        let strip = |y: f32| (y / ROW).floor() as usize;
+        let texts: Vec<(usize, String)> = (drawn(100).iter())
+            .filter_map(|c| match &c.shape {
+                Shape::Text(t) => Some((strip(t.pos.y), t.galley.text().to_owned())),
+                _ => None,
+            })
+            .collect();
+        for (at, text) in [(2, "out bits"), (3, "in bits"), (2, "5A"), (3, "C")] {
+            assert!(texts.contains(&(at, text.into())), "{text}: {texts:?}");
+        }
+        let shapes = drawn(1_000_000);
+        let mut bands: Vec<usize> = (shapes.iter().flat_map(|c| fills(&c.shape)))
+            .filter(|(_, fill)| *fill == palette.ink)
+            .map(|(r, _)| strip(r.top()))
+            .collect();
+        bands.sort_unstable();
+        bands.dedup();
+        assert_eq!(bands, [0, 1, 2, 3], "a band in each row and each bits row");
     }
 
     /// Zoomed out, a row of two lanes bands its columns over both, from the top of the first to

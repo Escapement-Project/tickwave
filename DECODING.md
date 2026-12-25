@@ -158,6 +158,10 @@ new to the window take a lane, fitting around those that stay. Where the window'
 provisional to exact, or back, its items are laid out afresh, as the track redraws them pale or
 solid. A track stacks its rows in order, and a part's kind goes in a row under its parent's.
 
+Under a wire analysis's rows, its track draws the spanned fields and sequences of its items in a bits
+row. A schema whose items lie on several lines at once names a bits row for each line and the rows
+it draws for, so that one line's bits don't cover another's.
+
 A decoder says what it can't know. A field whose value depends on input the decoder hasn't seen is
 unknown, with a reason from the schema, such as SELECT not having been written yet. An incomplete
 item names the cause. Whether the recording shows its end is a separate question. A TAP
@@ -466,8 +470,8 @@ or another. The state keeps these rules:
 
 `crates/egui`'s `Decode` runs a chain's forward pass on a worker thread. The pass keeps no items. It
 tallies them instead, each in its kind's row, and a track draws that tally zoomed out, the way a
-crowded channel draws its edges: each row where its own items start, and the parts row where they
-start together. The items with no parent, every row's together, decide where a track is crowded and
+crowded channel draws its edges: each row where its own items start, and each bits row where
+the items start whose bits it draws. The items with no parent, every row's together, decide where a track is crowded and
 draws so. Parts don't count there because a part lies within its item, so counting them would turn a
 decoder that emits parts to density sooner.
 

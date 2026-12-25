@@ -236,6 +236,20 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
             ]),
             SchemaError::RowLanes(9),
         ),
+        (
+            (toy_schema().with_bits_row("a", [0, 1])).with_bits_row("b", [1]),
+            SchemaError::BitsRow {
+                name: name("b"),
+                row: 1,
+            },
+        ),
+        (
+            toy_schema().with_bits_row("a", [escapement_tickwave_decode::MAX_LANES]),
+            SchemaError::BitsRow {
+                name: name("a"),
+                row: 8,
+            },
+        ),
     ];
     for (k, (s, why)) in refused.into_iter().enumerate() {
         let mut def = (*toy()).clone();
@@ -280,6 +294,20 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
     let def = stacked("pairs", pairs_schema(), input);
     let missing = swallow(&mut h, "y", def, InputSpec::Upstream(foreign), &[]);
     assert_eq!(missing, Err(BindError::NoAnalysis(foreign)));
+}
+
+/// A schema that says nothing of bits rows has one, for the items of every row. One that names some
+/// has those, each for its own rows, and none for a row no bits row names.
+#[test]
+fn each_rows_bits_draw_in_the_bits_row_that_names_it() {
+    let rows = |s: &Schema| -> Vec<String> { s.bits_rows().map(str::to_owned).collect() };
+    let one = toy_schema();
+    assert_eq!(rows(&one), ["bits"]);
+    assert_eq!([0, 5].map(|r| one.bits_row(r)), [Some(0); 2]);
+    let two = (toy_schema().with_bits_row("MOSI bits", [1])).with_bits_row("MISO bits", [2, 3]);
+    assert_eq!(rows(&two), ["MOSI bits", "MISO bits"]);
+    let drawn = [0, 1, 2, 3].map(|r| two.bits_row(r));
+    assert_eq!(drawn, [None, Some(0), Some(1), Some(1)]);
 }
 
 #[test]

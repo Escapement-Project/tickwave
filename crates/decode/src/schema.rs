@@ -946,6 +946,23 @@ pub struct Schema {
     /// Its rows' names, row 0's first, which a view shows beside each row; a row past them has
     /// none.
     pub rows: Vec<Name>,
+    /// The rows a view of a wire analysis draws its items' parts and bits in, under its own rows.
+    /// None is one row, [`BITS_ROW`], for every item's.
+    pub bits: Vec<BitsRow>,
+}
+
+/// The name of the row that draws the parts and bits of every item, where a schema declares none.
+pub const BITS_ROW: &str = "bits";
+
+/// A row that draws the parts and bits of the items in some of its schema's rows. A decoder of
+/// lines that carry data at once declares one for each, since one row would draw them over each
+/// other.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BitsRow {
+    pub name: Name,
+    /// The rows whose items' parts it draws. No other bits row draws them too.
+    pub of: Vec<usize>,
 }
 
 fn names<N: Into<Name>>(list: impl IntoIterator<Item = N>) -> Vec<Name> {
@@ -1399,6 +1416,7 @@ impl Schema {
             causes: vec![],
             open_at_most: 1,
             rows: vec![],
+            bits: vec![],
         }
     }
 
@@ -1429,6 +1447,20 @@ impl Schema {
 
     pub fn with_rows<N: Into<Name>>(mut self, rows: impl IntoIterator<Item = N>) -> Self {
         self.rows = names(rows);
+        self
+    }
+
+    /// Adds a row named `name` that draws the parts and bits of the items in rows `of`. A row that
+    /// no bits row names draws none.
+    pub fn with_bits_row(
+        mut self,
+        name: impl Into<Name>,
+        of: impl IntoIterator<Item = usize>,
+    ) -> Self {
+        self.bits.push(BitsRow {
+            name: name.into(),
+            of: of.into_iter().collect(),
+        });
         self
     }
 }
@@ -1616,6 +1648,8 @@ pub enum SchemaError {
     Lanes { kind: Name, lanes: usize },
     #[error("kind {kind}: row {row}, not below {MAX_LANES}")]
     Row { kind: Name, row: usize },
+    #[error("bits row {name}: row {row} is not below {MAX_LANES}, or a bits row draws it already")]
+    BitsRow { name: Name, row: usize },
     #[error("its rows take {0} lanes together, more than {MAX_LANES}")]
     RowLanes(usize),
     #[error("role {0} is declared twice")]
@@ -1841,6 +1875,20 @@ impl Schema {
         (at.max(1), self.kinds.iter().map(of).collect())
     }
 
+    /// The names of the rows that draw its items' parts and bits, in order.
+    pub fn bits_rows(&self) -> impl ExactSizeIterator<Item = &str> {
+        let one = usize::from(self.bits.is_empty());
+        (0..self.bits.len() + one).map(|k| self.bits.get(k).map_or(BITS_ROW, |b| b.name.as_ref()))
+    }
+
+    /// Which of them draws those of the items in row `row`. None where none does.
+    pub fn bits_row(&self, row: usize) -> Option<usize> {
+        match self.bits.is_empty() {
+            true => Some(0),
+            false => self.bits.iter().position(|b| b.of.contains(&row)),
+        }
+    }
+
     pub fn kind_id(&self, name: &str) -> Option<KindId> {
         let k = self.kinds.iter().position(|k| k.name == name)?;
         Some(KindId(u16::try_from(k).ok()?))
@@ -2045,6 +2093,17 @@ impl Schema {
         at_most(self.rows.len(), MAX_LANES, "row names")?;
         for n in &self.rows {
             named(n)?;
+        }
+        at_most(self.bits.len(), MAX_LANES, "bits rows")?;
+        let mut drawn = HashSet::new();
+        for b in &self.bits {
+            named(&b.name)?;
+            if let Some(&row) = (b.of.iter()).find(|&&r| r >= MAX_LANES || !drawn.insert(r)) {
+                return Err(SchemaError::BitsRow {
+                    name: b.name.clone(),
+                    row,
+                });
+            }
         }
         let mut kinds = HashSet::new();
         for k in self.kinds.iter() {

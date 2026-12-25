@@ -4803,9 +4803,13 @@ fn the_parts_row_is_named() {
     let texts = super::texts_of(&h.output().shapes);
     let named = texts
         .iter()
-        .filter(|t| *t == crate::track::PARTS_ROW)
+        .filter(|t| *t == escapement_tickwave_decode::BITS_ROW)
         .count();
-    assert_eq!((crate::track::PARTS_ROW, named), ("bits", 1), "{texts:?}");
+    assert_eq!(
+        (escapement_tickwave_decode::BITS_ROW, named),
+        ("bits", 1),
+        "{texts:?}"
+    );
 }
 
 /// A decoded box draws the fullest of its item's labels that fits it (`present::first_fitting`). The
@@ -4859,7 +4863,7 @@ fn a_row_of_more_than_one_lane_is_bracketed_beside_the_plot() {
     // The row names end GUTTER_PAD (6) left of the plot: "bits" is one.
     let names_end = (shapes.iter())
         .find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == crate::track::PARTS_ROW => {
+            egui::Shape::Text(t) if t.galley.text() == escapement_tickwave_decode::BITS_ROW => {
                 Some(t.pos.x + t.galley.size().x)
             }
             _ => None,

@@ -727,8 +727,8 @@ bind is left out with those that read it, `Decode::left_out` says why, and the o
 The pass keeps no items. It tallies each analysis's items as they close, each in its kind's row, and a track
 draws that tally zoomed out as a crowded lane draws its edges. In each row, a column where its items
 start is filled to the row's height, shaded by the rate they start at on the lanes' scale, so a
-steady run reads as one band. The parts row, named "bits", shows where the rows' items start
-together, since a part lies inside its item. Rows of summary kinds, such as SWD's sessions and
+steady run reads as one band. A bits row, named "bits" where the schema names none, shows where
+the items start whose bits it draws, since a part lies inside its item. Rows of summary kinds, such as SWD's sessions and
 groups, still draw their items there, from a decode record or as the pass hands them over, wherever
 few enough fall in the window to stand 3 points apart. The pointer on a column where a row's items
 start washes it under a zoom-in cursor, and a click there zooms in on it until the track draws those

@@ -176,6 +176,9 @@ A decoder can ignore glitches. Each one that reads the wire has the setting "Ign
 `pulse_at_least` in a recipe, and I2C has its own. At "50 ns", a pulse of less than 50 ns on any of
 its lines doesn't reach it. It's off until you set it, and the trace shows every pulse as before.
 
+For Rust hosts whose decoders read several lines at once, `Schema::with_bits_row` declares a bits row
+for each, so one line's bits don't draw over another's.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 
