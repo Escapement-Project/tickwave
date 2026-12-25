@@ -72,25 +72,23 @@ const reading = new Map<number, Store>();
 let nextFile = 1;
 
 const globals = globalThis as Record<string, unknown>;
-globals.tickwaveDecodeRead = (file: number, from: number, to: number): Uint8Array => {
+// Null where the bytes can't be read for now: `lost` says which, to read ahead.
+globals.tickwaveDecodeRead = (file: number, from: number, to: number): Uint8Array | null => {
   const s = reading.get(file);
   if (!s) throw new Error("the recording is closed");
-  const { why, until } = s.outage;
-  // It holds the worker up, so while the recording's reads fail none is made: it is read ahead.
-  if (why && performance.now() < until) {
-    s.lost = { from, to, why: s.failed.get(from)?.why ?? null };
-    throw why;
+  const [failed, now] = [s.failed.get(from), performance.now()];
+  // It holds the worker up, so none is made while the recording's reads fail, nor one that failed.
+  if (failed || now < s.quiet) {
+    s.lost = { from, to, why: failed && now < failed.until ? failed.why : null };
+    return null;
   }
   try {
-    const got = s.sync(from, to);
-    s.failed.delete(from);
-    return got;
+    return s.sync(from, to);
   } catch (e) {
-    if (readFailed(e)) {
-      failedNow(s, from, e);
-      s.lost = { from, to, why: e };
-    }
-    throw e;
+    if (!readFailed(e)) throw e;
+    failedNow(s, from, e);
+    s.lost = { from, to, why: e };
+    return null;
   }
 };
 globals.tickwaveDecodePanicked = (message: string) => {
@@ -207,8 +205,8 @@ interface Waiter {
 }
 
 /** A read that failed, and until when it isn't made again. */
-interface Outage {
-  readonly why: Error | null;
+interface Failed {
+  readonly why: Error;
   readonly until: number;
 }
 
@@ -238,13 +236,19 @@ interface Store extends Fetching {
   readonly number: number;
   readonly counts: Counts;
   readonly sync: (from: number, to: number) => Uint8Array;
-  /** The last read that failed: none is made synchronously until its time. */
-  outage: Outage;
+  /** Until when no read is made synchronously: one failed. */
+  quiet: number;
   /** The reads that failed, by offset, until they land: one's failing holds up no other. */
-  readonly failed: Map<number, Outage>;
-  /** The synchronous read that failed last, for the call into the module that made it; `why` null
-   * where it wasn't made. */
-  lost: { readonly from: number; readonly to: number; readonly why: Error | null } | null;
+  readonly failed: Map<number, Failed>;
+  /** The last read a call into the module wanted and didn't get. */
+  lost: Lost | null;
+}
+
+/** A synchronous read that failed, or that wasn't made, `why` then null. */
+interface Lost {
+  readonly from: number;
+  readonly to: number;
+  readonly why: Error | null;
 }
 
 /** A store as its sessions share it: its place in `stores`, how many use it, and what stops its
@@ -384,8 +388,8 @@ function readFailed(e: unknown): e is Error {
 /** The read of `s` at `o` failed, once for all who waited on it. */
 function failedNow(s: Store, o: number, why: Error): void {
   if (s.failed.get(o)?.why === why) return;
-  s.outage = { why, until: performance.now() + RETRY_MS };
-  s.failed.set(o, s.outage);
+  s.quiet = performance.now() + RETRY_MS;
+  s.failed.set(o, { why, until: s.quiet });
 }
 
 /** What `read` gives `r`, made no sooner than `when` says and again after it fails, until it lands
@@ -518,7 +522,7 @@ async function openStore(m: Extract<DecodeRequest, { op: "bind" }>, signal: Abor
   const file = new DecodeFile(number, size, m.keepBytes ?? 0);
   const sync: Store["sync"] =
     bytes instanceof HttpBytes ? syncHttp(m.url!, bytes, timeout, counts, (b) => queueMicrotask(() => reading.has(number) && file.whole(b))) : syncFile(m.file!, counts);
-  const store: Store = { name: bytes.name, number, bytes, file, inFlight: new Map(), counts, sync, outage: { why: null, until: 0 }, failed: new Map(), lost: null };
+  const store: Store = { name: bytes.name, number, bytes, file, inFlight: new Map(), counts, sync, quiet: 0, failed: new Map(), lost: null };
   // The channels its tables read, whose block index pages a window's plan reads first.
   const channels = [...new Set(m.tables.flatMap((t) => Object.values(t.inputs).filter((i) => typeof i === "string")))];
   try {
@@ -732,7 +736,7 @@ function pushProgress(o: Open): boolean {
 }
 
 /** Reads ahead, for `r`, what a synchronous read of `s` couldn't. */
-const regained = (r: Reader, s: Store, lost: NonNullable<Store["lost"]>, signal: AbortSignal, wanted = signal): Promise<void> =>
+const regained = (r: Reader, s: Store, lost: Lost, signal: AbortSignal, wanted = signal): Promise<void> =>
   readAhead(r, s, [[lost.from, lost.to - lost.from]], signal, wanted, lost.why);
 
 /** What `make` makes from what `o`'s recipe reads, and again where a change of the recipe ends the
@@ -766,22 +770,30 @@ function step(o: Open): void {
   void (async () => {
     try {
       for (;;) {
-        o.store.lost = null;
+        const { store } = o;
+        store.lost = null;
         const stepped = JSON.parse(o.session.step(SLICE)) as { ran: boolean; changed: boolean; reading: boolean };
         o.reading = stepped.reading;
         const more = stepped.ran || stepped.reading;
         push(o, stepped.changed, !more);
-        letGo(o, !more);
+        // What waits for a read holds up nothing else, and steps on once it lands.
+        const lost = store.lost as Lost | null;
+        letGo(o, !more && !lost);
+        if (lost) void mend(o, lost);
         // What failed can have been wanted by a recipe before this one alone.
-        recovered(o);
+        else recovered(o);
         void feed(o);
         if (!more) break;
         await turn();
         if (o.closed || o.failed) break;
       }
     } catch (e) {
-      if (o.store.lost) void mend(o, o.store.lost);
-      else fail(o, e);
+      if (o.store.lost) {
+        // How far it came, which the page shows beside why.
+        push(o, false, true);
+        letGo(o, false);
+        void mend(o, o.store.lost);
+      } else fail(o, e);
     } finally {
       o.stepping = false;
     }
@@ -790,10 +802,7 @@ function step(o: Open): void {
 
 /** A step of `o` couldn't read `lost`: reads it ahead until it lands, then steps on. Meanwhile a
  * request steps again at once, as it may need none of it. */
-async function mend(o: Open, lost: NonNullable<Store["lost"]>): Promise<void> {
-  // How far it came, which the page shows beside why.
-  push(o, false, true);
-  letGo(o, false);
+async function mend(o: Open, lost: Lost): Promise<void> {
   const { stop, mending } = o.wants;
   if (mending.has(lost.from)) return;
   mending.add(lost.from);

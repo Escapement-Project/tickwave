@@ -110,8 +110,8 @@ pub struct Session {
     indexes: Vec<Index>,
     /// The window last asked for, and the columns to count it in.
     asked: Option<(Asked, Columns)>,
-    /// The analyses changed since, and the window is still to be asked of them, by the next step
-    /// where a read for it failed.
+    /// The window last asked for is still to be asked of the analyses, by the next step: they
+    /// changed since, or a read for it failed.
     owed: bool,
     /// A step drew something before it failed, which the next one's `changed` tells.
     changed: bool,
@@ -796,8 +796,7 @@ impl Session {
                 count: asked.width.ceil() as usize,
             }
         });
-        self.running.ask(&asked)?;
-        self.owed = false;
+        self.owed = !self.running.take_in(&asked)?;
         self.asked = Some((asked, columns));
         self.drawn = w.drawn;
         self.bit = w.bit.filter(|b| b.is_finite() && *b > 0.0).unwrap_or(BIT);
@@ -1873,9 +1872,8 @@ impl Session {
 
     fn ask_owed(&mut self) -> Result<(), String> {
         if let (true, Some((asked, _))) = (self.owed, &self.asked) {
-            self.running.ask(asked)?;
+            self.owed = !self.running.take_in(asked)?;
         }
-        self.owed = false;
         Ok(())
     }
 }

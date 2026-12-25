@@ -17,9 +17,10 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 extern "C" {
-    /// Bytes `from..to` of file `file`, read synchronously.
+    /// Bytes `from..to` of file `file`, read synchronously; none where they can't be for now, and
+    /// the worker reads them ahead before it asks again.
     #[wasm_bindgen(catch, js_namespace = globalThis, js_name = tickwaveDecodeRead)]
-    fn read(file: u32, from: f64, to: f64) -> Result<Uint8Array, JsValue>;
+    fn read(file: u32, from: f64, to: f64) -> Result<Option<Uint8Array>, JsValue>;
     /// A panic's message, before the module traps.
     #[wasm_bindgen(js_namespace = globalThis, js_name = tickwaveDecodePanicked)]
     fn panicked(message: &str);
@@ -46,7 +47,8 @@ impl Fetch for Worker {
                 .unwrap_or_else(|| "a read failed".into());
             io::Error::other(why)
         })?;
-        Ok(got.to_vec())
+        let not_yet = || io::Error::new(io::ErrorKind::WouldBlock, "these bytes are not here yet");
+        Ok(got.ok_or_else(not_yet)?.to_vec())
     }
 }
 

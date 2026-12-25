@@ -4,12 +4,14 @@
 // `settled()` waits.
 
 import { execFileSync } from "node:child_process";
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { relative, resolve } from "node:path";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import type { Fetched } from "../src/decode/protocol.ts";
 import type { Hold } from "./decode-harness.ts";
 
-type View = HTMLElement & { settled(): Promise<void>; window: { start: number; end: number }; setWindow(a: number, b: number): void; recipe: string; readonly decoders: { id: string }[] };
+type View = HTMLElement & { settled(): Promise<void>; window: { start: number; end: number }; setWindow(a: number, b: number): void; recipe: string; readonly decoders: { id: string; from: string }[] };
 
 const SERVER = "http://127.0.0.1:8124";
 /** A read's wait before it is made again, and some room. */
@@ -144,8 +146,11 @@ const DATA = uart("data", "SWDIO");
 /** Half way in, where a window needs none of the pass's reads. */
 const MID = "window=24000000%2024200000";
 
-const sidecar = (tables: string) => {
-  const info = execFileSync(resolve(import.meta.dirname, "../../target/release/tickwave"), ["info", resolve(import.meta.dirname, "..", TWO)], { encoding: "utf8" });
+const WEB = resolve(import.meta.dirname, "..");
+const cli = (...args: string[]) => execFileSync(resolve(WEB, "../target/release/tickwave"), args, { cwd: WEB, encoding: "utf8" });
+
+const sidecar = (tables: string, of = TWO) => {
+  const info = cli("info", of);
   return `format = "tickwave-annotations/1.1"\nrecording_id = "${/blake3:[0-9a-f]{64}/.exec(info)![0]}"\n${tables}`;
 };
 
@@ -178,8 +183,11 @@ async function refuseData(page: Page, tag: string): Promise<void> {
   const others = await readFor(page, `${tag}-clock`, CLOCK);
   const blocks = (await readFor(page, `${tag}-data`, DATA)).filter(([from, to]) => !others.some(([a, b]) => from < b && to > a));
   expect(blocks.length).toBeGreaterThan(5);
-  await fetch(`${SERVER}/__refuse?tag=${tag}&ranges=${blocks.map((b) => b.join("-")).join(",")}`);
+  await refuse(tag, blocks);
 }
+
+/** Has the decode worker's reads for `tag` that take a byte of `ranges` refused, and no others. */
+const refuse = (tag: string, ranges: Range[]) => fetch(`${SERVER}/__refuse?tag=${tag}&ranges=${ranges.map((r) => r.join("-")).join(",")}`);
 
 test("a decoder taken out takes its failing reads with it: the other decodes, the view settles and says nothing of them", async ({ page }, info) => {
   const tag = tagOf(info);
@@ -246,4 +254,34 @@ test("while a session's reads fail, another's hold the worker up for none of the
   // The store counts for both. One can go between a read's wait and its next failing.
   expect(after.sync.requests - before.sync.requests).toBeLessThan(10);
   expect(after.ahead.requests - before.ahead.requests).toBeGreaterThan(50);
+});
+
+test("a decode record whose checkpoint can't be read for a while stays in use: a persistence view's walk waits for it", async ({ page }, info) => {
+  const tag = tagOf(info);
+  const [toml, bundled, file] = ["far.toml", "far.bundle.tickwave", "far.tickwave"].map((f) => info.outputPath(f));
+  const wire = '\n[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
+  const transfers = '\n[[persistence]]\nid = "transfers"\nanchor = "wire/transfer"\naround = "-1us..12us"\ntraces = [{ channel = "SWDIO" }]\n';
+  // The notes follow the record in the file, and are longer than what an open reads of its end.
+  const notes = Array.from({ length: 600 }, (_, k) => `\n[[annotation]]\nid = "n${k}"\nstart = ${k}\nlabel = "${createHash("sha512").update(String(k)).digest("hex")}"\n`);
+  const longer = "fixtures/swd-longer.record.tickwave";
+  writeFileSync(toml, sidecar(wire + transfers + notes.join(""), longer).replace("annotations/1.1", "annotations/1.3"));
+  cli("bundle", longer, "--sidecar", toml, "-o", bundled);
+  cli("decode", bundled, "--record", "-o", file);
+  const { offset, length, head } = (JSON.parse(cli("info", "--json", file)) as { header: { auxiliary: { decode: { offset: number; length: number; head: number } } } }).header.auxiliary.decode;
+  await refuse(tag, [[offset + head, offset + length]]);
+  // The window lies before the checkpoint, and most of the walk past it.
+  await page.goto(`/e2e/pages/view.html?open&src=${relative(WEB, file)}&window=0%20200000&persistence=transfers&tag=${tag}`);
+  const v = page.locator("#v");
+  await v.evaluate((v) => v.addEventListener("tickwave-persistence", (e) => (v.dataset.complete = String((e as CustomEvent<{ complete: boolean }>).detail.complete))));
+  const from = () => v.evaluate((v) => (v as View).decoders.map((d) => d.from));
+  const stands = async () => ({ from: await from(), told: await notice(v).textContent() });
+  await expect.poll(stands, AGAIN).toEqual({ from: ["record"], told: expect.stringContaining("far.tickwave: HTTP 503") });
+  const settled = await settling(v);
+  await failing(tag);
+  expect(await settled()).toBe(false);
+  await refuse(tag, []);
+  await expect.poll(settled, AGAIN).toBe(true);
+  await expect(v).toHaveAttribute("data-complete", "true");
+  await expect(notice(v)).toBeHidden(AGAIN);
+  expect(await from()).toEqual(["record"]);
 });
