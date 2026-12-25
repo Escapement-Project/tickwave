@@ -108,7 +108,7 @@ fn not_here(e: &Error) -> bool {
 
 /// What two reads gave, or why one failed, a refusal before bytes that aren't here. Both were made
 /// by then, so `missing` names what either lacks.
-fn both<A, B>(a: Result<A, Error>, b: Result<B, Error>) -> Result<(A, B), Error> {
+pub(crate) fn both<A, B>(a: Result<A, Error>, b: Result<B, Error>) -> Result<(A, B), Error> {
     match (a, b) {
         (Ok(a), Ok(b)) => Ok((a, b)),
         (Err(a), Err(b)) if not_here(&a) => Err(b),
@@ -205,7 +205,7 @@ fn samples(
 }
 
 /// A plain object of `fields`.
-fn object<const N: usize>(fields: [(&str, JsValue); N]) -> JsValue {
+pub(crate) fn object<const N: usize>(fields: [(&str, JsValue); N]) -> JsValue {
     let o = Object::new();
     for (key, value) in fields {
         // Setting a property of a plain object doesn't fail.
@@ -215,7 +215,7 @@ fn object<const N: usize>(fields: [(&str, JsValue); N]) -> JsValue {
 }
 
 /// Ticks as JavaScript's numbers: they stay below 2^53, so a double holds each one exactly.
-fn ticks_of(ticks: Vec<i64>) -> JsValue {
+pub(crate) fn ticks_of(ticks: Vec<i64>) -> JsValue {
     f64s(&ticks.into_iter().map(|t| t as f64).collect::<Vec<f64>>())
 }
 
@@ -223,7 +223,7 @@ fn f32s(values: &[f32]) -> JsValue {
     Float32Array::from(values).into()
 }
 
-fn f64s(values: &[f64]) -> JsValue {
+pub(crate) fn f64s(values: &[f64]) -> JsValue {
     Float64Array::from(values).into()
 }
 

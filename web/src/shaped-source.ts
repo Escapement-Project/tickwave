@@ -78,6 +78,12 @@ export class ShapedSource implements Source {
     return periodStats(await sourceEdges(this.#inner, channel, this.#base.channels[channel], s, e, signal));
   }
 
+  /** The capture's, which are asked for with its moves. */
+  get pairs(): Source["pairs"] {
+    const inner = this.#inner;
+    return inner.pairs && ((ask) => inner.pairs!(ask));
+  }
+
   /** The capture's over the same time. Only a channel whose info gives `statistics` is asked. */
   statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
     const [s, e] = this.#span(channel, start, end);

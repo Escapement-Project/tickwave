@@ -8,6 +8,7 @@
 // ticks of one digital channel is its source ticks' (FORMAT.md, "Sources"), which its `map` works
 // back from the axis, but for a channel that states them (`sourceTicks`).
 
+import type { PairsAsk, PairsReading } from "./pairs.ts";
 import type { GapEnd, PeriodStats, SourceEdges } from "./readouts.ts";
 import { lowerBound } from "./search.ts";
 
@@ -914,6 +915,11 @@ export interface Source {
    * read, so none of them comes back to the caller. A source without it is measured from `edges`
    * (`sourceEdges`). */
   periods?(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null>;
+
+  /** Starts reading the pairs of two digital channels' edges, worked out where the edges are read.
+   * `ask.shape` stands for any move of this source's own. A source without it, one put together of
+   * several recordings, can't give them. */
+  pairs?(ask: PairsAsk): Promise<PairsReading>;
 
   /** An analog channel's statistics over [start, end), worked out where its samples are read, so
    * none of them comes back to the caller. It reads at most `atMost` samples: a channel whose
