@@ -509,6 +509,7 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await expect(view).not.toHaveAttribute("shaping");
   // Its ticks start at the cut: every channel was cut to the same span, after SWDIO's move.
   await expect(page.locator("#facts")).toContainText(/digital_3_1 \(moved 40\sns earlier for a known delay, source data from 0\sns to [\d.]+\sµs\), digital_3_0 \(source data from 0\sns to /);
+  await expect(page.locator("#facts")).toContainText(new RegExp(`Starts${(sel.start / 1e6).toFixed(6)}\\sms into the capture`));
   await page.locator('[part~="stage-menu-button"]').click();
   await expect(page.getByRole("menuitem", { name: "Shape again" })).not.toHaveAttribute("aria-disabled");
 });

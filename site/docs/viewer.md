@@ -26,7 +26,8 @@ ways:
 - **A zip.** A `.zip` of any of these opens just as the files would.
 
 Recording details, under the view, gives the recording's title, its length and channels, the time
-one tick stands for, its size, what it was converted from and its content id.
+one tick stands for, its size, what it was converted from and its content id. Where a capture was
+trimmed before it was saved, they say how far into it the recording starts.
 
 On the Open page you can also add another capture or recording to the one shown, so that both are
 merged on one time axis. You line the recordings up with each other by hand

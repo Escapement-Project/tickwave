@@ -59,6 +59,9 @@ In a window under 960 points wide, the native viewer puts the buttons below the 
 their own, where the window's edge cut Measurements off. Measurements itself leaves every channel in
 sight, and scrolls what doesn't fit.
 
+Once you trim a capture, the line beside Save says how much of it Save writes. Recording details say
+where in its capture a trimmed recording starts, as its own times start at 0.
+
 In both viewers, Enter in the panel's List takes its first row where none is marked. In the native
 viewer, a menu closes when you pick something in it with the keyboard. For Rust hosts,
 `panel::menu_item` does the same in a menu of theirs.
