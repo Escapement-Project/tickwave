@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_bench as bench;
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_render::{Ask, Decode, Error, Values, render, render_with};
+use escapement_tickwave_render::{Ask, Background, Decode, Error, Values, render, render_with};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 
 static NEVER: AtomicBool = AtomicBool::new(false);
@@ -639,6 +639,66 @@ fn each_colour_is_the_pages_token_with_the_design_systems_value_after_it() {
             );
         }
     }
+}
+
+#[test]
+fn a_background_takes_the_face_whose_ink_stands_out_more_on_it() {
+    // WCAG's contrast of two colours, from their relative luminances.
+    let luminance = |hex: &str| {
+        let of = |at: usize| {
+            let c = f64::from(u8::from_str_radix(&hex[at..at + 2], 16).unwrap()) / 255.0;
+            match c <= 0.04045 {
+                true => c / 12.92,
+                false => ((c + 0.055) / 1.055).powf(2.4),
+            }
+        };
+        0.2126 * of(1) + 0.7152 * of(3) + 0.0722 * of(5)
+    };
+    let contrast = |a: &str, b: &str| {
+        let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
+        a.max(b) / a.min(b)
+    };
+    let (day, night) = tokens();
+    let (day, night) = (&day["ink"], &night["ink"]);
+    let rec = open("web/fixtures/middle-gap.tickwave");
+    let mut taken = BTreeSet::new();
+    for (hex, rgb) in [
+        ("#ffffff", [255; 3]),
+        ("#000000", [0; 3]),
+        ("#0b2545", [11, 37, 69]),
+        ("#ffd43b", [255, 212, 59]),
+        ("#d9480f", [217, 72, 15]),
+        ("#606060", [96; 3]),
+        ("#909090", [144; 3]),
+    ] {
+        let ask =
+            Ask::new(0..rec.length(), channels(&rec, &["A"])).background(Background::Colour(rgb));
+        let out = svg(&rec, &ask);
+        let ink = (out.split_once(".s-trace{stroke:"))
+            .and_then(|(_, rest)| rest.split_once('}'))
+            .unwrap()
+            .0;
+        let best = match contrast(hex, day) > contrast(hex, night) {
+            true => day,
+            false => night,
+        };
+        assert_eq!(ink, best, "on {hex}");
+        taken.insert(ink.to_owned());
+    }
+    assert_eq!(taken.len(), 2);
+}
+
+#[test]
+fn a_figure_on_nothing_is_the_same_without_its_ground_and_still_follows_its_reader() {
+    let rec = open("web/fixtures/middle-gap.tickwave");
+    let ask = Ask::new(0..rec.length(), channels(&rec, &["A", "B"]));
+    let on_the_page = svg(&rec, &ask);
+    let ground = |l: &&str| l.contains("f-surface");
+    // The rect, and the class's rule by day, with a page's token and by night.
+    assert_eq!(on_the_page.lines().filter(ground).count(), 4);
+    let without: Vec<&str> = on_the_page.lines().filter(|l| !ground(l)).collect();
+    let on_nothing = svg(&rec, &ask.background(Background::Transparent));
+    assert_eq!(on_nothing.lines().collect::<Vec<_>>(), without);
 }
 
 #[test]

@@ -22,7 +22,7 @@ use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay::{self, Overlay, RowOf};
 use escapement_tickwave_view::persistence::Persistence;
-use escapement_tickwave_view::roles::Dash;
+use escapement_tickwave_view::roles::{Dash, rgb};
 use escapement_tickwave_view::scale::{ValueRange, scale_limits};
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{
@@ -86,6 +86,38 @@ pub enum Colours {
     Night,
 }
 
+impl Colours {
+    /// The face whose ink stands out more on `background`: day's where that is lighter than halfway
+    /// between the two inks, by the ratio a contrast is.
+    pub(crate) fn on(background: [u8; 3]) -> Self {
+        let luminance = |rgb: [u8; 3]| {
+            let [r, g, b] = rgb.map(|c| (f64::from(c) / 255.0).powf(2.2));
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let ink = tokens::role("ink").expect("an ink");
+        let of = |hex: &str| luminance(rgb(hex).expect("a role is #rrggbb"));
+        match luminance(background).powi(2) < of(&ink.day) * of(&ink.night) {
+            true => Colours::Night,
+            false => Colours::Day,
+        }
+    }
+}
+
+/// What a figure is drawn on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Background {
+    /// The page's surface, by day and by night.
+    #[default]
+    Surface,
+    /// Nothing, so what the figure lies on shows through. An SVG still follows its reader's face,
+    /// and a PNG is in the ink of the face `Scene::png` is asked for.
+    Transparent,
+    /// Red, green and blue. It is one colour by day and by night, so the figure has one face, the
+    /// one whose ink reads on it: an SVG then follows neither its reader's face nor a page's
+    /// tokens, and `Scene::png` draws that face whichever it is asked for.
+    Colour([u8; 3]),
+}
+
 /// The values an analog row shows, as a view's `values` attribute chooses them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Values {
@@ -104,6 +136,7 @@ pub struct Ask {
     width: f64,
     scale: f64,
     paper: bool,
+    background: Background,
     oversample: Oversample,
     series: Option<String>,
     overlays: Option<Vec<Overlay>>,
@@ -123,6 +156,7 @@ impl Ask {
             width: 960.0,
             scale: 2.0,
             paper: false,
+            background: Background::Surface,
             oversample: Oversample::default(),
             series: None,
             overlays: None,
@@ -135,7 +169,7 @@ impl Ask {
 
     /// A table's fold, its whole `around` over the width, in place of a window and its channels
     /// (ANNOTATIONS.md, "Persistence"). It folds to the end, a decode's walk feeding it where the
-    /// table needs decoded items. Of the rest asked, the size, series and decoders
+    /// table needs decoded items. Of the rest asked, the size, background, series and decoders
     /// apply; the fold reads as it does whatever the oversampling, an occurrence busier than 64
     /// edges or samples a column from an overview. `progress` is told each anchor's occurrences
     /// folded and how many there are, 0 until that is known, under the anchor's place among the
@@ -172,6 +206,13 @@ impl Ask {
         self.width = mm / scene::MM_PER_PX;
         self.scale = dpi / scene::PX_PER_INCH;
         self.paper = true;
+        self
+    }
+
+    /// What the figure is drawn on, the page's surface unless set.
+    #[must_use]
+    pub fn background(mut self, background: Background) -> Self {
+        self.background = background;
         self
     }
 
@@ -772,7 +813,7 @@ pub fn render_with(
         window: &window,
     };
     let columns = ((l.right - l.left) * s).round().max(1.0);
-    let mut items = vec![scene::ground(width * s, l.height * s)];
+    let mut items = scene::ground(ask.background, width * s, l.height * s);
     let reader = Reader {
         rec,
         ask,
@@ -825,6 +866,7 @@ pub fn render_with(
         height: l.height,
         scale: s,
         paper: ask.paper,
+        background: ask.background,
         items,
         trace: Trace {
             series: ask.series.clone(),

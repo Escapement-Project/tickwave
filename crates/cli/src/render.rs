@@ -14,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use anyhow::{Context, Result, anyhow, bail};
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_render::{Ask, Colours, Decode, render_with};
+use escapement_tickwave_render::{Ask, Background, Colours, Decode, render_with};
 use escapement_tickwave_view::notes::{Pad, inset_window};
 use escapement_tickwave_view::persistence::Persistence;
 use escapement_tickwave_view::time;
@@ -80,6 +80,17 @@ pub fn parse_width(s: &str) -> Result<Width, String> {
     match number.parse::<f64>() {
         Ok(n) => Ok(of(n)),
         Err(_) => Err("give CSS px as a number, such as 720, or millimetres, such as 85mm".into()),
+    }
+}
+
+/// `--background`'s value: `white`, `none` or `#rrggbb`.
+pub fn parse_background(s: &str) -> Result<Background, String> {
+    match s {
+        "white" => Ok(Background::Colour([255; 3])),
+        "none" => Ok(Background::Transparent),
+        _ => escapement_tickwave_view::roles::rgb(s)
+            .map(Background::Colour)
+            .ok_or_else(|| "give white, none, or a colour as '#rrggbb', in quotes".into()),
     }
 }
 
@@ -346,7 +357,7 @@ fn fold(
         .map(|a| a.text(rec.channels()))
         .collect();
     let id = table.id().to_owned();
-    let ask = size.apply(Ask::fold(table));
+    let ask = (size.apply(Ask::fold(table))).background(asked.background.unwrap_or_default());
     let cancel = AtomicBool::new(false);
     let folds = Folds::default();
     let scene = render_with(rec, &ask, decode, &cancel, &|a, folded, total| {
@@ -386,6 +397,12 @@ fn check_output(output: &Path, reads: [Option<&PathBuf>; 2]) -> Result<()> {
 /// Runs `tickwave render`.
 pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     let format = format_of(asked.format, asked.output.as_deref())?;
+    if let (Some(Background::Colour(_)), Some(_)) = (asked.background, asked.face) {
+        bail!(
+            "--face with a --background colour: a colour takes the ink that reads on it; leave out \
+             --face"
+        );
+    }
     let colours = match (format, asked.face) {
         (Format::Svg, Some(_)) => {
             bail!("--face is a PNG's: an SVG follows the reader's face, day or night")
@@ -516,6 +533,7 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     }
     let ask = size
         .apply(Ask::new(window.clone(), channels))
+        .background(asked.background.unwrap_or_default())
         .oversample(asked.oversample)
         .overlays(asked.no_overlays.then(Vec::new))
         .values(match asked.values {

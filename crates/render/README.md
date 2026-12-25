@@ -20,6 +20,9 @@ channels by index in the order they draw, then set the rest:
 - `paper`: a width in mm and device pixels an inch, in place of `width` and `scale`. A CSS px is
   then 1/96 inch, so a name is set at 9 pt and an axis label at 8.25 pt whatever the width. The SVG
   gives its size in mm, and the PNG its pixels an inch.
+- `background`: what to draw on, `Background::Surface`, the page's, unless set. On a
+  `Background::Colour` the figure has one face, the one whose ink stands out more on it, and on
+  `Background::Transparent` what it lies on shows through.
 - `oversample`: how finely each channel is read, as `Recording::render_columns` reads it,
   `Oversample::default()` unless set.
 - `series`: a page's series the trace takes its colour from, as a view's `series` attribute names
@@ -52,7 +55,7 @@ read, and `render` gives `Error::View` with the view crate's `Cancelled`.
 `Ask::fold` asks for a persistence view in place of a window and its channels (ANNOTATIONS.md,
 "Persistence"): a table `Recording::persistences` gives, its whole `around` over the width, its rows
 laid out as a view lays them out, with a line of the key over them for each anchor. Of the rest,
-`width`, `scale`, `paper`, `series` and `decoders` apply. The fold runs to its end
+`width`, `scale`, `paper`, `background`, `series` and `decoders` apply. The fold runs to its end
 before anything is drawn, a decode's walk feeding it where the table needs decoded items, and
 `progress` is told each anchor's occurrences folded and how many there are, 0 until that's known.
 Each trace's shade is an item of its own, a raster of opacities in the trace's colour. `Scene::svg`
@@ -81,10 +84,11 @@ reader's day or night, and set inline in a page of the project it takes that pag
 trace's series colour falls back the same way, on the series' value in `site/tokens.css`, and on the
 trace's own colour where that names no such series. None of the roles it draws with is one the
 reader's contrast setting changes. A program that reads no `var()`, such as Inkscape, draws it in
-the day's values, which come first, without tokens.
+the day's values, which come first, without tokens. On a `Background::Colour`, a scene's colours are
+one face's, with no tokens and nothing for the night.
 
 `Scene::png`, with the `png` feature, on by default, writes a PNG of one face, `Colours::Day` or
-`Colours::Night`: a pixel for each device pixel, in the
+`Colours::Night`, or the one a `Background::Colour` takes: a pixel for each device pixel, in the
 colours the SVG falls back on for that face, as a page that sets none of the tokens shows it.
 tiny-skia draws it and the png crate writes it, three bytes a pixel where every pixel is opaque.
 

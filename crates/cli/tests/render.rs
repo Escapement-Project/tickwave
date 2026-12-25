@@ -15,7 +15,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_render::{Ask, Colours, Values, render};
+use escapement_tickwave_render::{Ask, Background, Colours, Values, render};
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 
 mod common;
@@ -431,6 +431,59 @@ fn a_width_in_mm_is_the_images_size_on_paper_at_as_many_pixels_an_inch_as_asked(
 }
 
 #[test]
+fn a_background_is_drawn_under_the_ink_that_reads_on_it() {
+    let f = fixture();
+    let window = ["--window", "100000..300000"];
+    let on = |colour: &str| f.render(&[&window[..], &["--background", colour]].concat());
+    // The surface as asked, and day's ink on white, night's on a dark blue, in plain colours: no
+    // page's token and no reader's face changes them.
+    for (colour, surface, ink) in [
+        ("white", "#ffffff", "#11171d"),
+        ("#0b2545", "#0b2545", "#e6ebee"),
+    ] {
+        let svg = on(colour);
+        for rule in [
+            format!(".f-surface{{fill:{surface}}}"),
+            format!(".s-trace{{stroke:{ink}}}"),
+        ] {
+            assert!(svg.contains(&rule), "{colour}: no {rule}");
+        }
+        assert!(!svg.contains("var(") && !svg.contains("@media"), "{colour}");
+    }
+    let plain = f.render(&window);
+    assert!(plain.contains("var(--surface,") && plain.contains("@media"));
+}
+
+#[test]
+fn a_figure_on_nothing_lets_what_it_lies_on_show_in_the_ink_of_the_face_asked() {
+    let f = fixture();
+    let rec = open(&f.rec);
+    let channels = ALL.iter().map(|n| rec.channel(n).unwrap()).collect();
+    let ask = Ask::new(100_000..300_000, channels)
+        .decoders(registry())
+        .background(Background::Transparent);
+    let scene = render(&rec, &ask, &AtomicBool::new(false), &|_, _, _| {}).unwrap();
+    let window = ["--window", "100000..300000", "--background", "none"];
+    let out = f.dir.path().join("none.png");
+    let png = |face: &[&str]| {
+        let rec = f.rec.to_str().unwrap();
+        let mut all = vec!["render", rec, "-o", out.to_str().unwrap()];
+        all.extend(window);
+        all.extend(face);
+        let (ok, _, err) = tickwave(&all);
+        assert!(ok, "{face:?}: {err}");
+        std::fs::read(&out).unwrap()
+    };
+    let (day, night) = (png(&["--face", "day"]), png(&["--face", "night"]));
+    // The header's colour type: 6, RGBA.
+    assert_eq!((day[25], night[25]), (6, 6));
+    assert!(day == scene.png(Colours::Day).unwrap() && day == png(&[]));
+    assert!(night == scene.png(Colours::Night).unwrap() && night != day);
+    let svg = f.render(&window);
+    assert!(!svg.contains("f-surface") && svg.contains("@media"));
+}
+
+#[test]
 fn a_bundled_sidecar_answers_for_its_annotations() {
     let f = fixture();
     let bundled = f.dir.path().join("bundled.tickwave");
@@ -524,6 +577,21 @@ fn what_render_refuses_it_says() {
             "give --dpi in place of --scale",
         ),
         (vec!["--width", "85mm", "--dpi", "10"], "at least 24"),
+        (
+            vec!["--background", "red"],
+            "give white, none, or a colour as '#rrggbb'",
+        ),
+        (
+            vec![
+                "--background",
+                "white",
+                "--face",
+                "day",
+                "-o",
+                png.to_str().unwrap(),
+            ],
+            "leave out --face",
+        ),
         (
             vec!["--window", "0..1000", "--annotation", "span"],
             "cannot be used with",

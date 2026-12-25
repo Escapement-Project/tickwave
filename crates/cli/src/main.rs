@@ -375,6 +375,14 @@ struct RenderArgs {
     /// takes no --face: it carries both, and follows its reader's.
     #[arg(long, value_enum)]
     face: Option<render::Face>,
+    /// What to draw on, for paper or a slide: white, a colour as '#rrggbb', in quotes, as a
+    /// shell takes a bare # for a comment, or none, so that what the figure lies on shows
+    /// through. On a colour the ink is day's or night's, the one that reads on it, so a colour
+    /// takes no --face, and an SVG looks the same to every reader. With none, a PNG takes the ink
+    /// of --face, and an SVG follows its reader's. Without this, the colour of the design system's
+    /// pages.
+    #[arg(long, value_name = "COLOUR|none", value_parser = render::parse_background)]
+    background: Option<escapement_tickwave_render::Background>,
     /// The file to write, whole once the image is drawn; standard output without it.
     #[arg(short, long)]
     output: Option<PathBuf>,

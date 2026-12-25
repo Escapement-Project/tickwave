@@ -2,6 +2,7 @@
 //! falls back on for the face asked, where no page sets a token; each glyph filled from its face's
 //! outline at the shaped position, unhinted, as the SVG asks a browser to lay text out.
 
+use escapement_tickwave_view::roles::rgb;
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{GlyphId, MetadataProvider};
@@ -13,14 +14,7 @@ use tiny_skia::{
 use crate::scene::{Item, PX_PER_INCH, Paint, Scene, strip_runs, whole};
 use crate::svg::value;
 use crate::text::{Face, shaped, units_per_em};
-use crate::{Colours, Error};
-
-/// `#rrggbb` as its three bytes.
-fn rgb(hex: &str) -> Option<[u8; 3]> {
-    let h = hex.strip_prefix('#').filter(|h| h.len() == 6)?;
-    let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
-    Some([byte(0)?, byte(2)?, byte(4)?])
-}
+use crate::{Background, Colours, Error};
 
 /// What fills or strokes `paint` at `alpha` on the face.
 fn brush(scene: &Scene, paint: Paint, alpha: f64, night: bool) -> Result<Brush<'static>, Error> {
@@ -318,9 +312,14 @@ impl Scene {
         encode(&self.pixmap(colours)?, a_metre)
     }
 
-    /// The scene drawn, a pixel each of its device pixels, on `colours`' face.
+    /// The scene drawn, a pixel each of its device pixels, on `colours`' face, or the one its
+    /// background's colour takes.
     fn pixmap(&self, colours: Colours) -> Result<Pixmap, Error> {
-        let night = colours == Colours::Night;
+        let face = match self.background {
+            Background::Colour(rgb) => Colours::on(rgb),
+            Background::Surface | Background::Transparent => colours,
+        };
+        let night = face == Colours::Night;
         let (w, h) = (
             whole(self.width * self.scale),
             whole(self.height * self.scale),

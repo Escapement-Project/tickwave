@@ -77,6 +77,16 @@ pixel, and `--scale` gives how many device pixels make a CSS px, 2 unless you gi
 device pixels a CSS px. Both formats draw from one list of shapes, so a PNG shows what its SVG
 shows on that face.
 
+Both draw on the colour of the design system's pages. `--background` draws on another: `white`, for
+paper, or a colour as `'#rrggbb'`, in quotes, as a shell takes a bare `#` for a comment. The ink is
+the day's or the night's, whichever stands out more on it, so a colour takes no `--face`, and an SVG
+drawn on one looks the same to every reader, by day or by night.
+
+`--background none` draws on nothing, so what the figure lies on shows through. Render can't tell
+what that will be: give a PNG `--face day`, the default, to lie on something light, and
+`--face night` to lie on something dark. An SVG still follows its reader's day or night, so what's
+under it has to follow them too.
+
 ## Width, scale and busy channels
 
 `--width` is the width the image is shown at, in CSS px, 960 unless you give it. Names, axis labels
@@ -88,7 +98,7 @@ For paper, give the width in millimetres, such as a journal's column:
 ```sh
 tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml \
     --channel V5 --channel V3 --channel V1 --channel EN \
-    --width 85mm -o rails.png
+    --width 85mm --background white -o rails.png
 ```
 
 Names and annotations then print at 9 pt and axis labels at 8.25 pt, whatever the width, as long as

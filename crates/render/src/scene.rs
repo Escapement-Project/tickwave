@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use escapement_tickwave_view::format::annotations::Colour;
 use escapement_tickwave_view::format::annotations::roles::Role;
 
+use crate::Background;
 use crate::text::Face;
 
 /// A colour: one of the design system's roles, the trace's, or an overlaid trace's.
@@ -150,16 +151,19 @@ pub(crate) fn whole(length: f64) -> f64 {
     (length - 1e-6).ceil()
 }
 
-/// The surface under a figure `w` by `h` device px, out to whole ones, so that a PNG's last row
-/// and column are opaque.
-pub(crate) fn ground(w: f64, h: f64) -> Item {
-    Item::Rect {
-        x: 0.0,
-        y: 0.0,
-        w: whole(w),
-        h: whole(h),
-        paint: Paint::Role("surface"),
-        alpha: 1.0,
+/// What a figure `w` by `h` device px begins with: its background out to whole px, so that a PNG's
+/// last row and column are opaque, or nothing where it is transparent.
+pub(crate) fn ground(background: Background, w: f64, h: f64) -> Vec<Item> {
+    match background {
+        Background::Transparent => vec![],
+        Background::Surface | Background::Colour(_) => vec![Item::Rect {
+            x: 0.0,
+            y: 0.0,
+            w: whole(w),
+            h: whole(h),
+            paint: Paint::Role("surface"),
+            alpha: 1.0,
+        }],
     }
 }
 
@@ -180,6 +184,7 @@ pub struct Scene {
     pub(crate) scale: f64,
     /// Whether its size is one on paper (`Ask::paper`).
     pub(crate) paper: bool,
+    pub(crate) background: Background,
     pub(crate) items: Vec<Item>,
     pub(crate) trace: Trace,
     pub(crate) overlaid: Vec<OverlaidColour>,

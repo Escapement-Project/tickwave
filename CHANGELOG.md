@@ -23,12 +23,14 @@ Inkscape draws the SVG of `tickwave render` in its colours. It drew all of it bl
 
 `tickwave render` draws figures for paper. `--width 85mm` gives the width in millimetres, and `--dpi`
 how finely it's drawn, 300 unless you give it. Names then print at 9 pt and axis labels at 8.25 pt,
-and the file carries its size.
+and the file carries its size. `--background white`, or a colour as `'#rrggbb'`, draws on that in
+place of the page's colour, in the ink that stands out on it. `--background none` lets what the
+figure lies on show through, and `--face` gives a PNG its ink.
 
 A figure from `tickwave render` is shorter. An annotation sits right over the first row it's about,
 and a decoded row with nothing in the window takes only the height of its name.
 `tickwave render --annotation` draws the annotation's own label over its span. For Rust hosts,
-`Ask::annotation` takes the place of `Ask::inset`, and `Ask::paper` is new.
+`Ask::annotation` takes the place of `Ask::inset`, and `Ask::paper` and `Ask::background` are new.
 
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.

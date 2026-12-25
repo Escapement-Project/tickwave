@@ -139,7 +139,7 @@ pub(crate) fn scene(
     let grid = Grid::new(p.around(), columns, grids.clone());
     let (fold, failed) = folded(rec, p, grid, decode, cancel, progress)?;
 
-    let mut items = vec![scene::ground(width * s, l.height * s)];
+    let mut items = scene::ground(ask.background, width * s, l.height * s);
     let spanned = p.span().is_some();
     let mut words = Vec::with_capacity(lines);
     for (a, anchor) in p.anchors().iter().enumerate() {
@@ -226,6 +226,7 @@ pub(crate) fn scene(
         height: l.height,
         scale: s,
         paper: ask.paper,
+        background: ask.background,
         items,
         trace: Trace {
             series: ask.series.clone(),
