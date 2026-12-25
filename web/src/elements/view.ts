@@ -135,7 +135,13 @@ ${DECODING_CSS}/* A recording's alignment beside the pointer while its grip is d
 /* A trim handle lies outside what its channel keeps, so a press on the data is the plot's. */
 .trim { position: absolute; width: 8px; cursor: ew-resize; touch-action: none; }
 .trim.start { transform: translateX(-100%); }
-@media (pointer: coarse) { .trim { width: 24px; } }
+/* A finger's, at the plot's right end, comes in over the data by what the plot has no room for, and
+   its line stays on the data's end. */
+@media (pointer: coarse) {
+  .trim { width: 24px; }
+  .trim.end { margin-left: min(0px, var(--room) - 24px); }
+  .trim.end::after { left: max(0px, 24px - var(--room)); }
+}
 .trim::after { content: ""; position: absolute; left: 0; top: 2px; bottom: 2px; width: 2px;
   border-radius: 1px; background: var(--ink, CanvasText); opacity: .55; }
 .trim.start::after { left: auto; right: 0; }

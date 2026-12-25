@@ -28,6 +28,9 @@ Save, its name, Edit annotations, Details and Share. A capture's channels and th
 beside the plot, one at a time, and rows that don't fit scroll. On a phone they stay under it. Press
 elsewhere, or Escape, and what a button of the bar dropped down goes.
 
+On a phone, a page with an unsaved capture no longer slides sideways: the bar that trims a channel's
+end stays on the screen.
+
 In a page that gives a view a height, digital rows share what is left over, up to 84 px each, and
 analog rows up to 320 px. Drag a row's edge, and the rows over it stay as they are. A persistence
 view fills the height too. Under the rows, a click places a cursor and a drag moves along time, as
