@@ -271,8 +271,8 @@ interface Open extends Reader {
   reading: boolean;
   /** Why a step failed, other than for a read: nothing steps until the next request. */
   failed: Error | null;
-  /** The reads its steps couldn't make, by offset, while each is made again. */
-  readonly mending: Set<number>;
+  /** What waits to be read for the recipe as it stands. */
+  wants: Wants;
   closed: boolean;
   waiters: Set<Waiter>;
   pushedAt: number;
@@ -281,6 +281,15 @@ interface Open extends Reader {
   listed: AbortController | null;
   last: Fetched["lastWindow"];
 }
+
+/** What a session waits to read for one recipe: a change of it puts another in its place, and ends
+ * the waits with `stop`. */
+interface Wants {
+  readonly stop: AbortController;
+  /** The reads its steps couldn't make, by offset, while each is made again. */
+  readonly mending: Set<number>;
+}
+const wants = (): Wants => ({ stop: new AbortController(), mending: new Set() });
 
 const sessions = new Map<string, Promise<Open>>();
 
@@ -332,9 +341,10 @@ async function fetchAhead(at: Fetching, ranges: readonly (readonly [number, numb
   await Promise.all(ranges.map(([o, l]) => fetchRange(at, o, l, signal)));
 }
 
-/** `fetchAhead` for `r` into an open store, each range until it lands (`tried`). */
-async function readAhead(r: Reader, s: Store, ranges: readonly (readonly [number, number])[], signal: AbortSignal): Promise<void> {
-  await Promise.all(ranges.map(([o, l]) => tried(r, s.outage, () => fetchRange(s, o, l, signal), signal)));
+/** `fetchAhead` for `r` into an open store, each range until it lands (`tried`), or nobody wants it
+ * any more: a read on its way then goes on, for whoever wants it next. */
+async function readAhead(r: Reader, s: Store, ranges: readonly (readonly [number, number])[], signal: AbortSignal, wanted = signal): Promise<void> {
+  await Promise.all(ranges.map(([o, l]) => tried(r, s.outage, () => unlessAborted(fetchRange(s, o, l, signal), wanted), wanted)));
 }
 
 /** Whether `e` is a read that another try may answer: no answer, or one without the bytes. Not a
@@ -610,7 +620,7 @@ function openOver(key: string, store: Store, shared: Shared, session: DecodeSess
     stepping: false,
     reading: true,
     failed: null,
-    mending: new Set(),
+    wants: wants(),
     closed: false,
     waiters: new Set(),
     pushedAt: -Infinity,
@@ -693,10 +703,24 @@ function pushProgress(o: Open): boolean {
   return moved;
 }
 
-/** Reads ahead, for `r`, what a synchronous read of its store couldn't, until it lands. */
-function regained(r: Reader & { readonly store: Store }, signal: AbortSignal, lost = r.store.lost!): Promise<void> {
+/** Reads ahead, for `r`, what a synchronous read of its store couldn't, until it lands or isn't
+ * wanted, as `readAhead` does. */
+function regained(r: Reader & { readonly store: Store }, signal: AbortSignal, lost = r.store.lost!, wanted = signal): Promise<void> {
   const { store } = r;
-  return tried(r, store.outage, () => fetchRange(store, lost.from, lost.to - lost.from, signal), signal, lost.why);
+  return tried(r, store.outage, () => unlessAborted(fetchRange(store, lost.from, lost.to - lost.from, signal), wanted), wanted, lost.why);
+}
+
+/** What `make` makes from what `o`'s recipe reads, and again where a change of the recipe ends the
+ * waits for that. */
+async function forRecipe<T>(o: Open, signal: AbortSignal, make: (wanted: AbortSignal) => Promise<T>): Promise<T> {
+  for (;;) {
+    const { signal: stands } = o.wants.stop;
+    try {
+      return await make(AbortSignal.any([signal, stands]));
+    } catch (e) {
+      if (signal.aborted || !stands.aborted) throw e;
+    }
+  }
 }
 
 /** Lets go of each of `o`'s waiters whose wait is over, or all of them where nothing is left to
@@ -723,6 +747,8 @@ function step(o: Open): void {
         const more = stepped.ran || stepped.reading;
         push(o, stepped.changed, !more);
         letGo(o, !more);
+        // What failed can have been wanted by a recipe before this one alone.
+        recovered(o);
         void feed(o);
         if (!more) break;
         await turn();
@@ -743,14 +769,17 @@ async function mend(o: Open, lost: NonNullable<Store["lost"]>): Promise<void> {
   // How far it came, which the page shows beside why.
   push(o, false, true);
   letGo(o, false);
-  if (o.mending.has(lost.from)) return;
-  o.mending.add(lost.from);
+  const { stop, mending } = o.wants;
+  if (mending.has(lost.from)) return;
+  mending.add(lost.from);
   try {
-    await regained(o, o.stop.signal, lost);
+    await regained(o, o.stop.signal, lost, AbortSignal.any([o.stop.signal, stop.signal]));
   } catch (e) {
+    // The recipe in its place steps by itself.
+    if (stop.signal.aborted) return;
     fail(o, e);
   } finally {
-    o.mending.delete(lost.from);
+    mending.delete(lost.from);
   }
   step(o);
 }
@@ -770,11 +799,13 @@ function fail(o: Open, e: unknown): void {
 async function feed(o: Open): Promise<void> {
   if (o.feeding || o.window || o.failed || o.closed || !o.session.findWaits()) return;
   const stop = (o.feeding = new AbortController());
+  const { signal: stands } = o.wants.stop;
+  const wanted = AbortSignal.any([stop.signal, stands]);
   try {
     for (let round = 0; round < ROUNDS; round++) {
       const { n } = JSON.parse(o.session.finding()) as Finding;
       const plan = JSON.parse(o.session.findPlan()) as { ready: boolean; to: number | null; ranges: [number, number][] };
-      await readAhead(o, o.store, plan.ranges, stop.signal);
+      await readAhead(o, o.store, plan.ranges, stop.signal, wanted);
       if (o.closed || o.window) return;
       // Another find since, or this one started over: it reads elsewhere.
       if ((JSON.parse(o.session.finding()) as Finding | null)?.n !== n) return;
@@ -785,7 +816,7 @@ async function feed(o: Open): Promise<void> {
       return;
     }
   } catch (e) {
-    if (!stop.signal.aborted) fail(o, e);
+    if (!wanted.aborted) fail(o, e);
   } finally {
     o.feeding = null;
     // A window that stopped it asks for its own reads, and says once it is answered.
@@ -995,13 +1026,15 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const [requests, bytes] = [o.store.counts.ahead.requests, o.store.counts.ahead.bytes];
       let t1 = t0;
       try {
-        for (let round = 0; round < ROUNDS; round++) {
-          const plan = JSON.parse(o.session.plan(window)) as { ready: boolean; ranges: [number, number][] };
-          await readAhead(o, o.store, plan.ranges, both);
-          if (plan.ready) break;
-        }
-        t1 = performance.now();
-        await tried(o, o.store.outage, () => calling(o.store, () => o.session.window(window)), both);
+        await forRecipe(o, both, async (wanted) => {
+          for (let round = 0; round < ROUNDS; round++) {
+            const plan = JSON.parse(o.session.plan(window)) as { ready: boolean; ranges: [number, number][] };
+            await readAhead(o, o.store, plan.ranges, both, wanted);
+            if (plan.ready) break;
+          }
+          t1 = performance.now();
+          await tried(o, o.store.outage, () => calling(o.store, () => o.session.window(window)), wanted);
+        });
         [o.asked, o.sent] = [m.gen, new Set()];
         await until(o, () => !o.session.deriving(), both);
       } catch (e) {
@@ -1055,20 +1088,23 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       }
       const span = JSON.stringify(m.span);
       const all = AbortSignal.any([signal, stop.signal, o.stop.signal]);
+      // A change of the recipe lets the span go, and the page asks for it again.
+      const { signal: stands } = o.wants.stop;
+      const wanted = AbortSignal.any([all, stands]);
       const state = () => JSON.parse(o.session.listing()) as SpanListed | null;
       try {
         // Fetched ahead as a window's derive is, where the pass has counted the span already; a
         // derive that waits for the pass reads as it goes.
         for (let round = 0; round < ROUNDS; round++) {
           const plan = JSON.parse(o.session.listPlan(m.analysis, span)) as { ready: boolean; ranges: [number, number][] };
-          await readAhead(o, o.store, plan.ranges, all);
+          await readAhead(o, o.store, plan.ranges, all, wanted);
           if (plan.ready) break;
         }
-        await tried(o, o.store.outage, () => calling(o.store, () => o.session.listSpan(m.text, m.analysis, span)), all);
+        await tried(o, o.store.outage, () => calling(o.store, () => o.session.listSpan(m.text, m.analysis, span)), wanted);
         const settled = (s: SpanListed | null) => !s || (s.state !== "decoding" && s.state !== "waiting");
         await until(o, () => settled(state()), all);
       } catch (e) {
-        if (!stop.signal.aborted) throw e;
+        if (!stop.signal.aborted && !stands.aborted) throw e;
         if (!o.window) recovered(o);
         return dropped;
       }
@@ -1103,11 +1139,14 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const o = await opened(m.key);
       if (!o.session.watch(m.citation)) return null;
       // Its derive's reads ahead of the step that starts it, as a bind's aliases' are.
-      for (let round = 0; round < ROUNDS; round++) {
-        const plan = JSON.parse(o.session.citePlan()) as { ready: boolean; ranges: [number, number][] };
-        await readAhead(o, o.store, plan.ranges, AbortSignal.any([signal, o.stop.signal]));
-        if (plan.ready) break;
-      }
+      const all = AbortSignal.any([signal, o.stop.signal]);
+      await forRecipe(o, all, async (wanted) => {
+        for (let round = 0; round < ROUNDS; round++) {
+          const plan = JSON.parse(o.session.citePlan()) as { ready: boolean; ranges: [number, number][] };
+          await readAhead(o, o.store, plan.ranges, all, wanted);
+          if (plan.ready) break;
+        }
+      });
       step(o);
       return null;
     }
@@ -1117,6 +1156,8 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     case "change":
     case "shape": {
       const o = await opened(m.key);
+      const before = o.session.analyses();
+      let taken = false;
       let analyses: string;
       try {
         if (m.op === "setRecipe") o.session.setRecipe(m.text);
@@ -1124,6 +1165,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         else if (m.op === "useRecordingAll") o.session.useRecordingAll(m.on);
         else if (m.op === "shape") o.session.setShape(JSON.stringify(m.shape));
         else if (!o.session.change(JSON.stringify(m.change))) return null;
+        taken = true;
         analyses = o.pushed.analyses = o.session.analyses();
         // The line on the decode record as the change leaves it, before the answer: the view lays
         // it out with the change, not a push later, so nothing moves after the view settles.
@@ -1135,6 +1177,10 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         // Made, or refused part way through a recipe: the steps push the window answered last
         // once it is derived again, and the analyses where the answer won't carry them. They
         // start after this answer goes, so the page has the analyses before a window of them.
+        if (taken || o.session.analyses() !== before) {
+          o.wants.stop.abort();
+          o.wants = wants();
+        }
         o.reading = true;
         o.failed = null;
         setTimeout(() => step(o), 0);
