@@ -1050,7 +1050,7 @@ impl Exact {
         }
         let (num, den) = lowest(num, den);
         let safe = |t: i128| t.unsigned_abs() < u128::from(JSON_SAFE);
-        (safe(num) && safe(den)).then(|| Self {
+        (safe(num) && safe(den)).then_some(Self {
             num: num as i64,
             den: den as i64,
         })

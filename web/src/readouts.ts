@@ -61,18 +61,25 @@ export const RATE_UNITS: readonly Unit[] = [
   { exp: 0, name: "Hz" },
 ];
 
-/** SI prefixes for a value's unit, largest first. */
+/** SI prefixes, largest first (escapement-tickwave-format's `units`). */
+const PREFIXES: readonly [number, string][] = [[9, "G"], [6, "M"], [3, "k"], [0, ""], [-3, "m"], [-6, "µ"], [-9, "n"], [-12, "p"]];
+
+/** The units a prefix is read off: the `p` of `psi` and the `m` of `mol` aren't prefixes. */
+const PREFIXED = new Set(["A", "V", "W", "Ω", "Hz", "s", "m", "g", "N", "Pa", "J", "C", "F", "H", "T", "G", "K", "°C", "Wh", "Ah", "bar"]);
+
+/** The power of ten a unit's prefix stands for, and the unit without it: `mA` is `[-3, "A"]`. */
+function splitUnit(unit: string): [number, string] {
+  const [head] = unit.split(/[/·]/, 1);
+  if (head === "pH" || head === "Gs" || PREFIXED.has(head)) return [0, unit];
+  const found = [...PREFIXES, [-6, "u"] as const, [-6, "\u03bc"] as const].find(([exp, p]) => exp !== 0 && head.startsWith(p) && PREFIXED.has(head.slice(p.length)));
+  return found ? [found[0], unit.slice(found[1].length)] : [0, unit];
+}
+
+/** A value's unit under each SI prefix, largest first. One that has a prefix already gives it up:
+ * thousandths of `mA` are `µA`. */
 export function prefixedUnits(unit: string): Unit[] {
-  return [
-    { exp: 9, name: `G${unit}` },
-    { exp: 6, name: `M${unit}` },
-    { exp: 3, name: `k${unit}` },
-    { exp: 0, name: unit },
-    { exp: -3, name: `m${unit}` },
-    { exp: -6, name: `µ${unit}` },
-    { exp: -9, name: `n${unit}` },
-    { exp: -12, name: `p${unit}` },
-  ];
+  const [has, base] = splitUnit(unit);
+  return PREFIXES.map(([exp, prefix]) => ({ exp: exp - has, name: prefix + base }));
 }
 
 function big(x: number): bigint {

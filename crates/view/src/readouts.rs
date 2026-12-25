@@ -16,6 +16,7 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use escapement_tickwave_format::model::{Exact, Ratio};
+use escapement_tickwave_format::units;
 
 use crate::js;
 
@@ -51,24 +52,16 @@ pub const RATE_UNITS: &[Unit] = &[
     unit(0, "Hz"),
 ];
 
-/// SI prefixes for a value's unit, largest first.
+/// A value's unit under each SI prefix, largest first. One that has a prefix already gives it up:
+/// thousandths of `mA` are `µA`.
 pub fn prefixed_units(unit: &str) -> Vec<Unit> {
-    [
-        (9, "G"),
-        (6, "M"),
-        (3, "k"),
-        (0, ""),
-        (-3, "m"),
-        (-6, "µ"),
-        (-9, "n"),
-        (-12, "p"),
-    ]
-    .into_iter()
-    .map(|(exp, prefix)| Unit {
-        exp,
-        name: format!("{prefix}{unit}").into(),
-    })
-    .collect()
+    let (has, base) = units::split(unit);
+    (units::PREFIXES.iter())
+        .map(|(exp, prefix)| Unit {
+            exp: exp - has,
+            name: format!("{prefix}{base}").into(),
+        })
+        .collect()
 }
 
 /// What a figure reads where a step of its arithmetic would pass i128.
