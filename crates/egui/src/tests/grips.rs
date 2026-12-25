@@ -102,6 +102,18 @@ fn offset(h: &mut Harness<'_, Host>, c: usize) -> i64 {
     shape(h).offset(c)
 }
 
+/// A picture of the graph starts past the grips and ends with the plot, before the bars.
+#[test]
+fn a_picture_leaves_out_the_grips_and_the_bars() {
+    let (h, _gate) = shaped(pulsed().write(), true);
+    let Shown {
+        picture, layout, ..
+    } = drawn(&h);
+    assert_eq!(picture.left(), layout.rect.left() + GRIP);
+    assert_eq!(picture.right(), layout.plot.right());
+    assert!(picture.right() < layout.rect.right(), "{layout:?}");
+}
+
 /// A grip dragged 40 points right, a point a frame: each frame moves the channel, from the first
 /// point, says so and draws its row under the pointer from the answer held, and none asks the
 /// viewer anything. The frame of the let-go gives it the move.

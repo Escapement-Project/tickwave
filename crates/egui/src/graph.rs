@@ -976,6 +976,9 @@ pub struct Shown {
     pub y: (f64, f64),
     /// Value ranges of the trace rows, by channel, in their drawn order.
     pub traces: Vec<(usize, (f64, f64))>,
+    /// The graph's part a picture of it holds: without the grips of `Graph::shaping` at its left
+    /// and the bars past its end, and without a lane of notes that shows none in the window.
+    pub picture: Rect,
     /// The columns the lanes were drawn in, from the answer held; none before one has come. A
     /// track bins its density in them, so a bin lies under the column it counts.
     pub grid: Option<Grid>,
@@ -1034,6 +1037,7 @@ impl Shown {
             plot,
             y: (0.0, 1.0),
             traces: Vec::new(),
+            picture: Rect::NOTHING,
             grid: None,
             reading: None,
             cursor_span: None,
@@ -3329,6 +3333,19 @@ impl Widget for Graph<'_> {
                 |t| t.y,
             ),
             traces: traces.iter().map(|r| (r.channel, r.y)).collect(),
+            picture: {
+                let sides = self.shape.as_ref().map_or(0.0, |_| shaping::GRIP);
+                let bare = notes
+                    .as_ref()
+                    .filter(|lane| lane.out.is_empty() && lane.left_out == 0);
+                Rect::from_min_max(
+                    pos2(
+                        layout.rect.left() + sides,
+                        bare.map_or(layout.rect.top(), |lane| lane.rect.bottom()),
+                    ),
+                    pos2(layout.plot.right(), layout.rect.bottom()),
+                )
+            },
             grid: held.as_ref().map(|h| h.answer.grid),
             window: view.window.clone(),
             plot: layout.plot.left()..layout.plot.right(),

@@ -113,6 +113,20 @@ fn a_picture_takes_the_decoded_tracks_and_leaves_the_panel() {
     assert_eq!(t.holds("List"), Some(false), "the panel in {:?}", t.of);
 }
 
+/// While editing, a recording without notes has a lane that says so: its picture leaves it out.
+#[test]
+fn a_picture_leaves_out_a_lane_that_holds_no_notes() {
+    let (_dir, recording) = identify_copy(false);
+    let mut scene = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    scene.edit();
+    scene.until("the view's answer", |s| {
+        s.viewer_answered() && !s.viewer_busy()
+    });
+    let t = taken(&mut scene);
+    assert_eq!(t.holds(EMPTY_LANE), Some(false), "{:?}", t.of);
+    assert_eq!(t.holds("SWCLK"), Some(true), "{:?}", t.of);
+}
+
 #[test]
 fn no_picture_without_a_plot() {
     let mut scene = Scene::open(

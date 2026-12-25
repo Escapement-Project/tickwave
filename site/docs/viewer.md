@@ -369,7 +369,8 @@ lost. No period runs across a gap.
 
 To show somebody the plot, for example in a forum post, choose Save a picture from the ⋯ menu beside
 Panel. You get a PNG of the plot as it stands: every row and decoded track, the notes, your cursors
-and the selection, on the page's own background. What the pointer adds is left out. For an SVG, or a
+and the selection, on the page's own background. What the pointer adds is left out, and so are the
+grips of a capture that isn't saved yet. For an SVG, or a
 picture at another width, use [`tickwave render`](render.md).
 
 ## Annotations

@@ -1643,7 +1643,9 @@ impl Capture {
             (Some((decode, _)), None) => decode.tracks_height(),
             _ => 0.0,
         };
-        let mut drawn = plot.inner.rect;
+        let mut drawn = Graph::shown(&plot.inner)
+            .filter(|s| s.persistence.is_none())
+            .map_or(plot.inner.rect, |s| s.picture);
         drawn.max.y += tracks;
         (self.picture).drawn(ui.ctx(), drawn.intersect(plot.inner_rect));
         self.cursor_readout(ui, palette, readout_height, most, Some(&plot.inner));
