@@ -111,6 +111,10 @@ share captures in a public one.
 - **The menu.** The ⋯ menu beside the Panel button does these too, with Fit the whole capture, Zoom
   in and Zoom out, each with its key beside it.
 
+A recording can open with some of its channels hidden. The ⋯ menu then has Show 2 hidden channels,
+with however many there are, which puts them under the others, and Hide them again. The next time,
+it opens with them hidden as before.
+
 Tab to the view and it shows its keys for a few seconds. [Keys](#keys) lists every key the view
 takes.
 
@@ -419,10 +423,12 @@ it.
    nothing typed, the ones you picked before on the page come first. Choose one with a click, or
    with the arrow keys and Enter.
 3. The form has a dropdown for each input, listing the recording's channels, each with how many
-   edges it has. Each input starts on the channel of its name. A decoder's clock with no channel of
-   its name starts on the channel with clearly the most edges, at least twice any other's. Each
-   setting is named in words, with its default and what it does beside it, and hovering over a
-   setting's name shows the key a recipe gives it. A preset's form has a section for each decoder.
+   edges it has. Each input starts on the channel the view shows under its name, or under a longer
+   name that ends in it, such as `top.SDA` for SDA. A decoder's clock with no such channel starts on
+   the channel with clearly the most edges, at least twice any other's. If one input then still needs
+   a channel and only one channel is left, it starts there. Each setting is named in words, with its
+   default and what it does beside it, and hovering over a setting's name shows the key a recipe
+   gives it. A preset's form has a section for each decoder.
 4. Press Save, or Enter in a field. Save waits until every input that needs a channel has one.
 
 The new track goes right under the one it reads. Its analysis takes an id, such as `swd`, which its
@@ -500,11 +506,11 @@ List shows an analysis's items as rows in time order: each item's start, its kin
 with ! where its track marks it. Where the view runs more than one analysis, the first dropdown
 chooses the analysis. The next chooses what it lists:
 
-- the window: the items the decode holds where the view is;
+- the window: the items on screen, those the view's edges cut included;
 - the selection, or the span from cursor A to cursor B, while one is placed;
 - the selected session, or another item of a summary kind, while one is selected.
 
-![The panel's List tab on a view decoding SWD and ADIv5: the dropdowns SWD and "the window", the button "Kinds: all 12", and the first transfer's rows, each with its start, kind and label, from "377.094557 ms transfer Read DP 0x00: OK, 0x6BA02477" on](img/viewer/list-day.webp)
+![The panel's List tab on a view decoding SWD and ADIv5: the dropdowns SWD and "the window", the button "Kinds: all 12", the empty Find box, and the first transfer's rows, each with its start, kind and label, from "377.094557 ms transfer Read DP 0x00: OK, 0x6BA02477" on](img/viewer/list-day.webp)
 
 For a span, the decoder decodes that span for the List alone, exactly, wherever the view is, and
 the List says how far it has got. It decodes at most 150,000 items, counting those of every
@@ -517,8 +523,16 @@ filter it. Its first entry, marked only, shows only the items their tracks mark.
 many kinds show, as "Kinds: 3 of 12". A protocol's own errors, such as SWD's WAIT, are kinds of
 their own.
 
+To find something in the capture, type what its items say in the Find box. The List then shows each
+place that says so, wherever the view is, and the line over the rows counts them as the decoder reads
+on. You can type part of a label, or a value: `0x1A 0x20` finds a 0x1A with a 0x20 right after it on
+the same row of the track, and `"login"`, in quotes, finds the five bytes that spell it. If the List
+shows a span, it looks in that span alone, and Kinds narrows what it found. It stops at the first
+10,000. Escape empties the box, and the List goes back to what it showed.
+
 Click a row, or move to it with the arrow keys and press Enter, to select its item, and if the view
-doesn't show the item whole, it moves to it. The List's ⋯ menu has Copy the rows, and Download as
+doesn't show the item whole, it moves to it. Zoomed out, where the tracks only count their items, it
+zooms in to the item as well. The List's ⋯ menu has Copy the rows, and Download as
 `swd.tsv`, named after the analysis. Both give the rows the List shows as text: a line naming each
 column, then a row a line, tab-separated, with the item's start in milliseconds as a plain number,
 its kind, its label, and ! where its track marks it.
@@ -528,10 +542,13 @@ bytes in memory order, so a string or a log read from the target reads as it is.
 bytes its line carried, so a console reads as text. If the view has several such analyses, a
 dropdown chooses one. A line ends at a newline, shown as `\n`, and one longer than the panel goes on
 in the rows under it. Any other byte that doesn't print shows as an escape, such as `\t` for a tab
-or `\x1b`, and one the decoder couldn't know as ·. The tab holds the text around the stretch on
-screen. Zoomed out, where the track counts its items, it says "No text decoded here yet." until you
-zoom in. Text's ⋯ menu copies the text, each line with its start's time and then its text,
-tab-separated, or downloads the same as `mem.txt`, named after the analysis.
+or `\x1b`, and one the decoder couldn't know as ·. Text you shouldn't trust, such as a byte with
+wrong parity, is underlined, and its row ends in !. The tab holds the text around the stretch on
+screen. Zoomed out, where the track only counts its items, the decoder decodes that stretch for the
+Text once the view stands still, and the tab says how far it has got. It decodes at most 150,000
+items, as for the List, and says to zoom in where there are more. Text's ⋯ menu copies the text,
+each line with its start's time, its text, and ! where any of it is underlined, tab-separated, or
+downloads the same as `mem.txt`, named after the analysis.
 
 ### Stepping through items
 
@@ -691,9 +708,9 @@ To find the rate by hand, point at the shortest pulse on the line. If that's a s
 
 The panel's Text tab joins the bytes into lines of text, each with the time it starts at. It shows
 one direction at a time, so choose UART TX or UART RX from its dropdown. Click a character to select
-its byte. The marks don't show there, so check the track before you trust the first line of a
-capture. If the tab says "No text decoded here yet.", zoom in until the track draws the bytes one by
-one.
+its byte. Bytes marked on the track are underlined here, and so are those with a framing error or
+wrong parity. A carriage return that is underlined shows as `\r`, where one before a newline is
+otherwise left out.
 
 ### How a view decodes
 
@@ -821,7 +838,8 @@ On this site, Download the sidecar saves the file to your downloads. When
 it back beside the recording instead. Either one says it's done beside Edit annotations, as "Saved"
 and the file's name, until the next change. For a recording you opened from this computer, the menu
 beside Download the sidecar has Save with its sidecar, which saves one file holding the recording
-and its sidecar. For a capture you converted here, Save does that.
+and its sidecar, to open on the stretch of time the view shows. For a capture you converted here,
+Save does that.
 
 ## Keys
 
@@ -850,6 +868,7 @@ keys for a few seconds.
 | A decoded track's grip | ↑ ↓ | move the track up or down among its siblings |
 | The panel's tabs | ← → | go to the tab before or after |
 | The List's rows | ↑ ↓, Enter | move along the rows; select the row's item |
+| The List's Find box | Escape | empty it; when it's empty, give the focus back to the plot |
 | A ⋯ menu's button | Enter, ↓ ↑ | open the menu, at its first or its last item |
 | An open menu | ↑ ↓, Home, End, Enter | move along it; take the item lit |
 | A filtered list | typing, ↑ ↓, Enter | filter it; move along it; take the choice lit |

@@ -529,8 +529,8 @@ impl Sessions {
             (READ_DATA, &s.read, 31.0),
             (WRITE_DATA, &s.write, 31.0),
         ] {
-            if let (Some(m), Some(tick)) = (median(spans), self.tick) {
-                item.set(f, &*mhz(m / periods, tick));
+            if let (Some(half), Some(tick)) = (crate::half_median(spans), self.tick) {
+                item.set(f, &*mhz(half as f64 / 2.0 / periods, tick));
             }
         }
         for (&(.., f), n) in ERRORS.iter().zip(s.errors) {
@@ -562,42 +562,8 @@ fn acknowledged(acks: &[u64; 5]) -> String {
     texts.join(", ")
 }
 
-/// The median of the lengths `counts` counts, the mean of the middle two where there are two.
-fn median(counts: &BTreeMap<Tick, u64>) -> Option<f64> {
-    // Wider than a count, which a restored state may give any of.
-    let n: u128 = counts.values().map(|&c| u128::from(c)).sum();
-    // The `k`th length, from 0, in order.
-    let nth = |k: u128| {
-        let mut seen = 0;
-        counts.iter().find_map(|(&t, &c)| {
-            seen += u128::from(c);
-            (seen > k).then_some(t as f64)
-        })
-    };
-    match n {
-        0 => None,
-        _ if n % 2 == 1 => nth(n / 2),
-        _ => Some((nth(n / 2 - 1)? + nth(n / 2)?) / 2.0),
-    }
-}
-
 /// A period of `ticks` ticks `tick` long as a rate: "37.5 MHz", to a tenth.
 fn mhz(ticks: f64, tick: TickLength) -> String {
     let seconds = ticks * tick.num as f64 / tick.den as f64;
     format!("{:.1} MHz", 1e-6 / seconds)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A restored state may give each length any count.
-    #[test]
-    fn a_median_of_any_counts_is_in_range() {
-        let of = |counts: &[(Tick, u64)]| median(&counts.iter().copied().collect());
-        assert_eq!(of(&[]), None);
-        assert_eq!(of(&[(70, 1), (72, 1)]), Some(71.0));
-        assert_eq!(of(&[(70, 1), (72, 2)]), Some(72.0));
-        assert_eq!(of(&[(70, u64::MAX), (72, u64::MAX)]), Some(71.0));
-    }
 }

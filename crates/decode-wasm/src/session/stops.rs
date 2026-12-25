@@ -11,6 +11,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+use escapement_tickwave_present::decoding::SpanFor;
 use escapement_tickwave_view::format::annotations;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -144,7 +145,7 @@ fn an_answer_says_where_its_decoder_stopped() {
             100_000 => assert_eq!((&list["says"], &list["total"]), (&says, &json!(0))),
             _ => assert_eq!(list["says"], Value::Null, "{start}"),
         }
-        let nothing = json!("No text decoded here yet.");
+        let nothing = json!("No text here.");
         let text = if start < 59_000 { &nothing } else { &says };
         assert_eq!(&s.text(0, 0..10, 80)["says"], text, "{start}");
     }
@@ -173,7 +174,8 @@ fn a_listed_span_past_a_stop_says_so() {
     settle(&mut s);
     // The window lies before the stop, and the span past it.
     answered(&mut s, 20_000, 22_000);
-    s.list_span(0, Some(100_000..110_000)).unwrap();
+    s.list_span(SpanFor::List, 0, Some(100_000..110_000))
+        .unwrap();
     settle(&mut s);
     assert_eq!(s.listing()["state"], "listed");
     let says = s.list(0, &[], false, 0..10, None, true)["says"].clone();

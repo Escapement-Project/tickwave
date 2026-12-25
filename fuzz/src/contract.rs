@@ -22,6 +22,9 @@ use std::sync::Arc;
 /// as it knows it, so that most programs are played to the input's end.
 const ODD: u8 = 250;
 
+/// From here to `ODD`, an item starts where what its decoder holds does.
+const HELD: u8 = 200;
+
 /// One of `n`, or now and then none of them.
 fn below(v: u8, n: u16) -> u16 {
     match v {
@@ -204,6 +207,8 @@ struct Playing {
     seen: Raw,
     open: Vec<Left>,
     held: Option<(Tick, u8)>,
+    /// What it held before the call it's in, where an item may still start.
+    from: Option<Tick>,
 }
 
 /// An item it left open, and what that holds so far.
@@ -230,7 +235,17 @@ impl Playing {
             seen: Raw(from.unwrap_or(-1) as u64),
             open: vec![],
             held: None,
+            from: None,
         }
+    }
+
+    /// Lets go of what it holds after `holds` more, and takes hold of `at`.
+    fn hold(&mut self, at: Tick, holds: u8) {
+        self.from = self.held.map(|h| h.0);
+        self.held = match self.held {
+            Some((at, left)) if left > 0 => Some((at, left - 1)),
+            _ => Some((at, holds)).filter(|h| h.1 > 0),
+        };
     }
 
     fn at<'p>(&self, p: &'p Program) -> Option<&'p Frame> {
@@ -260,7 +275,10 @@ impl Playing {
                     holds,
                     part,
                 } => {
-                    let start = near(at, *start);
+                    let start = match (*start, self.from) {
+                        (HELD..ODD, Some(from)) => from,
+                        _ => near(at, *start),
+                    };
                     let part_kind = below(*kind, 2) == 1;
                     let kind = KindId(below(*kind, 2));
                     let mut item = out.anchored(kind, start, near(start, *anchor));
@@ -515,11 +533,7 @@ impl EdgeDecoder for ByEdges {
         };
         told.edge(edge);
         state.seen = Raw(told.seen);
-        // It lets go of the edge it holds after so many, and takes hold of this one.
-        state.held = match state.held {
-            Some((at, left)) if left > 0 => Some((at, left - 1)),
-            _ => Some((edge.at, self.0.holds)).filter(|h| h.1 > 0),
-        };
+        state.hold(edge.at, self.0.holds);
         if let Some(f) = state.at(&self.0) {
             state.plays(&f.acts, edge.at, out);
         }
@@ -527,6 +541,7 @@ impl EdgeDecoder for ByEdges {
     }
 
     fn cut(&self, state: &mut Playing, cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
+        state.from = state.held.map(|h| h.0);
         state.plays(&self.0.cut, cut.at, out);
         state.open.clear();
         state.held.take().map(|h| h.0)
@@ -573,6 +588,7 @@ impl StackedDecoder for OnItems {
         let elements = got.elements(0).chain(got.elements(1));
         elements.for_each(|e| mix(seen, e.at as u64 ^ u64::from(e.value) << 62));
         mix(seen, got.links().count() as u64);
+        state.hold(got.start(), self.0.holds);
         if let Some(f) = state.at(&self.0) {
             state.plays(&f.acts, got.start(), out);
         }
@@ -581,8 +597,13 @@ impl StackedDecoder for OnItems {
 
     fn cut(&self, state: &mut Playing, cut: Cut, clear: Tick, out: &mut Out<'_>) {
         mix(&mut state.seen.0, clear as u64);
+        state.from = state.held.take().map(|h| h.0);
         state.plays(&self.0.cut, cut.at, out);
         state.open.clear();
+    }
+
+    fn holds(&self, state: &Playing) -> Option<Tick> {
+        state.held.map(|h| h.0)
     }
 }
 
@@ -626,14 +647,20 @@ struct Cuts {
 }
 
 impl Source for Cuts {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         let cut = self.reads.get(self.next % self.reads.len().max(1));
         self.next += 1;
         let most = match cut {
             Some(&n) if n < ODD => most.min(usize::from(n % 16) + 1),
             _ => most,
         };
-        self.inner.window(from, upto, most)
+        self.inner.window(from, upto, most, w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -916,10 +943,10 @@ pub fn reach(case: &Case) -> Reached {
             kept = h.checkpoint_data(wire).ok().or(kept);
         }
     }
-    let Some((consumed, observed, data)) = kept else {
+    let Some((consumed, edges, data)) = kept else {
         return reached;
     };
-    let at = h.checkpoint_from_data(wire, consumed, observed, &data);
+    let at = h.checkpoint_from_data(wire, consumed, edges, &data);
     let at = at.expect("its own checkpoint, as data");
     let d = h.derive_from(wire, window, &at).expect("a window from it");
     h.run_until(|h| h.window_settled(d.window))
@@ -934,7 +961,7 @@ pub fn reach(case: &Case) -> Reached {
             bytes[n] ^= flip;
         }
     }
-    if let Ok(at) = h.checkpoint_from_data(wire, consumed, observed, &changed) {
+    if let Ok(at) = h.checkpoint_from_data(wire, consumed, edges, &changed) {
         reached.changed += 1;
         h.restore(&at).expect("what it took");
         h.run_until(|_| false).expect("no refusal");

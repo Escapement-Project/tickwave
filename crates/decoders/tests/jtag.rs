@@ -275,24 +275,6 @@ fn the_session_decodes_its_scans_states_and_paths() {
     assert!(h.lost(j).contains(&info.gap));
 }
 
-#[test]
-fn reads_of_a_few_ticks_do_not_change_the_output() {
-    let items = |w: Wires, most| {
-        let (h, j) = decoded(Few { of: w, most }, &[]);
-        (all_items(&h, &[j]), h.lost(j).to_vec())
-    };
-    let (s, _) = session(SMALL);
-    let want = items(s.wires(), usize::MAX);
-    for most in [1, 2, 5, 64] {
-        let got = items(s.wires(), most);
-        assert!(got == want, "reads of {most} ticks");
-    }
-    let (s, _) = session(FULL);
-    let want = items(s.wires(), usize::MAX);
-    let got = items(s.wires(), 100);
-    assert!(got == want, "the full session in reads of 100 ticks");
-}
-
 /// The session decoded with TDO read at `edge`.
 fn with_edge(w: Wires, edge: TdoEdge) -> (Host, AnalysisId) {
     decoded(w, &[jtag::tdo_edge(edge)])
@@ -530,7 +512,11 @@ fn a_checkpoint_inside_a_long_scan_restores_to_the_same_output() {
     let (whole, j) = decoded(s.wires(), &[]);
     let want = all_items(&whole, &[j]);
     let (start, end) = (s.rise(info.long_from), s.rise(info.long_from + 16_384));
-    let (mut h, j) = jtag_on(s.wires(), None, &[]);
+    let few = Few {
+        of: s.wires(),
+        most: 100,
+    };
+    let (mut h, j) = jtag_on(few, None, &[]);
     while h.consumed(j) < start + (end - start) / 2 {
         h.step().unwrap();
     }

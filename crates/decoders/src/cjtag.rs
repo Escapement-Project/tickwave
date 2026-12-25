@@ -804,11 +804,8 @@ impl EdgeDecoder for Cjtag {
             .pending_scan()
             .map(|back| s.dr_begins[1 - back.min(1)]);
         let slot = s.slots.first().map(|slot| slot.from);
-        [s.alert_from, s.ssd_from, scan, slot]
-            .into_iter()
-            .flatten()
-            .chain([s.fall.unwrap_or(s.floor)])
-            .min()
+        let next = Some(s.fall.unwrap_or(s.floor));
+        crate::earliest([s.alert_from, s.ssd_from, scan, slot, next])
     }
 
     fn restore(&self, s: &mut Session) -> Result<(), &'static str> {

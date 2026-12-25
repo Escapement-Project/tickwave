@@ -30,7 +30,8 @@ use self::folding::Folding;
 use self::navigating::Navigating;
 pub use self::stage::Stage;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
-use crate::capture_list::{self, First, Pressed, Shaping, TableFields};
+use crate::capture_list::{self, First, Pressed, Shaping, TableFields, TakenSetup};
+use crate::carry::{Axis, Opens};
 use crate::convert::Progress;
 use crate::explain::Failure;
 use crate::facts;
@@ -52,7 +53,6 @@ const EVERY_PAIR: f32 = 146.0;
 /// The least width that holds the cursors' times beside the buttons: under it they take two lines.
 const ONE_LINE: f32 = 960.0;
 const STRIP_HEIGHT: f32 = 64.0;
-const DECODE_PANEL_WIDTH: f32 = 360.0;
 /// The View menu's items: each with the key it presses for the plot, and how the menu shows it.
 const VIEW: [(&str, egui::Key, &str); 3] = [
     ("Fit the whole capture", egui::Key::Home, "Home"),
@@ -454,6 +454,10 @@ impl Capture {
         if !self.annotating.editor_open {
             return;
         }
+        if matches!(self.stage, Stage::Recording | Stage::Saved(_)) {
+            let opens = self.opens();
+            self.annotating.editing.viewed(opens);
+        }
         let plot = annotation_edit::Plot {
             selection: self.state.selection.clone(),
             a: self.cursors.resolved_ticks()[0],
@@ -552,6 +556,23 @@ impl Capture {
     #[cfg(test)]
     pub fn set_window(&mut self, window: Range<i64>) {
         self.state.window = Window::At(window);
+    }
+
+    /// The window, where it isn't the whole recording.
+    #[cfg(test)]
+    pub fn window(&self) -> Option<Range<i64>> {
+        match &self.state.window {
+            Window::At(window) => Some(window.clone()),
+            Window::Follow { .. } => None,
+        }
+    }
+
+    /// The channels shown, in the order of their rows.
+    #[cfg(test)]
+    pub fn rows(&self) -> Vec<usize> {
+        (self.order.iter().copied())
+            .filter(|&c| self.shows(c))
+            .collect()
     }
 
     /// Every channel, in the order the graph's rows take them.
@@ -975,20 +996,10 @@ impl Capture {
     /// Each derived channel shown while both its operands' rows are taken, as the Open page
     /// shows a merge's.
     fn show_derived(&mut self) {
-        let Some(shaping) = self.stage.shaping() else {
-            return;
-        };
-        let derived: Vec<(usize, bool)> = (self.channels.iter().enumerate())
-            .filter_map(|(c, info)| match info.kind {
-                ChannelKind::Derived { operands: (a, b) } => {
-                    let taken = |o: usize| shaping.taken(o).unwrap_or(true);
-                    Some((c, taken(a) && taken(b)))
-                }
-                _ => None,
-            })
-            .collect();
-        for (channel, shown) in derived {
-            self.set_shown(channel, shown);
+        for channel in 0..self.channels.len() {
+            if matches!(self.channels[channel].kind, ChannelKind::Derived { .. }) {
+                self.set_shown(channel, self.saves(channel));
+            }
         }
     }
 
@@ -1060,16 +1071,17 @@ impl Capture {
     }
 
     /// Saves the shaped capture to `destination` on a worker, `progress` counting its passes, with
-    /// the notes and decoders on it: the list's settings, or, where they are what the first
-    /// conversion took, a copy of its recording. A merge's recordings are
-    /// merged with the list's settings, the generator files it bundles named after
-    /// `destination`, as `tickwave merge` names them after its output.
+    /// the notes and decoders on it, to open as the view stands: the list's settings, or, where
+    /// they are what the first conversion took, a copy of its recording. A merge's recordings are
+    /// merged with the list's settings, the generator files it bundles named after `destination`,
+    /// as `tickwave merge` names them after its output.
     pub fn start_save(
         &mut self,
         ctx: &egui::Context,
         destination: PathBuf,
         progress: Arc<Progress>,
     ) {
+        let opens = self.opens();
         if let Stage::Merge { merging, shaping } = &mut self.stage {
             let stem = stem_of(&crate::source::filename(&destination));
             match shaping.merge_settings(merging, stem) {
@@ -1077,6 +1089,7 @@ impl Capture {
                     let plan = MergePlan {
                         inputs: merging.inputs.clone(),
                         settings,
+                        opens,
                         destination,
                     };
                     shaping.save_merge(ctx, plan, progress);
@@ -1095,13 +1108,63 @@ impl Capture {
         };
         match shaping.chosen() {
             Ok(chosen) => {
-                let carry = carried.map(|carrying| Carry {
-                    carrying,
+                let carry = Carry {
+                    carrying: carried,
                     kept: shaping.kept(&chosen),
-                });
+                    opens,
+                };
                 shaping.save(ctx, chosen, carry, first, destination, progress)
             }
             Err(why) => shaping.problem = Some(why),
+        }
+    }
+
+    /// How the view stands, by the names and on the axis of what Save writes: the first recording
+    /// of a merge where its alignment puts it. A view of all the data as captured has no window,
+    /// though a channel moved ends past it.
+    fn opens(&self) -> Opens {
+        let shaping = self.stage.shaping();
+        let typed = shaping.map(Shaping::names).unwrap_or_default();
+        let named = |c: usize| {
+            let typed = typed.iter().find(|(t, _)| *t == c);
+            typed.map_or(&self.channels[c].name, |(_, name)| name)
+        };
+        let end = shaping.map_or_else(|| self.viewer.recording(|r| r.length()), Shaping::end);
+        let window = match &self.state.window {
+            Window::At(window) if window.start <= 0 && window.end >= end => None,
+            Window::At(window) => {
+                let mut axis = (self.viewer).recording(|r| Axis::of(r.timebase(), r.sources()));
+                if self.stage.merging().is_some() {
+                    axis.origin += shaping.map_or(0, |s| s.shape.align(0));
+                }
+                Some((window.clone(), axis))
+            }
+            Window::Follow { .. } => None,
+        };
+        Opens {
+            channels: (self.order.iter().copied())
+                .filter(|&c| self.shows(c) && self.saves(c))
+                .map(|c| named(c).clone())
+                .collect(),
+            window,
+        }
+    }
+
+    /// Whether channel `c` has its row in the view.
+    fn shows(&self, c: usize) -> bool {
+        self.lanes.contains(&c) || self.traces.iter().any(|t| t.channel == c)
+    }
+
+    /// Whether Save writes channel `c`: one the list takes, or a derived one of two it takes.
+    fn saves(&self, c: usize) -> bool {
+        let taken = |c| {
+            (self.stage.shaping())
+                .and_then(|s| s.taken(c))
+                .unwrap_or(true)
+        };
+        match self.channels[c].kind {
+            ChannelKind::Derived { operands: (a, b) } => taken(a) && taken(b),
+            _ => taken(c),
         }
     }
 
@@ -1172,6 +1235,40 @@ impl Capture {
             self.show_derived();
         }
         remove
+    }
+
+    /// Takes the names, order and decoders of the recording at `path`, once they're read.
+    pub fn read_setup(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if let Some(shaping) = self.stage.shaping_mut() {
+            shaping.read_setup(ctx, path);
+        }
+    }
+
+    /// A setup read, once it is: the rows in its order, those it hides hidden, and its decoders in
+    /// place of the capture's, where it has any that read its channels.
+    pub fn poll_setup(&mut self, ctx: &egui::Context) {
+        let taken = self.stage.shaping_mut().and_then(Shaping::poll_setup);
+        let Some(TakenSetup { rows, decoders }) = taken else {
+            return;
+        };
+        let rest: Vec<usize> = (self.order.iter().copied())
+            .filter(|c| !rows.iter().any(|(r, _)| r == c))
+            .collect();
+        self.order = rows.iter().map(|&(c, _)| c).chain(rest).collect();
+        for (channel, shown) in rows {
+            self.set_shown(channel, shown);
+        }
+        if decoders.is_empty() {
+            return;
+        }
+        match Recipe::from_tables(&decoders) {
+            Ok(recipe) => {
+                self.decoding
+                    .start(ctx, &self.source, &self.annotating.viewed, recipe);
+                self.write_recipe(ctx, annotations::recipe_text(&decoders));
+            }
+            Err(why) => self.decoding.problem = Some(why.to_string()),
+        }
     }
 
     /// What a grip, a bar or a key changed of the shape: a row the reader moved takes its place
@@ -1403,7 +1500,13 @@ impl Capture {
             self.cursor_readout(ui, palette, readout_height, most, None);
             return;
         }
-        self.decoding.record_line(ui, palette);
+        let hidden = match self.folding.persistence {
+            Some(_) => 0,
+            None => (0..self.channels.len())
+                .filter(|&c| self.saves(c) && !self.shows(c))
+                .count(),
+        };
+        self.decoding.record_line(ui, palette, hidden);
         let has_trace = !self.traces.is_empty();
         let strip_space = if has_trace {
             STRIP_HEIGHT + ui.spacing().item_spacing.y
@@ -1424,15 +1527,15 @@ impl Capture {
                     .decode
                     .as_ref()
                     .map_or(0.0, |(d, _)| d.tracks_height());
+                let beside = Panel::width_beside(ui.available_width());
                 let place = if tracks > 0.0 {
-                    Place::Beside(DECODE_PANEL_WIDTH)
+                    Place::Beside(beside)
                 } else {
                     Place::Nowhere
                 };
                 let under = match &self.decoding.decode {
                     Some((_, state))
-                        if tracks > 0.0
-                            && !Panel::fits_beside(ui.available_width(), DECODE_PANEL_WIDTH) =>
+                        if tracks > 0.0 && !Panel::fits_beside(ui.available_width(), beside) =>
                     {
                         Panel::reserved_height(&state.panel, UNDER) + ui.spacing().item_spacing.y
                     }

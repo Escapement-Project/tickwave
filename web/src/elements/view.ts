@@ -346,6 +346,8 @@ export class TickwaveView extends TickwaveElement {
    * collapsed view read of it, or a load's sidecar declared. Settled once that read is done,
    * failed or not; the facts wait for it. */
   #storedRead: { key: string; view: StoredView | null; settled: boolean } | null = null;
+  /** The reader shows the channels the stored view leaves out, under those it shows. */
+  #hiddenShown = false;
   /** The annotation kind the stepper went back to once no item is selected. */
   #annotationKind = "";
   /** What the kind dropdown is held as wide as, and the width that gives it. */
@@ -406,6 +408,7 @@ export class TickwaveView extends TickwaveElement {
       list: (a, hidden, conditions, rows, item, span) => this.#decoding.decode?.list(a, hidden, conditions, rows, item, span) ?? Promise.resolve(null),
       text: (a, lines, columns) => this.#decoding.decode?.text(a, lines, columns) ?? Promise.resolve(null),
       go: (at) => void this.#decoding.select(at, true),
+      follow: (citation) => (this.#decoding.selectedItem = citation),
       widestTime: () => {
         const l = this.#loaded;
         return l ? formatInterval(l.info.length, l.info.timebase, readingStep(l.info)) : null;
@@ -428,8 +431,12 @@ export class TickwaveView extends TickwaveElement {
           item: item?.summary && item.end !== null && item.end > item.start ? { kind: item.kind, span: [item.start, item.end] } : null,
         };
       },
-      listSpan: (a, span) => this.#decoding.decode?.listSpan(a, span) ?? Promise.resolve(null),
+      window: () => [Math.floor(this.#plot.target.start), Math.ceil(this.#plot.target.end)],
+      listSpan: (a, span, text) => this.#decoding.decode?.listSpan(a, span, text) ?? Promise.resolve(null),
       listing: () => this.#decoding.decode?.listing ?? null,
+      find: (a, span, typed) => this.#decoding.decode?.find(a, span, typed) ?? Promise.resolve(false),
+      found: (hidden, conditions, rows, item) => this.#decoding.decode?.found(hidden, conditions, rows, item) ?? Promise.resolve(null),
+      finding: () => this.#decoding.decode?.finding ?? null,
       rank: (typed, choices) => rank(typed, choices),
       decodes: () => (this.#decoding.decode?.analyses?.analyses.length ?? 0) > 0,
       cannotDecode: () => this.#decoding.cannot?.panel ?? null,
@@ -608,6 +615,8 @@ export class TickwaveView extends TickwaveElement {
       () => {
         const a = this.#decoding.decode?.analyses ?? null;
         const cannot = this.#decoding.cannot;
+        const hidden = this.#hidden().length;
+        const show = `Show ${hidden} hidden channel${hidden === 1 ? "" : "s"}`;
         return [
           // A persistence view showing takes them, as it takes the keys.
           {
@@ -617,6 +626,7 @@ export class TickwaveView extends TickwaveElement {
           },
           { label: "Zoom in", keys: "ArrowUp", shows: "↑", run: () => this.#persistence.zoom(1 / 1.6) || this.#zoomBy(1 / 1.6, null) },
           { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#persistence.zoom(1.6) || this.#zoomBy(1.6, null) },
+          ...(hidden > 0 ? [{ label: this.#hiddenShown ? `Hide ${hidden === 1 ? "it" : "them"} again` : show, run: () => this.#showHidden(!this.#hiddenShown) }] : []),
           { label: "Save a picture", disabled: !this.#loaded, title: "The plot as it stands, as a PNG", run: () => void this.#savePicture() },
           { label: "Add decoder…", disabled: !this.#loaded || cannot !== null, why: cannot?.menu, run: () => void this.#decoding.addDecoder(() => more.button) },
           {
@@ -798,6 +808,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.shownNames = shown;
     this.#renderSummary();
     this.#dialog.refresh();
+    this.#decoding.namesChanged();
     if (!this.#loaded) return;
     if (this.#annotated) this.tellPersistences(this.persistences);
     // The names column takes the widest name.
@@ -988,12 +999,27 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /**
-   * The channels the view shows: those the page's `channels` attribute names, else those the
+   * The channels the view opens with: those the page's `channels` attribute names, else those the
    * recording's stored view does (ANNOTATIONS.md, "The stored view"), else null for every one.
    */
-  #channelsShown(stored: StoredView | null): string[] | null {
+  #channelsOpened(stored: StoredView | null): string[] | null {
     const given = parseChannels(this.getAttribute("channels"));
     return given ?? (stored?.channels ? [...stored.channels] : null);
+  }
+
+  /** The channels the recording's stored view leaves out, in the recording's order. None where the
+   * page's `channels` attribute chose: what that leaves out is the page's to say. */
+  #hidden(): string[] {
+    const l = this.#loaded;
+    const stored = l?.annotations.declared.view?.channels;
+    if (!l || !stored || parseChannels(this.getAttribute("channels")) !== null) return [];
+    return l.info.channels.map((c) => c.name).filter((name) => !stored.includes(name));
+  }
+
+  /** Shows the channels the stored view hides, or hides them again: the window stays. */
+  #showHidden(shown: boolean): void {
+    this.#hiddenShown = shown;
+    this.update();
   }
 
   /**
@@ -1061,7 +1087,7 @@ export class TickwaveView extends TickwaveElement {
     const pending = info !== null && this.#storedPending(src, info);
     const read = this.#storedRead?.key === this.#storedKey(src) ? this.#storedRead.view : null;
     const stored = this.#loaded?.annotations.declared.view ?? read;
-    const facts = info && !pending ? summaryFacts(info, channelIndices(info, this.#channelsShown(stored)).indices, this.#plot.shownNames) : [];
+    const facts = info && !pending ? summaryFacts(info, channelIndices(info, this.#channelsOpened(stored)).indices, this.#plot.shownNames) : [];
     const factsText = facts.map(([, text]) => text).join("; ");
     // Only when they change: new fallback text in a slot with nothing assigned is a slotchange,
     // which renders the summary again.
@@ -1136,15 +1162,19 @@ export class TickwaveView extends TickwaveElement {
     if (!l) return;
     this.#renderSummary();
     this.#labelPlot();
-    const { indices, missing } = channelIndices(l.info, this.#channelsShown(l.annotations.declared.view));
-    for (const m of missing) this.fail(new Error(`no channel ${m}`));
+    if (l.src.href !== this.#shownSrc) this.#hiddenShown = false;
+    const opened = channelIndices(l.info, this.#channelsOpened(l.annotations.declared.view));
+    for (const m of opened.missing) this.fail(new Error(`no channel ${m}`));
+    const added = this.#hiddenShown ? channelIndices(l.info, this.#hidden()).indices : [];
+    const indices = [...opened.indices, ...added];
     const recordingKey = `${l.src.href}\n${indices.join(" ")}`;
     const fresh = recordingKey !== this.#recordingKey;
     if (fresh) {
       this.#recordingKey = recordingKey;
-      const rows = `${l.src.href}\n${[...indices].sort((a, b) => a - b).join(" ")}`;
+      const rows = `${l.src.href}\n${[...opened.indices].sort((a, b) => a - b).join(" ")}`;
       this.#plot.setRecording(l.source, l.info, indices);
-      // The same rows in another order, as a move up or down makes: the view keeps its place.
+      // The same rows in another order, as a move up or down makes, or with the hidden ones under
+      // them: the view keeps its place.
       if (rows !== this.#rowSet) this.#plot.view = { start: this.#start(), end: this.#extent() };
       this.#rowSet = rows;
       this.#readout.measureFirstDigital();

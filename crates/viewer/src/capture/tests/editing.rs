@@ -722,6 +722,25 @@ fn save_keeps_the_view_and_reopens_nothing() {
     );
 }
 
+/// Save a copy's capture opens as the view stands while the editor is open.
+#[test]
+fn a_copy_saved_from_the_editor_opens_as_the_view_stands() {
+    let (dir, recording) = identify_copy(false);
+    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    capture.edit();
+    capture.lanes.remove(0);
+    let window = Window::At(376_900_000..377_300_000);
+    capture.state.window = window.clone();
+    let to = dir.path().join("copy.tickwave");
+    crate::testing::set_save_to(&capture.ctx, to.clone());
+    capture.press("Save a copy");
+    capture.press("Capture with sidecar…");
+    capture.landed();
+    let copy = Capture::open(&capture.ctx, to, None).ok().unwrap();
+    assert_eq!(copy.rows(), [1]);
+    assert_eq!(copy.state.window, window);
+}
+
 /// New annotation takes the selection; else a point at cursor A; with neither, the web's
 /// words and no form.
 #[test]

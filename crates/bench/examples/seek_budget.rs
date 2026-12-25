@@ -5,7 +5,7 @@
 //! - `pass`: the forward pass to its end, from the recording open and the chain set up, with each
 //!   analysis tallying what it closes after every step as a view does (`tally=true`), or not.
 //!   Then the checkpoints kept within `budget_kib`, 0 keeping none: how many, their bytes, and the
-//!   widest gap between two, in observations.
+//!   widest gap between two, in edges.
 //! - `seek`, after a pass that tallied, except for SWD alone: a 300 µs exact window at 10, 25, 50,
 //!   75, 90 and 98 % of the recording, derived beside the pass, timed until no lane will start an
 //!   item before its end, which is when a view draws it. `restore_ms` is the checkpoint restored
@@ -179,7 +179,7 @@ fn stack(
     if budget > 0 {
         h.keep_checkpoints(
             lanes[0],
-            Keeping::new(Tick::MAX, budget).with_events(100_000),
+            Keeping::new(Tick::MAX, budget).with_edges(100_000),
         )?;
     }
     if tally {
@@ -290,11 +290,11 @@ fn run(path: &Path, kind: Workload, wires: [&str; 2], profile: Profile) -> Resul
         let ms = elapsed(start);
         let counts: Vec<u64> = lanes.iter().map(|&a| h.store(a).counts.closes).collect();
         let kept = h.kept(root);
-        let (n, used, widest) = kept.map_or((0, 0, 0), |k| (k.count, k.bytes, k.widest_observed));
+        let (n, used, widest) = kept.map_or((0, 0, 0), |k| (k.count, k.bytes, k.widest_edges));
         println!(
-            "pass {setup} budget_kib={budget_kib} tally={tally} ms={ms:.3} observations={} \
+            "pass {setup} budget_kib={budget_kib} tally={tally} ms={ms:.3} edges={} \
              counts={counts:?} checkpoints={n} bytes={used} widest={widest} length_s={:.6}",
-            h.observed(root),
+            h.edges_taken(root),
             length as f64 / per_s
         );
         if !tally || kind == Workload::Swd {

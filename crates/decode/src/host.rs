@@ -6,8 +6,8 @@ use crate::{
     contract,
     output::{FieldId, Id, SeqId, Span, Tick},
     schema::{
-        CONTRACT, Decimal, Definition, InputId, Name, Resolved, SchemaError, Setting, SettingId,
-        SettingType, TickLength, Time, UpstreamDecl,
+        CONTRACT, Decimal, Definition, InputId, Name, PortDecl, Resolved, SchemaError, Setting,
+        SettingId, SettingType, TickLength, Time, UpstreamDecl,
     },
     store::{Closed, Item, Seen, Store},
 };
@@ -18,12 +18,14 @@ mod carried;
 #[cfg(feature = "record")]
 mod data;
 mod lines;
+mod window;
 
 use carried::Hand;
 #[cfg(feature = "record")]
 pub(crate) use data::item_data;
 
 pub use carried::{Factory, LeftOpen, StopReason, StoppedAt};
+pub use window::Window;
 
 /// An analysis of a host, as `Host::add` or `Host::index` gives it. A host's methods panic on one
 /// another host gave that it does not hold.
@@ -45,78 +47,26 @@ pub struct RunId {
     pub generation: u64,
 }
 
-/// A wire observation. A window holds its ports' observations in exact order on the analysis's
-/// timeline; observations of different ports at one tick are adjacent, in no order a decoder may
-/// rely on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Observed {
-    /// Port `port`'s level just before the window's first tick, before anything at that tick;
-    /// None where it is not known. Each port's comes first in the window, whether or not the
-    /// source read from before it.
-    Start { port: u8, level: Option<bool> },
-    /// Port `port` changed to `level` at `at`.
-    Edge { at: Tick, port: u8, level: bool },
-    /// Port `port`'s level is known from `at`: its channel starts, or a gap ends there.
-    Known { at: Tick, port: u8, level: bool },
-    /// Port `port`'s level is not known from `at`: a gap starts, or its channel ends there.
-    Unknown { at: Tick, port: u8 },
-}
-
-impl Observed {
-    /// Where it lies; None for a window's start levels.
-    pub fn at(&self) -> Option<Tick> {
-        match *self {
-            Observed::Start { .. } => None,
-            Observed::Edge { at, .. }
-            | Observed::Known { at, .. }
-            | Observed::Unknown { at, .. } => Some(at),
-        }
-    }
-}
-
-/// The observations in `from..upto`. `end` is set where the recording ends inside the window, or
-/// before it: the host makes an end before `from` the window's start, since that is where the
-/// input of a run that starts there ends.
-///
-/// `events` has each port's start first, and then what lies at each tick in turn. The edges at one
-/// tick come port by port, the lowest first, each port's in the order it made them. The host makes
-/// [`Edge`](crate::Edge)s of them in that order, each taking changes until a line would change
-/// twice.
-#[derive(Clone, Debug, Default)]
-#[non_exhaustive]
-pub struct Window {
-    pub from: Tick,
-    pub upto: Tick,
-    pub events: Vec<Observed>,
-    pub end: Option<Tick>,
-}
-
-impl Window {
-    /// An empty window over `from..upto`.
-    pub fn new(from: Tick, upto: Tick) -> Self {
-        Self {
-            from,
-            upto,
-            events: vec![],
-            end: None,
-        }
-    }
-}
-
 /// Where a wire analysis's input comes from.
 pub trait Source: Send {
-    /// The observations in `from..upto`, or up to where a live recording is settled, at most
-    /// `most` ticks of them besides each port's start: past that, the window ends at the next
-    /// tick with observations, holding at least one tick's.
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError>;
+    /// Tells `w`, which the host lends it empty, what its ports do in `from..upto`, or up to where a
+    /// live recording is settled: [`Window::begin`] first, then what comes after. That is over at
+    /// most `most` ticks at which a port changes, is found or is lost. Past that, the window ends at
+    /// the next such tick, and holds at least one.
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError>;
 
     /// What the source reads, its recording and channels, which checkpoints are keyed by: a
     /// checkpoint restores only onto a source whose binding is equal to its own.
     fn binding(&self) -> Binding;
 
     /// Which of the decoder's ports it has a channel for, one entry for each port the definition
-    /// declares.
+    /// declares. The decoder sees nothing of what a window tells of any other.
     fn ports(&self) -> Vec<bool>;
 
     /// A second source over the same input, reading on its own, for a window re-derived beside
@@ -431,7 +381,7 @@ struct Snapshot {
     frontier: Tick,
     settled: Tick,
     consumed: Tick,
-    observed: u64,
+    edges: u64,
     finished: Option<Tick>,
     lost: Vec<Span>,
     lost_total: u64,
@@ -448,7 +398,7 @@ pub struct Checkpoint {
     pub runs: Vec<RunId>,
     /// How far the wire analysis had taken its input, and how many edges that was.
     pub consumed: Tick,
-    pub observed: u64,
+    pub edges: u64,
     /// Each analysis in it, upstream first: its name, decoder, decoder version, what it reads and
     /// its decoder's settings. A restore requires the host to hold the same there.
     chain: Vec<Link>,
@@ -483,15 +433,15 @@ struct Link {
 }
 
 /// How a host keeps checkpoints of a wire analysis and everything stacked on it as its input
-/// advances: one each time it has taken `every` more ticks, or sooner where `events` is set,
-/// each time it has taken that many more edges, at most `budget` bytes of them. Replay costs
-/// about the same per edge, so spacing by edges makes every replay about the same work where the
-/// input's density varies.
+/// advances: one each time it has taken `every` more ticks, or sooner where `edges` is set, each
+/// time it has taken that many more edges, at most `budget` bytes of them. Replay costs about the
+/// same per edge, so spacing by edges makes every replay about the same work where the input's
+/// density varies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Keeping {
     pub every: Tick,
-    pub events: Option<u64>,
+    pub edges: Option<u64>,
     pub budget: usize,
 }
 
@@ -499,13 +449,13 @@ impl Keeping {
     pub fn new(every: Tick, budget: usize) -> Self {
         Self {
             every,
-            events: None,
+            edges: None,
             budget,
         }
     }
 
-    pub fn with_events(mut self, events: u64) -> Self {
-        self.events = Some(events);
+    pub fn with_edges(mut self, edges: u64) -> Self {
+        self.edges = Some(edges);
         self
     }
 }
@@ -515,7 +465,7 @@ struct Keeper {
     root: AnalysisId,
     keeping: Keeping,
     next: Tick,
-    next_events: u64,
+    next_edges: u64,
     held: Vec<(Checkpoint, usize)>,
     bytes: usize,
 }
@@ -523,11 +473,11 @@ struct Keeper {
 impl Keeper {
     /// Drops checkpoints until the rest fit the budget. Each time the one dropped is the one
     /// whose loss leaves the shortest stretch between its neighbours to replay, in edges
-    /// where `events` is set and in ticks otherwise; the first and the latest stay while there
-    /// are others.
+    /// where `keeping` counts those and in ticks otherwise; the first and the latest stay while
+    /// there are others.
     fn fit(&mut self) {
-        let stretch = |a: &Checkpoint, b: &Checkpoint| match self.keeping.events {
-            Some(_) => b.observed.saturating_sub(a.observed),
+        let stretch = |a: &Checkpoint, b: &Checkpoint| match self.keeping.edges {
+            Some(_) => b.edges.saturating_sub(a.edges),
             None => b.consumed.saturating_sub(a.consumed).unsigned_abs(),
         };
         while self.bytes > self.keeping.budget && !self.held.is_empty() {
@@ -566,7 +516,7 @@ pub struct Kept {
     pub first: Option<Tick>,
     pub latest: Option<Tick>,
     pub widest: Tick,
-    pub widest_observed: u64,
+    pub widest_edges: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -653,6 +603,20 @@ enum Input {
         index: usize,
         reads: Arc<[Reads]>,
     },
+}
+
+/// Holds the port that each kind of `def` measures to one of `ports`, `bound` to a channel.
+fn measures(def: &Definition, ports: &[PortDecl], bound: &[bool]) -> Result<(), BindError> {
+    let has = |port: &Name| (ports.iter().zip(bound)).any(|(p, &b)| b && p.name == *port);
+    for k in &def.schema.kinds {
+        if let Some(m) = k.measure.as_ref().filter(|m| !has(&m.port)) {
+            return Err(BindError::Unmeasured {
+                kind: k.name.clone(),
+                port: m.port.clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// What `decl` reads of the items of `up`, each kind, field and sequence found by its name: a field
@@ -759,7 +723,7 @@ struct Run {
     held: bool,
     consumed: Tick,
     /// How many edges its decoder has taken from the wire.
-    observed: u64,
+    edges: u64,
     /// Its start frontier, and the settlement frontier derived from it.
     frontier: Tick,
     settled: Tick,
@@ -778,7 +742,6 @@ struct Slot {
     resolved: Resolved,
     input: Input,
     factory: Factory,
-    keep: Vec<Span>,
     downstream: Vec<usize>,
     /// What it reads, and what it was bound with, as checkpoints are keyed by them.
     binding: Binding,
@@ -786,12 +749,6 @@ struct Slot {
     /// The forward run, and its runs in live window chains.
     run: Run,
     windows: Vec<Run>,
-    /// Whether its forward runs record each item as it closes (`Host::tally`).
-    tally: bool,
-    /// Whether its forward runs hand each item over whole as it closes (`Host::hand_over`), and
-    /// the kinds they hand over, by kind, where not all (`Host::hand_over_summaries`).
-    hand_over: bool,
-    hand_kinds: Option<Vec<bool>>,
 }
 
 /// A live window chain's fork of its wire analysis's source.
@@ -853,20 +810,11 @@ impl<'a> RunView<'a> {
     }
 }
 
-/// What a host has done so far, for reports and tests.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Stats {
-    /// The most items a run gave in one call.
-    pub peak_batch: usize,
-}
-
 /// Analyses, their runs and the schedule between them. Every method that takes an `AnalysisId`
 /// panics where the id is not one of this host's.
 pub struct Host {
     options: HostOptions,
     analyses: Vec<Slot>,
-    stats: Stats,
     keepers: Vec<Keeper>,
     chains: Vec<Chain>,
     /// Steps window chains took in a row while the forward chain waited.
@@ -889,7 +837,6 @@ impl Host {
         Self {
             options,
             analyses: vec![],
-            stats: Stats::default(),
             keepers: vec![],
             chains: vec![],
             window_streak: 0,
@@ -906,51 +853,32 @@ impl Host {
 
     /// Run `id`, while it is current: its analysis's forward run or one of its window runs.
     fn run_of(&self, id: RunId) -> Option<&Run> {
-        let an = self.analyses.get(id.analysis.index())?;
-        std::iter::once(&an.run)
-            .chain(&an.windows)
-            .find(|r| r.id == id)
+        let mut runs = self.analyses.get(id.analysis.index())?.runs();
+        runs.find(|r| r.id == id)
     }
 
     fn run_of_mut(&mut self, id: RunId) -> Option<&mut Run> {
-        let an = self.analyses.get_mut(id.analysis.index())?;
-        std::iter::once(&mut an.run)
-            .chain(&mut an.windows)
-            .find(|r| r.id == id)
+        self.analyses.get_mut(id.analysis.index())?.run_mut(id)
     }
 
     /// How far run `id`'s chain has taken its wire input: its wire analysis's run of the same
     /// chain, forward or window.
     fn chain_consumed(&self, id: RunId) -> Tick {
-        let an = &self.analyses[self.root_of(id.analysis.index())];
-        let forward = self.analyses[id.analysis.index()].run.id == id;
-        std::iter::once(&an.run)
-            .chain(&an.windows)
-            .find(|r| match forward {
-                true => r.id == an.run.id,
-                false => r.id.generation == id.generation,
-            })
-            .map_or(Tick::MIN, |r| r.consumed)
+        let a = id.analysis.index();
+        let root = &self.analyses[self.root_of(a)];
+        let run = match self.analyses[a].run.id == id {
+            true => Some(&root.run),
+            false => root.window(id.generation),
+        };
+        run.map_or(Tick::MIN, |r| r.consumed)
     }
 
     /// The wire analysis under analysis `a`, by slot.
     fn root_of(&self, mut a: usize) -> usize {
-        while let Input::Upstream { index, .. } = &self.analyses[a].input {
-            a = *index;
+        while let Some(up) = self.analyses[a].upstream() {
+            a = up;
         }
         a
-    }
-
-    /// Analysis `d`'s run bound to upstream run `up`.
-    fn bound_to(&self, d: usize, up: RunId) -> Option<&Run> {
-        let an = &self.analyses[d];
-        std::iter::once(&an.run)
-            .chain(&an.windows)
-            .find(|r| r.bound == Some(up))
-    }
-
-    pub fn stats(&self) -> Stats {
-        self.stats
     }
 
     /// Adds analysis `name` after those it reads from, and creates its first run, which starts on
@@ -997,17 +925,7 @@ impl Host {
                 if let Some((p, _)) = unbound {
                     return Err(BindError::Unbound(p.name.clone()));
                 }
-                for k in &def.schema.kinds {
-                    let Some(m) = &k.measure else {
-                        continue;
-                    };
-                    if !(def.ports.iter().zip(&ports)).any(|(p, &b)| b && p.name == m.port) {
-                        return Err(BindError::Unmeasured {
-                            kind: k.name.clone(),
-                            port: m.port.clone(),
-                        });
-                    }
-                }
+                measures(&def, &def.ports, &ports)?;
                 let binding = source.binding();
                 let tick = source.tick();
                 (
@@ -1038,18 +956,7 @@ impl Host {
                 let reads = reads_of(sub, ua)?;
                 // A stacked kind measures a port of the wire analysis at its chain's root.
                 let root = &self.analyses[self.root_of(up)];
-                for k in &def.schema.kinds {
-                    let Some(m) = &k.measure else {
-                        continue;
-                    };
-                    let port = root.def.ports.iter().position(|p| p.name == m.port);
-                    if !port.is_some_and(|p| p < 256 && root.bound.port(p as u8)) {
-                        return Err(BindError::Unmeasured {
-                            kind: k.name.clone(),
-                            port: m.port.clone(),
-                        });
-                    }
-                }
+                measures(&def, &root.def.ports, &root.bound.ports)?;
                 let (local, bound) = (ua.run.local, Some(ua.run.id));
                 let binding = reads_binding(up, &reads);
                 let tick = ua.bound.tick();
@@ -1082,26 +989,22 @@ impl Host {
             analysis: AnalysisId(analysis),
             generation: self.fresh(),
         };
-        let run = Run::new(id, local, decoder, Store::with_keep(keep.clone()), bound);
+        let run = Run::new(id, local, decoder, Store::with_keep(keep), bound);
         self.analyses.push(Slot {
             name,
             def,
             resolved,
             input,
             factory,
-            keep,
             downstream: vec![],
             binding,
             bound: with,
             run,
             windows: vec![],
-            tally: false,
-            hand_over: false,
-            hand_kinds: None,
         });
         // A run stacked on one under way would miss what it emitted already.
-        if let Input::Upstream { index: up, .. } = &self.analyses[index].input {
-            let root = self.root_of(*up);
+        let root = self.root_of(index);
+        if root != index {
             let kept = (self.keepers.iter()).any(|k| k.root.index() == root && !k.held.is_empty());
             let windows = self.chains.iter().any(|c| c.id.root.index() == root);
             if self.analyses[root].run.started || kept || windows {
@@ -1116,96 +1019,88 @@ impl Host {
         Some(AnalysisId(u16::try_from(a).ok()?))
     }
 
+    fn slot(&self, a: AnalysisId) -> &Slot {
+        &self.analyses[a.index()]
+    }
+
     pub fn name(&self, a: AnalysisId) -> &str {
-        let a = a.index();
-        &self.analyses[a].name
+        &self.slot(a).name
     }
 
     pub fn definition(&self, a: AnalysisId) -> &Definition {
-        let a = a.index();
-        &self.analyses[a].def
+        &self.slot(a).def
     }
 
     /// Item `id` of analysis `a` as a citation names it (`citation`).
     pub fn id_text(&self, a: AnalysisId, id: &Id) -> String {
-        let an = &self.analyses[a.index()];
+        let an = self.slot(a);
         citation(&an.name, &an.def.schema, id)
     }
 
     pub fn run_id(&self, a: AnalysisId) -> RunId {
-        let a = a.index();
-        self.analyses[a].run.id
+        self.slot(a).run.id
     }
 
     pub fn bound(&self, a: AnalysisId) -> Option<RunId> {
-        let a = a.index();
-        self.analyses[a].run.bound
+        self.slot(a).run.bound
     }
 
     /// What analysis `a` is bound with: its settings' values, its ports and the input it took.
     pub fn settings(&self, a: AnalysisId) -> &Bound {
-        &self.analyses[a.index()].bound
+        &self.slot(a).bound
     }
 
     pub fn store(&self, a: AnalysisId) -> &Store {
-        let a = a.index();
-        &self.analyses[a].run.store
+        &self.slot(a).run.store
     }
 
     /// How many edges the run's decoder has taken from the wire.
-    pub fn observed(&self, a: AnalysisId) -> u64 {
-        self.analyses[a.index()].run.observed
+    pub fn edges_taken(&self, a: AnalysisId) -> u64 {
+        self.slot(a).run.edges
     }
 
     /// How far the run's decoder has taken its wire input.
     pub fn consumed(&self, a: AnalysisId) -> Tick {
-        let a = a.index();
-        self.analyses[a].run.consumed
+        self.slot(a).run.consumed
     }
 
     pub fn finished(&self, a: AnalysisId) -> Option<Tick> {
-        let a = a.index();
-        self.analyses[a].run.finished
+        self.slot(a).run.finished
     }
 
     /// Whether analysis `a`'s run gives nothing more: it has finished, or the host stopped it.
     /// Whatever waits for a run to end asks this, as one stopped never finishes.
     pub fn over(&self, a: AnalysisId) -> bool {
-        self.analyses[a.index()].run.over()
+        self.slot(a).run.over()
     }
 
     /// Analysis `a`'s run in window chain `w`: None once the chain is retired, or where `a` is not
     /// in it.
     pub fn window_run(&self, w: WindowId, a: AnalysisId) -> Option<RunView<'_>> {
-        let mut runs = self.analyses.get(a.index())?.windows.iter();
-        let run = runs.find(|r| r.id.generation == w.generation)?;
+        let run = self.analyses.get(a.index())?.window(w.generation)?;
         Some(RunView { run })
     }
 
     /// No item analysis `a`'s run emits from now on starts before this.
     pub fn start_frontier(&self, a: AnalysisId) -> Tick {
-        let a = a.index();
-        self.analyses[a].run.frontier
+        self.slot(a).run.frontier
     }
 
     /// Nothing analysis `a`'s run has emitted before this will change: the view's decoded
     /// coverage.
     pub fn settled(&self, a: AnalysisId) -> Tick {
-        let a = a.index();
-        self.analyses[a].run.settled
+        self.slot(a).run.settled
     }
 
     /// The stretches analysis `a`'s run has lost its input over that are not yet settled
     /// or meet a kept span, adjacent ones joined.
     pub fn lost(&self, a: AnalysisId) -> &[Span] {
-        let a = a.index();
-        &self.analyses[a].run.lost
+        &self.slot(a).run.lost
     }
 
     /// How many losses analysis `a`'s run has had.
     pub fn lost_total(&self, a: AnalysisId) -> u64 {
-        let a = a.index();
-        self.analyses[a].run.lost_total
+        self.slot(a).run.lost_total
     }
 
     /// One scheduling step: reads on for one wire analysis, and has its decoder and everything
@@ -1265,7 +1160,7 @@ impl Host {
 
     /// The wire analysis `a`, or why it is not one.
     fn root(&self, a: AnalysisId) -> Result<usize, CheckpointError> {
-        let an = &self.analyses[a.index()];
+        let an = self.slot(a);
         match an.input {
             Input::Wire(_) => Ok(a.index()),
             Input::Upstream { .. } => Err(CheckpointError::NotARoot(an.name.clone())),
@@ -1273,27 +1168,35 @@ impl Host {
     }
 
     fn replace_chain(&mut self, a: usize, local: Option<Tick>) -> Vec<RunId> {
-        let mut retired = vec![];
-        for x in self.below(a) {
-            let bound = match &self.analyses[x].input {
-                Input::Upstream { index, .. } => Some(self.analyses[*index].run.id),
-                Input::Wire(_) => None,
-            };
-            let generation = self.fresh();
-            let an = &mut self.analyses[x];
-            let old = an.run.id;
-            let id = RunId {
-                analysis: old.analysis,
-                generation,
-            };
-            let decoder = an.factory.run(&an.bound, local);
-            an.run = Run::new(id, local, decoder, Store::with_keep(an.keep.clone()), bound);
-            an.run.store.tally = an.tally.then(Vec::new);
-            an.run.store.handed = an.hand_over.then(Vec::new);
-            an.run.store.handed_kinds = an.hand_kinds.clone();
-            retired.push(old);
-        }
-        retired
+        (self.below(a).into_iter())
+            .map(|x| {
+                self.replace_run(x, |an, id, bound| {
+                    let decoder = an.factory.run(&an.bound, local);
+                    Run::new(id, local, decoder, Store::default(), bound)
+                })
+            })
+            .collect()
+    }
+
+    /// Puts the run that `make` makes in place of analysis `x`'s forward run, whose id it gives:
+    /// of the new run's id, and of the run it's stacked on.
+    fn replace_run(
+        &mut self,
+        x: usize,
+        make: impl FnOnce(&Slot, RunId, Option<RunId>) -> Run,
+    ) -> RunId {
+        let up = self.analyses[x].upstream();
+        let bound = up.map(|up| self.analyses[up].run.id);
+        let generation = self.fresh();
+        let an = &mut self.analyses[x];
+        let id = RunId {
+            generation,
+            ..an.run.id
+        };
+        let run = make(an, id, bound);
+        let old = std::mem::replace(&mut an.run, run);
+        an.run.store.take_over(old.store);
+        old.id
     }
 
     /// Binds analysis `a` with `settings` in place of those it was bound with, each left out at
@@ -1308,7 +1211,7 @@ impl Host {
         a: AnalysisId,
         settings: &[(&str, Setting)],
     ) -> Result<Vec<RunId>, BindError> {
-        let an = &self.analyses[a.index()];
+        let an = self.slot(a);
         let (ports, input, tick) = (an.bound.ports.clone(), an.bound.input, an.bound.tick);
         let with = Bound::new(&an.def, settings, ports, input, tick)?;
         self.analyses[a.index()].bound = with;
@@ -1321,7 +1224,7 @@ impl Host {
         for k in &mut self.keepers {
             if k.root.index() == root {
                 (k.held, k.bytes) = (vec![], 0);
-                (k.next, k.next_events) = (Tick::MIN, 0);
+                (k.next, k.next_edges) = (Tick::MIN, 0);
             }
         }
         let windows: Vec<WindowId> = (self.chains.iter())
@@ -1369,7 +1272,7 @@ impl Host {
                 frontier: r.frontier,
                 settled: r.settled,
                 consumed: r.consumed,
-                observed: r.observed,
+                edges: r.edges,
                 finished: r.finished,
                 lost: r.lost.clone(),
                 lost_total: r.lost_total,
@@ -1383,7 +1286,7 @@ impl Host {
         Ok(Checkpoint {
             runs: snaps.iter().map(|s| s.taken).collect(),
             consumed: run.consumed,
-            observed: run.observed,
+            edges: run.edges,
             chain: self.chain(root),
             snaps,
         })
@@ -1425,7 +1328,7 @@ impl Host {
 
     /// Keeps checkpoints of wire analysis `a` and everything stacked on it as its input
     /// advances, as `keeping` says, replacing any keeping set before. Each is taken between two
-    /// steps, once the wire analysis has taken `every` ticks or `events` edges past the last one
+    /// steps, once the wire analysis has taken `every` ticks or `edges` edges past the last one
     /// taken, so a replay after a seek takes none.
     pub fn keep_checkpoints(
         &mut self,
@@ -1438,7 +1341,7 @@ impl Host {
             root: a,
             keeping,
             next: Tick::MIN,
-            next_events: 0,
+            next_edges: 0,
             held: vec![],
             bytes: 0,
         });
@@ -1460,7 +1363,7 @@ impl Host {
 
     /// Whether analysis `a`'s forward run is held (`hold`).
     pub fn held(&self, a: AnalysisId) -> bool {
-        self.analyses[a.index()].run.held
+        self.slot(a).run.held
     }
 
     /// Makes analysis `a`'s forward run record each item as it closes, kept or not, for `closed`
@@ -1469,15 +1372,15 @@ impl Host {
     /// `run_id(a)` changes. Window chains record nothing. What is recorded is held until `closed`
     /// takes it.
     pub fn tally(&mut self, a: AnalysisId) {
-        let an = &mut self.analyses[a.index()];
-        an.tally = true;
-        an.run.store.tally.get_or_insert_with(Vec::new);
+        let store = &mut self.analyses[a.index()].run.store;
+        store.tally.get_or_insert_default();
     }
 
     /// The items analysis `a`'s forward run recorded as they closed since the last call, in the
     /// order they closed; none where it does not tally.
     pub fn closed(&mut self, a: AnalysisId) -> Vec<Closed> {
-        (self.analyses[a.index()].run.store.tally.as_mut()).map_or_else(Vec::new, std::mem::take)
+        let tally = &mut self.analyses[a.index()].run.store.tally;
+        tally.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// Has analysis `a`'s forward runs hand each item over whole as it closes, for `handed` to
@@ -1485,34 +1388,30 @@ impl Host {
     /// holds the elements that meet a kept span. A run that starts again, replaced or restored
     /// from a checkpoint, hands over again what it decodes again.
     pub fn hand_over(&mut self, a: AnalysisId) {
-        let an = &mut self.analyses[a.index()];
-        an.hand_over = true;
-        an.run.store.handed.get_or_insert_with(Vec::new);
+        let store = &mut self.analyses[a.index()].run.store;
+        store.handed.get_or_insert_default();
     }
 
     /// Has analysis `a`'s forward runs hand over, as `hand_over` does, only the items of its
     /// schema's summary kinds: what a decode record keeps of a pass that keeps no items.
     pub fn hand_over_summaries(&mut self, a: AnalysisId) {
+        self.hand_over(a);
         let an = &mut self.analyses[a.index()];
-        let kinds: Vec<bool> = an.def.schema.kinds.iter().map(|k| k.summary).collect();
-        an.hand_over = true;
-        an.hand_kinds = Some(kinds.clone());
-        an.run.store.handed.get_or_insert_with(Vec::new);
+        let kinds = an.def.schema.kinds.iter().map(|k| k.summary).collect();
         an.run.store.handed_kinds = Some(kinds);
     }
 
     /// The items analysis `a`'s forward run handed over since the last call, in the order they
     /// closed; none where it does not hand them over.
     pub fn handed(&mut self, a: AnalysisId) -> Vec<Item> {
-        (self.analyses[a.index()].run.store.handed.as_mut()).map_or_else(Vec::new, std::mem::take)
+        let handed = &mut self.analyses[a.index()].run.store.handed;
+        handed.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// Sets the spans analysis `a` keeps whole items in, for its run under way from its next
     /// batch, and for every run that replaces it, a restored one included.
     pub fn set_keep(&mut self, a: AnalysisId, keep: Vec<Span>) {
-        let an = &mut self.analyses[a.index()];
-        an.run.store.keep = keep.clone();
-        an.keep = keep;
+        self.analyses[a.index()].run.store.keep = keep;
     }
 
     /// The checkpoints kept for wire analysis `a`, if it has a keeping.
@@ -1528,7 +1427,7 @@ impl Host {
             widest: (pairs().map(|(a, b)| b.consumed.saturating_sub(a.consumed)))
                 .max()
                 .unwrap_or(0),
-            widest_observed: (pairs().map(|(a, b)| b.observed.saturating_sub(a.observed)))
+            widest_edges: (pairs().map(|(a, b)| b.edges.saturating_sub(a.edges)))
                 .max()
                 .unwrap_or(0),
         })
@@ -1541,15 +1440,17 @@ impl Host {
             let none_yet = r.consumed == r.local.unwrap_or(Tick::MIN);
             // `next` only moves on, so a replay after a seek takes none.
             let due = r.consumed >= keeper.next
-                || (keeper.keeping.events).is_some_and(|_| r.observed >= keeper.next_events);
-            if none_yet || !due {
+                || (keeper.keeping.edges).is_some_and(|_| r.edges >= keeper.next_edges);
+            // Once its input has ended, a store lets go of what ends past it. A span starting there
+            // is replayed from the checkpoint before, which holds that.
+            if none_yet || !due || r.finished.is_some() {
                 continue;
             }
-            let (consumed, observed) = (r.consumed, r.observed);
+            let (consumed, edges) = (r.consumed, r.edges);
             let cut = self.checkpoint(keeper.root);
             let keeper = &mut self.keepers[k];
             keeper.next = consumed.saturating_add(keeper.keeping.every);
-            keeper.next_events = observed.saturating_add(keeper.keeping.events.unwrap_or(0));
+            keeper.next_edges = edges.saturating_add(keeper.keeping.edges.unwrap_or(0));
             // Where a state wouldn't be read back, the chain is replayed from the one before.
             if let Ok(mut cut) = cut {
                 // Closed items are output, not state: a seek re-derives what it keeps, except
@@ -1575,52 +1476,39 @@ impl Host {
     /// forward pass under way: to carry it on, seek again to the latest checkpoint.
     pub fn seek(&mut self, a: AnalysisId, t: Tick) -> Result<Seek, CheckpointError> {
         let root = self.root(a)?;
-        let local = self.analyses[root].run.local;
-        let Some(k) = self.keepers.iter().position(|k| k.root == a) else {
-            self.replace_chain(root, local);
+        let Some((k, at)) = self.kept_at(a, t) else {
+            self.replace_chain(root, self.analyses[root].run.local);
             return Ok(Seek::FromStart);
         };
-        let at = self.keepers[k]
-            .held
-            .partition_point(|(c, _)| c.consumed <= t);
-        if at == 0 {
-            self.replace_chain(root, local);
-            return Ok(Seek::FromStart);
-        }
         let held = std::mem::take(&mut self.keepers[k].held);
-        let restored = self.restore(&held[at - 1].0);
-        let consumed = held[at - 1].0.consumed;
+        let restored = self.restore(&held[at].0);
+        let consumed = held[at].0.consumed;
         self.keepers[k].held = held;
         restored.map(|_| Seek::Restored(consumed))
     }
 
     fn derive_cut(&self, a: AnalysisId, start: Tick) -> (bool, Option<(usize, usize)>) {
-        let run = &self.analyses[a.index()].run;
+        let run = &self.slot(a).run;
         if !run.over() && start > run.consumed {
             return (true, None);
         }
-        let cut = self
-            .keepers
-            .iter()
-            .enumerate()
-            .find(|(_, k)| k.root == a)
-            .and_then(|(k, keeper)| {
-                let at = keeper.held.partition_point(|(c, _)| c.consumed <= start);
-                at.checked_sub(1).map(|i| (k, i))
-            });
-        (false, cut)
+        (false, self.kept_at(a, start))
+    }
+
+    /// The latest checkpoint kept of wire analysis `a` that had taken its input no further than
+    /// `t`: its keeper, and its place among those that holds.
+    fn kept_at(&self, a: AnalysisId, t: Tick) -> Option<(usize, usize)> {
+        let k = self.keepers.iter().position(|k| k.root == a)?;
+        let at = (self.keepers[k].held).partition_point(|(c, _)| c.consumed <= t);
+        Some((k, at.checked_sub(1)?))
     }
 
     /// Where a wire analysis would start reading for `derive` with the current checkpoints.
     pub fn derive_start(&self, a: AnalysisId, start: Tick) -> Tick {
-        let (provisional, cut) = self.derive_cut(a, start);
-        if provisional {
-            start
-        } else {
-            cut.map_or_else(
-                || self.analyses[a.index()].run.local.unwrap_or(Tick::MIN),
-                |(k, i)| self.keepers[k].held[i].0.consumed,
-            )
+        match self.derive_cut(a, start) {
+            (true, _) => start,
+            (false, Some((k, i))) => self.keepers[k].held[i].0.consumed,
+            (false, None) => self.slot(a).run.local.unwrap_or(Tick::MIN),
         }
     }
 
@@ -1689,41 +1577,31 @@ impl Host {
             analysis: AnalysisId(x as u16),
             generation,
         };
-        let mut runs = Vec::with_capacity(order.len());
         for (k, (&x, decoder)) in order.iter().zip(decoders).enumerate() {
-            let an = &self.analyses[x];
-            let bound = match &an.input {
-                Input::Upstream { index, .. } => Some(id(*index)),
-                Input::Wire(_) => None,
+            let an = &mut self.analyses[x];
+            let bound = an.upstream().map(id);
+            let mut run = match kept {
+                Some(cut) => Run::restored(&cut.snaps[k], id(x), decoder, bound),
+                None => {
+                    let local = local.or(an.run.local);
+                    Run::new(id(x), local, decoder, Store::default(), bound)
+                }
             };
-            let run = match kept {
-                Some(cut) => Run::restored(&cut.snaps[k], id(x), decoder, bound, vec![window]),
-                None => Run::new(
-                    id(x),
-                    local.or(an.run.local),
-                    decoder,
-                    Store::with_keep(vec![window]),
-                    bound,
-                ),
-            };
-            runs.push((x, run));
+            run.store.keep = vec![window];
+            an.windows.push(run);
         }
-        for (x, run) in runs {
-            self.analyses[x].windows.push(run);
-        }
-        let window_span = window;
-        let window = WindowId {
+        let id = WindowId {
             root: a,
             generation,
         };
         self.chains.push(Chain {
-            id: window,
+            id,
             source,
-            window: window_span,
+            window,
             slots: order,
         });
         Ok(Derived {
-            window,
+            window: id,
             restored,
             provisional,
         })
@@ -1737,11 +1615,8 @@ impl Host {
         let Some(c) = (self.chains.iter()).find(|c| c.id.generation == run.generation) else {
             return false;
         };
-        (c.slots.iter()).all(|&x| {
-            (self.analyses[x].windows.iter())
-                .filter(|r| r.id.generation == run.generation)
-                .all(|r| r.over() || r.frontier >= c.window.end)
-        })
+        let mut runs = (c.slots.iter()).filter_map(|&x| self.analyses[x].window(run.generation));
+        runs.all(|r| r.over() || r.frontier >= c.window.end)
     }
 
     /// Whether window chain `w` reads no more: none of its runs will emit an item starting
@@ -1830,31 +1705,39 @@ impl Host {
             return Err(CheckpointError::Incompatible);
         }
         let decoders = self.restored(cut)?;
-        let mut retired = vec![];
-        for (snap, decoder) in cut.snaps.iter().zip(decoders) {
-            let x = snap.analysis;
-            let bound = match &self.analyses[x].input {
-                Input::Upstream { index, .. } => Some(self.analyses[*index].run.id),
-                Input::Wire(_) => None,
-            };
-            let generation = self.fresh();
-            let an = &mut self.analyses[x];
-            let old = an.run.id;
-            let id = RunId {
-                analysis: old.analysis,
-                generation,
-            };
-            an.run = Run::restored(snap, id, decoder, bound, an.keep.clone());
-            an.run.store.tally = an.tally.then(Vec::new);
-            an.run.store.handed = an.hand_over.then(Vec::new);
-            an.run.store.handed_kinds = an.hand_kinds.clone();
-            retired.push(old);
-        }
-        Ok(retired)
+        let retired = (cut.snaps.iter().zip(decoders)).map(|(snap, decoder)| {
+            self.replace_run(snap.analysis, |_, id, bound| {
+                Run::restored(snap, id, decoder, bound)
+            })
+        });
+        Ok(retired.collect())
     }
 }
 
 impl Slot {
+    /// The analysis it's stacked on.
+    fn upstream(&self) -> Option<usize> {
+        match &self.input {
+            Input::Upstream { index, .. } => Some(*index),
+            Input::Wire(_) => None,
+        }
+    }
+
+    /// Its forward run, then those in window chains.
+    fn runs(&self) -> impl Iterator<Item = &Run> {
+        std::iter::once(&self.run).chain(&self.windows)
+    }
+
+    fn run_mut(&mut self, id: RunId) -> Option<&mut Run> {
+        let mut runs = std::iter::once(&mut self.run).chain(&mut self.windows);
+        runs.find(|r| r.id == id)
+    }
+
+    /// Its run in the window chain of `generation`.
+    fn window(&self, generation: u64) -> Option<&Run> {
+        (self.windows.iter()).find(|r| r.id.generation == generation)
+    }
+
     /// Whether `run`, of this analysis, has input to read on for.
     fn reads_on(&self, run: &Run) -> bool {
         let wire = matches!(self.input, Input::Wire(_));
@@ -1877,16 +1760,8 @@ impl Run {
         self.finished.is_some() || self.stopped.is_some()
     }
 
-    /// Snapshot `snap` as run `id`, bound to `bound`, keeping `keep`.
-    fn restored(
-        snap: &Snapshot,
-        id: RunId,
-        decoder: Hand,
-        bound: Option<RunId>,
-        keep: Vec<Span>,
-    ) -> Self {
-        let mut store = snap.store.clone();
-        store.keep = keep;
+    /// Snapshot `snap` as run `id`, bound to `bound`. What it keeps is the caller's to say.
+    fn restored(snap: &Snapshot, id: RunId, decoder: Hand, bound: Option<RunId>) -> Self {
         Self {
             started: true,
             finished: snap.finished,
@@ -1894,13 +1769,13 @@ impl Run {
             left_open: snap.left_open.clone(),
             left_open_total: snap.left_open_total,
             consumed: snap.consumed,
-            observed: snap.observed,
+            edges: snap.edges,
             frontier: snap.frontier,
             settled: snap.settled,
             seen: snap.seen.clone(),
             lost: snap.lost.clone(),
             lost_total: snap.lost_total,
-            ..Self::new(id, snap.local, decoder, store, bound)
+            ..Self::new(id, snap.local, decoder, snap.store.clone(), bound)
         }
     }
 
@@ -1926,7 +1801,7 @@ impl Run {
             left_open_total: 0,
             held: false,
             consumed: local.unwrap_or(Tick::MIN),
-            observed: 0,
+            edges: 0,
             frontier: Tick::MIN,
             settled: Tick::MIN,
             seen: Seen::default(),

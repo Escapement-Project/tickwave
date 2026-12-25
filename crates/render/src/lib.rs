@@ -22,7 +22,7 @@ use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::overlay::{self, Overlay, RowOf};
 use escapement_tickwave_view::persistence::Persistence;
-use escapement_tickwave_view::roles::Dash;
+use escapement_tickwave_view::roles::{Dash, rgb};
 use escapement_tickwave_view::scale::{ValueRange, scale_limits};
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{
@@ -86,6 +86,38 @@ pub enum Colours {
     Night,
 }
 
+impl Colours {
+    /// The face whose ink stands out more on `background`: day's where that is lighter than halfway
+    /// between the two inks, by the ratio a contrast is.
+    pub(crate) fn on(background: [u8; 3]) -> Self {
+        let luminance = |rgb: [u8; 3]| {
+            let [r, g, b] = rgb.map(|c| (f64::from(c) / 255.0).powf(2.2));
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let ink = tokens::role("ink").expect("an ink");
+        let of = |hex: &str| luminance(rgb(hex).expect("a role is #rrggbb"));
+        match luminance(background).powi(2) < of(&ink.day) * of(&ink.night) {
+            true => Colours::Night,
+            false => Colours::Day,
+        }
+    }
+}
+
+/// What a figure is drawn on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Background {
+    /// The page's surface, by day and by night.
+    #[default]
+    Surface,
+    /// Nothing, so what the figure lies on shows through. An SVG still follows its reader's face,
+    /// and a PNG is in the ink of the face `Scene::png` is asked for.
+    Transparent,
+    /// Red, green and blue. It is one colour by day and by night, so the figure has one face, the
+    /// one whose ink reads on it: an SVG then follows neither its reader's face nor a page's
+    /// tokens, and `Scene::png` draws that face whichever it is asked for.
+    Colour([u8; 3]),
+}
+
 /// The values an analog row shows, as a view's `values` attribute chooses them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Values {
@@ -103,12 +135,14 @@ pub struct Ask {
     channels: Vec<usize>,
     width: f64,
     scale: f64,
+    paper: bool,
+    background: Background,
     oversample: Oversample,
     series: Option<String>,
     overlays: Option<Vec<Overlay>>,
     values: Values,
     decoders: Option<Registry>,
-    inset: Option<notes::Inset>,
+    of: Option<notes::Of>,
     fold: Option<Persistence>,
 }
 
@@ -121,23 +155,25 @@ impl Ask {
             channels,
             width: 960.0,
             scale: 2.0,
+            paper: false,
+            background: Background::Surface,
             oversample: Oversample::default(),
             series: None,
             overlays: None,
             values: Values::Whole,
             decoders: None,
-            inset: None,
+            of: None,
             fold: None,
         }
     }
 
     /// A table's fold, its whole `around` over the width, in place of a window and its channels
     /// (ANNOTATIONS.md, "Persistence"). It folds to the end, a decode's walk feeding it where the
-    /// table needs decoded items. Of the rest asked, the width, scale, series and decoders apply;
-    /// the fold reads as it does whatever the oversampling, an occurrence busier than 64 edges or
-    /// samples a column from an overview. `progress` is told each anchor's occurrences folded and
-    /// how many there are, 0 until that is known, under the anchor's place among the table's
-    /// anchors.
+    /// table needs decoded items. Of the rest asked, the size, background, series and decoders
+    /// apply; the fold reads as it does whatever the oversampling, an occurrence busier than 64
+    /// edges or samples a column from an overview. `progress` is told each anchor's occurrences
+    /// folded and how many there are, 0 until that is known, under the anchor's place among the
+    /// table's anchors.
     pub fn fold(table: Persistence) -> Self {
         let window = table.around();
         Self {
@@ -159,6 +195,24 @@ impl Ask {
     #[must_use]
     pub fn scale(mut self, device_px: f64) -> Self {
         self.scale = device_px;
+        self
+    }
+
+    /// The width the figure is printed at, `mm` wide, at `dpi` device pixels an inch: `width` and
+    /// `scale` at a CSS px of 1/96 inch, so a name is set at 9 pt and an axis label at 8.25 pt
+    /// whatever the width. The SVG gives its size in mm, and the PNG carries its pixels an inch.
+    #[must_use]
+    pub fn paper(mut self, mm: f64, dpi: f64) -> Self {
+        self.width = mm / scene::MM_PER_PX;
+        self.scale = dpi / scene::PX_PER_INCH;
+        self.paper = true;
+        self
+    }
+
+    /// What the figure is drawn on, the page's surface unless set.
+    #[must_use]
+    pub fn background(mut self, background: Background) -> Self {
+        self.background = background;
         self
     }
 
@@ -201,22 +255,14 @@ impl Ask {
         self
     }
 
-    /// Draws the lane an inset over an annotation draws, in place of a view's: one sub-lane of
-    /// the annotations whose spans lie wholly inside the annotation's, `start` to `end`, but those
-    /// named in `own` (the annotation and the one it refers to); no lane where there are none,
-    /// and none for a point.
+    /// The annotation the figure is of, `id` from `start` to `end`, or a point: the notes drawn are
+    /// its own and those of the annotations wholly inside it, in place of all a view would show.
     #[must_use]
-    pub fn inset(mut self, start: i64, end: Option<i64>, own: Vec<String>) -> Self {
-        self.inset = Some(notes::Inset { start, end, own });
+    pub fn annotation(mut self, id: impl Into<String>, start: i64, end: Option<i64>) -> Self {
+        let id = id.into();
+        self.of = Some(notes::Of { id, start, end });
         self
     }
-}
-
-/// The lane of notes a render draws: none, a view's, or an inset's of the annotations it takes.
-enum Lane {
-    None,
-    View,
-    Inset(Vec<escapement_tickwave_view::format::annotations::Annotation>),
 }
 
 /// Where channel `c` is in the ask: a row reports its read under that place.
@@ -232,6 +278,17 @@ enum Planned {
         range: Option<analog::Values>,
     },
     Overlay(Overlaid),
+}
+
+impl Planned {
+    /// The names of the channels it draws.
+    fn names<'a>(&self, infos: &'a [ChannelInfo]) -> Vec<&'a str> {
+        let name = |c: usize| infos.get(c).map(|i| i.name.as_str());
+        match self {
+            Planned::Channel { channel, .. } => name(*channel).into_iter().collect(),
+            Planned::Overlay(o) => o.traces.iter().filter_map(|t| name(t.channel)).collect(),
+        }
+    }
 }
 
 /// An overlaid row: its label, whether its traces share a scale, and its traces in the overlay's
@@ -492,22 +549,6 @@ fn gutter(
     Ok(gutter)
 }
 
-/// The lane of notes over the rows: an inset's where any annotation lies inside its own; a view's
-/// where the recording has annotations, or aliases of decoded items, as a view's lane takes room
-/// for them; else none. `shown` names the channels shown.
-fn lane_of(rec: &Recording, ask: &Ask, shown: &[String]) -> Lane {
-    match &ask.inset {
-        Some(inset) => match notes::inside(rec, shown, inset) {
-            taken if taken.is_empty() => Lane::None,
-            taken => Lane::Inset(taken),
-        },
-        None if rec.has_markers() || rec.decoded_aliases().is_ok_and(|a| !a.is_empty()) => {
-            Lane::View
-        }
-        None => Lane::None,
-    }
-}
-
 /// What a render reads its rows through: the recording, the ask, the window and its columns
 /// across the plot, and the cancel flag and the progress each read reports to.
 struct Reader<'a> {
@@ -720,49 +761,59 @@ pub fn render_with(
     let specs = decode.as_ref().map_or(&[][..], |d| &d.specs[..]);
     let fit = ask.values == Values::Fit;
     let gutter = gutter(&text, &planned, specs, infos)?;
-    let sizes: Vec<(f64, f64)> = (planned.iter().enumerate())
-        .map(|(k, row)| {
-            let above = if k > 0 { analog::ABOVE } else { 0.0 };
-            match row {
-                Planned::Channel { channel, .. } if is_analog(infos, *channel) => {
-                    (above, analog::ROW)
-                }
-                Planned::Channel { .. } => (0.0, plot::ROW),
-                Planned::Overlay(o) => {
-                    let least = overlaid::least(o.traces.len(), o.shared);
-                    (above, analog::ROW.max(least))
-                }
-            }
-        })
-        .collect();
-    let heights: Vec<f64> = specs.iter().map(decoded::Spec::height).collect();
-    let shown: Vec<String> = (ask.channels.iter())
-        .filter_map(|&c| infos.get(c).map(|i| i.name.clone()))
-        .collect();
+    // Where things lie across the plot needs no heights, and the heights follow from it: a lane of
+    // notes and a decoded row are as tall as what they hold over the window.
+    let across = layout(width, gutter, 0.0, &[], &[]);
+    let answers = match &mut decode {
+        Some(d) => {
+            let v = View {
+                layout: &across,
+                window: &window,
+            };
+            d.answers(&v, &text, cancel)?
+        }
+        None => vec![],
+    };
     let aliases = decode
         .as_ref()
         .map(decoded::Decode::aliases)
         .unwrap_or_default();
-    let lane = lane_of(rec, ask, &shown);
-    let lane_height = match &lane {
-        Lane::None => 0.0,
-        Lane::View => notes::HEIGHT,
-        Lane::Inset(_) => notes::INSET_HEIGHT,
+    let names: Vec<Vec<&str>> = planned.iter().map(|row| row.names(infos)).collect();
+    let of = ask.of.as_ref();
+    let lanes = notes::lay_out(rec, of, &names, &window, &across, &aliases, &text)?;
+    let lane_height = |row: usize| {
+        let lane = lanes.iter().find(|lane| lane.row == row);
+        lane.map_or(0.0, |lane| lane.height() + plot::LANE_GAP)
     };
-    let l = layout(width, gutter, lane_height, &sizes, &heights);
+    let sizes: Vec<(f64, f64)> = (planned.iter().enumerate())
+        .map(|(k, row)| {
+            let (above, height) = match row {
+                Planned::Channel { channel, .. } if is_analog(infos, *channel) => {
+                    (analog::ABOVE, analog::ROW)
+                }
+                Planned::Channel { .. } => (0.0, plot::ROW),
+                Planned::Overlay(o) => {
+                    let least = overlaid::least(o.traces.len(), o.shared);
+                    (analog::ABOVE, analog::ROW.max(least))
+                }
+            };
+            match k {
+                0 => (0.0, height),
+                _ => (above + lane_height(k), height),
+            }
+        })
+        .collect();
+    let specs = decode.as_ref().map_or(&[][..], |d| &d.specs[..]);
+    let heights: Vec<f64> = (specs.iter().zip(&answers))
+        .map(|(spec, answer)| spec.place(answer).height)
+        .collect();
+    let l = layout(width, gutter, lane_height(0), &sizes, &heights);
     let v = View {
         layout: &l,
         window: &window,
     };
     let columns = ((l.right - l.left) * s).round().max(1.0);
-    let mut items = vec![Item::Rect {
-        x: 0.0,
-        y: 0.0,
-        w: width * s,
-        h: l.height * s,
-        paint: Paint::Role("surface"),
-        alpha: 1.0,
-    }];
+    let mut items = scene::ground(ask.background, width * s, l.height * s);
     let reader = Reader {
         rec,
         ask,
@@ -788,8 +839,7 @@ pub fn render_with(
         }
     }
     let mut roles = vec![];
-    if let Some(d) = &mut decode {
-        let answers = d.answers(&v, &text, cancel)?;
+    if let Some(d) = &decode {
         roles = decoded::roles(rec.roles().unwrap_or_default(), &d.specs);
         for ((spec, answer), &rect) in d.specs.iter().zip(&answers).zip(&l.tracks) {
             // A part's driver, by its place among its decoder's roles, as its place among all.
@@ -804,13 +854,10 @@ pub fn render_with(
             decoded::draw(&text, &v, rect, spec, answer, &driver, tb, s, &mut items);
         }
     }
-    let laid = match &lane {
-        Lane::None => None,
-        Lane::View => Some(notes::lay_out(rec, &shown, &window, &l, &aliases, &text)?),
-        Lane::Inset(taken) => Some(notes::lay_out_inset(taken, &window, &l, &text)),
-    };
-    if let Some(laid) = laid {
-        notes::draw(&text, &l, 2.0, &laid, s, &mut items);
+    for lane in &lanes {
+        let row = l.rows.get(lane.row).map_or(l.axis_top, |r| r.0);
+        let top = row - plot::LANE_GAP - lane.height();
+        notes::draw(&text, top, lane, s, &mut items);
     }
     plot::axis(&text, &v, rec.timebase(), s, &mut items);
     let stored = (rec.stored_view().ok().flatten()).and_then(|v| v.colour);
@@ -818,6 +865,8 @@ pub fn render_with(
         width,
         height: l.height,
         scale: s,
+        paper: ask.paper,
+        background: ask.background,
         items,
         trace: Trace {
             series: ask.series.clone(),
