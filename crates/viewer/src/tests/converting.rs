@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::{Capture as Captured, Described};
 use escapement_tickwave_import::convert::{Pass, Progress, Settings, Step};
 use serde_json::Value;
@@ -109,8 +110,8 @@ pub(super) fn settled(app: &mut App, ctx: &Context, what: &str) -> Vec<(String, 
 
 /// What `path`'s capture converts to by import's own conversion with the first conversion's
 /// settings, written beside it in `dir`, the way `tickwave convert` writes it; what the capture
-/// offered, and its reader.
-fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described, Captured) {
+/// offered, its reader, and the recording's header.
+fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described, Captured, Header) {
     let files: Vec<PathBuf> = match first.kind {
         files::Kind::Saleae => {
             let mut files: Vec<PathBuf> = (std::fs::read_dir(source).unwrap())
@@ -148,8 +149,8 @@ fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described, Cap
         .collect();
     let path = dir.join("by-path.tickwave");
     let mut out = std::fs::File::create(&path).unwrap();
-    (captured.convert(&channels, None, &Settings::default(), &Quiet, &mut out)).unwrap();
-    (path, described, captured)
+    let converted = captured.convert(&channels, None, &Settings::default(), &Quiet, &mut out);
+    (path, described, captured, converted.unwrap().header)
 }
 
 /// Every capture fixture, dropped on the window, converts as it opens: its recording has the
@@ -229,7 +230,7 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
         );
 
         // Shaped as the converted capture is, so its plot lies where that one's does.
-        let (path, described, captured) = by_path(&first, &source, dir.path());
+        let (path, described, captured, header) = by_path(&first, &source, dir.path());
         let mut opened = Capture::open(&ctx, path, None).unwrap();
         opened.start_shaping(crate::capture_list::First {
             kind: first.kind,
@@ -241,6 +242,8 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
                 captured,
                 files: Vec::new(),
             }),
+            header: Arc::new(header),
+            added: Default::default(),
         });
         let mut shown = app_with(opened);
         settled(&mut shown, &ctx, name);

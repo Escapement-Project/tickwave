@@ -30,9 +30,9 @@ use self::folding::Folding;
 use self::navigating::Navigating;
 pub use self::stage::Stage;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
-use crate::capture_list::{self, First, Pressed, Shaping, TableFields, TakenSetup};
+use crate::capture_list::{self, Adding, First, Listed, Pressed, Shaping, TableFields, TakenSetup};
 use crate::carry::{Axis, Opens};
-use crate::convert::Progress;
+use crate::convert::{Again, Progress};
 use crate::explain::Failure;
 use crate::facts;
 use crate::lines::{Line, NONE, figures, live, words};
@@ -1002,8 +1002,8 @@ impl Capture {
         self.show_derived();
     }
 
-    /// Each derived channel shown while both its operands' rows are taken, as the Open page
-    /// shows a merge's.
+    /// Each of a merge's derived channels shown while both its operands' rows are taken, as the
+    /// Open page shows it. One worked out from a capture's channels has a row of its own.
     fn show_derived(&mut self) {
         for channel in 0..self.channels.len() {
             if matches!(self.channels[channel].kind, ChannelKind::Derived { .. }) {
@@ -1033,9 +1033,8 @@ impl Capture {
     /// each channel's data lies, so it belongs off the frame.
     pub fn start_shaping(&mut self, first: First) {
         let spans = self.spans();
-        let channels: Vec<&str> = self.channels.iter().map(|c| c.name.as_str()).collect();
         let begin_s = (self.viewer).recording(|r| r.sources().first().and_then(|s| s.begin_s));
-        let shaping = Shaping::new(first, &channels, spans, self.timebase, begin_s);
+        let shaping = Shaping::new(first, &self.channels, spans, self.timebase, begin_s);
         self.stage = Stage::Shaped(shaping);
     }
 
@@ -1164,16 +1163,17 @@ impl Capture {
         self.lanes.contains(&c) || self.traces.iter().any(|t| t.channel == c)
     }
 
-    /// Whether Save writes channel `c`: one the list takes, or a derived one of two it takes.
+    /// Whether Save writes channel `c`: one whose row the list takes, or a merge's derived one, which
+    /// has no row, of two it takes. One of a capture that has no row was removed.
     fn saves(&self, c: usize) -> bool {
-        let taken = |c| {
-            (self.stage.shaping())
-                .and_then(|s| s.taken(c))
-                .unwrap_or(true)
-        };
-        match self.channels[c].kind {
-            ChannelKind::Derived { operands: (a, b) } => taken(a) && taken(b),
-            _ => taken(c),
+        let row = |c| self.stage.shaping().and_then(|s| s.taken(c));
+        match (row(c), &self.channels[c].kind, &self.stage) {
+            (Some(taken), ..) => taken,
+            (None, &ChannelKind::Derived { operands: (a, b) }, Stage::Merge { .. }) => {
+                row(a).unwrap_or(true) && row(b).unwrap_or(true)
+            }
+            (None, ChannelKind::Derived { .. }, _) => self.stage.shaping().is_none(),
+            (None, ..) => true,
         }
     }
 
@@ -1181,7 +1181,15 @@ impl Capture {
     /// shaped capture: its sidecar's text, and the header it's held to.
     pub fn carried(&self) -> Option<Carrying> {
         self.stage.shaping()?;
-        let doc = self.annotating.editing.document()?;
+        let Some(doc) = self.annotating.editing.document() else {
+            // Not read yet: what it was converted again with, to add a channel.
+            let sidecar = self.annotating.sidecar.as_ref()?;
+            let header = Arc::clone(&self.stage.shaping()?.first()?.header);
+            return Some(Carrying {
+                hand: sidecar.hand.clone(),
+                header,
+            });
+        };
         if doc.notes() == 0 && self.decoding.recipe.analyses.is_empty() {
             return None;
         }
@@ -1228,22 +1236,81 @@ impl Capture {
         self.stage.shaping().is_some_and(Shaping::changed)
     }
 
-    /// The list under the view while the capture is shaped. A channel taken shows in the view,
-    /// one not taken doesn't. The recording of a merge whose Remove was pressed, by its place.
-    pub fn capture_list(&mut self, ui: &mut egui::Ui, palette: &Palette) -> Option<usize> {
+    /// The list under the view while the capture is shaped, which takes nothing while
+    /// `converting`. A channel taken shows in the view, one not taken doesn't. What was pressed.
+    pub fn capture_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        converting: bool,
+    ) -> Option<Listed> {
         // The view's height, over the list as it stands.
         let list = capture_list::Drawn::load(ui.ctx()).height;
         let measured = self.measurements_space(ui, palette, ui.available_height() - list);
         let shaping = self.stage.shaping_mut()?;
-        let (taken, remove) = shaping.list(ui, palette, measured);
-        let changed = !taken.is_empty();
-        for (channel, taken) in taken {
+        let listed = shaping.list(ui, palette, measured, converting);
+        for &(channel, taken) in &listed.taken {
             self.set_shown(channel, taken);
         }
-        if changed {
+        if !listed.taken.is_empty() {
             self.show_derived();
         }
-        remove
+        Some(listed)
+    }
+
+    /// The capture to convert again with the channels `adding`.
+    pub fn again(&self, adding: Adding) -> Option<Again> {
+        let mut first = self.stage.shaping()?.first()?.clone();
+        first.added = adding;
+        let Source::Converted(converted) = &self.source else {
+            return None;
+        };
+        Some(Again {
+            first,
+            beside: converted.beside.clone(),
+            carrying: self.carried(),
+        })
+    }
+
+    /// Stands as `shown` does, the same capture this was converted again from to add a channel:
+    /// its list and shape, the rows' order, heights and scales, the window, the selection and the
+    /// cursors.
+    pub fn take_over(&mut self, ctx: &egui::Context, shown: &mut Capture) {
+        let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping()) else {
+            return;
+        };
+        let taken = shaping.take_over(was);
+        let now = |c: usize| {
+            let name = &shown.channels.get(c)?.name;
+            self.channels.iter().position(|i| i.name == *name)
+        };
+        self.order = taken.iter().map(|&(c, _)| c).collect();
+        let rest = (0..self.channels.len()).filter(|c| !taken.iter().any(|(t, _)| t == c));
+        self.order.extend(rest);
+        let traces: Vec<TraceState> = (shown.traces.iter())
+            .filter_map(|t| {
+                Some(TraceState {
+                    channel: now(t.channel)?,
+                    y: t.y,
+                })
+            })
+            .collect();
+        let heights = (shown.state.heights.iter())
+            .filter_map(|(&c, &h)| Some((now(c)?, h)))
+            .collect();
+        self.state = shown.state.clone();
+        self.state.heights = heights;
+        self.traces = traces;
+        self.lanes.clear();
+        for c in 0..self.channels.len() {
+            self.set_shown(c, taken.contains(&(c, true)));
+        }
+        self.cursors = std::mem::take(&mut shown.cursors);
+        self.measurements.open = shown.measurements.open;
+        self.annotating.editor_open = shown.annotating.editor_open;
+        if self.annotating.editor_open || self.annotating.sidecar.is_some() {
+            self.open_document(ctx, None);
+        }
     }
 
     /// Takes the names, order and decoders of the recording at `path`, once they're read.

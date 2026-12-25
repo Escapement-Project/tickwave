@@ -1327,7 +1327,7 @@ test("every ⋯ menu opens from its button by the arrows, moves by them, takes a
   // The toolbar's items name their keys, and Enter takes one: Zoom in narrows the window.
   await menuButton(view, "toolbar").focus();
   await page.keyboard.press("ArrowDown");
-  expect(await menuItems(view, "toolbar").evaluateAll((es) => es.map((e) => e.getAttribute("aria-keyshortcuts")))).toEqual(["Home", "ArrowUp", "ArrowDown", null, null]);
+  expect(await menuItems(view, "toolbar").evaluateAll((es) => es.map((e) => e.getAttribute("aria-keyshortcuts")))).toEqual(["Home", "ArrowUp", "ArrowDown", null, null, null]);
   expect(await menuItems(view, "toolbar").locator(".keys").allTextContents()).toEqual(["Home", "↑", "↓"]);
   const before = await win(view);
   await page.keyboard.press("ArrowDown");

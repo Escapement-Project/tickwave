@@ -335,6 +335,13 @@ selected. A name typed for a channel shows in the plot, in the decoder dialog's 
 in its words as you type it, and a channel you don't take leaves the plot. Take none, over the list,
 unticks every channel, and Take all ticks them again.
 
+To see a sensor's volts as what it measures, press Add a channel worked out from these, under the
+list. Choose the channel, say what its output stands for, such as 100 mV for 1 mA, and give the new
+channel a name. It shows in the plot right under the one it's from. The same form adds a power or
+[a difference](converter.md#a-current-a-power-or-a-difference). The viewer converts the capture again
+to add the channel, so on a large capture that takes as long as opening it did, and Cancel, on the
+toolbar, stops it. Remove, in the channel's row, takes it off again.
+
 ### Setting up the next capture
 
 You don't have to name everything again for the next capture of the same board. While it's shaped,

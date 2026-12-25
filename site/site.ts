@@ -870,10 +870,11 @@ function openPage(): void {
 
   /** A conversion done: the capture's first is shaped next; a later one, made by Save, is saved. */
   function converted(file: File, codes: [string, number | null][], seconds: number, chosen: Settings): void {
-    if (reshown) {
-      const { recipe, window, notes } = reshown;
+    if (undoAdded && shapedView) {
+      const { recipe, window } = shapedView;
+      const notes = editor && editor.notes().length > 0 ? editor.text : null;
       const was = captureInfo?.contentId;
-      [reshown, undoAdded] = [null, null];
+      undoAdded = null;
       capture = { file, codes, seconds, settings: chosen };
       const token = opened;
       void recordingInfo(registerFile(file, [])).then((info) => {
@@ -892,8 +893,6 @@ function openPage(): void {
     } else void showSaved(file, codes, seconds, null, carrying);
   }
 
-  /** What the view showed before a channel was added, for the one opened with it. */
-  let reshown: { recipe: string | null; window: { start: number; end: number }; notes: string | null } | null = null;
   /** Takes back a channel being added, whose conversion didn't end. */
   let undoAdded: (() => void) | null = null;
 
@@ -912,8 +911,7 @@ function openPage(): void {
    * in the names typed. */
   async function addDerived(d: Derive): Promise<string | null> {
     const c = capture;
-    const v = shapedView;
-    if (!c || !v) return MERGE_NOT_READY;
+    if (!c || !shapedView) return MERGE_NOT_READY;
     const added = rowsOf().flatMap((tr) => derivedOf.get(tr) ?? []);
     const stored = rowsOf().filter((tr) => !derivedOf.has(tr));
     const answer = await new Promise<string[] | string>((done) =>
@@ -938,9 +936,8 @@ function openPage(): void {
     const tr = derivedRow({ ...d, name: key }, answer.at(-1)!);
     input(tr, "name")!.value = d.name;
     placeDerived(tr);
-    reshown = { recipe: v.recipe, window: v.window, notes: editor && editor.notes().length > 0 ? editor.text : null };
     undoAdded = () => {
-      [reshown, undoAdded] = [null, null];
+      undoAdded = null;
       tr.remove();
     };
     const units = stored.flatMap((r): [string, string][] => {

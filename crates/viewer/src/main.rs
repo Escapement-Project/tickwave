@@ -7,6 +7,7 @@ mod capture_list;
 mod capture_words;
 mod carry;
 mod convert;
+mod derive_form;
 mod explain;
 mod facts;
 #[cfg(feature = "figures")]
@@ -143,6 +144,9 @@ struct Opening {
     received: Arc<Received>,
     /// A capture converting as it opens: how far it has got, stopped when the open is put away.
     converting: Option<convert::Converting>,
+    /// The shown capture converted again to add a channel, with the notes and decoders on it as
+    /// that began.
+    again: Option<Option<String>>,
     result: Pending<Result<Capture, Failure>>,
 }
 
@@ -539,6 +543,7 @@ impl App {
                     began: ctx.input(|i| i.time),
                     received,
                     converting: None,
+                    again: None,
                     result,
                 });
             }
@@ -751,6 +756,51 @@ impl App {
         if let Some(opening) = &mut self.opening {
             opening.converting = Some(convert::Converting(progress));
         }
+    }
+
+    /// Converts the shown capture again with `adding`'s channels, worked out from its own, as the
+    /// open under way; Cancel leaves what is shown.
+    fn add_channel(&mut self, ctx: &Context, adding: capture_list::Adding) {
+        let Some(again) = self.capture.as_ref().and_then(|c| c.again(adding)) else {
+            return;
+        };
+        let name = again.first.name.clone();
+        let hand = again.carrying.as_ref().map(|c| c.hand.clone());
+        let progress = convert::Progress::new(ctx);
+        let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
+        self.begin(ctx, name, None, false, false, move |ctx, _, _| {
+            convert::again(ctx, again, &spools, &worker)
+        });
+        if let Some(opening) = &mut self.opening {
+            opening.converting = Some(convert::Converting(progress));
+            opening.again = Some(hand);
+        }
+    }
+
+    /// Shows `opened`, the shown capture converted again to add a channel, as the shown one
+    /// stands. Where its notes or decoders changed since the conversion began with `hand`, it is
+    /// opened again with those first.
+    fn place_again(&mut self, ctx: &Context, mut opened: Capture, hand: Option<String>) {
+        let Some(shown) = &mut self.capture else {
+            return;
+        };
+        let carrying = shown.carried();
+        let now = carrying.as_ref().map(|c| c.hand.clone());
+        if now != hand
+            && let Some(first) = opened.stage.shaping().and_then(|s| s.first()).cloned()
+        {
+            let (name, source) = (first.name.clone(), opened.source.clone());
+            drop(opened);
+            self.begin(ctx, name, None, false, false, move |ctx, _, _| {
+                convert::reopened(ctx, source, first, carrying)
+            });
+            if let Some(opening) = &mut self.opening {
+                opening.again = Some(now);
+            }
+            return;
+        }
+        opened.take_over(ctx, shown);
+        self.place(ctx, opened, false);
     }
 
     /// Add…'s dialog, files to add, or with `folder` its ▾'s, a folder whose own files to add.
@@ -1850,6 +1900,9 @@ impl eframe::App for App {
             })
         });
         match result {
+            Ok(opened) if opening.again.is_some() => {
+                self.place_again(ctx, opened, opening.again.flatten());
+            }
             Ok(mut opened) => {
                 let over = opening.replace_annotations;
                 if !takes_place(self.capture.as_mut(), &mut opened, over) {
@@ -1951,15 +2004,20 @@ impl eframe::App for App {
         self.ask_to_leave(&ctx, frame);
         let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
 
-        let mut removed = None;
+        let converting = self.opening.as_ref().is_some_and(|o| o.again.is_some());
+        let mut listed = None;
         if let Some(capture) = &mut self.capture {
-            removed = capture.capture_list(ui, &self.palettes[theme]);
+            listed = capture.capture_list(ui, &self.palettes[theme], converting);
             capture.editor_panel(ui, Some(frame), &self.palettes[theme]);
             capture.annotation_panel(ui, &self.palettes[theme]);
             capture.details_panel(ui, &self.palettes[theme]);
         }
-        if let Some(k) = removed {
+        let listed = listed.unwrap_or_default();
+        if let Some(k) = listed.removed {
             self.remove(&ctx, k);
+        }
+        if let Some(adding) = listed.add {
+            self.add_channel(&ctx, adding);
         }
         let palette = &self.palettes[theme];
         egui::CentralPanel::default()
@@ -4007,6 +4065,7 @@ mod tests {
     mod adding;
     mod carrying;
     mod converting;
+    mod deriving;
     mod merging;
     mod saving;
     mod setup;
