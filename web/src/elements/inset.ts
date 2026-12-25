@@ -347,6 +347,7 @@ export class TickwaveInset extends TickwaveElement {
         this.#tableSaid = said;
         this.#labelFrame();
       },
+      wheelAtOnce: () => false,
       hint: () => {},
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),

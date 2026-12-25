@@ -101,9 +101,10 @@ share captures in a public one.
 
 ## Moving and zooming
 
-- **Zoom.** Hold Ctrl (Cmd on a Mac) and turn the wheel to zoom about the pointer, or pinch on a
-  trackpad or a touch screen. Once you've clicked in the plot, the plain wheel zooms too, until the
-  pointer leaves it. Before that, the plain wheel scrolls the page.
+- **Zoom.** On the Open page, turn the wheel over the plot to zoom about the pointer. Over a
+  digital channel's name it scrolls the page. Pinch on a trackpad or a touch screen to zoom too. In an
+  article, hold Ctrl (Cmd on a Mac) and turn the wheel, or click in the plot first, and the plain
+  wheel zooms until the pointer leaves it. Before that, it scrolls the page.
 - **Move.** Drag, swipe sideways, or hold Shift and turn the wheel to move along the capture.
 - **Keys.** With the view focused, the left and right arrows move it by an eighth of the span shown,
   or by half with Shift. The up and down arrows, or plus and minus, zoom in and out. Home shows the
@@ -225,8 +226,8 @@ its least and greatest height, and Enter or a double click gives it its default.
 
 An analog row's scale, the values at its left, zooms and moves on its own.
 
-- **Zoom.** Hold Ctrl (Cmd on a Mac) and turn the wheel over the scale to zoom its values about the
-  pointer, or pinch it with two fingers on a touch screen.
+- **Zoom.** Turn the wheel over the scale on the Open page, or hold Ctrl (Cmd on a Mac) as you do in
+  an article, to zoom its values about the pointer. Or pinch it with two fingers on a touch screen.
 - **Move.** Drag the scale up or down. Once the values are zoomed in, a drag over the row's traces
   with a mouse or a pen moves them up and down as well as along the capture. On a touch screen, a
   finger moving up or down there scrolls the page, so move the values with a finger on the scale.

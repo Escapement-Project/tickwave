@@ -314,9 +314,9 @@ export class TickwaveView extends TickwaveElement {
   #pointers = new Map<number, { x: number; y: number }>();
   #drag: Drag | null = null;
   #pinch: { distance: number; mid: number; view: { start: number; end: number } } | null = null;
-  /** Whether the plain wheel zooms: once the reader has pressed in the plot with a mouse or a pen,
-   * until the pointer leaves it. Before that it scrolls the page, which a view embedded in it
-   * mustn't trap. */
+  /** The reader has pressed in the plot with a mouse or a pen, and the pointer hasn't left it: the
+   * plain wheel zooms. Before that it scrolls the page, which a view embedded in it mustn't trap,
+   * unless the page says otherwise (`#wheelAtOnce`). */
   #wheelZooms = false;
   /** The `values` attribute is `"fit"`: each analog row's values follow what the view shows. */
   #valuesFit = false;
@@ -581,6 +581,7 @@ export class TickwaveView extends TickwaveElement {
       // The timeline's: the view keeps its height.
       height: () => this.#plotBox.getBoundingClientRect().height,
       home: (around) => around,
+      wheelAtOnce: () => this.#wheelAtOnce(),
       loaded: () => this.#loaded,
       palette: () => this.palette,
       annotations: async () => {
@@ -1536,7 +1537,7 @@ export class TickwaveView extends TickwaveElement {
         return traces && { ranges: traces.map((t) => t.range), limits: traces.map((t) => t.limits) };
       },
       boxTop: () => this.#plotBox.getBoundingClientRect().top,
-      wheelZooms: () => this.#wheelZooms,
+      wheelZooms: () => this.#wheelZooms || this.#wheelAtOnce(),
       frozen: () => this.#valuesFit,
       pressed: () => this.#prober.hide(),
       set: (ranges) => this.#setRanges(row, ranges),
@@ -1950,6 +1951,11 @@ export class TickwaveView extends TickwaveElement {
 
   // Pointer and keys ------------------------------------------------------------------------------
 
+  /** The `wheel` attribute is `"zoom"`: the plain wheel zooms with no press first. */
+  #wheelAtOnce(): boolean {
+    return this.getAttribute("wheel") === "zoom";
+  }
+
   #local(e: PointerEvent | WheelEvent | MouseEvent): { x: number; y: number } {
     const r = this.#plotBox.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -2122,9 +2128,11 @@ export class TickwaveView extends TickwaveElement {
         const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.#plot.layout.width : 1;
         const dx = e.deltaX * unit;
         const dy = e.deltaY * unit;
+        // Over the names the plain wheel is the page's: a tall view would trap the reader.
+        const plain = this.#wheelZooms || (this.#wheelAtOnce() && this.#local(e).x >= this.#plot.layout.plotLeft);
         // Ctrl or Cmd zooms; a trackpad pinch arrives as a wheel with ctrlKey and small deltas. Once
         // the reader has pressed in the plot, the plain wheel turned up or down zooms too.
-        if (e.ctrlKey || e.metaKey || (this.#wheelZooms && !e.shiftKey && Math.abs(dy) >= Math.abs(dx))) {
+        if (e.ctrlKey || e.metaKey || (plain && !e.shiftKey && Math.abs(dy) >= Math.abs(dx))) {
           e.preventDefault();
           this.#zoomBy(Math.exp(dy * 0.004), this.#local(e).x);
           return;
@@ -2194,8 +2202,9 @@ export class TickwaveView extends TickwaveElement {
 
   #hintTimer = 0;
 
-  /** Says how to zoom: the capture, or `what`. */
+  /** Says how to zoom: the capture, or `what`. Nothing where the wheel zooms as it is. */
   #hint(what: string | null = null): void {
+    if (this.#wheelAtOnce()) return;
     this.#say(`Click the plot and scroll to zoom${what ? ` ${what}` : ""}, or ${zoomKey()} + scroll`, 1600);
   }
 

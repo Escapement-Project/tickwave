@@ -276,6 +276,7 @@ function openPage(): void {
     if (annotations) view.setAttribute("annotations", annotations);
     if (persistence) view.setAttribute("persistence", persistence);
     view.setAttribute("open", "");
+    view.setAttribute("wheel", "zoom");
     const sidecar: string[] = [];
     let saying = false;
     view.addEventListener("tickwave-error", (e) => {
