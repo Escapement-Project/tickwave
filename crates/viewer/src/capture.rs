@@ -5,6 +5,7 @@ mod folding;
 mod navigating;
 mod stage;
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1605,6 +1606,19 @@ impl Capture {
         self.cursor_readout(ui, palette, readout_height, most, Some(&plot.inner));
     }
 
+    /// The recording's channels under the names their rows show: a name typed for one counts before
+    /// Save writes it.
+    fn named(&self) -> Cow<'_, [ChannelInfo]> {
+        let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
+        let mut channels = Cow::Borrowed(&self.channels[..]);
+        for (c, name) in typed {
+            if channels[c].name != name {
+                channels.to_mut()[c].name = name;
+            }
+        }
+        channels
+    }
+
     /// What the measurements panel reads of the capture this frame.
     fn readout<'a>(&'a self, answer: Option<&'a Answer>) -> measurements::Shown<'a> {
         let selection = self.state.selection.clone();
@@ -1613,7 +1627,7 @@ impl Capture {
             .find(|s| Some(&s.interval) == selection.as_ref())
             .map(|s| &s.channels[..]);
         measurements::Shown {
-            channels: &self.channels,
+            channels: self.named(),
             steps: &self.steps,
             free: self.cursor_step,
             timebase: self.timebase,
@@ -1746,12 +1760,9 @@ impl Capture {
             None => (a.is_some(), self.state.selection.is_some()),
         };
         // The trim just made, which Clear takes back before the marks.
-        let trim = self.last_trim.map(|c| {
-            let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
-            let name = (typed.into_iter().find(|n| n.0 == c))
-                .map_or_else(|| self.channels[c].name.clone(), |n| n.1);
-            format!("Clear the trim of {name}")
-        });
+        let trim = self
+            .last_trim
+            .map(|c| format!("Clear the trim of {}", self.named()[c].name));
         // Whether `copied` will hold a line: the cursor line needs A, and with A unplaced the
         // panel's only line is the selection's.
         let copyable = cursor || (open && span);

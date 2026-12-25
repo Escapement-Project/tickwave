@@ -344,6 +344,7 @@ The native viewer's Channels menu lists a capture's channels under the names you
 open as you tick, and shows as many as the window has room for. Measurements over a capture takes its
 room from the list under the view, so the rows stay where they are. A menu over the plot keeps the
 pointer from reading the row under it.
+Measurements calls a capture's channels by the names you've typed, before Save writes them too.
 
 While the Open page previews a merge, "Add decoder…" and the panel say to save the merge first. The
 menu's entry did nothing.

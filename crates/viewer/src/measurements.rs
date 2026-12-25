@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -150,7 +151,8 @@ enum Reading {
 
 /// What the panel reads of the capture as the frame draws it.
 pub struct Shown<'a> {
-    pub channels: &'a [ChannelInfo],
+    /// The recording's, under the names their rows show.
+    pub channels: Cow<'a, [ChannelInfo]>,
     /// Each channel's reading step, the ticks one tick of its source spans.
     pub steps: &'a [Ratio],
     /// The cursors' and the selection's reading step: the finest source's tick, as the web's
