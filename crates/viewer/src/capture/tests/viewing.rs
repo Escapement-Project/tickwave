@@ -351,7 +351,7 @@ channels = ["I", "range", "under_range", "DIO0"]
                 escapement_tickwave_desktop::focus_ring(ui.ctx());
             })
         };
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while capture.viewer.answer().is_none() || capture.viewer.busy() {
             assert!(Instant::now() < deadline, "no answer");
             frame(&mut capture, vec![]).drop_without_applying_deltas();

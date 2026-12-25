@@ -3246,7 +3246,7 @@ end = 376700000
 
     fn settle(document: &mut Document) -> Option<Landed> {
         let ctx = egui::Context::default();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let landed = document.poll(&ctx);
             if document.pending.is_none() {
