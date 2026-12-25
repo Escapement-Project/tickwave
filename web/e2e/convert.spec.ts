@@ -2,7 +2,7 @@
 // channel, and Save converts it again with the table's settings when they change anything. Each conversion's saved file must be the CLI's, byte
 // for byte, from the same capture and settings (../test/cli.ts).
 
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Download, type Locator, type Page } from "@playwright/test";
 import { fromMenu, fromPageMenu, menuButton, menuItems, openTimes, pick as pickFrom } from "./menus.ts";
 import { channelsBeside, notesBeside } from "./lists.ts";
 import { execFileSync } from "node:child_process";
@@ -564,6 +564,19 @@ async function downloadedSidecar(page: Page): Promise<string> {
   return readFileSync((await d.path())!, "utf8");
 }
 
+/** What the sidecar bundled in the recording `saved` downloads gives for `field`, each time it does. */
+async function bundledIn(page: Page, saved: Promise<Download>, field: RegExp): Promise<string[]> {
+  const bytes = readFileSync((await (await saved).path())!);
+  const text = await page.evaluate(async (base64) => {
+    const tw = (await import(new URL("tickwave.js", location.href).href)) as { registerFile(f: File, s: File[]): string; bundledSidecar(src: string): Promise<{ text: string } | null> };
+    const file = new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], "saved.tickwave");
+    return (await tw.bundledSidecar(tw.registerFile(file, [])))?.text ?? "";
+  }, bytes.toString("base64"));
+  return [...text.matchAll(field)].map((m) => m[1]);
+}
+const DECODER = /^decoder = "(.*)"$/gm;
+const LABEL = /^label = "(.*)"$/gm;
+
 /** A note over cursor A, in the editor, labelled `label`. */
 async function noteAtA(page: Page, label: string): Promise<void> {
   await page.locator("#stage tickwave-view .plot").focus();
@@ -806,6 +819,63 @@ test("Save gives one file with the notes in it, as tickwave bundle writes it, on
   await page.locator("#files").setInputFiles(join(dir, "demo-logic.tickwave"));
   await page.locator("#edit").click();
   await expect(page.locator("#notes .pick .what")).toHaveText([/^kept · Kept$/]);
+});
+
+test("Save pressed straight after a decoder's change has it: one added to a capture, and one taken off the recording saved", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const view = page.locator("#stage tickwave-view");
+  const d = await addFrom(view, "clock", /^Clock$/);
+  await d.locator("select").first().selectOption({ index: 1 });
+  const added = page.waitForEvent("download", { timeout: 30_000 });
+  await d.getByRole("button", { name: "Save", exact: true }).evaluate((b) => {
+    (b as HTMLElement).click();
+    document.getElementById("save")!.click();
+  });
+  expect(await bundledIn(page, added, DECODER)).toEqual(["clock"]);
+  await expect(page.locator("#found")).toContainText("The recording holds 1 decoder from the capture.");
+
+  await expect(view.locator(".track-name")).toHaveCount(1);
+  await view.locator(".track-name").getByRole("button").first().focus();
+  await view.locator(".track-name").getByRole("button", { name: /^More for/ }).click();
+  const removed = page.waitForEvent("download", { timeout: 30_000 });
+  await menuItems(view, "track").getByText("Remove", { exact: true }).evaluate((b) => {
+    (b as HTMLElement).click();
+    document.getElementById("save")!.click();
+  });
+  expect(await bundledIn(page, removed, DECODER)).toEqual([]);
+});
+
+test("a note taken while Save writes the file is in the next one", async ({ page }) => {
+  // The recording is bundled only once the test lets it.
+  await page.addInitScript(() => {
+    const w = window as unknown as { hold: Promise<void> | null };
+    w.hold = null;
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      const post = () => (send as (...a: unknown[]) => void).apply(this, args);
+      if (w.hold && (args[0] as { op?: string }).op === "bundle") void w.hold.then(post);
+      else post();
+    } as Worker["postMessage"];
+  });
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await saveConverted(page);
+  await noteAtA(page, "First");
+  await page.evaluate(() => {
+    const w = window as unknown as { hold: Promise<void> | null; release: () => void };
+    w.hold = new Promise<void>((r) => (w.release = () => ((w.hold = null), r())));
+  });
+  const first = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  await noteAtA(page, "Second");
+  await page.evaluate(() => (window as unknown as { release: () => void }).release());
+  expect(await bundledIn(page, first, LABEL)).toEqual(["First"]);
+  await expect(page.locator("#edit-state")).toHaveText("Changes not saved: Save puts them in the recording");
+  const second = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  expect(await bundledIn(page, second, LABEL)).toEqual(["First", "Second"]);
 });
 
 test("Shape again asks before it puts away a note on the recording saved", async ({ page }) => {

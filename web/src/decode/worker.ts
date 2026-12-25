@@ -72,20 +72,23 @@ const reading = new Map<number, Store>();
 let nextFile = 1;
 
 const globals = globalThis as Record<string, unknown>;
-globals.tickwaveDecodeRead = (file: number, from: number, to: number): Uint8Array => {
+// Null where the bytes can't be read for now: `lost` says which, to read ahead.
+globals.tickwaveDecodeRead = (file: number, from: number, to: number): Uint8Array | null => {
   const s = reading.get(file);
   if (!s) throw new Error("the recording is closed");
-  const { why, until } = s.outage;
+  const [failed, now] = [s.failed.get(from), performance.now()];
+  // It holds the worker up, so none is made while the recording's reads fail, nor one that failed.
+  if (failed || now < s.quiet) {
+    s.lost = { from, to, why: failed && now < failed.until ? failed.why : null };
+    return null;
+  }
   try {
-    // It holds the worker up: one that would fail as the last did isn't made.
-    if (why && performance.now() < until) throw why;
     return s.sync(from, to);
   } catch (e) {
-    if (readFailed(e)) {
-      if (e !== why) failedNow(s.outage, e);
-      s.lost = { from, to, why: e };
-    }
-    throw e;
+    if (!readFailed(e)) throw e;
+    failedNow(s, from, e);
+    s.lost = { from, to, why: e };
+    return null;
   }
 };
 globals.tickwaveDecodePanicked = (message: string) => {
@@ -201,10 +204,10 @@ interface Waiter {
   reject(e: unknown): void;
 }
 
-/** A recording's last read that failed, and when its next may be made. */
-interface Outage {
-  why: Error | null;
-  until: number;
+/** A read that failed, and until when it isn't made again. */
+interface Failed {
+  readonly why: Error;
+  readonly until: number;
 }
 
 /** Who reads: the key the page hears of its failed reads under, how many of them wait to be made
@@ -213,7 +216,10 @@ interface Reader {
   readonly key: string;
   waits: number;
   told: boolean;
+  /** Until when it reads nothing: a round of reads for it failed whole. */
+  until: number;
 }
+const reader = (key: string): Reader => ({ key, waits: 0, told: false, until: 0 });
 
 /** Where ranges are fetched ahead into: a recording's bytes, and the ranges being fetched, by
  * offset, which another session waits for rather than fetching them again. */
@@ -230,9 +236,19 @@ interface Store extends Fetching {
   readonly number: number;
   readonly counts: Counts;
   readonly sync: (from: number, to: number) => Uint8Array;
-  readonly outage: Outage;
-  /** The synchronous read that failed last, for the call into the module that made it. */
-  lost: { readonly from: number; readonly to: number; readonly why: Error } | null;
+  /** Until when no read is made synchronously: one failed. */
+  quiet: number;
+  /** The reads that failed, by offset, until they land: one's failing holds up no other. */
+  readonly failed: Map<number, Failed>;
+  /** The last read a call into the module wanted and didn't get. */
+  lost: Lost | null;
+}
+
+/** A synchronous read that failed, or that wasn't made, `why` then null. */
+interface Lost {
+  readonly from: number;
+  readonly to: number;
+  readonly why: Error | null;
 }
 
 /** A store as its sessions share it: its place in `stores`, how many use it, and what stops its
@@ -271,8 +287,8 @@ interface Open extends Reader {
   reading: boolean;
   /** Why a step failed, other than for a read: nothing steps until the next request. */
   failed: Error | null;
-  /** The reads its steps couldn't make, by offset, while each is made again. */
-  readonly mending: Set<number>;
+  /** What waits to be read for the recipe as it stands. */
+  wants: Wants;
   closed: boolean;
   waiters: Set<Waiter>;
   pushedAt: number;
@@ -281,6 +297,15 @@ interface Open extends Reader {
   listed: AbortController | null;
   last: Fetched["lastWindow"];
 }
+
+/** What a session waits to read for one recipe: a change of it puts another in its place, and ends
+ * the waits with `stop`. */
+interface Wants {
+  readonly stop: AbortController;
+  /** The reads that failed, while each is made again. */
+  readonly mending: Set<Lost>;
+}
+const wants = (): Wants => ({ stop: new AbortController(), mending: new Set() });
 
 const sessions = new Map<string, Promise<Open>>();
 
@@ -327,14 +352,45 @@ function hold(file: DecodeFile, bytes: Bytes, offset: number, got: Uint8Array): 
   else file.add(offset, got);
 }
 
-/** Fetches `ranges` ([offset, length] each) in parallel into `at.file`. */
-async function fetchAhead(at: Fetching, ranges: readonly (readonly [number, number])[], signal: AbortSignal): Promise<void> {
+/** [offset, length] each. */
+type Ranges = readonly (readonly [number, number])[];
+
+/** Fetches `ranges` in parallel into `at.file`. */
+async function fetchAhead(at: Fetching, ranges: Ranges, signal: AbortSignal): Promise<void> {
   await Promise.all(ranges.map(([o, l]) => fetchRange(at, o, l, signal)));
 }
 
-/** `fetchAhead` for `r` into an open store, each range until it lands (`tried`). */
-async function readAhead(r: Reader, s: Store, ranges: readonly (readonly [number, number])[], signal: AbortSignal): Promise<void> {
-  await Promise.all(ranges.map(([o, l]) => tried(r, s.outage, () => fetchRange(s, o, l, signal), signal)));
+/** `fetchAhead` for `r` into an open store, each range until it lands (`tried`), or nobody wants it
+ * any more: a read on its way then goes on, for whoever wants it next. With `later`, one that fails
+ * is handed to it instead, as is one that isn't to be made again yet: the rest are waited for. */
+async function readAhead(r: Reader, s: Store, ranges: Ranges, signal: AbortSignal, wanted = signal, why: Error | null = null, later: ((lost: Lost) => void) | null = null): Promise<void> {
+  let any = false;
+  const when = (o: number) => Math.max(r.until, s.failed.get(o)?.until ?? 0);
+  const read = async (o: number, l: number) => {
+    try {
+      await unlessAborted(fetchRange(s, o, l, signal), wanted);
+    } catch (e) {
+      if (readFailed(e)) {
+        // A server that is down is asked for no more; one range failing again says nothing of that.
+        if (!any && !s.failed.has(o)) r.until = performance.now() + RETRY_MS;
+        failedNow(s, o, e);
+      }
+      throw e;
+    }
+    any = true;
+    r.until = 0;
+    s.failed.delete(o);
+  };
+  const once = async (o: number, l: number, later: (lost: Lost) => void) => {
+    if (when(o) > performance.now()) return later({ from: o, to: o + l, why: s.failed.get(o)?.why ?? null });
+    try {
+      await read(o, l);
+    } catch (e) {
+      if (!readFailed(e)) throw e;
+      later({ from: o, to: o + l, why: e });
+    }
+  };
+  await Promise.all(ranges.map(([o, l]) => (later ? once(o, l, later) : tried(r, () => when(o), () => read(o, l), wanted, why))));
 }
 
 /** Whether `e` is a read that another try may answer: no answer, or one without the bytes. Not a
@@ -343,15 +399,16 @@ function readFailed(e: unknown): e is Error {
   return e instanceof Error && (e.name === "TickwaveNetworkError" || e.name === "TickwaveHttpError");
 }
 
-function failedNow(outage: Outage, why: Error): void {
-  outage.why = why;
-  outage.until = performance.now() + RETRY_MS;
+/** The read of `s` at `o` failed, once for all who waited on it. */
+function failedNow(s: Store, o: number, why: Error): void {
+  if (s.failed.get(o)?.why === why) return;
+  s.quiet = performance.now() + RETRY_MS;
+  s.failed.set(o, { why, until: s.quiet });
 }
 
-/** What `read` gives `r`, made again `RETRY_MS` after it fails until it lands or `signal` aborts,
- * the page told why meanwhile. No read under one `outage` is made sooner after a failure of any.
- * `why`: it has failed already. */
-async function tried<T>(r: Reader, outage: Outage, read: () => T | Promise<T>, signal: AbortSignal, why: Error | null = null): Promise<T> {
+/** What `read` gives `r`, made no sooner than `when` says and again after it fails, until it lands
+ * or `signal` aborts, the page told why meanwhile. `why`: it has failed already. */
+async function tried<T>(r: Reader, when: () => number, read: () => Promise<T>, signal: AbortSignal, why: Error | null = null): Promise<T> {
   let waits = false;
   const tell = (e: Error) => {
     if (!waits) r.waits++;
@@ -361,13 +418,11 @@ async function tried<T>(r: Reader, outage: Outage, read: () => T | Promise<T>, s
   try {
     if (why) tell(why);
     for (;;) {
-      await wait(outage.until - performance.now(), signal);
+      await wait(when() - performance.now(), signal);
       try {
         return await read();
       } catch (e) {
         if (signal.aborted || !readFailed(e)) throw e;
-        // One the wait stopped short of the server fails as the last did, and no later.
-        if (e !== outage.why) failedNow(outage, e);
         tell(e);
       }
     }
@@ -393,20 +448,23 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   return unlessAborted(waited, signal).finally(() => clearTimeout(timer));
 }
 
-/** What `call`, into the module over `s`, gives; where a read it makes fails, that failure, whatever
- * the module makes of it. */
-function calling<T>(s: Store, call: () => T): T {
-  const lost = () => s.lost?.why;
-  s.lost = null;
-  let got: T;
-  try {
-    got = call();
-  } catch (e) {
-    throw lost() ?? e;
+/** What `call`, into the module over `s`, gives `r`; where a read it makes fails, whatever the
+ * module makes of that, it is called again once the read has landed. With `owed`, one that gives
+ * something is done: the steps ask again for what it couldn't read. */
+async function called<T>(r: Reader, s: Store, call: () => T, signal: AbortSignal, wanted = signal, owed = false): Promise<T> {
+  const lost = () => s.lost;
+  for (;;) {
+    s.lost = null;
+    let got: { it: T } | null = null;
+    try {
+      got = { it: call() };
+    } catch (e) {
+      if (!lost()) throw e;
+    }
+    const at = lost();
+    if (got && (owed || !at)) return got.it;
+    await regained(r, s, at!, signal, wanted);
   }
-  const why = lost();
-  if (why) throw why;
-  return got;
 }
 
 /** Fetches `l` bytes from `o` into `at.file`, or waits for another session's fetch of them. Where
@@ -479,7 +537,7 @@ async function openStore(m: Extract<DecodeRequest, { op: "bind" }>, signal: Abor
   const file = new DecodeFile(number, size, m.keepBytes ?? 0);
   const sync: Store["sync"] =
     bytes instanceof HttpBytes ? syncHttp(m.url!, bytes, timeout, counts, (b) => queueMicrotask(() => reading.has(number) && file.whole(b))) : syncFile(m.file!, counts);
-  const store: Store = { name: bytes.name, number, bytes, file, inFlight: new Map(), counts, sync, outage: { why: null, until: 0 }, lost: null };
+  const store: Store = { name: bytes.name, number, bytes, file, inFlight: new Map(), counts, sync, quiet: 0, failed: new Map(), lost: null };
   // The channels its tables read, whose block index pages a window's plan reads first.
   const channels = [...new Set(m.tables.flatMap((t) => Object.values(t.inputs).filter((i) => typeof i === "string")))];
   try {
@@ -555,33 +613,37 @@ function unlessAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
 
 /** What `make` makes for `r` over the store of the recording `m` binds. Where a read fails on the
  * way it leaves the store, and opens it afresh when it tries again. */
-function over<T>(r: Reader, m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSignal, make: (store: Store, shared: Shared) => T | Promise<T>): Promise<T> {
+function over<T>(r: Reader, m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSignal, make: (store: Store, shared: Shared) => Promise<T>): Promise<T> {
+  let until = 0;
   const open = async () => {
     const shared = share(m);
     try {
       return await make(await unlessAborted(shared.store, signal), shared);
     } catch (e) {
+      until = performance.now() + RETRY_MS;
       release(shared);
       throw e;
     }
   };
-  return tried(r, { why: null, until: 0 }, open, signal);
+  return tried(r, () => until, open, signal);
 }
 
 /** Binds `m` over its recording's store. */
 async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSignal): Promise<Open> {
-  const r: Reader = { key: m.key, waits: 0, told: false };
-  return over(r, m, signal, async (store, shared) => {
-    const session = calling(store, () =>
-      DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? [])),
-    );
+  const r = reader(m.key);
+  const late: Lost[] = [];
+  const o = await over(r, m, signal, async (store, shared) => {
+    late.length = 0;
+    const make = () => DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []));
+    const session = await called(r, store, make, signal);
     try {
       // The aliases' derives start at the first step: their plan comes first, a round for each
-      // level of index pages, then their frames and blocks together.
+      // level of index pages, then their frames and blocks together. The decode doesn't wait for
+      // one that fails.
       for (let round = 0; round < ROUNDS; round++) {
         const plan = JSON.parse(session.citePlan()) as { ready: boolean; ranges: [number, number][] };
-        await readAhead(r, store, plan.ranges, signal);
-        if (plan.ready) break;
+        await readAhead(r, store, plan.ranges, signal, signal, null, (lost) => late.push(lost));
+        if (plan.ready || late.length > 0) break;
       }
     } catch (e) {
       session.free();
@@ -589,13 +651,13 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
     }
     return openOver(m.key, store, shared, session);
   });
+  for (const lost of late) void mend(o, lost);
+  return o;
 }
 
 function openOver(key: string, store: Store, shared: Shared, session: DecodeSession): Open {
   return {
-    key,
-    waits: 0,
-    told: false,
+    ...reader(key),
     store,
     shared,
     stop: new AbortController(),
@@ -610,7 +672,7 @@ function openOver(key: string, store: Store, shared: Shared, session: DecodeSess
     stepping: false,
     reading: true,
     failed: null,
-    mending: new Set(),
+    wants: wants(),
     closed: false,
     waiters: new Set(),
     pushedAt: -Infinity,
@@ -654,14 +716,17 @@ function push(o: Open, changed: boolean, now: boolean): void {
   if ((changed || moved || o.refresh) && o.answered === o.gen && !o.session.deriving()) {
     o.refresh = false;
     post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answer()) as LaneAnswer[] });
-  } else if (changed && o.asked === o.gen && o.answered !== o.gen) {
-    // The lanes that have taken the window being derived, their own runs ready before those
-    // stacked on them, each once: the others keep what they drew.
-    const taken = (JSON.parse(o.session.taken()) as number[]).filter((k) => !o.sent.has(k));
-    if (taken.length === 0) return;
-    for (const k of taken) o.sent.add(k);
-    post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answerOf(JSON.stringify(taken))) as LaneAnswer[] });
-  }
+  } else if (changed) pushTaken(o);
+}
+
+/** Pushes the lanes that have taken the window being derived, their own runs ready before those
+ * stacked on them, each once: the others keep what they drew. */
+function pushTaken(o: Open): void {
+  if (o.asked !== o.gen || o.answered === o.gen) return;
+  const taken = (JSON.parse(o.session.taken()) as number[]).filter((k) => !o.sent.has(k));
+  if (taken.length === 0) return;
+  for (const k of taken) o.sent.add(k);
+  post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answerOf(JSON.stringify(taken))) as LaneAnswer[] });
 }
 
 /** Pushes the aliases that changed since the bind's answer or the last push, where any did. */
@@ -693,10 +758,21 @@ function pushProgress(o: Open): boolean {
   return moved;
 }
 
-/** Reads ahead, for `r`, what a synchronous read of its store couldn't, until it lands. */
-function regained(r: Reader & { readonly store: Store }, signal: AbortSignal, lost = r.store.lost!): Promise<void> {
-  const { store } = r;
-  return tried(r, store.outage, () => fetchRange(store, lost.from, lost.to - lost.from, signal), signal, lost.why);
+/** Reads ahead, for `r`, what a synchronous read of `s` couldn't. */
+const regained = (r: Reader, s: Store, lost: Lost, signal: AbortSignal, wanted = signal): Promise<void> =>
+  readAhead(r, s, [[lost.from, lost.to - lost.from]], signal, wanted, lost.why);
+
+/** What `make` makes from what `o`'s recipe reads, and again where a change of the recipe ends the
+ * waits for that. */
+async function forRecipe<T>(o: Open, signal: AbortSignal, make: (wanted: AbortSignal) => Promise<T>): Promise<T> {
+  for (;;) {
+    const { signal: stands } = o.wants.stop;
+    try {
+      return await make(AbortSignal.any([signal, stands]));
+    } catch (e) {
+      if (signal.aborted || !stands.aborted) throw e;
+    }
+  }
 }
 
 /** Lets go of each of `o`'s waiters whose wait is over, or all of them where nothing is left to
@@ -717,40 +793,54 @@ function step(o: Open): void {
   void (async () => {
     try {
       for (;;) {
-        o.store.lost = null;
+        const { store } = o;
+        store.lost = null;
         const stepped = JSON.parse(o.session.step(SLICE)) as { ran: boolean; changed: boolean; reading: boolean };
         o.reading = stepped.reading;
         const more = stepped.ran || stepped.reading;
         push(o, stepped.changed, !more);
-        letGo(o, !more);
+        // What waits for a read holds up nothing else, and steps on once it lands.
+        const lost = store.lost as Lost | null;
+        letGo(o, !more && !lost);
+        if (lost) {
+          // A lane whose last window covers this one changes nothing in taking it.
+          pushTaken(o);
+          void mend(o, lost);
+        }
+        // What failed can have been wanted by a recipe before this one alone.
+        else recovered(o);
         void feed(o);
         if (!more) break;
         await turn();
         if (o.closed || o.failed) break;
       }
     } catch (e) {
-      if (o.store.lost) void mend(o, o.store.lost);
-      else fail(o, e);
+      if (o.store.lost) {
+        // How far it came, which the page shows beside why.
+        push(o, false, true);
+        letGo(o, false);
+        void mend(o, o.store.lost);
+      } else fail(o, e);
     } finally {
       o.stepping = false;
     }
   })();
 }
 
-/** A step of `o` couldn't read `lost`: reads it ahead until it lands, then steps on. Meanwhile a
- * request steps again at once, as it may need none of it. */
-async function mend(o: Open, lost: NonNullable<Store["lost"]>): Promise<void> {
-  // How far it came, which the page shows beside why.
-  push(o, false, true);
-  letGo(o, false);
-  if (o.mending.has(lost.from)) return;
-  o.mending.add(lost.from);
+/** `o` couldn't read `lost`: reads it ahead until it lands, or `signal` aborts, then steps on.
+ * Meanwhile a request steps again at once, as it may need none of it. */
+async function mend(o: Open, lost: Lost, signal = o.stop.signal): Promise<void> {
+  const { stop, mending } = o.wants;
+  if ([...mending].some((m) => m.from <= lost.from && lost.to <= m.to)) return;
+  mending.add(lost);
   try {
-    await regained(o, o.stop.signal, lost);
+    await regained(o, o.store, lost, o.stop.signal, AbortSignal.any([signal, o.stop.signal, stop.signal]));
   } catch (e) {
-    fail(o, e);
+    // The recipe in its place steps by itself.
+    if (stop.signal.aborted) return;
+    if (!signal.aborted) fail(o, e);
   } finally {
-    o.mending.delete(lost.from);
+    mending.delete(lost);
   }
   step(o);
 }
@@ -770,11 +860,13 @@ function fail(o: Open, e: unknown): void {
 async function feed(o: Open): Promise<void> {
   if (o.feeding || o.window || o.failed || o.closed || !o.session.findWaits()) return;
   const stop = (o.feeding = new AbortController());
+  const { signal: stands } = o.wants.stop;
+  const wanted = AbortSignal.any([stop.signal, stands]);
   try {
     for (let round = 0; round < ROUNDS; round++) {
       const { n } = JSON.parse(o.session.finding()) as Finding;
       const plan = JSON.parse(o.session.findPlan()) as { ready: boolean; to: number | null; ranges: [number, number][] };
-      await readAhead(o, o.store, plan.ranges, stop.signal);
+      await readAhead(o, o.store, plan.ranges, stop.signal, wanted);
       if (o.closed || o.window) return;
       // Another find since, or this one started over: it reads elsewhere.
       if ((JSON.parse(o.session.finding()) as Finding | null)?.n !== n) return;
@@ -785,7 +877,7 @@ async function feed(o: Open): Promise<void> {
       return;
     }
   } catch (e) {
-    if (!stop.signal.aborted) fail(o, e);
+    if (!wanted.aborted) fail(o, e);
   } finally {
     o.feeding = null;
     // A window that stopped it asks for its own reads, and says once it is answered.
@@ -907,7 +999,7 @@ async function runFold(f: Folding): Promise<void> {
       }
       const state = foldOn(f, SLICE);
       if (!state) {
-        await regained(f, f.stop.signal);
+        await regained(f, f.store, f.store.lost!, f.stop.signal);
         continue;
       }
       const folded = state.folded.reduce((a, b) => a + b, 0);
@@ -937,10 +1029,10 @@ async function persist(m: Extract<DecodeRequest, { op: "persist" }>, signal: Abo
   const at = { id: m.id, op: "bind", key: m.key, url: m.url, tail: m.tail, file: m.file, timeout: m.timeout, keepBytes: m.keepBytes, tables: [], aliases: [] } as const;
   const made: Made = { table: JSON.stringify(m.table), grid: JSON.stringify(m.grid), colours: JSON.stringify(m.colours), given: [JSON.stringify(m.given)] };
   const size = [m.grid.columns, Math.max(0, ...m.grid.rows.map((r) => r.top + r.height))] as const;
-  const r: Reader = { key: m.key, waits: 0, told: false };
-  const f = await over(r, at, signal, (store, shared): Folding => {
-    const p = calling(store, () => foldOf(store.file, made));
-    return { key: m.key, waits: 0, told: false, store, shared, p, made, size, decode: m.decode ?? null, stop: new AbortController(), stopped: false };
+  const r = reader(m.key);
+  const f = await over(r, at, signal, async (store, shared): Promise<Folding> => {
+    const p = await called(r, store, () => foldOf(store.file, made), signal);
+    return { ...reader(m.key), store, shared, p, made, size, decode: m.decode ?? null, stop: new AbortController(), stopped: false };
   });
   folds.set(m.key, f);
   void runFold(f);
@@ -995,13 +1087,17 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const [requests, bytes] = [o.store.counts.ahead.requests, o.store.counts.ahead.bytes];
       let t1 = t0;
       try {
-        for (let round = 0; round < ROUNDS; round++) {
-          const plan = JSON.parse(o.session.plan(window)) as { ready: boolean; ranges: [number, number][] };
-          await readAhead(o, o.store, plan.ranges, both);
-          if (plan.ready) break;
-        }
-        t1 = performance.now();
-        await tried(o, o.store.outage, () => calling(o.store, () => o.session.window(window)), both);
+        await forRecipe(o, both, async (wanted) => {
+          for (let round = 0; round < ROUNDS; round++) {
+            const plan = JSON.parse(o.session.plan(window)) as { ready: boolean; ranges: [number, number][] };
+            // Each chain derives from what came. A plan that isn't ready has no chain start.
+            const later = plan.ready ? (lost: Lost) => void mend(o, lost, both) : null;
+            await readAhead(o, o.store, plan.ranges, both, wanted, null, later);
+            if (plan.ready) break;
+          }
+          t1 = performance.now();
+          await called(o, o.store, () => o.session.window(window), both, wanted, true);
+        });
         [o.asked, o.sent] = [m.gen, new Set()];
         await until(o, () => !o.session.deriving(), both);
       } catch (e) {
@@ -1055,20 +1151,23 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       }
       const span = JSON.stringify(m.span);
       const all = AbortSignal.any([signal, stop.signal, o.stop.signal]);
+      // A change of the recipe lets the span go, and the page asks for it again.
+      const { signal: stands } = o.wants.stop;
+      const wanted = AbortSignal.any([all, stands]);
       const state = () => JSON.parse(o.session.listing()) as SpanListed | null;
       try {
         // Fetched ahead as a window's derive is, where the pass has counted the span already; a
         // derive that waits for the pass reads as it goes.
         for (let round = 0; round < ROUNDS; round++) {
           const plan = JSON.parse(o.session.listPlan(m.analysis, span)) as { ready: boolean; ranges: [number, number][] };
-          await readAhead(o, o.store, plan.ranges, all);
+          await readAhead(o, o.store, plan.ranges, all, wanted);
           if (plan.ready) break;
         }
-        await tried(o, o.store.outage, () => calling(o.store, () => o.session.listSpan(m.text, m.analysis, span)), all);
+        await called(o, o.store, () => o.session.listSpan(m.text, m.analysis, span), all, wanted);
         const settled = (s: SpanListed | null) => !s || (s.state !== "decoding" && s.state !== "waiting");
         await until(o, () => settled(state()), all);
       } catch (e) {
-        if (!stop.signal.aborted) throw e;
+        if (!stop.signal.aborted && !stands.aborted) throw e;
         if (!o.window) recovered(o);
         return dropped;
       }
@@ -1103,11 +1202,14 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const o = await opened(m.key);
       if (!o.session.watch(m.citation)) return null;
       // Its derive's reads ahead of the step that starts it, as a bind's aliases' are.
-      for (let round = 0; round < ROUNDS; round++) {
-        const plan = JSON.parse(o.session.citePlan()) as { ready: boolean; ranges: [number, number][] };
-        await readAhead(o, o.store, plan.ranges, AbortSignal.any([signal, o.stop.signal]));
-        if (plan.ready) break;
-      }
+      const all = AbortSignal.any([signal, o.stop.signal]);
+      await forRecipe(o, all, async (wanted) => {
+        for (let round = 0; round < ROUNDS; round++) {
+          const plan = JSON.parse(o.session.citePlan()) as { ready: boolean; ranges: [number, number][] };
+          await readAhead(o, o.store, plan.ranges, all, wanted);
+          if (plan.ready) break;
+        }
+      });
       step(o);
       return null;
     }
@@ -1117,6 +1219,8 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     case "change":
     case "shape": {
       const o = await opened(m.key);
+      const before = o.session.analyses();
+      let taken = false;
       let analyses: string;
       try {
         if (m.op === "setRecipe") o.session.setRecipe(m.text);
@@ -1124,6 +1228,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         else if (m.op === "useRecordingAll") o.session.useRecordingAll(m.on);
         else if (m.op === "shape") o.session.setShape(JSON.stringify(m.shape));
         else if (!o.session.change(JSON.stringify(m.change))) return null;
+        taken = true;
         analyses = o.pushed.analyses = o.session.analyses();
         // The line on the decode record as the change leaves it, before the answer: the view lays
         // it out with the change, not a push later, so nothing moves after the view settles.
@@ -1135,6 +1240,10 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         // Made, or refused part way through a recipe: the steps push the window answered last
         // once it is derived again, and the analyses where the answer won't carry them. They
         // start after this answer goes, so the page has the analyses before a window of them.
+        if (taken || o.session.analyses() !== before) {
+          o.wants.stop.abort();
+          o.wants = wants();
+        }
         o.reading = true;
         o.failed = null;
         setTimeout(() => step(o), 0);

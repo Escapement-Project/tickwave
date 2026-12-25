@@ -5,6 +5,7 @@
 //! here: the call that needs it starts nothing until it runs again with the read made.
 
 use std::cell::RefCell;
+use std::io::ErrorKind;
 use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
 
@@ -293,8 +294,12 @@ impl Running {
     /// The record's frame of `len` bytes from `at` in the recording.
     pub(super) fn frame(&self, at: u64, len: u32) -> Result<Arc<[u8]>, NotYet> {
         let Some(apart) = &self.apart else {
-            let bytes = self.recording.stored(at, len as usize);
-            return (bytes.map(Into::into)).map_err(|e| NotYet::Failed(e.to_string()));
+            return match self.recording.stored(at, len as usize) {
+                Ok(bytes) => Ok(bytes.into()),
+                // The host reads ahead what it can't read now, as the web's worker does.
+                Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => Err(NotYet::Unread),
+                Err(e) => Err(NotYet::Failed(e.to_string())),
+            };
         };
         match apart.borrow_mut().need(Needs::Frame(at, len)) {
             Some(Got::Frame(bytes)) => Ok(bytes),

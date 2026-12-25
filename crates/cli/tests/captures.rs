@@ -186,6 +186,7 @@ fn what_is_no_capture_is_refused_by_what_it_is() {
     fs::write(at("notes.sr"), "some notes").unwrap();
     fs::write(at("empty.vcd"), "").unwrap();
     fs::write(at("bench.dsl"), "PK").unwrap();
+    fs::write(at("bench.sal"), "PK").unwrap();
     fs::write(
         at("a.zip"),
         b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
@@ -200,11 +201,38 @@ fn what_is_no_capture_is_refused_by_what_it_is() {
         (at("a.zip"), "unzip it"),
         (at("folder"), "no Saleae binary export"),
         (at("bench.dsl"), "give the .csv or .vcd file it writes"),
+        (at("bench.sal"), "choose the binary format"),
         (one, "give the folder it is in"),
         (at("missing.sr"), "reading"),
     ] {
         let (ok, _, err) = tickwave(&["info", &path]);
         assert!(!ok, "{path}");
         assert!(err.contains(&path) && err.contains(why), "{path}: {err}");
+    }
+}
+
+/// A VCD's and a CSV's readers take only the channels asked for, and a name neither has is refused
+/// with all that are there.
+#[test]
+fn a_name_the_capture_has_not_is_refused_with_those_it_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let vcd = "$timescale 1 ns $end\n$scope module top $end\n$var wire 1 ! clk $end\n\
+               $var wire 1 \" dio $end\n$upscope $end\n$enddefinitions $end\n\
+               #0 0! 0\"\n#10 1!\n#20 0! 1\"\n#30\n";
+    fs::write(at("a.vcd"), vcd).unwrap();
+    fs::write(at("a.csv"), "Time [s],clk,dio\n0,0,0\n1e-6,1,0\n2e-6,0,1\n").unwrap();
+    for (kind, has) in [
+        ("vcd", r#"["top.clk", "top.dio"]"#),
+        ("csv", r#"["clk", "dio"]"#),
+    ] {
+        let (from, to) = (at(&format!("a.{kind}")), at("a.tickwave"));
+        // One that is there beside it changes nothing.
+        let there = if kind == "vcd" { "top.dio=B" } else { "dio=B" };
+        let args = ["convert", kind, &from, "--channel", there];
+        let (ok, _, err) = tickwave(&[&args[..], &["--channel", "CLOCK=A", "-o", &to]].concat());
+        assert!(!ok, "{kind}");
+        let said = format!("no channel \"CLOCK\"; the source has {has}");
+        assert!(err.contains(&said), "{kind}: {err}");
     }
 }

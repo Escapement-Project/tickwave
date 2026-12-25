@@ -130,7 +130,8 @@ test("a pulse being measured goes on measuring as the pointer moves within it, a
   // The pointer never rests: a step every 40 ms, under the 150 ms the view waits for a rest.
   const x0 = await xOf(view, 376_848_020);
   await page.mouse.move(x0, y);
-  expect(await text()).toBe("high\nmeasuring…");
+  // Measured at once where a frame takes longer than the rest.
+  expect(await text()).toMatch(/^high(\nmeasuring…$| 4\.494 µs\n)/);
   let seen = "";
   for (let i = 0; i < 50 && !seen.startsWith("high 4.494 µs"); i++) {
     await page.mouse.move(x0 + (i % 20) * 2, y);

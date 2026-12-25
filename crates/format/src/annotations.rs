@@ -21,7 +21,7 @@ pub mod overlays;
 pub mod persistence;
 pub mod roles;
 pub mod view;
-pub use analyses::{Analysis, Input};
+pub use analyses::{ANALYSES_AT_MOST, Analysis, Input};
 pub use items::{Citation, Item, Pending, joined_label, joined_values};
 pub use overlays::{Overlay, OverlayScale, OverlayTrace};
 pub use persistence::{PaintFilter, Persistence, PersistenceTrace};

@@ -114,6 +114,32 @@ test.describe("the viewer", () => {
     await expect(page.locator("#problem")).toBeHidden();
   });
 
+  test("Share's link opens the stretch on screen, and names none where the view stands as it opened", async ({ page }) => {
+    await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`);
+    await viewReady(page);
+    const view = page.locator("tickwave-view");
+    const shown = () => view.evaluate(async (v) => {
+      const w = v as unknown as { settled(): Promise<void>; window: { start: number; end: number } };
+      await w.settled();
+      return `${Math.round(w.window.start)} ${Math.round(w.window.end)}`;
+    });
+    const link = page.locator("#share a");
+    const named = async () => new URL((await link.getAttribute("href"))!).searchParams.get("window");
+    await page.getByText("Share", { exact: true }).click();
+    await expect(link).toBeVisible();
+    expect(await named()).toBeNull();
+    await page.keyboard.press("Escape");
+    await expect(link).toBeHidden();
+    await view.locator(".next").click();
+    const stretch = await shown();
+    await page.getByText("Share", { exact: true }).click();
+    await expect(link).toBeVisible();
+    await expect.poll(named).toBe(stretch);
+    await page.goto((await link.getAttribute("href"))!);
+    await viewReady(page);
+    expect(await shown()).toBe(stretch);
+  });
+
   test("the plain wheel zooms the plot and an analog scale with no click first, and over the other channels' names it scrolls the page", async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 500 });
     await page.goto(`${SITE}open.html?src=fixtures/session50-cut.tickwave`);
@@ -1299,6 +1325,25 @@ test.describe("the Open page as a viewer", () => {
     await show.click();
     await expect(channels).toBeHidden();
     expect((await boxOf(page.locator("#view"))).width).toBe(1440);
+  });
+
+  test("what the bar's buttons drop down stays on the screen, on a phone too", async ({ page }) => {
+    for (const width of [1280, 700, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const [local, count] of [["", 3], ["&local", 1]] as const) {
+        await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave${local}`);
+        await expect(page.locator("#shown-name")).toHaveText("identify-swd.tickwave");
+        const buttons = page.locator(".bar .drop-down > summary:visible");
+        await expect(buttons).toHaveCount(count);
+        for (let i = 0; i < count; i++) {
+          await buttons.nth(i).click();
+          const box = (await page.locator(".bar .drop-down[open] > .sheet").boundingBox())!;
+          expect(box.x, `${width} px, ${await buttons.nth(i).textContent()}`).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+          await buttons.nth(i).click();
+        }
+      }
+    }
   });
 
   test("on a phone the lists come under the plot, and the page scrolls to them", async ({ page }) => {

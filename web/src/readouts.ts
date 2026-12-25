@@ -333,10 +333,10 @@ export function formatTick(timebase: Ratio, m: Ratio): string {
   }, PAST);
 }
 
-const COUNT = new Intl.NumberFormat("en");
-
+/** A whole number with its commas. By hand, as making an `Intl.NumberFormat` holds a page up for
+ * longer than all the rest of the script's start. */
 export function formatCount(n: number): string {
-  return COUNT.format(n);
+  return String(n).replace(/\B(?=(\d{3})+$)/g, ",");
 }
 
 /** The most distinct periods a span's figures count, each value with how many times it occurs:

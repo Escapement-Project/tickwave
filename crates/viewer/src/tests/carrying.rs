@@ -38,7 +38,7 @@ pub(super) fn edit(app: &mut App, ctx: &Context, op: Op) {
 }
 
 /// A note `id` from `start` to `end` ticks, on `channels`, none for every channel.
-fn note(at: usize, id: &str, (start, end): (i64, i64), channels: &[&str]) -> Op {
+pub(super) fn note(at: usize, id: &str, (start, end): (i64, i64), channels: &[&str]) -> Op {
     Op::Insert {
         index: at,
         fields: Fields {

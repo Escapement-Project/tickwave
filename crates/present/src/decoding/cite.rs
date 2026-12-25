@@ -257,6 +257,19 @@ impl Running {
         }
     }
 
+    /// Ends each derive an alias has under way from the record's checkpoints of wire analysis lane
+    /// `root`'s chain, which broke: nothing would look at it again, and the pass gives the alias.
+    pub(super) fn end_cited_derives(&mut self, root: usize) {
+        for c in &mut self.cites {
+            if (c.at.as_ref()).is_ok_and(|&(k, _)| self.lanes[k].root == root)
+                && let Some((w, _)) = c.deriving.take()
+            {
+                self.host.retire(w);
+                (c.longer, c.changed) = (None, true);
+            }
+        }
+    }
+
     /// Resolves each alias as far as the record and the forward pass let it. Whether a marker's
     /// state changed.
     pub(super) fn cite(&mut self) -> bool {
@@ -446,9 +459,9 @@ impl Running {
             Some(_) => None,
             None => Some(Cited::Missing(
                 if record {
-                    "deriving it from the decode record found no item at it"
+                    "decoding from the decode record finds no item there"
                 } else {
-                    "reading its span again found no item at it"
+                    "the decoder finds no item there"
                 }
                 .into(),
             )),
@@ -508,7 +521,7 @@ impl Running {
             None => {}
         }
         if started_past(&self.host, a, id.anchor.saturating_add(1)) {
-            return Cited::Missing("the pass with these settings decoded no item at it".into());
+            return Cited::Missing("the decoder finds no item there with these settings".into());
         }
         let why = self.recorded(k);
         let why = why.strip_prefix("decode record: ").unwrap_or(&why);
