@@ -1427,6 +1427,27 @@ fn a_bundled_sidecar_that_doesnt_read_draws_every_channel_in_a_row_of_its_own() 
     );
 }
 
+/// A sidecar with no annotation in it, as one that stores a view alone, moves no row.
+#[test]
+fn a_bundled_sidecar_with_no_annotation_draws_as_the_plain_recording_does() {
+    use escapement_tickwave_view::format::bundle::bundle;
+    use escapement_tickwave_view::format::decode::Footer;
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures");
+    let plain = std::fs::read(path.join("overlaid.tickwave")).unwrap();
+    let footer = Footer::parse_file(&plain).unwrap();
+    let text = format!(
+        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{}\"\n",
+        footer.header.content_id
+    );
+    let files = BTreeMap::from([("overlaid.annotations.toml".to_owned(), text)]);
+    let bundled = bundle(&plain, &footer, files, 3).unwrap();
+    let drawn = |b: Vec<u8>| {
+        let rec = Arc::new(Recording::open(Arc::new(b), Cache::new(64 << 20)).unwrap());
+        svg(&rec, &Ask::new(0..rec.length(), vec![0]))
+    };
+    assert_eq!(drawn(bundled), drawn(plain));
+}
+
 /// The case named `name`'s SVG, parsed.
 fn case_doc(name: &str) -> String {
     let c = cases().into_iter().find(|c| c.name == name).unwrap();
