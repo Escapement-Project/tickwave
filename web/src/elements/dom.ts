@@ -38,3 +38,12 @@ export function deepActiveElement(): Element | null {
   while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
   return a;
 }
+
+/** A readout line of `parts`, a space between each, which the flex gap draws: without it, the
+ * live region reads them run together. */
+export function lineOf(parts: (string | Node)[]): HTMLElement {
+  const div = document.createElement("div");
+  div.className = "line";
+  div.append(...parts.flatMap((part, i) => (i > 0 ? [" ", part] : [part])));
+  return div;
+}

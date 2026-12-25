@@ -4,12 +4,16 @@
 // from the recording; one overtaken by the next says nothing more.
 
 import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatRate, formatSourceInterval, formatValue, periodStats, type PeriodStats } from "../readouts.ts";
+import { isMergePreview } from "../merge-preview.ts";
 import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type PulseFigures } from "../probe.ts";
 import type { Plot } from "../render/plot.ts";
 import type { Track } from "../render/track.ts";
 import { channelM, channelSampleTick, gapsMeeting, inChannel, isAbort, readingStep, sampleHolding, sourceEdges, spanned, type AnalogChannel, type Ratio, type RecordingInfo, type SpanStatistics } from "../source.ts";
 import type { Loaded } from "./base.ts";
+import { held, lineOf } from "./dom.ts";
+import { PairReadout, type PairsHost } from "./pair-readout.ts";
 import type { Trimmed } from "./shaping.ts";
+import type { PairEnd } from "../pairs.ts";
 import { toTicks, typedTime } from "../time.ts";
 
 /** An analog channel's line where the recording gives its values no unit. */
@@ -39,15 +43,10 @@ export interface ReadoutHost {
   say(text: string): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
-}
-
-/** A readout line of `parts`, a space between each, which the flex gap draws: without it, the
- * live region reads them run together. */
-export function lineOf(parts: (string | Node)[]): HTMLElement {
-  const div = document.createElement("div");
-  div.className = "line";
-  div.append(...parts.flatMap((part, i) => (i > 0 ? [" ", part] : [part])));
-  return div;
+  /** What the view does to the channels it shapes, and where a pair of edges is shown. */
+  readonly pairs: Pick<PairsHost, "shape" | "goToPair" | "stepsChanged">;
+  /** The channel each cursor was last placed on, by its index; -1 for none. */
+  cursorsOn(): { a: number; b: number };
 }
 
 function fig(text: string | Node): HTMLElement {
@@ -59,19 +58,6 @@ function fig(text: string | Node): HTMLElement {
 export function item(name: string, value: string | Node): HTMLElement {
   const s = document.createElement("span");
   s.append(`${name} `, fig(value));
-  return s;
-}
-
-/** `text` in the place the widest of `forms` would take, which isn't read out; `className` beside
- * `held`. */
-export function held(text: string, forms: readonly string[], className = ""): HTMLElement {
-  const s = Object.assign(document.createElement("span"), { className: className ? `held ${className}` : "held" });
-  s.append(Object.assign(document.createElement("span"), { textContent: text }));
-  for (const f of forms) {
-    const w = Object.assign(document.createElement("span"), { className: "widest", textContent: f });
-    w.setAttribute("aria-hidden", "true");
-    s.append(w);
-  }
   return s;
 }
 
@@ -183,6 +169,8 @@ export class Readout {
    * has been since, so a cursor moves nothing under the view, and after a selection's first
    * readout, nothing else does. Zero until it is laid out. */
   #room = 0;
+  /** What the pairs' answer takes of its height besides. */
+  #pairsRoom = 0;
   /** Its room was taken before the recording's footer came, with a stand-in time. */
   #early = false;
   /** A cursor's time is being typed: the lines stay as they are until it is done. */
@@ -190,10 +178,22 @@ export class Readout {
   /** A cursor is being dragged: whether it has moved since the lines now being read were asked for,
    * or null where none are. */
   #moved: boolean | null = null;
+  /** Every pair like the cursors', shown after `#head` while it is open. */
+  readonly pairs: PairReadout;
+  /** The line of the cursors, or one of its own for the pairs' button where they aren't placed. */
+  #head: HTMLElement | null = null;
 
   constructor(el: HTMLElement, host: ReadoutHost) {
     this.el = el;
     this.#host = host;
+    this.pairs = new PairReadout({
+      ...host.pairs,
+      loaded: () => host.loaded(),
+      name: (i) => host.plot.shownName(host.loaded()!.info.channels[i]),
+      selection: () => host.plot.selection,
+      say: (text) => host.say(text),
+      fail: (e) => host.fail(e),
+    });
   }
 
   /** The periods are the first digital row's, as a recording's rows are first laid out. */
@@ -206,6 +206,8 @@ export class Readout {
     this.#seq++;
     this.#typing = false;
     this.#stopMeasuring();
+    this.pairs.close();
+    this.#head = null;
     this.#set([]);
   }
 
@@ -248,8 +250,12 @@ export class Readout {
   /** As tall as it has been since it took its room. */
   #hold(): void {
     if (this.#room === 0) return;
-    this.#room = Math.max(this.#room, Math.ceil(this.el.getBoundingClientRect().height));
-    this.el.style.minHeight = `${this.#room}px`;
+    const pairs = this.pairs.takeRoom();
+    // The answer closed gives its room back, which the height would still hold.
+    if (pairs < this.#pairsRoom) this.el.style.minHeight = `${this.#room + pairs}px`;
+    this.#pairsRoom = pairs;
+    this.#room = Math.max(this.#room, Math.ceil(this.el.getBoundingClientRect().height - pairs));
+    this.el.style.minHeight = `${this.#room + pairs}px`;
   }
 
   /** The lines while a cursor is dragged: read again for where it is each time the last ones are
@@ -285,6 +291,7 @@ export class Readout {
     const failed = (e: unknown) => {
       if (seq === this.#seq && !isAbort(e)) this.#host.fail(e);
     };
+    this.pairs.refresh();
     const lines: HTMLElement[] = [];
     const line: Line = (...parts) => {
       const div = lineOf(parts);
@@ -298,12 +305,16 @@ export class Readout {
       line(item(`${trim.name} kept`, `${from} to ${to}`));
     }
     const { a, b } = this.#host.plot.cursors;
+    const at = lines.length;
     if (a !== null && !(await this.#cursorLines(seq, l, { a, b }, line, failed))) return;
+    if (a === null && this.pairs.open) line();
+    const head = lines[at] ?? null;
+    if (this.pairs.open || (b !== null && this.#host.plot.drawn.some((t) => t.channel.kind === "digital"))) head.append(" ", this.#everyPair());
     const sel = this.#host.plot.selection;
     if (!sel) this.#stopMeasuring();
     let detail: Record<string, unknown> | null = null;
     if (sel) {
-      const read = await this.#selectionLines(seq, l, sel, line, () => this.#set(lines), failed);
+      const read = await this.#selectionLines(seq, l, sel, line, () => this.#set(lines, head), failed);
       if (read === false) return;
       detail = read;
     }
@@ -319,7 +330,7 @@ export class Readout {
       });
       lines[0].append(" ", clear);
     }
-    this.#set(lines);
+    this.#set(lines, head);
     if (!announce || !detail || !sel) return;
     const statistics = await this.#measured?.all;
     if (statistics) this.#host.emit("tickwave-select", { ...detail, statistics });
@@ -581,9 +592,78 @@ export class Readout {
     this.#measured = null;
   }
 
-  #set(lines: HTMLElement[]): void {
+  /** Puts `lines` in place of those there, with the pairs' answer after `head` while it is open: that
+   * stays where it is, as the focus may be in it. */
+  #set(lines: HTMLElement[], head: HTMLElement | null = null): void {
     if (this.#typing) return;
-    this.el.replaceChildren(...lines);
+    this.#head = head;
+    const pairs = this.pairs.el;
+    if (this.pairs.open && head) {
+      if (pairs.parentElement !== this.el) this.el.append(pairs);
+      for (const c of [...this.el.children]) if (c !== pairs) c.remove();
+      const after = lines.indexOf(head) + 1;
+      pairs.before(...lines.slice(0, after));
+      pairs.after(...lines.slice(after));
+    } else this.el.replaceChildren(...lines);
     this.#hold();
+  }
+
+  /** The button that finds every pair of edges like the two the cursors are on, and pressed again,
+   * closes the answer. */
+  #everyPair(): HTMLElement {
+    const button = Object.assign(document.createElement("button"), { type: "button", className: "every", textContent: "Every pair like this" });
+    button.setAttribute("part", "button pairs-button");
+    button.setAttribute("aria-pressed", String(this.pairs.open));
+    const press = async () => {
+      if (this.pairs.open) {
+        this.pairs.close();
+        // Without cursors its line had the button alone.
+        if (this.#host.plot.cursors.a === null) {
+          this.#host.back();
+          return void this.render();
+        }
+      } else {
+        const ends = await this.#cursorEnds();
+        if (!ends || this.pairs.open || !button.isConnected) return;
+        this.pairs.ask(ends);
+        this.#head!.after(this.pairs.el);
+      }
+      button.setAttribute("aria-pressed", String(this.pairs.open));
+      this.#hold();
+    };
+    button.addEventListener("click", () => void press().catch((e: unknown) => this.#host.fail(e)));
+    return button;
+  }
+
+  /** The edges the cursors are on, the earlier first; null, having said why, where they aren't both
+   * on one or the recording's can't be paired. */
+  async #cursorEnds(): Promise<[PairEnd, PairEnd] | null> {
+    const l = this.#host.loaded();
+    const { a, b } = this.#host.plot.cursors;
+    if (!l || a === null || b === null) return null;
+    if (!l.source.pairs) {
+      this.#host.say(isMergePreview(l.src) ? "Save the merge first, then pair its edges" : "This recording's edges can't be paired here");
+      return null;
+    }
+    const on = this.#host.cursorsOn();
+    const digital = this.#host.plot.drawn.filter((t) => t.channel.kind === "digital").map((t) => t.index);
+    const ends: PairEnd[] = [];
+    for (const which of a <= b ? (["a", "b"] as const) : (["b", "a"] as const)) {
+      const at = which === "a" ? a : b;
+      let end: PairEnd | null = null;
+      for (const channel of new Set([...digital.filter((i) => i === on[which]), ...digital])) {
+        const { level, ticks } = await l.source.edges(channel, at, at + 1);
+        if (ticks.length > 0) {
+          end = { channel, kind: level === 0 ? "rise" : "fall" };
+          break;
+        }
+      }
+      if (!end) {
+        this.#host.say(`Put cursor ${which.toUpperCase()} on an edge first`);
+        return null;
+      }
+      ends.push(end);
+    }
+    return this.#host.loaded() === l ? [ends[0], ends[1]] : null;
   }
 }

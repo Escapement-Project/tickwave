@@ -28,7 +28,8 @@ import { clampRange, edgePlace, fitRange, type Rounded, type ScaleLimits, type V
 import { readingStep } from "../source.ts";
 import { browserKey } from "../keys.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
-import { held, item, lineOf, TAP_AGAIN } from "./readout.ts";
+import { held, lineOf } from "./dom.ts";
+import { item, TAP_AGAIN } from "./readout.ts";
 import { valueScale } from "./value-scale.ts";
 
 export const PERSISTENCE_CSS = `
