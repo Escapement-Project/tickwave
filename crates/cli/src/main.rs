@@ -465,7 +465,8 @@ struct RenderArgs {
     /// A sidecar's hand-written TOML file to draw the recording with, in place of the one it
     /// bundles, as a viewer takes one: its annotations, roles, overlays, decoders and stored
     /// view apply, and --annotation looks in it. Its includes are read from beside it. It is
-    /// checked against the recording first, and a problem stops the render.
+    /// checked against the recording first, and a problem stops the render. Defaults to
+    /// `<name>.annotations.toml` beside a recording if it exists.
     #[arg(long)]
     sidecar: Option<PathBuf>,
     /// A channel to draw, by name. Give it once for each, in the order they draw. Without it,

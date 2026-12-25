@@ -484,6 +484,17 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         _ => Colours::Day,
     };
     let size = Size::of(asked.width, asked.scale, asked.dpi)?;
+    if asked.sidecar.is_none() && crate::recording::is_recording(&asked.recording) {
+        let beside = crate::sidecar::sidecar_beside(&asked.recording);
+        if beside.is_file() {
+            info!(
+                "{}: drawn with the sidecar beside it, {}",
+                asked.recording.display(),
+                beside.display()
+            );
+            asked.sidecar = Some(beside);
+        }
+    }
     let path = &asked.recording;
     if let Some(output) = &asked.output {
         check_output(output, [Some(path), asked.sidecar.as_ref()])?;
