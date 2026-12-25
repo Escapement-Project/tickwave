@@ -913,7 +913,7 @@ fn a_table_the_page_cant_run_outlives_a_change_of_the_others() {
         edit(&sidecar, &Op::Decode { recipe, tables }).map_err(|e| e.to_string())
     };
     assert_eq!(written(&s).unwrap(), sidecar, "nothing changed yet");
-    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 2}}}))
+    s.change(&json!({"settings": {"analysis": "wire", "values": {"turnaround": 2}}}))
         .unwrap();
     let a = s.analyses();
     assert_eq!(
@@ -924,7 +924,7 @@ fn a_table_the_page_cant_run_outlives_a_change_of_the_others() {
     let text = written(&s).unwrap();
     assert!(text.contains("turnaround = 2"), "{text}");
     assert!(text.contains(lacking), "{text}");
-    s.change(&json!({"settings": {"analysis": 0, "values": {"turnaround": 1}}}))
+    s.change(&json!({"settings": {"analysis": "wire", "values": {"turnaround": 1}}}))
         .unwrap();
     recorded(&s.analyses());
     // An analysis added, one moved off its wire, and the tables given back as the page wrote them.
@@ -939,7 +939,7 @@ fn a_table_the_page_cant_run_outlives_a_change_of_the_others() {
     assert!(s.set_recipe(&more).unwrap_err().contains("no decoder etm"));
     // The analysis it reads removed, it stays, and the file refuses tables that would leave it
     // reading nothing, naming it.
-    s.change(&json!({"remove": 0})).unwrap();
+    s.change(&json!({"remove": "wire"})).unwrap();
     assert_eq!(s.analyses()["analyses"], json!([]));
     let why = written(&s).unwrap_err();
     assert!(
