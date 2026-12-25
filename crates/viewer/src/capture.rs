@@ -1263,19 +1263,17 @@ impl Capture {
         }
     }
 
-    /// Has the viewer and the decoders let go of a spool file, so that it goes with the capture,
-    /// and of the one Save wrote this from. It waits for a read under way, of a file on this
-    /// computer. They let go of any other file by themselves, which can take as long as a server
-    /// does.
-    pub fn let_go(&self) {
-        if self.source.spooled() {
-            self.viewer.release();
-            if let Some((decode, _)) = &self.decoding.decode {
-                decode.release();
-            }
+    /// Removes its spool files, and those of the capture Save wrote this from, as the process is
+    /// about to end: any thread that holds a source would keep its file past that. One that reads a
+    /// file has it open, and isn't waited for.
+    pub fn remove_spools(&self) {
+        let inputs = self.merged_so_far();
+        let sources = inputs.iter().map(|i| &i.source).chain([&self.source]);
+        for spool in sources.filter_map(Source::spool) {
+            let _ = std::fs::remove_file(spool);
         }
         if let Stage::Saved(saved) = &self.stage {
-            saved.again.let_go();
+            saved.again.remove_spools();
         }
     }
 

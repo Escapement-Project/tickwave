@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, BufWriter, Read, Write};
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -396,9 +396,9 @@ impl Http {
         &self.name
     }
 
-    /// Whether the server sent the file whole, into a spool file.
-    pub fn spooled(&self) -> bool {
-        self.whole.is_some()
+    /// The spool file, where the server sent the file whole.
+    pub fn whole(&self) -> Option<&Path> {
+        self.whole.as_ref().map(|spool| spool.path())
     }
 
     fn refused(&self, why: &str) -> HttpError {
