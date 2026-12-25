@@ -2359,8 +2359,11 @@ fn selected_names_the_item_and_a_step_goes_among_the_windows_items() {
     let selected = h.state().decode.selected(&h.state().decoded).unwrap();
     assert_eq!(selected.citation, "swd/transfer/377095057");
     assert_eq!(selected.kind, "transfer");
+    assert_eq!(selected.label, "Read DP 0x00: OK, 0x6BA02477");
     assert_eq!(selected.start, 377_094_557);
     assert_eq!(selected.end, Some(377_140_560));
+    let cited = |h: &Harness<'static, Stepped>| h.state().decode.cited(&h.state().decoded);
+    assert_eq!(cited(&h), Some(selected.citation));
     assert!(can(&h, Step::Next));
     step(&mut h, Step::Next);
     h.run_steps(2);
@@ -2376,6 +2379,7 @@ fn selected_names_the_item_and_a_step_goes_among_the_windows_items() {
     h.state_mut().decoded.panel.selected = None;
     h.step();
     assert_eq!(h.state().decode.selected(&h.state().decoded), None);
+    assert_eq!(cited(&h), None);
     assert!(!can(&h, Step::Next));
 }
 

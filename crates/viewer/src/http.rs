@@ -386,7 +386,6 @@ impl Http {
         Ok(http)
     }
 
-    #[cfg(test)]
     pub fn url(&self) -> &str {
         &self.url
     }

@@ -144,19 +144,46 @@ fn room<T>(n: usize) -> Result<Vec<T>, String> {
     Ok(v)
 }
 
-/// The codes in `count` codes' byte planes of `width` bytes each, as u64s, each code's bytes in
-/// place and the bytes above them zero.
+/// The codes in `count` codes' byte planes of `width` bytes each, at most 8, as u64s, each code's
+/// bytes in place and the bytes above them zero.
 fn from_planes(
     section: &[u8],
     count: usize,
     width: usize,
     from: usize,
 ) -> Result<Vec<u64>, String> {
+    // The codes taken together: enough that the compiler vectorises the loops over them, which it
+    // doesn't where it can unroll them, and few enough that they stay in the nearest cache.
+    const RUN: usize = 128;
     let mut codes = room(count - from)?;
-    codes.resize(count - from, 0u64);
-    for (plane, bytes) in section.chunks_exact(count.max(1)).take(width).enumerate() {
-        for (code, &b) in codes.iter_mut().zip(&bytes[from..]) {
-            *code |= u64::from(b) << (8 * plane);
+    // The planes two by two, each pair the codes' next 16 bits. A pair past `width` stays 0.
+    let mut pairs = [[0u16; RUN]; 4];
+    for at in (from..count).step_by(RUN) {
+        let n = (count - at).min(RUN);
+        for (p, pair) in pairs[..width.div_ceil(2)].iter_mut().enumerate() {
+            let plane = |p: usize| &section[p * count + at..][..n];
+            let low = plane(2 * p);
+            if 2 * p + 1 < width {
+                for ((c, &l), &h) in pair.iter_mut().zip(low).zip(plane(2 * p + 1)) {
+                    *c = u16::from_le_bytes([l, h]);
+                }
+            } else {
+                for (c, &l) in pair.iter_mut().zip(low) {
+                    *c = u16::from(l);
+                }
+            }
+        }
+        let [a, b, c, d] = &pairs;
+        let low = a[..n]
+            .iter()
+            .zip(b)
+            .map(|(&a, &b)| u32::from(a) | u32::from(b) << 16);
+        match width {
+            ..=2 => codes.extend(a[..n].iter().map(|&a| u64::from(a))),
+            3..=4 => codes.extend(low.map(u64::from)),
+            _ => codes.extend(low.zip(c).zip(d).map(|((low, &c), &d)| {
+                u64::from(low) | u64::from(u32::from(c) | u32::from(d) << 16) << 32
+            })),
         }
     }
     Ok(codes)
@@ -224,28 +251,44 @@ pub fn decode_from(
                     .collect(),
             )
         }
-        AnalogCoding::Int(int) => {
-            let width = int.planes();
-            let codes = from_planes(section, count, width, from)?;
-            if int.signed {
-                // Sign-extended from the top stored bit, then held to the coding's bits.
-                let spare = 64 - 8 * width as u32;
-                let codes: Vec<i64> = codes
-                    .into_iter()
-                    .map(|c| ((c << spare) as i64) >> spare)
-                    .collect();
-                if let Some(c) = codes.iter().find(|&&c| !int.holds(i128::from(c))) {
-                    return Err(format!("code {c} lies outside {} signed bits", int.bits));
-                }
-                Values::I64(codes)
-            } else {
-                if let Some(c) = codes.iter().find(|&&c| !int.holds(i128::from(c))) {
-                    return Err(format!("code {c} is wider than {} bits", int.bits));
-                }
-                Values::U64(codes)
-            }
-        }
+        AnalogCoding::Int(int) => whole_numbers(section, count, int, from)?,
     })
+}
+
+/// `decode_from` where the samples are whole numbers.
+fn whole_numbers(
+    section: &[u8],
+    count: usize,
+    int: IntCoding,
+    from: usize,
+) -> Result<Values, String> {
+    let width = int.planes();
+    let codes = from_planes(section, count, width, from)?;
+    if int.signed {
+        // Sign-extended from the top stored bit, then held to the coding's bits.
+        let spare = 64 - 8 * width as u32;
+        let codes: Vec<i64> = codes
+            .into_iter()
+            .map(|c| ((c << spare) as i64) >> spare)
+            .collect();
+        // A code its bits hold has the sign bit's value in every bit above them, so
+        // with a negative one's bits turned over none is set from the top bit up.
+        let all = codes.iter().fold(0, |a, &c| a | (c ^ (c >> 63)));
+        if all >> (int.bits - 1) != 0
+            && let Some(c) = codes.iter().find(|&&c| !int.holds(i128::from(c)))
+        {
+            return Err(format!("code {c} lies outside {} signed bits", int.bits));
+        }
+        Ok(Values::I64(codes))
+    } else {
+        let all = codes.iter().fold(0, |a, &c| a | c);
+        if all.checked_shr(u32::from(int.bits)).unwrap_or(0) != 0
+            && let Some(c) = codes.iter().find(|&&c| !int.holds(i128::from(c)))
+        {
+            return Err(format!("code {c} is wider than {} bits", int.bits));
+        }
+        Ok(Values::U64(codes))
+    }
 }
 
 /// How a derived channel's samples follow from its operands' (FORMAT.md, "Derived channels"):
@@ -1126,5 +1169,67 @@ mod tests {
                 Err(NOT_INT.to_owned())
             );
         }
+    }
+
+    /// Codes of every width, signed and not, from any of them on, and some their bits don't hold:
+    /// each as its own bytes give it.
+    #[test]
+    fn codes_read_together_are_those_read_one_by_one() {
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let (mut read, mut refused) = (0, 0);
+        for round in 0..12_800u32 {
+            let (bits, signed) = ((round / 2 % 64) as u8 + 1, round % 2 == 1);
+            let coding = IntCoding::new(bits, signed);
+            let width = coding.planes();
+            let count = (next() % 400) as usize;
+            let from = match next() % 3 {
+                0 => (next() % (count as u64 + 1)) as usize,
+                _ => 0,
+            };
+            // Inside the coding's range, but in one round of four for a code or so in its bytes.
+            let stray = next() % 4 == 0;
+            let codes: Vec<u64> = (0..count)
+                .map(|_| match stray && next() % 100 == 0 {
+                    true => next(),
+                    false if signed => ((next() as i64) >> (64 - bits)) as u64,
+                    false => next() >> (64 - bits),
+                })
+                .collect();
+            let section: Vec<u8> = (0..width)
+                .flat_map(|p| codes.iter().map(move |c| c.to_le_bytes()[p]))
+                .collect();
+            // Each code from its own stored bytes, extended by its sign where it has one.
+            let one = |i: usize| {
+                let mut bytes = [0; 16];
+                for p in 0..width {
+                    bytes[p] = section[p * count + i];
+                }
+                if signed && bytes[width - 1] >= 0x80 {
+                    bytes[width..].fill(0xff);
+                }
+                i128::from_le_bytes(bytes)
+            };
+            let want: Vec<i128> = (from..count).map(one).collect();
+            let got = decode_from(&section, count, AnalogCoding::Int(coding), from);
+            match want.iter().find(|&&c| !coding.holds(c)) {
+                Some(c) => {
+                    let why = got.unwrap_err();
+                    assert!(why.starts_with(&format!("code {c} ")), "{c}: {why}");
+                    refused += 1;
+                }
+                None => {
+                    let got: Vec<i128> = got.unwrap().iter().map(int_of).collect();
+                    assert_eq!(got, want, "{bits} bits, signed {signed}, {from}..{count}");
+                    read += 1;
+                }
+            }
+        }
+        assert!(read > 5000 && refused > 1000, "{read} read, {refused} not");
     }
 }

@@ -23,15 +23,18 @@ flowchart BT
     decoders["decoders<br/>SWD, JTAG, cJTAG, UART, I2C, SMBus, SPI, ..."] --> decode
     present["present<br/>what is said of decoded items"] --> decode
     desktop["desktop<br/>the project's look for its apps"] --> files
+    viewing["viewing<br/>what an open viewer shows"] --> view
     egui["egui<br/>native renderer"] --> present
     egui --> desktop
     render["render<br/>SVG and PNG"] --> present
     viewer["viewer<br/>desktop app"] --> egui
     viewer --> import
     viewer --> decoders
+    viewer --> viewing
     cli["cli<br/>the tickwave program"] --> import
     cli --> render
     cli --> decoders
+    cli --> viewing
     wasm["wasm"] --> view
     convertwasm["convert-wasm"] --> import
     convertwasm --> present
@@ -54,6 +57,9 @@ flowchart BT
   and how crowded a zoomed-out track looks. It draws nothing either.
 - **`egui`**, **`render`** and **`viewer`** draw. `egui` is a library that other programs embed.
   `viewer` is the app around it, with files, the annotation editor and saving.
+- **`viewing`** is what an open viewer tells a program that asks what it shows, and the local socket
+  that crosses. `viewer` and `tickwave open` answer, and `tickwave viewing` asks. A page answers its
+  `tickwave open` over a WebSocket (`site/viewing.ts`).
 - **`wasm`**, **`convert-wasm`** and **`decode-wasm`** are thin layers that give the browser the
   crates beneath them.
 

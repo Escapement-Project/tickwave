@@ -33,7 +33,7 @@ pub use walk::Walked;
 
 use crate::{Density, Labels, Reach, condition, time};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
-use escapement_tickwave_decode::record::{At, Reading};
+use escapement_tickwave_decode::record::Reading;
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Decimal, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId,
     PortDecl, ReadError, RunId, Schema, Setting, SettingDecl, SettingId, SettingType, Span,
@@ -783,7 +783,14 @@ impl Running {
 
     /// Why each analysis of the recipe that isn't bound was left out, as a check names it.
     pub fn left_out(&self) -> impl Iterator<Item = &str> {
-        self.left_out.iter().map(|(_, why)| why.as_str())
+        self.left_out_each().map(|(_, why)| why)
+    }
+
+    /// As `left_out`, each with its analysis's id.
+    pub fn left_out_each(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.left_out
+            .iter()
+            .map(|(a, why)| (a.id.as_str(), why.as_str()))
     }
 
     /// Whether table `a` was left out as it is.
@@ -1872,18 +1879,28 @@ impl Running {
     /// Derives `span` of wire analysis lane `root`'s chain from the record's latest checkpoint
     /// before its start, or from the chain's start where it is held there; None where neither gives
     /// it. A checkpoint that doesn't restore leaves the chain without the record's, its pass going
-    /// on from its start.
+    /// on from its start. A read that fails says nothing of the record: the pass goes on too, for
+    /// what is derived meanwhile, and the next derive reads the checkpoint again.
     fn derive_kept(&mut self, root: usize, span: Span) -> Result<Option<Derived>, NotYet> {
         let id = self.lanes[root].id;
-        let Record::Read { reading, .. } = &self.record else {
+        let Record::Read { place, reading, .. } = &self.record else {
             return Ok(None);
         };
         let derived = match reading.latest_at(id, span.start) {
-            Some(at) => match self.checkpoint_frame(at) {
-                Ok(frame) => (reading.derive(&mut self.host, id, span, at, &frame))
-                    .map_err(|e| e.to_string()),
-                Err(NotYet::Failed(why)) => Err(why),
-                Err(NotYet::Unread) => return Err(NotYet::Unread),
+            Some(at) => match reading.opened.frame_at(at.frame) {
+                Some((offset, len)) => {
+                    let frame = match self.frame(place.offset.saturating_add(offset), len) {
+                        Ok(frame) => frame,
+                        Err(NotYet::Unread) => return Err(NotYet::Unread),
+                        Err(NotYet::Failed(why)) => {
+                            let _ = self.host.hold(id, false);
+                            return Err(NotYet::Failed(why));
+                        }
+                    };
+                    (reading.derive(&mut self.host, id, span, at, &frame))
+                        .map_err(|e| e.to_string())
+                }
+                None => Err("its head lists a frame the record lacks".to_owned()),
             },
             None if self.host.held(id) => (self.host.checkpoint(id))
                 .and_then(|start| self.host.derive_from(id, span, &start))
@@ -1894,18 +1911,9 @@ impl Running {
             self.broken
                 .insert(self.host.name(id).to_owned(), why.clone());
             let _ = self.host.hold(id, false);
+            self.end_cited_derives(root);
             NotYet::Failed(why)
         })
-    }
-
-    /// The bytes of the record's frame that holds checkpoint `at`.
-    fn checkpoint_frame(&self, at: At) -> Result<Arc<[u8]>, NotYet> {
-        let Record::Read { place, reading, .. } = &self.record else {
-            unreachable!("the record gave the checkpoint");
-        };
-        let (offset, len) = (reading.opened.frame_at(at.frame))
-            .ok_or_else(|| "its head lists a frame the record lacks".to_owned())?;
-        self.frame(place.offset.saturating_add(offset), len)
     }
 
     /// After a step: the tally of what each forward run closed, and each chain's density; a
@@ -2341,9 +2349,12 @@ fn give(a: &mut recipe::Analysis, def: &Definition, port: &str, c: &str) {
 }
 
 /// Each wire decoder's clock port of `on` that has no channel on `busy`, where no other port of
-/// its table is on it.
+/// its table is on it. A table that reads another's items has no use for one.
 fn clocks_on(on: &mut Recipe, registry: &Registry, busy: &str) {
-    for a in &mut on.analyses {
+    let on_wires = |a: &&mut recipe::Analysis| {
+        !(a.inputs.iter()).any(|(_, i)| matches!(i, recipe::Input::Analysis(_)))
+    };
+    for a in on.analyses.iter_mut().filter(on_wires) {
         let Some(def) = registry.find(&a.decoder, a.version).map(|e| e.definition()) else {
             continue;
         };
@@ -3579,6 +3590,10 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
         let on = |channels: &[(&str, u64)]| started(&uart, channels);
         assert_eq!(on(&[("top.TX", 9), ("D1", 9)]), ["line=top.TX", "line=D1"]);
         assert_eq!(on(&[("D0", 9)]), ["line=D0"], "not both on one channel");
+        // JTAG has a clock port of its own, which stays empty where it reads cJTAG.
+        let cjtag = preset("cJTAG, JTAG, JTAG-DP, ADIv5, MEM-AP");
+        let on = |channels: &[(&str, u64)]| started(&cjtag, channels);
+        assert_eq!(on(&[("D0", 9), ("D1", 90)]), ["TCKC=D1", "TMSC=D0"]);
     }
 
     /// Two silent lines on a timeline of these ticks.

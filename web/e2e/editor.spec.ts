@@ -208,6 +208,51 @@ test("a note the editor takes after the reader has moved on leaves the focus whe
   expect(await handed(view)).toContain('label = "A burst of clocks, then"');
 });
 
+test("changes pressed one straight after another are all made, each to the note it was pressed on", async ({ page }) => {
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await page.locator("#edit").click();
+  await page.locator("#notes .pick").filter({ hasText: /^attach / }).click();
+  await page.locator("#note-label").fill("Attaching, in short");
+  // first-wait goes past attach, which the form is on, then line-reset.
+  await page.evaluate(() => {
+    document.getElementById("note-apply")!.click();
+    const down = document.querySelector<HTMLElement>('[aria-label="Move down: first-wait"]')!;
+    down.click();
+    down.click();
+  });
+  const ids = async () => [...((await handed(view)) ?? "").matchAll(/^id = "(.*)"$/gm)].slice(0, 4).map((m) => m[1]);
+  await expect.poll(ids).toEqual(["attach", "line-reset", "first-wait", "jtag-to-swd"]);
+  const attach = async () => (await handed(view))!.split("[[annotation]]").find((t) => t.includes('id = "attach"'));
+  expect(await attach()).toContain('label = "Attaching, in short"');
+  // The form is still on its note.
+  await page.locator("#note-label").fill("Attaching");
+  await page.locator("#note-apply").click();
+  await expect.poll(attach).toContain('label = "Attaching"\n');
+  await expect(page.locator("#note-problem")).toBeHidden();
+});
+
+test("Add pressed twice adds one annotation, and refuses nothing", async ({ page }) => {
+  await page.goto(IDENTIFY);
+  const view = await viewReady(page);
+  await page.locator("#edit").click();
+  await select(page, view, 0.3, 0.6);
+  await expect(page.locator("#notes li")).not.toHaveCount(0);
+  const notes = await page.locator("#notes li").count();
+  await page.getByRole("button", { name: "New annotation" }).click();
+  await page.locator("#note-label").fill("Pressed twice");
+  await page.locator("#note-apply").evaluate((b) => {
+    (b as HTMLElement).click();
+    (b as HTMLElement).click();
+    // Another change after them: once it's made, so are they.
+    document.querySelector<HTMLElement>('[aria-label="Move down: first-wait"]')!.click();
+  });
+  await expect.poll(async () => (await handed(view))!.indexOf('"first-wait"') > (await handed(view))!.indexOf('"attach"')).toBe(true);
+  await expect(page.locator("#notes li")).toHaveCount(notes + 1);
+  await expect(page.locator("#note-problem")).toBeHidden();
+  await expect(page.locator("#note-apply")).toHaveAccessibleName("Apply");
+});
+
 test("on a recording with no sidecar, the lane the editor adds takes a click as a row does, placing cursor A, and the state says the new sidecar isn't saved yet until its first save", async ({ page }) => {
   await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave`);
   const view = await viewReady(page);
@@ -604,3 +649,22 @@ test("a note's channels are one list filtered as typed, its measure one dropdown
   expect(await menuItems(body, "note").evaluateAll((es) => es.map((e) => e.getAttribute("aria-disabled")))).toEqual([null, "true", null]);
   await page.keyboard.press("Escape");
 });
+
+for (const width of [390, 1280]) {
+  test(`at ${width} px a note's name in the list keeps room for its words, and its times go under it`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(IDENTIFY);
+    await viewReady(page);
+    await page.locator("#edit").click();
+    await expect(page.locator("#notes .move").nth(1)).toBeVisible();
+    const cramped = await page.locator("#notes li").evaluateAll((all) =>
+      all.filter((li) => {
+        const box = (of: string) => li.querySelector(of)?.getBoundingClientRect();
+        const [pick, what, when, move] = [box(".pick")!, box(".what")!, box(".when")!, box(".move")];
+        const row = li.getBoundingClientRect();
+        return what.width < 120 || when.right > pick.right + 0.5 || row.height > pick.height + 1 || (move && move.width < 24);
+      }).length,
+    );
+    expect(cramped).toBe(0);
+  });
+}

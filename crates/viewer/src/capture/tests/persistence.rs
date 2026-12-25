@@ -28,7 +28,7 @@ fn tabled_sidecar(dir: &Path, more: &str) -> PathBuf {
 }
 
 /// The overlaid fixture opened with `tabled_sidecar`, on a screen 1400 by 900.
-fn tabled(dir: &Path) -> Scene {
+pub(super) fn tabled(dir: &Path) -> Scene {
     let sidecar = tabled_sidecar(dir, "");
     Scene::open(
         fixture("overlaid.tickwave"),
@@ -43,7 +43,7 @@ fn drawn_text(texts: &[(String, egui::Rect)], text: &str) -> Option<egui::Rect> 
 }
 
 /// Whole frames until the persistence view's fold is complete.
-fn folded_whole(scene: &mut Scene) -> Folded {
+pub(super) fn folded_whole(scene: &mut Scene) -> Folded {
     scene.until("the fold complete", |s| {
         s.folding.folded.as_ref().is_some_and(|f| f.complete)
     });

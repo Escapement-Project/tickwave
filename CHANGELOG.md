@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Share on the Open page gives a link to the stretch on screen. It gave the address the page was
+opened with.
+
 `tickwave convert csv` converts a table of text with a column of times, as oscilloscopes, Logic 2
 and many other tools export. A column of 0s, 1s and Xs is a digital channel, and one of other
 numbers at even times an analog channel, with its values as they're written. A table that can't be
@@ -33,6 +36,12 @@ on them.
 In the native viewer, digital rows share the height that's left over, up to 84 px each, and a row's
 wave grows with it, where it stayed small in a tall row. For Rust hosts, `Graph::lanes_fill` gives
 the lanes a height to grow into.
+
+`tickwave viewing` tells a program on your computer, such as a coding agent, what the viewer you
+have open shows, in the native viewer and on the pages of `tickwave open`. It gives the recording,
+the window, what you selected, the cursors, the channels, and the decoders with the settings they
+run with, saved or not, as tables that `tickwave decode --recipe` takes. It only reads. Once a
+program has asked, an eye on the viewer's toolbar says so.
 
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
@@ -244,6 +253,26 @@ the names have more room, up to two fifths of the width, so an overlaid row's ke
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
 
+On a phone, a note's name in the Open page's list of notes keeps room for its words, and its times go
+under it. The names ran one letter to a line.
+
+A page with a view on it starts a little sooner. A chart whose file can't be read names the file, as a
+view does, and on a page that sets no `--font-text` its axes take the page's font.
+
+On the command line, `-d cjtag -d jtag` decodes JTAG over cJTAG. It was refused, as JTAG was given a
+clock channel of its own.
+
+`tickwave merge` and both viewers say how many decoders, overlays and persistence views of each
+recording a merge leaves out.
+
+`tickwave render` refuses a `--window` that holds none of the recording, where it drew an empty
+picture. A channel name that a VCD or CSV file doesn't have is refused with the names it has. Give a
+command a Logic 2 `.sal` file, and it says how to export one that tickwave reads. `--level` takes 1
+to 22.
+
+In the native viewer, the decoders you add to a merge before you save it go into the recording Save
+writes. They were lost, and nothing said so.
+
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.
 
@@ -251,9 +280,21 @@ A decode goes on by itself after a read fails, in both viewers. It tries again e
 and says why until then. Before, one failed read stopped it until you changed something. In the
 native viewer, a slow server no longer holds up the window while it decodes.
 
+In the native viewer, a problem that doesn't fit the toolbar shows whole in a box under it, with
+Repair a copy… where that helps, until you press Dismiss. It was cut to "…", and the button could lie
+past the window's edge. The count of notes that have no room keeps all its digits.
+
 In the native viewer, a channel that doesn't read no longer stops the decoders on other channels, and
 the message names the decoder. A read that fails as a recording opens no longer loses its decode
 record or its references to decoded items, and a persistence view starts again by itself.
+
+On a page, a decoder whose channel can't be read for a while no longer holds up the others, or other
+views of the recording, and the decode record stays in use. Remove that decoder, and its reads stop.
+A view taken off the page frees its decode after ten seconds, and shows what it did when it comes
+back.
+
+On the Open page, Save has every change you made before pressing it, and quick changes to notes are
+all kept. A List filled while its view was hidden shows all its rows.
 
 Pressing Remove twice in a row removes that decoder alone. It could remove the next one too, or stop
 decoding on the page. A stretch ahead of the decode fills in once the decode reaches it, and the List
@@ -808,6 +849,10 @@ A conversion, a merge, a `repair` or a `recut` says in one line what it made: ho
 long, and the file's size. No command's lines have the time, `INFO` and the program's name in front,
 and a line that warns starts with "Warning:". `-v` or `--verbose` puts them back, and adds the
 blocks, the content id and how long it took. Standard output is as it was.
+
+Long digital channels read faster, in both viewers and on the command line. In the native viewer and
+on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an
+analog channel drawn as a line.
 
 ## v0.3.0
 

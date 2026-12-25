@@ -20,8 +20,8 @@ toml = "1.2.1"
 tracing = "0.1.44"
 tracing-indicatif = "0.3.14"
 tracing-subscriber = "0.3.23"
-axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
-tokio = { version = "1.54.1", features = ["rt", "net"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "ws"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt", "sync", "time"] }
 tower-http = { version = "0.7.1", features = ["fs"] }
 webbrowser = "1.2.7"
 getrandom = "0.4.3"
@@ -32,6 +32,7 @@ http-body-util = "0.1.5"
 escapement-tickwave-decode = { version = "0.3.0", path = "../decode", features = ["record"] }
 escapement-tickwave-decoders = { version = "0.3.0", path = "../decoders", features = ["recipe"] }
 escapement-tickwave-view = { version = "0.3.0", path = "../view" }
+escapement-tickwave-viewing = { version = "0.3.0", path = "../viewing" }
 escapement-tickwave-render = { version = "0.3.0", path = "../render" }
 tempfile = "3.27.0"
 escapement-tickwave-present = { version = "0.3.0", path = "../present" }
@@ -52,4 +53,7 @@ path = "src/main.rs"
 viewer = ["dep:rust-embed"]
 
 [dev-dependencies]
+futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
+# A page's end of its WebSocket, in the version axum's `ws` brings.
+tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["connect"] }
 tower = { version = "0.5.3", features = ["util"] }

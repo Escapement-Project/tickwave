@@ -56,6 +56,10 @@ interface Asked {
   readonly drawn: boolean;
 }
 
+/** Whether `a` asks for `window`, whose ends can lie between ticks. */
+const asksFor = (a: Asked, window: { start: number; end: number }): boolean =>
+  Math.floor(window.start) === Math.floor(a.window.start) && Math.ceil(window.end) === Math.ceil(a.window.end);
+
 /** The recording a view reads, as the decode worker takes it: a local file, or a URL, with the
  * viewer's copy of its end where the page has one. */
 export type DecodeTarget = { readonly url: string; readonly tail?: FileTail } | { readonly file: File };
@@ -156,8 +160,14 @@ export class ViewDecode {
     return this.#decoding;
   }
 
+  /** The analyses as bound; null before the bind, and once closed. */
   get bound(): Bound | null {
-    return this.#bound;
+    return this.#closed ? null : this.#bound;
+  }
+
+  /** Whether `close` let it go: it says what it last held, and asks for nothing more. */
+  get closed(): boolean {
+    return this.#closed;
   }
 
   /** The analyses as last told: as bound, then as the record's use of them changes. */
@@ -393,9 +403,15 @@ export class ViewDecode {
     const a = this.#answered;
     if (this.#changes) return false;
     if (!this.#analyses?.analyses.length) return true;
-    if (this.#awaitingRedraw || this.#asking || !a) return false;
-    if (Math.floor(window.start) !== Math.floor(a.window.start) || Math.ceil(window.end) !== Math.ceil(a.window.end)) return false;
+    if (this.#awaitingRedraw || this.#asking || !a || !asksFor(a, window)) return false;
     return this.#answers.every((x) => x === null || !x.lane.deriving);
+  }
+
+  /** Whether analysis `k`'s track holds its answer for `window`, whatever the others wait for. */
+  holds(k: number, window: { start: number; end: number }): boolean {
+    const [a, own] = [this.#answered, this.#answers[k]];
+    // One that hasn't taken the window yet still has the columns of the window it draws.
+    return !this.#changes && !!a && !!own && asksFor(a, window) && own.columns === a.columns && !own.lane.deriving;
   }
 
   /** The paint over the window last answered of each channel the decode paints, by channel: each

@@ -1428,8 +1428,10 @@ fn value_rows(range: ValueRange, height: usize, lo: f64, hi: f64) -> Option<Rang
     if top.is_nan() || bottom.is_nan() || bottom < 0.0 || top > h {
         return None;
     }
-    let first = (top.max(0.0).floor() as usize).min(height - 1);
-    let last = (bottom.min(h).floor() as usize).min(height - 1);
+    // Neither is below 0 here, so the cast rounds down. `floor` would be a call on x86-64, whose
+    // baseline has no instruction for it.
+    let first = (top.max(0.0) as usize).min(height - 1);
+    let last = (bottom.min(h) as usize).min(height - 1);
     Some(first..last + 1)
 }
 

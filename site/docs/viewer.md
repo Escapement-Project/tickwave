@@ -38,6 +38,12 @@ Add… takes another capture or recording from this computer, to merge with one 
 one time axis. You line them up with each other by hand
 ([Converting in a browser](converter.md#converting-in-a-browser)).
 
+On a page that `tickwave open` serves, a program on your computer, such as a coding agent, can ask
+what the view shows with `tickwave viewing` ([Reading what a viewer
+shows](converter.md#reading-what-a-viewer-shows)). It can't change anything here. From the first time
+one asks, an eye stays beside Edit annotations until you close the page, and Details says
+when it was last read. A page on a website tells no program anything.
+
 If a recording won't open, the page says why, and
 [When a recording won't open or convert](#when-a-recording-wont-open-or-convert) goes through each
 case.
