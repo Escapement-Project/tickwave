@@ -768,7 +768,7 @@ export class Opened implements Tenant {
   /** Reads pairs `n` on, for `ms` or to their end, and gives what is read so far. The next stretch's
    * bytes are asked for while one is read. */
   async pairsOn(n: number, signal?: AbortSignal, ms = 80): Promise<PairsRead> {
-    const p = this.#reading(n);
+    const p = this.#pairsOf(n);
     const fetch = (k: number) => this.#ask(() => this.#rec.fetchPairs(p.pairs, k), signal);
     const until = performance.now() + ms;
     for (let done = false; !done; ) {
@@ -784,7 +784,7 @@ export class Opened implements Tenant {
   }
 
   pairsPast(n: number, floor: number, ceil: number): PairsPast | null {
-    return this.#rec.pairsPast(this.#reading(n).pairs, floor, ceil);
+    return this.#rec.pairsPast(this.#pairsOf(n).pairs, floor, ceil);
   }
 
   /** Lets pairs `n` go: with the collector, as a stretch may still be on its way to them. */
@@ -792,7 +792,7 @@ export class Opened implements Tenant {
     this.#pairs.delete(n);
   }
 
-  #reading(n: number) {
+  #pairsOf(n: number) {
     const p = this.#pairs.get(n);
     if (!p) throw new Error(`${this.#name}: no pairs ${n} are being read`);
     return p;
