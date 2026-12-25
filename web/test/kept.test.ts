@@ -60,7 +60,7 @@ const at = (i: number) => ({ start: i * 10, end: i * 10 + 100 });
 
 /** A view's decode, bound; and the key its requests carry. */
 async function bound(): Promise<{ d: Decode; key: string }> {
-  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)) });
+  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)), recovered: () => {} });
   await settle();
   const { key } = await reply("bind", { analyses, aliases: { markers: [], lines: [], annotations: [] }, progress: [], line: null });
   await d.ready;

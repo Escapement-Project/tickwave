@@ -271,9 +271,13 @@ export type DecodePush =
   | { push: "decoders"; key: string; analyses: Analyses }
   /** Window `gen` again, when what it draws changed after its answer. */
   | { push: "window"; key: string; gen: number; lanes: LaneAnswer[] }
-  /** A pass stopped: a read failed. The next request tries the read again. A fold stopped by a
-   * read is told so under its own key, and folds no more. */
-  | { push: "failed"; key: string; name: string; message: string }
+  /** The decode, a bind still out among them, or a fold, under its own key, can't go on. `again`: a
+   * read failed, and is made again until it lands (`recovered`), a request that waits for it
+   * meanwhile unanswered. Otherwise nothing steps the decode until the next request, and the fold
+   * folds no more. */
+  | { push: "failed"; key: string; name: string; message: string; again: boolean }
+  /** Every read `failed` told of with `again` has landed since, or is wanted no more. */
+  | { push: "recovered"; key: string }
   /** Fold `key`'s image as it grows, at most every 100 ms and once when it can go no further: its
    * grid's pixels shaded, transferred, null for a grid of none; and where it stands. */
   | ({ push: "persisted"; key: string; bitmap: ImageBitmap | null } & PersistState);

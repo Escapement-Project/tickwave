@@ -1129,7 +1129,7 @@ as a window decoded ahead of the pass gives it, pale and dashed, and that become
 same span once the pass resolves it. Where no window holds the item yet, or the decode holds none at
 the anchor, a note over the track says why, in the decode's words. The inset keeps one height
 through all of them. Where the decode fails to load, the inset lays out its rows, empty, and its
-notice says why.
+notice says why. While the decode's first reads fail, it waits for them, and its notice says why.
 
 With `persistence`, the inset shows that persistence view in place of its annotation, as a view
 shows it (above), and the annotation comes back once the attribute goes. The table's label, or its
@@ -1297,6 +1297,11 @@ change it can't place yet, the row draws it in the trace's colour, faded. A read
 not load" there, with the cause, and the stretch stays faded. The row asks again when the view next
 redraws, 3 s or more later, and the notice goes once the read lands. The notice says "Still loading"
 of a recording that takes as long to open, too.
+
+A decode's read from a server that fails puts its cause in the notice too. It goes out again every 3
+s until it lands, and the decode goes on from where it was, so the tracks, the pass and a
+persistence view's fold need nothing of the reader. Where the reads that open the decode fail, the
+rows draw without their tracks, which join them once those land.
 
 Each field of a role's look comes from the page's property where it sets one, then from the role's
 declaration. A colour neither gives comes from the role's place in the order of declarations: the

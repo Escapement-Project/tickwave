@@ -54,7 +54,7 @@ const [first, next] = [{ start: 0, end: 100 }, { start: 300, end: 400 }];
 const starts = (d: InstanceType<typeof ViewDecode>) => d.answers.map((a) => (a?.lane.items as { start: number }[] | undefined)?.[0]?.start ?? null);
 
 test("a lane pushed while the others still derive the window draws it at once, the others keeping what they drew, and the window stays asked for until its answer", async () => {
-  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)) });
+  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)), recovered: () => {} });
   await settle();
   const { key } = await reply("bind", { analyses, aliases: { markers: [], lines: [], annotations: [] }, progress: [], line: null });
   await d.ready;
@@ -78,7 +78,7 @@ test("a lane pushed while the others still derive the window draws it at once, t
 
 test("a pass whose decoder stopped is over: what waited for it goes on", async () => {
   let told = 0;
-  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)), decoders: () => told++ });
+  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)), recovered: () => {}, decoders: () => told++ });
   await settle();
   const pass = (over: boolean) => ({ settled: 50, finished: null, over, done: over ? null : 0.1, items: 3, pass: "" });
   const progress = (...p: unknown[]) => ({ push: "progress", key, progress: p, line: null, listing: null });

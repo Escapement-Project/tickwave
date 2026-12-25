@@ -69,32 +69,6 @@ function ask<T>(page: Page, name: string, method: string, ...args: unknown[]): P
   ) as Promise<T>;
 }
 
-/** Calls `method` and gives the error's name and message, or "answered". */
-function failing(page: Page, name: string, method: string, ...args: unknown[]): Promise<string> {
-  return page.evaluate(
-    ([name, method, args]) => {
-      const d = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.get(name) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
-      return d[method](...args).then(
-        () => "answered",
-        (e: Error) => `${e.name}: ${e.message}`,
-      );
-    },
-    [name, method, args] as const,
-  );
-}
-
-/** Binds and gives the error's name and message, or "bound". */
-function failingBind(page: Page, src: string, tables: Analysis[], options: BindOptions = {}): Promise<string> {
-  return page.evaluate(
-    ([src, tables, options]) =>
-      (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.bind("failing", src, tables, [], options).then(
-        () => "bound",
-        (e: Error) => `${e.name}: ${e.message}`,
-      ),
-    [src, tables, options] as const,
-  );
-}
-
 const pushes = (page: Page) => page.evaluate(() => (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.pushes as DecodePush[]);
 
 /** The aliases of the recording bound as `name`: `bound`, its bind's, with each push of those that
@@ -424,33 +398,91 @@ test("a server that ignores ranges sends the whole file once, and every read is 
   expect(whole.length).toBeLessThanOrEqual(2);
 });
 
-test("a read that fails or times out comes back as an error, and the worker goes on", async ({ page }) => {
+/** What the worker told of reads that failed, and each time they were over. */
+const told = async (page: Page) =>
+  (await pushes(page)).flatMap((p) => (p.push === "failed" ? [`${p.name}: ${p.message}${p.again ? "" : ", for good"}`] : p.push === "recovered" ? ["recovered"] : []));
+
+test("a read that fails or times out is told of and made again, what asked for it answered then", async ({ page }) => {
   await open(page);
-  const failed = tagged(LONG);
-  expect(await failingBind(page, `${failed.src}&after=0&fail=503`, WIRE)).toBe("TickwaveHttpError: swd-long.record.tickwave: HTTP 503");
   const probe = tagged(LONG);
   await bind(page, "probe", probe.src, WIRE);
   const n = (await log(probe.tag)).length;
-  const later = tagged(LONG);
-  await bind(page, "a", `${later.src}&after=${n}&fail=503`, WIRE);
-  expect(await failing(page, "a", "window", MIDDLE)).toBe("TickwaveHttpError: swd-long.record.tickwave: HTTP 503");
+  const flaky = tagged(LONG);
+  await bind(page, "a", `${flaky.src}&after=${n}&until=${n + 1}&fail=503`, WIRE);
+  expect((await ask<LaneAnswer[]>(page, "a", "window", MIDDLE))[0].items!.length).toBeGreaterThan(0);
+  expect(await told(page)).toEqual(["TickwaveHttpError: swd-long.record.tickwave: HTTP 503", "recovered"]);
   const slow = tagged(LONG);
-  await bind(page, "b", `${slow.src}&after=${n}&until=${n + 1}&stall=3000`, WIRE, [], { timeout: 500 });
-  expect(await failing(page, "b", "window", MIDDLE)).toMatch(/^TickwaveNetworkError: swd-long.record.tickwave: no answer/);
-  // The read that timed out is made again, and answered.
+  await bind(page, "b", `${slow.src}&after=${n}&until=${n + 1}&stall=4000`, WIRE, [], { timeout: 2000 });
   const lanes = await ask<LaneAnswer[]>(page, "b", "window", MIDDLE);
   expect([lanes[0].deriving, lanes[0].items!.length > 0]).toEqual([false, true]);
-  expect((await ask<LaneAnswer[]>(page, "probe", "window", MIDDLE))[0].items!.length).toBeGreaterThan(0);
+  expect((await told(page)).slice(2)).toEqual([expect.stringMatching(/^TickwaveNetworkError: swd-long.record.tickwave: no answer/), "recovered"]);
 });
 
-test("a recording whose open failed is opened afresh by the next bind", async ({ page }) => {
+test("a read whose answer stops part way, or whose connection closes there, is told of and made again", async ({ page }) => {
   await open(page);
-  // Its first read fails; every one after it is answered.
-  const { src } = tagged(LONG);
-  const flaky = `${src}&after=0&until=1&fail=503`;
-  expect(await failingBind(page, flaky, WIRE)).toBe("TickwaveHttpError: swd-long.record.tickwave: HTTP 503");
-  await bind(page, "a", flaky, WIRE);
+  const probe = tagged(LONG);
+  await bind(page, "probe", probe.src, WIRE);
+  const n = (await log(probe.tag)).length;
+  for (const [key, half] of [["stops", "half"], ["closes", "half=cut"]]) {
+    const from = (await told(page)).length;
+    await bind(page, key, `${tagged(LONG).src}&after=${n}&until=${n + 1}&${half}`, WIRE, [], { timeout: 2000 });
+    const lanes = await ask<LaneAnswer[]>(page, key, "window", MIDDLE);
+    expect([lanes[0].deriving, lanes[0].items!.length > 0], key).toEqual([false, true]);
+    expect((await told(page)).slice(from), key).toEqual([expect.stringMatching(/^TickwaveNetworkError: swd-long.record.tickwave: the answer stopped/), "recovered"]);
+  }
+});
+
+test("a bind whose reads fail opens its recording afresh until it can, and stops once it is let go", async ({ page }) => {
+  await open(page);
+  const flaky = tagged(LONG);
+  // The open's first read fails; every one after it is answered.
+  await bind(page, "a", `${flaky.src}&after=0&until=1&fail=503`, WIRE);
+  expect(await told(page)).toEqual(["TickwaveHttpError: swd-long.record.tickwave: HTTP 503", "recovered"]);
   expect((await ask<LaneAnswer[]>(page, "a", "window", MIDDLE))[0].items!.length).toBeGreaterThan(0);
+  const down = tagged(LONG);
+  const let_go = await page.evaluate(
+    async ([src, tables]) => {
+      const { tickwaveDecode: hold } = window as unknown as { tickwaveDecode: Hold };
+      const [n, stop] = [hold.pushes.length, new AbortController()];
+      const bound = hold.bind("b", src, tables, [], { signal: stop.signal }).then(
+        () => "bound",
+        (e: Error) => e.name,
+      );
+      while (hold.pushes.length === n) await new Promise((r) => setTimeout(r, 10));
+      stop.abort();
+      return bound;
+    },
+    [`${down.src}&after=0&fail=503`, WIRE] as const,
+  );
+  expect(let_go).toBe("AbortError");
+  const read = (await log(down.tag)).length;
+  await page.waitForTimeout(3500);
+  expect(await log(down.tag)).toHaveLength(read);
+});
+
+test("a change made while reads fail is answered at once, and its window once they are answered", async ({ page }) => {
+  await open(page);
+  const probe = tagged(LONG);
+  await bind(page, "probe", probe.src, []);
+  const { tag, src } = tagged(LONG);
+  await bind(page, "a", `${src}&after=${(await log(probe.tag)).length}&fail=503`, []);
+  await page.evaluate(
+    ([text, window_]) => {
+      const w = window as unknown as { tickwaveDecode: Hold; said: string[] };
+      const d = w.tickwaveDecode.get("a");
+      w.said = [];
+      void d.window(window_).then((l) => w.said.push(`window of ${l.length}`));
+      void d.setRecipe(text).then((a) => w.said.push(`${a.analyses.length} analysis`));
+      void d.window(window_).then((l) => w.said.push(`window of ${l.length}, ${l[0].items!.length > 0}`));
+    },
+    ['[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }', MIDDLE] as const,
+  );
+  const said = () => page.evaluate(() => (window as unknown as { said: string[] }).said);
+  await expect.poll(async () => (await told(page)).length).toBeGreaterThan(0);
+  expect(await said()).toEqual(["window of 0", "1 analysis"]);
+  await fetch(`http://127.0.0.1:8124/__up?tag=${tag}`);
+  await expect.poll(said, { timeout: 10_000 }).toEqual(["window of 0", "1 analysis", "window of 1, true"]);
+  await expect.poll(async () => (await told(page)).at(-1), { timeout: 10_000 }).toBe("recovered");
 });
 
 test("a bind aborted while its recording opens stops the open's reads, and the next bind opens it afresh", async ({ page }) => {

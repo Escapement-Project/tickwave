@@ -114,6 +114,8 @@ export interface DecodingHost {
   say(text: string): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
+  /** A problem `fail` told of has gone. */
+  recovered(message: string): void;
 }
 
 /** `v` as JSON with each object's keys in order, so tables that hold the same read the same. */
@@ -316,9 +318,15 @@ export class Decoding {
       aliased: () => {
         if (this.#decode === decode) this.aliased();
       },
-      failed: (e) => {
-        if (this.#decode === decode) this.#host.fail(e);
+      failed: (e, again) => {
+        if (this.#decode !== decode) return;
+        this.#host.fail(e);
+        // The rows wait for no bind whose reads fail: its tracks join them once it lands.
+        if (!again || !plot.decodeHeld) return;
+        plot.decodeHeld = false;
+        this.#host.layout(true);
       },
+      recovered: (message) => this.#host.recovered(message),
     }, { generators: d.generators, shape });
     this.#decode = decode;
     void decode.ready.then((bound) => {

@@ -464,6 +464,7 @@ export class TickwaveView extends TickwaveElement {
       say: (text) => this.#say(text),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
+      recovered: (m) => this.forgetProblem(m),
     });
     const trackUnder = (on: { readonly analysis: number } | null) => {
       const track = on && this.#plot.layout?.decoded.find((r) => r.analysis === on.analysis);
@@ -551,6 +552,7 @@ export class TickwaveView extends TickwaveElement {
       hint: () => this.#hint(),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
+      recovered: (m) => this.forgetProblem(m),
     });
     this.#resize = new ResizeObserver(() => this.#sized());
     const on = (sel: string, f: () => void) => this.root.querySelector(sel)!.addEventListener("click", f);

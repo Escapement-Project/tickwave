@@ -146,6 +146,8 @@ export class Decoding {
       return (d = new Decoding(key, bound));
     } catch (e) {
       listeners.delete(key);
+      // Its answer may have crossed the abort.
+      if (signal?.aborted && worker) void call({ op: "close", key }).catch(() => {});
       throw e;
     }
   }
@@ -258,8 +260,9 @@ export class Decoding {
   }
 }
 
-/** What a fold pushes: its image as it grows, or the read that stopped it. */
-export type FoldPush = Extract<DecodePush, { push: "persisted" } | { push: "failed" }>;
+/** What a fold pushes: its image as it grows, and the reads that fail and land again, or what
+ * stopped it. */
+export type FoldPush = Extract<DecodePush, { push: "persisted" | "failed" | "recovered" }>;
 
 /** A persistence view's fold, in the decode worker beside the recording's decode. */
 export class Persisting {
@@ -284,7 +287,7 @@ export class Persisting {
   ): Promise<Persisting> {
     const key = `persisting-${nextKey++}`;
     listeners.set(key, (p) => {
-      if (p.push === "persisted" || p.push === "failed") onPush(p);
+      if (p.push === "persisted" || p.push === "failed" || p.push === "recovered") onPush(p);
     });
     const { signal, ...rest } = options;
     try {
@@ -292,6 +295,7 @@ export class Persisting {
       return new Persisting(key);
     } catch (e) {
       listeners.delete(key);
+      if (signal?.aborted && worker) void call({ op: "persistStop", key }).catch(() => {});
       throw e;
     }
   }

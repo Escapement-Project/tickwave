@@ -109,6 +109,11 @@ pub struct Session {
     indexes: Vec<Index>,
     /// The window last asked for, and the columns to count it in.
     asked: Option<(Asked, Columns)>,
+    /// The analyses changed since, and the window is still to be asked of them, by the next step
+    /// where a read for it failed.
+    owed: bool,
+    /// A step drew something before it failed, which the next one's `changed` tells.
+    changed: bool,
     /// The least width a sequence's cell takes for its value to show, in points (`Window::bit`).
     bit: f64,
     /// The List's reading of the span it decodes for itself: its analysis's place, and its store
@@ -241,6 +246,8 @@ impl Session {
             running,
             indexes: vec![],
             asked: None,
+            owed: false,
+            changed: false,
             bit: BIT,
             listed: None,
             looking: None,
@@ -587,7 +594,10 @@ impl Session {
         }
         match afresh {
             Some(to) => self.afresh(to),
-            None => self.ask_again(),
+            None => {
+                self.ask_again();
+                Ok(())
+            }
         }
     }
 
@@ -614,7 +624,8 @@ impl Session {
         self.listed = None;
         self.kept.clear();
         self.look();
-        self.ask_again()
+        self.ask_again();
+        Ok(())
     }
 
     /// Reads the recording with each of `shape`'s channels moved and trimmed, in place of the shape
@@ -763,6 +774,7 @@ impl Session {
             }
         });
         self.running.ask(&asked)?;
+        self.owed = false;
         self.asked = Some((asked, columns));
         self.drawn = w.drawn;
         self.bit = w.bit.filter(|b| b.is_finite() && *b > 0.0).unwrap_or(BIT);
@@ -821,14 +833,27 @@ impl Session {
 
     /// Steps the host while `more` says to and it has work, taking in what each step closed; then
     /// the panel's indexes read on. `ran` while the host had work; `changed` where a window chain
-    /// was drawn in place of another or a cited marker changed.
+    /// was drawn in place of another or a cited marker changed. One that fails on a read can be
+    /// called again, and goes on from there.
     pub fn step(&mut self, more: &mut dyn FnMut() -> bool) -> Result<Json, String> {
-        let (mut ran, mut changed) = (false, false);
-        let mut idle = false;
+        self.ask_owed()?;
+        let mut ran = false;
+        let (mut idle, mut failed) = (false, false);
         loop {
-            let did = self.running.host.step().map_err(|e| e.to_string())?;
+            let did = match self.running.host.step() {
+                Ok(did) => did,
+                // A pass's read, which the window's chains don't wait for: they have the next turns,
+                // and where theirs fail too, or none is left, nothing goes on without it.
+                Err(e) => {
+                    if std::mem::replace(&mut failed, true) || !self.deriving() {
+                        return Err(e.to_string());
+                    }
+                    continue;
+                }
+            };
+            failed = false;
             let moved = self.running.after_step();
-            changed |= moved;
+            self.changed |= moved;
             ran |= did;
             // A step with no work may have started some: the aliases' derives, which the bind
             // leaves to the first step, or a find's next piece, which waited for a window's.
@@ -842,6 +867,7 @@ impl Session {
         let listing = self.running.listed() == Some(Listing::Listed)
             && self.listed.as_ref().is_some_and(|(_, i)| !i.current());
         let reading = self.indexes.iter().any(|i| !i.current()) || listing;
+        let changed = std::mem::take(&mut self.changed);
         Ok(json!({"ran": ran, "changed": changed, "reading": reading}))
     }
 
@@ -1238,7 +1264,7 @@ impl Session {
 
     /// Whether analysis `k` still waits on a chain deriving a span that holds `w`.
     fn deriving_lane(&self, k: usize, w: &Range<i64>) -> bool {
-        self.running.deriving(k, w)
+        self.owed || self.running.deriving(k, w)
     }
 
     /// Item `key` of analysis `a` in full, as the Selected tab shows it; null where the store
@@ -1801,18 +1827,25 @@ impl Session {
         if let Some(without) = removed {
             return self.afresh(without);
         }
-        self.ask_again()
+        self.ask_again();
+        Ok(())
     }
 
-    /// Asks again for the window asked last, so `answer` gives it as a change leaves it; and keeps
-    /// the record's bytes the decode now reads. A find starts over with the decode it reads.
-    fn ask_again(&mut self) -> Result<(), String> {
+    /// Asks again for the window asked last, so `answer` gives it as a change leaves it, at the
+    /// next step where that fails; and keeps the record's bytes the decode now reads. A find starts
+    /// over with the decode it reads.
+    fn ask_again(&mut self) {
         self.looked += 1;
-        if let Some((asked, _)) = &self.asked {
-            let asked = asked.clone();
-            self.running.ask(&asked)?;
-        }
+        self.owed = true;
+        let _ = self.ask_owed();
         self.keep_record();
+    }
+
+    fn ask_owed(&mut self) -> Result<(), String> {
+        if let (true, Some((asked, _))) = (self.owed, &self.asked) {
+            self.running.ask(asked)?;
+        }
+        self.owed = false;
         Ok(())
     }
 }

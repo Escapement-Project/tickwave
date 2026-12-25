@@ -2668,6 +2668,57 @@ fn a_read_that_fails_comes_back_as_an_error() {
     assert!(e.contains("503"), "{e}");
 }
 
+/// The worker draws a window again where a step says it changed: a step that drew it and then failed
+/// on a pass's read leaves that to the next.
+#[test]
+fn a_window_drawn_by_a_step_that_then_fails_is_told_by_the_next() {
+    let (served, held) = served(synthetic(2000, true));
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.);
+    let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+    // Its blocks held, as the worker fetches them ahead, and none of the pass's.
+    loop {
+        let plan = s.plan(&w).unwrap();
+        for r in plan["ranges"].as_array().unwrap() {
+            let (at, len) = (r[0].as_u64().unwrap(), r[1].as_u64().unwrap());
+            held.add(at, served.bytes[at as usize..(at + len) as usize].to_vec());
+        }
+        if plan["ready"] == true {
+            break;
+        }
+    }
+    s.window(&w).unwrap();
+    assert!(s.deriving());
+    served.fail.store(true, Ordering::Relaxed);
+    s.step(&mut || true).unwrap_err();
+    assert!(!s.deriving());
+    served.fail.store(false, Ordering::Relaxed);
+    assert_eq!(s.step(&mut || false).unwrap()["changed"], true);
+}
+
+/// A change is made or refused whole: where only the window's own read fails, the change is made,
+/// the window is still deriving, and the steps ask for it again.
+#[test]
+fn a_change_whose_window_cant_be_read_is_made_and_the_steps_ask_again() {
+    let (served, held) = served(synthetic_recorded());
+    let w = window(MIDDLE.start, MIDDLE.end, 1200.);
+    let mut s = Session::bind(held, &[], vec![]).unwrap();
+    s.window(&w).unwrap();
+    served.fail.store(true, Ordering::Relaxed);
+    s.set_recipe(SYNTHETIC).unwrap();
+    assert_eq!(s.analyses()["analyses"].as_array().unwrap().len(), 1);
+    assert!(s.deriving());
+    let e = s.step(&mut || true).unwrap_err();
+    assert!(e.contains("503"), "{e}");
+    assert!(s.deriving());
+    served.fail.store(false, Ordering::Relaxed);
+    assert!(
+        !settled_answer(&mut s)[0]["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[test]
 fn a_whole_file_serves_a_session_with_no_reads() {
     let bytes = synthetic_recorded();

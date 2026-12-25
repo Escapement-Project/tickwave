@@ -4,7 +4,7 @@
 // drawing what came last, shifted, until the worker catches up.
 
 import type { Analysis, Waiting } from "../annotations.ts";
-import { isAbort } from "../source.ts";
+import { isAbort, named } from "../source.ts";
 import type { Answered, DecodedPaint, KeptAnswers, TrackAnswer, TrackSpec } from "../render/decoded.ts";
 import { sourceFor } from "../registry.ts";
 import { isRegistered, registeredFile, WasmSource, type FileTail } from "../wasm/client.ts";
@@ -69,8 +69,11 @@ export interface DecodeHooks {
   progressed?(): void;
   /** An alias's state changed. */
   aliased?(): void;
-  /** A problem to show: the decode goes on with what it has. */
-  failed(e: unknown): void;
+  /** A problem to show: the decode goes on with what it has, and with `again` reads again what
+   * failed until it lands. */
+  failed(e: Error, again: boolean): void;
+  /** A problem `failed` told of with `again` is over. */
+  recovered(message: string): void;
   /** What the worker sent unasked, for those listening. */
   pushed?(p: DecodePush): void;
 }
@@ -114,13 +117,17 @@ export class ViewDecode {
   #early: DecodePush[] = [];
   /** The window last asked for again, once, after a pass went past it. */
   #askedAgain: Asked | null = null;
+  /** What the reads that failed and wait to be made again said (`DecodePush`'s `failed`). */
+  readonly #failing = new Set<string>();
+  /** Lets the bind go, where the view closes first. */
+  readonly #stop = new AbortController();
   /** Who waits for a window answered as `decodedAt` says. */
   readonly #decoded = new Set<{ readonly at: (asked: Asked, lanes: readonly LaneAnswer[]) => boolean; readonly resolve: () => void }>();
   readonly ready: Promise<Bound | null>;
 
   constructor(target: DecodeTarget, tables: readonly Analysis[], aliases: readonly Waiting[], hooks: DecodeHooks, options: BindOptions = {}) {
     this.#hooks = hooks;
-    this.ready = withTail(target).then((t) => Decoding.bind(t, tables, aliases, (p) => this.#push(p), options)).then(
+    this.ready = withTail(target).then((t) => Decoding.bind(t, tables, aliases, (p) => this.#push(p), { ...options, signal: this.#stop.signal })).then(
       (d) => {
         this.#binding = false;
         if (this.#closed) {
@@ -139,7 +146,7 @@ export class ViewDecode {
       },
       (e) => {
         this.#binding = false;
-        if (!this.#closed) hooks.failed(e);
+        if (!this.#closed) hooks.failed(e, false);
         return null;
       },
     );
@@ -257,7 +264,7 @@ export class ViewDecode {
       (lanes) => this.#answer(asked, lanes, epoch, sent),
       (e) => {
         if (this.#asking === asked) this.#asking = null;
-        if (!isAbort(e) && !this.#closed) this.#hooks.failed(e);
+        if (!isAbort(e) && !this.#closed) this.#hooks.failed(e, false);
       },
     );
   }
@@ -341,7 +348,7 @@ export class ViewDecode {
 
   #push(p: DecodePush): void {
     if (this.#closed) return;
-    if (!this.#decoding && p.push !== "failed") {
+    if (!this.#decoding && p.push !== "failed" && p.push !== "recovered") {
       this.#early.push(p);
       return;
     }
@@ -349,7 +356,13 @@ export class ViewDecode {
     if (p.push === "window" && this.#asking) this.#answer(this.#asking, p.lanes, this.#askingEpoch, this.#askingSent, true);
     // Pushed after the answer to any change it follows: decoded as the analyses now are.
     else if (p.push === "window" && this.#answered) this.#answer(this.#answered, p.lanes, this.#epoch);
-    else if (p.push === "failed") this.#hooks.failed(Object.assign(new Error(p.message), { name: p.name }));
+    else if (p.push === "failed") {
+      if (p.again) this.#failing.add(p.message);
+      this.#hooks.failed(named(p.name, p.message), p.again);
+    } else if (p.push === "recovered") {
+      this.#recovered();
+      this.#hooks.changed();
+    }
     else if (p.push === "progress") {
       const was = this.over;
       this.#progress = p.progress;
@@ -369,9 +382,16 @@ export class ViewDecode {
     this.#hooks.pushed?.(p);
   }
 
-  /** Whether the tracks hold their answer for `window`: none is out, and none is still deriving.
-   * Without a decode, as where the bind failed, there is none to wait for. */
+  #recovered(): void {
+    for (const m of this.#failing) this.#hooks.recovered(m);
+    this.#failing.clear();
+  }
+
+  /** Whether the tracks hold their answer for `window`: none is out, none is still deriving, and
+   * no read that failed waits to be made again. Without a decode, as where the bind was refused,
+   * there is none to wait for. */
   settled(window: { start: number; end: number }): boolean {
+    if (this.#failing.size > 0) return false;
     if (!this.#decoding) return !this.#binding;
     const a = this.#answered;
     if (this.#changes) return false;
@@ -564,7 +584,9 @@ export class ViewDecode {
   }
 
   close(): void {
+    this.#recovered();
     this.#closed = true;
+    this.#stop.abort();
     const d = this.#decoding;
     this.#decoding = null;
     if (d) void d.close().catch(() => {});
