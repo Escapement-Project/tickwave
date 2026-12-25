@@ -1295,7 +1295,9 @@ fn derived_info(
     d: &escapement_tickwave_format::header::Derived,
     operands: (usize, usize),
     product: Product,
+    channels: &[ChannelInfo],
 ) -> ChannelInfo {
+    let (a, b) = operands;
     ChannelInfo {
         name: d.name.clone(),
         kind: ChannelKind::Derived { operands },
@@ -1305,7 +1307,11 @@ fn derived_info(
             Some((scale, offset)) => Some(Resolution::Code { scale, offset }),
             None => product.step_size().map(Resolution::Step),
         },
-        significant: d.significant,
+        significant: product.figures(
+            d.significant,
+            channels[a].significant,
+            channels[b].significant,
+        ),
     }
 }
 
@@ -1318,7 +1324,8 @@ fn add_derived(
 ) {
     for (d, &(a, b, product)) in derived.iter().zip(products) {
         built.places.push(derived_place(&built.places[a], product));
-        built.channels.push(derived_info(d, (a, b), product));
+        let info = derived_info(d, (a, b), product, &built.channels);
+        built.channels.push(info);
     }
 }
 
@@ -1528,9 +1535,8 @@ fn header_channels(footer: &Footer, products: &[Option<(usize, usize, Product)>]
                 built
                     .places
                     .push(derived_place(&built.places[*a], *product));
-                built
-                    .channels
-                    .push(derived_info(&d.declared(), (*a, *b), *product));
+                let info = derived_info(&d.declared(), (*a, *b), *product, &built.channels);
+                built.channels.push(info);
             }
             _ => {
                 let (info, place) = unavailable_info(footer, stored + k);
