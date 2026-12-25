@@ -41,8 +41,8 @@ pub use decode::{
 };
 pub use escapement_tickwave_view as view;
 pub use graph::{
-    ClickedNote, DecodedPaint, Driven, Extras, Folded, FoldedAnchor, Graph, Notes, ShapeChange,
-    Shown, TraceState,
+    ClickedNote, DecodedPaint, Driven, Extras, Flag, Folded, FoldedAnchor, Graph, Notes,
+    ShapeChange, Shown, TraceState,
 };
 pub use palette::Palette;
 pub use probe::Reading;
