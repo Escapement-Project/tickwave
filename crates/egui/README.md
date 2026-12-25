@@ -193,7 +193,8 @@ A compaction renames a copy over the file, and Windows refuses that while the fi
 `reopen`, while the graph draws the answer it holds, moved to the window on screen. Meanwhile,
 whatever `Viewer::recording` reads of the file fails. A `reopen` that finds the file still being
 written returns `Error::Unfinished`, and a live viewer that was let go of reads the file again and
-carries on live.
+carries on live. Dropping a `Viewer` doesn't wait for a read under way, so call `release` first
+where the file must be closed.
 
 Queries run on a thread of their own. A newer query replaces one that hasn't started and cancels one
 that has, so only the newest answer is kept, and its arrival asks egui for a frame. Until the first

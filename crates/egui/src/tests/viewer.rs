@@ -87,6 +87,39 @@ fn superseded_queries_cannot_replace_a_new_selection() {
     assert_eq!(v.runs(), 2);
 }
 
+/// A viewer dropped while a query's read is out goes at once, and what its opener holds with it;
+/// the query thread ends by itself once the read returns, the last to hold the file.
+#[test]
+fn a_dropped_viewer_waits_for_no_read() {
+    let gate = Arc::new(Gate::default());
+    let opens = Opens(Arc::clone(&gate));
+    let file: Arc<[u8]> = fixture().write().into();
+    let kept = Arc::new(());
+    let (held, read) = (Arc::downgrade(&kept), Arc::downgrade(&file));
+    let through = Arc::clone(&gate);
+    let open = move || {
+        let _ = &kept;
+        Ok(Arc::new(Gated {
+            bytes: Arc::new(Arc::clone(&file)),
+            gate: Arc::clone(&through),
+        }) as Arc<dyn Bytes>)
+    };
+    let v = Viewer::with_opener(&egui::Context::default(), Box::new(open), 0).unwrap();
+    gate.close();
+    v.request(request(0..SECOND, None));
+    until("the read is out", || gate.holding() == 1);
+    let (tx, dropped) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        drop(v);
+        let _ = tx.send(());
+    });
+    (dropped.recv_timeout(Duration::from_secs(20))).expect("the drop returns");
+    assert_eq!(gate.holding(), 1, "the read is still out");
+    assert_eq!(held.strong_count(), 0, "the opener is gone");
+    drop(opens);
+    until("the thread ends", || read.strong_count() == 0);
+}
+
 #[test]
 fn an_answer_asks_egui_for_a_frame() {
     let ctx = egui::Context::default();
