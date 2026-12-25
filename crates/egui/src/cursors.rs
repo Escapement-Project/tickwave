@@ -44,6 +44,8 @@ struct Mark {
     tick: i64,
     /// Where it goes if the search finds no edge.
     put: i64,
+    /// The digital channel of the edge it was put on.
+    channel: Option<usize>,
     pending: Option<PendingSeek>,
 }
 
@@ -52,6 +54,7 @@ impl Mark {
         Self {
             tick,
             put: tick,
+            channel: None,
             pending: None,
         }
     }
@@ -61,6 +64,7 @@ struct Held {
     which: usize,
     /// Where it was before the drag.
     was: i64,
+    was_on: Option<usize>,
     /// Where it was drawn then, in points from the plot's left, and where the press was.
     from: f64,
     press: Pos2,
@@ -131,6 +135,12 @@ impl Cursors {
                 .filter(|m| m.pending.is_none())
                 .map(|m| m.tick),
         })
+    }
+
+    /// The digital channel of the edge each was put on by a click, a drag or a step; None for one put
+    /// elsewhere, or by `place_at`.
+    pub fn channels(&self) -> [Option<usize>; 2] {
+        (self.marks.each_ref()).map(|m| m.as_ref().and_then(|m| m.channel))
     }
 
     /// Whether the reader is dragging one, or its last edge search after the release has yet to
@@ -271,6 +281,7 @@ impl Cursors {
         self.held = Some(Held {
             which: hold.which,
             was: mark.tick,
+            was_on: mark.channel,
             from: (mark.tick - view.window.start) as f64 / view.per,
             press,
             tag: hold.tag,
@@ -348,7 +359,10 @@ impl Cursors {
     /// Ends the drag with the cursor where it was before.
     pub(crate) fn put_back(&mut self) {
         if let Some(held) = self.held.take() {
-            self.marks[held.which] = Some(Mark::at(held.was));
+            self.marks[held.which] = Some(Mark {
+                channel: held.was_on,
+                ..Mark::at(held.was)
+            });
         }
     }
 
@@ -388,11 +402,21 @@ impl Cursors {
         if self.ticks()[s.which] != s.was {
             return None;
         }
-        self.put(s.which, Mark::at(tick));
+        let channel = Some(channel);
+        self.put(
+            s.which,
+            Mark {
+                channel,
+                ..Mark::at(tick)
+            },
+        );
         self.bring_into_view(tick);
-        self.along = Some(channel);
-        let new = self.said.replace(channel) != Some(channel);
-        Some(Stepped::To { channel, new })
+        self.along = channel;
+        let new = std::mem::replace(&mut self.said, channel) != channel;
+        Some(Stepped::To {
+            channel: channel?,
+            new,
+        })
     }
 
     /// Starts the next step waiting, unless one is under way or a cursor has yet to come to rest:
@@ -450,11 +474,17 @@ impl Cursors {
             let edge = match found {
                 Found::Edge(tick, channel) => {
                     self.along = Some(channel);
+                    *mark = Mark {
+                        channel: Some(channel),
+                        ..Mark::at(tick)
+                    };
                     Some(tick)
                 }
-                _ => None,
+                _ => {
+                    *mark = Mark::at(mark.put);
+                    None
+                }
             };
-            *mark = Mark::at(edge.unwrap_or(mark.put));
             if let Some(held) = self.held.as_mut().filter(|h| h.which == i) {
                 (held.resolved, held.snapped) = (mark.tick, edge.is_some());
                 if held.released {

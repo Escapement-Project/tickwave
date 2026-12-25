@@ -534,7 +534,8 @@ tracks aren't Tab stops themselves. With the focus it takes the web view's keys:
   grows with the recording; a focused scale's Home still fixes its whole range.
 - **Cursors.** With `Graph::cursors`, Enter places A at the window's middle, then B, as a click
   does but snapping to no edge; Shift and Enter places B there, keeping A, or A where none is.
-  Escape clears the cursors and the selection.
+  Escape clears the cursors and the selection. `Cursors::channels` gives the digital channel of the
+  edge each was put on by a click, a drag or a step.
 - **From edge to edge.** With `Graph::cursors`, `.` and `,` take A to the next edge and the one
   before, and `>` and `<` take B, by the character typed, whatever keys the layout has it on. They
   go along the digital channel a cursor was last placed or dragged on, or else the first digital
