@@ -610,6 +610,8 @@ pub struct Host {
     pub empty_notes: Option<&'static str>,
     /// Whether every note's bounds are ruled across the rows (`Graph::note_rules`).
     pub note_rules: bool,
+    /// Where a menu lies over the graph.
+    pub covered: Option<Rect>,
     /// The overlays the graph draws, where a test chooses them (`Graph::overlays`).
     pub overlays: Option<Vec<Overlay>>,
     /// A decoded item's span the graph zooms to in the next frame (`Graph::frame`).
@@ -690,6 +692,7 @@ pub fn harness_sized(
         notes: None,
         empty_notes: None,
         note_rules: false,
+        covered: None,
         overlays: None,
         frame: None,
         shape: None,
@@ -791,6 +794,11 @@ pub fn harness_sized(
             host.scroll_left += ui.input(|i| i.smooth_scroll_delta);
             host.changed |= response.changed();
             host.shown = Graph::shown(&response);
+            if let Some(over) = host.covered {
+                egui::Area::new(egui::Id::unique("over the graph"))
+                    .fixed_pos(over.min)
+                    .show(ui.ctx(), |ui| ui.allocate_space(over.size()));
+            }
             host.shape_changes
                 .extend(host.shown.as_ref().and_then(|s| s.shape_change));
             if host.strip {

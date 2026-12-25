@@ -119,10 +119,13 @@ ${DECODING_CSS}/* A recording's alignment beside the pointer while its grip is d
 .align-says { position: absolute; z-index: 3; pointer-events: none; white-space: nowrap; padding: 2px 6px; border-radius: 4px;
   font: 12px/16px var(--font-figures, inherit); font-variant-numeric: tabular-nums; color: var(--ink, CanvasText);
   background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); }
-.trim { position: absolute; width: 8px; margin-left: -4px; cursor: ew-resize; touch-action: none; }
-@media (pointer: coarse) { .trim { width: 24px; margin-left: -12px; } }
-.trim::after { content: ""; position: absolute; left: 50%; top: 2px; bottom: 2px; width: 2px; margin-left: -1px;
+/* A trim handle lies outside what its channel keeps, so a press on the data is the plot's. */
+.trim { position: absolute; width: 8px; cursor: ew-resize; touch-action: none; }
+.trim.start { transform: translateX(-100%); }
+@media (pointer: coarse) { .trim { width: 24px; } }
+.trim::after { content: ""; position: absolute; left: 0; top: 2px; bottom: 2px; width: 2px;
   border-radius: 1px; background: var(--ink, CanvasText); opacity: .55; }
+.trim.start::after { left: auto; right: 0; }
 .trim:hover::after, .trim:focus-visible::after, .trim.dragging::after { opacity: 1; }
 .trim:focus-visible { outline: none; }
 /* The Annotations button's list, over the page under the button, so it moves nothing. */
@@ -399,6 +402,7 @@ export class TickwaveView extends TickwaveElement {
       listing: () => this.#decoding.decode?.listing ?? null,
       rank: (typed, choices) => rank(typed, choices),
       decodes: () => (this.#decoding.decode?.analyses?.analyses.length ?? 0) > 0,
+      cannotDecode: () => this.#decoding.cannot?.panel ?? null,
     });
     this.root.querySelector(".readout")!.before(this.#panel.el);
     this.#dialog = new DecoderDialog({
@@ -500,6 +504,7 @@ export class TickwaveView extends TickwaveElement {
       shapeSettled: () => {
         this.#decoding.shapeSettled();
         this.#persistence.shapeSettled();
+        void this.#readout.render();
       },
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
@@ -508,6 +513,7 @@ export class TickwaveView extends TickwaveElement {
       plot: this.#plot,
       loaded: () => this.#loaded,
       clearMarks: () => this.#clearMarks(),
+      trimmed: () => this.#editor.trimmed,
       back: () => this.#plotBox.focus(),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
@@ -556,6 +562,7 @@ export class TickwaveView extends TickwaveElement {
       "More for the view",
       () => {
         const a = this.#decoding.decode?.analyses ?? null;
+        const cannot = this.#decoding.cannot;
         return [
           // A persistence view showing takes them, as it takes the keys.
           {
@@ -565,7 +572,7 @@ export class TickwaveView extends TickwaveElement {
           },
           { label: "Zoom in", keys: "ArrowUp", shows: "↑", run: () => this.#persistence.zoom(1 / 1.6) || this.#zoomBy(1 / 1.6, null) },
           { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#persistence.zoom(1.6) || this.#zoomBy(1.6, null) },
-          { label: "Add decoder…", disabled: !this.#loaded, run: () => void this.#decoding.addDecoder(() => more.button) },
+          { label: "Add decoder…", disabled: !this.#loaded || cannot !== null, why: cannot?.menu, run: () => void this.#decoding.addDecoder(() => more.button) },
           {
             label: a?.mine ? "Use my settings" : "Use the recording's settings",
             // A recording without tables has no settings of its own to go back to.
@@ -2153,8 +2160,9 @@ export class TickwaveView extends TickwaveElement {
     return tick;
   }
 
-  /** Removes both cursors and the selection. */
+  /** Takes back the trim just made, where one was, else removes both cursors and the selection. */
   #clearMarks(): void {
+    if (this.#editor.takeBack()) return;
     this.#setCursors(null, null);
     this.#plot.selection = null;
     this.#nextCursor = "a";
@@ -2184,6 +2192,7 @@ export class TickwaveView extends TickwaveElement {
     const was = this.#plot.cursors;
     this.#plot.cursors = { a, b };
     if (was.a === a && was.b === b) return;
+    this.#editor.forgetTrim();
     this.#panel.marksChanged();
     const info = this.#loaded?.info;
     // A cursor is tied to no channel: it reads at the finest source's tick.
@@ -2196,6 +2205,7 @@ export class TickwaveView extends TickwaveElement {
     if (!s) return;
     const start = Math.round(Math.min(s.start, s.end));
     const end = Math.round(Math.max(s.start, s.end));
+    this.#editor.forgetTrim();
     this.#plot.selection = end > start ? { start, end } : null;
     this.#plot.invalidate();
     void this.#readout.render(true);

@@ -621,6 +621,37 @@ fn the_command_line_converts_a_capture() {
     assert_eq!(shown.as_deref(), Some("energy.rec"));
 }
 
+/// Logic 2's own capture is refused with how to export one, opened by its path or from Open…; and
+/// a capture's list says that it left out the sidecar opened with it.
+#[test]
+fn what_a_capture_cant_take_is_said() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let dir = tempfile::tempdir().unwrap();
+    let sal = dir.path().join("session.sal");
+    std::fs::write(&sal, "PK").unwrap();
+    let mut app = app(None);
+    app.open_given(&ctx, sal.clone(), None, OpenAt::default());
+    assert_eq!(app.error.as_deref(), Some(crate::files::LOGIC2_OWN));
+    app.error = None;
+    app.take(&ctx, vec![sal], None);
+    assert_eq!(app.error.as_deref(), Some(crate::files::LOGIC2_OWN));
+    let notes = dir.path().join("marker.annotations.toml");
+    std::fs::write(&notes, "").unwrap();
+    app.take(&ctx, vec![data().join("import/marker.vcd"), notes], None);
+    settled(&mut app, &ctx, "marker.vcd with a sidecar");
+    let output = frame(&mut app, &ctx, vec![], false, None);
+    let nodes = crate::testing::nodes_of(&output);
+    output.drop_without_applying_deltas();
+    let left =
+        "Left out: marker.annotations.toml: a sidecar opens only with the recording it names.";
+    let labels: Vec<&str> = nodes.iter().map(|n| n.label.as_str()).collect();
+    assert!(
+        nodes.iter().any(|n| n.label == left || n.value == left),
+        "{labels:?}"
+    );
+}
+
 /// A zip of `files`, each stored as it is, under its name.
 fn stored_zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     let crc = |bytes: &[u8]| {
