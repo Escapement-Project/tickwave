@@ -155,7 +155,7 @@ pub fn reach(data: &[u8]) -> usize {
                 _ => vec![sessions::factory()],
             };
             let root = (swd::factory(), settings);
-            (Chain { root, stacked }, 2, None)
+            (Chain { root, stacked }, 2, vec![])
         }
         2 => {
             let edges = [
@@ -176,7 +176,11 @@ pub fn reach(data: &[u8]) -> usize {
             (
                 Chain { root, stacked },
                 4,
-                (set & 1 == 0).then_some(jtag::TDO),
+                if set & 1 == 0 {
+                    vec![jtag::TDO]
+                } else {
+                    vec![]
+                },
             )
         }
         3 => {
@@ -186,13 +190,13 @@ pub fn reach(data: &[u8]) -> usize {
             ];
             let stacked = vec![jtag::factory()];
             let root = (cjtag::factory(), settings);
-            (Chain { root, stacked }, 2, None)
+            (Chain { root, stacked }, 2, vec![])
         }
         4 => {
             let settings = vec![("pulse", ns(set % 16)), ("held", ns(set))];
             let root = (i2c::factory(), settings);
             let stacked = vec![];
-            (Chain { root, stacked }, 2, None)
+            (Chain { root, stacked }, 2, vec![])
         }
         _ => {
             let root = match set & 1 {
@@ -209,7 +213,7 @@ pub fn reach(data: &[u8]) -> usize {
                 ),
             };
             let stacked = vec![];
-            (Chain { root, stacked }, 1, None)
+            (Chain { root, stacked }, 1, vec![])
         }
     };
     let mut chain = chain;
@@ -221,11 +225,11 @@ pub fn reach(data: &[u8]) -> usize {
     let mut whole = case;
     let few = whole.window;
     whole.window = 0;
-    let of_all = wires::wires(&whole, ports, without);
+    let of_all = wires::wires(&whole, ports, without.clone());
     // Few enough ticks a read costs the UART's rate measuring far more than it finds.
     whole.window = few % 64 + 1;
     let cut = [
-        wires::wires(&whole, ports, without),
+        wires::wires(&whole, ports, without.clone()),
         wires::wires(&whole, ports, without),
     ];
     one_answer(&chain, of_all, cut, Tick::from(whole.end) + 1, asks)

@@ -148,20 +148,56 @@ fn i2c_bus(setting: u8) -> Vec<u8> {
         put(0, false, at + 8);
         at += 8;
     }
+    case(&edges, &[true; 2], at + 100, setting)
+}
+
+/// An SPI bus at 4 ticks a clock in mode 0, read as `setting` says: a `Case` as its `Arbitrary` reads
+/// one. A flash's ID, two bytes read on four lines after a quad I/O read's command, address and dummy
+/// clocks, and a byte that the select's end cuts.
+fn spi_bus(setting: u8) -> Vec<u8> {
+    // SCK, CS, MOSI, MISO and IO2 to IO7: a digit is a clock's MOSI, MISO, IO2 and IO3, the lowest
+    // first, S and P the select's start and end, and _ a pause.
+    let script = "S98899999AAA8AAAAPS99989899000120F08888_7419PS989P";
+    let mut first = [false; 10];
+    (first[1], first[5]) = (true, true);
+    let (mut edges, mut levels, mut at) = (vec![vec![]; 10], first, 20u16);
+    let mut put = |line: usize, high: bool, at: u16| {
+        if std::mem::replace(&mut levels[line], high) != high {
+            edges[line].push(at);
+        }
+    };
+    for c in script.chars() {
+        match c.to_digit(16) {
+            Some(d) => {
+                (0..4).for_each(|k| put(2 + k, d >> k & 1 == 1, at));
+                put(0, true, at + 2);
+                put(0, false, at + 4);
+            }
+            None if c == '_' => at += 60,
+            None => put(1, c == 'P', at + 2),
+        }
+        at += 4;
+    }
+    case(&edges, &first, at + 100, setting)
+}
+
+/// A `Case` as its `Arbitrary` reads one: each line's level at first and its edges, read in windows of
+/// 100 ticks from the start.
+fn case(edges: &[Vec<u16>], first: &[bool], end: u16, setting: u8) -> Vec<u8> {
     let mut out = vec![];
-    for line in edges {
-        // High at first, and each step between its edges after a 1; no more steps and no gaps.
-        out.extend([1, 1]);
+    for (line, &high) in edges.iter().zip(first) {
+        // Each step between its edges after a 1; no more steps and no gaps.
+        out.extend([1, u8::from(high)]);
         let mut last = 0;
         for edge in line {
             out.extend([1, u8::try_from(edge - last - 1).unwrap()]);
-            last = edge;
+            last = *edge;
         }
         out.extend([0, 0]);
     }
-    // No more lines; its end, windows of 100 ticks, from the start.
+    // No more lines; its end, its windows, no local start, not reversed.
     out.push(0);
-    out.extend((at + 100).to_le_bytes());
+    out.extend(end.to_le_bytes());
     out.extend(100u16.to_le_bytes());
     out.extend([0, 0, setting]);
     out
@@ -537,6 +573,7 @@ fn main() {
         "decode_cjtag",
         "decode_uart",
         "decode_i2c",
+        "decode_spi",
     ] {
         for (name, bytes) in &noise {
             c.put(target, name, bytes);
@@ -552,6 +589,12 @@ fn main() {
     for (name, bytes) in &bus {
         c.put("decode_i2c", name, bytes);
     }
+    // On four lines with the mode measured, by the flash's commands, and with no select in mode 0.
+    let flash = [("flash", 30), ("flash-commands", 35), ("no-select", 16)];
+    let flash = flash.map(|(n, s)| (n.to_owned(), spi_bus(s)));
+    for (name, bytes) in &flash {
+        c.put("decode_spi", name, bytes);
+    }
     // The restore target's, from no fixture: states the decoders wrote on their targets' seeds,
     // and on a sample of their local corpora, where those are there.
     let stacks = [
@@ -560,12 +603,14 @@ fn main() {
         "decode_cjtag",
         "decode_uart",
         "decode_i2c",
+        "decode_spi",
     ];
     for (stack, target) in stacks.iter().enumerate() {
         let mut cases = noise.clone();
         match *target {
             "decode_uart" => cases.extend(text.clone()),
             "decode_i2c" => cases.extend(bus.clone()),
+            "decode_spi" => cases.extend(flash.clone()),
             _ => {}
         }
         if let Ok(d) = fs::read_dir(repo.join("fuzz/corpus").join(target)) {

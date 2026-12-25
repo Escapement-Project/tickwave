@@ -7,7 +7,9 @@ use escapement_tickwave_decode::{
     AnalysisId, Factory, Host, InputSpec, Setting, Source, SourceError, Span, Tick, TickLength,
     Time, Window,
 };
-use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
+use escapement_tickwave_decoders::{
+    adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, spi, swd, uart,
+};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
@@ -83,13 +85,13 @@ impl Line {
 }
 
 /// The lines as a source, which tells of a tick's ports in order or in reverse, and doesn't read the
-/// line of port `without`.
+/// line of the ports `without`.
 #[derive(Clone)]
 pub(crate) struct Wires {
     pub lines: Vec<Line>,
     pub end: Tick,
     pub reversed: bool,
-    pub without: Option<u8>,
+    pub without: Vec<u8>,
     /// The most ticks it gives a read of those at which something happens, whatever it's asked for.
     pub most: usize,
 }
@@ -102,7 +104,7 @@ impl Source for Wires {
         most: usize,
         w: &mut Window,
     ) -> Result<(), SourceError> {
-        let read = |port| self.without != Some(port);
+        let read = |port| !self.without.contains(&port);
         let before = |(port, line): (u8, &Line)| {
             let level = line.level_at(from - 1).filter(|_| from - 1 < self.end);
             level.filter(|_| read(port))
@@ -163,7 +165,7 @@ impl Source for Wires {
 
     fn ports(&self) -> Vec<bool> {
         (0..self.lines.len())
-            .map(|p| self.without != Some(p as u8))
+            .map(|p| !self.without.contains(&(p as u8)))
             .collect()
     }
 
@@ -208,14 +210,14 @@ pub(crate) fn source(lines: &[LineIn], end: u16) -> Wires {
         lines: lines.map(Line::from).collect(),
         end: Tick::from(end) + 1,
         reversed: false,
-        without: None,
+        without: vec![],
         most: usize::MAX,
     }
 }
 
 /// The case's wires for `ports` lines, giving as many ticks a read as its window says, from the
 /// local start it asks for.
-pub(crate) fn wires(c: &Case, ports: usize, without: Option<u8>) -> InputSpec {
+pub(crate) fn wires(c: &Case, ports: usize, without: Vec<u8>) -> InputSpec {
     let mut lines: Vec<Line> = c.lines.iter().take(ports).map(Line::from).collect();
     while lines.len() < ports {
         lines.push(Line {
@@ -360,7 +362,7 @@ pub fn swd_with(c: &Case, mode: &Mode) {
         swd::turnaround(c.setting % 4 + 1),
         swd::orundetect(c.setting & 4 != 0),
     ];
-    let on = wires(c, 2, None);
+    let on = wires(c, 2, vec![]);
     let s = stack.add(swd::factory(), on, &settings);
     let on = InputSpec::Upstream(s);
     let a = stack.add(adiv5::adi_factory(), on, &[]);
@@ -376,7 +378,7 @@ pub fn swd_with(c: &Case, mode: &Mode) {
         ("gap", ns(c.setting / 4)),
         ("share", Setting::Int(i64::from(c.setting % 4))),
     ];
-    let (factory, on) = (clock::factory(), wires(c, 1, None));
+    let (factory, on) = (clock::factory(), wires(c, 1, vec![]));
     stack.add(factory, on, &settings);
     stack.run();
 }
@@ -407,7 +409,7 @@ pub fn jtag_with(c: &Case, mode: &Mode) {
         jtag::chain(chain),
     ];
     let mut stack = Stack::new(mode);
-    let on = wires(c, 4, (!has_tdo).then_some(jtag::TDO));
+    let on = wires(c, 4, if has_tdo { vec![] } else { vec![jtag::TDO] });
     let j = stack.add(jtag::factory(), on, &settings);
     if chain.first() == Some(&4) {
         let (factory, on) = (jtagdp::factory(), InputSpec::Upstream(j));
@@ -432,7 +434,7 @@ pub fn cjtag_with(c: &Case, mode: &Mode) {
         cjtag::start_up(c.setting & 2 != 0),
     ];
     let mut stack = Stack::new(mode);
-    let (factory, on) = (cjtag::factory(), wires(c, 2, None));
+    let (factory, on) = (cjtag::factory(), wires(c, 2, vec![]));
     let k = stack.add(factory, on, &settings);
     let on = InputSpec::Upstream(k);
     stack.add(jtag::factory(), on, &[]);
@@ -470,7 +472,7 @@ pub fn uart_with(c: &Case, mode: &Mode) {
         ("msb_first", Setting::Flag(c.reversed)),
     ];
     let mut stack = Stack::new(mode);
-    let (factory, on) = (uart::factory(), wires(c, 1, None));
+    let (factory, on) = (uart::factory(), wires(c, 1, vec![]));
     stack.add(factory, on, &settings);
     stack.run();
 }
@@ -487,7 +489,48 @@ pub fn i2c_with(c: &Case, mode: &Mode) {
     let ns = |n: u8| Setting::Time(Time::ns(n.into()));
     let settings = [("pulse", ns(c.setting % 16)), ("held", ns(c.setting))];
     let mut stack = Stack::new(mode);
-    let (factory, on) = (i2c::factory(), wires(c, 2, None));
+    let (factory, on) = (i2c::factory(), wires(c, 2, vec![]));
+    stack.add(factory, on, &settings);
+    stack.run();
+}
+
+/// The analyses `spi_with` adds.
+pub const SPI_STACK: usize = 1;
+
+pub fn spi(c: &Case) {
+    spi_with(c, &Mode::Plain)
+}
+
+/// SPI on 2 data lines with a select and without, 4 and 8, in any mode, given or measured.
+pub fn spi_with(c: &Case, mode: &Mode) {
+    let digit = |place: u8, of: usize| usize::from(c.setting / place) % of;
+    let choice = |of: &[&'static str], k: usize| Setting::Name(of[k].into());
+    let (together, bound) = (digit(5, 3), digit(15, 4));
+    // Words that come on several lines are a whole number of clocks, and flash commands a byte.
+    let bits = match (together, bound) {
+        (1, _) => 8,
+        (0, 0 | 1) => [8, 5, 16, 32][digit(60, 4)],
+        _ => [8, 24, 16, 32][digit(60, 4)],
+    };
+    let settings = [
+        (
+            "mode",
+            choice(&["measured", "0", "1", "2", "3"], digit(1, 5)),
+        ),
+        ("bits", Setting::Int(bits)),
+        ("lsb_first", Setting::Flag(c.reversed)),
+        (
+            "together",
+            choice(&["measured", "flash commands", "always"], together),
+        ),
+    ];
+    let lines = [2, 2, 4, 8][bound];
+    let mut without: Vec<u8> = (2 + lines..10).collect();
+    if bound == 1 {
+        without.push(spi::CS);
+    }
+    let mut stack = Stack::new(mode);
+    let (factory, on) = (spi::factory(), wires(c, 10, without));
     stack.add(factory, on, &settings);
     stack.run();
 }

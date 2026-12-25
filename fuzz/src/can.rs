@@ -157,7 +157,7 @@ pub fn reach(c: &Case) -> [usize; 2] {
             lines: lines.clone(),
             end,
             reversed: false,
-            without: None,
+            without: vec![],
             most,
         }),
         local: None,
