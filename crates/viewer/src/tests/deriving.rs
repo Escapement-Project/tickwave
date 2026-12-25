@@ -12,7 +12,7 @@ use escapement_tickwave_format::times::Time;
 
 use super::converting::{data, settled};
 use super::saving::{problem, saved};
-use super::shaping::{focus_where, key};
+use super::shaping::{focus_where, key, node, nodes};
 use super::*;
 use crate::testing::Gate;
 
@@ -112,7 +112,9 @@ fn focused(app: &mut App, ctx: &Context) -> Option<String> {
 /// `option` chosen in the dropdown labelled `label`.
 fn choose(app: &mut App, ctx: &Context, label: &str, option: &str) {
     keyed(app, ctx, label, egui::Key::Enter);
-    press(app, ctx, option);
+    // Not a row's name, which can read as the option does.
+    let at = node(&nodes(app, ctx), option).rect.center();
+    click(app, ctx, at);
     quiet(app, ctx);
 }
 
