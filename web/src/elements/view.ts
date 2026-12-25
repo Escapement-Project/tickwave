@@ -378,6 +378,7 @@ export class TickwaveView extends TickwaveElement {
       list: (a, hidden, conditions, rows, item, span) => this.#decoding.decode?.list(a, hidden, conditions, rows, item, span) ?? Promise.resolve(null),
       text: (a, lines, columns) => this.#decoding.decode?.text(a, lines, columns) ?? Promise.resolve(null),
       go: (at) => void this.#decoding.select(at, true),
+      follow: (citation) => (this.#decoding.selectedItem = citation),
       widestTime: () => {
         const l = this.#loaded;
         return l ? formatInterval(l.info.length, l.info.timebase, readingStep(l.info)) : null;
@@ -400,8 +401,12 @@ export class TickwaveView extends TickwaveElement {
           item: item?.summary && item.end !== null && item.end > item.start ? { kind: item.kind, span: [item.start, item.end] } : null,
         };
       },
-      listSpan: (a, span) => this.#decoding.decode?.listSpan(a, span) ?? Promise.resolve(null),
+      window: () => [Math.floor(this.#plot.target.start), Math.ceil(this.#plot.target.end)],
+      listSpan: (a, span, text) => this.#decoding.decode?.listSpan(a, span, text) ?? Promise.resolve(null),
       listing: () => this.#decoding.decode?.listing ?? null,
+      find: (a, span, typed) => this.#decoding.decode?.find(a, span, typed) ?? Promise.resolve(false),
+      found: (hidden, conditions, rows, item) => this.#decoding.decode?.found(hidden, conditions, rows, item) ?? Promise.resolve(null),
+      finding: () => this.#decoding.decode?.finding ?? null,
       rank: (typed, choices) => rank(typed, choices),
       decodes: () => (this.#decoding.decode?.analyses?.analyses.length ?? 0) > 0,
       cannotDecode: () => this.#decoding.cannot?.panel ?? null,
@@ -758,6 +763,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.shownNames = shown;
     this.#renderSummary();
     this.#dialog.refresh();
+    this.#decoding.namesChanged();
     if (!this.#loaded) return;
     if (this.#annotated) this.tellPersistences(this.persistences);
     // The names column takes the widest name.

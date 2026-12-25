@@ -337,6 +337,7 @@ export class Decoding {
         void this.#applyRecipe();
         void this.#applyCite();
         void this.#applyShape();
+        if (plot.shownNames.size > 0) void this.#applyNames();
       }
     });
   }
@@ -348,6 +349,24 @@ export class Decoding {
    * so does one the trims leave out. */
   shapeSettled(): void {
     void this.#applyShape();
+  }
+
+  /** The view shows its channels under other names: what the decoder dialog can add starts its
+   * ports by them. */
+  namesChanged(): void {
+    void this.#applyNames();
+  }
+
+  async #applyNames(): Promise<void> {
+    const decode = this.#decode;
+    if (!decode?.bound) return;
+    try {
+      await decode.setNames(this.#plot.shownNames);
+    } catch (e) {
+      if (this.#decode === decode && !isAbort(e)) this.#host.fail(e);
+      return;
+    }
+    if (this.#decode === decode) this.#dialog.refresh();
   }
 
   async #applyShape(): Promise<void> {
@@ -783,8 +802,9 @@ export class Decoding {
 
   /**
    * Selects item `at` and opens the panel. With `move`, as a panel action does, an item the window
-   * doesn't show whole is brought into view, and shown again from the window it is then in; a
-   * click on a track doesn't move the plot. `known` is the item in full where it is.
+   * doesn't show whole is brought into view, and shown again from the window it is then in, as is
+   * one its track there only counts, zoomed in on; a click on a track doesn't move the plot.
+   * `known` is the item in full where it is.
    */
   async select(at: ItemAt, move: boolean, known: Selected | null = null): Promise<void> {
     const seq = ++this.#selectSeq;
@@ -805,8 +825,9 @@ export class Decoding {
     try {
       // An item the window doesn't hold, as a row of a span the List decoded for itself, is
       // brought into view first: the decode finds it in the window it then shows.
-      if (move && !known && at.start !== null && at.frameEnd !== null && this.#bringIntoView(at.start, at.frameEnd)) {
-        await this.#plot.whenSettled();
+      if (move && !known && at.start !== null && at.frameEnd !== null) {
+        if (this.#counts(at)) await this.#zoomIn(at.analysis, at.start, at.frameEnd);
+        else if (this.#bringIntoView(at.start, at.frameEnd)) await this.#plot.whenSettled();
         if (seq !== this.#selectSeq) return;
       }
       const s = known ?? (await decode.select(at.analysis, at.key));
@@ -868,6 +889,24 @@ export class Decoding {
     const l = this.#plot.layout;
     const t = this.#plot.target;
     return l ? { start: t.start, end: t.end, width: l.plotRight - l.plotLeft } : undefined;
+  }
+
+  /** Whether item `at`'s track counts its items in the window drawn, rather than drawing it. */
+  #counts(at: ItemAt): boolean {
+    const lane = this.#plot.decoded.answers[at.analysis]?.lane;
+    return !!lane?.density && !lane.items?.some((i) => sameKey(i.key, at.key));
+  }
+
+  /** Zooms to ticks [start, end] of track `k`, as `frame` does, and on in where that window still
+   * counts the items there or they have no length. */
+  async #zoomIn(k: number, start: number, end: number): Promise<void> {
+    if (end > start) {
+      this.frame(start, end);
+      await this.#plot.whenSettled();
+      if (!this.#plot.decoded.answers[k]?.lane.density) return;
+    }
+    if (this.#bringIntoView(start, start)) await this.#plot.whenSettled();
+    await this.zoomTo(k, { start, end: start });
   }
 
   /** Brings ticks [start, end] into view where the window doesn't show them whole: the window

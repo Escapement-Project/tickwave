@@ -1,7 +1,9 @@
 //! What a view shows where a decoder broke a rule: every window comes to its end, holding what the
 //! pass gave before the stop, and says where that was.
 
-use super::{Asked, BindFailure, DecodeOptions, Listing, Running, cite::Cited};
+use super::{Asked, BindFailure, DecodeOptions, Listing, Running, SpanFor, cite::Cited};
+use crate::Labels;
+use crate::find::Query;
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::{
     Bound, Cut, Definition, Factory, Got, Id, KindDecl, KindId, Mode, Out, Schema, StackedDecoder,
@@ -397,7 +399,10 @@ fn a_list_and_a_walk_past_a_stop_come_to_an_end() {
         let mut r = bound(&chain("a", wire, notes));
         // Asked for before the pass has counted the span.
         let span = WRONG - 1_000..100_000;
-        assert_eq!(r.list_span(1, span.clone()).unwrap(), Listing::Waiting);
+        assert_eq!(
+            r.list_span(SpanFor::List, 1, span.clone()).unwrap(),
+            Listing::Waiting
+        );
         r.walk_span(0..LENGTH, &[(1, KindId(0))], None).unwrap();
         settle(&mut r);
         assert_eq!(r.listed(), Some(Listing::Listed), "{wire}");
@@ -408,4 +413,24 @@ fn a_list_and_a_walk_past_a_stop_come_to_an_end() {
         assert!(walked.done && walked.failed.is_none());
         assert_eq!(walked.starts, [(0, beats(0, WRONG))], "{wire}");
     }
+}
+
+/// A find over a capture whose decoder stopped tells how far it looked, not that it looked at the
+/// whole of it; one that ends before the stop has nothing to say of it.
+#[test]
+fn a_find_past_a_stop_says_how_far_it_looked() {
+    let find = |r: &mut Running, axis: Range<i64>| {
+        let beat = Query::parse("beat").unwrap();
+        r.find_matches(0, axis, beat, Labels::default()).unwrap();
+        settle(r);
+        assert!(r.finding().unwrap().over());
+        let rows = r.finding().unwrap().rows(&[], false).len();
+        (r.find_line(rows).unwrap(), r.find_short())
+    };
+    let mut r = bound(&chain("a", "stops", "notes"));
+    let (line, short) = find(&mut r, 0..LENGTH);
+    assert_eq!(line, "600 found, up to 59.901\u{a0}ms");
+    assert!(short.unwrap().starts_with("A stopped at 59.901\u{a0}ms: "));
+    let before = ("10 found in the span".to_owned(), None);
+    assert_eq!(find(&mut r, 20_000..21_000), before);
 }

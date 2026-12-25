@@ -201,12 +201,28 @@ impl Row {
         kinds: bool,
     ) -> Self {
         Self {
-            time: time(map, timebase, item.start),
-            ms: plain_interval(map.axis_saturating(item.start), timebase, map.m(), "ms")
-                .unwrap_or_default(),
             label: heading(schema, labels, items, item),
-            kind: (kinds.then(|| schema.kind(item.id.kind)).flatten()).map(|k| k.name.to_string()),
             marked: condition(item),
+            ..Self::at(schema, item.id.kind, item.start, map, timebase, kinds)
+        }
+    }
+
+    /// A row of kind `kind` starting at `start`, with no label yet.
+    pub(crate) fn at(
+        schema: &Schema,
+        kind: KindId,
+        start: Tick,
+        map: &Mapping,
+        timebase: Ratio,
+        kinds: bool,
+    ) -> Self {
+        Self {
+            time: time(map, timebase, start),
+            ms: plain_interval(map.axis_saturating(start), timebase, map.m(), "ms")
+                .unwrap_or_default(),
+            label: String::new(),
+            kind: (kinds.then(|| schema.kind(kind)).flatten()).map(|k| k.name.to_string()),
+            marked: false,
         }
     }
 

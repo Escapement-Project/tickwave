@@ -42,7 +42,6 @@ use crate::source::{Hand, Loaded, Source};
 use crate::stepper::Go;
 
 const STRIP_HEIGHT: f32 = 64.0;
-const DECODE_PANEL_WIDTH: f32 = 360.0;
 /// The View menu's items: each with the key it presses for the plot, and how the menu shows it.
 const VIEW: [(&str, egui::Key, &str); 3] = [
     ("Fit the whole capture", egui::Key::Home, "Home"),
@@ -1371,15 +1370,15 @@ impl Capture {
                     .decode
                     .as_ref()
                     .map_or(0.0, |(d, _)| d.tracks_height());
+                let beside = Panel::width_beside(ui.available_width());
                 let place = if tracks > 0.0 {
-                    Place::Beside(DECODE_PANEL_WIDTH)
+                    Place::Beside(beside)
                 } else {
                     Place::Nowhere
                 };
                 let under = match &self.decoding.decode {
                     Some((_, state))
-                        if tracks > 0.0
-                            && !Panel::fits_beside(ui.available_width(), DECODE_PANEL_WIDTH) =>
+                        if tracks > 0.0 && !Panel::fits_beside(ui.available_width(), beside) =>
                     {
                         Panel::reserved_height(&state.panel, UNDER) + ui.spacing().item_spacing.y
                     }

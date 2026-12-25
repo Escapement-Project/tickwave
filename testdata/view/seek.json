@@ -743,7 +743,7 @@
               ],
               "23": [
                 300,
-                300.0000119209289550781
+                300.00001192092896
               ]
             },
             "moves": 24,
@@ -825,6 +825,169 @@
             ]
           },
           "note": "A view at the start has nothing before it to look in."
+        }
+      ]
+    },
+    {
+      "name": "seek: from a window without the selected item, looked for from that item on",
+      "rows": [
+        {
+          "fn": "seek",
+          "args": {
+            "which": "next",
+            "from": [
+              500,
+              600
+            ],
+            "length": 1000,
+            "selected": 150,
+            "stretches": [
+              {
+                "stretch": [
+                  300,
+                  320
+                ],
+                "whole": true
+              }
+            ],
+            "counted": [
+              false
+            ],
+            "lists": [
+              [
+                {
+                  "start": 305,
+                  "end": 310
+                }
+              ]
+            ]
+          },
+          "expect": {
+            "asked": [
+              150
+            ],
+            "shown": [
+              [
+                300,
+                400
+              ]
+            ],
+            "moves": 1,
+            "found": 0,
+            "window": [
+              257.5,
+              357.5
+            ]
+          },
+          "note": "The selected item starts at 150, and the view was panned on to 500: the next is the one at 305, which looking past 600 would miss."
+        },
+        {
+          "fn": "seek",
+          "args": {
+            "which": "previous",
+            "from": [
+              100,
+              200
+            ],
+            "length": 1000,
+            "selected": 700,
+            "stretches": [
+              {
+                "stretch": [
+                  400,
+                  640
+                ],
+                "whole": true
+              }
+            ],
+            "counted": [
+              false
+            ],
+            "lists": [
+              [
+                {
+                  "start": 550,
+                  "end": 560
+                },
+                {
+                  "start": 600,
+                  "end": 620
+                }
+              ]
+            ]
+          },
+          "expect": {
+            "asked": [
+              700
+            ],
+            "shown": [
+              [
+                540,
+                640
+              ]
+            ],
+            "moves": 1,
+            "found": 1,
+            "window": [
+              560,
+              660
+            ]
+          },
+          "note": "The view was panned back to 100: the item before the one at 700 is the one at 600."
+        },
+        {
+          "fn": "seek",
+          "args": {
+            "which": "next",
+            "from": [
+              500,
+              600
+            ],
+            "length": 1000,
+            "selected": 0,
+            "stretches": [
+              {
+                "stretch": [
+                  0,
+                  50
+                ],
+                "whole": true
+              }
+            ],
+            "counted": [
+              false
+            ],
+            "lists": [
+              [
+                {
+                  "start": 0,
+                  "end": 5
+                },
+                {
+                  "start": 40,
+                  "end": 45
+                }
+              ]
+            ]
+          },
+          "expect": {
+            "asked": [
+              0
+            ],
+            "shown": [
+              [
+                0,
+                100
+              ]
+            ],
+            "moves": 1,
+            "found": 1,
+            "window": [
+              -7.5,
+              92.5
+            ]
+          },
+          "note": "An item at the recording's start has a next too: looked for from 0 on."
         }
       ]
     }
