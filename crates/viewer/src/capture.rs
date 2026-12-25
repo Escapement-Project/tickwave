@@ -39,6 +39,7 @@ use crate::measurements::{self, MOST, Measurements};
 use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, Destination, DestinationRequest, OpenAt};
 use crate::pairs::Went;
+use crate::picture::Picture;
 use crate::save::{Carry, Carrying, MergePlan, Written};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
@@ -91,6 +92,7 @@ pub struct Capture {
     length: i64,
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     press: Option<egui::Key>,
+    pub picture: Picture,
     /// The channel whose trim Clear takes back: the one trimmed last, as the graph drew last.
     last_trim: Option<usize>,
     /// View → Keep values fitted: every trace fits the values in view, and no scale takes a
@@ -328,6 +330,7 @@ impl Capture {
             folding: Folding::default(),
             length,
             press: None,
+            picture: Picture::default(),
             last_trim: None,
             fitted: false,
             details,
@@ -805,6 +808,11 @@ impl Capture {
                 {
                     self.press = Some(key);
                 }
+            }
+            ui.separator();
+            let picture = egui::Button::new("Save a picture…");
+            if ui.add_enabled(!self.nothing_shown(), picture).clicked() {
+                self.picture = Picture::Asked;
             }
             ui.separator();
             let mut fitted = self.fitted;
@@ -1357,6 +1365,11 @@ impl Capture {
         self.measurements.height(line, MOST * height) + ui.spacing().item_spacing.y
     }
 
+    /// No plot is drawn. A persistence view shows its table's channels, whichever the reader chose.
+    fn nothing_shown(&self) -> bool {
+        self.traces.is_empty() && self.lanes.is_empty() && self.folding.persistence.is_none()
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         self.watch_busy(ui.ctx());
         if let Some(shaping) = self.stage.shaping() {
@@ -1377,8 +1390,7 @@ impl Capture {
         let readout_space = lines * (readout_height + gap) + measurements_space;
         // With no channel shown there is no graph to take it.
         let press = self.press.take();
-        // A persistence view shows its table's channels, whichever the reader chose.
-        if self.traces.is_empty() && self.lanes.is_empty() && self.folding.persistence.is_none() {
+        if self.nothing_shown() {
             self.cursors.poll();
             ui.allocate_ui_with_layout(
                 egui::vec2(
@@ -1502,6 +1514,14 @@ impl Capture {
             }
             (false, _) => {}
         }
+        // The graph and the tracks under it, as far as the window shows them, without the panel.
+        let tracks = match (&self.decoding.decode, &self.folding.persistence) {
+            (Some((decode, _)), None) => decode.tracks_height(),
+            _ => 0.0,
+        };
+        let mut drawn = plot.inner.rect;
+        drawn.max.y += tracks;
+        (self.picture).drawn(ui.ctx(), drawn.intersect(plot.inner_rect));
         self.cursor_readout(ui, palette, readout_height, most, Some(&plot.inner));
     }
 

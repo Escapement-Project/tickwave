@@ -20,6 +20,7 @@ mod merge;
 mod merge_settings;
 mod navigation;
 mod pairs;
+mod picture;
 mod save;
 mod settings;
 mod sidecar;
@@ -46,7 +47,6 @@ use escapement_tickwave_desktop::{
     self as desktop, FaceChoice, KeptFace, Pending, Role, Stopped, picker,
 };
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_egui::panel::Export;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
@@ -215,7 +215,7 @@ enum Dialog {
         picked: Pending<Option<PathBuf>>,
     },
     Export {
-        export: Export,
+        contents: Contents,
         picked: Pending<Option<PathBuf>>,
     },
     /// Where to write a repaired copy of the recording at `from`.
@@ -229,6 +229,14 @@ enum Dialog {
     Add(Pending<Option<Vec<PathBuf>>>),
     /// A folder whose own files to add.
     AddFolder(Pending<Option<PathBuf>>),
+}
+
+/// What an export writes.
+enum Contents {
+    /// Decoded rows or lines.
+    Text(String),
+    /// The plot, as a PNG.
+    Picture(egui::ColorImage),
 }
 
 /// What the reader asked for that loses the annotations' unsaved changes: the ask waits on them.
@@ -911,18 +919,32 @@ impl App {
         self.ask(picked.map(|picked| Dialog::Annotations { capture, picked }));
     }
 
-    fn save_export(&mut self, ctx: &Context, frame: &eframe::Frame, export: Export) {
-        let mut dialog = AsyncFileDialog::new()
-            .set_parent(frame)
-            .set_title("Save decoded data")
-            .set_file_name(&export.filename);
-        dialog = if export.filename.ends_with(".tsv") {
-            dialog.add_filter("Tab-separated values", &["tsv"])
-        } else {
-            dialog.add_filter("Text", &["txt"])
+    /// Asks where to write `contents`, offering `name`.
+    fn save_export(
+        &mut self,
+        ctx: &Context,
+        frame: &eframe::Frame,
+        name: String,
+        contents: Contents,
+    ) {
+        #[cfg(test)]
+        if let Some(to) = testing::save_to(ctx) {
+            return self.export(ctx, to.with_file_name(name), contents);
+        }
+        let (title, (kind, extension)) = match &contents {
+            Contents::Picture(_) => ("Save a picture of the plot", ("PNG picture", "png")),
+            Contents::Text(_) if name.ends_with(".tsv") => {
+                ("Save decoded data", ("Tab-separated values", "tsv"))
+            }
+            Contents::Text(_) => ("Save decoded data", ("Text", "txt")),
         };
+        let dialog = AsyncFileDialog::new()
+            .set_parent(frame)
+            .set_title(title)
+            .set_file_name(name)
+            .add_filter(kind, &[extension]);
         let picked = picker::save_file(ctx, self.folder(dialog));
-        self.ask(picked.map(|picked| Dialog::Export { export, picked }));
+        self.ask(picked.map(|picked| Dialog::Export { contents, picked }));
     }
 
     fn poll_dialog(&mut self, ctx: &Context) {
@@ -964,7 +986,7 @@ impl App {
             Dialog::Annotations { capture, .. } => {
                 self.open_source(ctx, capture, Some(Hand::Path(path)), OpenAt::default())
             }
-            Dialog::Export { export, .. } => self.export(ctx, path, export),
+            Dialog::Export { contents, .. } => self.export(ctx, path, contents),
             Dialog::Repair { from, .. } => self.repair(ctx, from, path),
             Dialog::Save(_) => self.start_save(ctx, path),
         }
@@ -1048,10 +1070,15 @@ impl App {
         self.capture = Some(again);
     }
 
-    fn export(&mut self, ctx: &Context, path: PathBuf, export: Export) {
+    fn export(&mut self, ctx: &Context, path: PathBuf, contents: Contents) {
         match Pending::spawn(ctx, "tickwave export", move || {
-            escapement_tickwave_files::write(&path, export.text.as_bytes())
-                .map_err(|why| format!("Could not save {}: {why}", filename(&path)))
+            let refused =
+                |why: &dyn std::fmt::Display| format!("Could not save {}: {why}", filename(&path));
+            let bytes = match contents {
+                Contents::Text(text) => text.into_bytes(),
+                Contents::Picture(image) => picture::png(&image).map_err(|why| refused(&why))?,
+            };
+            escapement_tickwave_files::write(&path, &bytes).map_err(|why| refused(&why))
         }) {
             Ok(saving) => {
                 self.error = None;
@@ -1740,7 +1767,25 @@ impl Drop for App {
     }
 }
 
+/// What `capture` has to save beside itself, and the name it offers: the decoder panel's rows or
+/// lines, or the picture View asked for.
+fn exported(capture: &mut Capture) -> Option<(String, Contents)> {
+    if let Some(export) = capture.take_export() {
+        return Some((export.filename, Contents::Text(export.text)));
+    }
+    let picture = capture.picture.take()?;
+    let name = capture.source.name();
+    let stem = name.strip_suffix(".tickwave").unwrap_or(&name);
+    Some((format!("{stem}.png"), Contents::Picture(picture)))
+}
+
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, _: &Context, raw: &mut egui::RawInput) {
+        if let Some(capture) = &mut self.capture {
+            capture.picture.before(raw);
+        }
+    }
+
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.face.wear(ctx);
         self.poll_export();
@@ -1915,9 +1960,9 @@ impl eframe::App for App {
         desktop::focus_ring(&ctx);
         if self.saving.is_none()
             && self.dialog.is_none()
-            && let Some(export) = self.capture.as_mut().and_then(Capture::take_export)
+            && let Some((name, contents)) = self.capture.as_mut().and_then(exported)
         {
-            self.save_export(&ctx, frame, export);
+            self.save_export(&ctx, frame, name, contents);
         }
         #[cfg(feature = "figures")]
         if let Some(figures) = &mut self.figures {
