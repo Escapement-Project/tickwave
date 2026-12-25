@@ -230,6 +230,22 @@ fn a_given_decoder_that_cannot_run_is_refused_with_what_to_type() {
     );
 }
 
+/// A recipe file's decoder that can't run is said once, with the analysis it's of.
+#[test]
+fn a_refused_decoder_is_said_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = lines(dir.path(), ["TX", "RX", "GND"]);
+    let recipe = dir.path().join("recipe.toml");
+    fs::write(
+        &recipe,
+        table("bus", "spi", "inputs = { SCK = \"top.GND\" }"),
+    )
+    .unwrap();
+    let (ok, _, err) = tickwave(&["decode", &capture, "--recipe", recipe.to_str().unwrap()]);
+    let want = "Error: bus: Data lines needs a channel for MOSI or MISO\n";
+    assert!(!ok && err.ends_with(want), "{err}");
+}
+
 /// A record written from `-d` is current for the file that gives the same tables.
 #[test]
 fn a_record_of_given_decoders_is_the_files() {
