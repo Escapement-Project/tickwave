@@ -1441,7 +1441,9 @@ impl Host {
             // `next` only moves on, so a replay after a seek takes none.
             let due = r.consumed >= keeper.next
                 || (keeper.keeping.edges).is_some_and(|_| r.edges >= keeper.next_edges);
-            if none_yet || !due {
+            // Once its input has ended, a store lets go of what ends past it. A span starting there
+            // is replayed from the checkpoint before, which holds that.
+            if none_yet || !due || r.finished.is_some() {
                 continue;
             }
             let (consumed, edges) = (r.consumed, r.edges);

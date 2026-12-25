@@ -1,6 +1,6 @@
 # The expected output of decoder swd on the committed fixtures, written by
 # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
-decoder swd major 1 output 4 state 4
+decoder swd major 1 output 5 state 5
 
 case identify-swd analysis swd
 fixture web/fixtures/identify-swd.tickwave blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697

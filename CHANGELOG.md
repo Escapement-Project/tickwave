@@ -151,6 +151,13 @@ A window over JTAG stops once nothing more starts in it, whatever is stacked on 
 that runs on past the window shows no end until a window reads as far as its end. An exact window
 read on for that end where JTAG-DP was stacked on JTAG.
 
+Where a recording ends or a gap begins inside an SWD transfer, tickwave gives no transfer there. It
+could read one in the bits of the transfer cut short, always with an acknowledge other than OK, so
+the WAITs, FAULTs and other errors it listed near the end of a recording or before a gap may not have
+been there, nor in the counts of SWD's sessions. A selection sequence cut short could read as a
+transfer too. A line reset of little more than 50 clocks that a gap follows at once now sets the
+turnaround back to one cycle.
+
 The decode records that 0.3.0 wrote are stale, and a view decodes those recordings from the start.
 `tickwave decode --record` writes them anew, as version 3 of the record. For an older one,
 `tickwave decode --check` exits with status 3. The new ones are smaller for JTAG and cJTAG, and
@@ -192,7 +199,7 @@ For Rust hosts that run decoders:
 - `Host::observed` is `edges_taken`, and counts edges. `Keeping::with_events` and `events` are
   `with_edges` and `edges`, `Checkpoint::observed` is `edges`, and `Kept::widest_observed` is
   `widest_edges`. `Host::stats` and `Stats` are gone.
-- The decoders 0.3.0 had have new state versions: SWD's is 4, the clock's 3 and the others' 2.
+- The decoders 0.3.0 had have new state versions: SWD's is 5, the clock's 3 and the others' 2.
 - `HostOptions` holds `recent_at_most`, `open_at_most` and `window_steps`.
 - An analysis you add to a chain that you have just restored to a checkpoint gets the chain's items
   from the start. It got only those past the checkpoint.
