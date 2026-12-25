@@ -112,7 +112,7 @@ fn entry(
     }
     Some(rec::Analysis {
         id: table.id.clone(),
-        decoder: def.name.to_string(),
+        decoder: def.recorded(),
         major: def.version,
         output: def.output,
         state: def.state,

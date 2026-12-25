@@ -116,7 +116,7 @@ pub enum Stopped {
 }
 
 /// An upstream kind that a stacked decoder reads.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reads {
     pub kind: KindId,
     /// The fields and sequences it reads, in the order its input declares them. None for a sequence

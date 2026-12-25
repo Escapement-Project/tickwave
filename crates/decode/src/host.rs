@@ -118,6 +118,7 @@ impl Binding {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Mode {
     /// Each item a part at a time, as each frame upstream adds to it.
