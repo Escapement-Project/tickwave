@@ -59,6 +59,10 @@ In a window under 960 points wide, the native viewer puts the buttons below the 
 their own, where the window's edge cut Measurements off. Measurements itself leaves every channel in
 sight, and scrolls what doesn't fit.
 
+In both viewers, Enter in the panel's List takes its first row where none is marked. In the native
+viewer, a menu closes when you pick something in it with the keyboard. For Rust hosts,
+`panel::menu_item` does the same in a menu of theirs.
+
 
 A selection on a page gives each analog channel's least, mean and greatest value, and its charge,
 energy or integral, as the native viewer does. A span that needs more than 4,000,000 samples read

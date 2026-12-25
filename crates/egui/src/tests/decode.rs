@@ -2162,6 +2162,30 @@ fn escape_in_the_panel_gives_the_plot_the_focus() {
     );
 }
 
+/// Enter in the List with no row marked takes its first.
+#[test]
+fn enter_in_a_list_with_no_row_marked_takes_its_first() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let rec = open();
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let window = transfers[0].1.start - 10_000..transfers[2].1.end + 10_000;
+    let mut h = stepping(&rec, window);
+    h.get_by_label("List").click();
+    h.run_steps(3);
+    assert_eq!(h.state().decoded.panel.selected, None);
+    h.get(by().role(Role::ListBox)).focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let first = (h.state().decoded.panel.selected).expect("the first row's item");
+    h.key_press(egui::Key::Home);
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().decoded.panel.selected, Some(first));
+}
+
 /// The SWD fixture's items of `kind`, in order: each one's id and span.
 fn of_kind(
     kind: escapement_tickwave_decode::KindId,

@@ -134,7 +134,7 @@ fn rows_shown(view: f32, gap: f32) -> usize {
 /// The List's key this frame, from row `at` (the active row, else the selected item's), of
 /// `total`, `shown` of them in view: ↑ ↓ a row, PageUp PageDown a page (the rows shown less one, at
 /// least one), Home End the first and last, all held to the list's ends; ↑ and ↓ from none go to
-/// the first. Enter selects `at`.
+/// the first. Enter selects `at`, or from none the first.
 fn list_key(ui: &Ui, at: Option<usize>, total: usize, shown: usize) -> Option<Listed> {
     let last = total.checked_sub(1)?;
     let page = shown.saturating_sub(1).max(1);
@@ -155,7 +155,7 @@ fn list_key(ui: &Ui, at: Option<usize>, total: usize, shown: usize) -> Option<Li
         Key::PageUp => at.map_or(0, |k| k.saturating_sub(page)),
         Key::Home => 0,
         Key::End => last,
-        _ => return at.map(Listed::Pick),
+        _ => return Some(Listed::Pick(at.unwrap_or(0))),
     };
     Some(Listed::Move(to.min(last)))
 }

@@ -1110,7 +1110,7 @@ export class DecodePanel {
         break;
       case "Enter": {
         e.preventDefault();
-        const row = this.#list.rows.get(at);
+        const row = this.#list.rows.get(Math.max(0, at));
         if (row) this.#pick(row);
         return;
       }

@@ -470,6 +470,18 @@ test("in List, up and down move along the rows and Enter selects one, the plot m
   expect(row.label).toContain(it.label);
 });
 
+test("Enter in a List with no row marked takes its first", async ({ page }) => {
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+  await view.locator(".panel-open").click();
+  await view.locator("[role=tab]", { hasText: "List" }).click();
+  const rows = view.locator(".panel .rows");
+  const first = parseFloat((await rows.locator("[role=option]").first().getAttribute("aria-label"))!);
+  expect(await item(view)).toBeNull();
+  await rows.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await item(view))?.start).toBe(Math.round(first * 1e6));
+});
+
 test("the stepper's › and ‹ step through the selected item's kind, moving the plot to an item off screen; a click on a track never moves it", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
