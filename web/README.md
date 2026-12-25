@@ -190,7 +190,8 @@ an instance of its own.
   pages, and the least recently used goes first. The last eighth holds the bytes it read, so what was
   let go of decodes again without another request while its bytes are still there.
 - An instance's memory only grows, and comes back when the instance is dropped. A recording that no
-  element has shown for 10 s drops its own. Where a page's instances take more than twice what the
+  element has shown for 10 s drops its own, and a view off the page as long lets its decode go, to
+  bind it again if it comes back. Where a page's instances take more than twice what the
   recordings may keep, or number more than 64, those used longest ago are dropped too. The worker
   keeps each recording's footer, so the next read makes a new instance without asking for it again.
 - A fault inside the decoder ends the read it happens in (`TickwaveFault`), and that recording's

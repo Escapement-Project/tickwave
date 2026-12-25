@@ -156,8 +156,14 @@ export class ViewDecode {
     return this.#decoding;
   }
 
+  /** The analyses as bound; null before the bind, and once closed. */
   get bound(): Bound | null {
-    return this.#bound;
+    return this.#closed ? null : this.#bound;
+  }
+
+  /** Whether `close` let it go: it says what it last held, and asks for nothing more. */
+  get closed(): boolean {
+    return this.#closed;
   }
 
   /** The analyses as last told: as bound, then as the record's use of them changes. */

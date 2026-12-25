@@ -506,6 +506,13 @@ export class DecodePanel {
     else if (!this.#found) this.#again();
   }
 
+  /** Another decode holds the same analyses, as where the view comes back to the page: it has no
+   * span of the List's, no window of the Text's and no find yet. */
+  boundAgain(): void {
+    this.#findFor = null;
+    this.tracksChanged((k) => k);
+  }
+
   /** The analyses as bound changed: Selected says where to add a decoder while none is bound. */
   analysesChanged(): void {
     if (this.#tab === "selected" && !this.el.hidden && !this.#selected) this.#renderSelected();

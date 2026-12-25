@@ -692,6 +692,12 @@ export class TickwaveView extends TickwaveElement {
     this.#files.close(false);
   }
 
+  protected override left(): void {
+    // The fold first, which the decode feeds.
+    this.#persistence.letGo();
+    this.#decoding.decode?.close();
+  }
+
   get #src(): URL | null {
     const s = this.getAttribute("src");
     return s ? absolute(s) : null;

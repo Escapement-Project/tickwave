@@ -388,6 +388,13 @@ export class TickwaveInset extends TickwaveElement {
     this.#setAlias(this.#alias);
   }
 
+  protected override left(): void {
+    // The fold first, which the decode feeds.
+    this.#persistence.letGo();
+    this.#persistDecode?.close();
+    this.#persistDecode = null;
+  }
+
   #becameHidden(): void {
     if (this.#visible) this.#hiddenAt = performance.now();
     this.#visible = false;

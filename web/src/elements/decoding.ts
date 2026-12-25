@@ -9,7 +9,7 @@ import { reducedMotion } from "../face.ts";
 import { EASE_MS, type Plot } from "../render/plot.ts";
 import { isAbort, named } from "../source.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
-import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
+import { CITE_ROUNDS, decodeTarget, ViewDecode, type DecodeTarget, type Shown } from "../decode/tracks.ts";
 import { sameKey, countedAt, stoppedAt, LANE_PX, NAME_LEFT, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
@@ -258,8 +258,10 @@ export class Decoding {
    * them, as an editor writes a reader's change back into the sidecar, bind nothing: the decode
    * goes on, its passes, selection and panel as they are. Nor do the tables of a change the reader
    * has made another since: the view can read the text written for one after the next is made.
+   * Off the page nothing binds; back on it, a decode closed meanwhile is bound again.
    */
   decodeFor(l: Loaded): void {
+    if (!this.#host.element.isConnected) return;
     const d = l.annotations.decode;
     // No tables decode nothing, unless a decode of none was asked for, or a recipe waits for one.
     const none = d.analyses.length === 0 && this.#bareFor !== l.src.href && this.#pendingRecipe === null;
@@ -268,37 +270,51 @@ export class Decoding {
     // generators' names, which the session holds for an analysis a reader adds.
     const aliasesAndGenerators = `${JSON.stringify(d.pending.map((w) => w.alias))}\n${JSON.stringify(d.generators)}`;
     const key = none ? "" : `${l.src.href}\n${JSON.stringify(d.analyses)}\n${aliasesAndGenerators}`;
-    if (key === this.#decodeKey) return;
     const at = `${l.src.href}\n${aliasesAndGenerators}`;
-    const own = this.#decode?.analyses?.tables;
-    if (key !== "" && at === this.#decodeAt && own) {
+    const had = this.#decode;
+    let same = key === this.#decodeKey;
+    const own = had?.analyses;
+    if (!same && key !== "" && at === this.#decodeAt && own) {
       const tables = ordered(d.analyses);
       const k = this.#recipes.indexOf(tables);
-      if (k >= 0 || tables === ordered(own)) {
-        this.#recipes.splice(0, k + 1);
-        this.#decodeKey = key;
-        return;
-      }
+      same = k >= 0 || tables === ordered(own.tables);
+      if (same) this.#recipes.splice(0, k + 1);
     }
     this.#decodeKey = key;
+    if (same && !had?.closed) return;
     this.#decodeAt = at;
     this.#recipes = [];
-    const had = this.#decode;
-    this.#decode?.close();
+    const target = key ? decodeTarget(l.src) : null;
+    if (same && target && own) {
+      if (ordered(own.tables) !== ordered(d.analyses)) this.#pendingRecipe ??= own.recipe;
+      this.#bind(l, target, true);
+      return;
+    }
+    had?.close();
+    this.#clear(l);
+    // A panel the reader opened before there was anything to decode stays, on its tab.
+    if (had) this.#panel.reset();
+    this.#plot.decodeHeld = target !== null;
+    if (target) this.#bind(l, target, false);
+  }
+
+  /** Nothing decoded over `l`. */
+  #clear(l: Loaded): void {
     this.#decode = null;
-    const plot = this.#plot;
-    plot.decoded = NOTHING_DECODED;
+    this.#plot.decoded = NOTHING_DECODED;
     this.#trackIds = [];
     this.hover(null);
     this.selectItem(null);
-    // A panel the reader opened before there was anything to decode stays, on its tab.
-    if (had) this.#panel.reset();
     this.#showRecordLine(null, true);
     this.#merged = null;
-    plot.annotate(l.annotations);
-    const target = key ? decodeTarget(l.src) : null;
-    plot.decodeHeld = target !== null;
-    if (!target) return;
+    this.#plot.annotate(l.annotations);
+  }
+
+  /** Binds `l`'s analyses. `again` where the view shows what a decode of them that is closed held:
+   * its tracks, its item selected and its panel stay, and go over to this one. */
+  #bind(l: Loaded, target: DecodeTarget, again: boolean): void {
+    const d = l.annotations.decode;
+    const plot = this.#plot;
     const shape = this.#host.shape();
     this.#shapeKey = JSON.stringify(shape);
     const decode = new ViewDecode(target, d.analyses, d.pending, {
@@ -318,19 +334,7 @@ export class Decoding {
         this.#dialog.refresh();
       },
       decoders: (changed) => {
-        if (this.#decode !== decode) return;
-        // What was drawn before a change of the analyses stands for none of them now, and a track
-        // being moved was placed among analyses that may be others now.
-        plot.decoded = { ...plot.decoded, kept: decode.kept, paint: decode.paint, preview: null };
-        this.#tracksOf(decode, changed);
-        this.placeTrackNames();
-        void this.#reselect(decode);
-        this.#panel.analysesChanged();
-        this.#dialog.refresh();
-        this.#host.renderKinds();
-        this.#host.emit("tickwave-decode", this.decoders);
-        this.#host.decodersChanged();
-        for (const w of this.#watchers) w();
+        if (this.#decode === decode) this.#decodersChanged(decode, changed);
       },
       aliased: () => {
         if (this.#decode === decode) this.aliased();
@@ -346,8 +350,21 @@ export class Decoding {
       recovered: (message) => this.#host.recovered(message),
     }, { generators: d.generators, shape });
     this.#decode = decode;
-    void decode.ready.then((bound) => {
+    void decode.ready.then(async (bound) => {
       if (this.#decode !== decode) return;
+      if (again && bound) {
+        this.#showRecordLine(decode.line);
+        if (!(await this.#applyRecipe())) this.#decodersChanged(decode, true);
+        if (this.#decode !== decode) return;
+        this.#panel.boundAgain();
+        this.aliased();
+        void this.#applyCite();
+        void this.#applyShape();
+        if (plot.shownNames.size > 0) void this.#applyNames();
+        this.#host.layout(true);
+        return;
+      }
+      if (again) this.#clear(l);
       if (bound) {
         plot.decoded = { ...plot.decoded, specs: decode.specs, order: decode.order, answers: decode.answers };
         this.#trackIds = bound.analyses.analyses.map((a) => a.id);
@@ -366,6 +383,22 @@ export class Decoding {
         if (plot.shownNames.size > 0) void this.#applyNames();
       }
     });
+  }
+
+  #decodersChanged(decode: ViewDecode, changed: boolean): void {
+    const plot = this.#plot;
+    // What was drawn before a change of the analyses stands for none of them now, and a track
+    // being moved was placed among analyses that may be others now.
+    plot.decoded = { ...plot.decoded, kept: decode.kept, paint: decode.paint, preview: null };
+    this.#tracksOf(decode, changed);
+    this.placeTrackNames();
+    void this.#reselect(decode);
+    this.#panel.analysesChanged();
+    this.#dialog.refresh();
+    this.#host.renderKinds();
+    this.#host.emit("tickwave-decode", this.decoders);
+    this.#host.decodersChanged();
+    for (const w of this.#watchers) w();
   }
 
   /** The view's shape has settled (`ShapingHost.shapeSettled`): where it differs from the one the
@@ -498,15 +531,18 @@ export class Decoding {
     this.decodeFor(l);
   }
 
-  async #applyRecipe(): Promise<void> {
+  /** Whether a recipe waited and was taken. */
+  async #applyRecipe(): Promise<boolean> {
     const text = this.#pendingRecipe;
     const decode = this.#decode;
-    if (text === null || !decode?.bound) return;
+    if (text === null || !decode?.bound) return false;
     this.#pendingRecipe = null;
     try {
       await decode.setRecipe(text);
+      return true;
     } catch (e) {
       if (this.#decode === decode && !isAbort(e)) this.#host.fail(named("TickwaveRecipeError", e instanceof Error ? e.message : String(e)));
+      return false;
     }
   }
 

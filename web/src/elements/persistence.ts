@@ -135,6 +135,8 @@ export class PersistenceView {
   #anchors: { anchors: PersistenceAnchor[]; of: number[] } = { anchors: [], of: [] };
   #fold: Fold | null = null;
   #seq = 0;
+  /** The fold went with the element, off the page: `sync` folds again. */
+  #letGo = false;
   /** The image shown: the fold it came from and the occurrences it shades; and where that fold
    * stood when it was sent, which the key gives until another image takes its place. */
   #shown: { seq: number; folded: number; state: PersistState } | null = null;
@@ -208,10 +210,14 @@ export class PersistenceView {
       return;
     }
     if (!l || !annotated) return;
-    if (id === this.#id && l.annotations === this.#of && l.src.href === this.#src) return;
+    if (id === this.#id && l.annotations === this.#of && l.src.href === this.#src) {
+      if (this.#letGo) void this.#start();
+      return;
+    }
     const table = l.annotations.declared.persistences.find((t) => t.id === id) ?? null;
     if (table && this.#table && id === this.#id && l.src.href === this.#src && JSON.stringify(table) === JSON.stringify(this.#table)) {
       this.#of = l.annotations;
+      if (this.#letGo) void this.#start();
       return;
     }
     this.#of = l.annotations;
@@ -256,6 +262,18 @@ export class PersistenceView {
     this.#before = null;
     this.#named = null;
     this.#renderKey();
+    this.#release();
+  }
+
+  /** The element has left the page: its fold goes. The image stays, and the window and the marks
+   * the reader set, for `sync` to fold again under them; before the first image, nothing does. */
+  letGo(): void {
+    if (this.#id === null) return;
+    if (!this.#shown) return this.reload();
+    this.#stopFold();
+    clearTimeout(this.#settle);
+    this.#settle = 0;
+    this.#letGo = true;
     this.#release();
   }
 
@@ -592,6 +610,7 @@ export class PersistenceView {
     const p = this.#host.palette();
     clearTimeout(this.#settle);
     this.#settle = 0;
+    this.#letGo = false;
     if (!table || !l || !p || !this.#plot.layout) {
       this.#release();
       return;
