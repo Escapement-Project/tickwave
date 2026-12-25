@@ -619,6 +619,7 @@ export class TickwaveView extends TickwaveElement {
       decode: () => this.#decoding.decode,
       shaped: () => this.#editor.shaped.length > 0,
       shownName: (name) => this.#plot.shownName({ name }),
+      fitKey: () => this.#fitKey(),
       timelineKey: () => {
         this.#keyShown = null;
         this.#renderKey();

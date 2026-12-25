@@ -260,7 +260,8 @@ another recording and comes back opens at the sidecar's span again.
 
 A reference, an inset and a chart work in a shadow root. A chart on a page that the server rendered
 draws again if the page's framework takes the drawing out, and an inset's `settled()` waits for the
-recording just set.
+recording just set. A persistence view that had waited for its decoder no longer keeps an empty line
+in the toolbar.
 
 A page with a view on it starts a little sooner. A chart whose file can't be read names the file, as a
 view does, and on a page that sets no `--font-text` its axes take the page's font.

@@ -344,6 +344,8 @@ export class TickwaveInset extends TickwaveElement {
       // An inset never shapes its recording.
       shaped: () => false,
       shownName: (name) => this.#plot.shownName({ name }),
+      // Its foot's line holds the key alone, on as many lines as it needs.
+      fitKey: () => {},
       timelineKey: () => this.#renderKey(),
       label: (said) => {
         this.#tableSaid = said;
