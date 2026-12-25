@@ -1,6 +1,7 @@
 //! Each decoder in one host with itself, on random wires: windows from the checkpoints a pass keeps,
 //! in memory and as data, and a chain that goes on from a checkpoint after every step, give what an
-//! unbroken pass does.
+//! unbroken pass does. And a pass whose input is cut gives nothing as whole that the longer input
+//! lacks.
 //!
 //! `FROM` and `TO` give the seeds to run, for a longer run than the suite's.
 
@@ -13,7 +14,7 @@ use common::*;
 use escapement_tickwave_decode::recipe::{Entry, Recipe};
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Breach, Cut, Definition, Factory, Host, HostOptions, InputSpec, Item,
-    Keeping, Out, Setting, Span, Stop, Tick, Time, Wire, WireDecoder, record,
+    Keeping, Out, Setting, Span, Status, Stop, Tick, Time, Wire, WireDecoder, record,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
@@ -105,6 +106,12 @@ fn window_agrees(
     n
 }
 
+/// The seeds to run, `seeds` of them where `FROM` and `TO` don't say.
+fn seeds_of(seeds: u64) -> std::ops::Range<u64> {
+    let of = |name: &str| std::env::var(name).ok().and_then(|v| v.parse().ok());
+    of("FROM").unwrap_or(0)..of("TO").unwrap_or(seeds)
+}
+
 /// Runs `seeds` wires of `wire` through the stack `stack` gives, whole, in windows and restored. How
 /// many items each of its decoders gave.
 fn holds(
@@ -113,8 +120,7 @@ fn holds(
     wire: fn(&mut fastrand::Rng) -> Wires,
     stack: fn(&mut fastrand::Rng) -> Stack,
 ) -> Vec<usize> {
-    let of = |name: &str| std::env::var(name).ok().and_then(|v| v.parse().ok());
-    let seeds = of("FROM").unwrap_or(0)..of("TO").unwrap_or(seeds);
+    let seeds = seeds_of(seeds);
     let (mut n, mut in_windows, mut restored) = (vec![], 0, 0);
     for seed in seeds {
         let mut r = fastrand::Rng::with_seed(seed);
@@ -189,6 +195,75 @@ fn holds(
     }
     println!("{what}: {n:?} items, {in_windows} in windows, {restored} checkpoints gone on from");
     n
+}
+
+/// Cuts `seeds` wires of `wire` short, each at a few places, by the recording's end and by a gap, and
+/// runs them through the stack `stack` gives. An item given as whole must be one the longer input
+/// gives too. A summary is of the input so far, so its kinds are left out.
+fn cut_short(
+    what: &str,
+    seeds: u64,
+    wire: fn(&mut fastrand::Rng) -> Wires,
+    stack: fn(&mut fastrand::Rng) -> Stack,
+) {
+    let mut whole_ones = 0;
+    for seed in seeds_of(seeds) {
+        let mut r = fastrand::Rng::with_seed(seed);
+        let w = Few {
+            of: wire(&mut r),
+            most: 256,
+        };
+        let edges = w.of.lines.iter().flat_map(|l| l.edges.iter().copied());
+        let changes: Vec<Tick> = edges.filter(|&e| e + 2 < w.of.end).collect();
+        if changes.is_empty() {
+            continue;
+        }
+        let settings = r.u64(..);
+        let run = |w: &Few<Wires>| {
+            let stack = stack(&mut fastrand::Rng::with_seed(settings));
+            let (mut h, ids) = host(w, stack, vec![WHOLE]);
+            h.run_until(|_| false).unwrap();
+            (h, ids)
+        };
+        let (pass, ids) = run(&w);
+        for k in 0..8 {
+            let at = changes[r.usize(..changes.len())] + r.i64(0..3);
+            let mut short = w.clone();
+            short.of.end = at;
+            if k % 2 == 1 {
+                // The gap lasts to the end, but for a tick in which nothing happens.
+                for l in &mut short.of.lines {
+                    l.edges.retain(|&e| e < at);
+                    l.gaps.retain(|g| g.start < at);
+                    match l.gaps.iter_mut().find(|g| g.end >= at) {
+                        Some(g) => g.end = at + 10,
+                        None => l.gaps.push(Span {
+                            start: at,
+                            end: at + 10,
+                        }),
+                    }
+                }
+                short.of.end = at + 11;
+            }
+            let (early, _) = run(&short);
+            for &a in &ids {
+                let (schema, whole) = (&early.definition(a).schema, pass.store(a).items());
+                let claimed = early.store(a).items().values().filter(|i| {
+                    let summary = schema.kind(i.id.kind).is_some_and(|k| k.summary);
+                    i.status == Some(Status::Complete) && i.cut.is_none() && !summary
+                });
+                for i in claimed {
+                    whole_ones += 1;
+                    let by = ["the end", "a gap"][k % 2];
+                    assert!(
+                        whole.contains_key(&i.id),
+                        "{what}, seed {seed}, cut at {at} by {by}: {i:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(whole_ones > 100, "{what}: {whole_ones}");
 }
 
 /// The first few of what only one of two has.
@@ -345,19 +420,39 @@ fn adi_and_mem(r: &mut fastrand::Rng, on: usize) -> [Layer; 2] {
     ]
 }
 
+/// SWD, ADIv5 and MEM-AP on it, and its sessions.
+fn swd_layers(r: &mut fastrand::Rng) -> Stack {
+    let settings = vec![swd::orundetect(r.bool()), swd::turnaround(r.u8(1..=2))];
+    let pauses = vec![
+        ("pause", ns(r.u64(20..2_000))),
+        ("stretch", ns(r.u64(1..30))),
+    ];
+    let mut stack = vec![layer(swd::factory(), settings, None)];
+    stack.extend(adi_and_mem(r, 0));
+    stack.push(layer(sessions::factory(), pauses, Some(0)));
+    stack
+}
+
 #[test]
 fn swds_windows_and_checkpoints_give_what_its_pass_does() {
-    holds("SWD", 60, swd_wire, |r| {
-        let settings = vec![swd::orundetect(r.bool()), swd::turnaround(r.u8(1..=2))];
-        let pauses = vec![
-            ("pause", ns(r.u64(20..2_000))),
-            ("stretch", ns(r.u64(1..30))),
-        ];
-        let mut stack = vec![layer(swd::factory(), settings, None)];
-        stack.extend(adi_and_mem(r, 0));
-        stack.push(layer(sessions::factory(), pauses, Some(0)));
-        stack
-    });
+    holds("SWD", 60, swd_wire, swd_layers);
+}
+
+/// JTAG, its Debug Port, ADIv5 and MEM-AP.
+fn jtag_layers(r: &mut fastrand::Rng) -> Stack {
+    let edges = [
+        jtag::TdoEdge::Rise,
+        jtag::TdoEdge::Fall,
+        jtag::TdoEdge::IrCapture,
+    ];
+    let chain: &[u8] = [&[4, 6][..], &[4, 6], &[4, 6], &[4], &[]][r.usize(..5)];
+    let settings = vec![jtag::tdo_edge(edges[r.usize(..3)]), jtag::chain(chain)];
+    let mut stack = vec![
+        layer(jtag::factory(), settings, None),
+        layer(jtagdp::factory(), vec![], Some(0)),
+    ];
+    stack.extend(adi_and_mem(r, 1));
+    stack
 }
 
 #[test]
@@ -366,22 +461,26 @@ fn jtags_windows_and_checkpoints_give_what_its_pass_does() {
         let w = sent::jtag(r);
         spoilt(r, w)
     };
-    let n = holds("JTAG", 60, wire, |r| {
-        let edges = [
-            jtag::TdoEdge::Rise,
-            jtag::TdoEdge::Fall,
-            jtag::TdoEdge::IrCapture,
-        ];
-        let chain: &[u8] = [&[4, 6][..], &[4, 6], &[4, 6], &[4], &[]][r.usize(..5)];
-        let settings = vec![jtag::tdo_edge(edges[r.usize(..3)]), jtag::chain(chain)];
-        let mut stack = vec![
-            layer(jtag::factory(), settings, None),
-            layer(jtagdp::factory(), vec![], Some(0)),
-        ];
-        stack.extend(adi_and_mem(r, 1));
-        stack
-    });
+    let n = holds("JTAG", 60, wire, jtag_layers);
     assert!(n.iter().all(|&n| n > 3), "{n:?}");
+}
+
+/// cJTAG with JTAG's stack on it.
+fn cjtag_layers(r: &mut fastrand::Rng) -> Stack {
+    let settings = vec![
+        cjtag::assume_qualified(r.bool()),
+        cjtag::start_up(r.u8(..) < 60),
+        cjtag::tdo_at_least(Time::ns([0, 0, 30, 60][r.usize(..4)])),
+        cjtag::burst_gap(Time::ns([0, 0, 40][r.usize(..3)])),
+    ];
+    let chain = vec![jtag::chain(&[4, 6])];
+    let mut stack = vec![
+        layer(cjtag::factory(), settings, None),
+        layer(jtag::factory(), chain, Some(0)),
+        layer(jtagdp::factory(), vec![], Some(1)),
+    ];
+    stack.extend(adi_and_mem(r, 2));
+    stack
 }
 
 #[test]
@@ -390,23 +489,32 @@ fn cjtags_windows_and_checkpoints_give_what_its_pass_does() {
         let w = sent::cjtag(r);
         spoilt(r, w)
     };
-    let n = holds("cJTAG", 12, wire, |r| {
-        let settings = vec![
-            cjtag::assume_qualified(r.bool()),
-            cjtag::start_up(r.u8(..) < 60),
-            cjtag::tdo_at_least(Time::ns([0, 0, 30, 60][r.usize(..4)])),
-            cjtag::burst_gap(Time::ns([0, 0, 40][r.usize(..3)])),
-        ];
-        let chain = vec![jtag::chain(&[4, 6])];
-        let mut stack = vec![
-            layer(cjtag::factory(), settings, None),
-            layer(jtag::factory(), chain, Some(0)),
-            layer(jtagdp::factory(), vec![], Some(1)),
-        ];
-        stack.extend(adi_and_mem(r, 2));
-        stack
-    });
+    let n = holds("cJTAG", 12, wire, cjtag_layers);
     assert!(n[..4].iter().all(|&n| n > 10), "{n:?}");
+}
+
+#[test]
+fn an_input_cut_short_gives_nothing_as_whole_that_the_longer_one_lacks() {
+    // At the rate given: one measured from less of the line can be another.
+    cut_short("UART", 60, uart_wire, |r| {
+        let baud = [115_207_373, 303_030_303, 25_000_000][r.usize(..3)];
+        vec![layer(
+            uart::factory(),
+            vec![("baud", Setting::Int(baud))],
+            None,
+        )]
+    });
+    cut_short("SWD", 60, swd_wire, swd_layers);
+    let wire = |r: &mut fastrand::Rng| {
+        let w = sent::jtag(r);
+        spoilt(r, w)
+    };
+    cut_short("JTAG", 60, wire, jtag_layers);
+    let wire = |r: &mut fastrand::Rng| {
+        let w = sent::cjtag(r);
+        spoilt(r, w)
+    };
+    cut_short("cJTAG", 6, wire, cjtag_layers);
 }
 
 #[test]
