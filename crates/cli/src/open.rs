@@ -728,7 +728,7 @@ fn sidecar_for(header: &Header, recording: &Path, given: Option<&Path>) -> Resul
     if !exists {
         info!(
             target: TARGET,
-            "{}: no sidecar, so the page starts {} when it saves annotations",
+            "{}: no sidecar beside it. Annotations saved on the page go to {}",
             recording.display(),
             path.display()
         );
