@@ -29,7 +29,7 @@ import { rank } from "../decode/client.ts";
 import { DecodePanel, PANEL_CSS } from "./panel.ts";
 import { DecoderDialog, DIALOG_CSS } from "./decoders.ts";
 import { Decoding, DECODING_CSS } from "./decoding.ts";
-import { deepActiveElement, scroller } from "./dom.ts";
+import { deepActiveElement, download, scroller } from "./dom.ts";
 import { PointerLabel } from "./label.ts";
 import { PAIRS_CSS } from "./pair-readout.ts";
 import { Readout } from "./readout.ts";
@@ -611,6 +611,7 @@ export class TickwaveView extends TickwaveElement {
           },
           { label: "Zoom in", keys: "ArrowUp", shows: "↑", run: () => this.#persistence.zoom(1 / 1.6) || this.#zoomBy(1 / 1.6, null) },
           { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#persistence.zoom(1.6) || this.#zoomBy(1.6, null) },
+          { label: "Save a picture", disabled: !this.#loaded, title: "The plot as it stands, as a PNG", run: () => void this.#savePicture() },
           { label: "Add decoder…", disabled: !this.#loaded || cannot !== null, why: cannot?.menu, run: () => void this.#decoding.addDecoder(() => more.button) },
           {
             label: a?.mine ? "Use my settings" : "Use the recording's settings",
@@ -1888,6 +1889,23 @@ export class TickwaveView extends TickwaveElement {
     await this.#loading;
     await this.#plot.whenSettled();
     await this.#persistence.settled();
+  }
+
+  /** Saves the plot as it stands, on the viewer's own background, as a PNG named after the
+   * recording. */
+  async #savePicture(): Promise<void> {
+    const src = this.#loaded?.src;
+    if (!src) return;
+    const folded = this.#persistence.id !== null;
+    if (!folded) await this.#plot.whenSettled();
+    const under = [this.#plot.palette!.page, getComputedStyle(this.#viewer).backgroundColor];
+    const picture = (folded ? this.#persistence : this.#plot).picture(under);
+    const file = src.protocol === "blob:" ? registeredName(src) : fileNameOf(src);
+    const name = `${(file || "recording").replace(/\.tickwave$/, "")}.png`;
+    const png = await new Promise<Blob | null>((made) => picture.toBlob(made));
+    if (!png) return this.fail(new Error(`the picture, ${picture.width} by ${picture.height} pixels, is larger than this browser saves`));
+    download(this.root, name, png);
+    this.#say(`Saved ${name}`);
   }
 
   /** The tick under a viewport x, or null before the view is drawn. */
