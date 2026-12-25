@@ -191,3 +191,42 @@ fn a_merge_verified_against_its_recordings_gives_each_drifts_stretch() {
     let found = drifts("again.tickwave");
     assert!(found[2].contains("+0.0 ± 0.0 ppm"), "{found:?}");
 }
+
+/// A scope's export and a logic analyser's, converted and held to the file each came from, and to
+/// one with a value changed.
+#[test]
+fn a_csv_conversion_verifies_against_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let tickwave = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tickwave"))
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.success(), err)
+    };
+    let scope = "Time (ms),CH1 (V),CH2 (V)\n0.0,0.04,1\n0.5,-0.12,0\n1.0,0.08,1\n";
+    let logic = "Time [s],CLK,D,note\n-0.000000010,0,X,a\n0.000000000,1,0,b\n0.000000005,0,1,c\n";
+    for (name, text, take, changed) in [
+        ("scope", scope, "CH1=VBUS", ("0.08", "0.12")),
+        ("logic", logic, "CLK=SWCLK", ("0.000000005", "0.000000006")),
+    ] {
+        let (csv, out) = (format!("{name}.csv"), format!("{name}.tickwave"));
+        std::fs::write(dir.path().join(&csv), text).unwrap();
+        for take in [&[][..], &["--channel", take]] {
+            let (ok, err) = tickwave(&[&["convert", "csv", &csv, "-o", &out], take].concat());
+            assert!(ok, "{name}: {err}");
+            assert_eq!(err.contains("left out note"), name == "logic", "{err}");
+            let (ok, err) = tickwave(&["verify", &out, "--against", &csv]);
+            assert!(ok, "{name}: {err}");
+        }
+        std::fs::write(
+            dir.path().join("other.csv"),
+            text.replace(changed.0, changed.1),
+        )
+        .unwrap();
+        let (ok, err) = tickwave(&["verify", &out, "--against", "other.csv"]);
+        assert!(!ok && err.contains("does not match its source"), "{err}");
+    }
+}

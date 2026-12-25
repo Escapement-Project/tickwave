@@ -9,6 +9,7 @@ use std::sync::Arc;
 use escapement_tickwave_format::model::{ChannelData, Recording};
 
 use crate::convert::{self, Converted, Progress, Settings, select};
+use crate::csv;
 use crate::input::{self, Input, in_order, read_all};
 use crate::saleae::{self, SampleRate};
 use crate::sigrok::{self, Skipped};
@@ -23,6 +24,8 @@ pub enum Capture {
     Sigrok { name: String, input: Arc<dyn Input> },
     /// A VCD file, with its name, which goes into the recording's source.
     Vcd { name: String, input: Arc<dyn Input> },
+    /// A CSV file with a column of times, with its name, which goes into the recording's source.
+    Csv { name: String, input: Arc<dyn Input> },
 }
 
 /// Why what is at a path is no capture to convert, as a sentence that follows its name.
@@ -38,8 +41,14 @@ pub enum NotCapture {
     #[error("this zip holds no sigrok session: unzip it, and give what was in it")]
     Zip,
     #[error(
+        "this is a DSView capture, which only DSView reads. Open it there, choose File, then \
+         Export, and give the .csv or .vcd file it writes. If someone sent it to you, ask them for \
+         that file"
+    )]
+    DsView,
+    #[error(
         "this is no recording, and no capture tickwave converts: those are a sigrok session \
-         (.sr), a VCD file and the folder of a Saleae Logic 2 binary export"
+         (.sr), a VCD file, a CSV table (.csv) and the folder of a Saleae Logic 2 binary export"
     )]
     Unknown,
 }
@@ -79,11 +88,13 @@ impl Capture {
             Self::Saleae(_) => "a Saleae export",
             Self::Sigrok { .. } => "a sigrok session",
             Self::Vcd { .. } => "a VCD file",
+            Self::Csv { .. } => "a CSV table",
         }
     }
 
     /// The capture at `path`, told by what is there and not by its name: a folder with a Saleae
-    /// export's files, a sigrok session or a VCD file.
+    /// export's files, a sigrok session or a VCD file. A CSV table alone is known by its name, as its
+    /// text could be anything's, and so is a DSView capture, which is refused.
     pub fn at(path: &Path) -> Result<Self, NotCapture> {
         if std::fs::metadata(path)?.is_dir() {
             let files = saleae::export_files(path).map_err(|e| match e {
@@ -94,6 +105,10 @@ impl Capture {
                 true => Ok(Self::Saleae(files)),
                 false => Err(NotCapture::Folder),
             };
+        }
+        let named = |end| (path.extension()).is_some_and(|e| e.eq_ignore_ascii_case(end));
+        if named("dsl") {
+            return Err(NotCapture::DsView);
         }
         let input = input::map(path)?;
         let name = (path.file_name())
@@ -111,6 +126,8 @@ impl Capture {
             }
         } else if text.starts_with(b"$") && text.get(1).is_some_and(u8::is_ascii_alphabetic) {
             Ok(Self::Vcd { name, input })
+        } else if named("csv") {
+            Ok(Self::Csv { name, input })
         } else {
             Err(NotCapture::Unknown)
         }
@@ -118,7 +135,7 @@ impl Capture {
 
     /// The channels it offers. A Saleae export's are its files' stems, numbers in order
     /// (`analog_10` after `analog_9`): a file whose name doesn't end in `.bin` isn't listed, and
-    /// one that isn't Saleae's is left out with why. A sigrok or VCD file's are as its reader
+    /// one that isn't Saleae's is left out with why. A sigrok, VCD or CSV file's are as its reader
     /// takes them, with what it leaves out.
     pub fn describe(&self) -> Result<Described, convert::Error> {
         Ok(match self {
@@ -181,6 +198,14 @@ impl Capture {
                     rate_missing: false,
                 }
             }
+            Self::Csv { name, input } => {
+                let sheet = csv::Sheet::read(&**input, name, None)?;
+                Described {
+                    channels: sheet.channels().collect(),
+                    skipped: sheet.skipped().to_vec(),
+                    rate_missing: false,
+                }
+            }
         })
     }
 
@@ -239,6 +264,12 @@ impl Capture {
                 };
                 let dump = vcd::Dump::read(in_order(&**input), name, take)?;
                 Box::new(move || select(dump.recording(), channels))
+            }
+            Self::Csv { name, input } => {
+                let wanted = channels.iter().map(|(from, _)| from.as_str()).collect();
+                let wanted = (!channels.is_empty()).then_some(&wanted);
+                let sheet = csv::Sheet::read(&**input, name, wanted)?;
+                Box::new(move || select(sheet.recording(), channels))
             }
         })
     }

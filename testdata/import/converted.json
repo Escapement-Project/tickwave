@@ -182,6 +182,20 @@
       "args": ["--channel", "analog_0=VDD", "--channel", "analog_1=VI", "--sensor", "I=VI:100mV=1mA,0=3mV", "--power", "P=VDD,I", "--difference", "D=VDD,VI"],
       "expect": {"contentId": "blake3:6d933b1845034e9e4702909973d2d0388a802eeef8aa2b39c90b919aa63a9d0c", "files": ["analog_0.bin", "analog_1.bin"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["VDD", 12], ["VI", 12]]},
       "note": "Channels worked out from the capture's own, a power from a reading that's added too."
+    },
+    {
+      "name": "marker.csv, every channel under its own name", "kind": "csv", "source": "import/marker.csv",
+      "settings": {},
+      "args": [],
+      "expect": {"contentId": "blake3:01d30aaedb733147c304acb21574b5d15ffd1299964493f2a8f55efa05df3b20", "files": ["marker.csv"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["sequence", 16], ["millivolts", 2], ["nanoamps", 25], ["marker_number", 5]]},
+      "note": "Every column the reader takes, each value a whole number of its column's largest step."
+    },
+    {
+      "name": "markers-1000.csv, every channel under its own name", "kind": "csv", "source": "import/markers-1000.csv",
+      "settings": {},
+      "args": [],
+      "expect": {"contentId": "blake3:2bdd5ca3b3847b53f210a89cd7cbce97c83c57b8cc944ad0660f50944372f2ea", "files": ["markers-1000.csv"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["sequence", 13], ["millivolts", 13], ["nanoamps", 24]]},
+      "note": "The columns the reader takes, without the markers' numbers, whose times are uneven."
     }
   ]
 }

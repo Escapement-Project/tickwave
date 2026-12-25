@@ -68,6 +68,21 @@ pub fn run(from: Source) -> Result<()> {
             convert(&capture, &channels, None, &output, &common)?;
             and_open.serve(viewer, &output)
         }
+        Source::Csv {
+            file,
+            output,
+            channels,
+            common,
+            and_open,
+        } => {
+            let viewer = and_open.viewer()?;
+            check(&output, [file.as_path()])?;
+            let (name, input) = capture_file(&file)?;
+            let capture = Capture::Csv { name, input };
+            report_skipped(&capture.describe().map_err(about(&file))?.skipped);
+            convert(&capture, &channels, None, &output, &common)?;
+            and_open.serve(viewer, &output)
+        }
     }
 }
 
@@ -110,7 +125,7 @@ impl Common {
     }
 }
 
-/// The sigrok session or VCD file at `path`: its name, which goes into the recording's source,
+/// The sigrok session, VCD or CSV file at `path`: its name, which goes into the recording's source,
 /// and its bytes.
 pub fn capture_file(path: &Path) -> Result<(String, Arc<dyn Input>)> {
     let name = path
@@ -121,11 +136,13 @@ pub fn capture_file(path: &Path) -> Result<(String, Arc<dyn Input>)> {
     Ok((name, input))
 }
 
-/// Puts the name of `file` before what is wrong in it, where it's a sigrok session or a VCD file,
-/// whose readers aren't told its path.
+/// Puts the name of `file` before what is wrong in it, where it's a sigrok session, a VCD file or a
+/// CSV table, whose readers aren't told its path.
 pub fn about(file: &Path) -> impl Fn(convert::Error) -> anyhow::Error {
     move |e| match e {
-        convert::Error::Sigrok(_) | convert::Error::Vcd(_) => anyhow!("{}: {e}", file.display()),
+        convert::Error::Sigrok(_) | convert::Error::Vcd(_) | convert::Error::Csv(_) => {
+            anyhow!("{}: {e}", file.display())
+        }
         e => e.into(),
     }
 }
@@ -205,7 +222,8 @@ pub(crate) mod tests {
                 from:
                     Source::Saleae { common, .. }
                     | Source::Sigrok { common, .. }
-                    | Source::Vcd { common, .. },
+                    | Source::Vcd { common, .. }
+                    | Source::Csv { common, .. },
             } => common,
             _ => unreachable!("a convert command"),
         }
@@ -232,6 +250,7 @@ pub(crate) mod tests {
             &["saleae", "dir", "-o", "x.tickwave", "--channel", "a=CLK"][..],
             &["sigrok", "x.sr", "-o", "x.tickwave"],
             &["vcd", "x.vcd", "-o", "x.tickwave", "--open"],
+            &["csv", "x.csv", "-o", "x.tickwave"],
         ] {
             let settings = common(&[source, &SHAPING].concat()).settings().unwrap();
             let owned = |s: &str| s.to_owned();

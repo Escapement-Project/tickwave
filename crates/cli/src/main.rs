@@ -106,8 +106,8 @@ enum Command {
     },
     /// Describe a recording, or a capture as the recording it converts to.
     Info {
-        /// The recording, or a capture: a sigrok session, a VCD file or the folder of a Saleae
-        /// export. A capture is converted in memory, and nothing is written.
+        /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder
+        /// of a Saleae export. A capture is converted in memory, and nothing is written.
         file: PathBuf,
         /// Print the header and the block statistics as JSON.
         #[arg(long)]
@@ -335,8 +335,8 @@ struct MergeArgs {
 
 #[derive(Args)]
 struct DecodeArgs {
-    /// The recording, or a capture: a sigrok session, a VCD file or the folder of a Saleae
-    /// export. A capture is converted in memory, and nothing is written.
+    /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder
+    /// of a Saleae export. A capture is converted in memory, and nothing is written.
     recording: PathBuf,
     /// A decoder to run, such as `uart:line=D0,baud=115200`. Give it once for each. A key is one
     /// of the decoder's channels, inputs or settings, which `tickwave decoders <NAME>` lists. A
@@ -686,6 +686,25 @@ enum Source {
         /// `top.dut.data[3]=D3` for a bit of a bus. Without any, every signal goes in under its
         /// scope path.
         #[arg(long = "channel", value_name = "PATH=NAME", value_parser = named)]
+        channels: Vec<(String, String)>,
+        #[command(flatten)]
+        common: Common,
+        #[command(flatten)]
+        and_open: AndOpen,
+    },
+    /// A table (`.csv`) with a column of times, as oscilloscopes, Logic 2 and others export.
+    ///
+    /// A column of 0s and 1s is a digital channel, and one of other numbers, evenly spaced in time,
+    /// an analog one. The rest are listed as skipped.
+    Csv {
+        /// The table.
+        file: PathBuf,
+        /// The recording to write.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// A column to take, as `<header>=<name>`, without the unit the header ends with. Without
+        /// any, every column goes in under its header.
+        #[arg(long = "channel", value_name = "HEADER=NAME", value_parser = named)]
         channels: Vec<(String, String)>,
         #[command(flatten)]
         common: Common,
@@ -1348,6 +1367,7 @@ mod tests {
         for (from, flag) in [
             ("saleae", "--channel=digital_0=A"),
             ("sigrok", "--channel=A=B=C"),
+            ("csv", "--channel=A=B=C"),
         ] {
             let all = ["tickwave", "convert", from, "x", "-o", "y", flag];
             let Ok(Command::Convert { from }) = Cli::try_parse_from(all).map(|c| c.command) else {
@@ -1355,7 +1375,8 @@ mod tests {
             };
             let (Source::Saleae { channels, .. }
             | Source::Sigrok { channels, .. }
-            | Source::Vcd { channels, .. }) = from;
+            | Source::Vcd { channels, .. }
+            | Source::Csv { channels, .. }) = from;
             assert!(channels == [text("digital_0", "A")] || channels == [text("A=B", "C")]);
         }
     }

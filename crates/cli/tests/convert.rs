@@ -110,7 +110,7 @@ fn facts(path: &Path) -> Facts {
         codes: (h["channels"].as_array().unwrap().iter())
             .filter(|c| c["kind"] == "analog")
             .map(|c| {
-                let codes = c["coding"]["type"] == "codes";
+                let codes = ["codes", "int"].iter().any(|t| c["coding"]["type"] == *t);
                 let bits = c["coding"]["bits"].as_u64().map(|b| b as u8);
                 (text(&c["name"]).unwrap(), bits.filter(|_| codes))
             })

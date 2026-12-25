@@ -68,6 +68,7 @@ fn a_capture_reads_as_the_recording_its_convert_line_makes() {
         ("saleae/identify-swd", "rig.v2", "digital_3_0"),
         ("import/demo-logic.sr", "b.tickwave", "D1"),
         ("import/demo-logic.vcd", "b.sr", "libsigrok.D1"),
+        ("import/marker.csv", "c.csv", "dio3"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let capture = copied(from, dir.path(), name);
@@ -184,6 +185,7 @@ fn what_is_no_capture_is_refused_by_what_it_is() {
     let at = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
     fs::write(at("notes.sr"), "some notes").unwrap();
     fs::write(at("empty.vcd"), "").unwrap();
+    fs::write(at("bench.dsl"), "PK").unwrap();
     fs::write(
         at("a.zip"),
         b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
@@ -197,6 +199,7 @@ fn what_is_no_capture_is_refused_by_what_it_is() {
         (at("empty.vcd"), "no recording, and no capture"),
         (at("a.zip"), "unzip it"),
         (at("folder"), "no Saleae binary export"),
+        (at("bench.dsl"), "give the .csv or .vcd file it writes"),
         (one, "give the folder it is in"),
         (at("missing.sr"), "reading"),
     ] {

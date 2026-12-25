@@ -26,7 +26,7 @@ reader's computer.
 | Path | What |
 | --- | --- |
 | `crates/format` | the `.tickwave` recording format: encoding, decoding, the block index, and the sidecar annotations' resolver |
-| `crates/import` | readers for Saleae Logic 2's binary export, sigrok session files and VCD, the conversion and the merge the CLI, the browser and the native viewer share, and the repair the CLI and the native viewer share |
+| `crates/import` | readers for Saleae Logic 2's binary export, sigrok session files, VCD and CSV, the conversion and the merge the CLI, the browser and the native viewer share, and the repair the CLI and the native viewer share |
 | `crates/files` | how the CLI and the native viewer write a file: whole or not at all, through a link, with the permissions of the file it replaces |
 | `crates/cli` | `tickwave`, the command-line converter: convert, merge, describe, open, verify, check, bundle, decode, render, chart, repair and re-cut |
 | `crates/wasm` | what a page asks of a recording, for the browser: `crates/view`'s reads of a span and the annotations a file bundles, compiled to WASM |

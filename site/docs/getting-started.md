@@ -8,9 +8,9 @@ page. Then you'll convert a capture of your own with `tickwave`, the command-lin
 ## What you need
 
 For the first part, a current browser is all you need, with nothing to install. For your own
-capture, you'll need a Saleae Logic 2 export, a sigrok session (`.sr`) or a VCD file. The Open page
-converts those in the browser too, or you can use `tickwave`, which runs on Linux on x86_64, macOS
-on Apple silicon and Windows on x86_64.
+capture, you'll need a Saleae Logic 2 export, a sigrok session (`.sr`), a VCD file or a CSV file.
+The Open page converts them in the browser too, or you can use `tickwave`, which runs on Linux on
+x86_64, macOS on Apple silicon and Windows on x86_64.
 
 ## Open a recording
 
@@ -155,7 +155,7 @@ That's the export the example above came from, and tickwave's repository keeps i
 `testdata/saleae/identify-swd/`. The last field is the recording's content id. It's the same as the
 example's, because both hold the same capture.
 
-A sigrok session or a VCD file converts every channel unless you name some:
+A sigrok session, a VCD file or a CSV file converts every channel unless you name some:
 
 ```sh
 tickwave convert sigrok capture.sr -o capture.tickwave

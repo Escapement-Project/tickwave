@@ -8,10 +8,10 @@ import { fileNameOf } from "../web/src/names.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "./capture.ts";
+import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, skippedIn, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
-import { NOTHING_HERE, RECORDING, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
+import { NOTHING_HERE, RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, opening, windowIn, type Kept, type Note, type Opening, type Saved } from "./carry.ts";
@@ -76,7 +76,7 @@ async function dropped(data: DataTransfer): Promise<{ files: File[]; folder: str
 /** The most KiB a block aims for, as the command line's `--block-kib` takes. */
 const MAX_BLOCK_KIB = 2048;
 /** The ends of the names the page opens: a zip's files are taken by them. */
-const OPENED = [".tickwave", ".toml", ".jsonl", ".sr", ".vcd", ".bin"];
+const OPENED = [".tickwave", ".toml", ".jsonl", ".sr", ".vcd", ".bin", ".csv"];
 
 /** A capture's conversion: the recording, the codes found, how long it took, and the settings. */
 interface Conversion {
@@ -441,7 +441,7 @@ function openPage(): void {
       } else if (m.op === "unzipped") {
         end();
         if (m.files.length === 0) {
-          say(`${zip.name} holds nothing to open or convert: no .tickwave recording, and no capture (a Saleae export's .bin files, or a sigrok .sr or .vcd file).`);
+          say(`${zip.name} holds nothing to open or convert: no .tickwave recording, and no capture (a Saleae export's .bin files, a sigrok .sr file, or a .vcd or .csv file).`);
           return;
         }
         const files = [...rest, ...m.files];
@@ -1307,7 +1307,6 @@ function openPage(): void {
     byId("from-col").textContent = on ? "In its recording" : "In the capture";
     if (on) {
       rateRow.hidden = true;
-      skippedBox.hidden = true;
     }
   }
 
@@ -1395,10 +1394,10 @@ function openPage(): void {
 
   /** A capture to add, converted whole, every channel under its own name, as the first capture is. */
   function convertToAdd(list: File[], c: CaptureFiles, saved: ReturnType<typeof tableFields>, before: Input[]): void {
-    const giveUp = (lead: string) => {
+    const giveUp = (lead: string, lines: string[] = []) => {
       end();
       inputs = before;
-      say(lead);
+      say(lead, lines);
     };
     if ("refuse" in c) {
       giveUp(c.refuse);
@@ -1411,9 +1410,11 @@ function openPage(): void {
       if (m.op === "failed") giveUp(unreadToAdd(name, m.message));
       if (m.op !== "described") return;
       end();
-      const described = m.described;
+      // A sidecar among the files goes with a recording there, not with the capture.
+      const beside = besideCapture(list.map((f) => f.name).filter((n) => !SIDECAR.test(n))).map(([name, reason]) => ({ name, reason }));
+      const described = { ...m.described, skipped: [...m.described.skipped, ...beside] };
       if (described.channels.length === 0) {
-        giveUp(noChannels(name));
+        giveUp(noChannels(name), described.skipped.map((s) => `${s.name}: ${s.reason}`));
         return;
       }
       const chosen: Settings = { ...DEFAULTS, channels: described.channels.map((c) => [c.name, c.name]) };
@@ -1484,6 +1485,9 @@ function openPage(): void {
     saySetup("");
     byId("source").textContent = mergingHeading(inputs.length);
     byId("source-facts").textContent = mergingFacts(inputs.map((i) => ({ name: i.name, timebase: i.info.timebase, step: readingStep(i.info) })));
+    const skipped = inputs.flatMap((i) => skippedIn(i.from?.described.skipped.map((s) => [s.name, s.reason] as const) ?? [], i.name));
+    skippedBox.textContent = leftOut(skipped);
+    skippedBox.hidden = skipped.length === 0;
     rows.replaceChildren(
       ...inputs.flatMap((recording, k) => {
         const head = document.createElement("tr");

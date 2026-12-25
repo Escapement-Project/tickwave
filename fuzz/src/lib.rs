@@ -38,6 +38,7 @@
 pub mod contract;
 pub mod decode_record;
 pub mod restore;
+pub mod table;
 pub mod wires;
 
 use std::collections::HashMap;

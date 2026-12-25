@@ -88,7 +88,7 @@ for (const c of table<Converted>("converted.json")) {
       meta: h.meta ?? {},
       converter: /\((.*)\)$/.exec(h.sources[0].converter)?.[1],
       rate: h.sources[0].rate ?? null,
-      codes: analog.map((ch) => [ch.name, ch.coding?.type === "codes" ? ch.coding.bits : null]),
+      codes: analog.map((ch) => [ch.name, ch.coding && ["codes", "int"].includes(ch.coding.type) ? ch.coding.bits : null]),
     };
     assert.deepEqual(facts, c.expect, `${c.name}: the header's facts`);
     assert.deepEqual(codes, c.expect.codes, `${c.name}: the codes the converter reports`);

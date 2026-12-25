@@ -68,7 +68,8 @@ fn firsts() -> Vec<First> {
         let kind = match case["kind"].as_str().unwrap() {
             "saleae" => files::Kind::Saleae,
             "sigrok" => files::Kind::Sigrok,
-            _ => files::Kind::Vcd,
+            "vcd" => files::Kind::Vcd,
+            _ => files::Kind::Csv,
         };
         let expect = &case["expect"];
         out.push(First {
@@ -139,6 +140,10 @@ fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described, Cap
             input: inputs.pop().unwrap().1,
         },
         files::Kind::Vcd => Captured::Vcd {
+            name,
+            input: inputs.pop().unwrap().1,
+        },
+        files::Kind::Csv => Captured::Csv {
             name,
             input: inputs.pop().unwrap().1,
         },
@@ -405,6 +410,10 @@ fn what_cant_convert_says_why() {
     let dir = tempfile::tempdir().unwrap();
     let broken = dir.path().join("broken.sr");
     std::fs::write(&broken, "not a sigrok session").unwrap();
+    let table = dir.path().join("scope.csv");
+    std::fs::write(&table, "Time [s],A\n0,1.5\nend,2.5\n").unwrap();
+    let uneven = dir.path().join("uneven.csv");
+    std::fs::write(&uneven, "Time [s],A\n0,1.5\n1,2.5\n5,1.5\n9,2.5\n").unwrap();
     let empty = dir.path().join("empty.vcd");
     std::fs::write(
         &empty,
@@ -421,6 +430,16 @@ fn what_cant_convert_says_why() {
         ),
         (vec![broken], "broken.sr couldn't be read: ".to_owned()),
         (vec![empty], "empty.vcd ".to_owned()),
+        (
+            vec![table],
+            "scope.csv couldn't be read: row 3, column 1: \"end\" is no time".to_owned(),
+        ),
+        (
+            vec![uneven],
+            "uneven.csv has no channels tickwave can take. Left out: A: its samples do not lie \
+             evenly in time"
+                .to_owned(),
+        ),
     ] {
         let mut app = app(None);
         dropping(&mut app, &ctx, &drop);
@@ -624,7 +643,8 @@ fn the_command_line_converts_a_capture() {
     assert_eq!(shown.as_deref(), Some("energy.rec"));
 }
 
-/// Logic 2's own capture is refused with how to export one, opened by its path or from Open…; and
+/// Logic 2's own capture, and DSView's by its name, are refused with how to export one, opened by
+/// their path or from Open…; and
 /// a capture's list says that it left out the sidecar opened with it.
 #[test]
 fn what_a_capture_cant_take_is_said() {
@@ -639,6 +659,12 @@ fn what_a_capture_cant_take_is_said() {
     app.error = None;
     app.take(&ctx, vec![sal], None);
     assert_eq!(app.error.as_deref(), Some(crate::files::LOGIC2_OWN));
+    let dsl = dir.path().join("bench.dsl");
+    std::fs::write(&dsl, "PK").unwrap();
+    app.error = None;
+    app.open_given(&ctx, dsl, None, OpenAt::default());
+    let error = app.error.take().unwrap_or_default();
+    assert!(error.contains("In DSView, open bench.dsl"), "{error}");
     let notes = dir.path().join("marker.annotations.toml");
     std::fs::write(&notes, "").unwrap();
     app.take(&ctx, vec![data().join("import/marker.vcd"), notes], None);

@@ -152,6 +152,22 @@ bench = false
 required-features = ["fuzz"]
 
 [[bin]]
+name = "csv"
+path = "fuzz_targets/csv.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzz"]
+
+[[bin]]
+name = "csv_table"
+path = "fuzz_targets/csv_table.rs"
+test = false
+doc = false
+bench = false
+required-features = ["fuzz"]
+
+[[bin]]
 name = "convert"
 path = "fuzz_targets/convert.rs"
 test = false

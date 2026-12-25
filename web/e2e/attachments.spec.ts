@@ -80,7 +80,7 @@ test("a zip it can't open says why", async ({ page }) => {
   const problem = page.locator("#problem");
   const cases: [string, string][] = [
     ["encrypted.zip", "encrypted.zip couldn't be unzipped: identify-swd.tickwave is encrypted."],
-    ["nothing.zip", "nothing.zip holds nothing to open or convert: no .tickwave recording, and no capture (a Saleae export's .bin files, or a sigrok .sr or .vcd file)."],
+    ["nothing.zip", "nothing.zip holds nothing to open or convert: no .tickwave recording, and no capture (a Saleae export's .bin files, a sigrok .sr file, or a .vcd or .csv file)."],
   ];
   for (const [zip, says] of cases) {
     await page.locator("#files").setInputFiles(join(ZIPS, zip));
