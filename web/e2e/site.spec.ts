@@ -1,7 +1,7 @@
 // tickwave's site, built into dist/site/ and served under that subpath, as Pages will serve it under
 // /tickwave/. Expected values come from the converter's own report or by hand, not from the site.
 
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { menuItems } from "./menus.ts";
 import { readFileSync } from "node:fs";
 
@@ -558,7 +558,7 @@ test("the docs sit in the project's doc frame: every doc in a rail, this one's s
   // the reader is in their section.
   await expect(rail.locator("summary")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   expect(await rail.locator("details").evaluateAll((ds) => ds.map((d) => (d as HTMLDetailsElement).open))).toEqual([false, false, true, false, false]);
-  await expect(rail.locator('a:not([href^="#"])')).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "Format", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
+  await expect(rail.locator('a:not([href^="#"])')).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "How it works", "Format", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
   const sections = await page.locator(".doc :is(h2, h3)[id]").evaluateAll((hs) => hs.map((h) => `#${h.id}`));
   expect(sections).toContain("#blocks");
   expect(await rail.locator('a[href^="#"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual(sections);
@@ -583,7 +583,7 @@ test("the docs' index lists each doc under its group, and leads to it", async ({
   // Five groups, each under its heading.
   await expect(page.locator(".doc-groups > div h2.group")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   const items = page.locator(".doc-groups li");
-  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "Format", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
+  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "How it works", "Format", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
   await items.getByRole("link", { name: "Format" }).click();
   await expect(page).toHaveURL(/docs\/format\.html$/);
 });
@@ -825,7 +825,7 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     }
   }
   expect(failures).toEqual([]);
-  // The seventeen pages, each reached by a link.
+  // The eighteen pages, each reached by a link.
   expect([...pages.keys()].map((u) => u.slice(u.indexOf(SITE) + SITE.length)).sort()).toEqual([
     "docs/annotations.html",
     "docs/architecture.html",
@@ -837,6 +837,7 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     "docs/elements.html",
     "docs/format.html",
     "docs/getting-started.html",
+    "docs/how-it-works.html",
     "docs/index.html",
     "docs/native-viewer.html",
     "docs/render.html",
@@ -896,6 +897,103 @@ test("the page Elements opens with draws all four elements, from the release's f
   await expect(page.locator("tickwave-view")).toHaveAttribute("open", "");
 });
 
+const EXPLORERS = ["drawing"];
+
+/** The page of the interactive figures, each of them started. */
+async function explorers(page: Page): Promise<(name: string) => Locator> {
+  await page.goto(`${SITE}docs/how-it-works.html`);
+  const figure = (name: string) => page.locator(`[data-figure="${name}"]`);
+  for (const name of EXPLORERS) {
+    await figure(name).scrollIntoViewIfNeeded();
+    await expect(figure(name)).toHaveAttribute("data-ready", "");
+  }
+  return figure;
+}
+
+test("How it works: its figures start as the reader comes to them, and take the room they had", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  for (const width of [1100, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    const heights = () => page.locator("[data-figure]").evaluateAll((fs) => fs.map((f) => (f as HTMLElement).offsetHeight));
+    await page.route("**/how-it-works.js", (r) => r.abort());
+    await page.goto(`${SITE}docs/how-it-works.html`);
+    await page.evaluate(() => document.fonts.ready);
+    const before = await heights();
+    await page.unroute("**/how-it-works.js");
+    await explorers(page);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await heights(), `at ${width} px`).toEqual(before);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("How it works: each figure answers the reader, and a plain wheel scrolls the page", async ({ page }) => {
+  // Each animation at its end.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const figure = await explorers(page);
+  const part = (name: string, p: string) => figure(name).locator(`[data-part="${p}"]`);
+
+  // Drawing: from the whole recording to a window drawn from its edges, one for one, and back.
+  await expect(part("drawing", "edges")).toHaveText("200,733,032");
+  await part("drawing", "dive").click();
+  await expect(part("drawing", "ratio")).toHaveText("1");
+  await part("drawing", "whole").click();
+  await expect(part("drawing", "window")).toHaveText("29.5 s");
+  const trace = part("drawing", "trace");
+  await trace.hover();
+  const top = await page.evaluate(() => scrollY);
+  await page.mouse.wheel(0, 120);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(top);
+  await expect(part("drawing", "window")).toHaveText("29.5 s");
+  await trace.hover();
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -300);
+  await page.keyboard.up("Control");
+  await expect(part("drawing", "window")).not.toHaveText("29.5 s");
+});
+
+test("How it works: nothing in a figure moves as its values change", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const width of [1100, 760, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    const figure = await explorers(page);
+    await page.evaluate(() => document.fonts.ready);
+    /** Where each part of a figure lies in it, but for the words a line of text holds. */
+    const places = (name: string) => figure(name).evaluate((f) => {
+      const from = f.getBoundingClientRect();
+      const parts = [f, ...f.querySelectorAll(".controls > *, canvas, table, tr, dl > div, dt, dd, .why, figcaption, figcaption p")];
+      return parts.map((e) => {
+        const r = e.getBoundingClientRect();
+        // To a hundredth of a pixel: Firefox gives the same layout a rounding apart.
+        return [e.localName, ...[r.left - from.left, r.top - from.top, r.width, r.height].map((v) => v.toFixed(2))].join(" ");
+      });
+    });
+    const still = async (name: string, what: string, act: () => Promise<unknown>) => {
+      const before = await places(name);
+      await act();
+      expect(await places(name), `${name}, ${what}, at ${width} px`).toEqual(before);
+    };
+    const key = (name: string, canvas: string, k: string) => figure(name).locator(`[data-part="${canvas}"]`).press(k);
+    for (let i = 0; i < 9; i++) for (const name of ["drawing"]) await still(name, `zoom ${i}`, () => figure(name).getByRole("button", { name: "Zoom in" }).click());
+    for (const [name, canvas] of [["drawing", "trace"]]) for (const k of ["ArrowRight", "ArrowLeft", "-"]) await still(name, k, () => key(name, canvas, k));
+  }
+});
+
+test("How it works: a still stands in for each figure without scripts, or where its data doesn't come", async ({ browser, page, baseURL }) => {
+  const stills = 'article img.face-day[src^="img/how-it-works/"]';
+  const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
+  const plain = await context.newPage();
+  await plain.goto(`${SITE}docs/how-it-works.html`);
+  await expect(plain.locator(stills)).toHaveCount(1);
+  await expect(plain.locator(".explorer").first()).toBeHidden();
+  await context.close();
+  await page.route("**/how-it-works/*.gz", (r) => r.fulfill({ status: 404 }));
+  // The first is near enough the top to start at once.
+  await page.goto(`${SITE}docs/how-it-works.html`);
+  await expect(page.locator(stills).first()).toBeVisible();
+});
+
 test("the docs carry FORMAT.md's and ANNOTATIONS.md's headings", async ({ page }) => {
   for (const [file, path] of [
     ["../FORMAT.md", "docs/format.html"],
@@ -915,6 +1013,7 @@ const PAGES = [
   ["docs", "docs/index.html"],
   ["getting-started", "docs/getting-started.html"],
   ["elements", "docs/elements.html"],
+  ["how-it-works", "docs/how-it-works.html"],
   ["format", "docs/format.html"],
   ["sidecar", "docs/annotations.html"],
   ["converter", "docs/converter.html"],

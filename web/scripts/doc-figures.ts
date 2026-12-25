@@ -1265,12 +1265,39 @@ async function renderFigures(_page: Page, face: Face): Promise<void> {
   }
 }
 
+/** How it works (site/docs/how-it-works.md): its interactive figures, each where it says most
+ * without being touched. GitHub shows them, and so does a page that runs no script, so the controls
+ * and what they do are left out. */
+async function howItWorks(page: Page, face: Face): Promise<void> {
+  const dir = join(imgRoot, "how-it-works");
+  mkdirSync(dir, { recursive: true });
+  // Each animation at its end.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`${base}/docs/how-it-works.html`);
+  await page.evaluate(() => document.fonts.ready);
+  await page.addStyleTag({ content: ".explorer :is(.controls, figcaption) { display: none !important; } .explorer .why { min-height: 0 !important; }" });
+  // Each starts as the reader comes to it.
+  for (const f of await page.locator("[data-figure]").all()) {
+    await f.scrollIntoViewIfNeeded();
+    await f.and(page.locator("[data-ready]")).waitFor();
+  }
+  /** The figure, and what it reads there, which the doc quotes. */
+  const figure = async (name: string, act: (f: Locator) => Promise<void>, quotes: string[]) => {
+    const f = page.locator(`[data-figure="${name}"]`);
+    await act(f);
+    const text = (await f.innerText()).replace(/\s+/g, " ");
+    for (const q of quotes) if (!text.includes(q)) fail(`the figure ${name} doesn't say "${q}": ${text}`);
+    await still(page, f, join(dir, `${name}-${face}.webp`));
+  };
+  await figure("drawing", async () => {}, ["29.5 s", "200,733,032"]);
+}
+
 /** Each page's figures, by its name under site/docs/img. Name pages after the script's arguments to
  * take only theirs. */
-const PAGES: Record<string, (page: Page, face: Face) => Promise<void>> = { "getting-started": gettingStarted, viewer, converter, "worked-example": workedExample, render: renderFigures, elements, charts, readme };
+const PAGES: Record<string, (page: Page, face: Face) => Promise<void>> = { "getting-started": gettingStarted, viewer, converter, "worked-example": workedExample, render: renderFigures, elements, charts, readme, "how-it-works": howItWorks };
 /** Pages whose figures are all stills, which the clips' pass skips: its recorder holds the window
  * at VIEWPORT, so a page laid out for a taller one opens its popovers elsewhere. */
-const STILLS_ONLY = new Set(["render", "elements", "charts", "readme"]);
+const STILLS_ONLY = new Set(["render", "elements", "charts", "readme", "how-it-works"]);
 const only = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 for (const name of only) if (!(name in PAGES)) fail(`no page ${name}: the pages are ${Object.keys(PAGES).join(", ")}`);
 

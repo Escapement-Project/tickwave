@@ -1,0 +1,31 @@
+/* Where no script runs, the still after each figure stands in for it. */
+html:not(.js) .explorer { display: none; }
+/* The interactive figures of docs/how-it-works.html: a surface as the docs' other figures have, its
+   controls above, its readouts in fixed columns so nothing moves as they change. */
+.explorer { background: var(--surface); border-radius: 14px; padding: 16px; margin: 24px 0 28px; }
+.explorer canvas { display: block; width: 100%; border-radius: 3px; -webkit-user-select: none; user-select: none; }
+.explorer canvas:focus-visible { outline: var(--focus-width) solid var(--ink); outline-offset: 3px; }
+.explorer canvas[data-part="trace"] { cursor: grab; }
+.explorer canvas[data-part="trace"]:active { cursor: grabbing; }
+.explorer canvas[data-part="chart"] { cursor: ew-resize; }
+.explorer .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.explorer .controls button { min-width: 6.4em; min-height: 36px; text-align: center; }
+.explorer dl.readouts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 16px; margin: 18px 0; max-width: none; }
+.explorer dl.readouts div { min-width: 0; }
+.explorer dl.readouts dt { font-size: 14px; line-height: 1.35; color: var(--ink-2); }
+.explorer dl.readouts dd { margin: 0; min-height: 1.5em; font: var(--figures-weight) 14px/1.5 var(--font-figures); font-stretch: 100%; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.explorer dl.readouts .read dt::before { content: ""; display: inline-block; width: 12px; height: 3px; margin-right: 6px; vertical-align: middle; background: var(--series-verge); }
+.explorer .controls input[type="range"] { flex: 1 1 14em; min-width: 0; min-height: 36px; margin: 0; accent-color: var(--series-verge); }
+.explorer figcaption { font-size: 14px; line-height: 1.45; color: var(--ink-2); margin: 14px 0 0; max-width: 44em; }
+.explorer figcaption p { margin: 0 0 8px; max-width: none; }
+.explorer figcaption p:last-child { margin-bottom: 0; }
+/* What to do and what stopped a zoom share one place, so neither moves the figure. */
+.explorer .hints { display: grid; }
+.explorer .hints span { grid-area: 1 / 1; }
+.explorer .hints [data-part="note"] { color: var(--ink); visibility: hidden; }
+.explorer .hints:has([data-shown]) [data-part="hint"] { visibility: hidden; }
+.explorer .hints [data-shown] { visibility: visible; }
+@media (max-width: 640px) {
+  .explorer { padding: 12px; border-radius: 10px; }
+  .explorer dl.readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+}
