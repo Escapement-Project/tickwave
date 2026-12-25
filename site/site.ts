@@ -11,7 +11,7 @@ import { githubAttachment } from "./attachment.ts";
 import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
-import { NOTHING_HERE, RECORDING, ZIP, added, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
+import { NOTHING_HERE, RECORDING, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, type Kept, type Note } from "./carry.ts";
@@ -103,7 +103,6 @@ function openPage(): void {
   const stage = byId("stage");
   const saving = byId("saving");
   const save = byId<HTMLButtonElement>("save");
-  const saveSays = byId("save-says");
   const found = byId("found");
   const facts = byId("facts");
   const share = byId("share");
@@ -124,8 +123,6 @@ function openPage(): void {
   /** Where `tickwave open` takes the sidecar's hand-written file back. */
   const saveTo = local ? new URLSearchParams(location.search).get("save") : null;
   let editor: Editor | null = null;
-  /** The recording the stage shows, as read: whether it bundles its sidecar. */
-  let stageInfo: RecordingInfo | null = null;
 
   // The menus of the page's split controls, as the view's are.
   document.head.append(Object.assign(document.createElement("style"), { textContent: MENU_CSS }));
@@ -156,6 +153,8 @@ function openPage(): void {
   let capture: Conversion | null = null;
   /** The recording Save keeps once the page shows what was saved. */
   let result: File | null = null;
+  /** The hand-written file `result` holds, where Save put one in it. */
+  let resultHand: string | null = null;
   /** The capture's channels, as the converter last described them. */
   let lastDescribed: Described | null = null;
   /** The capture as converted whole, as the view shaping it reads it. */
@@ -270,7 +269,6 @@ function openPage(): void {
       return;
     }
     if (token !== opened) return;
-    stageInfo = info;
     showFacts(facts, info, name);
     const view = document.createElement("tickwave-view");
     view.setAttribute("src", src);
@@ -313,7 +311,7 @@ function openPage(): void {
     // A recording the page converts or merges has its sidecar saved by Save's control; one from this
     // computer as it came, by the editor's, which can put it in the recording too.
     const own = !link && !converted && onStage !== null;
-    editor = attachEditor(view as TickwaveView, info, { src, recording, annotations, file: hand, save: saveTo, pageSaves: !!converted, bundle: own ? () => void saveWithSidecar() : undefined, changed: () => showSave(), ...extra });
+    editor = attachEditor(view as TickwaveView, info, { src, recording, annotations, file: hand, save: saveTo, pageSaves: !!converted, bundle: own ? () => void saveWithSidecar(onStage!.file) : undefined, ...extra });
     const spec = parseWindow(span);
     const ticks = spec?.kind === "span" ? { start: toTicks(spec.start, info.timebase), end: toTicks(spec.end, info.timebase) } : null;
     if (at) void (view as TickwaveView).show(at, ticks);
@@ -328,7 +326,6 @@ function openPage(): void {
     opener.classList.add("folds");
     opener.open = false;
     if (converted) converted(view as TickwaveView);
-    showSave();
     if (!converted)
       // Once the view has drawn it comes into sight with the focus, so its keys work at once.
       view.addEventListener(
@@ -510,13 +507,14 @@ function openPage(): void {
     kind = chosen.kind;
     files = chosen.files.map((i) => list[i]);
     stem = chosen.stem;
+    const beside = besideCapture(list.map((f) => f.name)).map(([name, reason]) => ({ name, reason }));
     job({ op: "describe", kind, files }, (m) => {
       if (m.op === "described") {
         end();
         // Every channel at once, as the capture names them: the view shows the result, and the
         // table under it shapes the next conversion.
-        lastDescribed = m.described;
-        if (show(m.described)) run(settings() as Settings);
+        lastDescribed = { ...m.described, skipped: [...m.described.skipped, ...beside] };
+        if (show(lastDescribed)) run(settings() as Settings);
       } else if (m.op === "failed") {
         end();
         say(unread(kind, files[0].name, m.message));
@@ -751,10 +749,10 @@ function openPage(): void {
     };
   }
 
-  /** Converts the capture with `chosen`; a Save's conversion with its sidecar where `bundle`. */
-  function run(chosen: Settings, bundle = false): void {
+  /** Converts the capture with `chosen`. */
+  function run(chosen: Settings): void {
     work({ op: "convert", kind, files, settings: chosen }, (m) => {
-      if (m.op === "converted") converted(new File([m.file], `${stem}.tickwave`), m.codes, m.seconds, chosen, bundle);
+      if (m.op === "converted") converted(new File([m.file], `${stem}.tickwave`), m.codes, m.seconds, chosen);
     });
   }
 
@@ -798,17 +796,13 @@ function openPage(): void {
     });
   }
 
-  /** A conversion done: the capture's first is shaped next; a later one, made by Save, is saved,
-   * with its sidecar where `bundle`. */
-  function converted(file: File, codes: [string, number | null][], seconds: number, chosen: Settings, bundle: boolean): void {
+  /** A conversion done: the capture's first is shaped next; a later one, made by Save, is saved. */
+  function converted(file: File, codes: [string, number | null][], seconds: number, chosen: Settings): void {
     if (!capture) {
       capture = { file, codes, seconds, settings: chosen };
       for (const tr of rowsOf()) for (const cls of ["offset", "from", "to"]) input(tr, cls)!.value = "";
       shapeCapture();
-    } else {
-      if (!bundle) download(file);
-      void showSaved(file, codes, seconds, null, carrying, bundle);
-    }
+    } else void showSaved(file, codes, seconds, null, carrying);
   }
 
   /** What the conversion found, beside Save: how each analog channel is stored, in words. */
@@ -824,7 +818,7 @@ function openPage(): void {
     merging(false);
     onStage = { name: kind === "saleae" ? stem : files[0].name, file: c.file, sidecar: [], from: { kind, files, described: lastDescribed!, converted: c } };
     const notes = captureNotes;
-    // Notes on the capture go into the saved recording's sidecar, each on one channel moved with it.
+    // Notes on the capture go into the recording saved, each on one channel moved with it.
     const held = { held: true, written: notes !== null, moved: (cs: readonly string[]) => (cs.length === 1 ? moveOf(cs[0]) : 0) };
     void open(registerFile(c.file, notes ? [notes] : []), null, c.file.name, false, (view) => {
       shownNames = new Map(c.settings.channels);
@@ -868,7 +862,7 @@ function openPage(): void {
   }
   let carrying: Carrying | null = null;
 
-  /** What the saved recording's sidecar carries of the capture's notes and decoders, as Save starts. */
+  /** What the saved recording carries of the capture's notes and decoders, as Save starts. */
   function carryingAt(chosen: Settings): Carrying | null {
     const notes = editor?.notes() ?? [];
     const tables = editor?.tables() ?? [];
@@ -888,38 +882,41 @@ function openPage(): void {
     return { notes, tables, channels, info };
   }
 
-  /** The recording saved, as a recording opened: annotations can be edited on it. A merge's
-   * `report` says what it left out or renamed. The capture's notes and decoders `from` go into a
-   * new sidecar, not saved yet, which it opens with, and where `bundle`, in the recording saved. */
-  async function showSaved(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null, from: Carrying | null = null, bundle = false): Promise<void> {
-    result = file;
+  /** Saves the recording `made` with the capture's notes and decoders `from` in it, and shows it as
+   * a recording opened: annotations can be edited on it. Where they can't go in it, says why and
+   * stays on the capture. A merge's `report` says what it left out or renamed. */
+  async function showSaved(made: File, codes: [string, number | null][], seconds: number, report: string[] | null = null, from: Carrying | null = null): Promise<void> {
+    const token = opened;
     carrying = null;
-    const src = registerFile(file, []);
-    let text: string | null = null;
+    let file = made;
+    let hand: string | null = null;
     let said: string | null = null;
     if (from) {
+      let text: string | null = null;
       try {
-        ({ text, said } = await carried(src, file, from));
+        ({ text, said } = await carried(registerFile(made, []), made, from));
       } catch (e) {
-        said = `The notes on the capture couldn't be carried: ${e instanceof Error ? e.message : e}`;
+        if (token === opened) say(`${made.name} couldn't be saved with what's on it: ${e instanceof Error ? e.message : e}`);
+        return;
+      }
+      if (token !== opened) return;
+      if (text !== null) {
+        hand = text;
+        const whole = await bundled(made, { [`${made.name.replace(/\.tickwave$/i, "")}.annotations.toml`]: text });
+        if (whole === null || token !== opened) return;
+        file = whole;
       }
     }
-    const sidecar = text === null ? null : new File([text], `${file.name.replace(/\.tickwave$/i, "")}.annotations.toml`);
-    onStage = { name: file.name, file, sidecar: sidecar ? [sidecar] : [], from: null };
-    await open(src, null, file.name, false, (view) => {
-      // Before the view first reads its sidecar, so it lays the lane out from its first frame.
-      if (text !== null) view.annotationsText = text;
+    download(file);
+    [result, resultHand] = [file, hand];
+    onStage = { name: file.name, file, sidecar: [], from: null };
+    await open(registerFile(file, []), null, file.name, false, () => {
       settingsForm.hidden = true;
       save.textContent = `Save ${file.name}`;
       conversionFacts(file, codes, seconds, report);
       if (said) found.textContent = [found.textContent, said].filter(Boolean).join(" ");
       stageMenu.button.focus();
-    }, null, null, sidecar, { written: sidecar !== null });
-    // Asked to save with its sidecar: the recording goes with the one it carries, else alone.
-    if (bundle) {
-      if (sidecar && text !== null) bundleInto(file, { [sidecar.name]: text });
-      else download(file);
-    }
+    });
   }
 
   /** The capture's notes and decoders as a sidecar of `file`, the recording Save wrote and `src`
@@ -1273,13 +1270,11 @@ function openPage(): void {
     return { inputs: out, settings: { stem: mergedStem(), title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib, units, offsets, keeps } };
   }
 
-  /** Merges the inputs as `chosen` says, and saves the merge, with its sidecar where `bundle`. */
-  function runMerge(chosen: { inputs: MergeInput[]; settings: MergeSettings }, bundle: boolean): void {
+  /** Merges the inputs as `chosen` says, and saves the merge. */
+  function runMerge(chosen: { inputs: MergeInput[]; settings: MergeSettings }): void {
     work({ op: "merge", ...chosen }, (done) => {
       if (done.op !== "merged") return;
-      const file = new File([done.file], `${mergedStem()}.tickwave`);
-      if (!bundle) download(file);
-      void showSaved(file, [], done.seconds, done.report, null, bundle);
+      void showSaved(new File([done.file], `${mergedStem()}.tickwave`), [], done.seconds, done.report);
     });
   }
 
@@ -1287,36 +1282,6 @@ function openPage(): void {
 
   /** The page shapes a capture or a merge, which Save converts or merges first. */
   const making = () => shapedView !== null && result === null;
-  /** The sidecar Save with its sidecar would put in the recording: the editor's file, the one
-   * beside the recording, or the notes and decoders the page carries into the recording it writes. */
-  const hasSidecar = () => {
-    if (inputs.length >= 2 && making()) return false;
-    if (making()) return editor !== null && (editor.notes().length > 0 || editor.tables().length > 0);
-    return (editor?.text ?? null) !== null || (onStage?.sidecar.length ?? 0) > 0;
-  };
-
-  /** Save's line, where the page converts or merges: the recording it writes, Save with its
-   * sidecar, and the sidecar's own save; and what each gives, where the recording doesn't bundle
-   * it. A recording as it came has none: the editor saves its sidecar. */
-  function showSave(): void {
-    // Where Save writes a recording, its ▾ and what it says stay, its choices disabled where they
-    // don't apply, so nothing after them moves as a sidecar comes or goes.
-    const writes = making() || result !== null;
-    saveMenu.button.hidden = !writes;
-    stageMenu.button.hidden = !writes;
-    const name = editor?.name ?? `${(result ?? onStage?.file)?.name.replace(RECORDING, "") ?? stem}.annotations.toml`;
-    // A merge bundles what its recordings' decoders wrote, and leaves the rest out: its report says so.
-    saveSays.hidden = saving.hidden || !writes || (making() && inputs.length >= 2) || stageInfo?.bundled === true;
-    saveSays.textContent = `Save gives the recording alone: its decoders and annotations stay in its sidecar, ${name}. Save with its sidecar gives one file holding both, which opens with its notes and decoders anywhere.`;
-  }
-
-  const saveMenu = splitMenu("save", "More ways to save", () => {
-    const own = editor?.saveSays ?? null;
-    const items: MenuItem[] = [{ label: "Save with its sidecar", disabled: !hasSidecar(), run: () => void saveWithSidecar() }];
-    if (own) items.push({ label: own, disabled: !hasSidecar() || making(), run: () => void editor?.save() });
-    return items;
-  });
-
   const stageMenu = new Menu(
     "stage",
     "More for the recording",
@@ -1343,47 +1308,58 @@ function openPage(): void {
     return files;
   }
 
-  /** Offers `file` with `files`, its sidecar's, bundled in it, under its own name: a bundle is a
-   * recording. */
-  function bundleInto(file: File, files: Record<string, string>): void {
-    job({ op: "bundle", file, files }, (m) => {
-      if (m.op === "bundled") {
-        end();
-        download(new File([file.slice(0, m.keep), m.tail], file.name));
-      } else if (m.op === "failed") {
-        end();
-        say(`${file.name} couldn't be saved with its sidecar: ${m.message}`);
-      }
-    });
+  /** `file` with `files`, its sidecar's, bundled in it, under its own name: a bundle is a recording.
+   * Null where it can't be, which the page then says. */
+  function bundled(file: File, files: Record<string, string>): Promise<File | null> {
+    return new Promise((done) =>
+      job({ op: "bundle", file, files }, (m) => {
+        if (m.op === "bundled") {
+          end();
+          done(new File([file.slice(0, m.keep), m.tail], file.name));
+        } else if (m.op === "failed") {
+          end();
+          say(`${file.name} couldn't be saved with what's on it: ${m.message}`);
+          done(null);
+        }
+      }),
+    );
   }
 
-  /** Save with its sidecar: the recording the page holds, or the one Save writes, with its sidecar. */
-  async function saveWithSidecar(): Promise<void> {
-    if (making()) {
-      saveRecording(true);
-      return;
-    }
-    const file = result ?? onStage?.file;
-    const files = file ? await sidecarFiles() : null;
-    if (!file || !files) {
+  /** Saves `file`, the recording on the stage, with its sidecar as it stands in it. The file saved,
+   * or null where it couldn't be. */
+  async function saveWithSidecar(file: File): Promise<File | null> {
+    const at = editor;
+    const files = await sidecarFiles();
+    if (!files) {
       say("There's no sidecar to save with the recording.");
-      return;
+      return null;
     }
-    bundleInto(file, files);
+    const whole = await bundled(file, files);
+    if (!whole) return null;
+    download(whole);
+    if (at?.name && files[at.name] !== undefined) at.bundled(files[at.name], whole.name);
+    return whole;
   }
 
-  /** Save: what the page shows when it is the recording to keep, else a conversion or a merge with
-   * the table's settings first, the sidecar it carries in it where `bundle`. A Save refused, failed
-   * or cancelled leaves the next as it is asked. */
-  function saveRecording(bundle: boolean): void {
+  /** Save: the recording saved before, with what has changed on it since, else a conversion or a
+   * merge with the table's settings first, with the notes and decoders on the capture in it. */
+  async function saveRecording(): Promise<void> {
     if (result) {
-      download(result);
+      const shown = result;
+      const hand = editor?.text ?? null;
+      const holds = resultHand !== null || (editor !== null && (editor.notes().length > 0 || editor.tables().length > 0));
+      if (hand === null || hand === resultHand || !holds) {
+        download(shown);
+        return;
+      }
+      const whole = await saveWithSidecar(shown);
+      if (whole && result === shown) [result, resultHand] = [whole, hand];
       return;
     }
     if (inputs.length >= 2) {
       const chosen = mergeSettings();
       if (typeof chosen === "string") say(chosen);
-      else runMerge(chosen, bundle);
+      else runMerge(chosen);
       return;
     }
     const c = capture;
@@ -1395,11 +1371,10 @@ function openPage(): void {
     }
     carrying = carryingAt(chosen);
     if (JSON.stringify(chosen) === JSON.stringify({ ...c.settings, offsets: [], keeps: [] })) {
-      if (!bundle) download(c.file);
-      void showSaved(c.file, c.codes, c.seconds, null, carrying, bundle);
-    } else run(chosen, bundle);
+      void showSaved(c.file, c.codes, c.seconds, null, carrying);
+    } else run(chosen);
   }
-  save.addEventListener("click", () => saveRecording(false));
+  save.addEventListener("click", () => void saveRecording());
 
   settingsForm.addEventListener("submit", (e) => {
     e.preventDefault();

@@ -10,9 +10,10 @@ import { EASE_MS, type Plot } from "../render/plot.ts";
 import { isAbort, named } from "../source.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
-import { sameKey, countedAt, LANE_PX, NAME_LEFT, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
+import { sameKey, countedAt, stoppedAt, LANE_PX, NAME_LEFT, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
+import { isMergePreview } from "../merge-preview.ts";
 import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
 import type { DecoderDialog } from "./decoders.ts";
 import { el, scroller } from "./dom.ts";
@@ -608,6 +609,17 @@ export class Decoding {
     this.#panel.el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
   }
 
+  /** Why the view can't decode what it shows, beside "Add decoder…" in the menu and in the panel;
+   * null where it can, or shows nothing. The decode worker reads one file, and a merge's preview is
+   * in none. */
+  get cannot(): { readonly menu: string; readonly panel: string } | null {
+    const src = this.#host.loaded()?.src;
+    if (!src || decodeTarget(src)) return null;
+    return isMergePreview(src)
+      ? { menu: "save the merge first", panel: "A merge decodes once it's saved. Save it, then add a decoder." }
+      : { menu: "not for this recording", panel: "This page can't decode this recording." };
+  }
+
   /** "Add decoder…": the decoder dialog on the list of what can be added, the focus going back to
    * `back` once it closes. Over a recording with nothing decoded, it binds a decode of no tables
    * first, where there is none. */
@@ -1072,6 +1084,13 @@ export class Decoding {
     const l = this.#plot.layout;
     if (!l || x < l.plotLeft || x > l.plotRight) return null;
     return countedAt(this.#plot.decoded.answers[k] ?? null, x, (t) => this.#plot.xAt(t));
+  }
+
+  /** What a tip at `x`, in the plot, says of where track `k`'s decoder stopped, past there. */
+  stoppedAt(k: number, x: number): string | null {
+    const l = this.#plot.layout;
+    if (!l || x < l.plotLeft || x > l.plotRight) return null;
+    return stoppedAt(this.#plot.decoded.answers[k] ?? null, x, (t) => this.#plot.xAt(t));
   }
 
   /**

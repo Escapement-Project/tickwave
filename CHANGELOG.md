@@ -117,6 +117,14 @@ The decode records that 0.3.0 wrote are stale, and a view decodes those recordin
 `tickwave decode --check` exits with status 3. The new ones are smaller for JTAG and cJTAG, and
 about as long as before for SWD.
 
+If a decoder breaks a rule of how decoders work, tickwave stops it there and says so.
+`tickwave decode` writes the items that came before, says which decoder stopped, when and why, and
+exits with status 1. Its `--json` ends with a line whose one key is `stopped`. Items a decoder leaves
+open where its input ends are a warning, and a line of `left_open`. `annotations check --decode`
+lists a stop as a problem, and `decode --check --full` exits with status 4. Both viewers and
+`tickwave render` shade a track from where its decoder stopped, and in the viewers the pointer over
+the shading says why.
+
 For decoder authors, the contract is a new one, and a decoder written for 0.3.0 has to be written
 again. A decoder reads its input a frame, an edge or an upstream item at a time, as a `WireDecoder`,
 an `EdgeDecoder` or a `StackedDecoder`. It takes no turns, asks for no windows, and gives the same
@@ -133,6 +141,8 @@ For Rust hosts that run decoders:
 - `Host::stopped` says where and why the host stopped a decoder that broke a rule, and
   `Host::left_open` which items it closed for one. `Got::heading` gives the label of an item a
   decoder reads.
+- `Host::over` says whether an analysis gives nothing more: it has finished, or the host stopped it.
+  Wait for a pass to end by that, as one that was stopped never finishes.
 - The host's calls for turns, requests and replies are gone, and so is `interrupt`. `Host::step`
   reads and decodes. `Source::window` takes no flag to cancel it, and always gives a window.
 - `HostOptions` holds `recent_at_most`, `open_at_most` and `window_steps`.
@@ -259,6 +269,35 @@ A steady analog channel reads to four significant figures, where a 3.3 V rail re
 trimmed as it's converted reads as finely as the whole one, where a few kept samples could read
 coarser or as 0 V. The values stored were right, and content ids don't change. Convert the capture
 again to correct its recording.
+
+Save on a capture, in both viewers, writes one file with everything you made on it: the notes and
+decoders are in the recording. Save left them in a sidecar you had to save too. On the Open page,
+Save on a recording you've just saved takes in what you've added since. Save with its sidecar is
+gone from Save's menu, as Save does it.
+
+A drag that starts at the very end of a row no longer trims the channel, and a click there places a
+cursor. The bars that trim lie just outside the data, and Escape or Clear takes back the trim you
+just made.
+
+Dragging a recording's grip left, in a merge, moves it by the distance you drag. Both viewers
+scrolled the window for as long as you held the grip there, and the recording went with it.
+
+On the Open page, a row dragged by its grip goes as far as you drag it. It stopped after one place.
+
+In a view of a few rows, the label at the pointer goes over the time axis when its lines don't fit
+beside the row. It went on one line over the next row, where the edge you want next can be.
+
+Three refusals say what to do. A Logic 2 `.sal` file gets the steps to export one tickwave reads. A
+sidecar opened with a capture is listed as left out, where it was ignored. And a sidecar's TOML that
+doesn't read gives the reason on one line: the native viewer's list ended before it.
+
+The native viewer's Channels menu lists a capture's channels under the names you gave them, stays
+open as you tick, and shows as many as the window has room for. Measurements over a capture takes its
+room from the list under the view, so the rows stay where they are. A menu over the plot keeps the
+pointer from reading the row under it.
+
+While the Open page previews a merge, "Add decoder…" and the panel say to save the merge first. The
+menu's entry did nothing.
 
 Save in the native viewer and on the Open page cuts a capture, and places its notes, where the view
 shows them. Where you left out the channel that began first, as an analog channel of a Saleae export

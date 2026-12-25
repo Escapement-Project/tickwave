@@ -107,9 +107,10 @@ each channel in a row of its own instead.
 
 Where the recording's sidecar holds `[[decode]]` tables ([Decoding](../../ANNOTATIONS.md#decoding)),
 render runs them and draws each analysis as a track under the rows, as the viewer draws it
-([Reading the tracks](viewer.md#reading-the-tracks)). Here is one SWD transfer of the decoders'
-synthetic fixture, `testdata/decoders/swd-wait-runs.tickwave`, drawn by its citation, with a sidecar
-holding one SWD `[[decode]]` table:
+([Reading the tracks](viewer.md#reading-the-tracks)). A track is shaded from where its decoder
+stopped, if it broke a rule, and render says on stderr when and why. Here is one SWD transfer of the
+decoders' synthetic fixture, `testdata/decoders/swd-wait-runs.tickwave`, drawn by its citation, with
+a sidecar holding one SWD `[[decode]]` table:
 
 ```sh
 tickwave render swd-wait-runs.tickwave --sidecar swd.annotations.toml \

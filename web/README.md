@@ -678,7 +678,9 @@ Zoomed in, each item is a box with the fullest label that fits. The parts row sh
 the colour of the role that drives it, with its value, or with its bits once every cell of its bits
 is as wide as a digit's ink and a pixel. A channel on a port that several drivers take turns on,
 such as SWD's SWDIO or cJTAG's TMSC, is drawn in the look of the role that drives each part of its
-analysis's items. Input that isn't decoded yet is hatched, and lost input is shaded. A condition is
+analysis's items. Input that isn't decoded yet is hatched, and lost input is shaded. A track is
+shaded the same way from where its decoder broke a rule and was stopped (DECODING.md, "What the host
+checks"), and the pointer there says when and why, as the line above the plot does. A condition is
 outlined in the attention ink. A window decoded ahead of the pass is pale and dashed, and so is its
 paint on the wire. After a change of settings, the window on screen decodes that way at once, and
 is exact once the pass has passed it. Where the change keeps the decode record's checkpoints
@@ -803,6 +805,7 @@ A track's name opens the dialog on its analysis's form. The form also says the d
 reads, and what the analysis takes from the decode record, in plain words with the worker's on
 hover. It says what the analysis has decoded, or, while it has decoded nothing, why, where its
 channels tell: two ports on the same channel, or a port's channel with no edges in the recording.
+Where its decoder stopped, that line says when and why, cut to one line with the whole on hover.
 Beside each setting that differs from the recording's tables, it gives their value. Under them are
 the sidecar's aliases of the analysis's items, with where each stands. Save makes the ports and
 settings changed into one change, and with none changed, closes the dialog, changing nothing. A

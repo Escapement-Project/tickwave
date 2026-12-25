@@ -10,6 +10,10 @@ use crate::source::{self, Hand, Item, Source};
 pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a .tickwave \
                                 recording, or convert a capture: a Saleae export's folder, or a \
                                 sigrok .sr or .vcd file.";
+/// What Logic 2's own capture, which it alone reads, is refused with.
+pub const LOGIC2_OWN: &str = "tickwave doesn't read Logic 2's own .sal files. In Logic 2, click \
+                              Options at the bottom right, then Export Raw Data, choose the \
+                              binary format, and open the folder it writes.";
 pub const SIDECAR_ALONE: &str =
     "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
 /// Why a shaped capture takes no sidecar: Open annotations…'s words while it is off, and a sidecar
@@ -74,6 +78,15 @@ fn toml(name: &str) -> bool {
     ends(name, &[".toml"])
 }
 
+/// `nothing`, or where Logic 2's own capture is among `names`, what to do about it.
+fn refused(names: &[String], nothing: &'static str) -> &'static str {
+    if names.iter().any(|n| ends(n, &[".sal"])) {
+        LOGIC2_OWN
+    } else {
+        nothing
+    }
+}
+
 const ZIP: &[&str] = &[".zip"];
 const CAPTURE: &[&str] = &[".sr", ".vcd", ".bin"];
 
@@ -99,7 +112,7 @@ pub fn taken(names: &[String], shown: Shown) -> Taken {
         if names.iter().any(|n| ends(n, CAPTURE)) {
             return Taken::Convert;
         }
-        return Taken::Refuse(NOTHING_HERE);
+        return Taken::Refuse(refused(names, NOTHING_HERE));
     }
     let recordings = places(names, &|n| !sidecar(n));
     let tomls: Vec<usize> = (sidecars.iter().copied())
@@ -244,6 +257,19 @@ pub fn capture(names: &[String], folder: Option<&str>) -> Result<CaptureFiles, &
     capture_of(names, folder, ONE_CAPTURE)
 }
 
+/// Of the files named `names` that a capture came with, a sidecar's, which it leaves out, each
+/// with why, as its list says of a channel it can't take.
+pub fn beside_capture(names: &[String]) -> Vec<(String, String)> {
+    (names.iter().filter(|n| sidecar(n)))
+        .map(|n| {
+            (
+                n.clone(),
+                "a sidecar opens only with the recording it names".into(),
+            )
+        })
+        .collect()
+}
+
 /// `capture`, saying `refuse` where the files hold more than one.
 fn capture_of(
     names: &[String],
@@ -310,7 +336,7 @@ pub fn added(names: &[String], folder: Option<&str>) -> Added {
     let recordings = places(names, &recording);
     let captures = places(names, &|n| ends(n, CAPTURE));
     if recordings.is_empty() && captures.is_empty() {
-        return Added::Refuse(NOTHING_TO_ADD);
+        return Added::Refuse(refused(names, NOTHING_TO_ADD));
     }
     let tomls = places(names, &toml);
     let jsonl = places(names, &|n| ends(n, &[".jsonl"]));
@@ -434,6 +460,7 @@ mod tests {
                     |is: &[usize]| Value::Array(is.iter().map(|&i| json!(names[i])).collect());
                 let got = match row["fn"].as_str().unwrap() {
                     "taken" => named(&t, &names),
+                    "beside" => json!(beside_capture(&names)),
                     "capture" => captured(capture(&names, a["folder"].as_str()), &names),
                     "added" => match added(&names, a["folder"].as_str()) {
                         Added::Unzip { zips, rest } => {
