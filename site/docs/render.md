@@ -37,9 +37,10 @@ tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml --window 8
 inset shows it over: its span with 6 % of the span either side, or for a point, the larger of 1,000
 ticks and a two-thousandth of the recording either side. That's tighter than the window the
 viewer's `--at` opens at, which leaves a quarter of the span either side. Over the rows it draws the
-annotations that lie inside this one's span, and no others. A citation is
+annotation's own label on its span, and the annotations that lie inside that span, and no others. An
+inset on a page leaves that label out, since the words around it say what it shows. A citation is
 found through the recording's decode record where it's current, and by decoding the recording where
-it isn't.
+it isn't. It has no label of its own: its item's box in the track says what it is.
 
 With neither, the window is the span the recording's stored view opens at (its sidecar's
 [`[view]`](../../ANNOTATIONS.md#the-stored-view)), else the whole recording.

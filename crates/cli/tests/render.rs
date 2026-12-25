@@ -321,7 +321,7 @@ fn labels<const N: usize>(svg: &str, words: [&str; N]) -> [bool; N] {
 }
 
 #[test]
-fn an_annotations_figure_labels_the_spans_inside_it() {
+fn an_annotations_figure_labels_it_and_the_spans_inside_it() {
     let f = fixture();
     let text = std::fs::read_to_string(&f.sidecar).unwrap();
     let span =
@@ -341,7 +341,7 @@ fn an_annotations_figure_labels_the_spans_inside_it() {
     let sidecar = path.to_str().unwrap();
     let words = ["The span", "Inner", "Across", "Dot", "On EXTRA"];
     let figure = f.render(&["--annotation", "span", "--sidecar", sidecar]);
-    assert_eq!(labels(&figure, words), [false, true, false, false, true]);
+    assert_eq!(labels(&figure, words), [true, true, false, false, true]);
     let given = f.with(&path);
     let want = figure_of(&given, 94_000..206_000, &ALL, "span", (100_000, 200_000));
     same(figure, &want);
@@ -349,10 +349,38 @@ fn an_annotations_figure_labels_the_spans_inside_it() {
     let mut args = vec!["--annotation", "span", "--sidecar", sidecar];
     args.extend(["--channel", "SWCLK", "--channel", "SWDIO"]);
     let two = f.render(&args);
-    assert_eq!(labels(&two, words), [false, true, false, false, false]);
+    assert_eq!(labels(&two, words), [true, true, false, false, false]);
+    // The span's own channel not shown: it is the figure's all the same.
+    let mut args = vec!["--annotation", "span", "--sidecar", sidecar];
+    args.extend(["--channel", "SWCLK"]);
+    let one = f.render(&args);
+    assert_eq!(labels(&one, words), [true, false, false, false, false]);
+    // A point's own label alone, though the span lies around it.
+    let point = f.render(&["--annotation", "dot", "--sidecar", sidecar]);
+    assert_eq!(labels(&point, words), [false, false, false, true, false]);
     // A view over the same window takes each of them.
     let view = f.render(&["--window", "94000..206000", "--sidecar", sidecar]);
     assert_eq!(labels(&view, words), [true; 5]);
+}
+
+#[test]
+fn a_figure_of_an_alias_labels_it_with_its_own_words_and_the_items() {
+    let f = fixture();
+    let text = std::fs::read_to_string(&f.sidecar).unwrap();
+    let around =
+        "\n[[annotation]]\nid = \"around\"\nstart = 20000\nend = 80000\nlabel = \"Around\"\n";
+    let path = f.dir.path().join("labelled.annotations.toml");
+    std::fs::write(&path, format!("{text}label = \"The second\"\n{around}")).unwrap();
+    let sidecar = path.to_str().unwrap();
+    // The alias's label then its item's; and a bracket's own.
+    let drawn = |args: &[&str]| {
+        let svg = f.render(&[args, &["--sidecar", sidecar]].concat());
+        [">The second: ", ">Around<"].map(|w| svg.contains(w))
+    };
+    assert_eq!(drawn(&["--annotation", "second"]), [true, false]);
+    // One over its item takes no alias but itself, as an inset takes none.
+    assert_eq!(drawn(&["--annotation", "around"]), [false, true]);
+    assert_eq!(drawn(&["--window", "20000..80000"]), [true, true]);
 }
 
 #[test]

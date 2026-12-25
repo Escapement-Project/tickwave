@@ -28,7 +28,7 @@ channels by index in the order they draw, then set the rest:
 - `decoders`: the registry the recording's `[[decode]]` tables bind through. The decode then runs
   to the recording's end, from its decode record where that's current, and its tracks draw under
   the rows with nothing provisional in them. Without it, no track draws.
-- `annotation`: the annotation the figure is of, by its id and span. The notes drawn are
+- `annotation`: the annotation the figure is of, by its id and span. The notes drawn are its own and
   those of the annotations that lie inside it, in place of all a view would show.
 
 The channels take rows in the ask's order, but each overlay drawn takes one row, at the place of

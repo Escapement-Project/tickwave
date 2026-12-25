@@ -202,7 +202,7 @@ impl Ask {
     }
 
     /// The annotation the figure is of, `id` from `start` to `end`, or a point: the notes drawn are
-    /// those of the annotations wholly inside it, in place of all a view would show.
+    /// its own and those of the annotations wholly inside it, in place of all a view would show.
     #[must_use]
     pub fn annotation(mut self, id: impl Into<String>, start: i64, end: Option<i64>) -> Self {
         let id = id.into();

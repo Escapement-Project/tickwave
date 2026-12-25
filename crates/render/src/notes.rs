@@ -62,8 +62,8 @@ impl Lane {
     }
 }
 
-/// The lanes over `rows`, each the names of its channels: of those inside the annotation `of`
-/// where a figure is one's, else of those a view takes over `window`. A note lies over the first
+/// The lanes over `rows`, each the names of its channels: of the annotation `of` and those inside
+/// it where a figure is one's, else of those a view takes over `window`. A note lies over the first
 /// row that holds a channel of its, one on every channel over them all; a row no note is about has
 /// no lane.
 pub(crate) fn lay_out(
@@ -100,7 +100,7 @@ pub(crate) fn lay_out(
     .collect::<Vec<_>>();
     let none = HashSet::new();
     let cited = aliases.iter().filter(|a| match of {
-        Some(_) => false,
+        Some(of) => a.annotation.id == of.id,
         None => window.contains(&a.anchor) && notes::takes(&a.annotation, &channels, &none),
     });
     taken.extend(cited.map(|a| Taken {
@@ -124,7 +124,7 @@ pub(crate) fn lay_out(
         .collect())
 }
 
-/// Where the annotation `of` has a span, the ones wholly inside it that a lane over
+/// The annotation `of`, and where it has a span the ones wholly inside it that a lane over
 /// `channels` takes (`notes::takes`).
 fn inside(rec: &Recording, channels: &[String], of: &Of) -> Vec<Marker> {
     let mut list = vec![];
@@ -146,7 +146,7 @@ fn inside(rec: &Recording, channels: &[String], of: &Of) -> Vec<Marker> {
     list.retain(|m| {
         let a = &m.annotation;
         let within = of.end.is_some() && a.end.is_some_and(|e| e <= last);
-        a.id != of.id && within && notes::takes(a, channels, &named)
+        a.id == of.id || (within && notes::takes(a, channels, &named))
     });
     list
 }
