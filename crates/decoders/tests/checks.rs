@@ -10,9 +10,9 @@ use common::i2c_wire::Bus;
 use common::spi_wire;
 use common::uart_wire::{N81, Sender};
 use common::*;
-use escapement_tickwave_decode::testing::{Checks, Failed};
+use escapement_tickwave_decode::testing::{Checks, Failed, Layer};
 use escapement_tickwave_decode::{Factory, Setting, Span, Tick};
-use escapement_tickwave_decoders::{can, cjtag, clock, i2c, jtag, spi, swd, uart};
+use escapement_tickwave_decoders::{can, cjtag, clock, i2c, jtag, smbus, spi, swd, uart};
 
 /// Runs `check` on twelve sound wires of `wire`, given up to 24 ticks at which one of its lines
 /// changes, or the tick after.
@@ -145,5 +145,25 @@ fn decoders_give_after_a_gap_what_they_would_beginning_there() {
             };
             checks.after_a_gap(w, &at.iter().map(gap).collect::<Vec<Span>>())
         });
+    }
+}
+
+#[test]
+fn smbus_on_i2c_holds_to_them_all() {
+    let layer = |factory, settings, on| Layer {
+        factory,
+        settings,
+        on,
+    };
+    for pec in ["not said", "all"] {
+        let settings = vec![("pec", Setting::Name(pec.into()))];
+        let checks = Checks::stack(vec![
+            layer(i2c::factory(), vec![], None),
+            layer(smbus::factory(), settings, Some(0)),
+        ]);
+        for seed in 0..40 {
+            let w = sent::smbus(&mut fastrand::Rng::with_seed(seed));
+            (checks.all(&w)).unwrap_or_else(|e| panic!("{pec}, seed {seed}: {e}"));
+        }
     }
 }
