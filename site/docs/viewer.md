@@ -1047,6 +1047,8 @@ Each case gives what you see, why it happens, and what to do.
   the page reads.
 - **"tickwave doesn't read Logic 2's own .sal files."** Export the capture from Logic 2 as binary
   raw data, as the message says ([Converting a capture](converter.md#converting-a-capture)).
+- **"tickwave doesn't read DSView's own .dsl files."** Ask whoever sent you the file to open it in
+  DSView, choose File, then Export, and send the CSV or VCD file it writes.
 - **"… couldn't be read: row 7, column 1: …"** The CSV file has a cell there that a table of times
   and values can't hold, and the page says what's wrong with it. [From a CSV
   file](converter.md#from-a-csv-file) says how such a table is laid out.

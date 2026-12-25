@@ -643,7 +643,8 @@ fn the_command_line_converts_a_capture() {
     assert_eq!(shown.as_deref(), Some("energy.rec"));
 }
 
-/// Logic 2's own capture is refused with how to export one, opened by its path or from Open…; and
+/// Logic 2's own capture, and DSView's by its name, are refused with how to export one, opened by
+/// their path or from Open…; and
 /// a capture's list says that it left out the sidecar opened with it.
 #[test]
 fn what_a_capture_cant_take_is_said() {
@@ -658,6 +659,12 @@ fn what_a_capture_cant_take_is_said() {
     app.error = None;
     app.take(&ctx, vec![sal], None);
     assert_eq!(app.error.as_deref(), Some(crate::files::LOGIC2_OWN));
+    let dsl = dir.path().join("bench.dsl");
+    std::fs::write(&dsl, "PK").unwrap();
+    app.error = None;
+    app.open_given(&ctx, dsl, None, OpenAt::default());
+    let error = app.error.take().unwrap_or_default();
+    assert!(error.contains("In DSView, open bench.dsl"), "{error}");
     let notes = dir.path().join("marker.annotations.toml");
     std::fs::write(&notes, "").unwrap();
     app.take(&ctx, vec![data().join("import/marker.vcd"), notes], None);

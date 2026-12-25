@@ -33,6 +33,7 @@ mod steps;
 #[cfg(test)]
 mod testing;
 
+use std::borrow::Cow;
 use std::io;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -78,8 +79,8 @@ const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, wi
 const PICK_HEIGHT: f32 = 160.0;
 /// The names Open… and Add… offer: a recording, its sidecar's files, a capture's, and a zip of
 /// them.
-const PICKED: [&str; 9] = [
-    "tickwave", "toml", "jsonl", "zip", "sr", "vcd", "csv", "bin", "sal",
+const PICKED: [&str; 10] = [
+    "tickwave", "toml", "jsonl", "zip", "sr", "vcd", "csv", "bin", "sal", "dsl",
 ];
 /// What Add… does, on hover and for a screen reader: the page's words for its control.
 const ADD: &str = "Add a capture or recording to merge with this one";
@@ -436,11 +437,12 @@ impl App {
             let taken = files::taken(&[filename(&capture)], Shown::Nothing);
             match taken {
                 Taken::Convert | Taken::Unzip { .. } => return self.take(ctx, vec![capture], None),
-                Taken::Refuse(files::LOGIC2_OWN) => {
-                    self.error = Some(files::LOGIC2_OWN.into());
-                    return;
+                _ => {
+                    if let Some(why) = files::unread_own(&[filename(&capture)]) {
+                        self.error = Some(why.into());
+                        return;
+                    }
                 }
-                _ => {}
             }
         }
         match (is_address(&text(&capture)), &sidecar) {
@@ -591,7 +593,7 @@ impl App {
     }
 
     /// Why the files at `paths`, dropped, can't be opened over what is shown, where they can't.
-    fn refused(&self, paths: &[PathBuf]) -> Option<&'static str> {
+    fn refused(&self, paths: &[PathBuf]) -> Option<Cow<'static, str>> {
         let names: Vec<String> = paths.iter().map(|p| filename(p)).collect();
         match files::taken(&names, self.shown()) {
             Taken::Refuse(say) => Some(say),
@@ -838,8 +840,11 @@ impl App {
             Added::Unzip { zips, rest } => {
                 return self.unzip(ctx, &items, &zips, &rest, folder, true);
             }
-            Added::Refuse(say)
-            | Added::Join {
+            Added::Refuse(say) => {
+                self.error = Some(say.into());
+                return;
+            }
+            Added::Join {
                 capture: Some(Err(say)),
                 ..
             } => {

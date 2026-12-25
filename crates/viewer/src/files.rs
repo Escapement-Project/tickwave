@@ -2,6 +2,7 @@
 //! set converts, as the Open page takes them (site/files.ts), both held to
 //! testdata/view/files.json; and the list of a set's recordings to choose from.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use crate::capture::MERGE_UNEDITED;
@@ -14,6 +15,14 @@ pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a 
 pub const LOGIC2_OWN: &str = "tickwave doesn't read Logic 2's own .sal files. In Logic 2, click \
                               Options at the bottom right, then Export Raw Data, choose the \
                               binary format, and open the folder it writes.";
+/// What DSView's own capture `name`, which it alone reads, is refused with.
+fn dsview_own(name: &str) -> String {
+    format!(
+        "tickwave doesn't read DSView's own .dsl files. In DSView, open {name}, choose File, then \
+         Export, and open the .csv or .vcd file it writes. If someone sent you {name}, ask them \
+         for that file."
+    )
+}
 pub const SIDECAR_ALONE: &str =
     "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
 /// Why a shaped capture takes no sidecar: Open annotations…'s words while it is off, and a sidecar
@@ -58,7 +67,7 @@ pub enum Taken {
     Annotate {
         hand: usize,
     },
-    Refuse(&'static str),
+    Refuse(Cow<'static, str>),
 }
 
 fn ends(name: &str, ends: &[&str]) -> bool {
@@ -82,13 +91,18 @@ fn csv(name: &str) -> bool {
     ends(name, &[".csv"])
 }
 
-/// `nothing`, or where Logic 2's own capture is among `names`, what to do about it.
-fn refused(names: &[String], nothing: &'static str) -> &'static str {
+/// Where another program's own capture is among `names`, what to do about it.
+pub fn unread_own(names: &[String]) -> Option<Cow<'static, str>> {
     if names.iter().any(|n| ends(n, &[".sal"])) {
-        LOGIC2_OWN
-    } else {
-        nothing
+        return Some(LOGIC2_OWN.into());
     }
+    let dsview = names.iter().find(|n| ends(n, &[".dsl"]))?;
+    Some(dsview_own(dsview).into())
+}
+
+/// `unread_own`, or `nothing`.
+fn refused(names: &[String], nothing: &'static str) -> Cow<'static, str> {
+    unread_own(names).unwrap_or(nothing.into())
 }
 
 const ZIP: &[&str] = &[".zip"];
@@ -124,10 +138,10 @@ pub fn taken(names: &[String], shown: Shown) -> Taken {
         .collect();
     if recordings.is_empty() {
         return match (shown, tomls.as_slice()) {
-            (Shown::Capture, _) => Taken::Refuse(CAPTURE_SIDECAR),
-            (Shown::Merge, _) => Taken::Refuse(MERGE_UNEDITED),
+            (Shown::Capture, _) => Taken::Refuse(CAPTURE_SIDECAR.into()),
+            (Shown::Merge, _) => Taken::Refuse(MERGE_UNEDITED.into()),
             (Shown::Recording, &[hand]) => Taken::Annotate { hand },
-            _ => Taken::Refuse(SIDECAR_ALONE),
+            _ => Taken::Refuse(SIDECAR_ALONE.into()),
         };
     }
     let jsonl: Vec<usize> = (sidecars.iter().copied())
@@ -336,7 +350,7 @@ pub enum Added {
         recordings: Vec<(usize, Vec<usize>)>,
         capture: Option<Result<CaptureFiles, &'static str>>,
     },
-    Refuse(&'static str),
+    Refuse(Cow<'static, str>),
 }
 
 /// What the files named `names`, `folder` the folder or zip they came from, add to a merge.

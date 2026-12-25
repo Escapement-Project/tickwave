@@ -724,6 +724,7 @@ A command that fails says why on its last line, after `Error:`, and exits with a
 - **"records a sample rate of … Hz, which does not divide …'s … Hz"** Two of the export's files record rates, and the faster isn't a multiple of the slower. Convert them separately and join the recordings with `tickwave merge --align` ([Merging recordings](#merging-recordings)).
 - **A Logic 2 `.sal` file.** The converter doesn't read Logic 2's own files, as Saleae doesn't document them. Export the capture from Logic 2 as binary raw data first ([Converting a capture](#converting-a-capture)).
 - **A VCD's signals listed as skipped.** A recording can't hold a real signal, whose changes don't come at a steady rate, or a signal that's never 0 or 1.
+- **A DSView `.dsl` file.** The converter doesn't read DSView's own files. Open the capture in DSView, choose File, then Export, and convert the VCD or CSV file it writes.
 - **"row 7, column 1: … is no time"** A cell in the CSV file's column of times doesn't hold a number. Times have to be numbers that count up from row to row, as `0.0015`, and a date or a time of day isn't one. If the row is a note below the table, delete it.
 - **"the times' column is headed …, which gives no unit"** Edit the CSV file's header to say what its times are in, as `Time [s]` or `Time [ms]`.
 - **"its samples do not lie evenly in time"** The CSV file has a row where a value changed rather than one for each sample, or rows are missing. Export it again with every sample.

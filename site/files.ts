@@ -19,6 +19,10 @@ const CSV = /\.csv$/i;
 const LOGIC2 = /\.sal$/i;
 export const LOGIC2_OWN =
   "tickwave doesn't read Logic 2's own .sal files. In Logic 2, click Options at the bottom right, then Export Raw Data, choose the binary format, and open the folder it writes.";
+/** DSView's own capture, which it alone reads. */
+const DSVIEW = /\.dsl$/i;
+const dsviewOwn = (name: string) =>
+  `tickwave doesn't read DSView's own .dsl files. In DSView, open ${name}, choose File, then Export, and open the .csv or .vcd file it writes. If someone sent you ${name}, ask them for that file.`;
 export const SIDECAR_ALONE = "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
 
 /** A recording of the set, by its place in it, with its own sidecar's hand-written file. */
@@ -61,7 +65,14 @@ export function taken(names: readonly string[]): Taken {
     return { take: "pick", members: ordered.map((recording) => ({ recording, hand: handOf(recording) })), jsonl };
   }
   if (names.some((n) => CAPTURE.test(n))) return { take: "convert" };
-  return { take: "refuse", say: names.some((n) => LOGIC2.test(n)) ? LOGIC2_OWN : NOTHING_HERE };
+  return { take: "refuse", say: refused(names, NOTHING_HERE) };
+}
+
+/** `nothing`, or where another program's own capture is among `names`, what to do about it. */
+function refused(names: readonly string[], nothing: string): string {
+  if (names.some((n) => LOGIC2.test(n))) return LOGIC2_OWN;
+  const dsview = names.find((n) => DSVIEW.test(n));
+  return dsview === undefined ? nothing : dsviewOwn(dsview);
 }
 
 /** Recording `r`'s hand-written sidecar, of the `.toml` files `tomls` among the files named
@@ -138,7 +149,7 @@ export function added(names: readonly string[], folder: string | null): Added {
   if (zips.length > 0) return { add: "unzip", zips, rest: at((n) => !ZIP.test(n)) };
   const recordings = at((n) => RECORDING.test(n));
   const captures = at((n) => CAPTURE.test(n));
-  if (recordings.length === 0 && captures.length === 0) return { add: "refuse", say: names.some((n) => LOGIC2.test(n)) ? LOGIC2_OWN : NOTHING_TO_ADD };
+  if (recordings.length === 0 && captures.length === 0) return { add: "refuse", say: refused(names, NOTHING_TO_ADD) };
   const tomls = at((n) => /\.toml$/i.test(n));
   const jsonl = at((n) => /\.jsonl$/i.test(n));
   return {

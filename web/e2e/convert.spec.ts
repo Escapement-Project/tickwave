@@ -213,6 +213,10 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   writeFileSync(sal, "PK");
   await page.locator("#files").setInputFiles(sal);
   await expect(problem).toHaveText(/^tickwave doesn't read Logic 2's own .sal files\..*Export Raw Data/);
+  const dsl = join(dir, "bench.dsl");
+  writeFileSync(dsl, "PK");
+  await page.locator("#files").setInputFiles(dsl);
+  await expect(problem).toHaveText(/^tickwave doesn't read DSView's own .dsl files\. In DSView, open bench\.dsl, choose File, then Export/);
   await page.locator("#files").setInputFiles([join(DATA, "import/marker.sr"), join(DATA, "import/marker.vcd")]);
   await expect(problem).toHaveText(/^Choose one capture at a time/);
   // A sidecar chosen with a capture: the capture converts, and its list says what it left out.
