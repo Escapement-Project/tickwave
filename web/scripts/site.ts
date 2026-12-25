@@ -204,7 +204,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Getting started",
     markdown: readFileSync(join(site, "docs/getting-started.md"), "utf8"),
-    description: "A recording opened, decoded, read and cited in the browser, then a capture of your own converted and opened.",
+    description: "Opening a capture of your own, reading its bus, leaving a note on it, and sending it to somebody or putting it in a page. Then the same from the command line.",
     source: "site/docs/getting-started.md",
   },
   {

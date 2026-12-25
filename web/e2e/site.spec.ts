@@ -668,7 +668,7 @@ test("the docs' index lists each doc with what it covers, in the project's marku
   expect(await page.locator(".doc-groups > div").evaluateAll((ds) => ds.map((d) => d.id))).toEqual(["using-it", "in-your-page", "the-files", "for-authors", "building-it"]);
   const items = page.locator(".doc-groups li");
   await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "Format", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
-  await expect(items.first().locator("p")).toHaveText("A recording opened, decoded, read and cited in the browser, then a capture of your own converted and opened.");
+  await expect(items.first().locator("p")).toHaveText("Opening a capture of your own, reading its bus, leaving a note on it, and sending it to somebody or putting it in a page. Then the same from the command line.");
   await items.getByRole("link", { name: "Format" }).click();
   await expect(page).toHaveURL(/docs\/format\.html$/);
 });
@@ -981,7 +981,7 @@ test("a diagram GitHub draws links there, and a link to a section published alon
   await expect(page.locator(".doc a", { hasText: "Building and testing" }).first()).toHaveAttribute("href", "building.html");
   // And one to a heading inside such a section goes to its place on the page.
   await page.goto(`${SITE}docs/getting-started.html`);
-  await expect(page.locator(".doc a", { hasText: /^Elements$/ }).first()).toHaveAttribute("href", "elements.html#loading");
+  await expect(page.locator(".doc a", { hasText: "When nothing shows" })).toHaveAttribute("href", "elements.html#when-nothing-shows");
 });
 
 test("a doc's links to the site's own pages and files are relative, so they work wherever it's served", async ({ page, request }) => {
