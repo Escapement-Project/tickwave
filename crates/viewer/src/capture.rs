@@ -38,11 +38,18 @@ use crate::lines::{Line, NONE, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, Destination, DestinationRequest, OpenAt};
+use crate::pairs::Went;
 use crate::save::{Carry, Carrying, MergePlan, Written};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 use crate::stepper::Go;
 
+/// The readout's buttons: Clear and Copy, Measurements, and the one that finds every pair.
+const SMALL: f32 = 56.0;
+const MEASUREMENTS: f32 = 110.0;
+const EVERY_PAIR: f32 = 146.0;
+/// The least width that holds the cursors' times beside the buttons: under it they take two lines.
+const ONE_LINE: f32 = 960.0;
 const STRIP_HEIGHT: f32 = 64.0;
 const DECODE_PANEL_WIDTH: f32 = 360.0;
 /// The View menu's items: each with the key it presses for the plot, and how the menu shows it.
@@ -811,6 +818,7 @@ impl Capture {
         // Under a persistence view the stepper keeps its room and takes nothing: it steps the
         // timeline's window.
         let shown = self.folding.persistence.is_none();
+        let pairs = self.readout(None).steps(&self.measurements);
         let go = crate::group(ui, "stepper", |ui| {
             let builder = match shown {
                 true => egui::UiBuilder::new(),
@@ -821,7 +829,7 @@ impl Capture {
                     ui,
                     palette,
                     &self.navigating.navigation,
-                    &decoded,
+                    (&decoded, pairs.as_ref()),
                     &window,
                 )
             })
@@ -839,8 +847,30 @@ impl Capture {
                     decode.step(state, step);
                 }
             }
+            Some(Go::Pair(step)) => {
+                let mut measurements = std::mem::take(&mut self.measurements);
+                let went = measurements.step_pair(step, &self.readout(None));
+                self.measurements = measurements;
+                if let Some(went) = went {
+                    self.go_to_pair(went);
+                }
+            }
             None => {}
         }
+    }
+
+    /// Puts the cursors on a pair, or A alone on an edge in none, in a window around it.
+    fn go_to_pair(&mut self, Went { from, to }: Went) {
+        self.cursors.clear();
+        self.cursors.place_a_at(from);
+        if let Some(to) = to {
+            self.cursors.place_b_at(to);
+        }
+        let end = to.unwrap_or(from);
+        let half = (end - from) / 2;
+        let span = from.saturating_sub(half)..end.saturating_add(half);
+        self.state.window = Window::At(navigation::around(span, self.length));
+        self.navigating.stepper.show_pairs();
     }
 
     /// The persistence view's picker, where the sidecar declares any.
@@ -1338,7 +1368,13 @@ impl Capture {
         );
         let most = MOST * ui.available_height();
         let measurements_space = self.measurements_space(ui, palette, ui.available_height());
-        let readout_space = readout_height + ui.spacing().item_spacing.y + measurements_space;
+        let gap = ui.spacing().item_spacing.y;
+        let lines = if ui.available_width() < ONE_LINE {
+            2.0
+        } else {
+            1.0
+        };
+        let readout_space = lines * (readout_height + gap) + measurements_space;
         // With no channel shown there is no graph to take it.
         let press = self.press.take();
         // A persistence view shows its table's channels, whichever the reader chose.
@@ -1488,6 +1524,7 @@ impl Capture {
             moving: self.cursors.moving(),
             selection,
             statistics,
+            shape: self.decoding.shape(),
         }
     }
 
@@ -1632,17 +1669,23 @@ impl Capture {
                 ]
             }
         };
-        let mut copy = false;
+        let (mut copy, mut every) = (false, false);
+        // Every pair is of edges both cursors are at rest on, in the timeline.
+        let pairs = measurements.pairs.open() && open;
+        let placed = self.cursors.resolved_ticks();
+        let can_pair = view.is_none()
+            && (pairs || (placed[0].is_some() && placed[1].is_some() && !self.lanes.is_empty()));
         // The timeline's plot, where there is one: under a persistence view no time is typed.
         let plot = plot.filter(|_| view.is_none());
-        ui.horizontal(|ui| {
-            let button_width = 56.0;
-            let toggle_width = 110.0;
+        ui.horizontal_wrapped(|ui| {
+            let (button_width, toggle_width) = (SMALL, MEASUREMENTS);
+            let narrow = ui.available_width() < ONE_LINE;
+            let buttons = match narrow {
+                true => 0.0,
+                false => 2.0 * SMALL + MEASUREMENTS + EVERY_PAIR,
+            };
             // Δt takes twice as much as A or B, for its rate.
-            let width = ((ui.available_width()
-                - 2.0 * button_width
-                - toggle_width
-                - 5.0 * ui.spacing().item_spacing.x)
+            let width = ((ui.available_width() - buttons - 6.0 * ui.spacing().item_spacing.x)
                 / 4.0)
                 .clamp(0.0, 164.0);
             for ((name, time), width) in slots.into_iter().zip([width, width, 2.0 * width]) {
@@ -1669,6 +1712,9 @@ impl Capture {
                 if view.is_none() && a.is_none() {
                     label.on_hover_text("Click the plot to place A, then B");
                 }
+            }
+            if narrow {
+                ui.end_row();
             }
             if ui
                 .add_enabled(
@@ -1704,11 +1750,42 @@ impl Capture {
                 .clicked()
             {
                 measurements.open = !open;
+                measurements.pairs.close();
+                measurements.for_pairs = false;
             }
+            every = ui
+                .add_enabled(
+                    can_pair,
+                    egui::Button::selectable(pairs, "Every pair like this")
+                        .frame_when_inactive(true)
+                        .min_size(egui::vec2(EVERY_PAIR, height)),
+                )
+                .on_hover_text("Find every pair of edges like the two the cursors are on")
+                .on_disabled_hover_text("Place A and B on edges first")
+                .clicked();
         });
         let shown = self.readout(answer.as_deref());
-        if view.is_none() {
-            measurements.update(ui.ctx(), &self.viewer, &shown);
+        if every {
+            match (pairs, placed) {
+                (false, [Some(a), Some(b)]) => {
+                    let [on_a, on_b] = self.cursors.channels();
+                    let digital = shown.digital();
+                    measurements.pairs.ask([(a, on_a), (b, on_b)], digital);
+                }
+                _ => {
+                    measurements.pairs.close();
+                    measurements.open &= !std::mem::take(&mut measurements.for_pairs);
+                }
+            }
+        }
+        if view.is_none()
+            && let Some(why) = measurements.update(ui.ctx(), &self.viewer, &shown)
+            && let Some(plot) = plot
+        {
+            Graph::say(plot, &why);
+        }
+        if measurements.pairs.open() && !measurements.open {
+            (measurements.open, measurements.for_pairs) = (true, true);
         }
         if copy {
             let text = match &view {
@@ -1721,6 +1798,7 @@ impl Capture {
             };
             ui.ctx().copy_text(text);
         }
+        let mut went = None;
         if let Some(rect) = panel.filter(|_| measurements.open) {
             let mut panel = ui.new_child(
                 egui::UiBuilder::new()
@@ -1736,7 +1814,7 @@ impl Capture {
                         span.show(&mut panel, palette);
                     }
                 }
-                None => measurements.show(&mut panel, palette, &shown, most),
+                None => went = measurements.show(&mut panel, palette, &shown, most),
             }
         }
         #[cfg(feature = "figures")]
@@ -1751,6 +1829,9 @@ impl Capture {
             self.reads = read;
         }
         self.measurements = measurements;
+        if let Some(went) = went {
+            self.go_to_pair(went);
+        }
     }
 }
 

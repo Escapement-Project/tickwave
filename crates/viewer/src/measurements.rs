@@ -7,16 +7,18 @@ use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::probe::{self, PulseFigures};
 use escapement_tickwave_egui::view::readouts::{format_count, format_interval, format_value};
+use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::view::spans::ChannelPlace;
 use escapement_tickwave_egui::view::{
     ChannelInfo, ChannelKind, ChannelStatistics, Error, Periods, Recording, Resolution,
     statistics_names,
 };
-use escapement_tickwave_egui::{Palette, Viewer};
+use escapement_tickwave_egui::{Palette, Step, Viewer};
 
 use crate::lines::{
     FEWER, Line, NONE, Part, WAITING, figures, gap_note, item, live, period_items, words,
 };
+use crate::pairs::{EveryPair, PairSteps, Reads, Went};
 
 /// The most of the capture's height the panel takes; past it, its lines scroll.
 pub const MOST: f32 = 0.45;
@@ -34,6 +36,10 @@ pub struct Measurements {
     /// The digital channel whose periods the selection's lines give, where it is shown; else the
     /// first digital row shown.
     chosen: Option<usize>,
+    /// Every pair of edges like the cursors', above the other lines while it is open.
+    pub pairs: EveryPair,
+    /// The panel was closed when the pairs opened it, and closes with them.
+    pub for_pairs: bool,
 }
 
 /// A read of the recording off the frame: the ask it answers or is under way for, its job, and
@@ -68,7 +74,7 @@ impl<Q: Clone + PartialEq + Send + 'static, A: Send + 'static> Read<Q, A> {
         viewer: &Arc<Viewer>,
         (ask, follows): (Option<Q>, bool),
         name: &str,
-        read: fn(&Recording, &Q, &AtomicBool) -> A,
+        read: impl FnOnce(&Recording, &Q, &AtomicBool) -> A + Send + 'static,
     ) {
         if self.asked.is_some() && self.asked != ask && !follows {
             (self.asked, self.answer, self.problem) = (None, None, None);
@@ -160,10 +166,27 @@ pub struct Shown<'a> {
     pub selection: Option<Range<i64>>,
     /// The selection's statistics, once the viewer's answer holds them.
     pub statistics: Option<&'a [Option<ChannelStatistics>]>,
+    /// What the capture's shaping does to its channels, as Save would.
+    pub shape: Vec<ChannelShape>,
 }
 
 impl Shown<'_> {
-    fn digital(&self) -> Vec<usize> {
+    /// What the pairs of edges read.
+    fn pairs<R>(&self, with: impl FnOnce(&Reads) -> R) -> R {
+        with(&Reads {
+            names: &|c| self.channels[c].name.clone(),
+            timebase: self.timebase,
+            selection: self.selection.clone(),
+            shape: &self.shape,
+        })
+    }
+
+    /// The list of pairs the stepper walks.
+    pub fn steps(&self, measurements: &Measurements) -> Option<PairSteps> {
+        self.pairs(|reads| measurements.pairs.steps(reads))
+    }
+
+    pub fn digital(&self) -> Vec<usize> {
         let digital = |c: &&usize| self.channels[**c].kind == ChannelKind::Digital;
         self.lanes.iter().filter(digital).copied().collect()
     }
@@ -188,7 +211,14 @@ enum Entry {
 }
 
 impl Measurements {
-    pub fn update(&mut self, ctx: &egui::Context, viewer: &Arc<Viewer>, shown: &Shown) {
+    /// Reads what this frame's marks ask. What the plot is to say, where the pairs' button found the
+    /// cursors on no edge.
+    pub fn update(
+        &mut self,
+        ctx: &egui::Context,
+        viewer: &Arc<Viewer>,
+        shown: &Shown,
+    ) -> Option<String> {
         let digital = shown.digital();
         let channels = shown.traces.iter().chain(shown.lanes).copied().collect();
         let [a, b] = shown.cursors;
@@ -218,6 +248,18 @@ impl Measurements {
         let name = "tickwave selection measurements";
         self.selection
             .ask(ctx, viewer, (selection, false), name, read_selection);
+        shown.pairs(|reads| self.pairs.update(ctx, viewer, reads))
+    }
+
+    /// The pairs' lines as plain text; none with no pairs asked for.
+    #[cfg(test)]
+    pub fn pairs_text(&self, shown: &Shown) -> Vec<String> {
+        shown.pairs(|reads| self.pairs.text(reads))
+    }
+
+    /// Goes to the pair before or after in the list the stepper walks.
+    pub fn step_pair(&mut self, step: Step, shown: &Shown) -> Option<Went> {
+        shown.pairs(|reads| self.pairs.step(step, reads))
     }
 
     /// The channel the selection's periods are of: the chosen one where shown, else the first
@@ -230,7 +272,7 @@ impl Measurements {
 
     /// The panel's height: the room it has taken, at least a line, at most `most`.
     pub fn height(&self, line: f32, most: f32) -> f32 {
-        self.room.max(line).min(most.max(line))
+        (self.room.max(line) + self.pairs.room).min(most.max(line))
     }
 
     fn entries(&self, shown: &Shown) -> Vec<Entry> {
@@ -308,29 +350,38 @@ impl Measurements {
     pub fn text(&self, shown: &Shown) -> Vec<String> {
         let rows = (self.cursor.answer.as_ref()).map_or(&[][..], |r| &r.rows[..]);
         let asked = self.cursor.asked.as_ref();
-        (self.entries(shown).into_iter())
-            .filter_map(|entry| match entry {
-                Entry::Note(_) => None,
-                Entry::Cells(i) => {
-                    let asked = asked?;
-                    let channel = &shown.channels[asked.channels[i]];
-                    let line = match rows.get(i) {
-                        None => Some(Line(vec![words(channel.name.clone()), figures(WAITING)])),
-                        Some(row) => cursor_line(channel, row, asked.b.is_some()),
-                    };
-                    line.map(|l| l.text())
-                }
-                Entry::Line(line) => Some(line.text()),
-                Entry::Periods { chosen, line } => Some(format!(
-                    "Periods of {} {}",
-                    shown.channels[chosen].name,
-                    line.text()
-                )),
-            })
-            .collect()
+        let pairs = shown.pairs(|reads| self.pairs.text(reads));
+        let rest = (self.entries(shown).into_iter()).filter_map(|entry| match entry {
+            Entry::Note(_) => None,
+            Entry::Cells(i) => {
+                let asked = asked?;
+                let channel = &shown.channels[asked.channels[i]];
+                let line = match rows.get(i) {
+                    None => Some(Line(vec![words(channel.name.clone()), figures(WAITING)])),
+                    Some(row) => cursor_line(channel, row, asked.b.is_some()),
+                };
+                line.map(|l| l.text())
+            }
+            Entry::Line(line) => Some(line.text()),
+            Entry::Periods { chosen, line } => Some(format!(
+                "Periods of {} {}",
+                shown.channels[chosen].name,
+                line.text()
+            )),
+        });
+        pairs.into_iter().chain(rest).collect()
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, shown: &Shown, most: f32) {
+    /// Draws the panel. Where a figure of the pairs' takes the cursors.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        shown: &Shown,
+        most: f32,
+    ) -> Option<Went> {
+        let mut went = None;
+        let was = self.pairs.room;
         let row_height = row_height(ui, palette);
         let entries = self.entries(shown);
         let digital = shown.digital();
@@ -351,6 +402,9 @@ impl Measurements {
             .max_height(self.height(row_height, most))
             .auto_shrink([false, true])
             .show(ui, |ui| {
+                if self.pairs.open() {
+                    went = shown.pairs(|reads| self.pairs.show(ui, palette, reads));
+                }
                 for entry in &entries {
                     match entry {
                         Entry::Note(words) => row(ui, row_height, &mut |ui| {
@@ -392,11 +446,12 @@ impl Measurements {
             self.chosen = Some(c);
             ui.request_repaint();
         }
-        let grown = output.content_size.y.min(most.max(row_height));
-        if grown > self.room {
-            self.room = grown;
+        let grown = (output.content_size.y - self.pairs.room).min(most.max(row_height));
+        if grown > self.room || self.pairs.room != was {
+            self.room = self.room.max(grown);
             ui.request_repaint();
         }
+        went
     }
 
     fn cells(&self, ui: &mut egui::Ui, palette: &Palette, shown: &Shown, i: usize) {

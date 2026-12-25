@@ -6,6 +6,7 @@ mod decoding;
 mod editing;
 mod navigating;
 mod opening;
+mod pairs;
 mod persistence;
 mod readout;
 mod viewing;

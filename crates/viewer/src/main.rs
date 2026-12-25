@@ -19,6 +19,7 @@ mod measurements;
 mod merge;
 mod merge_settings;
 mod navigation;
+mod pairs;
 mod save;
 mod settings;
 mod sidecar;
