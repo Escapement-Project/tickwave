@@ -673,7 +673,7 @@ impl WireDecoder for Uart {
             end: start + plan.end(),
             // Asked only where a frame begins: inside one, a high this long shows that the frame
             // began at a data bit, and proves nothing of the next.
-            proven: start - wire.before(LINE) > plan.proof,
+            proven: start - wire.held_from(LINE) > plan.proof,
             ..Byte::default()
         };
         for (k, &at) in plan.samples.iter().enumerate() {

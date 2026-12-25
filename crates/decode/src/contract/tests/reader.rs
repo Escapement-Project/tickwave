@@ -70,7 +70,7 @@ impl Frames {
                     }
                     t as u64
                 }
-                3 => wire.before(line) as u64,
+                3 => wire.held_from(line) as u64,
                 4..=6 => {
                     let e = match r.u8(..3) {
                         0 => wire.turn(line, r.bool())?,

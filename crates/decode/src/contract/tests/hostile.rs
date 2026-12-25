@@ -135,7 +135,7 @@ impl WireDecoder for Keeps {
         let since = wire.since(0);
         let at = wire.rise(1)?.at;
         wire.level_at(0, at + 3)?;
-        Ok((at, at - since.max(wire.before(1))))
+        Ok((at, at - since.max(wire.held_from(1))))
     }
 
     fn take(&self, s: &mut Kept, (at, dt): (Tick, Tick), out: &mut Out<'_>) {

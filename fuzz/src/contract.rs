@@ -450,7 +450,7 @@ impl Told {
             }
             Look::High(l) => mix(&mut self.seen, u64::from(wire.high(line(l)))),
             Look::Since(l) => mix(&mut self.seen, wire.since(line(l)) as u64),
-            Look::Before(l) => mix(&mut self.seen, wire.before(line(l)) as u64),
+            Look::Before(l) => mix(&mut self.seen, wire.held_from(line(l)) as u64),
         }
         Ok(())
     }

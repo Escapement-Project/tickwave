@@ -207,10 +207,10 @@ impl<'a> Wire<'a> {
         self.last_change(line, self.next)
     }
 
-    /// Where `line` had come to the level that [`Edge::before`] gives of it at the edge just
-    /// passed.
+    /// Where `line` had come to the level it held until the edge just passed, which
+    /// [`Edge::before`] gives of it there. So a low that a rise ends lasted from here to the rise.
     #[inline]
-    pub fn before(&self, line: u8) -> Tick {
+    pub fn held_from(&self, line: u8) -> Tick {
         let passed = usize::from(self.next > self.first);
         self.last_change(line, self.next - passed)
     }
