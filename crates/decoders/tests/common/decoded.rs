@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
+use escapement_tickwave_decode::HostOptions;
 use escapement_tickwave_decode::recipe::Recipe;
-use escapement_tickwave_decode::{HostOptions, Tick};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_import::convert::{Pass, Progress, Step};
 use escapement_tickwave_view::{Cache, Recording};
@@ -29,13 +29,12 @@ pub struct Decoded {
     pub lost: Vec<u64>,
 }
 
-/// `recipe` over `r`, read `window` axis ticks at a time; or why binding was refused, or the pass
-/// stopped.
-pub fn decode(r: Recording, recipe: &str, window: Tick) -> Result<Decoded, String> {
+/// `recipe` over `r`; or why binding was refused, or the pass stopped.
+pub fn decode(r: Recording, recipe: &str) -> Result<Decoded, String> {
     let r = Arc::new(r);
     let recipe = Recipe::parse(recipe).unwrap();
-    let mut bound = (recipe.bind(&registry(), &r, window, &[], HostOptions::default()))
-        .map_err(|e| e.to_string())?;
+    let mut bound =
+        (recipe.bind(&registry(), &r, &[], HostOptions::default())).map_err(|e| e.to_string())?;
     let lanes: Vec<_> = bound.analyses.iter().map(|b| (b.id, b.map)).collect();
     for &(id, _) in &lanes {
         bound.host.hand_over(id);

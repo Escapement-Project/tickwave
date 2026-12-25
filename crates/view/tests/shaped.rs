@@ -493,6 +493,9 @@ fn refused(r: &Recording, c: usize, span: &Range<i64>, what: &str) {
         is_trimmed(ends, c, &no("source_gap_ends"));
         let edges = r.source_edges(c, span.clone(), &NEVER);
         is_trimmed(edges, c, &no("source_edges"));
+        let whole = Mapping::IDENTITY;
+        let along = r.source_edges_along(c, &whole, span.clone(), &NEVER);
+        is_trimmed(along, c, &no("source_edges_along"));
         let both = r.edges_and_source(c, a, b, &NEVER);
         is_trimmed(both, c, &no("edges_and_source"));
         is_trimmed(probe::pulse_at(r, c, a, &NEVER), c, &no("pulse_at"));
@@ -730,7 +733,7 @@ fn a_live_recording_refuses_a_trim() {
 const FOLLOW: &str = "bounds seek seek_timeline next next_in whole_line timeline_map mapping length \
                       edge_total visit_frames block_ranges trim shaped moved";
 const REFUSE: &str = "known listed overview query sketch render_columns gaps lost lost_before lost_after edges \
-                      edge_count periods edges_and_source source_edges source_gap_ends pulse_at find_edge complete_pulse runs index_at \
+                      edge_count periods edges_and_source source_edges source_edges_along source_gap_ends pulse_at find_edge complete_pulse runs index_at \
                       each_sample samples value_at statistics channel_statistics statistics_cost extent";
 /// Reads that give nothing a trim leaves out: what the file or its sidecar states, its bytes, and
 /// those that take an answer, a cursor or a table whose own reads follow or refuse.

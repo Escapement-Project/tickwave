@@ -25,6 +25,7 @@ import {
   type Pulse,
 } from "../src/probe.ts";
 import { dataEnd, inChannel, type AnalogChannel, type DigitalChannel, type Edges, type Source, type Tick } from "../src/source.ts";
+import { ONE } from "../src/readouts.ts";
 import { ratio, runTable, type Row } from "./tables.ts";
 
 /** A tick alike on the axis and in its source is a number in the table, and else `[axis, source]`. */
@@ -85,7 +86,7 @@ runTable("probe", {
   },
   dense_from_edges: (a) => dense(denseFromEdges(edges(a.edges), channel(a), a.t0, a.t1, known(a.known))),
   dense_from_overview: (a) =>
-    dense(denseFromOverview({ kind: "digital", bucket: a.overview.bucket, start: a.overview.start, density: Uint8Array.from(a.overview.density), duty: Uint8Array.from(a.overview.duty) }, a.t0, a.t1, known(a.known), a.length)),
+    dense(denseFromOverview({ kind: "digital", bucket: a.overview.bucket, start: a.overview.start, density: Uint8Array.from(a.overview.density), duty: Uint8Array.from(a.overview.duty) }, a.t0, a.t1, known(a.known), a.length, ratio(a.m ?? [1, 1]))),
   dense_figures: (a) => denseFigures({ edges: a.dense.edges, ticks: a.dense.ticks, ...(a.dense.exact && { exact: a.dense.exact }), ...(a.dense.share && { share: a.dense.share }) }, ratio(a.timebase), ratio(a.step ?? [1, 1])),
 });
 
@@ -183,7 +184,7 @@ test("a pixel too crowded for a pulse reads its edges and its time high, exactly
   const e = { level: 1 as const, ticks: Float64Array.from([10, 20, 25, 40, 50, 50]) };
   const d = denseFromEdges(e, D, 12, 42, known({ start: 0, end: 100 }));
   assert.deepEqual(d, { edges: [3, 3], ticks: 30, exact: { high: 7, known: 30 } });
-  assert.deepEqual(denseFigures(d, NS), [`3 edges in 30${NB}ns`, `high 23.3${NB}%`]);
+  assert.deepEqual(denseFigures(d, NS), [`3 edges in 30${NB}ns`, `high 23${NB}%`]);
   // An edge at the pixel's first tick counts, and sets the level there; two at one tick count
   // twice and hold no time. [40, 52): high from 40, low and high again at 50: high throughout.
   assert.deepEqual(denseFromEdges(e, D, 40, 52, known({ start: 0, end: 100 })), { edges: [3, 3], ticks: 12, exact: { high: 12, known: 12 } });
@@ -195,24 +196,24 @@ test("from an overview, the bounds its buckets' densities and duties give, over 
   const o = (density: number[], duty: number[]) => ({ kind: "digital" as const, bucket: 100, start: 0, density: Uint8Array.from(density), duty: Uint8Array.from(duty) });
   const ov = o([0, 9, 5, 13, 1, 1, 0], [14, 10, 12, 7, 0, 14, 15]);
   // Bucket 1 alone: density 9 is four edges exactly; duty 10 is a share from 19/28 to 21/28.
-  const one = denseFromOverview(ov, 150, 160, WHOLE, 10_000);
+  const one = denseFromOverview(ov, 150, 160, WHOLE, 10_000, ONE);
   assert.deepEqual(one, { edges: [4, 4], ticks: 100, share: [19 / 28, 21 / 28] });
   assert.deepEqual(denseFigures(one, NS), [`4 edges in 100${NB}ns`, `high 67.9 to 75.0${NB}%`]);
   // Buckets 1 and 2: four and two edges; the shares weighted by their ticks.
-  const two = denseFromOverview(ov, 150, 250, WHOLE, 10_000);
+  const two = denseFromOverview(ov, 150, 250, WHOLE, 10_000, ONE);
   assert.deepEqual(two, { edges: [6, 6], ticks: 200, share: [(19 + 23) / 56, (21 + 25) / 56] });
   assert.deepEqual(denseFigures(two, NS), [`6 edges in 200${NB}ns`, `high 75.0 to 82.1${NB}%`]);
   // Density 13 stands for eight or nine edges.
-  assert.deepEqual(denseFigures(denseFromOverview(ov, 300, 310, WHOLE, 10_000), NS)[0], `8 to 9 edges in 100${NB}ns`);
+  assert.deepEqual(denseFigures(denseFromOverview(ov, 300, 310, WHOLE, 10_000, ONE), NS)[0], `8 to 9 edges in 100${NB}ns`);
   // A bucket with an edge and duty 0 spent some time high, under 1/28 of it; duty 14, over 27/28.
-  assert.deepEqual(denseFigures(denseFromOverview(ov, 400, 410, WHOLE, 10_000), NS), [`1 edge in 100${NB}ns`, `high under 3.6${NB}%`]);
-  assert.deepEqual(denseFigures(denseFromOverview(ov, 500, 510, WHOLE, 10_000), NS), [`1 edge in 100${NB}ns`, `high over 96.4${NB}%`]);
+  assert.deepEqual(denseFigures(denseFromOverview(ov, 400, 410, WHOLE, 10_000, ONE), NS), [`1 edge in 100${NB}ns`, `high under 3.6${NB}%`]);
+  assert.deepEqual(denseFigures(denseFromOverview(ov, 500, 510, WHOLE, 10_000, ONE), NS), [`1 edge in 100${NB}ns`, `high over 96.4${NB}%`]);
   // A bucket that says it lies outside the kept span adds no time; the last is held to the length.
-  assert.deepEqual(denseFromOverview(ov, 550, 650, known({ start: 0, end: 640 }), 640), { edges: [1, 1], ticks: 140, share: [27 / 28, 1] });
+  assert.deepEqual(denseFromOverview(ov, 550, 650, known({ start: 0, end: 640 }), 640, ONE), { edges: [1, 1], ticks: 140, share: [27 / 28, 1] });
   // And weighs as what it holds of it: 100 ticks under 1/28 high, then 50 over 27/28.
   const cut = o([0, 1, 1], [14, 0, 14]);
-  assert.deepEqual(denseFromOverview(cut, 150, 250, known({ start: 0, end: 250 }), 250), { edges: [2, 2], ticks: 150, share: [(100 * 0 + 50 * (27 / 28)) / 150, (100 * (1 / 28) + 50 * 1) / 150] });
-  assert.deepEqual(denseFigures(denseFromOverview(o([0], [15]), 0, 10, known({ start: 0, end: 100 }), 100), NS), [`0 edges in 100${NB}ns`]);
+  assert.deepEqual(denseFromOverview(cut, 150, 250, known({ start: 0, end: 250 }), 250, ONE), { edges: [2, 2], ticks: 150, share: [(100 * 0 + 50 * (27 / 28)) / 150, (100 * (1 / 28) + 50 * 1) / 150] });
+  assert.deepEqual(denseFigures(denseFromOverview(o([0], [15]), 0, 10, known({ start: 0, end: 100 }), 100, ONE), NS), [`0 edges in 100${NB}ns`]);
 });
 
 test("where two of the source's ticks share one on the axis, a pulse is found by either, each edge its own tick", async () => {

@@ -1,8 +1,8 @@
 //! A schema's labels and values as a view writes them.
 
 use escapement_tickwave_decode::{
-    FieldDecl, FieldId, FieldType, Id, Item, KindDecl, KindId, Label, Op, Reason, Schema, Status,
-    Store, Value, name,
+    Field, FieldDecl, FieldId, FieldType, Id, Item, KindDecl, KindId, Label, Reason, Schema, Span,
+    Status, Store, Value, name,
 };
 
 #[test]
@@ -43,33 +43,11 @@ fn item(fields: Vec<(u16, Value)>) -> Item {
 }
 
 fn item_of(kind: KindId, fields: Vec<(u16, Value)>) -> Item {
-    let id = Id::new(kind, 10);
-    let mut ops = vec![Op::Open {
-        id,
-        parent: None,
-        start: 10,
-    }];
-    for (f, value) in fields {
-        ops.push(Op::Set {
-            id,
-            field: FieldId(f),
-            value,
-            span: None,
-            driver: None,
-        });
-    }
-    ops.push(Op::Close {
-        cut: None,
-        id,
-        end: 20,
-        status: Status::Complete,
-    });
-    let mut store = Store::with_keep(vec![escapement_tickwave_decode::Span {
-        start: 0,
-        end: 100,
-    }]);
-    store.apply_batch(&ops, 4).unwrap();
-    store.items()[&id].clone()
+    let mut item = Item::new(Id::new(kind, 10), 10);
+    (item.end, item.status) = (Some(20), Some(Status::Complete));
+    let fields = (fields.into_iter()).map(|(f, value)| Field::new(FieldId(f), value));
+    item.fields.extend(fields);
+    item
 }
 
 /// A transfer's kind, its labels listed fullest first.
@@ -212,54 +190,22 @@ fn members() -> Schema {
 /// 20, linked to it.
 fn grouped_store(count: Value, closed: bool) -> (Store, Id, Id) {
     use escapement_tickwave_decode::{LinkId, Ref};
+    let mut store = Store::with_keep(vec![Span { start: 0, end: 100 }]);
     let (g, m) = (Id::new(KindId(0), 0), Id::new(KindId(1), 10));
-    let set = |id, f: u16, value| Op::Set {
-        id,
-        field: FieldId(f),
-        value,
-        span: None,
-        driver: None,
-    };
-    let text = |s: &str| Value::Text(s.into());
-    let mut ops = vec![
-        Op::Open {
-            id: g,
-            parent: None,
-            start: 0,
-        },
-        set(g, 0, count),
-        set(g, 1, text("27 ns")),
-        Op::Open {
-            id: m,
-            parent: None,
-            start: 10,
-        },
-        set(m, 0, text("Read")),
-        Op::Link {
-            id: m,
-            link: LinkId(0),
-            other: Ref::Own(g),
-        },
-        Op::Close {
-            cut: None,
-            id: m,
-            end: 20,
-            status: Status::Complete,
-        },
-    ];
-    if closed {
-        ops.push(Op::Close {
-            cut: None,
-            id: g,
-            end: 30,
-            status: Status::Complete,
-        });
-    }
-    let mut store = Store::with_keep(vec![escapement_tickwave_decode::Span {
-        start: 0,
-        end: 100,
-    }]);
-    store.apply_batch(&ops, 4).unwrap();
+    store
+        .fill(&members(), None, |out| {
+            let mut group = out.item(g.kind, 0);
+            group.set(FieldId(0), &count).set(FieldId(1), "27 ns");
+            if closed {
+                group.close(30);
+            } else {
+                drop(group);
+            }
+            let mut member = out.item(m.kind, 10);
+            member.set(FieldId(0), "Read").link(LinkId(0), Ref::Own(g));
+            member.close(20);
+        })
+        .unwrap();
     (store, g, m)
 }
 

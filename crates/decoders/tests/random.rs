@@ -6,18 +6,11 @@ mod common;
 
 use common::uart_wire::{Format, PARITIES, Sender, baud};
 use common::*;
-use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Setting, Span, Status, Tick, name};
-use escapement_tickwave_decoders::{adiv5, cjtag, jtag, jtagdp, swd, uart};
+use escapement_tickwave_decode::{AnalysisId, Host, InputSpec, Setting, Span, Tick, Time};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, swd, uart};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const CASES: u64 = 2000;
-
-fn all() -> Vec<Span> {
-    vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]
-}
 
 /// A clock and `data` other lines, on a coarse grid so that edges on different lines often fall
 /// at one tick, with the clock's period, phases and stalls random.
@@ -83,16 +76,12 @@ fn perturb(r: &mut fastrand::Rng, mut w: Wires) -> Wires {
     w
 }
 
-/// A window from one tick to more than the whole input, and a local start now and then.
-fn reading(r: &mut fastrand::Rng, w: &Wires) -> (Tick, Option<Tick>) {
-    let window = match r.u8(0..4) {
-        0 => 1,
-        1 => r.i64(1..=16),
-        2 => r.i64(1..=2000),
-        _ => 1 << 40,
-    };
+/// The ticks of its input the source gives at a time, from one to more than there are, and a local
+/// start now and then.
+fn reading(r: &mut fastrand::Rng, w: &Wires) -> (usize, Option<Tick>) {
+    let most = [1, r.usize(1..=16), r.usize(1..=2000), usize::MAX][r.usize(..4)];
     let local = (r.u8(..) < 40).then(|| r.i64(0..=w.end.max(1) + 100));
-    (window, local)
+    (most, local)
 }
 
 /// Runs `cases` random cases from `seed`, each building a host with `build` and running it to
@@ -120,15 +109,9 @@ fn cases(seed: u64, build: impl Fn(&mut fastrand::Rng) -> (Host, Vec<AnalysisId>
             reached.items[k] += c.opens;
             reached.incomplete[k] += c.incomplete;
             reached.lost[k] += u64::from(!h.lost(a).is_empty());
-            // The host refuses an item ending before it starts and lost input out of order.
-            let swd = h.definition(a).name == "swd";
-            for i in h.store(a).items().values() {
-                assert!(
-                    !(swd && i.status == Some(Status::Incomplete(swd::DROPPED))),
-                    "seed {seed}, case {case}: SWD no longer held the rises of {:?}",
-                    i.id
-                );
-            }
+            // The host closes what a decoder forgets, and says so.
+            assert_eq!(h.stopped(a), None, "seed {seed}, case {case}");
+            assert_eq!(h.left_open(a).1, 0, "seed {seed}, case {case}");
         }
     }
     reached
@@ -144,70 +127,65 @@ struct Reached {
 }
 
 fn swd_stack(
-    w: Wires,
-    window: Tick,
+    of: Wires,
+    most: usize,
     local: Option<Tick>,
     turnaround: u8,
     orundetect: bool,
 ) -> (Host, Vec<AnalysisId>) {
     let mut h = Host::default();
-    let s = h
-        .add(
-            name("swd"),
-            swd::definition(),
-            InputSpec::Wire {
-                source: Box::new(w),
-                local,
-            },
-            swd::Swd::factory(window),
-            &[swd::turnaround(turnaround), swd::orundetect(orundetect)],
-            all(),
-        )
-        .unwrap();
-    let a = h
-        .add(
-            name("adi"),
-            adiv5::adi_definition(),
-            InputSpec::Upstream(s),
-            adiv5::Adi::factory(),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let m = h
-        .add(
-            name("mem"),
-            adiv5::mem_definition(),
-            InputSpec::Upstream(a),
-            adiv5::Mem::factory(),
-            &[],
-            all(),
-        )
-        .unwrap();
+    let set = [swd::turnaround(turnaround), swd::orundetect(orundetect)];
+    let (factory, input) = (swd::factory(), wire(Few { of, most }, local));
+    let s = add(&mut h, "swd", factory, input, &set);
+    let (factory, input) = (adiv5::adi_factory(), InputSpec::Upstream(s));
+    let a = add(&mut h, "adi", factory, input, &[]);
+    let (factory, input) = (adiv5::mem_factory(), InputSpec::Upstream(a));
+    let m = add(&mut h, "mem", factory, input, &[]);
     (h, vec![s, a, m])
 }
 
 fn uart_host(
-    w: Wires,
-    window: Tick,
+    of: Wires,
+    most: usize,
     local: Option<Tick>,
     settings: &[(&str, Setting)],
 ) -> (Host, AnalysisId) {
     let mut h = Host::default();
-    let u = h
-        .add(
-            name("uart"),
-            uart::definition(),
-            InputSpec::Wire {
-                source: Box::new(w),
-                local,
-            },
-            uart::Uart::factory(window),
-            settings,
-            all(),
-        )
-        .unwrap();
+    let (factory, input) = (uart::factory(), wire(Few { of, most }, local));
+    let u = add(&mut h, "uart", factory, input, settings);
     (h, u)
+}
+
+/// JTAG, and where `dap` JTAG-DP and ADIv5 on it.
+fn jtag_stack(
+    input: InputSpec,
+    settings: &[(&str, Setting)],
+    dap: bool,
+) -> (Host, Vec<AnalysisId>) {
+    let mut h = Host::default();
+    let j = add(&mut h, "jtag", jtag::factory(), input, settings);
+    if !dap {
+        return (h, vec![j]);
+    }
+    let (factory, input) = (jtagdp::factory(), InputSpec::Upstream(j));
+    let dp = add(&mut h, "dp", factory, input, &[]);
+    let (factory, input) = (adiv5::adi_factory(), InputSpec::Upstream(dp));
+    let a = add(&mut h, "adi", factory, input, &[]);
+    (h, vec![j, dp, a])
+}
+
+fn cjtag_host(input: InputSpec, settings: &[(&str, Setting)]) -> (Host, Vec<AnalysisId>) {
+    let mut h = Host::default();
+    let c = add(&mut h, "cjtag", cjtag::factory(), input, settings);
+    let (factory, input) = (jtag::factory(), InputSpec::Upstream(c));
+    let j = add(&mut h, "jtag", factory, input, &[]);
+    (h, vec![c, j])
+}
+
+fn clock_host(input: InputSpec, settings: &[(&str, Setting)]) -> (Host, AnalysisId) {
+    let mut h = Host::default();
+    let c = add(&mut h, "clock", clock::factory(), input, settings);
+    (h, c)
 }
 
 /// The fuzz targets' first finding: every stack, started locally past the end of its input, closed
@@ -219,48 +197,14 @@ fn a_local_start_past_the_end_of_the_input_finishes_cleanly() {
         end: 1,
         reversed: false,
     };
-    let (h, a) = swd_stack(empty(2), 10_074, Some(9_735), 1, false);
+    let (h, a) = swd_stack(empty(2), 256, Some(9_735), 1, false);
     let mut hosts = vec![(h, a[0])];
-    let mut h = Host::default();
-    let j = h
-        .add(
-            name("jtag"),
-            jtag::definition(),
-            InputSpec::Wire {
-                source: Box::new(empty(4)),
-                local: Some(1_279),
-            },
-            jtag::Jtag::factory(1_150),
-            &[],
-            all(),
-        )
-        .unwrap();
-    hosts.push((h, j));
-    let mut h = Host::default();
-    let c = h
-        .add(
-            name("cjtag"),
-            cjtag::definition(),
-            InputSpec::Wire {
-                source: Box::new(empty(2)),
-                local: Some(65_535),
-            },
-            cjtag::Cjtag::factory(65_535),
-            &[],
-            all(),
-        )
-        .unwrap();
-    h.add(
-        name("jtag"),
-        jtag::definition(),
-        InputSpec::Upstream(c),
-        jtag::Jtag::factory(1 << 16),
-        &[],
-        all(),
-    )
-    .unwrap();
-    hosts.push((h, c));
-    hosts.push(uart_host(empty(1), 1_150, Some(1_279), &[]));
+    let (h, a) = jtag_stack(wire(empty(4), Some(1_279)), &[], false);
+    hosts.push((h, a[0]));
+    let (h, a) = cjtag_host(wire(empty(2), Some(65_535)), &[]);
+    hosts.push((h, a[0]));
+    hosts.push(uart_host(empty(1), 256, Some(1_279), &[]));
+    hosts.push(clock_host(wire(empty(1), Some(1_279)), &[]));
     for (mut h, root) in hosts {
         h.run_until(|_| false).unwrap();
         assert!(h.finished(root).is_some());
@@ -289,8 +233,8 @@ fn swd_with_adiv5_and_mem_ap_never_panics_and_never_breaks_a_rule() {
             let period = r.i64(2..=20);
             perturb(r, wires(&bits, period))
         };
-        let (window, local) = reading(r, &w);
-        swd_stack(w, window, local, r.u8(1..=4), r.bool())
+        let (most, local) = reading(r, &w);
+        swd_stack(w, most, local, r.u8(1..=4), r.bool())
     });
     assert!(reached.items.iter().all(|&n| n > 0), "{reached:?}");
 }
@@ -300,8 +244,7 @@ fn jtag_never_panics_and_never_breaks_a_rule() {
     let reached = cases(0x1a_0002, |r| {
         let w = clocked(r, 3);
         let w = if r.bool() { perturb(r, w) } else { w };
-        let (window, local) = reading(r, &w);
-        let has_tdo = r.bool();
+        let (most, local) = reading(r, &w);
         let edge = [
             jtag::TdoEdge::Rise,
             jtag::TdoEdge::Fall,
@@ -310,51 +253,16 @@ fn jtag_never_panics_and_never_breaks_a_rule() {
         // Short chains, which random IR scans fit now and then; with a 4-bit TAP nearest TDO,
         // JTAG-DP and ADIv5 stacked on it.
         let chain: &[u8] = [&[][..], &[1], &[2, 1], &[1, 1, 1], &[4], &[4, 1]][r.usize(..6)];
-        let mut h = Host::default();
-        let j = h
-            .add(
-                name("jtag"),
-                jtag::definition(),
-                InputSpec::Wire {
-                    source: if has_tdo {
-                        Box::new(w)
-                    } else {
-                        Box::new(Without {
-                            wires: w,
-                            port: jtag::TDO,
-                        })
-                    },
-                    local,
-                },
-                jtag::Jtag::factory(window),
-                &[jtag::tdo_edge(edge), jtag::chain(chain)],
-                all(),
-            )
-            .unwrap();
-        if chain.first() != Some(&4) {
-            return (h, vec![j]);
-        }
-        let dp = h
-            .add(
-                name("jtag-dp"),
-                jtagdp::definition(),
-                InputSpec::Upstream(j),
-                jtagdp::JtagDp::factory(),
-                &[],
-                all(),
-            )
-            .unwrap();
-        let adi = h
-            .add(
-                name("adiv5"),
-                adiv5::adi_definition(),
-                InputSpec::Upstream(dp),
-                adiv5::Adi::factory(),
-                &[],
-                all(),
-            )
-            .unwrap();
-        (h, vec![j, dp, adi])
+        let settings = [jtag::tdo_edge(edge), jtag::chain(chain)];
+        let input = match r.bool() {
+            true => wire(Few { of: w, most }, local),
+            false => {
+                let (wires, port) = (w, jtag::TDO);
+                let of = Without { wires, port };
+                wire(Few { of, most }, local)
+            }
+        };
+        jtag_stack(input, &settings, chain.first() == Some(&4))
     });
     assert!(reached.items[0] > 0, "{reached:?}");
 }
@@ -364,36 +272,9 @@ fn cjtag_with_jtag_over_it_never_panics_and_never_breaks_a_rule() {
     let reached = cases(0xc1_0003, |r| {
         let w = clocked(r, 1);
         let w = if r.bool() { perturb(r, w) } else { w };
-        let (window, local) = reading(r, &w);
-        let mut h = Host::default();
-        let c = h
-            .add(
-                name("cjtag"),
-                cjtag::definition(),
-                InputSpec::Wire {
-                    source: Box::new(w),
-                    local,
-                },
-                cjtag::Cjtag::factory(window),
-                &[cjtag::assume_qualified(r.bool()), cjtag::start_up(r.bool())],
-                all(),
-            )
-            .unwrap();
-        let mut analyses = vec![c];
-        if r.u8(..) < 200 {
-            let j = h
-                .add(
-                    name("jtag"),
-                    jtag::definition(),
-                    InputSpec::Upstream(c),
-                    jtag::Jtag::factory(1 << 16),
-                    &[],
-                    all(),
-                )
-                .unwrap();
-            analyses.push(j);
-        }
-        (h, analyses)
+        let (most, local) = reading(r, &w);
+        let settings = [cjtag::assume_qualified(r.bool()), cjtag::start_up(r.bool())];
+        cjtag_host(wire(Few { of: w, most }, local), &settings)
     });
     assert!(reached.items[..2].iter().all(|&n| n > 0), "{reached:?}");
 }
@@ -426,9 +307,23 @@ fn uart_never_panics_and_never_breaks_a_rule() {
         };
         let mut settings = f.settings(rate);
         settings.push(("measure", Setting::Flag(r.u8(0..4) == 0)));
-        let (window, local) = reading(r, &w);
-        let (h, u) = uart_host(w, window, local, &settings);
+        let (most, local) = reading(r, &w);
+        let (h, u) = uart_host(w, most, local, &settings);
         (h, vec![u])
+    });
+    assert!(reached.items[0] > 0, "{reached:?}");
+}
+
+#[test]
+fn a_clock_never_panics_and_never_breaks_a_rule() {
+    let reached = cases(0xc1_0005, |r| {
+        let w = clocked(r, 0);
+        let w = if r.bool() { perturb(r, w) } else { w };
+        let (most, local) = reading(r, &w);
+        let ns = |t: u64| Setting::Time(Time::ns(t));
+        let settings = [("pause", ns(r.u64(1..200))), ("gap", ns(r.u64(1..20)))];
+        let (h, c) = clock_host(wire(Few { of: w, most }, local), &settings);
+        (h, vec![c])
     });
     assert!(reached.items[0] > 0, "{reached:?}");
 }

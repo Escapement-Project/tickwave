@@ -19,8 +19,6 @@ pub(super) const EDGES: usize = 192;
 pub(super) const MORE: usize = 96;
 /// The tries it takes before it gives up.
 pub(super) const TRIES: u8 = 16;
-/// The most edges held between tries.
-pub(super) const HELD_AT_MOST: usize = EDGES + MORE * (TRIES as usize - 1);
 /// The frames in a row a bit holds for, and how many of them have a fall inside: one that has none,
 /// as 0x00 and 0xFF have none, says little of the bit.
 const FRAMES: u32 = 8;
@@ -191,7 +189,6 @@ mod tests {
         parity: None,
         stop: 0,
         msb_first: false,
-        inverted: false,
     };
 
     /// The edges of `sent` in 8N1 at `bit` ticks a bit, each byte after an idle of `idle` bits, as an

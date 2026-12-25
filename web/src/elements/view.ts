@@ -348,6 +348,8 @@ export class TickwaveView extends TickwaveElement {
   /** The column a crowded track counts under the pointer, which a click zooms in on: its analysis,
    * and its ticks. */
   #hoverColumn: { readonly analysis: number; readonly start: number; readonly end: number } | null = null;
+  /** The track under the pointer, past where its decoder stopped, and what a tip says of it. */
+  #hoverStop: { readonly analysis: number; readonly said: string } | null = null;
   readonly #panel: DecodePanel;
   readonly #decoding: Decoding;
   /** The table `persistence` names, drawn over the timeline. */
@@ -484,6 +486,10 @@ export class TickwaveView extends TickwaveElement {
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });
+    const trackUnder = (on: { readonly analysis: number } | null) => {
+      const track = on && this.#plot.layout?.decoded.find((r) => r.analysis === on.analysis);
+      return track ? { top: track.top, height: track.height } : null;
+    };
     this.#label = new PointerLabel({
       plot: this.#plot,
       plotBox: this.#plotBox,
@@ -492,10 +498,10 @@ export class TickwaveView extends TickwaveElement {
       forgetPointer: () => (this.#prober.pointer = null),
       hideProbe: () => this.#prober.hide(),
       hoverBox: () => this.#hoverBox,
-      hoverColumn: () => {
-        const c = this.#hoverColumn;
-        const track = c && this.#plot.layout?.decoded.find((r) => r.analysis === c.analysis);
-        return track ? { top: track.top, height: track.height } : null;
+      hoverColumn: () => trackUnder(this.#hoverColumn),
+      hoverStop: () => {
+        const track = trackUnder(this.#hoverStop);
+        return track && { ...track, said: this.#hoverStop!.said };
       },
     });
     this.#prober = new Prober(
@@ -858,6 +864,7 @@ export class TickwaveView extends TickwaveElement {
     if (open && !this.#wasOpen) this.emit("tickwave-open", { src: this.getAttribute("src") });
     this.#wasOpen = open;
     const src = this.getAttribute("src");
+    this.showsRecording(open ? src : null);
     const annotations = this.getAttribute("annotations");
     const key = src ? `${src}\n${annotations ?? ""}` : "";
     // Another recording or sidecar starts without the last one's notice, collapsed or not. The
@@ -2028,7 +2035,7 @@ export class TickwaveView extends TickwaveElement {
       this.#prober.pointer = null;
       this.#prober.hide();
       this.#hoverBox = null;
-      this.#hoverColumn = null;
+      this.#hoverColumn = this.#hoverStop = null;
       this.#decoding.placeWash();
       this.#decoding.hover(null);
       if (this.#plot.hoverRow !== null || this.#plot.hoverNote !== null) {
@@ -2150,6 +2157,8 @@ export class TickwaveView extends TickwaveElement {
     const counted = hit.area === "track" && !box ? this.#decoding.countedAt(hit.analysis, x) : null;
     const column = counted && hit.area === "track" ? { analysis: hit.analysis, ...counted } : null;
     this.#hoverBox = box;
+    const said = hit.area === "track" && !box && !column ? this.#decoding.stoppedAt(hit.analysis, x) : null;
+    this.#hoverStop = said !== null && hit.area === "track" ? { analysis: hit.analysis, said } : null;
     this.#plotBox.style.cursor = cursor ? "ew-resize" : note || box ? "pointer" : column ? "zoom-in" : hit.area === "axis" ? "col-resize" : "";
     const was = this.#decoding.hoverItem;
     const item = box && { analysis: box.analysis, key: box.key, start: box.start };

@@ -271,15 +271,14 @@ pub enum Ev {
     Packet {
         tdi: Option<bool>,
         tms: bool,
-        tdo: Option<bool>,
         advance: bool,
         /// Who drives its TDO element.
         drive: Drive,
     },
-    CheckBit(bool),
-    /// The Check Packet ends; `reset` for the directive that resets (two ones).
-    CheckEnd {
-        reset: bool,
+    /// A bit of a Check Packet; for its last, whether the packet is the one that resets (two ones).
+    CheckBit {
+        value: bool,
+        resets: Option<bool>,
     },
     /// A DR scan begins: Capture-DR is entered.
     DrBegin,
@@ -437,7 +436,6 @@ pub struct Tap7 {
     sgcc: Option<Count>,
     psgmcl: Option<Count>,
     idle: Option<bool>,
-    #[serde(with = "crate::state::small")]
     slot: usize,
     values: [bool; 3],
     eot: bool,
@@ -489,18 +487,15 @@ impl Default for Tap7 {
 }
 
 impl Tap7 {
-    /// Whether a restored controller keeps the bounds its own steps keep: a Selection Sequence's
-    /// bits fit a u32, an alert has matched fewer bits than it has (it ends at all of them), a CR
-    /// scan keeps no more bits than `CR_KEPT`, a Scan Packet's slot is one of its three, and the
-    /// zero-bit scans counted are at most 7.
+    /// Whether a restored controller's counts are ones its own steps come to, which shift by them and
+    /// add to them: a Selection Sequence's bits fit a u32, an alert ends at all its bits, and at most
+    /// 7 zero-bit scans are counted.
     pub(crate) fn holds(&self) -> bool {
         let selection = match self.protocol {
             Protocol::Selection { count, .. } => count < 32,
             _ => true,
         };
-        let cr =
-            (self.cr.as_ref()).is_none_or(|c| c.tdi.len() <= CR_KEPT && c.tdo.len() <= CR_KEPT);
-        selection && self.alert.matched < ALERT_BITS && cr && self.slot < 3 && self.zbs <= 7
+        selection && self.alert.matched < ALERT_BITS && self.zbs <= 7
     }
 
     /// A controller after a reset, with `zbs` zero-bit scans counted and `matched` bits of a
@@ -692,9 +687,9 @@ impl Tap7 {
                 post,
                 reset,
             } => {
-                out.push(Ev::CheckBit(value));
+                let resets = post.then_some(reset);
+                out.push(Ev::CheckBit { value, resets });
                 if post {
-                    out.push(Ev::CheckEnd { reset });
                     if reset {
                         self.reset(out);
                     } else {
@@ -1239,7 +1234,6 @@ impl Tap7 {
         out.push(Ev::Packet {
             tdi,
             tms,
-            tdo,
             advance,
             drive,
         });
@@ -1603,21 +1597,16 @@ pub fn format_name(f: u8) -> String {
 mod tests {
     use super::*;
 
-    /// The zero-bit scans counted step on by one up to 7, and an alert's matched bits by one up to
-    /// all of them, where it ends: a controller past either doesn't hold, and one at the last
-    /// count before does.
+    /// A state holds the counts its steps come to, and none past them.
     #[test]
     fn a_controller_holds_the_counts_its_steps_add_to() {
-        assert!(Tap7::with_counts(7, ALERT_BITS - 1).holds());
-        assert!(!Tap7::with_counts(8, 0).holds(), "zbs 8");
-        assert!(!Tap7::with_counts(u8::MAX, 0).holds(), "zbs 255");
-        assert!(
-            !Tap7::with_counts(0, ALERT_BITS).holds(),
-            "an alert matched whole"
-        );
-        assert!(
-            !Tap7::with_counts(0, u8::MAX).holds(),
-            "an alert matched past its bits"
-        );
+        let selecting = |count| Tap7 {
+            protocol: Protocol::Selection { bits: 0, count },
+            ..Tap7::default()
+        };
+        assert!(Tap7::with_counts(7, ALERT_BITS - 1).holds() && selecting(31).holds());
+        assert!(!Tap7::with_counts(8, 0).holds(), "zero-bit scans");
+        assert!(!Tap7::with_counts(0, ALERT_BITS).holds(), "an alert whole");
+        assert!(!selecting(32).holds(), "a selection past its bits");
     }
 }

@@ -1,6 +1,6 @@
 # The expected output of decoder adiv5 on the committed fixtures, written by
 # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
-decoder adiv5 major 1 output 2 state 1
+decoder adiv5 major 1 output 3 state 2
 
 case identify-swd analysis adi
 fixture web/fixtures/identify-swd.tickwave blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697
@@ -28,15 +28,12 @@ fcb3c5ae d3528223 33ddb041 b075c12a 232f079e a009c9b0 1e85677d eb3b3984
 d3822e48 c476d726 5b910901 b4be7e4d 3f9f674e 97811811 b710049a 8c78b53d
 b4bd9d6a e7a754b8 6e983480 fe2d8d18 f60bdcb6 38585a13 7c7d8b57 631429c7
 fb56b861 790e89f5 3a0fb860 519be1c3 8710ed70 40da02ca bdcf2be5 5c15c34c
-checkpoints 8
-204700000 10 2707ff8c
-377500000 14 6a986e1a
-380000000 26 910d45ba
-381900000 25 e8e3953c
-385500000 33 ba5cb09c
-386800000 33 82b08f12
-388400000 25 8e384238
-449500000 25 cfd86ca1
+checkpoints 5
+379602216 39 3e45e500
+381703194 42 aa3312d9
+385358960 50 6e3438cb
+386704154 50 18d524bd
+388235085 42 6a8a9a9a
 
 case jtag-dap analysis adi
 fixture testdata/decoders/jtag-dap.tickwave blake3:d04329d8f8ebdc8db1b57c72402dfa4c91596c612c0ab2269b09b309fd9605b4
@@ -48,10 +45,8 @@ kind dp-write 2
 hashes
 2b4fb2ff a682120f d30d3bbb 05754124 c9386635 c00526c1 3076087c bb445757
 6c8411ab 2fb287bd
-checkpoints 6
-100000 12 be5974a4
-200000 19 eb71ff14
-300000 36 ee5aa869
-400000 36 6a2fa960
-500000 21 61c98381
-600000 35 fdd30bad
+checkpoints 4
+177500 19 558064ca
+305500 30 72ff2ae8
+433500 34 b255e622
+561500 37 0bc50f23

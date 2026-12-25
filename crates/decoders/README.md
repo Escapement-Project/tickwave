@@ -65,9 +65,9 @@ label reads "Read AP 0x0C: 3 WAIT in 2.4 µs, then OK".
 A gap in the recording ends a run open, and so does the recording's end: the run closes incomplete
 at its last WAIT'd transfer's end, holding the WAITs seen but neither `lasted` nor `then`. No
 transfer after a gap is taken as a retry. A run may have begun before its first WAIT where that WAIT
-is the first transfer since the decoder's start, a gap or a transfer it dropped. Then its `waits`
-and `lasted` are unknown, with that reason, and its label keeps its request and what ended it:
-"Read AP 0x0C: WAIT run, then OK".
+is the first transfer since the decoder's start or a gap. Then its `waits` and `lasted` are unknown,
+with that reason, and its label keeps its request and what ended it: "Read AP 0x0C: WAIT run, then
+OK".
 
 ## cJTAG's frames and paint
 
@@ -239,18 +239,19 @@ least 8 periods joins the group of its median period. The session's label gives 
 groups' shares of its periods, those of 1% or more: "Bursts at 33 ns 40%, 53 ns 20%, 100 ns 15%,
 200 ns 15% of the periods". Each group of at least the setting `share`, a percent with up to 2
 decimal places, 2% by default, has an example: the first run of 32 periods or more each at most
-twice the group's period, up to 64 of them, among a burst's first 4,096 periods; else its longest
+twice the group's period, up to 64 of them, among a burst's first 4,096 rises; else its longest
 burst's first 64. Its label gives the group's most common lengths, "Bursts at 33 ns: 33 ns 90%, 53
 ns 5%, 73 ns 3% of their 20,000 periods", and its measure the rate on the clock.
 
 Periods are counted at the recording's resolution, and lengths within a tick of the most common
-are counted together, written as their mean to the tick. The most common length not yet counted
-takes the lengths a tick either side of it, the shorter of two as common first. So a 33.3 ns clock
-read every nanosecond, 33 and 34 ns in turn, reads as 33 ns, and a 1000 ns clock that jitters by a
-tick as 1000 ns. Groups whose medians are within a tick of each other are counted as one in the
-same way, weighted by their periods, with the earliest example. A group is written as its most
-common lengths where those lie within a tick of its bursts' median, and as that median otherwise:
-where bursts mix lengths, they centre on none of them.
+are counted together, written as their mean to the tick, in the digits one tick supports: 7 ticks of
+96 MHz, 72.9 ns, as 70 ns. The most common length not yet counted takes the lengths a tick either
+side of it, the shorter of two as common first. So a 33.3 ns clock read every nanosecond, 33 and 34
+ns in turn, reads as 33 ns, and a 1000 ns clock that jitters by a tick as 1000 ns. Groups whose
+medians are within a tick of each other are counted as one in the same way, weighted by their
+periods, with the earliest example. A group is written as its most common lengths where those lie
+within a tick of its bursts' median, and as that median otherwise: where bursts mix lengths, they
+centre on none of them.
 
 ## Settings
 
@@ -288,14 +289,15 @@ recording. The clock's `share` and the UART's `baud` are each a whole number or 
 
 ## State as data
 
-SWD has output version 3 and state version 2. The UART has 1 and 1, and every other decoder here has
-2 and 1. Each writes its state as postcard's encoding of a struct that mirrors it, with maps in key
-order and no `usize`. The longest lists of ticks go as differences: SWD's edges, a clock burst's
-rises, and the edges a UART holds to measure its rate. Each decoder's `restorer` makes a decoder
-from those bytes. It refuses what the decoder's own steps never leave: a length past a bound it
-keeps, such as a scan's head of bits or a session's groups, and a value past the range its steps
-keep, such as a group's kind or cJTAG's count of zero-bit scans. It refuses a tick more than 2^60
-from 0, and a count past 2^53, alone or added up with the others the decoder sums it with.
+SWD has output version 4 and state version 3, JTAG-DP and MEM-AP 2 and 2, the UART 1 and 1, and every
+other decoder here 3 and 2.
+
+The host writes the type each decoder names as its `State`, in postcard's encoding, with maps in key
+order. It holds each tick to 2^60 from 0 and each count to 2^62. A decoder's `restore` refuses only
+what it would panic on, such as a turnaround outside 1 to 4 cycles, a scan's bits that don't fit its
+length, or more zero-bit scans than cJTAG counts. SWD's state is the largest, as it looks 160 clock
+rises ahead.
+
 `swd-sessions`' `session` and `group` are summary kinds, and so are the clock's `session` and
 `clock` and the UART's `rate`.
 

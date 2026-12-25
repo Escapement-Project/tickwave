@@ -85,7 +85,11 @@ fn two_fixtures_merge_verify_and_describe_their_sources() {
     assert!(ok, "{err}");
     // identify-swd's 1 GHz and the energy capture's 96 MHz: 12 GHz, factors 12 and 125. The
     // energy capture, 1 ms later, has its tick 0 at 12,000,000.
-    assert!(out.contains("at 12000000000/1 ticks a second"), "{out}");
+    // Its length, to the finest source's nanosecond.
+    assert!(
+        out.starts_with("0.523583100 s at 12000000000/1 ticks a second"),
+        "{out}"
+    );
     assert!(
         out.contains("(12 of the recording's ticks each), its tick 0 at 0"),
         "{out}"

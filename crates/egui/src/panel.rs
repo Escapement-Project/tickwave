@@ -190,6 +190,11 @@ pub(crate) struct Spans<'a> {
     pub at_most: u64,
     /// Whether the window counts each analysis's items rather than holding them, by its place.
     pub counted: Vec<bool>,
+    /// What the List and the Text say in place of nothing, of each analysis whose decoder stopped
+    /// before the window's end, by its place, and of the span's before that ends
+    /// (`Running::stopped_before`).
+    pub stopped: Vec<Option<String>>,
+    pub span_stopped: Option<String>,
     /// What the List asked of the decode this frame: a span of an analysis's chain decoded, or
     /// with none, the span it decoded let go. A span the decode refuses puts the List back on the
     /// window (`PanelState::span`).
@@ -199,8 +204,6 @@ pub(crate) struct Spans<'a> {
     pub beyond: [bool; 2],
     /// Whether the selected item comes from a provisional window.
     pub selected_provisional: bool,
-    /// Whether the selected item's chain has a decoder older than contract 1.2.
-    pub legacy_ends: bool,
     /// Previous or next pressed in the Selected tab this frame, which the decode view takes
     /// (`Decode::step`) in place of the panel's own step among the window's items.
     pub step: &'a mut Option<Step>,
@@ -665,7 +668,11 @@ impl<'a> Panel<'a> {
             output.write(ui.ctx(), &mut self.state.export, name, text);
         }
         if let Some(none) = list_empty(true, total, span, counted) {
-            ui.label(self.quiet(none));
+            let stopped = (spans.as_ref()).and_then(|s| match span {
+                true => s.span_stopped.clone(),
+                false => s.stopped.get(listed)?.clone(),
+            });
+            ui.label(self.quiet(stopped.unwrap_or(none.into())));
             return;
         }
         let gap = ui.spacing().item_spacing.y;
@@ -1023,7 +1030,9 @@ impl<'a> Panel<'a> {
             output.write(ui.ctx(), &mut self.state.export, name, text);
         }
         if let Some(none) = text_empty(index.read(), index.lines().len()) {
-            ui.label(self.quiet(none));
+            let stopped = (self.spans.as_ref().filter(|_| index.read()))
+                .and_then(|s| s.stopped.get(chosen)?.clone());
+            ui.label(self.quiet(stopped.unwrap_or(none.into())));
             return;
         }
         let label_at = self.label_at(ui, chosen);
@@ -1164,7 +1173,6 @@ impl<'a> Panel<'a> {
         };
         let f = self.found((a, item.id));
         let mut sel = selected::selected(&self.panelled(), &f, a, item, self.timebase);
-        sel.legacy_ends = self.spans.as_ref().is_some_and(|s| s.legacy_ends);
         if self
             .spans
             .as_ref()
@@ -1242,15 +1250,12 @@ impl<'a> Panel<'a> {
         ui.label(self.figures(sel.when.clone()));
         ui.label(self.text(sel.status.clone()));
         if let Some(cut) = item.cut {
-            let widest = present::cut_label(escapement_tickwave_decode::Cut::RecordingEnd);
+            let widest = present::cut_label(escapement_tickwave_decode::CutBy::RecordingEnd);
             let width = self.width(ui, widest.into()).min(ui.available_width());
             ui.add_sized(
                 [width, 0.],
                 egui::Label::new(self.text(present::cut_label(cut))).wrap(),
             );
-        }
-        if sel.legacy_ends {
-            ui.label(self.quiet(present::LEGACY_ENDS));
         }
         // Why the track marks it, in the ink it marks it with.
         if let Some(why) = &sel.marked {

@@ -1,21 +1,16 @@
-//! Synthetic analyses for the host's tests: a scripted decoder that does exactly what a test asks
-//! turn by turn, and a small pulse protocol on one line with an analysis stacked on it.
+//! Synthetic analyses for the host's tests: a decoder that gives nothing, and a small pulse
+//! protocol on one line with an analysis stacked on it.
 
 #![allow(dead_code)]
 
 use escapement_tickwave_decode::{
-    AnalysisId, Decoder, Definition, Delivery, Element, ElementType, Exchange, FieldId, FieldType,
-    Host, HostOptions, Id, InputSpec, KindDecl, KindId, LinkDecl, LinkTo, Mode, Observation,
-    Observed, Op, Pause, Ref, Request, Schema, SeqId, Source, SourceError, Span, Status, Tick,
-    UpstreamDecl, Value, Window, field, name, seq,
+    AnalysisId, BindError, Binding, Bound, Cut, Definition, Edge, EdgeDecoder, Element,
+    ElementType, Factory, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, KindDecl,
+    KindId, LinkDecl, LinkTo, Mode, Observed, Out, Ref, Schema, SeqId, Setting, SettingDecl,
+    SettingId, Source, SourceError, Span, StackedDecoder, Status, Tick, TickLength, UpstreamDecl,
+    Val, Window, field, name, seq,
 };
-use std::{
-    collections::VecDeque,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
-    },
-};
+use std::sync::Arc;
 
 pub const FRAME: KindId = KindId(0);
 pub const CHILD: KindId = KindId(1);
@@ -63,133 +58,107 @@ pub fn frame(at: Tick) -> Id {
     Id::new(FRAME, at)
 }
 
-pub fn set(id: Id, field: FieldId, value: Value) -> Op {
-    Op::Set {
-        id,
-        field,
-        value,
-        span: None,
-        driver: None,
+/// A source with nothing on it and `.0` its ports, true where one has a channel, its ticks `.1`
+/// long where it says.
+#[derive(Clone)]
+pub struct Nothing(pub Vec<bool>, pub Option<TickLength>);
+
+impl Default for Nothing {
+    fn default() -> Self {
+        Self(vec![true], None)
     }
 }
-
-pub fn open(id: Id, start: Tick) -> Op {
-    Op::Open {
-        id,
-        parent: None,
-        start,
-    }
-}
-
-pub fn close(id: Id, end: Tick) -> Op {
-    Op::Close {
-        cut: None,
-        id,
-        end,
-        status: Status::Complete,
-    }
-}
-
-/// A source with nothing on it, which counts its reads.
-#[derive(Default, Clone)]
-pub struct Nothing(pub Arc<AtomicUsize>);
 
 impl Source for Nothing {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        _: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        if cancel.load(Relaxed) {
-            return Ok(None);
-        }
-        self.0.fetch_add(1, Relaxed);
-        Ok(Some(Window::new(from, upto)))
+    fn window(&mut self, from: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
+        Ok(Window::new(from, upto))
     }
 
-    fn binding(&self) -> escapement_tickwave_decode::Binding {
-        escapement_tickwave_decode::Binding::new([])
+    fn binding(&self) -> Binding {
+        Binding::new([])
     }
 
     fn ports(&self) -> Vec<bool> {
-        vec![true]
+        self.0.clone()
+    }
+
+    fn tick(&self) -> Option<TickLength> {
+        self.1
     }
 }
 
-/// What a scripted decoder does in a turn.
-#[derive(Clone, Debug)]
-pub enum Act {
-    Emit(Op),
-    Frontier(Tick),
-    Lost(Tick, Tick),
-    Request(Tick, Tick),
-    TakeReply,
-    /// Takes every delivery and declares each loss again.
-    Drain,
-    /// Takes every delivery and declares nothing.
-    Swallow,
-    Finish(Tick),
-}
-
-/// Takes every delivery and declares nothing.
+/// Takes what it's given, on the wire or stacked, and gives nothing.
 pub struct Swallow;
 
-impl Decoder for Swallow {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        while ex.receive().is_some() {}
-        Pause::Input
+impl EdgeDecoder for Swallow {
+    type State = ();
+
+    fn definition() -> Definition {
+        (*toy()).clone()
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) {}
+
+    fn edge(&self, (): &mut (), _: &Edge, _: &mut Out<'_>) {}
+
+    fn cut(&self, (): &mut (), _: Cut, _: &mut Out<'_>) -> Option<Tick> {
+        None
+    }
+
+    fn holds(&self, (): &()) -> Option<Tick> {
+        None
     }
 }
 
-/// Does one list of acts a turn, then waits.
-#[derive(Clone, Default)]
-pub struct Script(pub VecDeque<Vec<Act>>);
+impl StackedDecoder for Swallow {
+    type State = ();
 
-impl Decoder for Script {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        let Some(acts) = self.0.pop_front() else {
-            return Pause::Input;
-        };
-        let mut pause = if self.0.is_empty() {
-            Pause::Input
-        } else {
-            Pause::Work
-        };
-        for act in acts {
-            match act {
-                Act::Emit(op) => ex.out.ops.push(op),
-                Act::Frontier(t) => ex.frontier(t),
-                Act::Lost(a, b) => ex.lost(a, b),
-                Act::Request(from, upto) => ex.request(Request::Window { from, upto }),
-                Act::TakeReply => {
-                    ex.reply();
-                }
-                Act::Drain => {
-                    while let Some(d) = ex.receive() {
-                        if let Delivery::Lost { span, .. } = d {
-                            ex.lost(span.start, span.end);
-                        }
-                    }
-                }
-                Act::Swallow => while ex.receive().is_some() {},
-                Act::Finish(end) => {
-                    ex.finish(end);
-                    pause = Pause::Finished;
-                }
-            }
-        }
-        pause
+    fn definition() -> Definition {
+        (*toy()).clone()
     }
 
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        Some(Box::new(self.clone()))
+    fn bind(_: &Bound) -> Self {
+        Self
     }
+
+    fn start(&self, _: Option<Tick>) {}
+
+    fn take(&self, (): &mut (), _: &Got<'_>, _: &mut Out<'_>) {}
+
+    fn cut(&self, (): &mut (), _: Cut, _: Tick, _: &mut Out<'_>) {}
 }
 
-pub fn script(turns: Vec<Vec<Act>>) -> Script {
-    Script(turns.into())
+/// `factory`'s decoder under the definition `def`.
+pub fn defined(def: impl Into<Arc<Definition>>, factory: Factory) -> Factory {
+    Factory::by_input(def, move |_| factory.clone())
+}
+
+/// Adds one that gives nothing, defined as `def`, on `input`.
+pub fn swallow(
+    h: &mut Host,
+    n: &str,
+    def: Arc<Definition>,
+    input: InputSpec,
+    settings: &[(&str, Setting)],
+) -> Result<AnalysisId, BindError> {
+    let factory = match input {
+        InputSpec::Upstream(_) => Factory::items::<Swallow>(),
+        _ => Factory::edges::<Swallow>(),
+    };
+    let factory = defined(def, factory);
+    h.add(n.to_owned().into(), factory, input, settings, all())
+}
+
+/// `source` as a wire analysis's input from its start.
+pub fn on_wire(source: impl Source + 'static) -> InputSpec {
+    InputSpec::Wire {
+        source: Box::new(source),
+        local: None,
+    }
 }
 
 // ---- Pulses: a line's high pulses, and pairs of them stacked on it ----------------------------
@@ -250,16 +219,7 @@ impl Line {
 }
 
 impl Source for Line {
-    fn window(
-        &mut self,
-        from: Tick,
-        mut upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        if cancel.load(Relaxed) {
-            return Ok(None);
-        }
+    fn window(&mut self, from: Tick, mut upto: Tick, most: usize) -> Result<Window, SourceError> {
         let mut events = vec![Observed::Start {
             port: 0,
             level: self.level_at(from.max(0)),
@@ -296,12 +256,12 @@ impl Source for Line {
         let mut w = Window::new(from, upto);
         w.events = events;
         w.end = (self.end < upto).then_some(self.end);
-        Ok(Some(w))
+        Ok(w)
     }
 
-    fn binding(&self) -> escapement_tickwave_decode::Binding {
+    fn binding(&self) -> Binding {
         let edges = self.edges.iter().map(|&e| e as u64);
-        escapement_tickwave_decode::Binding::new([self.end as u64].into_iter().chain(edges))
+        Binding::new([self.end as u64].into_iter().chain(edges))
     }
 
     fn ports(&self) -> Vec<bool> {
@@ -329,224 +289,172 @@ pub fn cut_at<T>(points: &[T], tick: impl Fn(&T) -> Tick, most: usize) -> Option
     None
 }
 
-/// Each high pulse as an item with its width and its levels, one window of `step` ticks a turn.
+/// `.0`, read so many ticks of observations at a time.
 #[derive(Clone)]
+pub struct Few(pub Line, pub usize);
+
+impl Source for Few {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+        self.0.window(from, upto, most.min(self.1))
+    }
+
+    fn binding(&self) -> Binding {
+        self.0.binding()
+    }
+
+    fn ports(&self) -> Vec<bool> {
+        self.0.ports()
+    }
+
+    fn fork(&self) -> Option<Box<dyn Source>> {
+        Some(Box::new(self.clone()))
+    }
+}
+
+/// Each high pulse as an item from its rise, open until its fall, with its width and its level at
+/// the rise. It ends `tail` past its fall, as SWD's last cell lies past its last rise.
 pub struct Pulses {
-    pub at: Tick,
-    pub step: Tick,
-    /// How far past its fall a pulse ends, as SWD's last cell lies past its last rise.
-    pub tail: Tick,
-    pub level: Option<bool>,
-    pub open: Option<Id>,
-    pub levels: u32,
-    pub gap: Option<Tick>,
+    tail: Tick,
 }
 
-impl Pulses {
-    pub fn new(local: Option<Tick>, step: Tick) -> Self {
-        Self {
-            at: local.unwrap_or(0),
-            step,
-            tail: 0,
-            level: None,
-            open: None,
-            levels: 0,
-            gap: None,
+impl EdgeDecoder for Pulses {
+    /// The pulse open.
+    type State = Option<Id>;
+
+    fn definition() -> Definition {
+        Definition::new("pulses", 1, pulses_schema())
+            .with_versions(1, 1)
+            .with_ports(["line"])
+            .with_settings(vec![SettingDecl::int("tail", 0..=100, 0)])
+    }
+
+    fn bind(b: &Bound) -> Self {
+        let tail = b.int(SettingId(0)).unwrap_or(0);
+        Self { tail }
+    }
+
+    fn start(&self, _: Option<Tick>) -> Self::State {
+        None
+    }
+
+    fn edge(&self, open: &mut Self::State, e: &Edge, out: &mut Out<'_>) {
+        if e.rose(0) {
+            let mut pulse = out.item(PULSE, e.at);
+            let cell = Span {
+                start: e.at,
+                end: e.at + 1,
+            };
+            let level = Element {
+                at: e.at,
+                cell,
+                value: 1,
+            };
+            pulse.elements(LEVELS, [level]);
+            *open = Some(pulse.id());
+        } else if let Some(id) = open.take() {
+            let mut pulse = out.again(id);
+            pulse.set(WIDTH, Val::Word((e.at - id.anchor) as u64));
+            pulse.close(e.at + self.tail);
         }
     }
 
-    fn cut(&mut self, ex: &mut Exchange<'_>, at: Tick) {
-        if let Some(id) = self.open.take() {
-            ex.out.close(id, at, Status::Incomplete(CUT));
+    fn cut(&self, open: &mut Self::State, cut: Cut, out: &mut Out<'_>) -> Option<Tick> {
+        if let Some(id) = open.take() {
+            out.again(id).cut(cut.at, Status::Incomplete(CUT), cut.by);
         }
-    }
-}
-
-impl Decoder for Pulses {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        let Some(w) = ex.reply() else {
-            ex.request(Request::Window {
-                from: self.at,
-                upto: self.at + self.step,
-            });
-            return Pause::Input;
-        };
-        for e in &w.events {
-            match *e {
-                Observed::Start { level, .. } => {
-                    if self.level.is_none() {
-                        self.level = level;
-                    }
-                }
-                Observed::Edge { at, level, .. } => {
-                    if level {
-                        let id = Id::new(PULSE, at);
-                        ex.out.open(id, None, at);
-                        self.open = Some(id);
-                        self.levels = 0;
-                    } else if let Some(id) = self.open.take() {
-                        let width = u64::try_from(at - id.anchor).unwrap_or(0);
-                        ex.out.set(
-                            id,
-                            WIDTH,
-                            Value::Word {
-                                value: width,
-                                bits: 32,
-                            },
-                        );
-                        ex.out.close(id, at + self.tail, Status::Complete);
-                    }
-                    if let Some(id) = self.open {
-                        let cell = Span {
-                            start: at,
-                            end: at + 1,
-                        };
-                        let el = Element::new(u8::from(level), Observation::Wire(at), cell);
-                        ex.out.extend(id, LEVELS, self.levels, &[el]);
-                        self.levels += 1;
-                    }
-                    self.level = Some(level);
-                }
-                Observed::Unknown { at, .. } => {
-                    self.cut(ex, at);
-                    self.level = None;
-                    self.gap = Some(at);
-                }
-                Observed::Known { at, level, .. } => {
-                    if let Some(from) = self.gap.take() {
-                        ex.lost(from, at);
-                    }
-                    self.level = Some(level);
-                }
-                _ => {}
-            }
-        }
-        self.at = w.upto;
-        let frontier = self.open.map_or(w.upto, |id| id.anchor);
-        ex.frontier(frontier);
-        if let Some(end) = w.end {
-            self.cut(ex, end);
-            ex.finish(end);
-            return Pause::Finished;
-        }
-        ex.request(Request::Window {
-            from: self.at,
-            upto: self.at + self.step,
-        });
-        Pause::Input
+        None
     }
 
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        Some(Box::new(self.clone()))
+    fn holds(&self, _: &Self::State) -> Option<Tick> {
+        None
     }
 }
 
-/// Every two completed pulses as a pair, linked to the first; declares every loss again.
-#[derive(Clone, Default)]
+/// Every two complete pulses as a pair, linked to the first, `add` more than they are wide.
 pub struct Pairs {
-    pub first: Option<(Id, Tick, u64)>,
-    /// Added to each pair's width, as a setting may ask.
-    pub add: u64,
+    add: u64,
 }
 
-impl Decoder for Pairs {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        while let Some(d) = ex.receive() {
-            match d {
-                Delivery::Item { item, .. } => {
-                    if item.status != Status::Complete {
-                        self.first = None;
-                        continue;
-                    }
-                    let width = match item.field(WIDTH).map(|f| &f.value) {
-                        Some(Value::Word { value, .. }) => *value,
-                        _ => 0,
-                    };
-                    match self.first.take() {
-                        None => self.first = Some((item.id, item.start, width)),
-                        Some((first, start, w)) => {
-                            let id = Id::new(PAIR, first.anchor);
-                            ex.out.open(id, None, start);
-                            let value = (w + width + self.add).min(u64::from(u32::MAX));
-                            ex.out.set(id, WIDTH, Value::Word { value, bits: 32 });
-                            ex.out.link(id, FIRST, Ref::Upstream(first));
-                            ex.out.close(id, item.end, Status::Complete);
-                        }
-                    }
-                }
-                Delivery::Lost { span, .. } => {
-                    self.first = None;
-                    ex.lost(span.start, span.end);
-                }
-                Delivery::Frontier { start, .. } => {
-                    let f = self.first.map_or(start, |(_, s, _)| s.min(start));
-                    ex.frontier(f);
-                }
-                Delivery::End { end, .. } => {
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
-                _ => {}
-            }
-        }
-        if ex.more() { Pause::Work } else { Pause::Input }
+impl StackedDecoder for Pairs {
+    /// The first of a pair, where it starts and how wide it is.
+    type State = Option<(Id, Tick, u64)>;
+
+    fn definition() -> Definition {
+        Definition::new("pairs", 1, pairs_schema())
+            .with_versions(1, 1)
+            .with_inputs([UpstreamDecl::new("in", Mode::Whole).with_kinds(["pulse"])])
+            .with_settings(vec![SettingDecl::int("add", 0..=100, 0)])
     }
 
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        Some(Box::new(self.clone()))
+    fn bind(b: &Bound) -> Self {
+        let add = b.int(SettingId(0)).unwrap_or(0) as u64;
+        Self { add }
+    }
+
+    fn start(&self, _: Option<Tick>) -> Self::State {
+        None
+    }
+
+    fn take(&self, first: &mut Self::State, pulse: &Got<'_>, out: &mut Out<'_>) {
+        let (Some(end), Some(Status::Complete)) = (pulse.end(), pulse.status()) else {
+            *first = None;
+            return;
+        };
+        let width = pulse.word(0).unwrap_or(0);
+        let Some((id, start, w)) = first.take() else {
+            *first = Some((pulse.id(), pulse.start(), width));
+            return;
+        };
+        let mut pair = out.item(PAIR, start);
+        pair.set(WIDTH, Val::Word(w + width + self.add));
+        pair.link(FIRST, Ref::Upstream(id));
+        pair.close(end);
+    }
+
+    fn cut(&self, first: &mut Self::State, _: Cut, _: Tick, _: &mut Out<'_>) {
+        *first = None;
+    }
+
+    fn holds(&self, first: &Self::State) -> Option<Tick> {
+        first.map(|(_, start, _)| start)
     }
 }
 
-/// A host with pulses on `line` read in windows of `step`, and pairs stacked on them.
-pub fn pulses_host(
-    line: impl Source + 'static,
-    step: Tick,
-    local: Option<Tick>,
-    options: HostOptions,
-) -> (Host, [AnalysisId; 2]) {
-    pulses_host_tail(line, step, local, options, 0)
+/// `Pulses` alone on `source`.
+pub fn pulses_alone(source: impl Source + 'static, options: HostOptions) -> (Host, AnalysisId) {
+    let mut h = Host::new(options);
+    let p = pulses_on(&mut h, on_wire(source), 0);
+    (h, p)
+}
+
+fn pulses_on(h: &mut Host, input: InputSpec, tail: Tick) -> AnalysisId {
+    let pulses = Factory::edges::<Pulses>();
+    let tail = [("tail", Setting::Int(tail))];
+    let p = h.add(name("pulses"), pulses, input, &tail, all());
+    p.unwrap()
+}
+
+/// `Pairs` stacked on `p`.
+pub fn pairs_on(h: &mut Host, p: AnalysisId) -> AnalysisId {
+    let on = InputSpec::Upstream(p);
+    let q = h.add(name("pairs"), Factory::items::<Pairs>(), on, &[], all());
+    q.unwrap()
+}
+
+/// A host with pulses on `source`, and pairs stacked on them.
+pub fn pulses_host(source: impl Source + 'static, options: HostOptions) -> (Host, [AnalysisId; 2]) {
+    pulses_host_tail(source, 0, options)
 }
 
 /// As `pulses_host`, each pulse ending `tail` past its fall.
 pub fn pulses_host_tail(
-    line: impl Source + 'static,
-    step: Tick,
-    local: Option<Tick>,
-    options: HostOptions,
+    source: impl Source + 'static,
     tail: Tick,
+    options: HostOptions,
 ) -> (Host, [AnalysisId; 2]) {
     let mut h = Host::new(options);
-    let p = h
-        .add(
-            name("pulses"),
-            definition("pulses", pulses_schema()),
-            InputSpec::Wire {
-                source: Box::new(line),
-                local,
-            },
-            Box::new(move |_, local| {
-                let mut p = Pulses::new(local, step);
-                p.tail = tail;
-                Box::new(p)
-            }),
-            &[],
-            all(),
-        )
-        .unwrap();
-    let q = h
-        .add(
-            name("pairs"),
-            stacked(
-                "pairs",
-                pairs_schema(),
-                UpstreamDecl::new("in", Mode::Completed).with_kinds(["pulse"]),
-            ),
-            InputSpec::Upstream(p),
-            Box::new(|_, _| Box::new(Pairs::default())),
-            &[],
-            all(),
-        )
-        .unwrap();
+    let p = pulses_on(&mut h, on_wire(source), tail);
+    let q = pairs_on(&mut h, p);
     (h, [p, q])
 }
 

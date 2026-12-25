@@ -145,13 +145,8 @@ impl WireSource {
     }
 }
 
-fn read<T>(r: Result<T, Error>) -> Result<Option<T>, SourceError> {
-    match r {
-        Ok(t) => Ok(Some(t)),
-        Err(Error::Cancelled) => Ok(None),
-        Err(e) => Err(SourceError::new(e)),
-    }
-}
+/// A read here runs to its end: a host reads no more at a time than a step takes.
+static NEVER: AtomicBool = AtomicBool::new(false);
 
 impl Source for WireSource {
     fn fork(&self) -> Option<Box<dyn Source>> {
@@ -219,34 +214,23 @@ impl Source for WireSource {
         })
     }
 
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let rec = &*self.recording;
         let keep = self.keep;
-        if self.merge.is_none() || self.at != from {
-            let mut cursors = Vec::with_capacity(self.channels.len());
-            for &c in &self.channels {
+        let merge = match &mut self.merge {
+            Some(merge) if self.at == from => merge,
+            sought => {
                 let budget = Budget {
                     keep,
                     ..Budget::LARGE
                 };
-                let cur = DigitalCursor::seek_timeline(rec, c, from, &budget, cancel);
-                let Some(cur) = read(cur)? else {
-                    return Ok(None);
-                };
-                cursors.push(cur);
+                let seek = |&c| DigitalCursor::seek_timeline(rec, c, from, &budget, &NEVER);
+                let cursors: Result<_, _> = self.channels.iter().map(seek).collect();
+                let cursors = cursors.map_err(SourceError::new)?;
+                self.at = from;
+                self.seeks += 1;
+                sought.insert(Merge::new(cursors))
             }
-            self.merge = Some(Merge::new(cursors));
-            self.at = from;
-            self.seeks += 1;
-        }
-        let Some(merge) = self.merge.as_mut() else {
-            return Ok(None);
         };
         // Nothing after the first channel's end: the analysis's input ends there.
         let limit = self.end.map_or(upto, |e| upto.min(e.saturating_add(1)));
@@ -262,10 +246,8 @@ impl Source for WireSource {
             block_bytes: u32::MAX,
             keep,
         };
-        let b = merge.next_in(rec, Until::Source(limit), &budget, cancel, &mut self.groups);
-        let Some(b) = read(b)? else {
-            return Ok(None);
-        };
+        let b = merge.next_in(rec, Until::Source(limit), &budget, &NEVER, &mut self.groups);
+        let b = b.map_err(SourceError::new)?;
         self.reads += 1;
         for g in self.groups.iter() {
             let Some(at) = merge.timeline(&g) else {
@@ -294,6 +276,6 @@ impl Source for WireSource {
         }
         self.at = w.upto;
         w.end = self.end.filter(|&e| e < w.upto);
-        Ok(Some(w))
+        Ok(w)
     }
 }

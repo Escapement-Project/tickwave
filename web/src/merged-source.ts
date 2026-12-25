@@ -207,6 +207,10 @@ export class MergedSource implements Source {
     await Promise.all(this.#inputs.map((i) => i.source.prefetch()));
   }
 
+  close(): void {
+    for (const { source } of this.#inputs) source.close?.();
+  }
+
   /** `[start, end)` on the input's own ticks, covering every input tick the merged span touches. */
   #span(channel: number, start: number, end: number): { input: MergeInput; c: number; s: number; e: number; q: Ratio } {
     const { input, channel: c } = this.#origins[channel];
