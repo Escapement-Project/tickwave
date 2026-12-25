@@ -71,8 +71,8 @@ marked. The site's pages:
 - `docs/charts.html`, `docs/format.html` and `docs/annotations.html`, rendered from `CHARTS.md`,
   `FORMAT.md` and `ANNOTATIONS.md`
 - `docs/converter.html`, rendered from `site/docs/converter.md`
-- `docs/worked-example.html`, rendered from `site/docs/worked-example.md`: a published capture's
-  citations, checked from the command line and in the viewer
+- `docs/worked-example.html`, rendered from `site/docs/worked-example.md`: a measurement from a
+  published recording, put in a page's text and checked
 - `docs/decoding.html` and `docs/egui.html`, rendered from `DECODING.md` and
   `crates/egui/README.md`, for program and decoder authors
 - `docs/architecture.html`, rendered from `ARCHITECTURE.md`: the crates, and how a recording
@@ -722,25 +722,145 @@ Verge writes at <tickwave-ref for="figure-1"
 
 ### `<tickwave-chart>`
 
-Measurements against a setting, such as throughput against the clock asked for, with a line through
-each series' points. It has a script of its own:
+Measurements against a setting, such as write speed against the clock. If each figure in your table
+was measured from a recording, its point in the chart can open that recording.
+
+This page works as it stands. Its speeds are made up, and the recording is tickwave's example. Save
+it as `page.html`:
 
 ```html
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light dark">
+<title>Write speed against the clock</title>
+<link rel="stylesheet"
+  href="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave.css">
 <script type="module"
-  src="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave-chart.js"></script>
+  src="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave-load.js"></script>
 
 <figure>
-  <tickwave-chart src="figure1.chart.json" legend="above"
-    end-labels table="table-1"></tickwave-chart>
-  <figcaption>Figure 1. 4 KiB writes against the SWD clock.</figcaption>
+  <tickwave-chart src="writes.chart.json" legend="above"></tickwave-chart>
+  <figcaption>How fast a probe writes, against its clock.</figcaption>
 </figure>
+
+<tickwave-view
+  src="https://escapement-project.github.io/tickwave/fixtures/identify-swd.tickwave"
+  annotations="https://escapement-project.github.io/tickwave/fixtures/identify-swd.annotations.toml">
+</tickwave-view>
 ```
 
-A point can name the recording it was measured from. Pointing at it then opens an inset, and a click
-opens the page's view of that recording. The chart also keeps in step with the table on the page that
-`table` names. It's SVG in the page itself, so it still shows in Firefox's reader view.
+The figures go in a file beside it, `writes.chart.json`:
 
-[Charts](../CHARTS.md) has its data, its attributes and its events.
+```json
+{
+  "format": "tickwave-chart/1",
+  "x": { "name": "SWD clock", "unit": "MHz", "values": ["1", "5", "10"] },
+  "y": { "name": "Writes", "unit": "KiB/s" },
+  "series": [
+    {
+      "id": "probe", "name": "My probe", "colour": "probe",
+      "points": [
+        {
+          "value": "81.0",
+          "evidence": {
+            "recording": "https://escapement-project.github.io/tickwave/fixtures/identify-swd.tickwave",
+            "annotations": "https://escapement-project.github.io/tickwave/fixtures/identify-swd.annotations.toml",
+            "annotation": "dpidr-read"
+          }
+        },
+        { "value": "395.3" },
+        { "value": "744.8" }
+      ]
+    }
+  ]
+}
+```
+
+Look at the page through [a web server](#show-your-own-recording). Point at the first point, and the
+stretch it stands for opens under the chart. Click it, and the view further down opens there. With a
+finger, a tap opens the stretch, and Open, inside it, the view.
+
+To put your own figures in:
+
+1. Write your settings in `values`, from the lowest to the highest. `points` has an entry for each,
+   in the same order. Put `null` where you have no figure.
+2. Keep the quotes around the numbers. The chart shows each with the digits you wrote, so `"81.0"`
+   keeps its last one.
+3. Give each point its `evidence`: the recording, its sidecar, and the id of the note to open at, or
+   the citation of a decoded item. Leave out `annotations` if the sidecar is inside the recording. A
+   file name on its own is looked for beside the chart's file.
+4. Put a view of each recording on the page. Without one the stretch still opens, but a click does
+   nothing more.
+
+`colour` picks one of your page's colours, so this line draws in `--series-probe` if you set that,
+and in the text's colour if you don't. For a second line, add another entry to `series`. The file
+can also say that a run failed, how far the runs were apart, or where a limit is, and it can put an
+axis on a log scale. [Charts](../CHARTS.md#the-data-tickwave-chart1) has all of it.
+
+If your figures are in your recordings' notes already, [`tickwave
+chart`](../CHARTS.md#charts-from-recordings) writes the file from them.
+
+`tickwave-load.js` brings in whatever the page needs. If your page has `tickwave.js` already, add
+`tickwave-chart.js` from the same folder, in a script tag of its own.
+
+| Attribute | What it sets |
+|---|---|
+| `src` | the file with the figures |
+| `legend` | `above` puts a key over the plot. Without it there's none |
+| `end-labels` | names each line at its right end |
+| `readout` | where the figures at the pointer show: `tooltip`, beside it, or `below`, in rows under the plot. It's `tooltip` unless you set it |
+| `height` | the plot's height in pixels, 330 unless you set it |
+| `show` | the lines to draw, by id, as in `"probe other"`. Without it, all that the file doesn't hide |
+| `selected` | a setting that's picked from the start, and stays so until the reader picks another |
+| `highlight` | points to put a ring round, as `line@setting`: `"probe@1 probe@10"` |
+| `table` | the `id` of [your table](#a-chart-beside-its-table) on the page |
+| `group` | charts with the same group pick the same setting together |
+| `sweep` | `off` draws the lines at once. Without it, they draw from left to right as the chart comes into sight |
+
+The chart is as wide as the text around it. It's SVG in the page itself, so it still shows in
+Firefox's reader view. A phrase in your text can [ring some of its points](#tickwave-ref).
+
+If it stays empty, it says why:
+
+- **"writes.chart.json: HTTP 404"** There's no file at that address.
+- **"Failed to fetch"** You opened the page from your disk. Use [a web
+  server](#show-your-own-recording).
+- **"series[0].points[1].value: 395.3 is not a decimal string"** A number has lost its quotes. It
+  counts from 0, so this is the second point of the first line.
+- **"series[0].points: not one a setting (3)"** There are three settings in `values`, and this line
+  hasn't got three points.
+
+#### A chart beside its table
+
+If the table is on the page as well, the two can follow each other. Name the table in the chart, and
+say in each cell's `data-ref` what it holds: a figure as `line@setting`, a line's name by its id,
+and a setting as `@setting`.
+
+```html
+<style>
+  #writes [data-picked] { background: #8883; }
+</style>
+
+<tickwave-chart src="writes.chart.json" table="writes"></tickwave-chart>
+
+<table id="writes">
+  <tr>
+    <th>SWD clock, MHz</th>
+    <td data-ref="@1">1</td> <td data-ref="@5">5</td> <td data-ref="@10">10</td>
+  </tr>
+  <tr>
+    <th data-ref="probe">My probe, KiB/s</th>
+    <td data-ref="probe@1">81.0</td> <td data-ref="probe@5">395.3</td>
+    <td data-ref="probe@10">744.8</td>
+  </tr>
+</table>
+```
+
+Point at a setting in the chart, and its cells get `data-picked`, for you to style. Point at a
+figure in the table, and the chart shows it. [The table](../CHARTS.md#the-table) has the other two
+marks. [Charts](../CHARTS.md) also has the chart's events and what it does from JavaScript.
 
 ### Styling
 

@@ -264,7 +264,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Render",
     markdown: readFileSync(join(site, "docs/render.md"), "utf8"),
-    description: "A window of a recording drawn as an SVG or a PNG for a README or a paper: choosing the window and channels, SVG against PNG and faces, busy channels, overlays, decoded tracks and persistence views.",
+    description: "A part of a recording as a picture, for a README, a paper or a slide: the command for each, choosing what it shows, and drawing them from a build script.",
     source: "site/docs/render.md",
   },
   {
@@ -272,7 +272,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Worked example",
     markdown: readFileSync(join(site, "docs/worked-example.md"), "utf8"),
-    description: "A published capture's citations, checked from the command line, its decode record written, and the item opened in the viewer.",
+    description: "From a published recording to a page with a measurement in its text: finding it on the wire, reading its time, citing it, and checking that it's still there.",
     source: "site/docs/worked-example.md",
   },
   {
