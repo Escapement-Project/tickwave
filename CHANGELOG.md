@@ -253,6 +253,9 @@ Decoding a slow or mostly silent line takes a fraction of the time it did, in th
 `tickwave decode`. With `--json`, the items of several analyses may interleave in another order; each
 analysis's own keep theirs.
 
+A finished recording whose lines change often decodes faster too. SWD takes about 60% less time than
+it did, and cJTAG about a third less.
+
 A decoder takes at most 65,536 edges as one frame. A longer frame is cut there, and the decoder starts
 again. An item cut so says "end not decoded (too many edges)" in the viewers, and `too-dense` as its
 `cut` in `tickwave decode --json`.

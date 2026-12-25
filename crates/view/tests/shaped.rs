@@ -22,7 +22,7 @@ use escapement_tickwave_format::model::{
 };
 use escapement_tickwave_format::writer::{WriteOptions, Writer};
 use escapement_tickwave_view::cursor::{
-    AnalogCursor, Budget, DigitalCursor, Groups, Merge, Seen, Stretch, Until, timeline_map,
+    AnalogCursor, Budget, DigitalCursor, Groups, Lanes, Merge, Seen, Stretch, Until, timeline_map,
     whole_line,
 };
 use escapement_tickwave_view::probe::{self, EdgeAt, Known, Pulse};
@@ -486,6 +486,8 @@ fn refused(r: &Recording, c: usize, span: &Range<i64>, what: &str) {
         "{what}: counts its queries refuse"
     );
     if r.channels()[c].kind == ChannelKind::Digital {
+        let cursor = DigitalCursor::seek(r, c, a, &Budget::LARGE, &NEVER).unwrap();
+        assert!(Lanes::of_plain(r, &[cursor]).is_none(), "{what}: lanes");
         is_trimmed(r.edges(c, a, b, &NEVER), c, &no("edges"));
         is_trimmed(r.edge_count(c, a, b, &NEVER), c, &no("edge_count"));
         is_trimmed(r.periods(c, span.clone(), &NEVER), c, &no("periods"));
@@ -734,7 +736,7 @@ const FOLLOW: &str = "bounds seek seek_timeline next next_in whole_line timeline
                       edge_total visit_frames block_ranges trim shaped moved pairs new read stretches";
 const REFUSE: &str = "known listed overview query sketch render_columns gaps lost lost_before lost_after edges \
                       edge_count periods edges_and_source source_edges source_edges_along source_gap_ends pulse_at find_edge complete_pulse runs index_at \
-                      each_sample samples value_at statistics channel_statistics statistics_cost extent";
+                      each_sample samples value_at statistics channel_statistics statistics_cost extent of_plain";
 /// Reads that give nothing a trim leaves out: what the file or its sidecar states, its bytes, and
 /// those that take an answer, a cursor or a table whose own reads follow or refuse.
 const APART: &str = "open from_footer live update with_sidecar with_persistences with_analyses \

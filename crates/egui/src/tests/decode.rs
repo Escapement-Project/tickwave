@@ -2536,15 +2536,23 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
     let mut h = stepping(&rec, window.clone());
     let words = "No next transfer found past this one";
     for end in [End::Reader, End::Host, End::Selects] {
-        h.state_mut().state.window = Window::At(window.clone());
-        select(&mut h, from.0);
-        // The decode of the window the last look went to would answer this one at once.
-        frames_until(&mut h, "the window's own decode is drawn", ready);
-        h.get_by_label_contains("Plot.").focus();
-        h.run_steps(2);
-        step(&mut h, Step::Next);
-        h.step();
-        // The look's first window, drawn, the decode not yet settled on it.
+        // The look's first window, drawn, the decode not yet settled on it. The worker may settle
+        // before that frame, and the look is over: it looks again.
+        let under_way = (0..200).any(|_| {
+            h.state_mut().state.window = Window::At(window.clone());
+            select(&mut h, from.0);
+            h.get_by_label_contains("Plot.").focus();
+            h.run_steps(2);
+            step(&mut h, Step::Next);
+            h.step();
+            let looks = h.state().decoded.stepping().is_some();
+            if !looks {
+                // What it found is centred over the next frames.
+                h.run_steps(2);
+            }
+            looks
+        });
+        assert!(under_way, "{end:?}: every look was over by its first frame");
         assert_eq!(h.state().decoded.stepping(), Some(1), "{end:?}");
         let looked = h.state().drawn.as_ref().unwrap().0.window.clone();
         assert_ne!(looked, window);
