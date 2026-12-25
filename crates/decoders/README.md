@@ -53,6 +53,9 @@ An acknowledge other than OK is an item over rises 0 to 11, of kind `wait`, `fau
 line left high) or `bad-ack` (any other pattern, its bits written most significant first). An
 OK transfer whose data parity is wrong has a `parity` item over its data and parity.
 
+A transfer that a gap or the recording's end cuts has no item. Nor does anything its bits look like,
+since they are its own: what a recording gives up to a cut is what a longer one gives there.
+
 A transfer retries the one before it where that one was a WAIT to the same request, and its link
 `retry of` names it. A run of WAITs is the WAIT'd transfers linked so, an item of kind `wait-run` in
 a row of its own, "WAIT runs", under the errors. It starts at its first WAIT'd transfer's anchor,
@@ -362,7 +365,7 @@ the UART's `baud` are each a whole number or a number with up to 2 decimal place
 
 ## State as data
 
-SWD has output version 4 and state version 4, the clock 3 and 3, JTAG-DP and MEM-AP 2 and 2, the UART and I2C
+SWD has output version 5 and state version 5, the clock 3 and 3, JTAG-DP and MEM-AP 2 and 2, the UART and I2C
 1 and 1, and every other decoder here 3 and 2.
 
 The host writes the type each decoder names as its `State`, in postcard's encoding, with maps in key

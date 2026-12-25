@@ -4,8 +4,8 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, BindError, CutBy, FieldId, Host, InputSpec, Item, KindId, Ref, Span, Status, Tick,
-    Value, name,
+    AnalysisId, BindError, CutBy, FieldId, Host, Id, InputSpec, Item, KindId, Ref, Span, Status,
+    Tick, Value, name,
 };
 use escapement_tickwave_decoders::{adiv5, swd};
 
@@ -1392,6 +1392,128 @@ fn ones_a_gap_parts_are_no_line_reset() {
             .filter(|t| word(t, swd::DATA) == Some(DPIDR.into()))
             .collect();
         assert_eq!(turnarounds(&whole), cycles, "a gap {gap}");
+    }
+}
+
+/// Input that ends, or a gap that begins, anywhere in a session leaves the transfers and the errors
+/// whose rises all came before, and no others: a transfer cut there is no transfer, and neither is
+/// anything its bits look like. In each turnaround, with overrun detection off and on.
+#[test]
+fn an_input_cut_anywhere_gives_the_transfers_it_holds_whole_and_no_others() {
+    let mut r = fastrand::Rng::with_seed(1);
+    for (trn, orun) in [(1, false), (2, false), (4, false), (1, true), (3, true)] {
+        let sent: Vec<T> = (0..12)
+            .map(|_| {
+                let make = [dp_read, ap_write, ap_read][r.usize(..3)];
+                // `link_bits` has no missing acknowledge under overrun detection.
+                let ack = [1, 1, 1, 2, 4, 7][r.usize(..if orun { 5 } else { 6 })];
+                T {
+                    ack,
+                    ..make(r.u8(0..4) * 4, r.u32(..))
+                }
+            })
+            .collect();
+        let mut b = vec![false; 8];
+        link_bits(&mut b, &sent, trn, orun);
+        b.extend([false; 8]);
+        let settings = [swd::turnaround(trn as u8), swd::orundetect(orun)];
+        // Of the kinds that a request's bits alone could give.
+        let given = |w: Wires| -> Vec<Id> {
+            let mut h = Host::default();
+            let s = add(&mut h, "swd", swd::factory(), wire(w, None), &settings);
+            finish(&mut h);
+            let items = h.store(s).items().keys();
+            items.filter(|i| i.kind != swd::WAIT_RUN).copied().collect()
+        };
+        let whole = wires(&b, P);
+        let all = given(whole.clone());
+        let rises = |t: &T| 2 * trn + if t.ack == 1 || orun { 44 } else { 11 };
+        // Each transfer's first and last rise.
+        let mut taken = vec![];
+        let mut at = 8;
+        for t in &sent {
+            taken.push((rise(at, P), rise(at + rises(t) - 1, P)));
+            at += rises(t) + 2;
+        }
+        let of_kind = |k| all.iter().filter(move |i| i.kind == k).count();
+        assert_eq!(of_kind(swd::TRANSFER), sent.len());
+        for bit in 0..b.len() {
+            let cut = rise(bit, P) + 1;
+            let held = taken.iter().filter(|(_, last)| *last < cut).count();
+            let from = taken.get(held).map_or(Tick::MAX, |s| s.0);
+            let want: Vec<Id> = all.iter().filter(|i| i.anchor < from).copied().collect();
+            let mut ends = whole.clone();
+            ends.end = cut;
+            let mut gap = whole.clone();
+            gap.lines[0].gaps.push(Span {
+                start: cut,
+                end: whole.end - 1,
+            });
+            for (w, by) in [(ends, "end"), (gap, "gap")] {
+                let what = format!("turnaround {trn}, overrun {orun}, {by} after bit {bit}");
+                assert_eq!(given(w), want, "{what}");
+            }
+        }
+    }
+}
+
+/// Nor do the bits of a selection cut part-way begin a transfer.
+#[test]
+fn a_selection_cut_anywhere_gives_no_transfer() {
+    let lsb_first = |of: u128, n: usize| (0..n).map(move |k| of >> k & 1 != 0);
+    let ones = || [true; 60].into_iter();
+    // A selection from JTAG, the way to dormant from SWD and from JTAG, and the way out of dormant.
+    let alert = 0x19BC_0EA2_E3DD_AFE9_8685_2D95_6209_F392;
+    let sequences: [Vec<bool>; 4] = [
+        ones().chain(lsb_first(0xE79E, 16)).chain(ones()).collect(),
+        ones().chain(lsb_first(0xE3BC, 16)).collect(),
+        ([true; 5].into_iter())
+            .chain(lsb_first(0x33BB_BBBA, 31))
+            .collect(),
+        ([true; 8].into_iter())
+            .chain(lsb_first(alert, 128))
+            .chain([false; 4])
+            .chain(lsb_first(0x1A, 8))
+            .chain(ones())
+            .collect(),
+    ];
+    for (k, b) in sequences.iter().enumerate() {
+        for (trn, orun) in [(1, false), (2, false), (3, true), (4, false)] {
+            let settings = [swd::turnaround(trn), swd::orundetect(orun)];
+            let gives: Vec<usize> = (1..=b.len())
+                .filter(|&n| !swd_of(&b[..n], &settings).is_empty())
+                .collect();
+            let what = format!("sequence {k}, turnaround {trn}, overrun {orun}");
+            assert!(gives.is_empty(), "{what}, cut to {gives:?} bits");
+        }
+    }
+}
+
+/// A line reset that a gap follows at once still sets the turnaround back.
+#[test]
+fn a_line_reset_that_ends_at_a_gap_sets_the_turnaround_back() {
+    let read = [dp_read(0x0, DPIDR)];
+    for (ones, trn) in [(49, 2), (50, 1), (55, 1), (62, 1)] {
+        let mut b = vec![false; 8];
+        link_bits(&mut b, &read, 2, false);
+        b.extend(vec![true; ones]);
+        let gap = b.len();
+        b.extend([false; 12]);
+        link_bits(&mut b, &read, trn, false);
+        b.extend([false; 8]);
+        let mut w = wires(&b, P);
+        w.lines[0].gaps.push(Span {
+            start: rise(gap - 1, P) + 1,
+            end: rise(gap, P) + P / 2 + 1,
+        });
+        let mut h = Host::default();
+        let turn = [swd::turnaround(2)];
+        let s = add(&mut h, "swd", swd::factory(), wire(w, None), &turn);
+        finish(&mut h);
+        let whole: Vec<Item> = (of(&h, s, swd::TRANSFER).into_iter())
+            .filter(|t| word(t, swd::DATA) == Some(DPIDR.into()))
+            .collect();
+        assert_eq!(turnarounds(&whole), [2, trn as Tick], "{ones} ones");
     }
 }
 
