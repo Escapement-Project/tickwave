@@ -338,6 +338,8 @@ export class TickwaveView extends TickwaveElement {
   #keyRoom = new ResizeObserver(() => this.#fitKey());
   /** Counts the texts handed in: one handed in later makes an earlier one's annotations stale. */
   #textSeq = 0;
+  /** The last read of the text's annotations (`#reannotate`). */
+  #annotating: Promise<void> | null = null;
   /** The rows last drawn, by channel index: a change of order alone keeps the view's place. */
   #rowSet = "";
   /** The mismatches between the page's summary and the recording's, warned of once each. */
@@ -706,7 +708,7 @@ export class TickwaveView extends TickwaveElement {
     if (text === this.#annotationsText) return;
     this.#annotationsText = text;
     this.#plot.keepLane = text !== null || this.#laneKept;
-    void this.#reannotate();
+    this.#annotating = this.#reannotate();
   }
 
   /**
@@ -922,7 +924,7 @@ export class TickwaveView extends TickwaveElement {
             this.#apply();
           }
           this.reportSidecar(list);
-          if (this.#annotationsText !== text) void this.#reannotate();
+          if (this.#annotationsText !== text) this.#annotating = this.#reannotate();
           // The view may have moved past the span read while it was read.
           else this.#readMore();
           return this.#loaded;
@@ -1848,7 +1850,10 @@ export class TickwaveView extends TickwaveElement {
   /** Resolves after the next frame drawn with every row's data and the annotations, and while a
    * persistence view shows, once its fold can go no further. */
   async settled(): Promise<void> {
+    // What the page set in this task is taken up in a microtask queued before this one.
+    await Promise.resolve();
     await this.#loading;
+    await this.#annotating;
     await this.#plot.whenSettled();
     await this.#persistence.settled();
   }
