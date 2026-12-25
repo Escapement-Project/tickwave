@@ -447,6 +447,13 @@ fn footer_payload(body: &[u8], written: Option<&Written>, flags: u8) -> Vec<u8> 
     payload
 }
 
+/// What a file built from its structure states at both ends: the newest version, whose channels a
+/// footer may hold.
+const VERSION: Preamble = Preamble {
+    major: MAJOR,
+    minor: MINOR,
+};
+
 /// The recording a structured input describes.
 pub fn file(data: &[u8]) -> Vec<u8> {
     let Some((&flags, mut rest)) = data.split_first() else {
@@ -455,7 +462,7 @@ pub fn file(data: &[u8]) -> Vec<u8> {
     let fix = flags & FIX_INDEX != 0;
     let mut out = Vec::new();
     if flags & NO_PREAMBLE == 0 {
-        out.extend_from_slice(&Preamble::stating(&[]).to_bytes());
+        out.extend_from_slice(&VERSION.to_bytes());
     }
     let mut written = Written::default();
     let mut footer: Option<(u64, u32)> = None;
@@ -534,8 +541,8 @@ pub fn file(data: &[u8]) -> Vec<u8> {
             &Trailer {
                 footer_offset,
                 footer_len,
-                major: MAJOR,
-                minor: MINOR,
+                major: VERSION.major,
+                minor: VERSION.minor,
             }
             .to_bytes(),
         );
