@@ -568,6 +568,7 @@ fn what_render_refuses_it_says() {
         (vec!["--window", "0..1000", "--width", "0"], "--width 0: "),
         (vec!["--width", "0mm"], "--width 0mm: "),
         (vec!["--width", "8.5cm"], "such as 85mm"),
+        (vec!["--width", "40000"], "80000 device pixels across"),
         (
             vec!["--width", "480", "--dpi", "300"],
             "give --width in millimetres",

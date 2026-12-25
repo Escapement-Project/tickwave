@@ -94,6 +94,23 @@ pub fn parse_background(s: &str) -> Result<Background, String> {
     }
 }
 
+/// The most device pixels across a render draws, more than an A0 poster's long side takes at
+/// 600 dpi: past it, a width or a resolution is a typing mistake that would take the memory.
+const WIDEST: f64 = 65_536.0;
+
+/// Refuses an image `across` device pixels wide past `WIDEST`: `asked` is the options that give
+/// it, the second of them `finely`.
+fn drawable(across: f64, asked: String, finely: &str) -> Result<()> {
+    let across = across.ceil();
+    if across > WIDEST {
+        bail!(
+            "{asked} is {across} device pixels across, and render draws at most {WIDEST}: give a \
+             smaller --width or {finely}"
+        );
+    }
+    Ok(())
+}
+
 /// How large a render is, and how finely it is drawn: a width in CSS px goes with a scale, and one
 /// in mm with a resolution, so no two of the three can disagree.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,6 +134,8 @@ impl Size {
                 if !(scale.is_finite() && scale >= 0.25) {
                     bail!("--scale {scale}: device px a CSS px, at least 0.25");
                 }
+                let asked = format!("--width {px} at --scale {scale}");
+                drawable(px * scale, asked, "--scale")?;
                 Ok(Size::Screen { px, scale })
             }
             (Width::Mm(mm), None, dpi) => {
@@ -124,6 +143,8 @@ impl Size {
                 if !(dpi.is_finite() && dpi >= 24.0) {
                     bail!("--dpi {dpi}: device pixels an inch, at least 24");
                 }
+                let asked = format!("--width {mm}mm at --dpi {dpi}");
+                drawable(mm / 25.4 * dpi, asked, "--dpi")?;
                 Ok(Size::Paper { mm, dpi })
             }
             (Width::Px(px), _, Some(dpi)) => bail!(
@@ -590,6 +611,29 @@ mod tests {
             Format::Svg
         );
         assert!(format_of(None, Some(Path::new("a.jpg"))).is_err());
+    }
+
+    #[test]
+    fn a_width_draws_at_most_65536_device_pixels_across() {
+        let refusal = |width, scale, dpi| {
+            Size::of(width, scale, dpi)
+                .err()
+                .map(|e: anyhow::Error| e.to_string())
+        };
+        assert_eq!(refusal(Width::Px(32_768.0), None, None), None);
+        assert_eq!(
+            refusal(Width::Px(32_768.1), None, None).unwrap(),
+            "--width 32768.1 at --scale 2 is 65537 device pixels across, and render draws at most \
+             65536: give a smaller --width or --scale"
+        );
+        // An A0 poster's long side at 600 dpi is 28,087.
+        assert_eq!(refusal(Width::Mm(1189.0), None, Some(600.0)), None);
+        // 85 mm with two digits too many in its dpi.
+        assert_eq!(
+            refusal(Width::Mm(85.0), None, Some(30_000.0)).unwrap(),
+            "--width 85mm at --dpi 30000 is 100394 device pixels across, and render draws at most \
+             65536: give a smaller --width or --dpi"
+        );
     }
 
     #[test]

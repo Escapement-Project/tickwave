@@ -25,7 +25,8 @@ Inkscape draws the SVG of `tickwave render` in its colours. It drew all of it bl
 how finely it's drawn, 300 unless you give it. Names then print at 9 pt and axis labels at 8.25 pt,
 and the file carries its size. `--background white`, or a colour as `'#rrggbb'`, draws on that in
 place of the page's colour, in the ink that stands out on it. `--background none` lets what the
-figure lies on show through, and `--face` gives a PNG its ink.
+figure lies on show through, and `--face` gives a PNG its ink. An image more than 65,536 pixels wide
+is refused.
 
 A figure from `tickwave render` is shorter. An annotation sits right over the first row it's about,
 and a decoded row with nothing in the window takes only the height of its name. In a narrow figure

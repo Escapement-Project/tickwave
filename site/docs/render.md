@@ -104,7 +104,8 @@ Names and annotations then print at 9 pt and axis labels at 8.25 pt, whatever th
 the figure is placed at the size it was drawn for. The file says that size: an SVG gives it in mm,
 and a PNG gives its pixels an inch. `--dpi` sets how many of those there are, 300 unless you give
 it, so the PNG above is 1,004 pixels wide. `--dpi` goes with a width in millimetres and `--scale`
-with one in CSS px, and render refuses either with the other.
+with one in CSS px, and render refuses either with the other. It refuses an image more than 65,536
+pixels wide too.
 
 A trace is read and drawn a column for each device pixel, `--scale` of them a CSS px or `--dpi` of
 them an inch. Where a digital channel's edges come closer together than a device pixel, its lane
