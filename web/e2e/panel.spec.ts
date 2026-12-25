@@ -561,6 +561,43 @@ test("a reader and a link select the item they name: a transfer's ADIv5 access, 
   expect(w.end).toBeGreaterThan(2152);
 });
 
+test("an item picked ahead of the pass names the write that chose its bank once the pass has gone by it, not only when the pass ends", async ({ page }) => {
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", LONG], { encoding: "utf8" }))![0];
+  const sidecar = [
+    'format = "tickwave-annotations/1.1"',
+    `recording_id = "${id}"`,
+    '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }',
+    '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }',
+  ].join("\n");
+  await page.route("**/fixtures/adi.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  await page.addInitScript(() => {
+    const w = window as unknown as { over: boolean };
+    w.over = false;
+    const seen = new WeakSet<Worker>();
+    const post = Worker.prototype.postMessage as (this: Worker, ...a: unknown[]) => void;
+    Worker.prototype.postMessage = function (this: Worker, ...a: unknown[]) {
+      if (!seen.has(this)) {
+        seen.add(this);
+        this.addEventListener("message", (e: MessageEvent<{ push?: string; progress?: { over: boolean }[] }>) => {
+          if (e.data.push === "progress" && e.data.progress!.every((p) => p.over)) w.over = true;
+        });
+      }
+      post.apply(this, a);
+    };
+  });
+  const over = () => page.evaluate(() => (window as unknown as { over: boolean }).over);
+  // Each read held back, so the pass comes to the window seconds after it was decoded on its own.
+  const view = await open(page, `src=${LONG}&annotations=fixtures/adi.annotations.toml&window=9080000%209140000&tag=panel-${process.pid}-${Date.now()}&after=0&stall=250`);
+  const read = "adi/ap-read/9109900";
+  await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), read);
+  await expect.poll(async () => (await item(view))?.citation).toBe(read);
+  const bank = view.locator(".panel .links button.link").filter({ has: page.locator('[title="adi/dp-write/2152"]') });
+  expect(await bank.count(), "decoded on its own, the window knows no write 9 ms back").toBe(0);
+  await expect(bank).toHaveCount(1, { timeout: 40_000 });
+  expect(await over(), "the pass is over").toBe(false);
+  expect((await item(view))?.citation).toBe(read);
+});
+
 test("an item panned off screen stays in Selected, and previous and next go on from it, not from the window", async ({ page }) => {
   // The WAITs before and after one, whose window's decode holds neither.
   for (const [button, to] of [["prev", "wire/wait/380384379"], ["next", "wire/wait/380861972"]]) {

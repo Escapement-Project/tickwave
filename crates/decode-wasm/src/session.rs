@@ -1363,6 +1363,7 @@ impl Session {
             "next": sel.next.map(|id| at(a, id)),
             "beyond": {"previous": earlier, "next": later},
             "reading": sel.reading,
+            "provisional": src.provisional,
             "text": sel.as_text(),
         })
     }

@@ -126,9 +126,9 @@ function ordered(v: unknown): string {
   );
 }
 
-/** What selecting `s` shows the reader, as JSON: all of it but `frameEnd`. */
+/** What selecting `s` shows the reader, as JSON: all of it but `frameEnd` and `provisional`. */
 function shownOf(s: Selected): string {
-  return ordered({ ...s, frameEnd: 0 });
+  return ordered({ ...s, frameEnd: 0, provisional: false });
 }
 
 /** A look past the window for an item (`#seek`). */
@@ -302,7 +302,7 @@ export class Decoding {
       changed: () => {
         if (this.#decode !== decode) return;
         const picked = plot.selectedItem;
-        if (picked && decode.answers[picked.analysis] && decode.answers[picked.analysis] !== plot.decoded.answers[picked.analysis]) void this.#refreshEnd(decode);
+        if (picked && decode.answers[picked.analysis] && decode.answers[picked.analysis] !== plot.decoded.answers[picked.analysis]) void this.#refreshSelected(decode);
         plot.decoded = { ...plot.decoded, answers: decode.answers, kept: decode.kept, paint: decode.paint };
         plot.invalidate();
         this.#panel.refresh();
@@ -718,24 +718,25 @@ export class Decoding {
     if (was || always) this.#host.emit("tickwave-item", null);
   }
 
-  /** The selected open item's end: a read in flight, and the decode of one more asked for meanwhile,
+  /** What a later answer can still add to the selected item, its end or what came before a window
+   * decoded ahead of the pass: a read in flight, and the decode of one more asked for meanwhile,
    * which the next frame sends. */
-  #readingEnd = false;
-  #pendingEnd: ViewDecode | null = null;
-  #endFrame = 0;
+  #readingMore = false;
+  #pendingMore: ViewDecode | null = null;
+  #moreFrame = 0;
 
-  async #refreshEnd(decode: ViewDecode): Promise<void> {
+  async #refreshSelected(decode: ViewDecode): Promise<void> {
     const s = this.#selectedFull;
     const picked = this.#plot.selectedItem;
-    if (!s || s.end !== null || s.cut !== null || !picked || s.analysis !== picked.analysis || !sameKey(s.key, picked.key)) return;
-    if (this.#readingEnd || this.#endFrame) {
-      this.#pendingEnd = decode;
+    if (!s || (!s.provisional && (s.end !== null || s.cut !== null)) || !picked || s.analysis !== picked.analysis || !sameKey(s.key, picked.key)) return;
+    if (this.#readingMore || this.#moreFrame) {
+      this.#pendingMore = decode;
       return;
     }
     const info = decode.analyses?.analyses[s.analysis];
     if (!info) return;
     const seq = this.#selectSeq;
-    this.#readingEnd = true;
+    this.#readingMore = true;
     try {
       const again = await decode.select(s.analysis, s.key);
       if (this.#decode !== decode || seq !== this.#selectSeq || this.#selectedFull !== s || this.#plot.selectedItem !== picked) return;
@@ -747,13 +748,13 @@ export class Decoding {
     } catch (e) {
       if (!isAbort(e) && this.#decode === decode && seq === this.#selectSeq) this.#host.fail(e);
     } finally {
-      this.#readingEnd = false;
-      if (this.#pendingEnd) {
-        this.#endFrame = requestAnimationFrame(() => {
-          this.#endFrame = 0;
-          const pending = this.#pendingEnd;
-          this.#pendingEnd = null;
-          if (pending && pending === this.#decode) void this.#refreshEnd(pending);
+      this.#readingMore = false;
+      if (this.#pendingMore) {
+        this.#moreFrame = requestAnimationFrame(() => {
+          this.#moreFrame = 0;
+          const pending = this.#pendingMore;
+          this.#pendingMore = null;
+          if (pending && pending === this.#decode) void this.#refreshSelected(pending);
         });
       }
     }
