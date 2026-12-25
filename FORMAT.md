@@ -82,6 +82,22 @@ source's ticks to the axis exactly. A channel stores its source's ticks, so a ch
 source compares them directly. A recording converted whole has the source's timebase, an origin of
 0 and no offset or stretch: `T = k`, and it starts where the source does.
 
+## Settled
+
+A channel is **settled** to an axis tick once every item it has before that tick is in the file. Its
+blocks settle it to the end of the last one, and a known-through record settles every channel to its
+tick, so a channel is settled to the later of the two. A derived channel is settled as far as both
+its operands are. No later record holds an item before that tick. Finishing a file settles every
+channel to the length.
+
+Two rules follow, and the rest of this document leans on them:
+
+- An overview bucket is settled once its channel is settled to the bucket's end, and a level's last
+  bucket once it is settled to the length. A writer writes an overview block once its buckets are
+  settled, never sooner, so it never has to take one back.
+- A gap isn't an item. A recorder can learn of a loss after it wrote the ticks around it, so a gap
+  record can start before the tick its channel is settled to. It can't end before it.
+
 ## Layout
 
 All numbers are little-endian, and an f32 is an IEEE 754 binary32.
@@ -649,16 +665,13 @@ A block's decoded payload is its channel's section, laid out as below for a chan
 
 ## Known-through records
 
-A known-through record's payload is one i64, `tick`: every item of every channel before axis tick
-`tick` is in a block record before this record. So a channel whose last block ends before `tick`
-holds no item from that end to `tick`. A gap is not an item: a gap record after a known-through
-record may start before its tick, as a recorder that learns of a loss after a flush writes one, but
-its `to` maps to that tick or after it, since the overview before it may already be written. Each
+A known-through record's payload is one i64, `tick`. It settles every channel to that tick (see
+Settled): every item of every channel before it is in a block record before this record. So a
+channel whose last block ends before `tick` holds no item from that end to `tick`. Each
 known-through record's tick is later than the one before it, and no later than the length. Every
 block record before it ends at or before its tick, so a file cut just after it holds nothing past
 its tick (see Repairing a cut-off file). A reader refuses a known-through record that a block record
-before it ends after, a block record after it that holds an item before its tick, and a gap record
-after it whose `to` maps before its tick.
+before it ends after, and a block record after it that holds an item before its tick.
 
 A live recorder writes one at each flush, after that flush's block records (see Writing), so a
 channel with nothing new needs no record of its own, and repair cuts every channel to the same tick.
@@ -681,7 +694,7 @@ one's `from` lies past the `to` of the one before it, and no edge of the channel
 channel's blocks before that one may already be written when the writer learns of the gap. They
 stay as they are, because a block's level bit carries the level from before a gap until the gap's
 `to`. A reader refuses a gap record out of order, one that an edge contradicts, and one whose `to`
-maps before the end of the channel's last block record before it.
+maps before the tick its channel is settled to.
 
 A run record:
 
@@ -1220,25 +1233,21 @@ A writer:
 - Closes a channel's block at an axis tick before which it has every item of the channel, and
   writes it.
 - Closes a derived channel's operands' blocks together, at one tick, or else writes known-through
-  records, which say how far each channel goes. A file cut off with neither keeps only the samples
-  both operands hold (see Repairing a cut-off file).
+  records, which settle both. A file cut off with neither keeps only the samples both operands hold
+  (see Repairing a cut-off file).
 - Writes a gap or a run before the channel's block that needs it.
 - Reports a loss it knows is still running at each flush, as a gap up to the flush's tick. The next
   flush's gap, or the one that ends the loss, starts at the tick after, since a gap's `from` lies
   past the `to` before it, so one tick between them reads as known. A recorder that learns of a loss
-  only once it's over reports it then, with a gap that may start before the latest known-through
-  tick (see Known-through records). In a file cut off before its recorder reports a loss, nothing
-  says there was one, and the level reads as known.
+  only once it's over reports it then (see Settled). In a file cut off before its recorder reports a
+  loss, nothing says there was one, and the level reads as known.
 - Writes annotation records as it generates them, and each generator's annotation part once its
   lines since the last one reach the size it picks (see Annotations).
-- Writes a known-through record at a tick before which every item of every channel is in a block
-  record before it.
-- Writes overview blocks as their buckets settle, each channel's whatever the others have written.
-  Block k of a channel's level settles once the channel is known to axis tick
-  `4,096 (k + 1) × 2^shift`: one of its blocks ends there or past it, or a known-through record's
-  tick lies there or past it. A level's last block settles once the channel's last block ends, at
-  the length. A run of alike blocks is written when it ends, and never sooner: when a block with
-  other bytes settles, or the level's last block.
+- Writes a known-through record only at a tick to which its block records already hold every item.
+- Writes each overview block once its buckets are settled, each channel's whatever the others have
+  written: block k of a level once the channel is settled to axis tick `4,096 (k + 1) × 2^shift`,
+  and a level's last block at the length. A run of alike blocks is written when it ends, and never
+  sooner: when a block with other bytes settles, or the level's last block.
 - Writes each table's pages as they fill (see Index).
 - At the end, closes every channel's last block at the length. Then it writes a known-through record
   at the length if it has written any, each overview level's last block and its open run, each
@@ -1309,7 +1318,7 @@ check a channel it can't read, so it refuses a recording that has one and says w
 
 A reader takes the records from the start. Each block record carries its channel, its span and its
 word, so the reader decodes a channel's blocks without the footer, and each known-through record
-extends every channel to its tick. It may skip pages, and annotation parts that cover records, whose
+settles every channel to its tick. It may skip pages, and annotation parts that cover records, whose
 contents follow from the records it reads; tickwave's reader checks each against them instead, and
 refuses one that differs by a byte from what the records before it give. A part that stands alone,
 and the annotation bundle, follow from no record: the bundle holds the hand-written file and each
@@ -1336,7 +1345,7 @@ A cut-off file is repaired by appending what a finished file has after its last 
 1. Take the records up to the first bad one. Refuse a file with no declaration, or with no block,
    no known-through record and no annotation record.
 2. Where they hold a known-through record, cut the file just after the latest one: every channel is
-   then known to its tick, and none holds more. Keep the annotation records that came after it, to
+   then settled to its tick, and none holds more. Keep the annotation records that came after it, to
    write again after the cut. An annotation part after the cut that covers records goes, and its
    lines come back from the records; one that stands alone is kept, to write again. Note, too, each
    gap record after the cut whose `from` maps before the known-through tick: a loss the recorder had
