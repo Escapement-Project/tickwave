@@ -437,7 +437,7 @@ Save on a merge asks where, offering the recordings' names joined by `+`, as
 `identify-swd+energy.tickwave`, beside the first. It merges the recordings again with the list's
 channels, names, units, title, metadata and encoding, and the plot's moves, trims and alignments.
 Each recording's generated annotations go into the merged recording, and those written by hand stay
-out, as their times are their own recording's. While it merges, Cancel stands in Save's place. The
+out, as their times are their own recording's. The decoders you added to the merge go in too. While it merges, Cancel stands in Save's place. The
 merged recording then opens, and the bar says its size, how long the merge took, and what the merge
 carried, left out or renamed. Shape again goes back to the merge as you left it.
 
