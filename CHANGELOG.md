@@ -272,6 +272,9 @@ view does, and on a page that sets no `--font-text` its axes take the page's fon
 On the command line, `-d cjtag -d jtag` decodes JTAG over cJTAG. It was refused, as JTAG was given a
 clock channel of its own.
 
+`tickwave render` draws a recording with the sidecar beside it, as `tickwave open` shows it, and says
+so. It left the sidecar out unless you gave `--sidecar`.
+
 `tickwave merge` and both viewers say how many decoders, overlays and persistence views of each
 recording a merge leaves out.
 
