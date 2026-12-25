@@ -121,7 +121,12 @@ fn swapped(file: &[u8], files: &Files) -> Vec<u8> {
         .to_vec();
     let top = 8 + u32::from_le_bytes(payload[..4].try_into().unwrap()) as usize;
     payload[top + 8..top + 12].copy_from_slice(&len.to_le_bytes());
-    record::write_footer(&mut out, 0, &payload);
+    record::write_footer(
+        &mut out,
+        0,
+        &payload,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     out
 }
 

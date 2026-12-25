@@ -2,12 +2,14 @@
 // the native viewer's tests read too.
 
 import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "../../site/capture.ts";
+import { derivedAbout } from "../../site/derive.ts";
 import { runTable } from "./tables.ts";
 
 runTable("capture", {
   capture_name: (a) => captureName(a.kind, a.stem, a.file),
   capture_facts: (a) => captureFacts(a.kind, a.channels, a.unitless),
   channel_about: (a) => channelAbout(a.analog, a.count),
+  derived_about: (a) => derivedAbout(a.derived),
   recording_about: (a) => recordingAbout(a.analog, a.unit),
   left_out: (a) => leftOut(a.skipped),
   no_channels: (a) => noChannels(a.name),

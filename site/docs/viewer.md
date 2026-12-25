@@ -323,10 +323,38 @@ cursors on rising edges ten periods apart give ten.
 
 For a span, the readout gives its length and counts each channel's edges in it. For one channel it
 measures the clock: how many periods there are, their least, median and greatest, and the running
-clock, which is the clock's rate and period with the pauses left out.
+clock, which is the clock's rate and period with the pauses left out. Each analog channel gets its
+least, mean and greatest value in the span, and its integral over time: the charge of a current, the
+energy of a power. Lost time counts in none of them. A channel converted from Logic 2 takes every
+sample of the span, so past 4,000,000 of them the readout asks you to select fewer.
 
 The panel's List can list a decoder's items in the selection, or between cursors A and B
 ([The panel](#the-panel)).
+
+### From one channel's edge to another's
+
+To see how long a chip takes to answer, or how long a data line is steady before each clock edge, put
+cursor A on one edge and B on the other. Then press "Every pair like this" in the readout. The viewer
+finds every such pair in the recording. It gives how many there are, and the shortest, the median and
+the longest time from one edge to the other.
+
+A pair is an edge of the first kind and the next one of the second, with no other edge of either kind
+between them. A request nobody answers before the next request is left out, and so is a second answer
+to the same request. The line that starts "Left out" counts both. It counts apart the edges whose
+partner may be lost in a gap, or lie outside what was read.
+
+- **Which edges count.** The earlier cursor gives the first kind of edge and the later one the second.
+  Each has a dropdown: rise, fall, or edge for either. A data line can change either way before a
+  clock edge, so choose edge for it. Where counting both ways would find more pairs, a line says how
+  many and the shortest, such as "With each edge of MOSI: count 10,034, min 61 ns".
+- **A limit.** Type a time beside Limit, such as `10 us`, and the readout counts the pairs under it and
+  over it. A number alone is in the unit shown.
+- **Seeing one.** Press an underlined figure, and the cursors go to that pair and the view with them.
+  "5 over" starts with the longest and "3 under" with the shortest, and the stepper in the toolbar
+  goes through the rest, up to 1,000 of them. The edges left out work the same way.
+- **Part of the recording.** While a span is selected, only the pairs in it count.
+
+Press the button again to close the answer. On a merge you haven't saved, save it first.
 
 ### What the readout keeps
 
@@ -340,6 +368,13 @@ A span can hold a gap, where the instrument lost edges. The readout then says so
 channel's edge count and its periods, such as "1 gap in span", since neither counts the edges it
 lost. No period runs across a gap.
 
+### Saving a picture
+
+To show somebody the plot, for example in a forum post, choose Save a picture from the ⋯ menu beside
+Panel. You get a PNG of the plot as it stands: every row and decoded track, the notes, your cursors
+and the selection, on the page's own background. What the pointer adds is left out. For an SVG, or a
+picture at another width, use [`tickwave render`](render.md).
+
 ## Annotations
 
 A recording can come with annotations from its sidecar: named spans and points, shown above the
@@ -347,7 +382,9 @@ channels.
 
 ![identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from "Attaching: line reset, select, line reset, then the first read" down to "request 0xA5" and "data", and on the toolbar the key, "probe drives" and "target drives", and the stepper on wait, "of 16"](img/viewer/annotations-day.webp)
 
-- **Show one.** Click an annotation's label to show its span.
+- **Read one.** Point at an annotation for its time, its label and its text.
+- **Show one.** Click its label to show its span. Where it has a text, the panel opens on it, under
+  Selected, and follows as you step through the others.
 - **Step through them.** The stepper at the toolbar's end steps through one kind of annotation,
   such as every WAIT a target answered. › goes to the next and ‹ to the one before, and its
   dropdown chooses the kind.
@@ -460,12 +497,14 @@ it at any time and puts it away again, keeping the selection. It opens under the
 in a view at least 1200 px wide. Beside it, the plot keeps its scale, and its right end comes in.
 Each tab's own actions are in its ⋯ menu.
 
-Selected shows the selected item in full: its heading, its time and length, its status and its
-citation. Then come its fields, and its parts, each of which opens to its bits. After those come
-the values it couldn't know and why, its links to other items, each named by its analysis, kind and
-label, and the items that read it, such as ADIv5's register access for an SWD transfer. A link
-selects its item. For an item its track marks, Selected says why, in the ink the track marks it
-with. Its ⋯ menu has Copy the citation, Copy as text, which copies the whole tab, and Zoom to it.
+Selected shows the selected item, or the annotation you last showed. An annotation has its label,
+its time, its text and its id. An item is there in full: its heading, its time and length, its
+status and its citation. Then come its fields, and its parts, each of which opens to its bits. After
+those come the values it couldn't know and why, its links to other items, each named by its
+analysis, kind and label, and the items that read it, such as ADIv5's register access for an SWD
+transfer. A link selects its item. For an item its track marks, Selected says why, in the ink the
+track marks it with. Its ⋯ menu has Copy the citation, Copy as text, which copies the whole tab, and
+Zoom to it.
 
 List shows an analysis's items as rows in time order: each item's start, its kind and its label,
 with ! where its track marks it. Where the view runs more than one analysis, the first dropdown
@@ -770,9 +809,10 @@ beside the recording, or the one the recording carries in it. A recording withou
 one. On a capture you've just converted, the notes go into the recording that Save writes
 ([Converting in a browser](converter.md#converting-in-a-browser)).
 
-To add an annotation, drag along the time axis to select a span, or click to place cursor A, and
-press New annotation. It covers the selection, or it's a point at cursor A. Give it a label, and
-its id follows the label until you type one of your own. A page cites it by its id.
+To add an annotation, drag along the time axis to select a span, or place cursors A and B at its
+ends, and press New annotation. It covers the selection, or the span between the cursors. With
+cursor A alone it's a point there. Give it a label, and its id follows the label until you type one
+of your own. A page cites it by its id.
 
 ![The editor's head, Download the sidecar and New annotation, over the form of a new annotation: the label "The first read" and the id "the-first-read" that follows it, the start and end of the span selected, Channels, Text, Paint and Measure, and Add](img/viewer/editor-day.webp)
 

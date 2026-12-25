@@ -17,6 +17,49 @@ cursor's flag moves the cursor, where it selected a span. For Rust hosts, `Graph
 the drags and the keys, `Cursors` has `place_a_at`, `place_b_at`, `bring_into_view` and `moving`,
 and `Graph::say` shows a line over the plot.
 
+A note's text shows to whoever opens the recording. In both viewers it's there when you point at the
+note, and on a page a click also opens the panel on it. New annotation covers the span between
+cursors A and B where nothing is selected, and in the native viewer it writes times, not ticks. A
+page that shows notes itself can cancel `tickwave-annotation`, and the panel stays closed.
+
+Both viewers measure from one channel's edge to another's over a whole recording. Put cursor A on
+one edge and B on the other, and press "Every pair like this". You get how many such pairs there are,
+the shortest, median and longest time between them, how many are under and over a limit you type, and
+the edges in no pair. Press a figure to go to that pair, and step through the rest from the toolbar.
+For Rust hosts, `Recording::pairs` and the view crate's `pairs` module read them, and
+`Cursors::channels` gives the channel each cursor was put on an edge of.
+
+Volts from a sensor can show as what the sensor measures. Say that 100 mV stands for 1 mA, and the
+recording has the current as a channel of its own, in amps, beside the volts as captured. In both
+viewers it's "Add a channel worked out from these", under the list of a capture's channels, and in
+`tickwave convert` it's `--sensor`. `--power` and `--difference`, and the same form, multiply a
+voltage by a current and take one channel from another. A recording with a sensor's reading states
+format 1.1: tickwave 0.3 opens it and shows its other channels, but not that one. For Rust hosts,
+`import::derive` has the rules, `import`'s `Settings` takes `derived`, `header::Derived` has `scale`
+and `multiply_scaled`, `Reader::version` gives a file's version, and `Product` and `Op` have
+variants for a scaled channel.
+
+A channel whose own unit has a prefix, such as mA, reads as 5 µA or 5 A where it read as 5 mmA or
+5 kmA.
+
+Both viewers save a picture of the plot as it stands, cursors and selection included, as a PNG:
+"Save a picture" in the page's ⋯ menu, and in the native viewer's View menu.
+
+On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
+
+In a window under 960 points wide, the native viewer puts the buttons below the plot on a line of
+their own, where the window's edge cut Measurements off.
+
+A selection on a page gives each analog channel's least, mean and greatest value, and its charge,
+energy or integral, as the native viewer does. A span that needs more than 4,000,000 samples read
+says so and fetches none of them. `tickwave-select` carries the figures as `statistics`, and fires
+once they're in.
+
+The native viewer read every analog sample of a recording converted from Logic 2, and of some others,
+as it opened, which over http fetched the whole file. It reads what it draws. For Rust hosts,
+`Graph::window_statistics(false)` does the same for a host whose panel doesn't show the window's
+statistics.
+
 In both viewers, the List finds decoded items. Type what they say in its Find box, and it shows each
 place that says so in the whole capture, or in the span it lists, while the decoder reads on.
 `0x1A 0x20` finds a 0x1A with a 0x20 right after it on the same row, and `"login"` the five bytes

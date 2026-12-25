@@ -33,6 +33,7 @@ pub mod shared;
 #[cfg(feature = "encode")]
 pub mod snapshot;
 pub mod times;
+pub mod units;
 pub mod verify;
 #[cfg(feature = "encode")]
 pub mod writer;

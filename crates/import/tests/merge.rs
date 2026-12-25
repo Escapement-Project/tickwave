@@ -699,6 +699,7 @@ fn names_clash_apart_and_derived_channels_follow_their_operands() {
             align: None,
             stretch: None,
             anchor: None,
+            derived: Vec::new(),
             channels: vec![
                 ("V".into(), Some("I".into())),
                 ("I".into(), Some("J".into())),
@@ -722,6 +723,7 @@ fn names_clash_apart_and_derived_channels_follow_their_operands() {
             align: None,
             stretch: None,
             anchor: None,
+            derived: Vec::new(),
             channels: vec![("V".into(), Some("V2".into()))],
         },
     ]);
@@ -766,6 +768,50 @@ fn names_clash_apart_and_derived_channels_follow_their_operands() {
     assert_eq!(Footer::parse_file(&out).unwrap().header.derived.len(), 2);
 }
 
+/// A derived channel comes under the name given for it, or not at all, and the annotations naming
+/// it follow. A name another channel has, or a channel the input hasn't, is refused.
+#[test]
+fn a_derived_channel_takes_a_new_name_or_is_left_out() {
+    let a = file(verge("V"));
+    let two = [(a.clone(), "one", None), (a, "two", None)];
+    let given = |derived: &[(&str, Option<&str>)]| {
+        let derived = (derived.iter())
+            .map(|(own, new)| (own.to_string(), new.map(str::to_owned)))
+            .collect();
+        let named = InputSettings {
+            derived,
+            ..InputSettings::default()
+        };
+        run(&two, &settings(vec![named]))
+    };
+    let names = |out: &[u8]| -> Vec<String> {
+        let header = Footer::parse_file(out).unwrap().header;
+        header.derived.iter().map(|d| d.name.clone()).collect()
+    };
+    let (out, merged) = given(&[("P", Some("Load"))]).unwrap();
+    assert_eq!(names(&out), ["Load", "P"]);
+    assert!(merged.notes.is_empty());
+    let (out, merged) = given(&[("P", None)]).unwrap();
+    assert_eq!(names(&out), ["P"]);
+    assert!(merged.notes.is_empty(), "left out as asked");
+    let refused = |given| match given {
+        Err(why) => format!("{why}"),
+        Ok(_) => panic!("merged"),
+    };
+    assert_eq!(
+        refused(given(&[("P", Some("I"))])),
+        "input 1 (one): \"I\" is the name of another channel of the merge"
+    );
+    assert_eq!(
+        refused(given(&[("Q", None)])),
+        "input 1 (one) has no channel \"Q\"; it has [\"P\"]"
+    );
+    assert_eq!(
+        refused(given(&[("P", None), ("P", Some("Q"))])),
+        "input 1 (one): channel \"P\" is taken twice"
+    );
+}
+
 #[test]
 fn every_refusal_says_plainly_what_it_refuses() {
     let a = || (file(analyser()), "analyser", None);
@@ -784,6 +830,7 @@ fn every_refusal_says_plainly_what_it_refuses() {
         align: None,
         stretch: None,
         anchor: None,
+        derived: Vec::new(),
         channels: channels
             .into_iter()
             .map(|(n, m)| (n.to_owned(), m.map(str::to_owned)))
@@ -1293,6 +1340,7 @@ fn generated_annotations_come_over_mapped_and_hand_written_ones_are_counted() {
                 align: Some("1000".into()),
                 stretch: None,
                 anchor: None,
+                derived: Vec::new(),
                 channels: vec![("I".into(), None)],
             },
         ])

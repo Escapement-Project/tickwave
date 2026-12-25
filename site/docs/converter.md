@@ -102,6 +102,20 @@ A capture doesn't state the step, so the converter takes the largest one that gi
 
 If the source doesn't state a channel's unit, give it with `--unit <name>=<unit>`, such as `--unit A0=V`.
 
+### A current, a power or a difference
+
+An analyser records volts, also where the volts come from a current sensor. Say what the sensor's output stands for, and the recording has the current as a channel of its own, in amps. Here the amplifier gives 100 mV for each mA, and 3 mV when no current flows:
+
+```sh
+tickwave convert saleae wakeups/ --channel analog_0=VSENSE --sensor I=VSENSE:100mV=1mA,0=3mV -o wakeups.tickwave
+```
+
+It works for any sensor with a straight line between its output and what it measures, such as a pressure or temperature sensor: `--sensor T=VTEMP:10mV=1C,0=500mV`. Leave out the `,0=…` where the output is 0 at 0.
+
+`--power P=VDD,I` multiplies a voltage by a current, and the current can be a sensor's reading you add in the same command. `--difference D=VP,VN` takes the second channel from the first, for example the two sides of a differential line. A power needs a channel in volts and one in amps, a difference two channels in the same unit, and each needs both channels sampled at the same times.
+
+The volts stay in the recording as they were captured, and the file stores the rule beside them instead of a second set of samples. So you can always check it against what was recorded, and the file grows only by what a zoomed-out view draws from, 7 % in this example. You read and measure it like any other channel, including the charge or energy over a span. A program made for tickwave 0.3 or older opens the recording too, but can't show a sensor's reading, or a power worked out from one.
+
 ### Moving and trimming channels
 
 `--offset <name>=<time>` moves a channel along the time axis, later when the time is positive, so `--offset SWDIO=-40ns` moves SWDIO 40 ns earlier. Use it to correct a known delay in a channel's path, such as a longer probe lead. The time has to be a whole number of the capture's ticks.
@@ -117,6 +131,7 @@ Here `<name>` is the name the channel takes in the recording, and it ends at the
 | `-o`, `--output <file>` | where to write the recording |
 | `--title <text>` | the recording's title, which a view shows; without one, a view shows the file's name |
 | `--meta <key>=<value>` | free metadata, such as `--meta firmware=verge`, as often as you like |
+| `--sensor`, `--power`, `--difference` | add a channel worked out from others ([above](#a-current-a-power-or-a-difference)) |
 | `--offset <name>=<time>` | move a channel, later when the time is positive (above) |
 | `--keep <name>=<from>..<to>` | keep only that part of a channel (above) |
 | `--level <n>` | the zstd compression level, 19 by default |
@@ -136,6 +151,8 @@ Every edge in a recording lies on a whole tick from the capture's start, and one
 [The Open page](https://escapement-project.github.io/tickwave/open.html) converts a capture without installing anything. Open the capture there as [Opening a recording](viewer.md#opening-a-recording) says, and the page converts it at once, every channel under the capture's own name, and shows it in a view.
 
 Under the view, the page lists the capture's channels with the options a command line takes: the channels to take and their names, units, a title, metadata, the zstd level, the block size, and for a version 0 Saleae export, `--rate`. Leave the rate empty to infer it, as the command line does without `--rate`. Take none clears every channel, so you can tick the few you want, and Take all ticks them all again. A name you type shows in the view and its decoder dialog's channel choices as you type it, and Save writes it into the recording. If an analog channel has no unit in the capture, the page says so over the list, and you type one under Unit. Beside Save, the page says how each analog channel is stored: exactly, as the capture's whole-number codes, or as 32-bit floating point.
+
+To see a sensor's volts as what it measures, press Add a channel worked out from these, under the list. Choose the channel, say what its output stands for, such as 100 mV for 1 mA, and give the new channel a name. It shows in the view right under the one it's from. The same form adds a power or a difference, as [`--power` and `--difference`](#a-current-a-power-or-a-difference) do. The page converts the capture again to add the channel, so on a large capture that takes as long as opening it did. Remove, in the channel's row, takes it off again.
 
 ![The Open page on identify-swd's Saleae export, converted: Save identify-swd.tickwave, the view of SWCLK and SWDIO, each with a grip at the left of its name, Add a capture or recording, and the list of the export's channels under Take, In the capture, Name, Unit and Time. digital_3_0 is named SWCLK and digital_3_1 SWDIO, and digital_3_2, with 0 edges, is left out](img/converter/convert-day.webp)
 

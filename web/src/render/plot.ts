@@ -43,7 +43,7 @@ import {
 } from "./columns.ts";
 import { boxAt, DASH, drawTracks, PALE, sameKey, trackGutter, trackHeight, trackName, NOTHING_DECODED, type Box, type Decoded, type DrawnTrack, type Picked, type TrackRow, type TrackSpec } from "./decoded.ts";
 import { reducedMotion } from "../face.ts";
-import { canvasRatio, LONGEST_SIDE, tallestCanvas } from "./canvas.ts";
+import { LONGEST_SIDE, canvasRatio, onColours, tallestCanvas } from "./canvas.ts";
 import { fitName } from "./fit.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
@@ -1316,6 +1316,17 @@ export class Plot {
     const l = this.layout;
     if (!l) return 1;
     return (this.view.end - this.view.start) / Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr));
+  }
+
+  /** The plot as it stands over `colours` (`onColours`), without what the pointer adds to it. */
+  picture(colours: readonly string[]): HTMLCanvasElement {
+    const { hoverRow, hoverNote, pulseMark, trackControls } = this;
+    Object.assign(this, { hoverRow: null, hoverNote: null, pulseMark: null, trackControls: new Map() });
+    this.drawNow();
+    const picture = onColours(this.canvas, colours);
+    Object.assign(this, { hoverRow, hoverNote, pulseMark, trackControls });
+    this.drawNow();
+    return picture;
   }
 
   drawNow(): void {

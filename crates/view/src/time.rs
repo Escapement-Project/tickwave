@@ -101,8 +101,8 @@ pub fn parse_span(text: &str) -> Option<Range<TimeSpec>> {
     }
 }
 
-/// Seconds to ticks, rounded to the nearest tick, halves away from zero. None past an i64.
-pub fn seconds_to_ticks(s: &Seconds, timebase: Ratio) -> Option<i64> {
+/// Seconds in ticks, `n / d` of them exactly, with `d` above 0.
+fn fraction(s: &Seconds, timebase: Ratio) -> (BigInt, BigInt) {
     // mantissa × 10^exp × num / den
     let mut n = &s.mantissa * BigInt::from(timebase.num());
     let mut d = BigInt::from(timebase.den());
@@ -112,6 +112,12 @@ pub fn seconds_to_ticks(s: &Seconds, timebase: Ratio) -> Option<i64> {
     } else {
         d *= scale;
     }
+    (n, d)
+}
+
+/// Seconds to ticks, rounded to the nearest tick, halves away from zero. None past an i64.
+pub fn seconds_to_ticks(s: &Seconds, timebase: Ratio) -> Option<i64> {
+    let (n, d) = fraction(s, timebase);
     let q = (BigInt::from(2u8) * n.abs() + &d) / (BigInt::from(2u8) * d);
     (if n.is_negative() { -q } else { q }).to_i64()
 }
@@ -121,6 +127,30 @@ pub fn to_ticks(spec: &TimeSpec, timebase: Ratio) -> Option<i64> {
         TimeSpec::Ticks(t) => Some(*t),
         TimeSpec::Seconds(s) => seconds_to_ticks(s, timebase),
     }
+}
+
+/// The last whole tick at or before `spec` and the first at or after it, of a source whose ticks
+/// last `m` of the recording's; the same tick twice where it falls on one. Past an i64, its end.
+pub fn ticks_around(spec: &TimeSpec, timebase: Ratio, m: Ratio) -> (i64, i64) {
+    let (n, d) = match spec {
+        TimeSpec::Ticks(t) => (BigInt::from(*t), BigInt::from(1u8)),
+        TimeSpec::Seconds(s) => fraction(s, timebase),
+    };
+    let (n, d) = (n * BigInt::from(m.den()), d * BigInt::from(m.num()));
+    let mut floor = &n / &d;
+    if &floor * &d > n {
+        floor -= 1;
+    }
+    let ceil = if &floor * &d == n {
+        floor.clone()
+    } else {
+        &floor + 1
+    };
+    let held = |t: BigInt| match t.is_negative() {
+        true => t.to_i64().unwrap_or(i64::MIN),
+        false => t.to_i64().unwrap_or(i64::MAX),
+    };
+    (held(floor), held(ceil))
 }
 
 /// Seconds as a float, for scales and paddings where a tick's rounding does not matter.

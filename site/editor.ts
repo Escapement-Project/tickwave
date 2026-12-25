@@ -554,10 +554,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (focus) f.label.focus();
   }
 
-  /** The selection's span, or a point at cursor A, into the time fields. False when there is neither. */
+  /** The selection's span, else the one between the cursors, or a point at cursor A, into the time
+   * fields. False when there is none. */
   function takeSpan(): boolean {
-    const s = view.selection;
-    const a = view.cursors.a;
+    const { a, b } = view.cursors;
+    const s = view.selection ?? (a !== null && b !== null && a !== b ? { start: Math.min(a, b), end: Math.max(a, b) } : null);
     if (s) {
       f.start.value = String(timeText(s.start, tb));
       f.end.value = String(timeText(s.end, tb));
@@ -655,6 +656,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   on(view, "tickwave-annotation" as keyof HTMLElementEventMap, ((e: CustomEvent<{ id: string }>) => {
     if (reading) named = e.detail.id;
     else if (!panel.hidden) choose(e.detail.id);
+    else return;
+    // The form has the note's text, so the view's panel stays put away.
+    e.preventDefault();
   }) as (e: Event) => void);
 
   /** Saves the file: back where `tickwave open` serves it, else as a download. */

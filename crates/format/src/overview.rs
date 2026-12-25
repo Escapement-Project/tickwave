@@ -1221,7 +1221,7 @@ pub fn rules(
                 return None;
             }
             let (ca, cb) = (channels[a].coding()?, channels[b].coding()?);
-            Some((a, b, Product::rule(&d.op, ca, cb)?))
+            Some((a, b, Product::rule(d, ca, cb)?))
         })
         .collect()
 }
@@ -1915,7 +1915,7 @@ impl Pair {
                 let coding = |c: usize| channels[c].coding().expect("analog operands");
                 Self::new(
                     d.name.clone(),
-                    [(a, d.operands[0].clone()), (b, d.operands[1].clone())],
+                    [a, b].map(|c| (c, channels[c].name.clone())),
                     [coding(a), coding(b)],
                     product,
                 )

@@ -1773,6 +1773,7 @@ dependencies = [
  "escapement-tickwave-import",
  "escapement-tickwave-present",
  "etcetera",
+ "png",
  "rustix 1.1.6",
  "rustls",
  "serde",

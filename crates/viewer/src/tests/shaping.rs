@@ -113,6 +113,11 @@ fn typing(app: &mut App, ctx: &Context, label: &str, text: &str) {
 
 /// Tab until the focus is on the node whose label starts `start`.
 pub(super) fn focus(app: &mut App, ctx: &Context, start: &str) {
+    focus_where(app, ctx, start, |l| l.starts_with(start));
+}
+
+/// Tab until the focus is on a node whose label `is` the one wanted, `what`.
+pub(super) fn focus_where(app: &mut App, ctx: &Context, what: &str, is: impl Fn(&str) -> bool) {
     for _ in 0..80 {
         let out = frame(app, ctx, vec![key(egui::Key::Tab)], false, None);
         let update = out.platform_output.accesskit_update.as_ref().unwrap();
@@ -120,11 +125,11 @@ pub(super) fn focus(app: &mut App, ctx: &Context, start: &str) {
             .find(|(id, _)| *id == update.focus)
             .and_then(|(_, n)| n.label().map(str::to_owned));
         out.drop_without_applying_deltas();
-        if focused.is_some_and(|l| l.starts_with(start)) {
+        if focused.is_some_and(|l| is(&l)) {
             return;
         }
     }
-    panic!("{start} never focused");
+    panic!("{what} never focused");
 }
 
 /// The toolbar's line says `said`, as a problem is said.

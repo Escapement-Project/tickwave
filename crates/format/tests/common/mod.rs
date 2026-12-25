@@ -84,7 +84,12 @@ pub fn with_header_text(file: &[u8], edit: impl FnOnce(&str) -> String) -> Vec<u
     new.extend_from_slice(&json);
     new.extend_from_slice(&payload[8 + header_len..]);
     let mut out = file[..at].to_vec();
-    escapement_tickwave_format::record::write_footer(&mut out, 0, &new);
+    escapement_tickwave_format::record::write_footer(
+        &mut out,
+        0,
+        &new,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     out
 }
 

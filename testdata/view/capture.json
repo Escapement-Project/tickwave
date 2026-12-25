@@ -41,6 +41,15 @@
       ]
     },
     {
+      "name": "derived_about: what a channel added is worked out from",
+      "rows": [
+        {"fn":"derived_about","args":{"derived":{"name":"I","rule":"sensor","from":"VSENSE","output":"100mV","reading":"1mA","zero":"3 mV"}},"expect":"from VSENSE: 100 mV is 1 mA, 0 at 3 mV","note":"Each figure as typed, a space before its unit."},
+        {"fn":"derived_about","args":{"derived":{"name":"T","rule":"sensor","from":"A0","output":" 10 mV ","reading":"-1.5°C","zero":null}},"expect":"from A0: 10 mV is -1.5 °C","note":"A sensor that gives nothing at 0 says nothing of it."},
+        {"fn":"derived_about","args":{"derived":{"name":"P","rule":"power","from":["VDD","I"]}},"expect":"from VDD × I","note":"A power by its two."},
+        {"fn":"derived_about","args":{"derived":{"name":"D","rule":"difference","from":["DP","DN"]}},"expect":"from DP − DN","note":"A difference, with a minus sign."}
+      ]
+    },
+    {
       "name": "left_out: what the reader left out",
       "rows": [
         {"fn":"left_out","args":{"skipped":[]},"expect":"","note":"Nothing left out: nothing said."},

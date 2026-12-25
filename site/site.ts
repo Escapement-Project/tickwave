@@ -17,9 +17,10 @@ import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, opening, windowIn, type Kept, type Note, type Opening, type Saved } from "./carry.ts";
 import { timeText } from "./editor-fields.ts";
 import { takeSetup, type Setup } from "./setup.ts";
+import { deriveForm, derivedAbout, operands, renamed } from "./derive.ts";
 import { attachEditor, edited, newSidecar, type Editor, type Sidecar } from "./editor.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
-import { DEFAULTS, type ChannelInfo, type Described, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
+import { DEFAULTS, type ChannelInfo, type Derive, type Described, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -175,6 +176,9 @@ function openPage(): void {
     files: File[];
     described: Described;
     converted: Conversion;
+    /** `[name, new name]`, null for one not taken: the channels worked out on it that a merge
+     * doesn't take under their own names, as the table had them. */
+    added: [string, string | null][];
   }
   /** A recording a merge takes: a capture's first conversion, or a recording from this computer. */
   interface Input {
@@ -196,13 +200,19 @@ function openPage(): void {
   /** Their preview, which the view shapes. */
   let merged: MergedSource | null = null;
 
+  /** Takes back what the job under way was started for, where it ends with nothing made. */
+  let undo: (() => void) | null = null;
   const end = () => {
     worker?.terminate();
     worker = null;
+    const taken = undo;
+    undo = null;
+    taken?.();
   };
   const idle = () => {
     running.hidden = true;
     settingsForm.inert = false;
+    save.removeAttribute("aria-disabled");
   };
   /** Puts away whatever the page was showing or doing, for what was just asked. */
   const reset = () => {
@@ -483,9 +493,11 @@ function openPage(): void {
     pickList.querySelector("input")?.focus();
   }
 
-  /** Starts one job in a worker of its own. */
-  const job = (message: ToWorker, on: (m: FromWorker) => void) => {
+  /** Starts one job in a worker of its own. `unmade` runs if it ends with nothing made, whatever
+   * ends it: a failure, Cancel, another job or another recording. */
+  const job = (message: ToWorker, on: (m: FromWorker) => void, unmade: (() => void) | null = null) => {
     end();
+    undo = unmade;
     const w = new Worker(new URL("./tickwave-convert-worker.js", import.meta.url), { type: "module", name: "tickwave converter" });
     worker = w;
     w.onmessage = (e: MessageEvent<FromWorker>) => {
@@ -574,7 +586,9 @@ function openPage(): void {
   /** Each channel's row of exact times, by its row. */
   const timesOf = new WeakMap<Element, HTMLTableRowElement>();
   /** A channel's row, with its row of exact times after it. */
-  const withTimes = (tr: HTMLTableRowElement) => [tr, timesOf.get(tr)!];
+  const withTimes = (tr: HTMLTableRowElement) => [tr, timesOf.get(tr) ?? []].flat();
+  /** What a row's channel is worked out from, by the capture's names, for one added here. */
+  const derivedOf = new WeakMap<Element, Derive>();
 
   /** A channel's row, `key` the view's name for it and `own` its source's: whether to take it, its
    * name and unit, and its move and kept span. */
@@ -625,12 +639,62 @@ function openPage(): void {
     return tr;
   }
 
+  /** The row of a channel worked out here, `unit` its unit: its name, and Remove in place of the
+   * times, which are its channels'. */
+  function derivedRow(d: Derive, unit: string): HTMLTableRowElement {
+    const tr = document.createElement("tr");
+    tr.dataset.source = d.name;
+    derivedOf.set(tr, d);
+    const take = Object.assign(document.createElement("input"), { type: "checkbox", checked: true, className: "take" });
+    take.setAttribute("aria-label", `Take ${d.name}`);
+    take.addEventListener("change", showTaken);
+    const name = field("name", `Name for ${d.name}`, d.name);
+    name.addEventListener("input", showNames);
+    const remove = Object.assign(document.createElement("button"), { type: "button", className: "button time", textContent: "Remove" });
+    remove.setAttribute("aria-label", `Remove ${d.name}`);
+    remove.addEventListener("click", () => {
+      const user = rowsOf().find((r) => r !== tr && derivedOf.has(r) && operands(derivedOf.get(r)!).includes(d.name));
+      if (user) {
+        say(`${nameOf(user.dataset.source!)} is worked out from ${nameOf(d.name)}: remove it first.`);
+        return;
+      }
+      clear();
+      tr.remove();
+      showTaken();
+    });
+    tr.append(cell(take), cell(d.name, " ", Object.assign(document.createElement("span"), { className: "quiet from" })), labelledCell("Name", name), labelledCell("Unit", Object.assign(document.createElement("span"), { textContent: unit })), cell(remove));
+    return tr;
+  }
+
+  /** Puts a channel worked out here in the table, under the first it's worked out from. */
+  function placeDerived(tr: HTMLTableRowElement): void {
+    const from = rowsOf().find((r) => r.dataset.source === operands(derivedOf.get(tr)!)[0]);
+    if (from) withTimes(from).at(-1)!.after(tr);
+    else rows.append(tr);
+    aboutDerived();
+  }
+
+  /** The name typed for the row of `source`, or its own where none is. */
+  const nameOf = (source: string) => {
+    const tr = rowsOf().find((r) => r.dataset.source === source);
+    return (tr && input(tr, "name")?.value.trim()) || source;
+  };
+
+  /** What each channel worked out here says it's from, by the names typed. */
+  function aboutDerived(): void {
+    for (const tr of rowsOf()) {
+      const d = derivedOf.get(tr);
+      if (d) tr.querySelector(".from")!.textContent = derivedAbout(renamed(d, d.name, nameOf));
+    }
+  }
+
   const input = (tr: Element, cls: string) => tr.querySelector<HTMLInputElement>(`input.${cls}`) ?? timesOf.get(tr)?.querySelector<HTMLInputElement>(`input.${cls}`) ?? null;
   /** The table's channel rows, without a merge's head rows. */
   const rowsOf = () => [...rows.querySelectorAll<HTMLTableRowElement>("tr[data-source]")];
 
   /** Each name as typed in the table, on the view, until a conversion gives the recording it. */
   function showNames(): void {
+    aboutDerived();
     const v = shapedView;
     if (!v) return;
     const names: Record<string, string> = {};
@@ -638,6 +702,10 @@ function openPage(): void {
       const recorded = shownNames.get(tr.dataset.source!);
       const typed = input(tr, "name")?.value.trim() ?? "";
       if (recorded !== undefined && typed !== "") names[recorded] = typed;
+    }
+    for (const [i, c] of (merged?.mergedInfo.channels ?? []).entries()) {
+      const typed = addedAs(i);
+      if (typed) names[c.name] = typed;
     }
     v.names = names;
   }
@@ -649,6 +717,15 @@ function openPage(): void {
     for (const tr of rowsOf()) input(tr, "take")!.checked = to;
     showTaken();
   });
+
+  /** The name the merge's channel `i` had in the table of the capture it was worked out on: null
+   * where it wasn't taken there, undefined for any other channel and where it keeps its own. */
+  function addedAs(i: number): string | null | undefined {
+    const o = merged!.origin(i);
+    const from = inputs[o.input];
+    const own = from.info.channels[o.channel].name;
+    return from.from?.added.find(([name]) => name === own)?.[1];
+  }
 
   /** The view shows the taken channels, in the table's order. */
   function showTaken(): void {
@@ -663,8 +740,8 @@ function openPage(): void {
       .map((tr) => shownNames.get(tr.dataset.source!))
       .filter((n): n is string => n !== undefined);
     // A derived channel shows while its operands are taken, after its first.
-    for (const c of merged?.mergedInfo.channels ?? []) {
-      if (c.kind !== "analog" || !c.derived || !c.derived.operands.every((n) => names.includes(n))) continue;
+    for (const [i, c] of (merged?.mergedInfo.channels ?? []).entries()) {
+      if (c.kind !== "analog" || !c.derived || addedAs(i) === null || !c.derived.operands.every((n) => names.includes(n))) continue;
       names.splice(names.indexOf(c.derived.operands[0]) + 1, 0, c.name);
     }
     if (names.length > 0) v.setAttribute("channels", channelsText(names));
@@ -673,6 +750,8 @@ function openPage(): void {
   /** A row's move and trim, from its fields, on the view. */
   function shapeRow(tr: HTMLTableRowElement): void {
     const v = shapedView;
+    // A channel worked out from others moves with them.
+    if (derivedOf.has(tr)) return;
     // A shape goes by the capture's name for the channel, as the row does.
     const source = tr.dataset.source!;
     const tb = v ? recordingTimebase : null;
@@ -697,7 +776,7 @@ function openPage(): void {
     const source = new Map([...shownNames].map(([s, n]) => [n, s]));
     for (const tr of rowsOf()) {
       const s = shape[tr.dataset.source!];
-      if (!s) continue;
+      if (!s || derivedOf.has(tr)) continue;
       input(tr, "offset")!.value = s.offset === 0 ? "" : timeOf(s.offset, tb);
       input(tr, "from")!.value = s.keep ? timeOf(s.keep.from, tb) : "";
       input(tr, "to")!.value = s.keep ? timeOf(s.keep.to, tb) : "";
@@ -731,9 +810,15 @@ function openPage(): void {
     const blockKib = blockKibOf();
     const taken: [string, string][] = [];
     const units: [string, string][] = [];
+    const derived: Derive[] = [];
     // In the table's order, which follows the rows' order in the view.
     for (const tr of rowsOf()) {
       if (!input(tr, "take")!.checked) continue;
+      const d = derivedOf.get(tr);
+      if (d) {
+        derived.push(renamed(d, input(tr, "name")!.value.trim(), nameOf));
+        continue;
+      }
       const c = channels.find((c) => c.name === tr.dataset.source)!;
       const to = input(tr, "name")!.value.trim();
       taken.push([c.name, to]);
@@ -741,7 +826,7 @@ function openPage(): void {
       const u = unit?.value.trim() ?? "";
       if (unit && u && u !== (c.unit ?? "")) units.push([to, u]);
     }
-    const problem = takenProblem(taken);
+    const problem = takenProblem(taken.length === 0 ? [] : [...taken, ...derived.map((d): [string, string] => [d.name, d.name])]);
     if (problem) return problem;
     const meta = metaField();
     if (typeof meta === "string") return meta;
@@ -755,20 +840,27 @@ function openPage(): void {
       blockKib,
       units,
       rate: rateRow.hidden ? null : rateField.value.trim() || null,
+      derived,
     };
   }
 
-  /** Converts the capture with `chosen`. */
-  function run(chosen: Settings): void {
-    work({ op: "convert", kind, files, settings: chosen }, (m) => {
-      if (m.op === "converted") converted(new File([m.file], `${stem}.tickwave`), m.codes, m.seconds, chosen);
-    });
+  /** Converts the capture with `chosen`, and hands `done` what it made. */
+  function run(chosen: Settings, done: (made: Conversion) => void = converted, unmade: (() => void) | null = null): void {
+    work(
+      { op: "convert", kind, files, settings: chosen },
+      (m) => {
+        if (m.op === "converted") done({ file: new File([m.file], `${stem}.tickwave`), codes: m.codes, seconds: m.seconds, settings: chosen });
+      },
+      unmade,
+    );
   }
 
-  /** Runs a conversion or a merge with its progress onStage, and hands `done` what it made. */
-  function work(message: ToWorker, done: (m: Extract<FromWorker, { op: "converted" | "merged" }>) => void): void {
+  /** Runs a conversion or a merge with its progress onStage, and hands `done` what it made, or runs
+   * `unmade` where it makes nothing. */
+  function work(message: ToWorker, done: (m: Extract<FromWorker, { op: "converted" | "merged" }>) => void, unmade: (() => void) | null = null): void {
     clear();
     settingsForm.inert = true;
+    save.setAttribute("aria-disabled", "true");
     running.hidden = false;
     byId("pass").textContent = "Starting";
     byId("count").textContent = "";
@@ -792,6 +884,7 @@ function openPage(): void {
           break;
         case "converted":
         case "merged":
+          undo = null;
           end();
           idle();
           done(m);
@@ -802,16 +895,82 @@ function openPage(): void {
           say(failed(m.message, message.op === "merge"));
           break;
       }
-    });
+    }, unmade);
   }
 
   /** A conversion done: the capture's first is shaped next; a later one, made by Save, is saved. */
-  function converted(file: File, codes: [string, number | null][], seconds: number, chosen: Settings): void {
-    if (!capture) {
-      capture = { file, codes, seconds, settings: chosen };
-      for (const tr of rowsOf()) for (const cls of ["offset", "from", "to"]) input(tr, cls)!.value = "";
-      shapeCapture();
-    } else void showSaved(file, codes, seconds, null, carrying);
+  function converted(made: Conversion): void {
+    if (capture) return void showSaved(made.file, made.codes, made.seconds, null, carrying);
+    capture = made;
+    for (const tr of rowsOf()) for (const cls of ["offset", "from", "to"]) if (input(tr, cls)) input(tr, cls)!.value = "";
+    shapeCapture();
+  }
+
+  /** The capture converted again with a channel added, shown as it was. */
+  function convertedAgain(made: Conversion): void {
+    const { recipe, window } = shapedView!;
+    const notes = editor && editor.notes().length > 0 ? editor.text : null;
+    const was = captureInfo?.contentId;
+    capture = made;
+    const token = opened;
+    void recordingInfo(registerFile(made.file, [])).then((info) => {
+      if (token !== opened) return;
+      // The notes stay the same capture's, whose id the added channel changes.
+      captureNotes = notes === null ? null : new File([was && info.contentId ? notes.replaceAll(was, info.contentId) : notes], `${stem}.annotations.toml`);
+      shapeCapture((view) => {
+        view.setWindow(window.start, window.end);
+        if (recipe) view.recipe = recipe;
+      });
+    });
+  }
+
+  const deriving = deriveForm(
+    byId("derive"),
+    byId("derive-open").querySelector("button")!,
+    () =>
+      rowsOf()
+        .filter((tr) => input(tr, "unit") || derivedOf.get(tr)?.rule === "sensor")
+        .map((tr) => ({ key: tr.dataset.source!, name: nameOf(tr.dataset.source!), added: derivedOf.has(tr) })),
+    addDerived,
+  );
+
+  /** Adds a channel worked out from the table's: the capture is converted again with it, and shown
+   * as it was, the notes, decoders, moves and trims on it kept. Answers why it can't be worked out,
+   * in the names typed. */
+  async function addDerived(d: Derive): Promise<string | null> {
+    const c = capture;
+    if (!c || !shapedView) return MERGE_NOT_READY;
+    const added = rowsOf().flatMap((tr) => derivedOf.get(tr) ?? []);
+    const stored = rowsOf().filter((tr) => !derivedOf.has(tr));
+    const answer = await new Promise<string[] | string>((done) =>
+      job(
+        {
+          op: "derive",
+          channels: stored.map((tr) => [nameOf(tr.dataset.source!), input(tr, "unit")?.value.trim() ?? null]),
+          derived: [...added, d].map((e) => renamed(e, e === d ? d.name : nameOf(e.name), nameOf)),
+        },
+        (m) => {
+          if (m.op === "derived") done(m.units);
+          else if (m.op === "failed") done(m.message);
+          end();
+        },
+        () => done("Stopped before it was added."),
+      ),
+    );
+    if (typeof answer === "string") return answer;
+    // Its name in the capture's conversion, where no channel has it.
+    const taken = new Set(rowsOf().map((tr) => tr.dataset.source!));
+    let key = d.name;
+    for (let n = 2; taken.has(key); n++) key = `${d.name} (${n})`;
+    const tr = derivedRow({ ...d, name: key }, answer.at(-1)!);
+    input(tr, "name")!.value = d.name;
+    placeDerived(tr);
+    const units = stored.flatMap((r): [string, string][] => {
+      const typed = input(r, "unit")?.value.trim();
+      return typed && typed !== (channels.find((c) => c.name === r.dataset.source)?.unit ?? "") ? [[r.dataset.source!, typed]] : [];
+    });
+    run({ ...c.settings, units, derived: rowsOf().flatMap((r) => derivedOf.get(r) ?? []) }, convertedAgain, () => tr.remove());
+    return null;
   }
 
   /** What the conversion found, beside Save: how each analog channel is stored, in words. */
@@ -820,19 +979,21 @@ function openPage(): void {
     found.textContent = report ? mergeReport(report) : stored(codes);
   }
 
-  /** The capture in the view, shaped by the table: moved, trimmed and reordered as it says. */
-  function shapeCapture(): void {
+  /** The capture in the view, shaped by the table: moved, trimmed and reordered as it says. `then`
+   * has the view before it draws. */
+  function shapeCapture(then?: (view: TickwaveView) => void): void {
     const c = capture!;
     result = null;
     merging(false);
-    onStage = { name: kind === "saleae" ? stem : files[0].name, file: c.file, sidecar: [], from: { kind, files, described: lastDescribed!, converted: c } };
+    onStage = { name: kind === "saleae" ? stem : files[0].name, file: c.file, sidecar: [], from: { kind, files, described: lastDescribed!, converted: c, added: [] } };
     const notes = captureNotes;
     // Notes on the capture go into the recording saved, each on one channel moved with it.
     const held = { held: true, written: notes !== null, moved: (cs: readonly string[]) => (cs.length === 1 ? moveOf(cs[0]) : 0) };
     void open(registerFile(c.file, notes ? [notes] : []), null, c.file.name, false, (view) => {
-      shownNames = new Map(c.settings.channels);
+      shownNames = new Map([...c.settings.channels, ...c.settings.derived.map((d): [string, string] => [d.name, d.name])]);
       shapedView = view;
       view.shaping = true;
+      then?.(view);
       void recordingInfo(view.getAttribute("src")!).then((info) => {
         recordingTimebase = info.timebase;
         captureInfo = info;
@@ -912,6 +1073,13 @@ function openPage(): void {
       if (!c) continue;
       const keep = shape[source]?.keep;
       channels.set(source, { name, moved: moveOf(source), from: keep?.from ?? channelStart(c), to: keep?.to ?? c.end });
+    }
+    // A channel worked out here lies where the first it's worked out from does.
+    const added = new Map(rowsOf().flatMap((tr) => (input(tr, "take")!.checked && derivedOf.get(tr)) || []).map((d) => [d.name, d]));
+    const stored = (key: string): string => (added.has(key) ? stored(operands(added.get(key)!)[0]) : key);
+    for (const key of added.keys()) {
+      const on = channels.get(stored(key));
+      if (on) channels.set(key, { ...on, name: nameOf(key) });
     }
     return { notes, tables, channels, info };
   }
@@ -1097,6 +1265,8 @@ function openPage(): void {
   function merging(on: boolean): void {
     byId("merge-note").hidden = !on;
     byId("shape-note").hidden = on;
+    byId("derive-open").hidden = on || !channels.some((c) => c.analog);
+    deriving.shut();
     byId("from-col").textContent = on ? "In its recording" : "In the capture";
     if (on) {
       rateRow.hidden = true;
@@ -1164,7 +1334,12 @@ function openPage(): void {
     try {
       if (inputs.length === 0) {
         if (!onStage) return;
-        inputs = [await inputOf(onStage.name, onStage.file, onStage.sidecar, onStage.from)];
+        const added = rowsOf().flatMap((tr): FromCapture["added"] => {
+          const own = derivedOf.get(tr)?.name;
+          const name = own === undefined || !input(tr, "take")!.checked ? null : nameOf(own);
+          return own === undefined || name === own ? [] : [[own, name]];
+        });
+        inputs = [await inputOf(onStage.name, onStage.file, onStage.sidecar, onStage.from && { ...onStage.from, added })];
       }
       if (a.add === "refuse") {
         giveUp(a.say);
@@ -1209,7 +1384,7 @@ function openPage(): void {
         if (done.op !== "converted") return;
         const file = new File([done.file], `${c.stem}.tickwave`);
         const converted = { file, codes: done.codes, seconds: done.seconds, settings: chosen };
-        inputOf(name, file, [], { kind: k, files: fs, described, converted }).then(
+        inputOf(name, file, [], { kind: k, files: fs, described, converted, added: [] }).then(
           (i) => {
             inputs = [...inputs, i];
             return showMerge(saved, before);
@@ -1349,7 +1524,16 @@ function openPage(): void {
       ({ kind, files, described: lastDescribed, converted: capture } = last.from);
       stem = last.stem;
       show(last.from.described);
+      for (const d of last.from.converted.settings.derived) {
+        const c = last.info.channels.find((c) => c.name === d.name);
+        placeDerived(derivedRow(d, c?.kind === "analog" ? c.unit : ""));
+      }
       restoreFields(saved);
+      for (const [own, name] of last.from.added) {
+        const tr = rowsOf().find((r) => r.dataset.source === own)!;
+        if (name === null) input(tr, "take")!.checked = false;
+        else input(tr, "name")!.value = name;
+      }
       shapeCapture();
     } else {
       rows.replaceChildren();
@@ -1395,7 +1579,7 @@ function openPage(): void {
     if (typeof meta === "string") return meta;
     if (typeof blockKib === "string") return blockKib;
     const title = byId<HTMLInputElement>("title").value.trim() || null;
-    const out: MergeInput[] = inputs.map((i, k) => ({ file: i.file, stem: i.stem, ...chosen.inputs[k], sidecar: i.sidecar }));
+    const out: MergeInput[] = inputs.map((i, k) => ({ file: i.file, stem: i.stem, ...chosen.inputs[k], derived: i.from?.added ?? [], sidecar: i.sidecar }));
     const { units, offsets, keeps } = chosen;
     return { inputs: out, settings: { stem: mergedStem(), title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib, units, offsets, keeps } };
   }
@@ -1482,7 +1666,7 @@ function openPage(): void {
   async function saveRecording(): Promise<void> {
     const token = opened;
     const now = await stands();
-    if (token !== opened) return;
+    if (token !== opened || save.ariaDisabled) return;
     if (result) {
       const shown = result;
       const hand = editor?.text ?? null;

@@ -53,6 +53,11 @@ fn ticks(h: &Harness<'_, Host>) -> [Option<i64>; 2] {
     h.state().cursors.as_ref().expect("cursors").ticks()
 }
 
+/// The channel each cursor was put on an edge of.
+fn on_channels(h: &Harness<'_, Host>) -> [Option<usize>; 2] {
+    h.state().cursors.as_ref().unwrap().channels()
+}
+
 fn window(h: &Harness<'_, Host>) -> Range<i64> {
     match h.state().state.window.clone() {
         Window::At(w) => w,
@@ -140,11 +145,13 @@ fn a_cursor_dragged_by_its_line_snaps_to_the_row_under_the_pointer_and_pans_noth
     let (a, dat) = (on(&h, 1010, 0), on(&h, 1200, 1));
     pull(&mut h, a - vec2(2.0, 0.0), dat + vec2(1.0, 0.0));
     assert_eq!(ticks(&h), [Some(1200), Some(1020)]);
+    assert_eq!(on_channels(&h), [Some(1), Some(0)]);
     // CLK has no edge there: it goes where it is put.
     let clk = on(&h, 1200, 0);
     pull(&mut h, dat, clk + vec2(4.0, 0.0));
     let free = ticks(&h)[0].unwrap();
     assert!((1201..1207).contains(&free), "{free}");
+    assert_eq!(on_channels(&h), [None, Some(0)], "on no edge");
     // Past the plot's edge it stays inside, and the response says it moved.
     h.state_mut().changed = false;
     let b = on(&h, 1020, 0);
@@ -250,14 +257,15 @@ fn a_press_held_still_on_a_cursor_leaves_it() {
 #[test]
 fn escape_puts_a_dragged_cursor_back() {
     let (mut h, _opens) = open(980..1040);
-    h.state_mut().cursors.as_mut().unwrap().place_at(1010);
-    h.step();
-    let (a, to) = (on(&h, 1010, 0), on(&h, 1030, 0));
+    let a = on(&h, 1010, 0);
+    click(&mut h, a);
+    let to = on(&h, 1030, 0);
     drag_with(&mut h, a, to - a, 8, |h| {
         stepped(h, "the edge dragged to", |h| ticks(h)[0] == Some(1030));
         h.key_press(Key::Escape);
         h.run_steps(2);
         assert_eq!(ticks(h), [Some(1010), None]);
+        assert_eq!(on_channels(h), [Some(0), None]);
     });
     rest(&mut h);
     assert_eq!(ticks(&h), [Some(1010), None]);

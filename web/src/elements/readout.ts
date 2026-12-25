@@ -4,11 +4,16 @@
 // from the recording; one overtaken by the next says nothing more.
 
 import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatDifference, formatInterval, formatRate, formatSourceInterval, formatValue, periodStats, type PeriodStats } from "../readouts.ts";
+import { isMergePreview } from "../merge-preview.ts";
 import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type PulseFigures } from "../probe.ts";
 import type { Plot } from "../render/plot.ts";
-import { channelM, channelSampleTick, gapsMeeting, inChannel, isAbort, readingStep, sampleHolding, sourceEdges, spanned, type Ratio } from "../source.ts";
+import type { Track } from "../render/track.ts";
+import { channelM, channelSampleTick, gapsMeeting, inChannel, isAbort, readingStep, sampleHolding, sourceEdges, spanned, type AnalogChannel, type Ratio, type RecordingInfo, type SpanStatistics } from "../source.ts";
 import type { Loaded } from "./base.ts";
+import { held, lineOf } from "./dom.ts";
+import { PairReadout, type PairsHost } from "./pair-readout.ts";
 import type { Trimmed } from "./shaping.ts";
+import type { PairEnd } from "../pairs.ts";
 import { toTicks, typedTime } from "../time.ts";
 
 /** An analog channel's line where the recording gives its values no unit. */
@@ -16,6 +21,10 @@ export const NO_UNIT = "no unit";
 
 /** Cursor A's line after a tap placed it, which places nothing else: the next tap places B. */
 export const TAP_AGAIN = "Tap again to place B";
+
+/** The most samples a selection's readout reads for the analog channels it measures, all of them
+ * together: a channel whose overview keeps no sums needs every sample of the span. */
+const SAMPLES_AT_MOST = 4_000_000;
 
 /** What the readout needs of the view it reads. */
 export interface ReadoutHost {
@@ -34,15 +43,10 @@ export interface ReadoutHost {
   say(text: string): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
-}
-
-/** A readout line of `parts`, a space between each, which the flex gap draws: without it, the
- * live region reads them run together. */
-export function lineOf(parts: (string | Node)[]): HTMLElement {
-  const div = document.createElement("div");
-  div.className = "line";
-  div.append(...parts.flatMap((part, i) => (i > 0 ? [" ", part] : [part])));
-  return div;
+  /** What the view does to the channels it shapes, and where a pair of edges is shown. */
+  readonly pairs: Pick<PairsHost, "shape" | "goToPair" | "stepsChanged">;
+  /** The channel each cursor was last placed on, by its index; -1 for none. */
+  cursorsOn(): { a: number; b: number };
 }
 
 function fig(text: string | Node): HTMLElement {
@@ -54,19 +58,6 @@ function fig(text: string | Node): HTMLElement {
 export function item(name: string, value: string | Node): HTMLElement {
   const s = document.createElement("span");
   s.append(`${name} `, fig(value));
-  return s;
-}
-
-/** `text` in the place the widest of `forms` would take, which isn't read out; `className` beside
- * `held`. */
-export function held(text: string, forms: readonly string[], className = ""): HTMLElement {
-  const s = Object.assign(document.createElement("span"), { className: className ? `held ${className}` : "held" });
-  s.append(Object.assign(document.createElement("span"), { textContent: text }));
-  for (const f of forms) {
-    const w = Object.assign(document.createElement("span"), { className: "widest", textContent: f });
-    w.setAttribute("aria-hidden", "true");
-    s.append(w);
-  }
   return s;
 }
 
@@ -134,6 +125,50 @@ export function selectedPeriods(stats: PeriodStats, m: Ratio) {
   return { count, median: sourceMedian === null ? null : ticks(sourceMedian), min: ticks(sourceMin), max: ticks(sourceMax), used, runs, span: ticks(sourceSpan) };
 }
 
+/** The widest a figure of analog channel `c` gets, whose values lie in `range`: the digits of the
+ * value furthest from 0, or its significant figures before the range is in, and a prefix. */
+function widestValue(c: AnalogChannel, range: { lo: number; hi: number } | null, resolution: number | null, unit: string): string {
+  const furthest = range && Math.max(Math.abs(range.lo), Math.abs(range.hi));
+  const digits = furthest && Number.isFinite(furthest) ? formatValue(furthest, resolution, "", c.significant).replace(/\D/g, "").length : (c.significant ?? 4);
+  return `${range && range.lo >= 0 ? "" : "\u2212"}${"8".repeat(digits)}.\u00a0m${unit}`;
+}
+
+/** An analog channel's statistics over a span in a readout's line, a "…" for each until `s` is in,
+ * in the room its widest form takes, so the places hold as the figures come and change. Where the
+ * span holds more than `atMost` samples to read, how many it holds and what to do about it. */
+function statisticsItems(t: Track, atMost: number, s: SpanStatistics | null): (string | Node)[] {
+  const c = t.channel as AnalogChannel;
+  const { names, unit } = c.statistics!;
+  const samples = item(names[0], held(s ? formatCount(s.samples) : "…", [formatCount(c.count)]));
+  if (s?.integral === null) return [samples, `too many to read: select at most ${formatCount(atMost)}`];
+  const range = t.wholeRange();
+  const value = (name: string, v: number | null | undefined, resolution: number | null, u: string) => {
+    const text = v === undefined ? "…" : v === null || !Number.isFinite(v) ? "\u2013" : formatValue(v, resolution, u, c.significant);
+    return item(name, held(text, [widestValue(c, range, resolution, u)]));
+  };
+  return [
+    samples,
+    value(names[1], s?.min, c.resolution, c.unit),
+    value(names[2], s?.mean, c.resolution, c.unit),
+    value(names[3], s?.max, c.resolution, c.unit),
+    // A code step is no integral's resolution: its significant figures alone.
+    value(names[4], s?.integral, null, unit),
+  ];
+}
+
+/** A selection's analog channels being measured, or measured. */
+interface Measured {
+  readonly info: RecordingInfo;
+  /** The span and the channels, in words, to tell it from another. */
+  readonly of: string;
+  /** The most samples read for each. */
+  readonly atMost: number;
+  readonly figures: readonly Promise<SpanStatistics>[];
+  /** Them all, by channel name; null where the selection went first, or a read failed. */
+  readonly all: Promise<Record<string, SpanStatistics> | null>;
+  readonly stop: AbortController;
+}
+
 export class Readout {
   readonly el: HTMLElement;
   readonly #host: ReadoutHost;
@@ -143,10 +178,13 @@ export class Readout {
   #seq = 0;
   /** Cursor A was placed by a tap: its line says the next tap places B, until B is placed. */
   tapped = false;
+  #measured: Measured | null = null;
   /** The height it keeps once laid out, in CSS pixels: a cursor's line at first, and as tall as it
    * has been since, so a cursor moves nothing under the view, and after a selection's first
    * readout, nothing else does. Zero until it is laid out. */
   #room = 0;
+  /** What the pairs' answer takes of its height besides. */
+  #pairsRoom = 0;
   /** Its room was taken before the recording's footer came, with a stand-in time. */
   #early = false;
   /** A cursor's time is being typed: the lines stay as they are until it is done. */
@@ -154,10 +192,22 @@ export class Readout {
   /** A cursor is being dragged: whether it has moved since the lines now being read were asked for,
    * or null where none are. */
   #moved: boolean | null = null;
+  /** Every pair like the cursors', shown after `#head` while it is open. */
+  readonly pairs: PairReadout;
+  /** The line of the cursors, or one of its own for the pairs' button where they aren't placed. */
+  #head: HTMLElement | null = null;
 
   constructor(el: HTMLElement, host: ReadoutHost) {
     this.el = el;
     this.#host = host;
+    this.pairs = new PairReadout({
+      ...host.pairs,
+      loaded: () => host.loaded(),
+      name: (i) => host.plot.shownName(host.loaded()!.info.channels[i]),
+      selection: () => host.plot.selection,
+      say: (text) => host.say(text),
+      fail: (e) => host.fail(e),
+    });
   }
 
   /** The periods are the first digital row's, as a recording's rows are first laid out. */
@@ -169,6 +219,9 @@ export class Readout {
   clear(): void {
     this.#seq++;
     this.#typing = false;
+    this.#stopMeasuring();
+    this.pairs.close();
+    this.#head = null;
     this.#set([]);
   }
 
@@ -211,8 +264,12 @@ export class Readout {
   /** As tall as it has been since it took its room. */
   #hold(): void {
     if (this.#room === 0) return;
-    this.#room = Math.max(this.#room, Math.ceil(this.el.getBoundingClientRect().height));
-    this.el.style.minHeight = `${this.#room}px`;
+    const pairs = this.pairs.takeRoom();
+    // The answer closed gives its room back, which the height would still hold.
+    if (pairs < this.#pairsRoom) this.el.style.minHeight = `${this.#room + pairs}px`;
+    this.#pairsRoom = pairs;
+    this.#room = Math.max(this.#room, Math.ceil(this.el.getBoundingClientRect().height - pairs));
+    this.el.style.minHeight = `${this.#room + pairs}px`;
   }
 
   /** The lines while a cursor is dragged: read again for where it is each time the last ones are
@@ -248,6 +305,7 @@ export class Readout {
     const failed = (e: unknown) => {
       if (seq === this.#seq && !isAbort(e)) this.#host.fail(e);
     };
+    this.pairs.refresh();
     const lines: HTMLElement[] = [];
     const line: Line = (...parts) => {
       const div = lineOf(parts);
@@ -261,11 +319,16 @@ export class Readout {
       line(item(`${trim.name} kept`, `${from} to ${to}`));
     }
     const { a, b } = this.#host.plot.cursors;
+    const at = lines.length;
     if (a !== null && !(await this.#cursorLines(seq, l, { a, b }, line, failed))) return;
+    if (a === null && this.pairs.open) line();
+    const head = lines[at] ?? null;
+    if (this.pairs.open || (b !== null && this.#host.plot.drawn.some((t) => t.channel.kind === "digital"))) head.append(" ", this.#everyPair());
     const sel = this.#host.plot.selection;
+    if (!sel) this.#stopMeasuring();
     let detail: Record<string, unknown> | null = null;
     if (sel) {
-      const read = await this.#selectionLines(seq, l, sel, line, () => this.#set(lines), failed);
+      const read = await this.#selectionLines(seq, l, sel, line, () => this.#set(lines, head), failed);
       if (read === false) return;
       detail = read;
     }
@@ -281,8 +344,10 @@ export class Readout {
       });
       lines[0].append(" ", clear);
     }
-    this.#set(lines);
-    if (announce && detail) this.#host.emit("tickwave-select", detail);
+    this.#set(lines, head);
+    if (!announce || !detail || !sel) return;
+    const statistics = await this.#measured?.all;
+    if (statistics) this.#host.emit("tickwave-select", { ...detail, statistics });
   }
 
   /** Cursor A's time, and B's and the time between where B is placed; then each analog channel's
@@ -421,9 +486,10 @@ export class Readout {
     return button;
   }
 
-  /** The selection's span, then its edge counts by channel and the periods of the one chosen,
-   * each waiting where its figures go, shown by `show`, until they are read. What
-   * `tickwave-select` gives; false where a later readout overtook this one, or a read failed. */
+  /** The selection's span, then its edge counts by channel and the periods of the one chosen, and
+   * each analog channel's statistics, each waiting where its figures go, shown by `show`, until
+   * they are read: an analog channel's come in their own time. What `tickwave-select` gives but for
+   * those; false where a later readout overtook this one, or a read failed. */
   async #selectionLines(
     seq: number,
     l: Loaded,
@@ -453,6 +519,17 @@ export class Readout {
     label.append("Periods of", select);
     const waiting = fig("…");
     const periods = digital.length > 0 ? line(label, waiting) : null;
+    const analog = this.#host.plot.drawn.filter((t) => t.channel.kind === "analog" && t.channel.statistics && l.source.statistics);
+    const measured = this.#measure(l, sel, analog);
+    analog.forEach((t, i) => {
+      const items = (s: SpanStatistics | null) => [this.#host.plot.shownName(t.channel), ...statisticsItems(t, measured.atMost, s)];
+      const div = line(...items(null));
+      measured.figures[i].then((s) => {
+        // Fewer words than the figures it waited for: as tall as it was.
+        if (s.integral === null) div.style.minHeight = `${div.getBoundingClientRect().height}px`;
+        div.replaceChildren(...lineOf(items(s)).childNodes);
+      }, failed);
+    });
     show();
     try {
       // Each channel's count from the source's index where it keeps one, and the periods of
@@ -495,9 +572,105 @@ export class Readout {
     }
   }
 
-  #set(lines: HTMLElement[]): void {
+  /** The statistics of `analog`, each channel's as it comes, over the selection: read once for as
+   * long as it stays the selection, whatever else the readout is asked for. The reads for the one
+   * before stop, so a selection dragged to and fro has one selection's reads under way. */
+  #measure(l: Loaded, sel: { start: number; end: number }, analog: readonly Track[]): Measured {
+    const of = [sel.start, sel.end, ...analog.map((t) => t.index)].join(" ");
+    if (this.#measured?.info === l.info && this.#measured.of === of) return this.#measured;
+    this.#stopMeasuring();
+    const stop = new AbortController();
+    const atMost = Math.floor(SAMPLES_AT_MOST / Math.max(1, analog.length));
+    const figures = analog.map((t) => l.source.statistics!(t.index, sel.start, sel.end, atMost, stop.signal));
+    const all = Promise.all(figures).then(
+      (s) => Object.fromEntries(analog.map((t, i) => [t.channel.name, s[i]])),
+      () => {
+        // The next readout asks again.
+        if (this.#measured === measured) this.#measured = null;
+        return null;
+      },
+    );
+    const measured: Measured = { info: l.info, of, atMost, figures, all, stop };
+    return (this.#measured = measured);
+  }
+
+  #stopMeasuring(): void {
+    this.#measured?.stop.abort();
+    this.#measured = null;
+  }
+
+  /** Puts `lines` in place of those there, with the pairs' answer after `head` while it is open: that
+   * stays where it is, as the focus may be in it. */
+  #set(lines: HTMLElement[], head: HTMLElement | null = null): void {
     if (this.#typing) return;
-    this.el.replaceChildren(...lines);
+    this.#head = head;
+    const pairs = this.pairs.el;
+    if (this.pairs.open && head) {
+      if (pairs.parentElement !== this.el) this.el.append(pairs);
+      for (const c of [...this.el.children]) if (c !== pairs) c.remove();
+      const after = lines.indexOf(head) + 1;
+      pairs.before(...lines.slice(0, after));
+      pairs.after(...lines.slice(after));
+    } else this.el.replaceChildren(...lines);
     this.#hold();
+  }
+
+  /** The button that finds every pair of edges like the two the cursors are on, and pressed again,
+   * closes the answer. */
+  #everyPair(): HTMLElement {
+    const button = Object.assign(document.createElement("button"), { type: "button", className: "every", textContent: "Every pair like this" });
+    button.setAttribute("part", "button pairs-button");
+    button.setAttribute("aria-pressed", String(this.pairs.open));
+    const press = async () => {
+      if (this.pairs.open) {
+        this.pairs.close();
+        // Without cursors its line had the button alone.
+        if (this.#host.plot.cursors.a === null) {
+          this.#host.back();
+          return void this.render();
+        }
+      } else {
+        const ends = await this.#cursorEnds();
+        if (!ends || this.pairs.open || !button.isConnected) return;
+        this.pairs.ask(ends);
+        this.#head!.after(this.pairs.el);
+      }
+      button.setAttribute("aria-pressed", String(this.pairs.open));
+      this.#hold();
+    };
+    button.addEventListener("click", () => void press().catch((e: unknown) => this.#host.fail(e)));
+    return button;
+  }
+
+  /** The edges the cursors are on, the earlier first; null, having said why, where they aren't both
+   * on one or the recording's can't be paired. */
+  async #cursorEnds(): Promise<[PairEnd, PairEnd] | null> {
+    const l = this.#host.loaded();
+    const { a, b } = this.#host.plot.cursors;
+    if (!l || a === null || b === null) return null;
+    if (!l.source.pairs) {
+      this.#host.say(isMergePreview(l.src) ? "Save the merge first, then pair its edges" : "This recording's edges can't be paired here");
+      return null;
+    }
+    const on = this.#host.cursorsOn();
+    const digital = this.#host.plot.drawn.filter((t) => t.channel.kind === "digital").map((t) => t.index);
+    const ends: PairEnd[] = [];
+    for (const which of a <= b ? (["a", "b"] as const) : (["b", "a"] as const)) {
+      const at = which === "a" ? a : b;
+      let end: PairEnd | null = null;
+      for (const channel of new Set([...digital.filter((i) => i === on[which]), ...digital])) {
+        const { level, ticks } = await l.source.edges(channel, at, at + 1);
+        if (ticks.length > 0) {
+          end = { channel, kind: level === 0 ? "rise" : "fall" };
+          break;
+        }
+      }
+      if (!end) {
+        this.#host.say(`Put cursor ${which.toUpperCase()} on an edge first`);
+        return null;
+      }
+      ends.push(end);
+    }
+    return this.#host.loaded() === l ? [ends[0], ends[1]] : null;
   }
 }

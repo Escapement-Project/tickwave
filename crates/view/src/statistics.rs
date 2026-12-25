@@ -7,6 +7,7 @@
 //! phase, a fractional period or a source's `m` puts between axis ticks: it is measured exactly, in
 //! `1 / per` axis ticks, `per` being the channel's grid `d` times its `m`'s denominator.
 
+use std::borrow::Cow;
 use std::num::NonZeroU128;
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
@@ -18,7 +19,7 @@ use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
 use crate::cache::Reading;
-use crate::read::{check, index_in};
+use crate::read::{NEVER, NotHere, check, index_in};
 use crate::recording::{Error, Place, Recording};
 use crate::runs::Runs;
 
@@ -59,6 +60,19 @@ impl PartialEq for Ticks {
         BigInt::from(self.units) * BigInt::from(other.per.get())
             == BigInt::from(other.units) * BigInt::from(self.per.get())
     }
+}
+
+/// What a readout's line calls `ChannelStatistics`' figures over values in `unit`, in the line's
+/// order: samples, least, mean, greatest and integral, charge from a current and energy from a
+/// power; and the integral's unit.
+pub fn statistics_names(unit: &str) -> ([&'static str; 5], String) {
+    let (integral, unit) = match unit {
+        "A" => ("charge", "C".to_owned()),
+        "W" => ("energy", "J".to_owned()),
+        "" => ("integral", "s".to_owned()),
+        u => ("integral", format!("{u}·s")),
+    };
+    (["samples", "min", "mean", "max", integral], unit)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -232,6 +246,12 @@ impl<'a> Supports<'a> {
             .unwrap_or(if units < 0 { i128::MIN } else { i128::MAX })
     }
 
+    /// Axis tick `t` in `1 / per` ticks: exact for one in 0..=length, below length × per, and
+    /// saturating past it.
+    fn whole(&self, t: i64) -> i128 {
+        i128::from(t).saturating_mul(units(self.per))
+    }
+
     /// The time of sample `i`, one the channel has.
     fn of(&mut self, i: u64) -> Range<i128> {
         let k = match &self.run {
@@ -276,6 +296,17 @@ fn held(x: Option<i128>) -> Result<i128, Error> {
         Some(x) => Ok(x),
         None => Err(Error::Overflow),
     }
+}
+
+/// The axis ticks between `runs`' samples, where every sample lies on a whole source tick, each a
+/// whole number of axis ticks: every sample a run holds then lasts as long on the axis, and lies
+/// wholly in the bucket of its tick.
+fn period(runs: &Runs) -> Option<i64> {
+    let m = runs.map.m();
+    (runs.grid.d() == 1 && m.den() == 1)
+        .then(|| u64::try_from(runs.grid.step()).ok()?.checked_mul(m.num()))
+        .flatten()
+        .and_then(|p| i64::try_from(p).ok())
 }
 
 /// `per` as the i128 a tick's units multiply by: it is below 2^69.
@@ -351,6 +382,27 @@ impl Tally {
     }
 }
 
+/// What measuring a channel over an interval reads.
+struct Plan {
+    /// The samples whose time meets the interval.
+    held: Range<u64>,
+    /// The overview's buckets that stand for some of them, by level.
+    buckets: Vec<(usize, Range<i64>)>,
+    /// The rest, read one by one, in order.
+    singly: Vec<Range<u64>>,
+}
+
+/// How many samples a channel's statistics over an interval take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StatisticsCost {
+    /// Those whose time meets the interval.
+    pub held: u64,
+    /// Those of them read one by one, from every block that holds one: all of them where the
+    /// overview keeps no sums, as for a float channel, or where samples lie between axis ticks.
+    pub read: u64,
+}
+
 impl Recording {
     /// Each analog and derived channel's statistics over `interval`. Cancel is checked between
     /// blocks.
@@ -370,40 +422,113 @@ impl Recording {
     ) -> Result<Statistics, Error> {
         let channels = (0..self.places.len())
             .map(|c| match self.places.get(c) {
-                Some(Place::Analog { .. }) => {
-                    // The interval moved back by the channel's move, and its place over that
-                    // alone: a list in pages reads only the pages it needs.
-                    let (interval, _) = self.back(c, interval.clone());
-                    let start = interval.start.max(0);
-                    let span = start..interval.end.min(self.length).max(start);
-                    let place = self.place_over(r, c, span)?;
-                    self.channel_statistics(r, c, &place, &interval).map(Some)
-                }
+                Some(Place::Analog { .. }) => self.channel_statistics_in(r, c, &interval).map(Some),
                 _ => Ok(None),
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Statistics { interval, channels })
     }
 
-    fn channel_statistics(
+    /// Analog or derived channel `c`'s statistics over `interval`, as `statistics` gives them.
+    pub fn channel_statistics(
+        &self,
+        c: usize,
+        interval: Range<i64>,
+        cancel: &AtomicBool,
+    ) -> Result<ChannelStatistics, Error> {
+        self.channel_statistics_in(&Reading::new(cancel), c, &interval)
+    }
+
+    /// What `channel_statistics` takes over `interval`, with no block read.
+    pub fn statistics_cost(&self, c: usize, interval: Range<i64>) -> Result<StatisticsCost, Error> {
+        let (interval, place) = self.measured_place(&Reading::new(&NEVER), c, &interval)?;
+        let plan = self.plan(c, &place, &interval)?;
+        Ok(StatisticsCost {
+            held: plan.held.end - plan.held.start,
+            read: plan.singly.iter().map(|r| r.end - r.start).sum(),
+        })
+    }
+
+    /// `interval` moved back by channel `c`'s move, and the channel's place over that alone: a list
+    /// in pages reads only the pages it needs.
+    fn measured_place(
         &self,
         r: &Reading,
         c: usize,
-        place: &Place,
         interval: &Range<i64>,
-    ) -> Result<ChannelStatistics, Error> {
-        let Place::Analog {
-            grid,
-            count,
-            rule,
-            kept,
-            map,
-            ..
-        } = place
+    ) -> Result<(Range<i64>, Cow<'_, Place>), Error> {
+        let (interval, _) = self.back(c, interval.clone());
+        let start = interval.start.max(0);
+        let span = start..interval.end.min(self.length).max(start);
+        let place = self.place_over(r, c, span)?;
+        Ok((interval, place))
+    }
+
+    fn plan(&self, c: usize, place: &Place, interval: &Range<i64>) -> Result<Plan, Error> {
+        let (
+            Some(runs),
+            Place::Analog {
+                count, rule, kept, ..
+            },
+        ) = (place.runs(), place)
         else {
             return Err(Error::NoChannel(c));
         };
-        let runs = place.runs().expect("analog");
+        let (a, b) = (interval.start.max(0), interval.end.min(self.length));
+        if b <= a || *count == 0 {
+            return Ok(Plan {
+                held: 0..0,
+                buckets: Vec::new(),
+                singly: Vec::new(),
+            });
+        }
+        let mut supports = Supports::new(&runs, kept.map(|k| k.to), self.length);
+        // The first sample whose time reaches past `a`, and the first at or past `b`.
+        let j = index_in(c, place, a)?;
+        let lo = if j > 0 && supports.of(j - 1).end > supports.whole(a) {
+            j - 1
+        } else {
+            j
+        };
+        let hi = index_in(c, place, b)?;
+        let buckets = match (rule.exact(), period(&runs)) {
+            (Some(_), Some(p)) => self.whole_buckets(c, place, p, a, b)?,
+            _ => Vec::new(),
+        };
+        let mut taken: Vec<Range<i64>> = (buckets.iter())
+            .map(|(l, k)| {
+                let size = self.bucket_ticks(c, *l);
+                k.start * size..k.end * size
+            })
+            .collect();
+        taken.sort_by_key(|r| r.start);
+        // Before the first bucket taken, between each two, and after the last.
+        let mut singly = Vec::new();
+        let mut from = lo;
+        for r in &taken {
+            singly.push(from..index_in(c, place, r.start)?.min(hi));
+            from = index_in(c, place, r.end)?.max(from);
+        }
+        singly.push(from..hi);
+        singly.retain(|r| !r.is_empty());
+        Ok(Plan {
+            held: lo..hi,
+            buckets,
+            singly,
+        })
+    }
+
+    fn channel_statistics_in(
+        &self,
+        r: &Reading,
+        c: usize,
+        interval: &Range<i64>,
+    ) -> Result<ChannelStatistics, Error> {
+        let (interval, place) = self.measured_place(r, c, interval)?;
+        let plan = self.plan(c, &place, &interval)?;
+        let (Some(runs), Place::Analog { rule, kept, .. }) = (place.runs(), &*place) else {
+            return Err(Error::NoChannel(c));
+        };
         let exact = rule.exact();
         let mut supports = Supports::new(&runs, kept.map(|k| k.to), self.length);
         let per = supports.per;
@@ -418,47 +543,38 @@ impl Recording {
                 None => Weighted::Float(0.0),
             },
         };
-        let (a, b) = (interval.start.max(0), interval.end.min(self.length));
-        // Used only where both lie in 0..=length, below length × per; saturating otherwise.
-        let (au, bu) = (
-            i128::from(a).saturating_mul(units(per)),
-            i128::from(b).saturating_mul(units(per)),
-        );
-        if b > a && *count > 0 {
-            // The first sample whose time reaches past `a`, and the first at or past `b`.
-            let j = index_in(c, place, a)?;
-            let lo = if j > 0 && supports.of(j - 1).end > au {
-                j - 1
-            } else {
-                j
+        let mut lacking = NotHere::default();
+        for (l, k) in &plan.buckets {
+            check(r.cancel)?;
+            let read = self.analog_buckets(r, c, *l, k.start as u64, k.end as u64);
+            let Some(buckets) = lacking.take(read)? else {
+                continue;
             };
-            let hi = index_in(c, place, b)?;
-            // Places on whole source ticks, each a whole number of axis ticks: every sample a run
-            // holds lasts as long on the axis, and lies wholly in the bucket of its tick.
-            let m = map.m();
-            let p = (grid.d() == 1 && m.den() == 1)
-                .then(|| u64::try_from(grid.step()).ok()?.checked_mul(m.num()))
-                .flatten()
-                .and_then(|p| i64::try_from(p).ok());
-            let whole = match (exact, p) {
-                (Some(_), Some(p)) => self.whole_buckets(r, c, place, p, a, b, &mut t)?,
-                _ => Vec::new(),
-            };
-            // Every sample outside the buckets taken, one by one: before the first, between
-            // each two, and after the last.
-            let mut one_by_one = |from: u64, to: u64, t: &mut Tally| {
-                self.each_sample_in(r, c, place, from, to, |i, v, code| {
-                    let s = supports.of(i);
-                    t.sample(v, code, s.end.min(bu) - s.start.max(au))
-                })
-            };
-            let mut from = lo;
-            for r in &whole {
-                one_by_one(from, index_in(c, place, r.start)?.min(hi), &mut t)?;
-                from = index_in(c, place, r.end)?.max(from);
+            let (size, p) = (
+                self.bucket_ticks(c, *l),
+                period(&runs).expect("whole ticks"),
+            );
+            let sums = buckets.sums.as_ref().expect("an exact channel's sums");
+            for (o, k) in k.clone().enumerate() {
+                let n = index_in(c, &place, (k + 1) * size)? - index_in(c, &place, k * size)?;
+                if n > 0 {
+                    t.bucket(n, i128::from(p), buckets.min[o], buckets.max[o], sums[o])?;
+                }
             }
-            one_by_one(from, hi, &mut t)?;
         }
+        let (a, b) = (
+            supports.whole(interval.start.max(0)),
+            supports.whole(interval.end.min(self.length)),
+        );
+        for i in &plan.singly {
+            lacking.take(
+                self.each_sample_in(r, c, &place, i.start, i.end, |i, v, code| {
+                    let s = supports.of(i);
+                    t.sample(v, code, s.end.min(b) - s.start.max(a))
+                }),
+            )?;
+        }
+        lacking.done()?;
         let some = |x: f64| (t.samples > 0).then_some(x);
         Ok(ChannelStatistics {
             samples: t.samples,
@@ -480,24 +596,24 @@ impl Recording {
         })
     }
 
-    /// Adds to `t` the overview's whole buckets of [a, b) for a whole-tick period of `p` axis
-    /// ticks: those whose every sample's time lies inside, a full period each, the coarsest first.
-    /// Leaves out each bucket that holds a run's last sample whose time the next run or the end of
-    /// the channel's data cuts short. The tick ranges taken, in order.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a channel's place, its period, the interval and the tally"
-    )]
+    /// The ticks a bucket of channel `c`'s level `l` spans.
+    fn bucket_ticks(&self, c: usize, l: usize) -> i64 {
+        1i64.checked_shl(u32::from(self.levels[c][l].shift))
+            .unwrap_or(i64::MAX)
+    }
+
+    /// The overview's whole buckets of [a, b) for a whole-tick period of `p` axis ticks, by level,
+    /// the coarsest first: those whose every sample's time lies inside, a full period each. Leaves
+    /// out each bucket that holds a run's last sample whose time the next run or the end of the
+    /// channel's data cuts short.
     fn whole_buckets(
         &self,
-        reading: &Reading,
         c: usize,
         place: &Place,
         p: i64,
         a: i64,
         b: i64,
-        t: &mut Tally,
-    ) -> Result<Vec<Range<i64>>, Error> {
+    ) -> Result<Vec<(usize, Range<i64>)>, Error> {
         let (Some(runs), Place::Analog { count, end, .. }) = (place.runs(), place) else {
             return Err(Error::NoChannel(c));
         };
@@ -539,8 +655,7 @@ impl Recording {
         let mut left = vec![a..region_end];
         let mut taken = Vec::new();
         for l in (0..self.levels[c].len()).rev() {
-            let shift = self.levels[c][l].shift;
-            let size = 1i64.checked_shl(u32::from(shift)).unwrap_or(i64::MAX);
+            let size = self.bucket_ticks(c, l);
             let covered = self.levels[c][l].end();
             let mut next = Vec::new();
             for r in left {
@@ -554,26 +669,15 @@ impl Recording {
                         k += 1;
                         continue;
                     }
-                    // A run of clean buckets, read together.
+                    // A run of clean buckets, taken together.
                     let mut end = k + 1;
                     while end < last && clean(&(end * size..(end + 1) * size)) {
                         end += 1;
                     }
-                    check(reading.cancel)?;
-                    let buckets = self.analog_buckets(reading, c, l, k as u64, end as u64)?;
-                    let sums = buckets.sums.as_ref().expect("an exact channel's sums");
-                    for (o, kk) in (k..end).enumerate() {
-                        let (s, e) = (kk * size, (kk + 1) * size);
-                        let n = index_in(c, place, e)? - index_in(c, place, s)?;
-                        if n > 0 {
-                            let p = i128::from(p);
-                            t.bucket(n, p, buckets.min[o], buckets.max[o], sums[o])?;
-                        }
-                    }
                     if k * size > at {
                         next.push(at..k * size);
                     }
-                    taken.push(k * size..end * size);
+                    taken.push((l, k..end));
                     at = end * size;
                     k = end;
                 }
@@ -583,7 +687,6 @@ impl Recording {
             }
             left = next;
         }
-        taken.sort_by_key(|r| r.start);
         Ok(taken)
     }
 }

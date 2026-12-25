@@ -26,6 +26,7 @@ use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::record::MAX_BUNDLE;
 use escapement_tickwave_present::rank;
 
+use crate::capture_words::time_of;
 use crate::carry::Opens;
 use crate::lines::live;
 use crate::navigation::Destination;
@@ -99,7 +100,8 @@ pub enum Landed {
 /// is pressed.
 pub struct Plot {
     pub selection: Option<Range<i64>>,
-    pub a: Option<i64>,
+    /// Cursors A and B.
+    pub cursors: [Option<i64>; 2],
 }
 
 /// An annotation for the plot to show, as a click on its label shows it.
@@ -1006,7 +1008,7 @@ impl Document {
         );
         self.confirm_remove = false;
         self.problem = None;
-        if !naming && !draft.take_span(plot) {
+        if !naming && !draft.take_span(plot, self.header.timebase) {
             self.draft = None;
             self.problem = Some(NO_SPAN.into());
             return;
@@ -1088,7 +1090,8 @@ impl Document {
             .on_hover_text("More for the annotation");
         });
         if take && let Some(draft) = &mut self.draft {
-            self.problem = (!draft.take_span(plot)).then(|| NOTHING_TO_TAKE.into());
+            self.problem =
+                (!draft.take_span(plot, self.header.timebase)).then(|| NOTHING_TO_TAKE.into());
         }
         if name && let Some(Shows::Generated(k)) = shows {
             let id = self.list.generated[k].id.clone();
@@ -1819,22 +1822,19 @@ impl Draft {
         self.times = (self.start.clone(), self.end.clone(), self.moved);
     }
 
-    fn set_span(&mut self, span: &Range<i64>) {
-        self.start = span.start.to_string();
-        self.end = if span.is_empty() {
-            String::new()
-        } else {
-            span.end.to_string()
+    /// The plot's selection, else the span between the cursors, or a point at cursor A, into the
+    /// time fields; false with none.
+    fn take_span(&mut self, plot: &Plot, tb: Ratio) -> bool {
+        let span = match (&plot.selection, plot.cursors) {
+            (Some(span), _) => span.clone(),
+            (None, [Some(a), b]) => a.min(b.unwrap_or(a))..a.max(b.unwrap_or(a)),
+            (None, [None, _]) => return false,
         };
-    }
-
-    /// The plot's selection, else a point at cursor A, into the time fields; false with neither.
-    fn take_span(&mut self, plot: &Plot) -> bool {
-        match (&plot.selection, plot.a) {
-            (Some(span), _) => self.set_span(span),
-            (None, Some(a)) => self.set_span(&(a..a)),
-            (None, None) => return false,
-        }
+        self.start = time_of(span.start, tb);
+        self.end = match span.is_empty() {
+            true => String::new(),
+            false => time_of(span.end, tb),
+        };
         true
     }
 

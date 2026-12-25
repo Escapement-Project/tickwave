@@ -183,6 +183,19 @@ leave them out. A figure still being read shows "…". The panel stays as tall a
 it until you close the recording, up to almost half the window, and scrolls past that. Copy, beside
 Clear, copies every line the readout shows.
 
+### From one channel's edge to another's
+
+With A on one edge and B on another, press "Every pair like this" beside Measurements. It finds every
+pair of edges like those two and gives how many there are, their shortest, median and longest time,
+and the edges in no pair, at the top of Measurements. It works as in the
+[web viewer](viewer.md#from-one-channels-edge-to-anothers), and in a merge you haven't saved too.
+
+### Saving a picture
+
+View → Save a picture… writes the plot as a PNG, with its decoded tracks, your cursors and the
+selection. It holds the rows the window shows, so make the window taller first if you want more of
+them. The panel beside the tracks and what the pointer adds are left out.
+
 ### Day and night
 
 The window wears day or night as the desktop is set, or as you choose in the toolbar's Desktop menu,
@@ -197,11 +210,11 @@ and a box under the toolbar lists each problem on a line of its own until you cl
 with problems that you open over a recording already shown isn't opened: the recording keeps its
 annotations, and the same box lists the problems.
 
-The annotations on the channels shown sit in a lane over the first row, as in the web viewer: a
-span as a bracket and a point as a tick, each labelled where its label fits. Where the lane has no
-room for every note in the window, the names column beside it says how many it left out, such as
-"37 more". Point at a note for its time and its words. Click it to show it: the window moves to
-it, and the note is drawn in full ink with its bounds ruled across the rows.
+The annotations on the channels shown sit in a lane over the first row, as in the web viewer: a span
+as a bracket and a point as a tick, each labelled where its label fits. Where the lane has no room
+for every note in the window, the names column beside it says how many it left out, such as "37
+more". Point at a note for its time, its words and its text. Click it to show it: the window moves
+to it, and the note is drawn in full ink with its bounds ruled across the rows.
 
 ### Stepping through them
 
@@ -236,16 +249,17 @@ read-only there: ⋯ → Name it starts an alias of one, its label, kind and tex
 empty fields until you write your own. If the form has changes you haven't applied when you pick
 another annotation, the editor asks whether to apply them, discard them or keep editing.
 
-New annotation takes the span you selected on the waveform, or a point at cursor A, so select a span
-or place A first. ⋯ → Take the selection does the same for the annotation in the form. Use Reference
-to name a generated annotation or a decoded citation. An alias takes its span and channels from what
-it names, so those fields are off. If the file gives an alias channels of its own, the form shows
-those. Channels lists the recording's channels, filtered as you type, and says "Every channel", the
-channel's name or how many. Kind offers the kinds the sidecar already uses that match what you type.
-An edit changes only the fields you change, and the rest stay as the file has them. Each edit you
-apply shows at once in the plot, the stepper and the Annotations panel, before any save. While the
-editor is open the lane stays over the first row, and where no annotation lies on the channels shown
-anywhere in the recording it says "No annotations on the channels shown".
+New annotation takes the span you selected on the waveform, or the one between cursors A and B, or a
+point at cursor A alone, so select a span or place A first. ⋯ → Take the selection does the same for
+the annotation in the form. Use Reference to name a generated annotation or a decoded citation. An
+alias takes its span and channels from what it names, so those fields are off. If the file gives an
+alias channels of its own, the form shows those. Channels lists the recording's channels, filtered
+as you type, and says "Every channel", the channel's name or how many. Kind offers the kinds the
+sidecar already uses that match what you type. An edit changes only the fields you change, and the
+rest stay as the file has them. Each edit you apply shows at once in the plot, the stepper and the
+Annotations panel, before any save. While the editor is open the lane stays over the first row, and
+where no annotation lies on the channels shown anywhere in the recording it says "No annotations on
+the channels shown".
 
 ### Saving the sidecar
 
@@ -320,6 +334,13 @@ channel. Trim to the selection, on the bar under the toolbar, trims every channe
 selected. A name typed for a channel shows in the plot, in the decoder dialog's channel choosers and
 in its words as you type it, and a channel you don't take leaves the plot. Take none, over the list,
 unticks every channel, and Take all ticks them again.
+
+To see a sensor's volts as what it measures, press Add a channel worked out from these, under the
+list. Choose the channel, say what its output stands for, such as 100 mV for 1 mA, and give the new
+channel a name. It shows in the plot right under the one it's from. The same form adds a power or
+[a difference](converter.md#a-current-a-power-or-a-difference). The viewer converts the capture again
+to add the channel, so on a large capture that takes as long as opening it did, and Cancel, on the
+toolbar, stops it. Remove, in the channel's row, takes it off again.
 
 ### Setting up the next capture
 

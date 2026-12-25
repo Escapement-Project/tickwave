@@ -131,6 +131,16 @@ impl Decoding {
         self.restart();
     }
 
+    /// What the shaping does to the channels, as the decode reads them (`take_shape`).
+    pub(super) fn shape(&self) -> Vec<ChannelShape> {
+        self.shape.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_shape(&self, shape: Vec<ChannelShape>) {
+        *self.shape.lock().unwrap_or_else(|e| e.into_inner()) = shape;
+    }
+
     /// After a Discard, the decode takes the decoders the sidecar's `[[decode]]` tables give, none
     /// where it has none, starting again where the reader had changed them; `recipe` takes them too,
     /// so nothing is written back. Where the decoders are the sidecar's, it starts again only where

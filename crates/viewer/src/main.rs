@@ -7,6 +7,7 @@ mod capture_list;
 mod capture_words;
 mod carry;
 mod convert;
+mod derive_form;
 mod explain;
 mod facts;
 #[cfg(feature = "figures")]
@@ -19,6 +20,8 @@ mod measurements;
 mod merge;
 mod merge_settings;
 mod navigation;
+mod pairs;
+mod picture;
 mod save;
 mod settings;
 mod setup;
@@ -46,7 +49,6 @@ use escapement_tickwave_desktop::{
     self as desktop, FaceChoice, KeptFace, Pending, Role, Stopped, picker,
 };
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_egui::panel::Export;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
@@ -142,6 +144,9 @@ struct Opening {
     received: Arc<Received>,
     /// A capture converting as it opens: how far it has got, stopped when the open is put away.
     converting: Option<convert::Converting>,
+    /// The shown capture converted again to add a channel, with the notes and decoders on it as
+    /// that began.
+    again: Option<Option<String>>,
     result: Pending<Result<Capture, Failure>>,
 }
 
@@ -219,7 +224,7 @@ enum Dialog {
         picked: Pending<Option<PathBuf>>,
     },
     Export {
-        export: Export,
+        contents: Contents,
         picked: Pending<Option<PathBuf>>,
     },
     /// Where to write a repaired copy of the recording at `from`.
@@ -235,6 +240,14 @@ enum Dialog {
     Add(Pending<Option<Vec<PathBuf>>>),
     /// A folder whose own files to add.
     AddFolder(Pending<Option<PathBuf>>),
+}
+
+/// What an export writes.
+enum Contents {
+    /// Decoded rows or lines.
+    Text(String),
+    /// The plot, as a PNG.
+    Picture(egui::ColorImage),
 }
 
 /// What the reader asked for that loses the annotations' unsaved changes: the ask waits on them.
@@ -530,6 +543,7 @@ impl App {
                     began: ctx.input(|i| i.time),
                     received,
                     converting: None,
+                    again: None,
                     result,
                 });
             }
@@ -744,6 +758,51 @@ impl App {
         }
     }
 
+    /// Converts the shown capture again with `adding`'s channels, worked out from its own, as the
+    /// open under way; Cancel leaves what is shown.
+    fn add_channel(&mut self, ctx: &Context, adding: capture_list::Adding) {
+        let Some(again) = self.capture.as_ref().and_then(|c| c.again(adding)) else {
+            return;
+        };
+        let name = again.first.name.clone();
+        let hand = again.carrying.as_ref().map(|c| c.hand.clone());
+        let progress = convert::Progress::new(ctx);
+        let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
+        self.begin(ctx, name, None, false, false, move |ctx, _, _| {
+            convert::again(ctx, again, &spools, &worker)
+        });
+        if let Some(opening) = &mut self.opening {
+            opening.converting = Some(convert::Converting(progress));
+            opening.again = Some(hand);
+        }
+    }
+
+    /// Shows `opened`, the shown capture converted again to add a channel, as the shown one
+    /// stands. Where its notes or decoders changed since the conversion began with `hand`, it is
+    /// opened again with those first.
+    fn place_again(&mut self, ctx: &Context, mut opened: Capture, hand: Option<String>) {
+        let Some(shown) = &mut self.capture else {
+            return;
+        };
+        let carrying = shown.carried();
+        let now = carrying.as_ref().map(|c| c.hand.clone());
+        if now != hand
+            && let Some(first) = opened.stage.shaping().and_then(|s| s.first()).cloned()
+        {
+            let (name, source) = (first.name.clone(), opened.source.clone());
+            drop(opened);
+            self.begin(ctx, name, None, false, false, move |ctx, _, _| {
+                convert::reopened(ctx, source, first, carrying)
+            });
+            if let Some(opening) = &mut self.opening {
+                opening.again = Some(now);
+            }
+            return;
+        }
+        opened.take_over(ctx, shown);
+        self.place(ctx, opened, false);
+    }
+
     /// Add…'s dialog, files to add, or with `folder` its ▾'s, a folder whose own files to add.
     fn pick_add(&mut self, ctx: &Context, frame: &eframe::Frame, folder: bool) {
         let dialog = AsyncFileDialog::new().set_parent(frame);
@@ -928,18 +987,32 @@ impl App {
         self.ask(picked.map(|picked| Dialog::Annotations { capture, picked }));
     }
 
-    fn save_export(&mut self, ctx: &Context, frame: &eframe::Frame, export: Export) {
-        let mut dialog = AsyncFileDialog::new()
-            .set_parent(frame)
-            .set_title("Save decoded data")
-            .set_file_name(&export.filename);
-        dialog = if export.filename.ends_with(".tsv") {
-            dialog.add_filter("Tab-separated values", &["tsv"])
-        } else {
-            dialog.add_filter("Text", &["txt"])
+    /// Asks where to write `contents`, offering `name`.
+    fn save_export(
+        &mut self,
+        ctx: &Context,
+        frame: &eframe::Frame,
+        name: String,
+        contents: Contents,
+    ) {
+        #[cfg(test)]
+        if let Some(to) = testing::save_to(ctx) {
+            return self.export(ctx, to.with_file_name(name), contents);
+        }
+        let (title, (kind, extension)) = match &contents {
+            Contents::Picture(_) => ("Save a picture of the plot", ("PNG picture", "png")),
+            Contents::Text(_) if name.ends_with(".tsv") => {
+                ("Save decoded data", ("Tab-separated values", "tsv"))
+            }
+            Contents::Text(_) => ("Save decoded data", ("Text", "txt")),
         };
+        let dialog = AsyncFileDialog::new()
+            .set_parent(frame)
+            .set_title(title)
+            .set_file_name(name)
+            .add_filter(kind, &[extension]);
         let picked = picker::save_file(ctx, self.folder(dialog));
-        self.ask(picked.map(|picked| Dialog::Export { export, picked }));
+        self.ask(picked.map(|picked| Dialog::Export { contents, picked }));
     }
 
     fn poll_dialog(&mut self, ctx: &Context) {
@@ -981,7 +1054,7 @@ impl App {
             Dialog::Annotations { capture, .. } => {
                 self.open_source(ctx, capture, Some(Hand::Path(path)), OpenAt::default())
             }
-            Dialog::Export { export, .. } => self.export(ctx, path, export),
+            Dialog::Export { contents, .. } => self.export(ctx, path, contents),
             Dialog::Repair { from, .. } => self.repair(ctx, from, path),
             Dialog::Save(_) => self.start_save(ctx, path),
             Dialog::Setup(_) => {
@@ -1070,10 +1143,15 @@ impl App {
         self.capture = Some(again);
     }
 
-    fn export(&mut self, ctx: &Context, path: PathBuf, export: Export) {
+    fn export(&mut self, ctx: &Context, path: PathBuf, contents: Contents) {
         match Pending::spawn(ctx, "tickwave export", move || {
-            escapement_tickwave_files::write(&path, export.text.as_bytes())
-                .map_err(|why| format!("Could not save {}: {why}", filename(&path)))
+            let refused =
+                |why: &dyn std::fmt::Display| format!("Could not save {}: {why}", filename(&path));
+            let bytes = match contents {
+                Contents::Text(text) => text.into_bytes(),
+                Contents::Picture(image) => picture::png(&image).map_err(|why| refused(&why))?,
+            };
+            escapement_tickwave_files::write(&path, &bytes).map_err(|why| refused(&why))
         }) {
             Ok(saving) => {
                 self.error = None;
@@ -1771,7 +1849,25 @@ impl Drop for App {
     }
 }
 
+/// What `capture` has to save beside itself, and the name it offers: the decoder panel's rows or
+/// lines, or the picture View asked for.
+fn exported(capture: &mut Capture) -> Option<(String, Contents)> {
+    if let Some(export) = capture.take_export() {
+        return Some((export.filename, Contents::Text(export.text)));
+    }
+    let picture = capture.picture.take()?;
+    let name = capture.source.name();
+    let stem = name.strip_suffix(".tickwave").unwrap_or(&name);
+    Some((format!("{stem}.png"), Contents::Picture(picture)))
+}
+
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, _: &Context, raw: &mut egui::RawInput) {
+        if let Some(capture) = &mut self.capture {
+            capture.picture.before(raw);
+        }
+    }
+
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.face.wear(ctx);
         self.poll_export();
@@ -1804,6 +1900,9 @@ impl eframe::App for App {
             })
         });
         match result {
+            Ok(opened) if opening.again.is_some() => {
+                self.place_again(ctx, opened, opening.again.flatten());
+            }
             Ok(mut opened) => {
                 let over = opening.replace_annotations;
                 if !takes_place(self.capture.as_mut(), &mut opened, over) {
@@ -1905,15 +2004,20 @@ impl eframe::App for App {
         self.ask_to_leave(&ctx, frame);
         let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
 
-        let mut removed = None;
+        let converting = self.opening.as_ref().is_some_and(|o| o.again.is_some());
+        let mut listed = None;
         if let Some(capture) = &mut self.capture {
-            removed = capture.capture_list(ui, &self.palettes[theme]);
+            listed = capture.capture_list(ui, &self.palettes[theme], converting);
             capture.editor_panel(ui, Some(frame), &self.palettes[theme]);
             capture.annotation_panel(ui, &self.palettes[theme]);
             capture.details_panel(ui, &self.palettes[theme]);
         }
-        if let Some(k) = removed {
+        let listed = listed.unwrap_or_default();
+        if let Some(k) = listed.removed {
             self.remove(&ctx, k);
+        }
+        if let Some(adding) = listed.add {
+            self.add_channel(&ctx, adding);
         }
         let palette = &self.palettes[theme];
         egui::CentralPanel::default()
@@ -1952,9 +2056,9 @@ impl eframe::App for App {
         desktop::focus_ring(&ctx);
         if self.saving.is_none()
             && self.dialog.is_none()
-            && let Some(export) = self.capture.as_mut().and_then(Capture::take_export)
+            && let Some((name, contents)) = self.capture.as_mut().and_then(exported)
         {
-            self.save_export(&ctx, frame, export);
+            self.save_export(&ctx, frame, name, contents);
         }
         #[cfg(feature = "figures")]
         if let Some(figures) = &mut self.figures {
@@ -2179,7 +2283,9 @@ mod tests {
         click(app, ctx, plot.center());
         // A new annotation starts at A once A has snapped, which the viewer's thread looks up.
         until(app, ctx, "cursor A", |app| {
-            app.capture.as_ref().is_some_and(|c| c.placed_a())
+            app.capture
+                .as_ref()
+                .is_some_and(|c| c.placed()[0].is_some())
         });
         let nodes = quiet(app, ctx);
         let button = (nodes.iter())
@@ -3961,6 +4067,7 @@ mod tests {
     mod adding;
     mod carrying;
     mod converting;
+    mod deriving;
     mod merging;
     mod saving;
     mod setup;

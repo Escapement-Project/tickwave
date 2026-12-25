@@ -30,20 +30,28 @@ use self::folding::Folding;
 use self::navigating::Navigating;
 pub use self::stage::Stage;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
-use crate::capture_list::{self, First, Pressed, Shaping, TableFields, TakenSetup};
+use crate::capture_list::{self, Adding, First, Listed, Pressed, Shaping, TableFields, TakenSetup};
 use crate::carry::{Axis, Opens};
-use crate::convert::Progress;
+use crate::convert::{Again, Progress};
 use crate::explain::Failure;
 use crate::facts;
 use crate::lines::{Line, NONE, figures, live, words};
 use crate::measurements::{self, MOST, Measurements};
 use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, Destination, DestinationRequest, OpenAt};
+use crate::pairs::Went;
+use crate::picture::Picture;
 use crate::save::{Carry, Carrying, MergePlan, Written};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 use crate::stepper::Go;
 
+/// The readout's buttons: Clear and Copy, Measurements, and the one that finds every pair.
+const SMALL: f32 = 56.0;
+const MEASUREMENTS: f32 = 110.0;
+const EVERY_PAIR: f32 = 146.0;
+/// The least width that holds the cursors' times beside the buttons: under it they take two lines.
+const ONE_LINE: f32 = 960.0;
 const STRIP_HEIGHT: f32 = 64.0;
 /// The View menu's items: each with the key it presses for the plot, and how the menu shows it.
 const VIEW: [(&str, egui::Key, &str); 3] = [
@@ -84,6 +92,7 @@ pub struct Capture {
     length: i64,
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     press: Option<egui::Key>,
+    pub picture: Picture,
     /// The channel whose trim Clear takes back: the one trimmed last, as the graph drew last.
     last_trim: Option<usize>,
     /// View → Keep values fitted: every trace fits the values in view, and no scale takes a
@@ -321,6 +330,7 @@ impl Capture {
             folding: Folding::default(),
             length,
             press: None,
+            picture: Picture::default(),
             last_trim: None,
             fitted: false,
             details,
@@ -450,7 +460,7 @@ impl Capture {
         }
         let plot = annotation_edit::Plot {
             selection: self.state.selection.clone(),
-            a: self.cursors.resolved_ticks()[0],
+            cursors: self.cursors.resolved_ticks(),
         };
         egui::Panel::right("annotation editor")
             .resizable(false)
@@ -640,10 +650,10 @@ impl Capture {
         self.viewer.answer().is_some()
     }
 
-    /// Whether cursor A is placed, its search for an edge to snap to done.
+    /// Where cursors A and B lie, each once its search for an edge to snap to is done.
     #[cfg(test)]
-    pub fn placed_a(&self) -> bool {
-        self.cursors.resolved_ticks()[0].is_some()
+    pub fn placed(&self) -> [Option<i64>; 2] {
+        self.cursors.resolved_ticks()
     }
 
     /// Whether the plot's data has been on its way for `crate::STALL` seconds of input time at
@@ -821,6 +831,11 @@ impl Capture {
                 }
             }
             ui.separator();
+            let picture = egui::Button::new("Save a picture…");
+            if ui.add_enabled(!self.nothing_shown(), picture).clicked() {
+                self.picture = Picture::Asked;
+            }
+            ui.separator();
             let mut fitted = self.fitted;
             if ui.checkbox(&mut fitted, "Keep values fitted").clicked() {
                 self.keep_fitted(fitted);
@@ -832,6 +847,7 @@ impl Capture {
         // Under a persistence view the stepper keeps its room and takes nothing: it steps the
         // timeline's window.
         let shown = self.folding.persistence.is_none();
+        let pairs = self.readout(None).steps(&self.measurements);
         let go = crate::group(ui, "stepper", |ui| {
             let builder = match shown {
                 true => egui::UiBuilder::new(),
@@ -842,7 +858,7 @@ impl Capture {
                     ui,
                     palette,
                     &self.navigating.navigation,
-                    &decoded,
+                    (&decoded, pairs.as_ref()),
                     &window,
                 )
             })
@@ -860,8 +876,30 @@ impl Capture {
                     decode.step(state, step);
                 }
             }
+            Some(Go::Pair(step)) => {
+                let mut measurements = std::mem::take(&mut self.measurements);
+                let went = measurements.step_pair(step, &self.readout(None));
+                self.measurements = measurements;
+                if let Some(went) = went {
+                    self.go_to_pair(went);
+                }
+            }
             None => {}
         }
+    }
+
+    /// Puts the cursors on a pair, or A alone on an edge in none, in a window around it.
+    fn go_to_pair(&mut self, Went { from, to }: Went) {
+        self.cursors.clear();
+        self.cursors.place_a_at(from);
+        if let Some(to) = to {
+            self.cursors.place_b_at(to);
+        }
+        let end = to.unwrap_or(from);
+        let half = (end - from) / 2;
+        let span = from.saturating_sub(half)..end.saturating_add(half);
+        self.state.window = Window::At(navigation::around(span, self.length));
+        self.navigating.stepper.show_pairs();
     }
 
     /// The persistence view's picker, where the sidecar declares any.
@@ -891,7 +929,10 @@ impl Capture {
             (None, _) => None,
         };
         let mut input = Input::named(name, stem_of(&file), self.source.clone(), hand, &[]);
-        input.capture = self.stage.shaping().and_then(Shaping::first).cloned();
+        if let Some(shaping) = self.stage.shaping() {
+            input.capture = shaping.first().cloned();
+            input.added = shaping.added_as();
+        }
         vec![input]
     }
 
@@ -917,17 +958,7 @@ impl Capture {
             .collect();
         // Each recording's rows together, as the merged file lists every derived channel after
         // every stored one.
-        let grouped: Vec<usize> = groups.iter().flat_map(|(_, cs)| cs.clone()).collect();
-        let rest: Vec<usize> = (self.order.iter().copied())
-            .filter(|c| !grouped.contains(c))
-            .collect();
-        self.order = [grouped, rest].concat();
-        self.traces = (self.ordered(analog).into_iter())
-            .filter_map(|c| self.traces.iter().find(|t| t.channel == c).copied())
-            .collect();
-        self.lanes = (self.ordered(lane).into_iter())
-            .filter(|c| self.lanes.contains(c))
-            .collect();
+        self.order_first(groups.iter().flat_map(|(_, cs)| cs.clone()).collect());
         let mut shaping = Shaping::merging(
             &merging,
             self.source.name(),
@@ -944,6 +975,20 @@ impl Capture {
         }
     }
 
+    /// Puts the rows of `first` first, in that order, the rest after them as they were.
+    fn order_first(&mut self, first: Vec<usize>) {
+        let rest: Vec<usize> = (self.order.iter().copied())
+            .filter(|c| !first.contains(c))
+            .collect();
+        self.order = [first, rest].concat();
+        self.traces = (self.ordered(analog).into_iter())
+            .filter_map(|c| self.traces.iter().find(|t| t.channel == c).copied())
+            .collect();
+        self.lanes = (self.ordered(lane).into_iter())
+            .filter(|c| self.lanes.contains(c))
+            .collect();
+    }
+
     /// `fields`, kept from another list, on this one: each channel shown as its row is taken.
     pub fn restore_fields(&mut self, fields: TableFields) {
         let Some(shaping) = self.stage.shaping_mut() else {
@@ -955,8 +1000,8 @@ impl Capture {
         self.show_derived();
     }
 
-    /// Each derived channel shown while both its operands' rows are taken, as the Open page
-    /// shows a merge's.
+    /// A merge's derived channels shown while both their operands' rows are taken, as the Open page
+    /// shows them, and any with a row of its own while that is taken.
     fn show_derived(&mut self) {
         for channel in 0..self.channels.len() {
             if matches!(self.channels[channel].kind, ChannelKind::Derived { .. }) {
@@ -986,9 +1031,10 @@ impl Capture {
     /// each channel's data lies, so it belongs off the frame.
     pub fn start_shaping(&mut self, first: First) {
         let spans = self.spans();
-        let channels: Vec<&str> = self.channels.iter().map(|c| c.name.as_str()).collect();
         let begin_s = (self.viewer).recording(|r| r.sources().first().and_then(|s| s.begin_s));
-        let shaping = Shaping::new(first, &channels, spans, self.timebase, begin_s);
+        let shaping = Shaping::new(first, &self.channels, spans, self.timebase, begin_s);
+        // One worked out from others stands under the first of them, as in the list.
+        self.order_first(shaping.order());
         self.stage = Stage::Shaped(shaping);
     }
 
@@ -1117,16 +1163,18 @@ impl Capture {
         self.lanes.contains(&c) || self.traces.iter().any(|t| t.channel == c)
     }
 
-    /// Whether Save writes channel `c`: one the list takes, or a derived one of two it takes.
+    /// Whether Save writes channel `c`: one whose row the list takes, or a merge's derived one, which
+    /// has no row, of two it takes. One of a capture that has no row was removed.
     fn saves(&self, c: usize) -> bool {
-        let taken = |c| {
-            (self.stage.shaping())
-                .and_then(|s| s.taken(c))
-                .unwrap_or(true)
-        };
-        match self.channels[c].kind {
-            ChannelKind::Derived { operands: (a, b) } => taken(a) && taken(b),
-            _ => taken(c),
+        let row = |c| self.stage.shaping().and_then(|s| s.taken(c));
+        match (row(c), &self.channels[c].kind, &self.stage) {
+            (Some(false), ..) => false,
+            (_, &ChannelKind::Derived { operands: (a, b) }, Stage::Merge { .. }) => {
+                row(a).unwrap_or(true) && row(b).unwrap_or(true)
+            }
+            (Some(true), ..) => true,
+            (None, ChannelKind::Derived { .. }, _) => self.stage.shaping().is_none(),
+            (None, ..) => true,
         }
     }
 
@@ -1134,7 +1182,15 @@ impl Capture {
     /// shaped capture: its sidecar's text, and the header it's held to.
     pub fn carried(&self) -> Option<Carrying> {
         self.stage.shaping()?;
-        let doc = self.annotating.editing.document()?;
+        let Some(doc) = self.annotating.editing.document() else {
+            // Not read yet: what it was converted again with, to add a channel.
+            let sidecar = self.annotating.sidecar.as_ref()?;
+            let header = Arc::clone(&self.stage.shaping()?.first()?.header);
+            return Some(Carrying {
+                hand: sidecar.hand.clone(),
+                header,
+            });
+        };
         if doc.notes() == 0 && self.decoding.recipe.analyses.is_empty() {
             return None;
         }
@@ -1181,22 +1237,81 @@ impl Capture {
         self.stage.shaping().is_some_and(Shaping::changed)
     }
 
-    /// The list under the view while the capture is shaped. A channel taken shows in the view,
-    /// one not taken doesn't. The recording of a merge whose Remove was pressed, by its place.
-    pub fn capture_list(&mut self, ui: &mut egui::Ui, palette: &Palette) -> Option<usize> {
+    /// The list under the view while the capture is shaped, which takes nothing while
+    /// `converting`. A channel taken shows in the view, one not taken doesn't. What was pressed.
+    pub fn capture_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        converting: bool,
+    ) -> Option<Listed> {
         // The view's height, over the list as it stands.
         let list = capture_list::Drawn::load(ui.ctx()).height;
         let measured = self.measurements_space(ui, palette, ui.available_height() - list);
         let shaping = self.stage.shaping_mut()?;
-        let (taken, remove) = shaping.list(ui, palette, measured);
-        let changed = !taken.is_empty();
-        for (channel, taken) in taken {
+        let listed = shaping.list(ui, palette, measured, converting);
+        for &(channel, taken) in &listed.taken {
             self.set_shown(channel, taken);
         }
-        if changed {
+        if !listed.taken.is_empty() {
             self.show_derived();
         }
-        remove
+        Some(listed)
+    }
+
+    /// The capture to convert again with the channels `adding`.
+    pub fn again(&self, adding: Adding) -> Option<Again> {
+        let mut first = self.stage.shaping()?.first()?.clone();
+        first.added = adding;
+        let Source::Converted(converted) = &self.source else {
+            return None;
+        };
+        Some(Again {
+            first,
+            beside: converted.beside.clone(),
+            carrying: self.carried(),
+        })
+    }
+
+    /// Stands as `shown` does, the same capture this was converted again from to add a channel:
+    /// its list and shape, the rows' order, heights and scales, the window, the selection and the
+    /// cursors.
+    pub fn take_over(&mut self, ctx: &egui::Context, shown: &mut Capture) {
+        let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping()) else {
+            return;
+        };
+        let taken = shaping.take_over(was);
+        let now = |c: usize| {
+            let name = &shown.channels.get(c)?.name;
+            self.channels.iter().position(|i| i.name == *name)
+        };
+        self.order = taken.iter().map(|&(c, _)| c).collect();
+        let rest = (0..self.channels.len()).filter(|c| !taken.iter().any(|(t, _)| t == c));
+        self.order.extend(rest);
+        let traces: Vec<TraceState> = (shown.traces.iter())
+            .filter_map(|t| {
+                Some(TraceState {
+                    channel: now(t.channel)?,
+                    y: t.y,
+                })
+            })
+            .collect();
+        let heights = (shown.state.heights.iter())
+            .filter_map(|(&c, &h)| Some((now(c)?, h)))
+            .collect();
+        self.state = shown.state.clone();
+        self.state.heights = heights;
+        self.traces = traces;
+        self.lanes.clear();
+        for c in 0..self.channels.len() {
+            self.set_shown(c, taken.contains(&(c, true)));
+        }
+        self.cursors = std::mem::take(&mut shown.cursors);
+        self.measurements.open = shown.measurements.open;
+        self.annotating.editor_open = shown.annotating.editor_open;
+        if self.annotating.editor_open || self.annotating.sidecar.is_some() {
+            self.open_document(ctx, None);
+        }
     }
 
     /// Takes the names, order and decoders of the recording at `path`, once they're read.
@@ -1424,6 +1539,11 @@ impl Capture {
         self.measurements.height(line, MOST * height) + ui.spacing().item_spacing.y
     }
 
+    /// No plot is drawn. A persistence view shows its table's channels, whichever the reader chose.
+    fn nothing_shown(&self) -> bool {
+        self.traces.is_empty() && self.lanes.is_empty() && self.folding.persistence.is_none()
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         self.watch_busy(ui.ctx());
         if let Some(shaping) = self.stage.shaping() {
@@ -1435,11 +1555,16 @@ impl Capture {
         );
         let most = MOST * ui.available_height();
         let measurements_space = self.measurements_space(ui, palette, ui.available_height());
-        let readout_space = readout_height + ui.spacing().item_spacing.y + measurements_space;
+        let gap = ui.spacing().item_spacing.y;
+        let lines = if ui.available_width() < ONE_LINE {
+            2.0
+        } else {
+            1.0
+        };
+        let readout_space = lines * (readout_height + gap) + measurements_space;
         // With no channel shown there is no graph to take it.
         let press = self.press.take();
-        // A persistence view shows its table's channels, whichever the reader chose.
-        if self.traces.is_empty() && self.lanes.is_empty() && self.folding.persistence.is_none() {
+        if self.nothing_shown() {
             self.cursors.poll();
             ui.allocate_ui_with_layout(
                 egui::vec2(
@@ -1503,6 +1628,7 @@ impl Capture {
                         .cursors(&mut self.cursors)
                         .press(press)
                         .motion(escapement_tickwave_desktop::motion(ui.ctx()))
+                        .window_statistics(false)
                         .value_gestures(!self.fitted)
                         .persistence(self.folding.persistence.as_deref());
                 if let Some(shaping) = self.stage.shaping_mut() {
@@ -1568,6 +1694,14 @@ impl Capture {
             }
             (false, _) => {}
         }
+        // The graph and the tracks under it, as far as the window shows them, without the panel.
+        let tracks = match (&self.decoding.decode, &self.folding.persistence) {
+            (Some((decode, _)), None) => decode.tracks_height(),
+            _ => 0.0,
+        };
+        let mut drawn = plot.inner.rect;
+        drawn.max.y += tracks;
+        (self.picture).drawn(ui.ctx(), drawn.intersect(plot.inner_rect));
         self.cursor_readout(ui, palette, readout_height, most, Some(&plot.inner));
     }
 
@@ -1590,6 +1724,7 @@ impl Capture {
             moving: self.cursors.moving(),
             selection,
             statistics,
+            shape: self.decoding.shape(),
         }
     }
 
@@ -1734,17 +1869,23 @@ impl Capture {
                 ]
             }
         };
-        let mut copy = false;
+        let (mut copy, mut every) = (false, false);
+        // Every pair is of edges both cursors are at rest on, in the timeline.
+        let pairs = measurements.pairs.open() && open;
+        let placed = self.cursors.resolved_ticks();
+        let can_pair = view.is_none()
+            && (pairs || (placed[0].is_some() && placed[1].is_some() && !self.lanes.is_empty()));
         // The timeline's plot, where there is one: under a persistence view no time is typed.
         let plot = plot.filter(|_| view.is_none());
-        ui.horizontal(|ui| {
-            let button_width = 56.0;
-            let toggle_width = 110.0;
+        ui.horizontal_wrapped(|ui| {
+            let (button_width, toggle_width) = (SMALL, MEASUREMENTS);
+            let narrow = ui.available_width() < ONE_LINE;
+            let buttons = match narrow {
+                true => 0.0,
+                false => 2.0 * SMALL + MEASUREMENTS + EVERY_PAIR,
+            };
             // Δt takes twice as much as A or B, for its rate.
-            let width = ((ui.available_width()
-                - 2.0 * button_width
-                - toggle_width
-                - 5.0 * ui.spacing().item_spacing.x)
+            let width = ((ui.available_width() - buttons - 6.0 * ui.spacing().item_spacing.x)
                 / 4.0)
                 .clamp(0.0, 164.0);
             for ((name, time), width) in slots.into_iter().zip([width, width, 2.0 * width]) {
@@ -1771,6 +1912,9 @@ impl Capture {
                 if view.is_none() && a.is_none() {
                     label.on_hover_text("Click the plot to place A, then B");
                 }
+            }
+            if narrow {
+                ui.end_row();
             }
             if ui
                 .add_enabled(
@@ -1806,11 +1950,42 @@ impl Capture {
                 .clicked()
             {
                 measurements.open = !open;
+                measurements.pairs.close();
+                measurements.for_pairs = false;
             }
+            every = ui
+                .add_enabled(
+                    can_pair,
+                    egui::Button::selectable(pairs, "Every pair like this")
+                        .frame_when_inactive(true)
+                        .min_size(egui::vec2(EVERY_PAIR, height)),
+                )
+                .on_hover_text("Find every pair of edges like the two the cursors are on")
+                .on_disabled_hover_text("Place A and B on edges first")
+                .clicked();
         });
         let shown = self.readout(answer.as_deref());
-        if view.is_none() {
-            measurements.update(ui.ctx(), &self.viewer, &shown);
+        if every {
+            match (pairs, placed) {
+                (false, [Some(a), Some(b)]) => {
+                    let [on_a, on_b] = self.cursors.channels();
+                    let digital = shown.digital();
+                    measurements.pairs.ask([(a, on_a), (b, on_b)], digital);
+                }
+                _ => {
+                    measurements.pairs.close();
+                    measurements.open &= !std::mem::take(&mut measurements.for_pairs);
+                }
+            }
+        }
+        if view.is_none()
+            && let Some(why) = measurements.update(ui.ctx(), &self.viewer, &shown)
+            && let Some(plot) = plot
+        {
+            Graph::say(plot, &why);
+        }
+        if measurements.pairs.open() && !measurements.open {
+            (measurements.open, measurements.for_pairs) = (true, true);
         }
         if copy {
             let text = match &view {
@@ -1823,6 +1998,7 @@ impl Capture {
             };
             ui.ctx().copy_text(text);
         }
+        let mut went = None;
         if let Some(rect) = panel.filter(|_| measurements.open) {
             let mut panel = ui.new_child(
                 egui::UiBuilder::new()
@@ -1838,7 +2014,7 @@ impl Capture {
                         span.show(&mut panel, palette);
                     }
                 }
-                None => measurements.show(&mut panel, palette, &shown, most),
+                None => went = measurements.show(&mut panel, palette, &shown, most),
             }
         }
         #[cfg(feature = "figures")]
@@ -1853,6 +2029,9 @@ impl Capture {
             self.reads = read;
         }
         self.measurements = measurements;
+        if let Some(went) = went {
+            self.go_to_pair(went);
+        }
     }
 }
 

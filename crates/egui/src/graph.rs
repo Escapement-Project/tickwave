@@ -173,6 +173,8 @@ pub struct Graph<'a> {
     lit: Option<Range<i64>>,
     gutter: f32,
     probe: bool,
+    /// The answer holds the window's statistics (`window_statistics`).
+    measures_window: bool,
     flag_word: Option<&'a str>,
     cursors: Option<&'a mut Cursors>,
     wheel_after_press: bool,
@@ -296,6 +298,7 @@ impl<'a> Graph<'a> {
             lit: None,
             gutter: 0.0,
             probe: true,
+            measures_window: true,
             flag_word: None,
             cursors: None,
             wheel_after_press: false,
@@ -511,6 +514,14 @@ impl<'a> Graph<'a> {
     /// reading and no marks, gives no reading in `Graph::shown` and AccessKit none.
     pub fn probe(mut self, on: bool) -> Self {
         self.probe = on;
+        self
+    }
+
+    /// Whether each answer holds the statistics of the window drawn, before the selection's
+    /// (`Viewer::answer`); on by default. Turn it off where no panel shows them: a float channel's
+    /// take every sample of the window, so the whole capture is read as it opens.
+    pub fn window_statistics(mut self, on: bool) -> Self {
+        self.measures_window = on;
         self
     }
 
@@ -2829,6 +2840,7 @@ impl<'a> Graph<'a> {
                 .collect(),
             strip: first.map(|t| (t, columns)),
             fallbacks,
+            measures_window: self.measures_window,
             selection: self.state.selection.clone(),
             markers,
         }
@@ -3924,6 +3936,7 @@ mod wholes {
             flags: Vec::new(),
             strip: Some((V5, 64)),
             fallbacks: vec![(V3, 64), (POWER, 64)],
+            measures_window: true,
             selection: None,
             markers: MarkerQuery::default(),
         };

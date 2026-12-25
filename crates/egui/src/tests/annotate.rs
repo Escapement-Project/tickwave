@@ -19,7 +19,7 @@ struct Logged {
 }
 
 #[derive(Default)]
-struct Reads {
+pub(super) struct Reads {
     log: Mutex<Vec<u64>>,
     /// While Some, a read at an offset outside the set waits.
     hold: Mutex<Option<BTreeSet<u64>>>,
@@ -29,11 +29,11 @@ struct Reads {
 }
 
 impl Reads {
-    fn log(&self) -> Vec<u64> {
+    pub(super) fn log(&self) -> Vec<u64> {
         self.log.lock().unwrap().clone()
     }
 
-    fn clear(&self) {
+    pub(super) fn clear(&self) {
         self.log.lock().unwrap().clear();
     }
 
@@ -76,19 +76,10 @@ impl Drop for LetGo {
     }
 }
 
-/// A harness over `window` showing `file` through logged bytes, the lane of notes kept, its
-/// answer landed; and the reads, and the offsets opening the recording read.
-fn showing_logged(
-    file: Vec<u8>,
-    window: Range<i64>,
-) -> (Harness<'static, Host>, Arc<Reads>, BTreeSet<u64>) {
+/// `file` opened through logged bytes, and its reads.
+pub(super) fn logged(ctx: &egui::Context, file: Vec<u8>) -> (Viewer, Arc<Reads>) {
     let reads = Arc::new(Reads::default());
     let bytes: Arc<dyn Bytes> = Arc::new(Arc::<[u8]>::from(file));
-    let mut h = harness(ViewState {
-        window: Window::At(window.clone()),
-        ..ViewState::default()
-    });
-    h.state_mut().notes = Some(Notes::Always);
     let open = {
         let reads = Arc::clone(&reads);
         Box::new(move || {
@@ -98,7 +89,22 @@ fn showing_logged(
             }) as Arc<dyn Bytes>)
         })
     };
-    h.state_mut().viewer = Some(Viewer::with_opener(&h.ctx, open, 64 << 20).unwrap());
+    (Viewer::with_opener(ctx, open, 64 << 20).unwrap(), reads)
+}
+
+/// A harness over `window` showing `file` through logged bytes, the lane of notes kept, its
+/// answer landed; and the reads, and the offsets opening the recording read.
+fn showing_logged(
+    file: Vec<u8>,
+    window: Range<i64>,
+) -> (Harness<'static, Host>, Arc<Reads>, BTreeSet<u64>) {
+    let mut h = harness(ViewState {
+        window: Window::At(window.clone()),
+        ..ViewState::default()
+    });
+    h.state_mut().notes = Some(Notes::Always);
+    let (viewer, reads) = logged(&h.ctx, file);
+    h.state_mut().viewer = Some(viewer);
     let opening: BTreeSet<u64> = reads.log().into_iter().collect();
     answered(&mut h, window);
     (h, reads, opening)

@@ -855,7 +855,12 @@ fn a_channel_past_the_directory_threshold_gets_directory_pages() {
     p.extend_from_slice(&json);
     p.extend_from_slice(&payload[8 + hlen..]);
     let mut reheadered = file[..fat].to_vec();
-    record::write_footer(&mut reheadered, 0, &p);
+    record::write_footer(
+        &mut reheadered,
+        0,
+        &p,
+        escapement_tickwave_format::header::Preamble::stating(&[]),
+    );
     let Err(err) = Footer::parse_file(&reheadered) else {
         panic!("the top index refuses its depth")
     };
