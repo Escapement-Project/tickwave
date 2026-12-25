@@ -768,7 +768,7 @@ A VCD is what simulators and most waveform viewers read. A session is for PulseV
 Give `--channel` once for each channel you want, and `--window 376ms..390ms` for only a part.
 
 Your notes stay behind, and so do decoded items, units, and any channel worked out from others.
-sigrok calls every analog channel volts, so say it if yours aren't.
+sigrok calls every analog channel volts, so if yours is a current, tell whoever gets the file.
 
 ### What changes in a VCD
 
@@ -799,6 +799,9 @@ identify-swd.sr: 2 channels, 0.523583100 s, 26179155 samples at 50 MHz, 49 kB
 
 At a rate of your own, look at what it says it left out. A pulse shorter than the time between two
 samples can be gone.
+
+A session also can't say that something isn't known. Where samples were lost, a digital channel keeps
+the level it had, and an analog one is `nan`.
 
 ## Repairing a recording
 
