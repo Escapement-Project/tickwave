@@ -13,7 +13,7 @@ use std::sync::Arc;
 use eframe::egui;
 use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use escapement_tickwave_decode::recipe::Recipe;
-use escapement_tickwave_egui::panel::{Export, Panel};
+use escapement_tickwave_egui::panel::{Export, Panel, menu_item};
 use escapement_tickwave_egui::view::format::annotations;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
@@ -839,16 +839,13 @@ impl Capture {
                     (egui::Key::Home, Some(_)) => FIT_AROUND,
                     _ => words,
                 };
-                if ui
-                    .add(egui::Button::new(words).shortcut_text(shows))
-                    .clicked()
-                {
+                if menu_item(ui, true, egui::Button::new(words).shortcut_text(shows)) {
                     self.press = Some(key);
                 }
             }
             ui.separator();
             let picture = egui::Button::new("Save a picture…");
-            if ui.add_enabled(!self.nothing_shown(), picture).clicked() {
+            if menu_item(ui, !self.nothing_shown(), picture) {
                 self.picture = Picture::Asked;
             }
             ui.separator();

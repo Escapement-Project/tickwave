@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Analysis;
 use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::view::{Cache, Recording};
@@ -172,14 +173,14 @@ impl Decoding {
     pub(super) fn menu(&mut self, ui: &mut egui::Ui, source: &Source, viewed: &Viewed) {
         let start = match &mut self.decode {
             Some((decode, _)) if decode.failure().is_some() => {
-                ui.button("Start with no decoders").clicked()
+                menu_item(ui, true, egui::Button::new("Start with no decoders"))
             }
             Some((decode, state)) => {
                 decode.menu(ui, state);
                 false
             }
             // A decode of none, its dialog open on what can be added once it binds.
-            None if ui.button("Add decoder…").clicked() => {
+            None if menu_item(ui, true, egui::Button::new("Add decoder…")) => {
                 self.problem = None;
                 self.start(ui.ctx(), source, viewed, Recipe::default());
                 if let Some((_, state)) = &mut self.decode {

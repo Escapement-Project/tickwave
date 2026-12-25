@@ -48,6 +48,7 @@ use escapement_tickwave_desktop::{
     self as desktop, FaceChoice, KeptFace, Pending, Role, Stopped, picker,
 };
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
@@ -1394,11 +1395,12 @@ impl App {
                         // The web's split control, "Choose files ▾": the other ways to open.
                         ui.add_enabled_ui(idle, |ui| {
                             ui.menu_button("▾", |ui| {
-                                pressed.folder = ui.button("Open a folder…").clicked();
+                                pressed.folder =
+                                    menu_item(ui, true, egui::Button::new("Open a folder…"));
                                 let key = ctx.format_shortcut(&ADDRESS);
                                 let address =
                                     egui::Button::new("Open an address…").shortcut_text(key);
-                                pressed.address = ui.add(address).clicked();
+                                pressed.address = menu_item(ui, true, address);
                             })
                             .response
                             .on_hover_text("More ways to open");
@@ -1464,7 +1466,7 @@ impl App {
                     .accesskit_node_builder(add.id, |node| node.set_label(ADD));
                 pressed.0 = add.on_hover_text(ADD).clicked();
                 let more = ui.menu_button("▾", |ui| {
-                    pressed.1 = ui.button("Add an export's folder…").clicked();
+                    pressed.1 = menu_item(ui, true, egui::Button::new("Add an export's folder…"));
                 });
                 // Its own name, where Open's ▾ is ▾ alone.
                 ui.ctx()

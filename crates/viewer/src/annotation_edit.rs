@@ -12,6 +12,7 @@ use std::sync::Arc;
 use eframe::egui;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{Pending, Role, Stopped, picker, text};
+use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::panel::pick::{self, Choice, Pick};
 use escapement_tickwave_egui::view::readouts::{finest_step, format_interval};
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
@@ -1052,22 +1053,10 @@ impl Document {
                 .as_ref()
                 .is_some_and(|d| editable && d.is_timed());
             ui.menu_button("⋯", |ui| {
-                take = ui
-                    .add_enabled(takes, egui::Button::new("Take the selection"))
-                    .clicked();
-                name = ui
-                    .add_enabled(
-                        matches!(shows, Some(Shows::Generated(_))),
-                        egui::Button::new("Name it"),
-                    )
-                    .clicked();
-                if ui
-                    .add_enabled(
-                        matches!(shows, Some(Shows::Own(_))),
-                        egui::Button::new("Delete…"),
-                    )
-                    .clicked()
-                {
+                let mut item = |can, says: &str| menu_item(ui, can, egui::Button::new(says));
+                take = item(takes, "Take the selection");
+                name = item(matches!(shows, Some(Shows::Generated(_))), "Name it");
+                if item(matches!(shows, Some(Shows::Own(_))), "Delete…") {
                     self.confirm_remove = true;
                 }
             })

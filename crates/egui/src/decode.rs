@@ -16,7 +16,7 @@ use crate::graph::{
 };
 use crate::keyboard;
 use crate::palette::{Palette, mix};
-use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans, Tab};
+use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Spans, Tab, menu_item};
 use crate::state::Window;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
 use crate::viewer::{Fed, FoldPost, Viewer};
@@ -2197,14 +2197,14 @@ impl Decode {
         // What had the focus outside the menu as it opened: kept while the menu shows.
         let opener = state.opener(ui);
         state.dialog.menu = Some((ui.ctx().cumulative_pass_nr(), opener));
-        if ui.button("Add decoder…").clicked() {
+        if menu_item(ui, true, Button::new("Add decoder…")) {
             state.add_decoder(ui);
         }
         let words = match mine {
             true => "Use my settings",
             false => "Use the recording's settings",
         };
-        if ui.add_enabled(can, Button::new(words)).clicked() {
+        if menu_item(ui, can, Button::new(words)) {
             state.dialog.switch = Some(!mine);
             ui.ctx().request_repaint();
         }
@@ -2410,10 +2410,10 @@ fn name_controls(
     Popup::menu(&m).show(|ui| {
         let up = place.is_some_and(|k| k > 0);
         let down = place.is_some_and(|k| k + 1 < count);
-        if ui.add_enabled(up, Button::new("Move up")).clicked() {
+        if menu_item(ui, up, Button::new("Move up")) {
             asked = place.map(|k| Named::Move(k - 1));
         }
-        if ui.add_enabled(down, Button::new("Move down")).clicked() {
+        if menu_item(ui, down, Button::new("Move down")) {
             asked = place.map(|k| Named::Move(k + 1));
         }
         let remove = ui.button("Remove");
@@ -2422,6 +2422,7 @@ fn name_controls(
             .clicked()
         {
             asked = Some(Named::Remove);
+            ui.close();
         }
     });
     m.on_hover_text(format!("More for {label}"));

@@ -2144,6 +2144,22 @@ fn escape_in_the_panel_gives_the_plot_the_focus() {
         "the menu closed"
     );
     assert!(!plot(&h), "the menu alone");
+    // An item taken by the keys closes it too.
+    let more = (h.get_all_by_label("⋯"))
+        .find(|n| n.rect().left() >= panel.left())
+        .unwrap();
+    more.focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    h.get_by_label("Copy the rows").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(
+        h.query_by_label("Copy the rows").is_none(),
+        "the menu closed as the rows were copied"
+    );
 }
 
 /// The SWD fixture's items of `kind`, in order: each one's id and span.
@@ -4570,9 +4586,15 @@ fn the_dialog_gives_the_focus_back_to_what_opened_it() {
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(2);
-    h.get_by_label("Add decoder…").click();
+    h.get_by_label("Add decoder…").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
     h.run_steps(super::DIALOG_STEPS);
     h.get_by_label("Add decoder");
+    assert!(
+        h.query_by_label("Add decoder…").is_none(),
+        "the menu closed"
+    );
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
     assert!(h.query_by_label("Add decoder").is_none(), "closed");
