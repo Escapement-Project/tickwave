@@ -38,6 +38,9 @@ export const recordingAbout = (analog: boolean, unit: string | null) => (analog 
 /** The files and signals the reader left out, each with why; empty where it left none. */
 export const leftOut = (skipped: readonly (readonly [string, string])[]) => (skipped.length ? `Left out: ${skipped.map(([name, why]) => `${name}: ${why}`).join("; ")}.` : "");
 
+/** `skipped` as a merge says it of the capture `input`, each by its name there. */
+export const skippedIn = (skipped: readonly (readonly [string, string])[], input: string) => skipped.map(([name, why]) => [`${name} in ${input}`, why] as const);
+
 /** A capture with nothing to take. */
 export const noChannels = (name: string) => `${name} has no channels tickwave can take.`;
 

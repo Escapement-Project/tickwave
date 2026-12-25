@@ -179,6 +179,31 @@ fn a_capture_added_converts_whole_first() {
     );
 }
 
+/// What an added capture's reader left out is in the merge's list, by the capture's name.
+#[test]
+fn a_merge_lists_what_an_added_capture_left_out() {
+    let ctx = desktop_context();
+    ctx.enable_accesskit();
+    let dir = tempfile::tempdir().unwrap();
+    let table = dir.path().join("scope.csv");
+    let rows = "Time [s],A,D\n0,1.5,0\n1,2.5,1\n5,1.5,1\n9,2.5,0\n";
+    std::fs::write(&table, rows).unwrap();
+    let mut app = showing(&ctx, &crate::testing::fixture("middle-gap.tickwave"));
+    app.add(&ctx, vec![table], None);
+    settled(&mut app, &ctx, "the merge");
+    assert_eq!(app.error, None);
+    let out = frame(&mut app, &ctx, vec![], false, None);
+    let nodes = crate::testing::nodes_of(&out);
+    out.drop_without_applying_deltas();
+    let left = "Left out: A in scope.csv: its samples do not lie evenly in time, and an analog \
+                channel's have to.";
+    let labels: Vec<&str> = nodes.iter().map(|n| n.label.as_str()).collect();
+    assert!(
+        nodes.iter().any(|n| n.label == left || n.value == left),
+        "{labels:?}"
+    );
+}
+
 /// The recording at `path`, one digital channel `length` ticks long at `rate` ticks a second.
 pub(super) fn ticking(path: &Path, rate: u64, length: i64) {
     let timebase = Ratio::integer(rate).unwrap();
@@ -222,6 +247,7 @@ fn what_cant_be_added_says_why() {
         "empty.vcd",
         "$timescale 1ns $end\n$scope module top $end\n$upscope $end\n$enddefinitions $end\n#0\n",
     );
+    let uneven = file("uneven.csv", "Time [s],A\n0,1.5\n1,2.5\n5,1.5\n9,2.5\n");
     let unread = file("unread.tickwave", "not a recording");
     let notes = file("notes.txt", "");
     let sidecar = file("a.annotations.toml", "");
@@ -252,6 +278,13 @@ fn what_cant_be_added_says_why() {
             &fixture,
             vec![empty],
             "empty.vcd has no channels tickwave can take.".into(),
+        ),
+        (
+            &fixture,
+            vec![uneven],
+            "uneven.csv has no channels tickwave can take. Left out: A: its samples do not lie \
+             evenly in time"
+                .into(),
         ),
         (&fixture, vec![unread], "That can't be added: ".into()),
         (

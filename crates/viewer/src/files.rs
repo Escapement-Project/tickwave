@@ -70,7 +70,7 @@ fn recording(name: &str) -> bool {
     ends(name, &[".tickwave"])
 }
 
-fn sidecar(name: &str) -> bool {
+pub fn sidecar(name: &str) -> bool {
     ends(name, &[".toml", ".jsonl"])
 }
 

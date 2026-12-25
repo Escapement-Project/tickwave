@@ -209,6 +209,25 @@ test("a capture left alone by Remove doesn't take the notes of the one removed",
   await expect(page.locator("#problem")).toBeHidden();
 });
 
+test("a capture added says what its reader left out, by the capture's name, and one with nothing to take says why", async ({ page }) => {
+  const dir = scratch("tickwave-merge-csv-");
+  const table = (name: string, rows: string) => {
+    writeFileSync(join(dir, name), `Time [s],A,D\n${rows}`);
+    return join(dir, name);
+  };
+  await page.goto("/dist/site/open.html");
+  await page.locator("#files").setInputFiles(join(FIXTURES, "middle-gap.tickwave"));
+  await expect(page.locator("#adding")).toBeVisible();
+  await page.locator("#add-files").setInputFiles(table("uneven.csv", "0,1.5,\n1,2.5,\n5,1.5,\n9,2.5,\n"));
+  const problem = page.locator("#problem");
+  await expect(problem).toContainText("uneven.csv has no channels tickwave can take.");
+  await expect(problem).toContainText("A: its samples do not lie evenly in time");
+  await expect(page.locator("#channels tr.input")).toHaveCount(0);
+  await page.locator("#add-files").setInputFiles(table("scope.csv", "0,1.5,0\n1,2.5,1\n5,1.5,1\n9,2.5,0\n"));
+  await expect(page.locator("#channels tr.input")).toHaveCount(2, { timeout: 30_000 });
+  await expect(page.locator("#skipped")).toHaveText("Left out: A in scope.csv: its samples do not lie evenly in time, and an analog channel's have to.");
+});
+
 /** The pointer's reading over `grip`'s row at merged tick `t`, its lines joined by newlines. */
 async function readingAt(page: Page, view: Locator, grip: Locator, t: number): Promise<string> {
   // In the window's middle: at its edge the row can lie under the header and the stuck toolbar.

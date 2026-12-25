@@ -14,6 +14,9 @@ Both viewers open CSV files. Choose or drop one, and it converts first, as a VCD
 that can't be read says which row and column stopped it, and the list of channels names each column
 left out, with why.
 
+In both viewers, what was left out of a capture shows above its list of channels, where it came
+after them, and a capture you add to a merge says what was left out of it too.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,

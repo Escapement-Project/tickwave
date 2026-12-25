@@ -56,7 +56,8 @@
       "rows": [
         {"fn":"left_out","args":{"skipped":[]},"expect":"","note":"Nothing left out: nothing said."},
         {"fn":"left_out","args":{"skipped":[["notes.bin","not a Saleae binary export"]]},"expect":"Left out: notes.bin: not a Saleae binary export.","note":"One, with why."},
-        {"fn":"left_out","args":{"skipped":[["D2","disabled"],["top.str","a string signal"]]},"expect":"Left out: D2: disabled; top.str: a string signal.","note":"Several, set off by semicolons."}
+        {"fn":"left_out","args":{"skipped":[["D2","disabled"],["top.str","a string signal"]]},"expect":"Left out: D2: disabled; top.str: a string signal.","note":"Several, set off by semicolons."},
+        {"fn":"skipped_in","args":{"skipped":[["VBUS","never given a value"]],"input":"scope.csv"},"expect":[["VBUS in scope.csv","never given a value"]],"note":"In a merge, by the capture it is in."}
       ]
     },
     {

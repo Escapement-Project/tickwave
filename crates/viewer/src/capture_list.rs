@@ -30,7 +30,7 @@ use crate::capture::Capture;
 use crate::capture_words::{
     SELECT_FIRST, Trimmed, Unreadable, align_label, bad_time, capture_facts, channel_about,
     left_out, merging_facts, merging_heading, meta_of, not_merged, recording_about, remove_label,
-    setting_time, stored, taken_problem, ticks_of, time_of, took, trimmed,
+    setting_time, skipped_in, stored, taken_problem, ticks_of, time_of, took, trimmed,
 };
 use crate::carry::Kept;
 use crate::convert::{Converting, Progress};
@@ -354,9 +354,7 @@ impl Shaping {
             .map(|c| c.name.as_str())
             .collect();
         let facts = capture_facts(first.kind, described.channels.len(), &unitless);
-        let skipped: Vec<(String, String)> = (described.skipped.iter())
-            .map(|s| (s.name.clone(), s.reason.clone()))
-            .collect();
+        let skipped = skipped(described);
         let defaults = Settings::default();
         let (codes, size, seconds) = &first.found;
         // The first conversion takes every channel under its own name, in the capture's order.
@@ -507,6 +505,10 @@ impl Shaping {
                 unreadable: false,
             })
             .collect();
+        let skipped: Vec<(String, String)> = (inputs.iter())
+            .filter_map(|i| Some((i, i.capture.as_ref()?)))
+            .flat_map(|(i, first)| skipped_in(&skipped(&first.described), &i.name))
+            .collect();
         let defaults = Settings::default();
         Self {
             name: merging_heading(inputs.len()),
@@ -514,7 +516,7 @@ impl Shaping {
             taken: String::new(),
             setup: None,
             rows,
-            left_out: String::new(),
+            left_out: left_out(&skipped),
             rate_missing: false,
             rate: String::new(),
             title: String::new(),
@@ -1277,9 +1279,9 @@ impl Shaping {
         }
     }
 
-    /// The list under the view: the capture's name and what it offers, Take none or Take all, a
-    /// row a channel (Take, In the capture, Name, an analog channel's Unit, and Time, which opens
-    /// the channel's move and trim under it), what the reader left out, the rate where the capture
+    /// The list under the view: the capture's name, what it offers and what the reader left out,
+    /// Take none or Take all, a row a channel (Take, In the capture, Name, an analog channel's
+    /// Unit, and Time, which opens the channel's move and trim under it), the rate where the capture
     /// records none, Title, and Encoding's level, block size and metadata. A merge's has its own
     /// heading and facts, its rows under a head row a recording, which gives its name, Aligned by
     /// and Remove, In its recording for In the capture, and the merge note after its rows. A
@@ -1326,6 +1328,10 @@ impl Shaping {
         ui.label(egui::RichText::new(&self.name).strong());
         let facts = ui.add(egui::Label::new(&self.facts).wrap());
         live(ui, facts.id);
+        if !self.left_out.is_empty() {
+            let left = ui.add(egui::Label::new(egui::RichText::new(&self.left_out).weak()).wrap());
+            live(ui, left.id);
+        }
         if !self.taken.is_empty() {
             let taken = ui.add(egui::Label::new(&self.taken).wrap());
             live(ui, taken.id);
@@ -1428,10 +1434,6 @@ impl Shaping {
                     Err(why) => self.deriving.problem = Some(why),
                 }
             }
-        }
-        if !self.left_out.is_empty() {
-            let left = ui.add(egui::Label::new(egui::RichText::new(&self.left_out).weak()).wrap());
-            live(ui, left.id);
         }
         if self.rate_missing {
             ui.add_space(8.0);
@@ -1643,6 +1645,13 @@ impl Saved {
         let line = Line::Facts(&self.took, &self.stored, self.carried.as_deref());
         bar(ui, recording, Place::ShapeAgain, false, line)
     }
+}
+
+/// What the capture's reader left out, each with why, in the form its words take it.
+fn skipped(described: &Described) -> Vec<(String, String)> {
+    (described.skipped.iter())
+        .map(|s| (s.name.clone(), s.reason.clone()))
+        .collect()
 }
 
 /// The capture bar under the toolbar, as wide a place for Save as its widest words, Save

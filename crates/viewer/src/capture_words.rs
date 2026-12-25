@@ -97,6 +97,13 @@ pub fn left_out(skipped: &[(String, String)]) -> String {
     format!("Left out: {}.", each.join("; "))
 }
 
+/// `skipped` as a merge says it of the capture `input`, each by its name there.
+pub fn skipped_in(skipped: &[(String, String)], input: &str) -> Vec<(String, String)> {
+    (skipped.iter())
+        .map(|(name, why)| (format!("{name} in {input}"), why.clone()))
+        .collect()
+}
+
 /// A capture with nothing to take.
 pub fn no_channels(name: &str) -> String {
     format!("{name} has no channels tickwave can take.")
@@ -513,6 +520,12 @@ mod tests {
                             .map(|(n, why)| (n, why.as_str().unwrap().to_owned()))
                             .collect();
                         left_out(&skipped).into()
+                    }
+                    "skipped_in" => {
+                        let skipped: Vec<(String, String)> = (pairs("skipped").into_iter())
+                            .map(|(n, why)| (n, why.as_str().unwrap().to_owned()))
+                            .collect();
+                        serde_json::json!(skipped_in(&skipped, s("input")))
                     }
                     "no_channels" => no_channels(s("name")).into(),
                     "unread" => unread(kind(&a["kind"]), s("file"), s("message")).into(),
