@@ -471,8 +471,9 @@ their own.
 
 To find something in the capture, type what its items say in the Find box. The List then shows each
 place that says so, wherever the view is, and the line over the rows counts them as the decoder reads
-on. You can type part of a label, or a value: `0x1A 0x20` finds a 0x1A with a 0x20 right after it on
-the same row of the track, and `"login"`, in quotes, finds the five bytes that spell it. If the List
+on. You can type the start of a word, or a value: `0x1A 0x20` finds a 0x1A with a 0x20 right after it
+on the same row of the track, and `"login"`, in quotes, finds the five bytes that spell it. A label
+copied from the List, such as `Write 0x1A, 3 bytes`, finds the rows that say just that. If the List
 shows a span, it looks in that span alone, and Kinds narrows what it found. It stops at the first
 10,000. Escape empties the box, and the List goes back to what it showed.
 

@@ -22,23 +22,32 @@ const SHOWN_AT_MOST: usize = 8;
 
 /// What a reader typed: words split at spaces, and each character of a quoted text by itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Query(Vec<Word>);
+pub struct Query {
+    words: Vec<Word>,
+    /// Bit `n` says that no item may take only the first `n` words: punctuation keeps word `n` with
+    /// the one before it.
+    within: u32,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Word {
     /// Digits after `0x`, lower case and without leading zeros: it matches a value alone, however
     /// many digits that's written with.
     Hex(String),
-    /// Lower case: it matches a word that holds it.
+    /// Lower case: it matches a word it begins, or a part of one after its punctuation ("reset"
+    /// in "test-logic-reset"), and any digits of a hex value.
     Part(String),
     /// A byte of quoted text.
     Byte(u8),
 }
 
+/// The punctuation that ends a word of a label.
+const ENDS: &str = ",;:()";
+
 /// The words of a label or of what a reader typed, so a label pasted finds what it heads: lower
 /// case, without the spaces and the punctuation between them.
 fn words(text: &str) -> impl Iterator<Item = String> {
-    let ends = |c: char| c.is_whitespace() || ",;:()".contains(c);
+    let ends = |c: char| c.is_whitespace() || ENDS.contains(c);
     let of = text.split(ends).filter(|w| !w.is_empty());
     of.map(str::to_lowercase)
 }
@@ -54,19 +63,63 @@ impl Query {
     /// The query `typed` spells; None where it holds no word.
     pub fn parse(typed: &str) -> Option<Self> {
         let mut query = vec![];
+        let mut within = 0;
         // A quote left open runs to the end, as one is while it's being typed.
         for (k, part) in typed.split('"').enumerate() {
-            match k % 2 {
-                0 => query.extend(words(part).map(|w| match hex(&w) {
+            if k % 2 == 1 {
+                query.extend(part.bytes().map(Word::Byte));
+                continue;
+            }
+            // Split at each mark, which keeps the words either side of it to one item.
+            for (n, piece) in part.split(|c| ENDS.contains(c)).enumerate() {
+                let before = query.len();
+                query.extend(words(piece).map(|w| match hex(&w) {
                     Some(d) => Word::Hex(d.to_owned()),
                     None => Word::Part(w),
-                })),
-                _ => query.extend(part.bytes().map(Word::Byte)),
+                }));
+                if n > 0 {
+                    within |= joined(&query, before, within);
+                }
             }
         }
         query.truncate(WORDS_AT_MOST);
-        (!query.is_empty()).then_some(Self(query))
+        (!query.is_empty()).then_some(Self {
+            words: query,
+            within,
+        })
     }
+}
+
+/// The places within one item that a mark before word `at` of `query` makes, `within` holding those
+/// of the marks before it: there, and back to the word that begins what the item says, as "Write"
+/// does in "Write 0x1A, ACK". The word after an earlier mark ends another item's, as the first ACK
+/// in "0x50, ACK 0x1A, ACK", unless it counts the next, as in "0x1A, 3 bytes, NACK". None between
+/// two hex values, which a mark lists.
+fn joined(query: &[Word], at: usize, within: u32) -> u32 {
+    let is_hex = |k: usize| matches!(query.get(k), Some(Word::Hex(_)));
+    if at == 0 || at >= query.len().min(WORDS_AT_MOST) || (is_hex(at - 1) && is_hex(at)) {
+        return 0;
+    }
+    let mut places = 1 << at;
+    let mut k = at - 1;
+    while k > 0 {
+        let Word::Part(before) = &query[k - 1] else {
+            break;
+        };
+        if within >> (k - 1) & 1 == 1 && !before.starts_with(|c: char| c.is_ascii_digit()) {
+            break;
+        }
+        places |= 1 << k;
+        k -= 1;
+    }
+    places
+}
+
+/// Whether `part` begins `word`, or a part of it after its punctuation; or is among the digits of a
+/// hex value.
+fn begins(word: &str, part: &str) -> bool {
+    hex(word).is_some_and(|digits| digits.contains(part))
+        || (word.match_indices(part)).any(|(at, _)| !word[..at].ends_with(char::is_alphanumeric))
 }
 
 /// What an item says, as a query reads it.
@@ -107,7 +160,7 @@ impl Said {
         (query.iter())
             .take_while(|q| match q {
                 Word::Hex(d) => words.any(|w| hex(w) == Some(d)),
-                Word::Part(p) => words.any(|w| w.contains(p.as_str())),
+                Word::Part(p) => words.any(|w| begins(w, p)),
                 // The bytes of a text stand side by side.
                 Word::Byte(b) => {
                     let at = match in_text {
@@ -204,7 +257,7 @@ impl Finder {
     ) {
         let label = text::heading(schema, labels, items, item);
         let said = said(schema, item, &label);
-        let query = &self.query.0[..];
+        let (query, within) = (&self.query.words[..], self.query.within);
         let row = schema.kind(item.id.kind).map_or(0, |k| k.row);
         let row = self.rows.entry(row).or_default();
         if row.parent != item.parent {
@@ -246,6 +299,7 @@ impl Finder {
                 let takes = said.takes(&query[n..]);
                 taken |= ((1u32 << takes) - 1) << (n + 1);
             }
+            taken &= !within;
             b.taken = taken;
             b.of.end = item.end;
             b.of.marked |= condition(item);
@@ -410,6 +464,37 @@ mod tests {
         assert_eq!(starts(&bus, "ack 0x50"), [] as [Tick; 0]);
         // A label as it is shown.
         assert_eq!(starts(&bus, "Write 0x50, ACK"), [101]);
+        // Commas between bytes list them.
+        assert_eq!(starts(&bus, "0x20, 0x20, 0x13"), [110]);
+    }
+
+    /// Punctuation keeps the words around it to one item, so a label pasted from the List finds
+    /// that label, and none that two neighbours spell between them.
+    #[test]
+    fn a_label_typed_with_its_punctuation_matches_one_item() {
+        let within = |typed| Query::parse(typed).unwrap().within;
+        assert_eq!(within("Read 0x1A, 3 bytes, NACK"), 0b11110);
+        assert_eq!(within("0x1A 0x20, 0x30"), 0);
+        let (word, name) = (|value| Value::Word { value, bits: 8 }, |n| Value::Name(n));
+        let rows: Vec<Item> = [
+            (false, 0x1a, 1),
+            (false, 0x50, 0),
+            (true, 0x1a, 0),
+            (false, 0x1a, 0),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(k, &(reads, address, ack))| {
+            let of = [name(u16::from(reads)), word(address), name(ack)];
+            item(ADDRESS, k as Tick * 100, None, &of)
+        })
+        .collect();
+        assert_eq!(starts(&rows, "Write 0x1A, ACK"), [300]);
+        assert_eq!(starts(&rows, "write 0x1a: ack"), [300]);
+        assert_eq!(starts(&rows, "Write 0x1A, ACK Write"), [] as [Tick; 0]);
+        // Without it, neighbours may share the words.
+        assert_eq!(starts(&rows, "Write 0x1A ACK"), [0, 100, 300]);
+        assert_eq!(starts(&rows, "0x50, ACK 0x1A, ACK"), [100]);
     }
 
     /// An item takes as few of the words as leaves the rest to those after it: here the address
@@ -494,6 +579,9 @@ mod tests {
         assert_eq!(starts(&bus, "REA"), [100, 101]);
         // An acknowledge, and 0xAC.
         assert_eq!(starts(&bus, "ac").len(), 5);
+        // A word from its start, or from that of a part of it.
+        assert!(begins("test-logic-reset", "reset") && begins("nack", "nac"));
+        assert!(!begins("nack", "ack"));
     }
 
     /// Quoted text is its characters, a byte each, one after another.

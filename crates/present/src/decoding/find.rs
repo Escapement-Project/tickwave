@@ -13,6 +13,9 @@ use crate::find::{FOUND_AT_MOST, Finder, Match, Query};
 use escapement_tickwave_decode::{Id, Item, KindId, Span, StoppedAt, grouped};
 use escapement_tickwave_view::readouts::format_interval;
 
+/// What to type, where a find has found nothing.
+const FIND_HOW: &str = "Type what a row says. 0x1A 0x20 finds one after the other, and \"login\", in quotes, finds text.";
+
 /// A find under way, or done.
 pub struct Finding {
     lane: usize,
@@ -284,11 +287,13 @@ impl Running {
     }
 
     /// Why the find looked no further than `find_line` says, where it fell short of its span's
-    /// end: a piece failed to derive, or the lane's decoder stopped.
+    /// end: a piece failed to derive, or the lane's decoder stopped. Or what to type, where it
+    /// looked through it all and found nothing.
     pub fn find_short(&self) -> Option<String> {
         let f = self.finding.as_ref()?;
         let stop = self.find_stop(f).map(|s| self.stop_says(f.lane, s));
-        stop.or(f.failed.clone())
+        let nothing = || (f.over() && f.finder.found().is_empty()).then(|| FIND_HOW.to_owned());
+        stop.or(f.failed.clone()).or_else(nothing)
     }
 
     /// Where the decoder of find `f`'s lane stopped, once the find has come past there.
@@ -609,10 +614,15 @@ mod tests {
             said("gone", 0..9_000).last().unwrap(),
             "None found in the span"
         );
+        assert_eq!(r.find_short().as_deref(), Some(FIND_HOW));
         let transfer = r.lanes[0].schema.kind_id("transfer").unwrap();
         r.find_matches(0, all, query("read"), Labels::default())
             .unwrap();
-        found(&mut r, |_| ());
+        found(&mut r, |r| {
+            let none = r.finding().unwrap().finder.found().is_empty();
+            assert!(!none || r.find_short().is_none(), "still looking");
+        });
+        assert_eq!(r.find_short(), None);
         let f = r.finding().unwrap();
         assert_eq!(f.rows(&[transfer], false), [] as [&Match; 0]);
         assert_eq!(f.rows(&[], true), [] as [&Match; 0]);
