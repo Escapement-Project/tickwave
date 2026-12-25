@@ -6,7 +6,7 @@ use crate::{
         run::{Batch, Feed, ItemRun, OnEdges, OnFrames, OnItems, Reads, Step},
         *,
     },
-    host::Bound,
+    host::{Bound, Window},
     output::{CutBy, Element, FieldId, Id, KindId, LinkId, Ref, Role, SeqId, Span, Status, Tick},
     schema::{Definition, InputId, Schema},
 };
@@ -27,6 +27,18 @@ pub struct Stretch {
     pub levels: u64,
     /// Each a tick, a line and its level from there, in the order an edge takes them.
     pub changes: Vec<(Tick, u8, bool)>,
+}
+
+impl Stretch {
+    /// Its edges, of so many lines.
+    pub fn edges(&self, lines: usize) -> Vec<Edge> {
+        let level = |line| Some(self.levels >> line & 1 == 1);
+        let mut w = Window::new(self.end, (0..lines).map(level));
+        for &(at, line, level) in &self.changes {
+            w.change(at, line, level);
+        }
+        w.edges().to_vec()
+    }
 }
 
 /// One stretch from 0 to `end`.
@@ -299,6 +311,7 @@ fn go(make: Make<'_>, lines: &Lines, how: Ways, mut up: Option<&mut Stacked>) ->
     let (mut floor, mut begun) = (Tick::MIN, None);
     for s in &lines.stretches {
         fed.begin(s.start, s.levels);
+        let edges = s.edges(lines.lines);
         let (mut next, mut ended, mut saved) = (0, false, (s.start, 0));
         for steps in 0.. {
             assert!(steps < 3_000_000, "it never ends");
@@ -339,7 +352,7 @@ fn go(make: Make<'_>, lines: &Lines, how: Ways, mut up: Option<&mut Stacked>) ->
                         let goes_on = (at, ran.told.len()) > saved;
                         if goes_on {
                             (fed, saved) = (other, (at, ran.told.len()));
-                            next = s.changes.partition_point(|c| c.0 < at);
+                            next = edges.partition_point(|e| e.at < at);
                         }
                         if let Some(up) = &mut up {
                             let mut bytes = vec![];
@@ -353,7 +366,7 @@ fn go(make: Make<'_>, lines: &Lines, how: Ways, mut up: Option<&mut Stacked>) ->
                             continue;
                         }
                     }
-                    ended = give(&mut fed, lines, s, &mut next, how.creep);
+                    ended = give(&mut fed, lines, s, &edges, &mut next, how.creep);
                 }
             }
         }
@@ -361,20 +374,26 @@ fn go(make: Make<'_>, lines: &Lines, how: Ways, mut up: Option<&mut Stacked>) ->
     ran
 }
 
-/// Gives `fed` as much of the stretch as it wants, from change `next`. Whether that ends it.
-fn give(fed: &mut Feed, lines: &Lines, s: &Stretch, next: &mut usize, creep: Option<Tick>) -> bool {
+/// Gives `fed` as much of the stretch as it wants, from edge `next`. Whether that ends it.
+fn give(
+    fed: &mut Feed,
+    lines: &Lines,
+    s: &Stretch,
+    edges: &[Edge],
+    next: &mut usize,
+    creep: Option<Tick>,
+) -> bool {
     let (from, most) = fed.wants();
     let upto = creep.map_or(s.end, |c| s.end.min(from + c));
-    let (mut given, mut last) = (0, None);
-    while let Some(&(at, line, level)) = s.changes.get(*next)
-        && at < upto
-        && (given < most || last == Some(at))
-    {
-        fed.changes([(at, line, level)]);
-        (given, last) = (given + 1, Some(at));
-        *next += 1;
-    }
-    let known = s.changes.get(*next).map_or(upto, |c| upto.min(c.0));
+    let rest = &edges[*next..];
+    // As many as it wants, and the rest of the last one's tick.
+    let last = rest.get(..most).unwrap_or(rest).last();
+    let given = last.map_or(0, |last| {
+        rest.partition_point(|e| e.at < upto && e.at <= last.at)
+    });
+    fed.edges(&rest[..given]);
+    *next += given;
+    let known = edges.get(*next).map_or(upto, |e| upto.min(e.at));
     fed.known(known);
     if known < s.end {
         return false;

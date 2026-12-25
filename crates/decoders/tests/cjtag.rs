@@ -39,7 +39,7 @@ fn run(w: Wires) -> (Host, [AnalysisId; 2]) {
     run_few(w, usize::MAX)
 }
 
-/// `run`, with reads of at most `most` ticks of observations.
+/// `run`, with reads of at most `most` ticks.
 fn run_few(w: Wires, most: usize) -> (Host, [AnalysisId; 2]) {
     let (mut h, a) = host(Few { of: w, most }, None, &[cjtag::assume_qualified(true)]);
     finish(&mut h, a);

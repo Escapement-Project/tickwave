@@ -6,9 +6,9 @@
 use escapement_tickwave_decode::{
     AnalysisId, BindError, Binding, Bound, Cut, Definition, Edge, EdgeDecoder, Element,
     ElementType, Factory, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, KindDecl,
-    KindId, LinkDecl, LinkTo, Mode, Observed, Out, Ref, Schema, SeqId, Setting, SettingDecl,
-    SettingId, Source, SourceError, Span, StackedDecoder, Status, Tick, TickLength, UpstreamDecl,
-    Val, Window, field, name, seq,
+    KindId, LinkDecl, LinkTo, Mode, Out, Ref, Schema, SeqId, Setting, SettingDecl, SettingId,
+    Source, SourceError, Span, StackedDecoder, Status, Tick, TickLength, UpstreamDecl, Val, Window,
+    field, name, seq,
 };
 use std::sync::Arc;
 
@@ -70,8 +70,8 @@ impl Default for Nothing {
 }
 
 impl Source for Nothing {
-    fn window(&mut self, from: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
-        Ok(Window::new(from, upto))
+    fn window(&mut self, _: Tick, upto: Tick, _: usize) -> Result<Window, SourceError> {
+        Ok(Window::new(upto, self.0.iter().map(|_| None)))
     }
 
     fn binding(&self) -> Binding {
@@ -209,25 +209,21 @@ pub struct Line {
 }
 
 impl Line {
-    fn level_at(&self, t: Tick) -> Option<bool> {
+    pub fn level_at(&self, t: Tick) -> Option<bool> {
         if self.gaps.iter().any(|g| g.start <= t && t < g.end) || t >= self.end {
             return None;
         }
         let n = self.edges.partition_point(|&e| e <= t);
         Some(self.initial ^ (n % 2 == 1))
     }
-}
 
-impl Source for Line {
-    fn window(&mut self, from: Tick, mut upto: Tick, most: usize) -> Result<Window, SourceError> {
-        let mut events = vec![Observed::Start {
-            port: 0,
-            level: self.level_at(from.max(0)),
-        }];
+    /// What it does in `from..upto`, for `tell`.
+    pub fn points(&self, from: Tick, upto: Tick) -> Vec<Point> {
         let mut points = vec![];
-        for &e in &self.edges {
+        for (k, &e) in self.edges.iter().enumerate() {
             if from <= e && e < upto {
-                points.push((e, 1, self.level_at(e)));
+                let known = self.level_at(e).is_some();
+                points.push((e, 1, known.then_some(self.initial ^ (k % 2 == 0))));
             }
         }
         for g in &self.gaps {
@@ -241,20 +237,34 @@ impl Source for Line {
         if from <= self.end && self.end < upto {
             points.push((self.end, 0, None));
         }
-        points.sort();
+        points.sort_by_key(|&(at, what, _)| (at, what));
+        points
+    }
+}
+
+/// A tick, what a line does there (0 is lost, 1 changes, 2 is found), and its level after that.
+pub type Point = (Tick, u8, Option<bool>);
+
+/// Tells `w` what `port` does.
+pub fn tell(w: &mut Window, port: u8, (at, what, level): Point) {
+    match (what, level) {
+        (1, Some(level)) => w.change(at, port, level),
+        (2, Some(level)) => w.found(at, port, level),
+        _ => w.lost(at, port),
+    }
+}
+
+impl Source for Line {
+    fn window(&mut self, from: Tick, mut upto: Tick, most: usize) -> Result<Window, SourceError> {
+        let mut points = self.points(from, upto);
         if let Some(t) = cut_at(&points, |p| p.0, most) {
             points.retain(|p| p.0 < t);
             upto = t;
         }
-        for (at, what, level) in points {
-            events.push(match (what, level) {
-                (1, Some(level)) => Observed::Edge { at, port: 0, level },
-                (2, Some(level)) => Observed::Known { at, port: 0, level },
-                _ => Observed::Unknown { at, port: 0 },
-            });
+        let mut w = Window::new(upto, [self.level_at(from.saturating_sub(1))]);
+        for point in points {
+            tell(&mut w, 0, point);
         }
-        let mut w = Window::new(from, upto);
-        w.events = events;
         w.end = (self.end < upto).then_some(self.end);
         Ok(w)
     }
@@ -289,7 +299,7 @@ pub fn cut_at<T>(points: &[T], tick: impl Fn(&T) -> Tick, most: usize) -> Option
     None
 }
 
-/// `.0`, read so many ticks of observations at a time.
+/// `.0`, read so many ticks at a time.
 #[derive(Clone)]
 pub struct Few(pub Line, pub usize);
 

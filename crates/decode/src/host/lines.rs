@@ -1,10 +1,10 @@
-//! A wire decoder's input from windows of observations: stretches in which every line is known, and
-//! what lies between them.
+//! A wire decoder's input from its source's windows: stretches in which every line is known, and what
+//! lies between them.
 
-use super::{Observed, Window};
+use super::window::{Known, Seam, Window};
 use crate::{
     contract::{
-        Broke, Cut,
+        Broke, Cut, LINES_AT_MOST, Levels,
         run::{Batch, Feed, Step, WireRun},
     },
     output::{CutBy, Span, Tick},
@@ -37,12 +37,15 @@ pub(super) enum Fed {
 
 pub(super) struct Lines {
     feed: Feed,
-    /// Out of a stretch, each line's level, None where it isn't known.
-    levels: Vec<Option<bool>>,
+    /// The lines that have a channel. Any other reads low all through.
+    bound: Levels,
+    /// The lines known, out of a stretch. In one it says nothing: the feed has their levels.
+    known: Known,
     place: Place,
-    /// What was read and not yet taken: the window, and the next of its observations.
+    /// What was read and not yet taken: the window, and the next of its edges and of its seams.
     window: Window,
-    next: usize,
+    edge: usize,
+    seam: usize,
     /// How far the input is read.
     reached: Tick,
     /// Input passed over whole, of a tick with more edges than a frame may hold.
@@ -60,39 +63,18 @@ enum Place {
     Ended,
 }
 
-fn change(e: &Observed) -> Option<(Tick, u8, bool)> {
-    match *e {
-        Observed::Edge { at, port, level } => Some((at, port, level)),
-        _ => None,
-    }
-}
-
-/// The levels as the feed has them, the first line's in the lowest bit.
-fn levels(of: &[Option<bool>]) -> u64 {
-    let level = |(line, l): (usize, &Option<bool>)| u64::from(*l == Some(true)) << line;
-    of.iter().enumerate().map(level).sum()
-}
-
-/// Turns the lines of `levels` that are known as `changes` has them.
-fn turn(levels: &mut [Option<bool>], changes: impl Iterator<Item = (Tick, u8, bool)>) {
-    for (_, port, level) in changes {
-        if let Some(l @ Some(_)) = levels.get_mut(usize::from(port)) {
-            *l = Some(level);
-        }
-    }
-}
-
 impl Lines {
-    /// `run`'s input from `from`. `bound` says which of its lines have a channel: any other reads
-    /// low all through.
-    pub fn new(run: Box<dyn WireRun>, bound: impl Iterator<Item = bool>, from: Tick) -> Self {
-        let levels: Vec<Option<bool>> = bound.map(|b| (!b).then_some(false)).collect();
+    /// `run`'s input from `from`. `bound` says which of its lines have a channel.
+    pub fn new(run: Box<dyn WireRun>, bound: &[bool], from: Tick) -> Self {
+        let line = |(line, &b)| Levels::from(b) << line;
         Self {
-            feed: Feed::new(run, levels.len()),
-            levels,
+            feed: Feed::new(run, bound.len()),
+            bound: (0..LINES_AT_MOST).zip(bound).map(line).sum(),
+            known: Known::default(),
             place: Place::Start(from),
             window: Window::default(),
-            next: 0,
+            edge: 0,
+            seam: 0,
             reached: from,
             passed: None,
         }
@@ -110,9 +92,10 @@ impl Lines {
     pub fn taken(&self) -> Tick {
         match self.place {
             Place::Known => self.feed.at(),
+            // The edges before the next seam are taken with whatever came before them.
             _ => {
-                let next = self.window.events.get(self.next).and_then(Observed::at);
-                next.unwrap_or(self.reached)
+                let seam = self.window.seams.get(self.seam);
+                seam.map_or(self.reached, |s| s.at)
             }
         }
     }
@@ -125,19 +108,8 @@ impl Lines {
             self.place = Place::Lost(self.reached);
         }
         self.reached = w.end.unwrap_or(w.upto);
-        let started = |e: &Observed| matches!(e, Observed::Start { .. });
-        self.next = w.events.partition_point(started);
-        // In a stretch every line is known, but at its first tick a window says so only there.
-        if self.place != Place::Known {
-            for e in &w.events[..self.next] {
-                if let Observed::Start { port, level } = *e
-                    && let Some(l) = self.levels.get_mut(usize::from(port))
-                {
-                    *l = level;
-                }
-            }
-        }
-        self.window = w;
+        self.known = w.starts;
+        (self.window, self.edge, self.seam) = (w, 0, 0);
     }
 
     /// Does the next thing there is to do with what was read.
@@ -155,9 +127,10 @@ impl Lines {
                     let on = self.feed.at();
                     if cut.by != CutBy::TooDense {
                         if self.place == Place::Known {
-                            for (line, l) in (0..).zip(&mut self.levels) {
-                                *l = Some(self.feed.high(line));
-                            }
+                            self.known = Known {
+                                ports: self.bound,
+                                levels: self.feed.levels(),
+                            };
                         }
                         self.place = Place::Lost(cut.at);
                     } else if on > cut.at {
@@ -178,111 +151,86 @@ impl Lines {
     /// Goes on along the window to what the feed can take, or to what it can't be told.
     fn go_on(&mut self) -> Option<Fed> {
         if let Place::Start(from) = self.place
-            && self.known()
+            && self.all_known()
             && self.window.end.is_none_or(|e| e > from)
         {
             self.begin(from);
             return None;
         }
-        let end = self.window.end;
-        let events = &self.window.events;
-        let Some(at) = events.get(self.next).and_then(Observed::at) else {
-            return self.window_ends();
-        };
-        if end == Some(at) {
-            self.next = events.len();
-            return None;
-        }
-        // Edges alone, as far as nothing else comes at their tick.
-        if self.place == Place::Known {
-            let rest = &events[self.next..];
-            let edge = |e: &Observed| matches!(e, Observed::Edge { .. });
-            let mut edges = rest.len();
-            if let Some(k) = rest.iter().position(|e| !edge(e)) {
-                let before = |e: &Observed| e.at() < rest[k].at();
-                edges = rest[..k].partition_point(before);
+        let seam = self.window.seams.get(self.seam).copied();
+        let rest = &self.window.edges[self.edge..];
+        // The edges at the seam's own tick come after it.
+        let before = seam.map_or(rest.len(), |s| rest.partition_point(|e| e.at < s.at));
+        if let Some(last) = rest[..before].last() {
+            match self.place {
+                Place::Known => self.feed.edges(&rest[..before]),
+                _ => self.known.levels = last.levels,
             }
-            self.feed.changes(rest[..edges].iter().filter_map(change));
-            if edges > 0 {
-                self.next += edges;
-                return None;
-            }
+            self.edge += before;
         }
-        self.tick(at)
+        match seam {
+            Some(seam) => self.at_seam(seam),
+            None => self.window_ends(),
+        }
     }
 
-    /// Takes the observations at tick `at`, some of which are no edge or in no stretch. The lines
-    /// lost and found come first, whatever their order, and the edges there after them.
-    fn tick(&mut self, at: Tick) -> Option<Fed> {
-        let rest = &self.window.events[self.next..];
-        let here = rest.iter().take_while(|e| e.at() == Some(at)).count();
-        let events = &rest[..here];
-        let lost = events.iter().any(|e| matches!(e, Observed::Unknown { .. }));
-        if lost && self.place == Place::Known {
-            // The stretch ends here. This tick is taken again once it has.
-            self.feed.known(at);
-            self.feed.end(CutBy::Gap);
+    /// Takes the lines lost and found at a tick, with every edge before it taken.
+    fn at_seam(&mut self, s: Seam) -> Option<Fed> {
+        if self.place == Place::Known {
+            if s.lost == 0 {
+                self.seam += 1;
+            } else {
+                // The stretch ends here. The seam is taken again once it has.
+                self.feed.known(s.at);
+                self.feed.end(CutBy::Gap);
+            }
             return None;
         }
-        if self.place != Place::Known {
-            for e in events {
-                let (port, level) = match *e {
-                    Observed::Unknown { port, .. } => (port, None),
-                    Observed::Known { port, level, .. } => (port, Some(level)),
-                    _ => continue,
-                };
-                if let Some(l) = self.levels.get_mut(usize::from(port)) {
-                    *l = level;
+        let Known { ports, levels } = &mut self.known;
+        *ports = *ports & !s.lost | s.found.ports;
+        *levels = *levels & !(s.lost | s.found.ports) | s.found.levels;
+        if self.all_known() {
+            // What was lost before here is told first, and the seam taken again.
+            match self.place {
+                Place::Start(from) if from < s.at => {
+                    self.feed.begin_cut(from, CutBy::Gap);
+                    return None;
                 }
-            }
-            if self.levels.iter().all(Option::is_some) {
-                // What was lost before here is told first, and this tick taken again.
-                match self.place {
-                    Place::Start(from) if from < at => {
-                        self.feed.begin_cut(from, CutBy::Gap);
-                        return None;
-                    }
-                    Place::Lost(from) if from < at => {
-                        self.place = Place::Lost(at);
-                        return Some(Fed::Lost(Span {
-                            start: from,
-                            end: at,
-                        }));
-                    }
-                    _ => {}
+                Place::Lost(from) if from < s.at => {
+                    self.place = Place::Lost(s.at);
+                    return Some(Fed::Lost(Span {
+                        start: from,
+                        end: s.at,
+                    }));
                 }
                 // A line found here wasn't known just before, which an edge here would say it was.
                 // So the stretch begins at the levels after them.
-                if let Place::Lost(_) = self.place {
-                    turn(&mut self.levels, events.iter().filter_map(change));
-                    self.feed.begin_changed(at, levels(&self.levels));
+                Place::Lost(_) => {
+                    let rest = &self.window.edges[self.edge..];
+                    let here = rest.partition_point(|e| e.at == s.at);
+                    let levels = rest[..here].last().map_or(self.known.levels, |e| e.levels);
+                    self.edge += here;
+                    self.feed.begin_changed(s.at, levels);
                     self.place = Place::Known;
-                    self.next += here;
-                    return None;
                 }
-                self.begin(at);
+                // A run that starts here is given them.
+                _ => self.begin(s.at),
             }
         }
-        let events = &self.window.events[self.next..][..here];
-        let changes = events.iter().filter_map(change);
-        match self.place {
-            Place::Known => self.feed.changes(changes),
-            _ => turn(&mut self.levels, changes),
-        }
-        self.next += here;
+        self.seam += 1;
         None
     }
 
-    fn known(&self) -> bool {
-        self.levels.iter().all(Option::is_some)
+    fn all_known(&self) -> bool {
+        self.bound & !self.known.ports == 0
     }
 
     fn begin(&mut self, at: Tick) {
-        self.feed.begin(at, levels(&self.levels));
+        self.feed.begin(at, self.known.levels);
         self.place = Place::Known;
     }
 
-    /// The window has no more observations: the feed knows its input as far as it goes, and then
+    /// The window has nothing more: the feed knows its input as far as it goes, and then
     /// the recording's end if that's in it.
     fn window_ends(&mut self) -> Option<Fed> {
         let end = self.window.end;
@@ -336,7 +284,8 @@ impl Lines {
             return Err("its input stands in two places".into());
         }
         (self.place, self.reached) = (place, reached);
-        (self.window, self.next, self.passed) = (Window::default(), 0, None);
+        (self.window, self.edge, self.seam) = (Window::default(), 0, 0);
+        self.passed = None;
         Ok(())
     }
 }

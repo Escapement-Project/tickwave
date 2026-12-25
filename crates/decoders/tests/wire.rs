@@ -5,8 +5,8 @@ mod common;
 use common::*;
 use escapement_tickwave_decode::{
     Binding, Bound, Counts, Cut, Definition, Edge, EdgeDecoder, Factory, FieldId, FieldType, Host,
-    InputSpec, Item, KindDecl, KindId, Observed, Out, Schema, Source, SourceError, Span, Tick,
-    TickLength, Val, Value, Window, field, name,
+    InputSpec, Item, KindDecl, KindId, Out, Schema, Source, SourceError, Span, Tick, TickLength,
+    Val, Value, Window, field, name,
     wire::{BindWire, WireSource},
 };
 use escapement_tickwave_decoders::{adiv5, swd};
@@ -120,7 +120,7 @@ fn decoded(source: Box<dyn Source>) -> [Counts; 3] {
     [s, a, m].map(|x| h.store(x).counts)
 }
 
-/// The wire source, at most `most` ticks of its observations a read.
+/// The wire source, at most `most` ticks a read of those at which something happens.
 struct AtATime {
     of: WireSource,
     most: usize,
@@ -173,29 +173,26 @@ fn swd_through_the_wire_source_matches_the_wires_served_directly() {
 fn a_read_holds_at_most_its_bound_of_ticks_and_the_next_carries_on_from_it() {
     let ts = vec![dp_read(0x0, 0x0BC1_1477), ap_read(0xC, 0x1111_1111)];
     let (b, _) = bits(&ts);
-    let w = wires(&b, P);
+    let mut w = wires(&b, P);
     let rec = Arc::new(Recording::open(Arc::new(recording(&w)), Cache::new(8 << 20)).unwrap());
-    let observed = |w: escapement_tickwave_decode::Window| -> Vec<_> {
-        w.events.into_iter().filter(|e| e.at().is_some()).collect()
-    };
     let mut whole = WireSource::new(rec.clone(), vec![0, 1]).unwrap();
-    let want = observed(whole.window(0, Tick::MAX, usize::MAX).unwrap());
+    let want = whole.window(0, Tick::MAX, usize::MAX).unwrap();
     let mut source = WireSource::new(rec, vec![0, 1]).unwrap();
     let (mut from, mut got) = (0, vec![]);
     loop {
         let r = source.window(from, Tick::MAX, 3).unwrap();
-        let ticks: BTreeSet<Tick> = r.events.iter().filter_map(|e| e.at()).collect();
+        assert_eq!(r, w.window(from, Tick::MAX, 3).unwrap(), "from {from}");
+        let ticks: BTreeSet<Tick> = r.edges().iter().map(|e| e.at).collect();
         assert!(ticks.len() <= 3, "{} ticks from {from}", ticks.len());
         assert!(ticks.iter().all(|&t| from <= t && t < r.upto));
-        let (upto, end) = (r.upto, r.end);
-        got.extend(observed(r));
-        if end.is_some() {
+        got.extend_from_slice(r.edges());
+        if r.end.is_some() {
             break;
         }
-        assert!(upto > from, "a read moves on");
-        from = upto;
+        assert!(r.upto > from, "a read moves on");
+        from = r.upto;
     }
-    assert_eq!(got, want);
+    assert_eq!(got, want.edges());
     assert_eq!(source.seeks(), 1, "each read carries on from the last");
 }
 
@@ -270,26 +267,26 @@ fn a_checkpoint_key_follows_the_trims() {
 #[test]
 fn a_port_left_out_is_not_read_and_the_others_keep_their_numbers() {
     let (b, _) = bits(&[dp_read(0x0, 0x0BC1_1477)]);
-    let w = wires(&b, P);
+    let mut w = wires(&b, P);
     let rec = Arc::new(Recording::open(Arc::new(recording(&w)), Cache::new(8 << 20)).unwrap());
     let read = |ports: Vec<Option<usize>>| {
         let mut s = WireSource::with_ports(rec.clone(), ports).unwrap();
         let w = s.window(0, Tick::MAX, usize::MAX).unwrap();
-        (s.ports(), s.binding(), w.events)
-    };
-    let port = |e: &Observed| match *e {
-        Observed::Start { port, .. }
-        | Observed::Edge { port, .. }
-        | Observed::Known { port, .. }
-        | Observed::Unknown { port, .. } => port,
-        _ => u8::MAX,
+        (s.ports(), s.binding(), w)
     };
     let (both, key, all) = read(vec![Some(0), Some(1)]);
     let (bound, without, only) = read(vec![None, Some(1)]);
     assert_eq!((both, bound), (vec![true, true], vec![false, true]));
-    let data: Vec<_> = all.iter().filter(|e| port(e) == 1).copied().collect();
-    assert!(data.len() > 2, "SWDIO changes");
-    assert_eq!(only, data, "port 1's observations, still numbered 1");
+    assert_eq!(all, w.window(0, Tick::MAX, usize::MAX).unwrap());
+    let mut data = Without { wires: w, port: 0 };
+    let first = data.window(0, Tick::MAX, usize::MAX).unwrap();
+    assert!(first.edges().len() > 2, "SWDIO changes");
+    assert_eq!(only, first, "what port 1 does, still numbered 1");
+    // Where a window begins has the levels of the ports read, by their numbers.
+    let high = first.edges()[0].at + 1;
+    let mut s = WireSource::with_ports(rec.clone(), vec![None, Some(1)]).unwrap();
+    let later = s.window(high, Tick::MAX, usize::MAX).unwrap();
+    assert_eq!(later, data.window(high, Tick::MAX, usize::MAX).unwrap());
     assert_ne!(key, without, "a port left out is another binding");
     assert!(matches!(
         WireSource::with_ports(rec.clone(), vec![None, None]),
@@ -365,18 +362,7 @@ fn gaps_reach_the_decoder_as_unknown_then_known_input() {
     let rec = open(recording(&w));
     let mut source = WireSource::new(rec.clone(), vec![0, 1]).unwrap();
     let all = source.window(0, Tick::MAX, usize::MAX).unwrap();
-    let on = |want: fn(&Observed) -> bool| {
-        all.events
-            .iter()
-            .filter(|e| want(e))
-            .filter_map(|e| e.at())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        on(|e| matches!(e, Observed::Unknown { port: 1, .. })),
-        vec![gap.start, w.end]
-    );
-    assert!(on(|e| matches!(e, Observed::Known { port: 1, .. })).contains(&gap.end));
+    assert_eq!(all, w.window(0, Tick::MAX, usize::MAX).unwrap());
     let (items, lost) = swd_items(Box::new(WireSource::new(rec, vec![0, 1]).unwrap()));
     assert!(!lost.is_empty(), "the gap is lost input");
     assert_eq!(
@@ -390,10 +376,7 @@ fn gaps_reach_the_decoder_as_unknown_then_known_input() {
 fn a_window_that_does_not_follow_on_from_the_last_seeks_and_reads_the_same() {
     let w = session();
     let rec = open(recording(&w));
-    let read = |s: &mut WireSource, from, upto| {
-        let w = s.window(from, upto, usize::MAX).unwrap();
-        (w.events, w.upto, w.end)
-    };
+    let read = |s: &mut WireSource, from, upto| s.window(from, upto, usize::MAX).unwrap();
     let mut source = WireSource::new(rec.clone(), vec![0, 1]).unwrap();
     read(&mut source, 0, 200);
     let next = read(&mut source, 200, 400);
@@ -436,10 +419,7 @@ fn a_live_recordings_window_ends_where_it_is_settled_and_its_input_has_no_end_ye
     let finished = open(recording(&w));
     let mut whole = WireSource::new(finished, vec![0, 1]).unwrap();
     let want = whole.window(0, got.upto, usize::MAX).unwrap();
-    assert_eq!(
-        got.events, want.events,
-        "the finished recording's, up to there"
-    );
+    assert_eq!(got, want, "the finished recording's, up to there");
 }
 
 /// Gives an item for each edge: which lines changed at it, and their levels after it.
@@ -505,38 +485,16 @@ fn a_ticks_changes_come_port_by_port_and_make_edges_in_that_order() {
         };
         let rec = open(recording(&w));
         for ports in [[0, 1], [1, 0]] {
-            let mut events = vec![];
+            let mut changes: Vec<(Tick, u8, bool)> = vec![];
             for (port, &c) in (0..).zip(&ports) {
                 let edges = w.lines[c].edges.iter().zip(0..);
-                events.extend(edges.map(|(&at, k)| Observed::Edge {
-                    at,
-                    port,
-                    level: k % 2 == 0,
-                }));
+                changes.extend(edges.map(|(&at, k)| (at, port, k % 2 == 0)));
             }
             // Each port's stay in their order.
-            events.sort_by_key(Observed::at);
-            let mut source = WireSource::new(rec.clone(), ports.to_vec()).unwrap();
-            let mut read = vec![];
-            let mut from = 1;
-            while from < end {
-                let most = r.usize(1..40);
-                let w = source.window(from, end, most).unwrap();
-                read.extend(
-                    w.events
-                        .into_iter()
-                        .filter(|e| matches!(e, Observed::Edge { .. })),
-                );
-                from = w.upto;
-            }
-            assert_eq!(read, events, "seed {seed}, {ports:?}");
-
+            changes.sort_by_key(|c| c.0);
             let mut want: Vec<(Tick, u64, u64)> = vec![];
             let mut levels = 0;
-            for e in &events {
-                let &Observed::Edge { at, port, level } = e else {
-                    continue;
-                };
+            for &(at, port, level) in &changes {
                 let bit = 1 << port;
                 levels = levels & !bit | u64::from(level) << port;
                 match want.last_mut().filter(|e| e.0 == at && e.1 & bit == 0) {
@@ -545,6 +503,21 @@ fn a_ticks_changes_come_port_by_port_and_make_edges_in_that_order() {
                 }
                 shared += usize::from(want.last().is_some_and(|e| e.1 == 3));
             }
+
+            let mut source = WireSource::new(rec.clone(), ports.to_vec()).unwrap();
+            let mut read = vec![];
+            let mut from = 1;
+            while from < end {
+                let most = r.usize(1..40);
+                let w = source.window(from, end, most).unwrap();
+                read.extend(w.edges().iter().map(|e| {
+                    let both = |f: &dyn Fn(u8) -> bool| u64::from(f(0)) | u64::from(f(1)) << 1;
+                    (e.at, both(&|p| e.changed(p)), both(&|p| e.after(p)))
+                }));
+                from = w.upto;
+            }
+            assert_eq!(read, want, "seed {seed}, {ports:?}");
+
             let mut h = Host::default();
             let source = Box::new(WireSource::new(rec.clone(), ports.to_vec()).unwrap());
             let input = InputSpec::Wire {

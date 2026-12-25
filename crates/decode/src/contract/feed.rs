@@ -22,16 +22,15 @@ const FULL_AT_MOST: u32 = 2 * STILL_AT_MOST;
 
 /// A wire run with its input: stretches of it, each with every line known, one after another.
 ///
-/// The host says where a stretch begins (`begin`), what changes in it (`change`), how far it is
-/// known (`known`) and why it ends (`end`), and after each calls `step` until it wants more.
+/// The host says where a stretch begins (`begin`), its edges (`edges`), how far it is known
+/// (`known`) and why it ends (`end`), and after each calls `step` until it wants more.
 pub struct Feed {
     run: Box<dyn WireRun>,
     lines: usize,
     stage: Stage,
-    /// The edges given, those from `from` on taken by no frame yet, and the levels after the last.
+    /// The edges given, those from `from` on taken by no frame yet.
     edges: Vec<Edge>,
     from: usize,
-    last: Levels,
     stands: Stands,
     known: Tick,
     end: Option<CutBy>,
@@ -96,7 +95,6 @@ impl Feed {
             stage: Stage::Between,
             edges: vec![],
             from: 0,
-            last: 0,
             stands: Stands {
                 at: 0,
                 there: 0,
@@ -130,7 +128,6 @@ impl Feed {
         (self.from, self.end, self.dense) = (0, None, None);
         self.known = at;
         self.stand(at, levels);
-        self.last = levels;
     }
 
     /// As `begin`, with the levels after what changes at `at`, none of which is given.
@@ -150,9 +147,9 @@ impl Feed {
         };
     }
 
-    /// `line`'s level after the last change given.
-    pub fn high(&self, line: u8) -> bool {
-        self.last.unbounded_shr(line.into()) & 1 == 1
+    /// The levels after the last edge given.
+    pub fn levels(&self) -> u64 {
+        (self.edges.last()).map_or(self.stands.levels.0, |e| e.levels)
     }
 
     /// How far its frames took the input, which goes on from there after a checkpoint.
@@ -172,38 +169,13 @@ impl Feed {
         self.changed = false;
     }
 
-    /// Each change is a tick, a line and its level from there. A tick's come line by line, the
-    /// lowest first, each line's in the order it made them.
+    /// The stretch's next edges, with all of a tick's in one call.
     #[inline]
-    pub fn changes(&mut self, changes: impl IntoIterator<Item = (Tick, u8, bool)>) {
-        // One more change of the last edge's tick may be the next call's.
-        let last = Edge {
-            at: Tick::MIN,
-            levels: self.last,
-            changed: 0,
-        };
-        let mut e = self.edges.pop().unwrap_or(last);
-        for (at, line, level) in changes {
-            if usize::from(line) >= self.lines {
-                continue;
-            }
-            let bit: Levels = 1 << line;
-            if e.at != at || e.changed & bit != 0 {
-                if e.changed != 0 {
-                    self.edges.push(e);
-                }
-                (e.at, e.changed) = (at, 0);
-            }
-            e.changed |= bit;
-            e.levels = e.levels & !bit | Levels::from(level) << line;
-        }
-        self.last = e.levels;
-        if e.changed != 0 {
-            self.edges.push(e);
-        }
+    pub fn edges(&mut self, edges: &[Edge]) {
+        self.edges.extend_from_slice(edges);
     }
 
-    /// Every change before `to` has been given, and none at or after it.
+    /// Every edge before `to` has been given, and none at or after it.
     pub fn known(&mut self, to: Tick) {
         self.known = self.known.max(to);
         self.goes_on();
@@ -398,7 +370,7 @@ impl Feed {
             self.stage = Stage::Between;
             return Ok(None);
         };
-        (self.known, self.again, self.last) = (s.at, s.there, s.levels.0);
+        (self.known, self.again) = (s.at, s.there);
         (self.stands, self.stage) = (s, Stage::Wants);
         Ok(Some(self.known))
     }

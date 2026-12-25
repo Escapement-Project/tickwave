@@ -95,9 +95,8 @@ impl Factory {
 
     fn on_wire(definition: Definition, run: fn(&Bound, Option<Tick>) -> Box<dyn WireRun>) -> Self {
         Self::new(definition, move |bound, from| {
-            let lines = bound.ports.iter().copied();
-            let from_tick = from.unwrap_or(0);
-            Hand::Wire(Box::new(Lines::new(run(bound, from), lines, from_tick)))
+            let run = run(bound, from);
+            Hand::Wire(Box::new(Lines::new(run, &bound.ports, from.unwrap_or(0))))
         })
     }
 
@@ -286,7 +285,7 @@ impl Host {
             (None, Input::Upstream { .. }) => return Ok(None),
         };
         let mut w = (source.window(from, far, most)).map_err(|why| ReadError { run: id, why })?;
-        w.end = w.end.map(|e| e.max(from));
+        w.clip(from);
         Ok(Some(w))
     }
 
