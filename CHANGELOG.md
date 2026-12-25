@@ -683,6 +683,9 @@ For Rust hosts, `Recipe::bind_rest` binds what it can and says what it left out,
 `tickwave render --channel`, given a name the recording has no channel by, lists the channels it
 has.
 
+`-o -` no longer writes a file called `-`. `tickwave render` takes it as standard output, and keeps
+a PNG off a terminal. The other commands refuse it.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

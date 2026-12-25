@@ -429,7 +429,7 @@ struct RenderArgs {
     /// pages.
     #[arg(long, value_name = "COLOUR|none", value_parser = render::parse_background)]
     background: Option<escapement_tickwave_render::Background>,
-    /// The file to write, whole once the image is drawn; standard output without it.
+    /// The file to write, whole once the image is drawn; standard output without it, or with `-`.
     #[arg(short, long)]
     output: Option<PathBuf>,
     /// Draw the persistence view the sidecar's [[persistence]] table of this ID gives, in

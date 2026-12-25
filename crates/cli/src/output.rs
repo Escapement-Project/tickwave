@@ -7,9 +7,20 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use escapement_tickwave_files::{Original, Staged, same_file};
 
-/// Refuses `output` before a command's work: where it can't be written, or is one of `inputs`, the
-/// files the command reads, by whatever name.
+/// Whether `output` is the `-` that many programs take for standard output.
+pub fn is_standard(output: &Path) -> bool {
+    output.as_os_str() == "-"
+}
+
+/// Refuses `output` before a command's work: where it can't be written, is one of `inputs`, the
+/// files the command reads, by whatever name, or is `-`, which would make a file of that name.
 pub fn check<'a>(output: &Path, inputs: impl IntoIterator<Item = &'a Path>) -> Result<()> {
+    if is_standard(output) {
+        bail!(
+            "-o -: this command doesn't write to standard output. Give a file's name, or ./- for \
+             a file named -"
+        );
+    }
     if let Some(input) = inputs.into_iter().find(|input| same_file(input, output)) {
         bail!(
             "{}: this command reads that file, given as {}. Write to another file",

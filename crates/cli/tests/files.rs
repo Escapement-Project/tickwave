@@ -525,3 +525,55 @@ fn a_recording_in_a_folder_that_takes_no_file_says_so() {
     }
     assert!(fs::read(rec).unwrap() == fs::read(root().join(SWD)).unwrap());
 }
+
+/// `-o -`: `render` writes to standard output, as it does without -o. Every other command refuses
+/// it, saying how to name such a file, and none makes a file called `-`.
+#[test]
+fn a_dash_is_standard_output_or_refused() {
+    let read = |file: &str| fs::read(root().join(file)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cut = &read("web/fixtures/swd50-cut.tickwave")[..60_000];
+    fs::write(dir.path().join("cut.tickwave"), cut).unwrap();
+    fs::write(dir.path().join("r.toml"), RECIPE).unwrap();
+    let before = listed(dir.path());
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_tickwave"))
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+    let (swd, energy) = (from(SWD), from("web/fixtures/energy.tickwave"));
+    for format in ["svg", "png"] {
+        let image = ["render", &swd, "--format", format];
+        let (bare, dash) = (run(&image), run(&[&image[..], &["-o", "-"]].concat()));
+        assert!(dash.status.success(), "{format}: {dash:?}");
+        assert!(
+            !bare.stdout.is_empty() && dash.stdout == bare.stdout,
+            "{format}"
+        );
+    }
+    let sidecar = from("web/fixtures/persistence.annotations.toml");
+    let export = from("testdata/saleae/identify-swd");
+    for args in [
+        &["convert", "vcd", &from("testdata/import/demo-logic.vcd")][..],
+        &["convert", "sigrok", &from("testdata/import/demo-logic.sr")],
+        &["convert", "saleae", &export, "--channel", "digital_3_0=A"],
+        &["merge", &swd, &energy],
+        &["bundle", &swd, "--sidecar", &sidecar],
+        &["repair", "cut.tickwave"],
+        &["recut", &swd],
+        &["decode", &swd, "--recipe", "r.toml", "--record"],
+    ] {
+        let out = run(&[args, &["-o", "-"]].concat());
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let why = "Error: -o -: this command doesn't write to standard output";
+        assert!(err.starts_with(why), "{args:?}: {err}");
+    }
+    assert!(listed(dir.path()) == before);
+    let named = run(&["recut", &swd, "-o", "./-"]);
+    assert!(named.status.success(), "{named:?}");
+    assert!(dir.path().join("-").is_file());
+}

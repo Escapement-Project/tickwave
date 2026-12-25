@@ -5,7 +5,7 @@
 //! the bundled one. The drawing is the render crate's.
 
 use std::cell::RefCell;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -462,8 +462,13 @@ fn check_output(output: &Path, reads: [Option<&PathBuf>; 2]) -> Result<()> {
 }
 
 /// Runs `tickwave render`.
-pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
+pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
+    // `-` is standard output, as no -o is.
+    let to_standard = (asked.output.take_if(|o| crate::output::is_standard(o))).is_some();
     let format = format_of(asked.format, asked.output.as_deref())?;
+    if to_standard && format == Format::Png && std::io::stdout().is_terminal() {
+        bail!("-o -: standard output is a terminal, and a PNG isn't text. Give a file's name");
+    }
     if let (Some(Background::Colour(_)), Some(_)) = (asked.background, asked.face) {
         bail!(
             "--face with a --background colour: a colour takes the ink that reads on it; leave out \
