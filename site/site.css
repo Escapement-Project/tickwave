@@ -242,12 +242,13 @@ tickwave-view { margin: 12px 0; }
 /* A decoder can write hundreds: the list scrolls in a box of its own, and the details under it stay near. */
 .notes { list-style: none; padding: 2px; margin: 0; max-width: 46em; display: grid; gap: 2px; max-height: min(60vh, 32em); overflow-y: auto; }
 .notes li { display: flex; align-items: center; gap: 6px; }
-.notes .pick { flex: 1 1 auto; min-width: 0; text-align: left; font: inherit; font-size: 15px; color: var(--ink); background: transparent; border: 0; border-radius: 6px; padding: 4px 8px; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
+.notes .pick { flex: 1 1 0; min-width: 0; margin: 0; text-align: left; font: inherit; font-size: 15px; color: var(--ink); background: transparent; border: 0; border-radius: 6px; padding: 4px 8px; cursor: pointer; display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .notes .pick:hover, .notes .pick[aria-current="true"] { background: var(--wash); }
-.notes .pick .what { overflow-wrap: anywhere; }
+/* The name keeps room for a few words, and the times go under it where there isn't as much beside them. */
+.notes .pick .what { flex: 1 1 9em; min-width: 0; overflow-wrap: anywhere; }
 .notes .pick .when { font-family: var(--font-figures); font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 14px; }
-.notes .pick .from { grid-column: 1 / -1; color: var(--ink-2); font-size: 14px; }
-.notes .move { font: inherit; font-size: 14px; color: var(--ink); background: transparent; border: 1px solid var(--rule); border-radius: 6px; width: 2em; padding: 2px 0; cursor: pointer; }
+.notes .pick .from { flex: 1 0 100%; color: var(--ink-2); font-size: 14px; }
+.notes .move { flex: none; font: inherit; font-size: 14px; color: var(--ink); background: transparent; border: 1px solid var(--rule); border-radius: 6px; width: 2em; padding: 2px 0; cursor: pointer; }
 .notes .move:hover { background: var(--wash); }
 .notes .move:disabled { visibility: hidden; }
 .button:disabled, .button:disabled:hover, .button[aria-disabled="true"], .button[aria-disabled="true"]:hover { opacity: .45; cursor: default; background: transparent; }
