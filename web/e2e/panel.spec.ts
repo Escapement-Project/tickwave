@@ -1500,6 +1500,41 @@ test.describe("at 1280, a view wider than --tickwave-panel-beside", () => {
     expect(Math.abs(after.per - before.per) / before.per).toBeLessThan(0.01);
   });
 
+  test("in a view the page gives no height, the rows keep theirs as a taller panel opens beside them", async ({ page }) => {
+    const view = await open(page, "src=fixtures/uart.tickwave", true);
+    await view.evaluate((v) => void ((v as unknown as { recipe: string }).recipe = '[[decode]]\nid = "uart"\ndecoder = "uart"\nversion = 1\ninputs = { line = "TX" }\n'));
+    const height = async (of: string) => (await view.locator(of).first().boundingBox())!.height;
+    await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(1);
+    await settled(view);
+    const before = await height("canvas");
+    await view.locator(".panel-open").click();
+    await view.locator("[role=tab]", { hasText: "List" }).click();
+    await expect.poll(() => height('[part~="panel"]')).toBeGreaterThan(before + 60);
+    // Laid out anew, they don't take the panel's height for the page's.
+    const row = view.locator('[part="row-handle"]').first();
+    await row.press("Enter");
+    expect(await height("canvas")).toBe(before);
+    // The panel grows and shrinks with them.
+    const least = await height('[part~="panel"]');
+    await row.press("End");
+    await expect.poll(() => height('[part~="panel"]')).toBeGreaterThan(least + 20);
+    await row.press("Enter");
+    await expect.poll(() => height('[part~="panel"]')).toBe(least);
+  });
+
+  test("in a view the page gives a height, the panel is as tall as the plot beside it, and shrinks as the view does", async ({ page }) => {
+    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`, true);
+    const high = (px: number) => view.evaluate((v, h) => void ((v as HTMLElement).style.height = `${h}px`), px);
+    await high(700);
+    await view.locator(".panel-open").click();
+    await view.getByRole("tab", { name: "Text" }).click();
+    const [panel, main] = [view.locator('[part~="panel"]'), view.locator(".main")];
+    const heights = async () => [(await panel.boundingBox())!.height, (await main.boundingBox())!.height];
+    await expect.poll(async () => (await heights())[1]).toBeGreaterThan(500);
+    await high(400);
+    await expect.poll(async () => Math.max(...(await heights()))).toBeLessThan(400);
+  });
+
   test("--tickwave-panel-beside: none keeps the panel under the plot, as a length past the view's width does", async ({ page }) => {
     for (const value of ["none", "2000px"]) {
       const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent(`--tickwave-panel-beside: ${value}`)}`, true);

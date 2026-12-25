@@ -20,6 +20,11 @@ after them, and a capture you add to a merge says what was left out of it too.
 Drop a DSView `.dsl` file on either viewer, or give it to a command, and it says how to export one
 that tickwave reads, or what to ask whoever sent it for.
 
+In a page that gives a view a height, digital rows share what is left over, up to 84 px each, and
+analog rows up to 320 px. Drag a row's edge, and the rows over it stay as they are. A persistence
+view fills the height too. Under the rows, a click places a cursor and a drag moves along time, as
+on them.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,
