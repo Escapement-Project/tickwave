@@ -11,8 +11,8 @@ use escapement_tickwave_view::shape::key_step;
 
 use super::shape::{PER, asked, landed_moved, pulsed, shape, shaped};
 use super::*;
-use crate::ShapeChange;
 use crate::graph::HEAD;
+use crate::{ShapeChange, Window};
 
 const DIO0: usize = 3;
 const DIO1: usize = 4;
@@ -206,15 +206,37 @@ fn a_groups_grip_held_at_the_plots_edge_scrolls_the_window_that_way() {
     let stopped = drawn(&h).window.clone();
     h.run_steps(10);
     assert_eq!(drawn(&h).window, stopped, "let go, the window stops");
-    // Held where it started, nothing scrolls.
+}
+
+/// The grip lies past the plot's left edge, so held where it started or left of there nothing
+/// scrolls: the group moves by the points dragged, however long it's held. Once the pointer has been
+/// in the plot, back at that edge it scrolls the window earlier.
+#[test]
+fn a_groups_grip_dragged_left_moves_by_the_points_dragged() {
     let (mut h, _gate) = grouped();
+    let length = drawn(&h).window.end - drawn(&h).window.start;
+    let at = drawn(&h).window.start + length;
+    h.state_mut().state.window = Window::At(at..at + length);
+    h.run_steps(4);
     let window = drawn(&h).window;
+    let from = head_grip(&h, SECOND);
     h.event(egui::Event::PointerMoved(from));
+    h.step();
+    h.event(egui::Event::ModifiersChanged(Modifiers::ALT));
     h.step();
     button(&mut h, from, true);
     h.run_steps(10);
-    button(&mut h, from, false);
-    assert_eq!(drawn(&h).window, window);
+    assert_eq!(drawn(&h).window, window, "held where it started");
+    h.event(egui::Event::PointerMoved(from - vec2(5.0, 0.0)));
+    h.run_steps(20);
+    assert_eq!(drawn(&h).window, window, "held left of there");
+    assert_eq!(align(&mut h, SECOND), -5 * PER);
+    let plot = drawn(&h).layout.plot;
+    h.event(egui::Event::PointerMoved(pos2(plot.left() + 40.0, from.y)));
+    h.step();
+    h.event(egui::Event::PointerMoved(pos2(plot.left() + 2.0, from.y)));
+    h.run_steps(20);
+    assert!(drawn(&h).window.start < window.start, "back at the edge");
 }
 
 #[test]
