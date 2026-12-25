@@ -1707,6 +1707,7 @@ function openPage(): void {
   async function saveRecording(): Promise<void> {
     const token = opened;
     const now = await stands();
+    await editor?.settled();
     if (token !== opened || save.ariaDisabled) return;
     if (result) {
       const shown = result;

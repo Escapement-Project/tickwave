@@ -60,6 +60,9 @@ export interface Editor {
   readonly name: string;
   /** The page saved `text`, the file as `read` gave it, in the recording it names `recording`. */
   bundled(text: string, recording: string): void;
+  /** Resolves once the view's decoders, as the reader last changed them, are in the file or are
+   * refused. The first change waits for the file to be read, and for the worker that edits it. */
+  settled(): Promise<void>;
   /** Downloads the hand-written file alone. */
   download(): void;
   /** The hand-written file's text, reading it first where the editor hasn't; null where it can't. */
@@ -194,6 +197,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** The view's decoders as a reader changed them while the sidecar was read: written in before
    * the view is handed the file, so the view never sees the tables it no longer has. */
   let recipe: string | null = null;
+  /** The changes of the view's decoders on their way into the file. */
+  const taking = new Set<Promise<unknown>>();
+  const settled = async () => void (await Promise.all(taking));
 
   const at = sidecar.save ?? sidecar.annotations;
   const ownName = sidecar.file?.name ?? ((at && fileNameOf(new URL(at, location.href))) || `${sidecar.recording.replace(/\.tickwave$/i, "")}.annotations.toml`);
@@ -225,11 +231,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   // A new file reads as one not saved yet until its first save, not as one with changes.
   const showState = () => {
     const changed = inRecording ? "Changes not saved: Save puts them in the recording" : saved === null ? "New sidecar, not saved yet" : "Changes not saved";
-    state.textContent = text === null || sidecar.held ? "" : !unsaved() ? (done ?? "") : changed;
+    state.textContent = text === null || sidecar.held ? "" : !differs() ? (done ?? "") : changed;
   };
   /** A new file that holds nothing yet. */
   const blank = () => saved === null && hand.length === 0 && decodeTables.length === 0;
-  const unsaved = () => text !== null && (sidecar.held ? hand.length > 0 || decodeTables.length > 0 : text !== saved && !(inRecording && blank()));
+  const differs = () => text !== null && (sidecar.held ? hand.length > 0 || decodeTables.length > 0 : text !== saved && !(inRecording && blank()));
+  const unsaved = () => taking.size > 0 || differs();
   const warnOnLeave = (e: BeforeUnloadEvent) => {
     if (unsaved()) e.preventDefault();
   };
@@ -660,7 +667,10 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     } else if (await change({ op: "change", index: c.index, ...changes() })) edit({ kind: "hand", index: c.index }, stayed());
   });
   on(byId("note-new"), "click", () => edit({ kind: "new", ref: null }));
-  on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => void takeRecipe(e.detail.recipe)) as (e: Event) => void);
+  on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => {
+    const taken = takeRecipe(e.detail.recipe).finally(() => taking.delete(taken));
+    taking.add(taken);
+  }) as (e: Event) => void);
   on(view, "tickwave-annotation" as keyof HTMLElementEventMap, ((e: CustomEvent<{ id: string }>) => {
     if (reading) named = e.detail.id;
     else if (panel.hidden || !choose(e.detail.id)) return;
@@ -677,6 +687,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         return;
       }
     }
+    await settled();
     if (text === null) return;
     say(problem, null);
     const body = text;
@@ -763,6 +774,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     download() {
       void save();
     },
+    settled,
     async read() {
       if (text === null) {
         starting ??= start();
