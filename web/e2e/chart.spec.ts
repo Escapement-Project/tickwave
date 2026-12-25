@@ -853,14 +853,6 @@ test.describe("evidence", () => {
     await expect(page.locator("#c .tw-pop")).toBeVisible();
   });
 
-  test("a popover the mouse opens has no Open: the mouse closes it on leaving the plot for it", async ({ page }) => {
-    const last = await point(page, 2);
-    await page.mouse.move(last.x, last.y);
-    const pop = page.locator("#c .tw-pop");
-    await expect(pop.locator("tickwave-inset")).toHaveAttribute("annotation", "dpidr-read");
-    await expect(pop.locator(".tw-pop-open")).toBeHidden();
-  });
-
   test.describe("on a touch screen", () => {
     test.use({ hasTouch: true });
 

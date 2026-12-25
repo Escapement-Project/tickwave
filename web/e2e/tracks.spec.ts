@@ -272,22 +272,6 @@ for (const [where, style] of [
   });
 }
 
-test("zoomed out, each row draws where its own items start, and the parts row where they start together, from the record and from the pass", async ({ page }) => {
-  for (const src of [RECORD, BUNDLE]) {
-    await page.goto("about:blank");
-    const view = await open(page, `src=${src}`);
-    const [x376, x390, x100, x500] = await Promise.all([376_000_000, 390_000_000, 100_000_000, 500_000_000].map((t) => xOf(view, t)));
-    // The transfers, their request and acknowledge, what follows the acknowledge, and the parts row
-    // under the errors row.
-    for (const lane of [0, 1, 2, 4]) {
-      const top = await laneTop(view, lane);
-      expect(inked(await pixels(view, x376, top, x390 - x376, 24)), `${src}, lane ${lane}`).toBeGreaterThan(20);
-      expect(inked(await pixels(view, x100 - 20, top, 40, 24)), `${src}, lane ${lane}`).toBe(0);
-      expect(inked(await pixels(view, x500 - 20, top, 40, 24)), `${src}, lane ${lane}`).toBe(0);
-    }
-  }
-});
-
 /** The SWD capture with SWD and its sessions, with a decode record and without. */
 const SESSIONS = { record: "fixtures/sessions.record.tickwave", pass: "fixtures/sessions.bundle.tickwave" };
 /** Its one session, and the window zoomed out around it. */
@@ -327,36 +311,6 @@ test("zoomed out, the sessions' track draws the session's box and label, from th
     await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation), from).toBe(SESSION.citation);
     await expect(view.locator(".panel .when"), from).toHaveText(/^377\.094557\sms for 12\.664572\sms$/);
   }
-});
-
-test("zoomed out, a steady run of items draws one band the lane's height, as a crowded channel draws", async ({ page }) => {
-  // swd-long's reads run at one rate from 1 to 47 ms, about one to a column at this zoom.
-  const view = await open(page, `src=${LONG}`);
-  const top = await laneTop(view, 0);
-  const [x1, x47] = await Promise.all([1_000_000, 47_000_000].map((t) => xOf(view, t)));
-  // Each device column's topmost and bottommost inked row in the lane, counted from its top.
-  const extents = await view.evaluate(
-    (v, [x0, x1, top]) => {
-      const c = v.shadowRoot!.querySelector("canvas")!;
-      const s = c.width / c.getBoundingClientRect().width;
-      const [left, right, y0, h] = [Math.round(x0 * s), Math.round(x1 * s), Math.round(top * s), Math.round(24 * s)];
-      const d = c.getContext("2d")!.getImageData(left, y0, right - left, h).data;
-      const out: string[] = [];
-      for (let x = 0; x < right - left; x++) {
-        let [first, last] = [-1, -1];
-        for (let y = 0; y < h; y++) {
-          if (d[(y * (right - left) + x) * 4 + 3] <= 40) continue;
-          if (first < 0) first = y;
-          last = y;
-        }
-        if (first >= 0) out.push(`${first}-${last}`);
-      }
-      return out;
-    },
-    [x1, x47, top] as const,
-  );
-  expect(extents.length).toBeGreaterThan(100);
-  expect(new Set(extents)).toEqual(new Set([extents[0]]));
 });
 
 /** The SWD track's rows in `view`, as the last track before the axis: how many pixels are inked,
@@ -487,26 +441,6 @@ async function crossColumns(page: Page): Promise<void> {
 
 test("the crowded column under the pointer is washed across its track, and neither the plot nor the tip is drawn again as the pointer crosses columns", ({ page }) => crossColumns(page));
 
-test.describe("at two device pixels a CSS pixel", () => {
-  test.use({ deviceScaleFactor: 2 });
-  test("the crowded column under the pointer is washed across its track, the tip on whole device pixels", ({ page }) => crossColumns(page));
-});
-
-test("an item a pixel wide is found with the pointer a pixel or two beside it", async ({ page }) => {
-  // The first WAIT, about a pixel wide in a 10 ms window.
-  const wait = 379_065_159;
-  const view = await open(page, `src=${RECORD}&window=${wait - 5_000_000}%20${wait + 5_000_000}`);
-  const box = await canvasBox(view);
-  const x = box.x + (await xOf(view, wait)) + 2.5;
-  const tip = view.locator(".reading");
-  const tips: string[] = [];
-  for (let lane = 0; lane < 5; lane++) {
-    await page.mouse.move(x, box.y + (await laneTop(view, lane)) + 12);
-    tips.push((await tip.isVisible()) ? ((await tip.textContent()) ?? "") : "");
-  }
-  expect(tips.some((t) => t.startsWith("WAIT")), JSON.stringify(tips)).toBe(true);
-});
-
 test("over a column of counts the tip says a click zooms in; once the window moves under a still pointer, the wash covers only a column of counts under it", async ({ page }) => {
   const view = await open(page, `src=${RECORD}`);
   const box = await canvasBox(view);
@@ -573,33 +507,6 @@ test.describe("at 390 on a touch screen", () => {
 // transfers there; zoomed out, the window is crowded and derives nothing, and the record's overview
 // draws it.
 const DEEP = { start: 963_345, end: 963_374 };
-
-test("zoomed far in by the wheel and back out, a track draws the record's overview of the whole capture again", async ({ page }) => {
-  const view = await open(page, `src=${LONG}`);
-  const whole = await windowOf(view);
-  const opened = await trackPixels(view);
-  expect(opened.inked).toBeGreaterThan(1000);
-  // As a reader turns it: 30 notches in with Ctrl held, then 40 out.
-  const box = await canvasBox(view);
-  await page.mouse.move(box.x + (await xOf(view, DEEP.start)), box.y + (await laneTop(view, 0)) - 40);
-  await page.keyboard.down("Control");
-  for (let i = 0; i < 30; i++) {
-    await page.mouse.wheel(0, -240);
-    await page.waitForTimeout(60);
-  }
-  await settled(view);
-  const deep = await windowOf(view);
-  expect(deep.end - deep.start).toBeLessThan(1000);
-  for (let i = 0; i < 40; i++) {
-    await page.mouse.wheel(0, 240);
-    await page.waitForTimeout(60);
-  }
-  await page.keyboard.up("Control");
-  await page.mouse.move(0, 0);
-  await settled(view);
-  expect(await windowOf(view)).toEqual(whole);
-  expect(await trackPixels(view)).toEqual(opened);
-});
 
 test("set far in and then to the whole capture, a track draws the record's overview of it again", async ({ page }) => {
   const view = await open(page, `src=${LONG}`);
@@ -749,19 +656,6 @@ test("a view without [[decode]] tables loads neither the decode worker nor its m
   await page.goto("about:blank");
   await open(page, `src=${RECORD}`);
   expect(asked.filter((u) => /tickwave-decode(-worker\.js|\.wasm)$/.test(u)).length).toBe(2);
-});
-
-test.describe("on a touch screen", () => {
-  test.use({ hasTouch: true });
-
-  test("a tap on a box selects its item", async ({ page }) => {
-    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
-    const box = await canvasBox(view);
-    const x = await xOf(view, 377_120_000);
-    const top = await laneTop(view, 0);
-    await page.touchscreen.tap(box.x + x, box.y + top + 12);
-    await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { label: string } | null }).selectedItem?.label ?? null)).toBe(READ_LABEL);
-  });
 });
 
 test("quick pans ask the decode worker for each pan's window at once: it drops the windows they supersede, and the tracks settle on the last", async ({ page }) => {

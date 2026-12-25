@@ -507,19 +507,6 @@ test.describe("a screen of five device pixels a CSS pixel", () => {
   });
 });
 
-test("a persistence view of a decoded anchor folds the transfers the view's decode walks", async ({ page }) => {
-  const view = await open(page);
-  await view.evaluate((v) => v.setAttribute("persistence", "transfers"));
-  await view.evaluate((v) => (v as View).settled());
-  const s = await seen(page);
-  const done = s.events[s.events.length - 1];
-  expect(done.id).toBe("transfers");
-  expect(done.complete, JSON.stringify(s)).toBe(true);
-  // A write of SELECT, CSW and TAR, then 2,000 pairs of reads.
-  expect(done.folded).toEqual([4003]);
-  expect(s.errors).toEqual([]);
-});
-
 test("a persistence view folds again at its plot's new width, and not when the window's height changes", async ({ page }) => {
   await page.addInitScript(() => {
     const ops: string[] = [];

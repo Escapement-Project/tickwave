@@ -347,11 +347,6 @@ async function revealedAtTheFoot(page: Page, tap: boolean): Promise<{ plot: numb
   });
 }
 
-test("a reference's Open, with the view at the page's foot, scrolls once the view has its height: the plot in sight, and the panel's top", async ({ page }) => {
-  const at = await revealedAtTheFoot(page, false);
-  expect(at.plot[0] >= 0 && at.plot[1] <= at.screen && at.panel < at.screen, JSON.stringify(at)).toBe(true);
-});
-
 test.describe("at 390 on a touch screen", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 

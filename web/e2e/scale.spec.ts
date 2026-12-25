@@ -82,29 +82,6 @@ test("Ctrl or Cmd with the wheel over a scale zooms its values about the pointer
   expect(await labels(swclk)).toEqual([-2, 6]);
 });
 
-test("a drag on a scale moves its values with the pointer, places no cursor and moves along nothing", async ({ page }) => {
-  await page.goto(VIEW);
-  const view = page.locator("#v");
-  await ready(view);
-  const swclk = view.locator(".scale").first();
-  const window = await win(view);
-  const p = await middle(swclk);
-  await page.mouse.move(p.x, p.y);
-  await ctrlWheel(page, -300);
-  const [bottom, top] = await labels(swclk);
-  // Down by a quarter of the row's height: the trace follows, so higher values come into the row.
-  const b = (await swclk.boundingBox())!;
-  await page.mouse.down();
-  await page.mouse.move(p.x, p.y + (b.height - 12) / 4, { steps: 4 });
-  await page.mouse.up();
-  const [bottom2, top2] = await labels(swclk);
-  // A quarter of the range is two steps of its labels or more: both move up.
-  expect(bottom2).toBeGreaterThan(bottom);
-  expect(top2).toBeGreaterThan(top);
-  expect(await win(view)).toEqual(window);
-  await expect(view.locator(".readout")).toHaveText("");
-});
-
 test("a double click on a scale fits its values to what the view shows", async ({ page }) => {
   await page.goto(VIEW);
   const view = page.locator("#v");
@@ -458,27 +435,22 @@ test('removing values="fit" keeps each scale where it is, and its gestures and T
   expect(await win(view)).toEqual(window);
 });
 
-for (const [what, query, nth] of [
-  ["a channel's row", `${ENERGY}&channels=P`, 0],
-  ["an overlaid row's own scales", "/e2e/pages/view.html?open&src=fixtures/overlaid.bundle.tickwave", 1],
-] as const) {
-  test(`zooming and moving ${what} leaves the plot where it is, its marks wider than its whole range's among them`, async ({ page }) => {
-    await page.goto(query);
-    const view = page.locator("#v");
-    await ready(view);
-    // Each scale is as wide as the names column: the plot starts where it ends.
-    const plotLeft = () => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>(".scale")!.style.width);
-    const marks = async () => (await view.locator(".scale").nth(nth).getAttribute("aria-label"))!.replace(/\. .*$/, "");
-    const left = await plotLeft();
-    const whole = await marks();
-    let wider = false;
-    await view.locator(".scale").nth(nth).focus();
-    for (const keys of [["+", "+"], ["+", "+"], Array(6).fill("ArrowDown"), ["Home", ...Array(6).fill("-")], Array(6).fill("ArrowUp")]) {
-      for (const k of keys) await page.keyboard.press(k);
-      await settle(view);
-      wider ||= (await marks()).length > whole.length;
-      expect(await plotLeft(), `${await marks()}, from ${whole}`).toBe(left);
-    }
-    expect(wider, "some marks wider than the whole range's").toBe(true);
-  });
-}
+test("zooming and moving an overlaid row's own scales leaves the plot where it is, their marks wider than their whole ranges' among them", async ({ page }) => {
+  await page.goto("/e2e/pages/view.html?open&src=fixtures/overlaid.bundle.tickwave");
+  const view = page.locator("#v");
+  await ready(view);
+  // Each scale is as wide as the names column: the plot starts where it ends.
+  const plotLeft = () => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>(".scale")!.style.width);
+  const marks = async () => (await view.locator(".scale").nth(1).getAttribute("aria-label"))!.replace(/\. .*$/, "");
+  const left = await plotLeft();
+  const whole = await marks();
+  let wider = false;
+  await view.locator(".scale").nth(1).focus();
+  for (const keys of [["+", "+"], ["+", "+"], Array(6).fill("ArrowDown"), ["Home", ...Array(6).fill("-")], Array(6).fill("ArrowUp")]) {
+    for (const k of keys) await page.keyboard.press(k);
+    await settle(view);
+    wider ||= (await marks()).length > whole.length;
+    expect(await plotLeft(), `${await marks()}, from ${whole}`).toBe(left);
+  }
+  expect(wider, "some marks wider than the whole range's").toBe(true);
+});

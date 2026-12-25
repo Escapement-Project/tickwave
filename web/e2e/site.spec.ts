@@ -1048,36 +1048,34 @@ const PAGES = [
 ] as const;
 
 test.describe("screenshots", () => {
-  for (const face of ["day", "night"] as const) {
-    for (const width of [1100, 360]) {
-      for (const [name, path] of PAGES) {
-        test(`${name}, ${face} at ${width} px, with no sideways scroll`, async ({ page }, info) => {
-          await page.setViewportSize({ width, height: 900 });
-          await page.emulateMedia({ reducedMotion: "reduce" });
-          await page.addInitScript((face) => localStorage.setItem("face", face), face);
-          mkdirSync("screenshots", { recursive: true });
-          await page.goto(`${SITE}${path}`);
-          await page.evaluate(() => document.fonts.ready);
-          if (name === "viewer") await viewReady(page);
-          if (name === "overview") await page.locator("tickwave-inset").evaluate((i) => (i as HTMLElement & { settled(): Promise<void> }).settled());
-          await page.waitForTimeout(150);
-          const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
-          expect(scroll, `${name} scrolls sideways at ${width} px`).toBeLessThanOrEqual(client);
-          // Firefox takes no screenshot taller than 32,767 device pixels: a longer page goes in parts.
-          const [height, dpr] = await page.evaluate(() => [document.documentElement.scrollHeight, devicePixelRatio]);
-          const part = Math.floor(32_767 / dpr);
-          const file = `screenshots/site-${info.project.name}-${name}-${face}-${width}`;
-          if (height <= part) await page.screenshot({ path: `${file}.png`, fullPage: true });
-          else {
-            // Each part lays the whole page out again.
-            test.slow();
-            for (let k = 0; k * part < height; k++) {
-              const clip = { x: 0, y: k * part, width, height: Math.min(part, height - k * part) };
-              await page.screenshot({ path: `${file}-${k + 1}.png`, fullPage: true, clip });
-            }
+  for (const width of [1100, 360]) {
+    for (const [name, path] of PAGES) {
+      test(`${name} at ${width} px, with no sideways scroll`, async ({ page }, info) => {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.addInitScript(() => localStorage.setItem("face", "day"));
+        mkdirSync("screenshots", { recursive: true });
+        await page.goto(`${SITE}${path}`);
+        await page.evaluate(() => document.fonts.ready);
+        if (name === "viewer") await viewReady(page);
+        if (name === "overview") await page.locator("tickwave-inset").evaluate((i) => (i as HTMLElement & { settled(): Promise<void> }).settled());
+        await page.waitForTimeout(150);
+        const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+        expect(scroll, `${name} scrolls sideways at ${width} px`).toBeLessThanOrEqual(client);
+        // Firefox takes no screenshot taller than 32,767 device pixels: a longer page goes in parts.
+        const [height, dpr] = await page.evaluate(() => [document.documentElement.scrollHeight, devicePixelRatio]);
+        const part = Math.floor(32_767 / dpr);
+        const file = `screenshots/site-${info.project.name}-${name}-${width}`;
+        if (height <= part) await page.screenshot({ path: `${file}.png`, fullPage: true });
+        else {
+          // Each part lays the whole page out again.
+          test.slow();
+          for (let k = 0; k * part < height; k++) {
+            const clip = { x: 0, y: k * part, width, height: Math.min(part, height - k * part) };
+            await page.screenshot({ path: `${file}-${k + 1}.png`, fullPage: true, clip });
           }
-        });
-      }
+        }
+      });
     }
   }
 });

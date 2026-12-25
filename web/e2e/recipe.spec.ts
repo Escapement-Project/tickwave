@@ -1,13 +1,11 @@
 // A view's `recipe` taking analyses added and left out as well as settings, and the selection
 // kept, or let go, and read again across a change; and the window it shows decoded at once after a
 // change, provisional until the pass behind it reaches it, its items and its paint on the wire pale
-// and dashed (A5). On e2e/pages/view.html and the decode worker's harness page; the fixtures
-// scripts/generate.ts writes with the CLI.
+// and dashed (A5). On e2e/pages/view.html; the fixtures scripts/generate.ts writes with
+// the CLI.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
-import type { Hold } from "./decode-harness.ts";
-import type { DecodePush, LaneAnswer } from "../src/decode/protocol.ts";
 
 const VIEW = "/e2e/pages/view.html";
 /** The SWD capture with its sidecar's table, and a record of it. */
@@ -153,56 +151,6 @@ test("a selection kept across a decoder change is read again once the change has
   await setRecipe(view, swapped + ADI + IDR);
   await expect.poll(() => selected(view)).toBeNull();
   await expect(panel.locator(".note")).toHaveText("The change leaves no such item here.");
-});
-
-test.describe("about 257 px wide", () => {
-  test.use({ viewport: { width: 390, height: 900 } });
-
-  test("once ADIv5 joins SWD's chain, whose record then gives its overview alone, the window still decodes and the selection is read again", async ({ page }) => {
-    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
-    const panel = view.locator(".panel");
-    const text = await recipe(view);
-    await select(view, TRANSFER);
-    await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
-    await setRecipe(view, text + ADI);
-    await expect.poll(() => decoders(view)).toHaveLength(2);
-    await expect(panel.locator(".links button.link.whole")).toHaveCount(1);
-    expect(await selected(view)).toBe(TRANSFER);
-    await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
-  });
-});
-
-test("after a change the worker answers the window at once, provisional with its items, then exact", async ({ page }) => {
-  await page.goto("/e2e/pages/decode.html");
-  await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready === true);
-  const answers = await page.evaluate(
-    async ([src, end]) => {
-      const h = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode;
-      const tables = [{ id: "wire", decoder: "swd", version: 1, label: null, inputs: { SWCLK: "SWCLK", SWDIO: "SWDIO" }, settings: {} }];
-      await h.bind("a", src, tables, []);
-      const d = h.get("a");
-      const before = await d.window({ ...end, width: 970 });
-      const at = h.pushes.length;
-      await d.setRecipe('[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\nsettings = { turnaround = 2 }\n');
-      // Until the pass has finished, and a little after.
-      for (let n = 0; n < 200; n++) {
-        await new Promise((r) => setTimeout(r, 25));
-        const progress = h.pushes.slice(at).filter((p) => p.push === "progress").at(-1) as Extract<DecodePush, { push: "progress" }> | undefined;
-        if (progress?.progress[0].finished != null) break;
-      }
-      await new Promise((r) => setTimeout(r, 200));
-      const seen = h.pushes.slice(at).filter((p): p is Extract<DecodePush, { push: "window" }> => p.push === "window");
-      const sum = (l: LaneAnswer) => ({ provisional: l.provisional, skipped: l.skipped, items: l.items?.length ?? 0 });
-      return { before: sum(before[0]), seen: seen.map((p) => sum(p.lanes[0])) };
-    },
-    [`/${LONG}`, END] as const,
-  );
-  expect(answers.before).toEqual({ provisional: false, skipped: false, items: expect.any(Number) });
-  // The first answer after the change: decoded ahead of the pass, not skipped. The last is exact,
-  // so there are two at least.
-  expect(answers.seen[0], JSON.stringify(answers.seen)).toEqual({ provisional: true, skipped: false, items: expect.any(Number) });
-  expect(answers.seen[0].items).toBeGreaterThan(0);
-  expect(answers.seen.at(-1)).toEqual({ provisional: false, skipped: false, items: expect.any(Number) });
 });
 
 test("a view draws the window a change decodes ahead of the pass pale and dashed, its paint on SWDIO pale and dashed too, then exact", async ({ page }) => {

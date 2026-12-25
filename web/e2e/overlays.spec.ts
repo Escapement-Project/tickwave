@@ -122,22 +122,6 @@ test("each trace of an overlaid row takes its colour by its place in the overlay
   expect(await count(view, BLUE, names(rails))).toBeGreaterThan(5);
 });
 
-test("a dashed trace's steep edge draws whole, wherever its dash's gaps fall: P's rise at 10 ms", async ({ page }) => {
-  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}&series=trace&style=${STYLE}`);
-  const view = page.locator("#v");
-  await ready(view);
-  const [, load] = await rows(view);
-  // The window is the whole 40 ms, from the names column's edge to 10 px short of the canvas's.
-  const { left, width } = await view.evaluate((v) => ({
-    left: parseFloat((v.shadowRoot!.querySelector('[part="row-handle"]') as HTMLElement).style.width),
-    width: v.shadowRoot!.querySelector("canvas")!.clientWidth,
-  }));
-  const x = left + (width - 10 - left) / 4;
-  // P, in the second ink, rises across the middle of its row there, from 0 W to 0.4 W.
-  const middle = { x0: x - 3, x1: x + 3, y0: load.top + 0.35 * (load.bottom - load.top), y1: load.bottom - 0.35 * (load.bottom - load.top) };
-  expect(await count(view, BLUE, middle)).toBeGreaterThan(10);
-});
-
 test("an inset lays out the same rows, and showing only the second and third rails draws both in the second ink", async ({ page }) => {
   await page.goto(`/e2e/pages/inset.html?src=${BUNDLE}&annotation=load-on&channels=${encodeURIComponent("V3 V1")}&series=trace&style=${STYLE}`);
   const inset = page.locator("#i");

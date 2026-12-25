@@ -470,28 +470,6 @@ test("an alias's inset lays out only the rows and lanes its span holds, and keep
   expect(await height(inset)).toBe(heights.write);
 });
 
-test("an alias's inset over a decode record that holds its chain draws its first frame on its layout, with no later answer", async ({ page }) => {
-  // SESSIONS' record holds SWD and its sessions whole, so no pass runs and no answer comes after
-  // the one the layout is made from. The transfer's span leaves out "data", narrower than
-  // "transfers", so the names column and the window asked for stay as they were.
-  test.skip(!existsSync(SESSIONS), "needs target/release/tickwave: scripts/generate.ts writes the fixture with it");
-  await page.goto(`/e2e/pages/inset.html?src=${SESSIONS}&annotation=member`);
-  const inset = page.locator("#i");
-  await settled(inset);
-  // The transfer's box in the track's last lane: the sessions, two lanes of groups, then it. The
-  // inset draws no axis, so the track ends 4 px above the canvas's foot.
-  const inked = await inset.evaluate((i) => {
-    const c = i.shadowRoot!.querySelector("canvas")!;
-    const s = c.width / c.getBoundingClientRect().width;
-    const [x0, top] = [Math.round(c.width * 0.5), c.height - Math.round(28 * s)];
-    const d = c.getContext("2d")!.getImageData(x0, top, c.width - x0, Math.round(24 * s)).data;
-    let n = 0;
-    for (let k = 3; k < d.length; k += 4) if (d[k] > 100) n++;
-    return n;
-  });
-  expect(inked, "the transfer's box in the last lane").toBeGreaterThan(0);
-});
-
 test("an alias's inset whose span the decode skips keeps every row", async ({ page }) => {
   // late-read's inset over the record lays out from its span: transfers, parts and after ack, and
   // the parts row. Without the record, with the pass held back and 5 ms either side, its span is

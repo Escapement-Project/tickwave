@@ -36,11 +36,11 @@ The browser tests run against `e2e/server.ts`, which serves `web/` twice: on por
 HTTP Range, and on 8125 it ignores it. It logs every request, a worker's included, so a test can
 check what was fetched.
 
-The stress cases and the screenshots need the ignored `fixtures-local/`, which `scripts/fixtures.ts`
-writes from the Escapement Project's captures, outside this repository. `--exports` names the
-folder of Saleae exports, one folder per capture, `--energy` names verge's energy CSV, and
-`--converted` the folder of converted recordings. The script skips what it isn't given, and says
-so, and the tests that need it skip without it.
+The dev page's stress cases and one unit test need the ignored `fixtures-local/`, which
+`scripts/fixtures.ts` writes from the Escapement Project's captures, outside this repository.
+`--exports` names the folder of Saleae exports, one folder per capture, `--energy` names verge's
+energy CSV, and `--converted` the folder of converted recordings. The script skips what it isn't
+given, and says so, and the test skips without it.
 
 ## The site
 

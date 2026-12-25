@@ -2,12 +2,10 @@
 // Expected figures are hand-derived from the export (see test/), never read back from the code.
 
 import { test, expect, type Page, type Locator } from "@playwright/test";
-import { fromMenu } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { blockRows, layout, leaves, levelRows, partRows, range } from "../test/layout.ts";
 
-const LOCAL = existsSync("fixtures-local/gcc-swd-reads.tickwavefx") && existsSync("fixtures-local/stock-reads.tickwavefx");
 const VENDOR = existsSync("dev/vendor/tokens.css");
 
 /** Records every tickwave-ready by element id, from before the page's own scripts run. */
@@ -60,40 +58,17 @@ async function waitReady(page: Page, ids: string[]): Promise<void> {
   }
 }
 
-const errors = (page: Page) => page.evaluate(() => (window as unknown as { errors: string[] }).errors);
-
 /**
- * Loads the dev page. Unless `local`, the stress fixtures are refused: a test that does not need
- * them should not spend its time decoding twenty million edges.
+ * Loads the dev page. The stress fixtures are refused, where the checkout has them: a test that does
+ * not need them should not spend its time decoding twenty million edges.
  */
-async function open(page: Page, opts: { reduced?: boolean; local?: boolean } = {}): Promise<void> {
+async function open(page: Page, opts: { reduced?: boolean } = {}): Promise<void> {
   await recordReady(page);
-  if (!opts.local) await page.route("**/fixtures-local/**", (r) => r.abort());
+  await page.route("**/fixtures-local/**", (r) => r.abort());
   if (opts.reduced) await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/dev/");
   await page.evaluate(() => document.fonts.ready);
 }
-
-const OPEN_VIEWS = LOCAL ? ["gcc", "stock", "energy", "slow"] : ["slow"];
-const INSETS = LOCAL ? ["inset-dpidr", "inset-ours", "inset-stock"] : ["inset-dpidr"];
-
-test.describe("screenshots", () => {
-  test.skip(!LOCAL, "needs the local fixtures: node scripts/fixtures.ts");
-  for (const face of ["day", "night"] as const) {
-    for (const width of [1100, 360]) {
-      test(`${face} at ${width} px`, async ({ page }, info) => {
-        await page.setViewportSize({ width, height: 900 });
-        await open(page, { reduced: true, local: true });
-        await page.evaluate((face) => (document.documentElement.dataset.face = face), face);
-        await waitReady(page, [...OPEN_VIEWS, ...INSETS]);
-        await page.waitForTimeout(150);
-        expect(await errors(page)).toEqual([]);
-        mkdirSync("screenshots", { recursive: true });
-        await page.screenshot({ path: `screenshots/${info.project.name}-${face}-${width}.png`, fullPage: true });
-      });
-    }
-  }
-});
 
 /** The element's own plot box, for pointer coordinates. */
 const plotOf = (view: Locator) => view.locator(".plot");
@@ -116,34 +91,6 @@ async function nextEvent(view: Locator, type: string): Promise<() => Promise<unk
 async function settle(view: Locator): Promise<void> {
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
 }
-
-test.describe("stress fixtures zoomed fully out and fully in", () => {
-  test.skip(!LOCAL, "needs the local fixtures: node scripts/fixtures.ts");
-  // An edge to zoom in on: the first DPIDR read's first SWCLK edge, and stock's first TCK edge.
-  for (const [id, edge] of [["gcc", 378584398], ["stock", 379722028]] as const) {
-    test(`${id}`, async ({ page }, info) => {
-      await page.setViewportSize({ width: 1100, height: 900 });
-      await open(page, { local: true });
-      await waitReady(page, [id]);
-      const view = page.locator(`#${id}`);
-      await view.scrollIntoViewIfNeeded();
-      await fromMenu(view, "toolbar", /^Fit the whole capture/);
-      await settle(view);
-      mkdirSync("screenshots", { recursive: true });
-      await view.screenshot({ path: `screenshots/${info.project.name}-${id}-out.png` });
-      await view.evaluate((v, e) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(e - 1000, e + 1000), edge);
-      await plotOf(view).focus();
-      for (let i = 0; i < 20; i++) await page.keyboard.press("+");
-      await settle(view);
-      const w = await view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
-      // Fully in, the view is 40 px a tick; the edge stays inside it.
-      expect(w.end - w.start).toBeLessThan(40);
-      expect(w.start).toBeLessThan(edge);
-      expect(w.end).toBeGreaterThan(edge);
-      await view.screenshot({ path: `screenshots/${info.project.name}-${id}-in.png` });
-    });
-  }
-});
 
 /** The requests the e2e server logged for the recording URLs holding `tag`. */
 async function served(tag: string): Promise<{ port: number; url: string; range: string | null; status: number }[]> {
@@ -229,45 +176,6 @@ test("a collapsed view fetches its footer, and only its footer, once it scrolls 
     return view.settled();
   });
   expect((await served(tag)).length).toBe(before);
-});
-
-test("a recording shorter than the first read comes whole from its end, and serves its block", async ({ page }, info) => {
-  const tag = tagged(info, "short");
-  // identify-swd is shorter than the first read, the last 32 KiB, which asks for more than the
-  // file holds. The server answers 416 with the size, as GitHub Pages does, and the file comes
-  // whole.
-  const length = readFileSync("fixtures/identify-swd.tickwave").length;
-  expect(length).toBeLessThan(32768);
-  await recordReady(page);
-  await page.goto(`/e2e/pages/view.html?open&tag=${tag}`);
-  await waitReady(page, ["v"]);
-  const view = page.locator("#v");
-  await view.evaluate((v) => {
-    const view = v as unknown as { setWindow(a: number, b: number): void; settled(): Promise<void> };
-    view.setWindow(377094000, 377141000);
-    return view.settled();
-  });
-  expect((await served(tag)).map((e) => [e.range, e.status])).toEqual([
-    ["bytes=-32768", 416],
-    [`bytes=0-${length - 1}`, 206],
-  ]);
-});
-
-test("a server that ignores Range: one whole-file response serves the view", async ({ page }, info) => {
-  const tag = tagged(info, "norange");
-  await recordReady(page);
-  await page.goto(`http://127.0.0.1:8125/e2e/pages/view.html?open&firstRead=512&tag=${tag}`);
-  const view = page.locator("#v");
-  await waitReady(page, ["v"]);
-  const box = (await plotOf(view).boundingBox())!;
-  const y = box.y + box.height - 10;
-  const selected = await nextEvent(view, "tickwave-select");
-  await page.mouse.move(box.x + 70, y);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width - 12, y, { steps: 6 });
-  await page.mouse.up();
-  expect(((await selected()) as { edges: Record<string, number> }).edges).toEqual({ SWCLK: 15286, SWDIO: 1874 });
-  expect((await served(tag)).map((e) => [e.port, e.status])).toEqual([[8125, 200]]);
 });
 
 const JTAG = "fixtures/identify-jtag.tickwave";

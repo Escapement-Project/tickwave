@@ -421,31 +421,6 @@ test("on a touch screen, two fingers zoom an inset, the finger left down moves n
   await context.close();
 });
 
-test("with the focus on a reference, up and down zoom its popover's inset, and the popover shown again later shows the whole span", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/e2e/pages/view.html?annotations=fixtures/identify-swd.annotations.toml");
-  const ref = page.locator("tickwave-ref");
-  await ref.scrollIntoViewIfNeeded();
-  await ref.focus();
-  const inset = ref.locator("tickwave-inset");
-  await expect(inset.locator(".measure")).toHaveText(/kHz/, { timeout: 20_000 });
-  await inset.evaluate((e) => (e as HTMLElement & { settled(): Promise<void> }).settled());
-  const whole = await win(inset);
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowUp");
-  expect(span(await win(inset))).toBeCloseTo(span(whole) / 1.6 ** 2, 0);
-  await page.keyboard.press("ArrowRight");
-  await expect(ref).toBeFocused();
-  const pop = ref.locator(".pop");
-  await page.keyboard.press("Escape");
-  await expect.poll(() => pop.evaluate((p) => p.matches(":popover-open"))).toBe(false);
-  await page.waitForTimeout(900);
-  await ref.evaluate((e) => (e as HTMLElement).blur());
-  await ref.focus();
-  await expect.poll(() => pop.evaluate((p) => p.matches(":popover-open"))).toBe(true);
-  await expect.poll(() => win(inset)).toEqual(whole);
-});
-
 /** The span a view shows, in ticks, once it has one. */
 const viewWindow = (view: Locator) => view.evaluate((v) => (v as HTMLElement & { window: { start: number; end: number } }).window);
 

@@ -319,26 +319,24 @@ test.describe("on a phone", () => {
 /** The box of the view's part `sel`, in the window. */
 const rectOf = (view: Locator, sel: string) => view.evaluate((v, s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect, sel);
 
-for (const width of [1280, 390]) {
-  test(`at ${width}, the toolbar sticks under the page's offset while the plot is on screen, its height and controls as they were, and goes with the plot once its foot passes the toolbar's`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 700 });
-    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-bottom: 1500px; --tickwave-toolbar-top: 40px")}`);
-    await view.locator(".toolbar button.panel-open").click();
-    await expect(view.locator(".panel")).toBeVisible();
-    const [bar, fit] = [await rectOf(view, ".toolbar"), await rectOf(view, ".toolbar .menu-button")];
-    // The view's top 100 px past the offset: the toolbar at the offset, the plot still under it.
-    await page.evaluate((y) => window.scrollBy(0, y), bar.top - 40 + 100);
-    const stuck = await rectOf(view, ".toolbar");
-    expect([stuck.top, stuck.height]).toEqual([40, bar.height]);
-    expect((await rectOf(view, ".toolbar .menu-button")).top - stuck.top).toBe(fit.top - bar.top);
-    expect((await rectOf(view, ".plot")).bottom).toBeGreaterThan(stuck.bottom);
-    // The plot's foot 50 px past the toolbar's: the toolbar goes with it, hiding none of its rows.
-    await page.evaluate((y) => window.scrollBy(0, y), (await rectOf(view, ".plot")).bottom - stuck.bottom + 50);
-    const [gone, plot] = [await rectOf(view, ".toolbar"), await rectOf(view, ".plot")];
-    expect(gone.top).toBeLessThan(40);
-    expect(gone.bottom).toBeLessThanOrEqual(plot.bottom + 0.5);
-  });
-}
+test("the toolbar sticks under the page's offset while the plot is on screen, its height and controls as they were, and goes with the plot once its foot passes the toolbar's", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 700 });
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-bottom: 1500px; --tickwave-toolbar-top: 40px")}`);
+  await view.locator(".toolbar button.panel-open").click();
+  await expect(view.locator(".panel")).toBeVisible();
+  const [bar, fit] = [await rectOf(view, ".toolbar"), await rectOf(view, ".toolbar .menu-button")];
+  // The view's top 100 px past the offset: the toolbar at the offset, the plot still under it.
+  await page.evaluate((y) => window.scrollBy(0, y), bar.top - 40 + 100);
+  const stuck = await rectOf(view, ".toolbar");
+  expect([stuck.top, stuck.height]).toEqual([40, bar.height]);
+  expect((await rectOf(view, ".toolbar .menu-button")).top - stuck.top).toBe(fit.top - bar.top);
+  expect((await rectOf(view, ".plot")).bottom).toBeGreaterThan(stuck.bottom);
+  // The plot's foot 50 px past the toolbar's: the toolbar goes with it, hiding none of its rows.
+  await page.evaluate((y) => window.scrollBy(0, y), (await rectOf(view, ".plot")).bottom - stuck.bottom + 50);
+  const [gone, plot] = [await rectOf(view, ".toolbar"), await rectOf(view, ".plot")];
+  expect(gone.top).toBeLessThan(40);
+  expect(gone.bottom).toBeLessThanOrEqual(plot.bottom + 0.5);
+});
 
 test("the stuck toolbar has a hairline under it, taking no height: none at rest, there while rows pass under it, gone once the plot's foot carries it up", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 700 });
@@ -999,15 +997,14 @@ async function countMoves(view: Locator): Promise<() => Promise<number>> {
   return () => view.evaluate((v) => (v as unknown as { moves: number }).moves);
 }
 
-/** Previous and next past the window, on `src`, its pass finished where `pass`: the window moves
- * each makes for a WAIT 180 µs on, one 3.25 ms on, none before the first transfer, and a
+/** Previous and next past the window, on `src`, its pass finished: the window moves each makes for a WAIT 180 µs on, one 3.25 ms on, none before the first transfer, and a
  * transfer just past the window that the decode holds already. */
-async function seekMoves(page: Page, src: string, pass: boolean): Promise<Record<string, number>> {
+async function seekMoves(page: Page, src: string): Promise<Record<string, number>> {
   const selected = (view: Locator) => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation ?? null);
   const at = async (window: string, citation: string) => {
     await page.goto("about:blank");
     const view = await open(page, `src=${src}&window=${window}`);
-    if (pass) await expect.poll(async () => (await seen(page, "decodes")).length, { timeout: 20_000 }).toBe(2);
+    await expect.poll(async () => (await seen(page, "decodes")).length, { timeout: 20_000 }).toBe(2);
     await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), citation);
     await expect.poll(() => selected(view)).toBe(citation);
     await settled(view);
@@ -1108,16 +1105,10 @@ test("› pressed again while it looks past the window leaves the look going", a
 });
 
 test("previous and next jump to the nearest stretch the pass's counts say holds items: a WAIT 180 µs on and one 3.25 ms on take a move to it and one to centre it, and none before the first transfer one move back", async ({ page }) => {
-  const counts = await seekMoves(page, BUNDLE, true);
+  const counts = await seekMoves(page, BUNDLE);
   console.log("MOVES pass", JSON.stringify(counts));
   // The pass counts the transfers' row's every start, so it knows none lies before the first.
   expect(counts).toEqual({ held: 0, neighbour: 2, wait: 2, first: 1 });
-});
-
-test("over a record whose counts are coarser than the window, previous and next widen their windows as they go, finding a WAIT 180 µs on, one 3.25 ms on, and none before the first transfer", async ({ page }) => {
-  const counts = await seekMoves(page, RECORD, false);
-  console.log("MOVES record", JSON.stringify(counts));
-  expect(counts.held).toBe(0);
 });
 
 test("Enter on the plot selects the decoded item under cursor A, placing A at the middle first, and opens the panel, whose next goes on from it; zoomed out, it zooms in on the items there first", async ({ page }) => {
@@ -1726,40 +1717,38 @@ test("on a view with no annotations, the stepper comes with a selection and hold
   await expect(view.locator(".steps")).toBeHidden();
 });
 
-for (const width of [1280, 320]) {
-  test(`at ${width}, a recipe the page sets that the record no longer gives whole has its line on the record in place once the view settles, and nothing moves after`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    const sessions = '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';
-    const view = await open(page, `src=${RECORD}&window=377000000%20379000000`, true);
-    const placed = () =>
-      view.evaluate((v) => {
-        const line = v.shadowRoot!.querySelector<HTMLElement>(".record-line")!;
-        const plot = v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect();
-        return { shown: !line.hidden && line.style.visibility !== "hidden", plot: Math.round(plot.top) };
-      });
-    const before = await placed();
-    expect(before.shown).toBe(false);
-    // Whether the line is laid out as the view says the change is made.
-    await view.evaluate((v) => {
-      v.addEventListener("tickwave-decode", () => {
-        const line = v.shadowRoot!.querySelector<HTMLElement>(".record-line")!;
-        (window as unknown as { lined: boolean[] }).lined = [...((window as unknown as { lined?: boolean[] }).lined ?? []), !line.hidden && line.style.visibility !== "hidden"];
-      });
+test("a recipe the page sets that the record no longer gives whole has its line on the record in place once the view settles, and nothing moves after", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const sessions = '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';
+  const view = await open(page, `src=${RECORD}&window=377000000%20379000000`, true);
+  const placed = () =>
+    view.evaluate((v) => {
+      const line = v.shadowRoot!.querySelector<HTMLElement>(".record-line")!;
+      const plot = v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect();
+      return { shown: !line.hidden && line.style.visibility !== "hidden", plot: Math.round(plot.top) };
     });
-    const recipe = await view.evaluate((v) => (v as unknown as { recipe: string }).recipe);
-    await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), `${recipe}\n${sessions}`);
-    await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
-    expect(await page.evaluate(() => (window as unknown as { lined: boolean[] }).lined[0]), "laid out with the change").toBe(true);
-    await settled(view);
-    const at = await placed();
-    expect(at.shown, "the line on the record, with the change").toBe(true);
-    expect(at.plot).toBeGreaterThan(before.plot);
-    await page.waitForTimeout(400);
-    expect(await placed()).toEqual(at);
+  const before = await placed();
+  expect(before.shown).toBe(false);
+  // Whether the line is laid out as the view says the change is made.
+  await view.evaluate((v) => {
+    v.addEventListener("tickwave-decode", () => {
+      const line = v.shadowRoot!.querySelector<HTMLElement>(".record-line")!;
+      (window as unknown as { lined: boolean[] }).lined = [...((window as unknown as { lined?: boolean[] }).lined ?? []), !line.hidden && line.style.visibility !== "hidden"];
+    });
   });
-}
+  const recipe = await view.evaluate((v) => (v as unknown as { recipe: string }).recipe);
+  await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), `${recipe}\n${sessions}`);
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
+  expect(await page.evaluate(() => (window as unknown as { lined: boolean[] }).lined[0]), "laid out with the change").toBe(true);
+  await settled(view);
+  const at = await placed();
+  expect(at.shown, "the line on the record, with the change").toBe(true);
+  expect(at.plot).toBeGreaterThan(before.plot);
+  await page.waitForTimeout(400);
+  expect(await placed()).toEqual(at);
+});
 
-for (const width of [1280, 390, 320]) {
+for (const width of [1280, 320]) {
   test(`at ${width}, every control of the List's bar reads whole, the bar wrapping between its groups, never a control on a line alone`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const sessions = '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';

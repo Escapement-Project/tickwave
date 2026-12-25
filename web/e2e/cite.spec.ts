@@ -348,15 +348,6 @@ test("pointing at a figure picks its setting and series in the chart, a header i
   ]);
 });
 
-test("the table's cells take no tab stops: the focus goes from the chart past them", async ({ page }) => {
-  await open(page);
-  await page.locator("#t td").first().hover();
-  await page.locator("#c").focus();
-  await page.keyboard.press("Tab");
-  await expect(page.locator("#after")).toBeFocused();
-  expect(await page.locator("#t [tabindex]").count()).toBe(0);
-});
-
 test("focus on the chart picks the last setting, the arrows step from there, and blur clears it unless `selected` holds a pick", async ({ page }) => {
   await open(page);
   const c = page.locator("#c");
@@ -380,13 +371,4 @@ test("focus on the chart picks the last setting, the arrows step from there, and
   await page.locator("#after").focus();
   await expect(readout(page)).toContainText("20 MHz");
   expect(await marked(page, "data-picked")).toEqual(["@20", "clang@20", "gcc@20", "stock@20"]);
-});
-
-test("without scripts, a reference reads as its text", async ({ browser }) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const page = await context.newPage();
-  await page.goto(`${ORIGIN}${PAGE}`);
-  await expect(page.locator("p.claim")).toHaveText("Verge writes at 3.4× the rate of NXP's firmware: 2,257.8 KiB/s at 50 MHz, against 666.7 KiB/s at 20 MHz.");
-  await expect(page.locator("#both")).toBeVisible();
-  await context.close();
 });

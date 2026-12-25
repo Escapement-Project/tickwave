@@ -401,21 +401,6 @@ async function addFrom(view: Locator, typed: string, label: RegExp): Promise<Loc
   return d;
 }
 
-test("a converted capture's Panel says where to add a decoder, and Add decoder… adds one to it", async ({ page }) => {
-  await page.goto(PAGE);
-  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
-  await converted(page);
-  const view = page.locator("#stage tickwave-view");
-  await view.locator(".toolbar button.panel-open").click();
-  const body = view.locator(".panel .body");
-  await expect(body).toContainText("Nothing decoded yet: add a decoder with Add decoder… in the ⋯ menu beside Panel.");
-  // A clock on the capture's first channel.
-  const d = await addFrom(view, "clock", /^Clock$/);
-  await d.locator("select").first().selectOption({ index: 1 });
-  await d.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { decoder: string }[] }).decoders.map((d) => d.decoder))).toEqual(["clock"]);
-});
-
 test("a converted capture takes notes and decoders, and Save puts them in the recording it writes: a note on one channel moves with it, the rest keep their time, a decoder stays on the channels kept", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));

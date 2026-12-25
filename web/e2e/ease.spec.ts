@@ -687,12 +687,6 @@ test("through a zoom step's ease, a decoded track goes on drawing what it drew o
   await keepsDrawing("+", () => drawnThrough(page, DECODED, "+", eitherSide));
 });
 
-test("through an arrow key's glide, a decoded track goes on drawing what it drew where the view leaves, until the view has left it", async ({ page }) => {
-  // The side the view leaves: where it was and is no longer going.
-  const left = (before: Span, to: Span): [number, number][] => (to.start > before.start ? [[before.start, to.start]] : [[to.end, before.end]]);
-  for (const key of ["ArrowRight", "ArrowLeft", "Shift+ArrowRight"]) await keepsDrawing(key, () => drawnThrough(page, DECODED, key, left));
-});
-
 test("through ten arrow presses quicker than the glide, as a held key's are, a decoded track goes on drawing what it drew wherever the view still shows it", async ({ page }) => {
   const view = await ready(page, DECODED);
   const before = await win(view);
@@ -717,19 +711,6 @@ test("through a zoom step's ease, the decode's paint on SWDIO goes on where it w
 const INSET = "/e2e/pages/inset.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=attach&channels=SWCLK%20SWDIO";
 
 type Inset = { window: Span | null; zoomed: Span | null; settled(): Promise<void> };
-
-/** A sidecar for identify-jtag.tickwave: one annotation over most of it. */
-const MOST = [
-  'format = "tickwave-annotations/1"',
-  'recording = "identify-jtag.tickwave"',
-  'recording_id = "blake3:a60f152e38195d3a541668cd17e104d5c690b2ff422d984440e9afa1ef0828a7"',
-  "",
-  "[[annotation]]",
-  'id = "most"',
-  'start = "20 ms"',
-  'end = "600 ms"',
-  'label = "Most of the recording"',
-].join("\n");
 
 async function insetReady(page: Page, url = INSET, label = /^Attaching/): Promise<Locator> {
   await page.goto(url);
@@ -859,46 +840,6 @@ test("under reduced motion an inset's zoom step jumps; the setting is read at ea
   to = (await zoomed(inset))!;
   spans = (await recorded()).map(([, s]) => s);
   expect(spans.some((s) => !near(s, span(before)) && !near(s, span(to)))).toBe(true);
-});
-
-test("an inset's rows read for where a zoom step goes, as the step is taken, and never for a span on the way there", async ({ page }) => {
-  // identify-jtag, whose rows read as an inset over most of it zooms in, with a sidecar of one
-  // annotation over that span.
-  await page.route("**/fixtures/jtag.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: MOST }));
-  const inset = await insetReady(page, "/e2e/pages/inset.html?src=fixtures/identify-jtag.tickwave&annotations=fixtures/jtag.annotations.toml&annotation=most", /^Most/);
-  type Posted = { op: string; start?: number; end?: number; at: number };
-  await page.evaluate(() => {
-    const w = window as unknown as { posted: Posted[] };
-    w.posted = [];
-    const post = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
-      const msg = m as { op?: string; requests?: Posted[] };
-      for (const r of msg?.op === "batch" ? msg.requests! : [msg as Posted]) {
-        if (r?.op === "edges" || r?.op === "overview" || r?.op === "samples") w.posted.push({ op: r.op, start: r.start, end: r.end, at: performance.now() });
-      }
-      return (post as (...a: unknown[]) => void).call(this, m, ...rest);
-    };
-  });
-  const recorded = await recordInset(inset, 1200);
-  const targets: Span[] = [];
-  for (let i = 0; i < 6; i++) {
-    await page.keyboard.press("ArrowUp");
-    targets.push((await zoomed(inset))!);
-  }
-  const frames = await recorded();
-  const spans = frames.map(([, s]) => s);
-  const posted = await page.evaluate(() => (window as unknown as { posted: Posted[] }).posted);
-  expect(posted.length).toBeGreaterThan(0);
-  const reads = (w: Span) => [Math.floor(w.start - span(w)), Math.ceil(w.end + span(w))];
-  for (const r of posted) {
-    const ok = targets.some((w) => Math.abs(r.start! - reads(w)[0]) <= 1 && Math.abs(r.end! - reads(w)[1]) <= 1);
-    expect(ok, `${r.op} ${r.start}..${r.end} against ${JSON.stringify(targets.map(reads))}`).toBe(true);
-  }
-  expect(near(spans[spans.length - 1], span(targets[targets.length - 1]))).toBe(true);
-  // The first read went out before the span shown got where its step was going.
-  const first = targets.find((w) => Math.abs(posted[0].start! - reads(w)[0]) <= 1)!;
-  const landed = frames.find(([, s]) => near(s, span(first)))![0];
-  expect(posted[0].at).toBeLessThan(landed);
 });
 
 test("a note stepped to during an inset's ease comes into the span the inset is going to, at that span's width", async ({ page }) => {

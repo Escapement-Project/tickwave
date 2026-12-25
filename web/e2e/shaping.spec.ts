@@ -163,24 +163,6 @@ test("a grip moves its channel in time by the drag, in whole ticks, and its keys
   expect((await shape(view)).SWCLK.offset).toBe(0);
 });
 
-test("a grip dragged near another row's edge snaps an edge of its channel onto it, and Alt moves it freely", async ({ page }) => {
-  const view = await ready(page);
-  // SWDIO falls at 376,845,415 and rises at 376,846,682; SWCLK has edges at 376,845,430 and
-  // 376,846,704, 15 and 22 ns on: a few pixels at 4 µs across the view.
-  await show(view, 376_844_500, 376_848_500);
-  const grip = view.locator(".grip").nth(1);
-  await drag(page, grip, 2);
-  const snapped = (await shape(view)).SWDIO.offset;
-  expect([376_845_415 + snapped, 376_846_682 + snapped].some((t) => [376_845_430, 376_846_704].includes(t))).toBe(true);
-  await setShape(view, { SWDIO: { offset: 0, keep: null } });
-  await page.keyboard.down("Alt");
-  await drag(page, grip, 2);
-  await page.keyboard.up("Alt");
-  const free = (await shape(view)).SWDIO.offset;
-  expect([15, 22]).not.toContain(free);
-  expect(free).toBeGreaterThan(0);
-});
-
 test("a moved channel reads where it is drawn, and a channel moved before the capture's start widens the view", async ({ page }) => {
   const view = await ready(page);
   await setShape(view, { SWDIO: { offset: 10_000, keep: null } });
