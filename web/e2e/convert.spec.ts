@@ -2,7 +2,7 @@
 // channel, and Save converts it again with the table's settings when they change anything. Each conversion's saved file must be the CLI's, byte
 // for byte, from the same capture and settings; the CLI runs through cargo.
 
-import { test, expect, type FileChooser, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fromMenu, fromPageMenu, menuButton, menuItems, openTimes, pick as pickFrom } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -648,13 +648,11 @@ test("the next capture takes the last one's setup: its names, order, hidden chan
   const list = () => page.locator("#channels tr[data-source] input.name").evaluateAll((es) => es.map((e) => (e as HTMLInputElement).value));
   const view = page.locator("#stage tickwave-view");
   const decoders = () => view.evaluate((v) => (v as unknown as { decoders: { id: string }[] }).decoders.map((d) => d.id));
+  // Kept from one chooser to the next: with nothing listening, Playwright lets Firefox open a real
+  // chooser, and while that is up every later one is ignored.
+  page.on("filechooser", () => {});
   const use = async (file: string) => {
-    // Pressed again where no chooser opens: on CI, Firefox once gave none for a press right after
-    // the last chooser closed.
-    let chooser!: FileChooser;
-    await expect(async () => {
-      [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 5_000 }), fromPageMenu(page, "stage", "Use the setup of a recording…")]);
-    }).toPass();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), fromPageMenu(page, "stage", "Use the setup of a recording…")]);
     await chooser.setFiles(file);
   };
   // The last capture's recording: SWDIO over SWCLK, SWCLK hidden, SWD on both, digital_3_2 left out.
