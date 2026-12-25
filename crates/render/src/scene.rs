@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use escapement_tickwave_view::format::annotations::Colour;
 use escapement_tickwave_view::format::annotations::roles::Role;
 
+use crate::Background;
 use crate::text::Face;
 
 /// A colour: one of the design system's roles, the trace's, or an overlaid trace's.
@@ -140,6 +141,32 @@ pub(crate) fn strip_runs(alpha: &[u8]) -> impl Iterator<Item = (usize, usize, u8
     })
 }
 
+/// CSS px an inch, as CSS defines one, and the mm one takes on paper.
+pub(crate) const PX_PER_INCH: f64 = 96.0;
+pub(crate) const MM_PER_PX: f64 = 25.4 / PX_PER_INCH;
+
+/// The whole device px that hold `length` of them; a rounding error past a whole number holds no
+/// more.
+pub(crate) fn whole(length: f64) -> f64 {
+    (length - 1e-6).ceil()
+}
+
+/// What a figure `w` by `h` device px begins with: its background out to whole px, so that a PNG's
+/// last row and column are opaque, or nothing where it is transparent.
+pub(crate) fn ground(background: Background, w: f64, h: f64) -> Vec<Item> {
+    match background {
+        Background::Transparent => vec![],
+        Background::Surface | Background::Colour(_) => vec![Item::Rect {
+            x: 0.0,
+            y: 0.0,
+            w: whole(w),
+            h: whole(h),
+            paint: Paint::Role("surface"),
+            alpha: 1.0,
+        }],
+    }
+}
+
 /// The trace's colour as a render knows it: the series the ask names, and the stored view's
 /// colour, day and night.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -155,6 +182,9 @@ pub struct Scene {
     pub(crate) width: f64,
     pub(crate) height: f64,
     pub(crate) scale: f64,
+    /// Whether its size is one on paper (`Ask::paper`).
+    pub(crate) paper: bool,
+    pub(crate) background: Background,
     pub(crate) items: Vec<Item>,
     pub(crate) trace: Trace,
     pub(crate) overlaid: Vec<OverlaidColour>,
@@ -173,5 +203,11 @@ impl Scene {
     /// Its height in CSS pixels.
     pub fn height(&self) -> f64 {
         self.height
+    }
+
+    /// The whole device pixels it takes, across and down: its PNG's width and height.
+    pub fn pixels(&self) -> (u32, u32) {
+        let px = |css: f64| whole(css * self.scale) as u32;
+        (px(self.width), px(self.height))
     }
 }

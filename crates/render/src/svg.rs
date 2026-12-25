@@ -1,8 +1,9 @@
-//! The drawing list as an SVG that stands alone: shown at the scene's CSS size, its coordinates
-//! device pixels. Each colour is a page's token with the design system's value after it, by day,
-//! and by night where the reader's system is, so the image follows the reader's face and, set
-//! inline in a page of the project, that page's tokens. The faces it uses are subsets in data URIs,
-//! so text stays text and loads nothing.
+//! The drawing list as an SVG that stands alone: shown at the scene's CSS size, or its size on
+//! paper in mm, its coordinates device pixels. Each colour is a page's token with the design
+//! system's value after it, by day, and by night where the reader's system is, so the image follows
+//! the reader's face and, set inline in a page of the project, that page's tokens; on a background
+//! of its own it is one face's plain colours. The faces it uses are subsets in data URIs, so text
+//! stays text and loads nothing.
 
 use std::collections::BTreeSet;
 use std::convert::Infallible;
@@ -12,10 +13,10 @@ use base64::Engine;
 use escapement_tickwave_view::overlay::{self, TraceColour};
 use escapement_tickwave_view::roles::{self, Host, LookColour};
 
-use crate::Error;
-use crate::scene::{Item, OverlaidColour, Paint, Scene, Trace, strip_runs};
+use crate::scene::{self, Item, OverlaidColour, Paint, Scene, Trace, strip_runs};
 use crate::text::font_face;
 use crate::tokens;
+use crate::{Background, Colours, Error};
 
 /// A number as SVG takes it: to a thousandth of a device pixel, no trailing zeros. It is written
 /// where it is formatted, with no string of its own.
@@ -150,6 +151,11 @@ impl Value {
     }
 }
 
+/// A colour under no token.
+fn hex([r, g, b]: [u8; 3]) -> Value {
+    Value::of(format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
 /// A role's value: the page's token, else the design system's value on the face.
 fn role(name: &str, night: bool) -> Value {
     debug_assert!(
@@ -190,7 +196,7 @@ fn trace(t: &Trace, night: bool) -> Value {
 /// trace's as a channel's row has it and every later one the second ink.
 fn overlaid(l: &OverlaidColour, t: &Trace, night: bool) -> Value {
     let own = match overlay::colour::<Infallible>(None, l.own.as_ref(), l.place, night) {
-        TraceColour::Stored([r, g, b]) => Value::of(format!("#{r:02x}{g:02x}{b:02x}")),
+        TraceColour::Stored(rgb) => hex(rgb),
         TraceColour::Trace => trace(t, night),
         TraceColour::Ink2 => role("ink-2", night),
         TraceColour::Series(never) => match never {},
@@ -208,7 +214,7 @@ fn driver(scene: &Scene, k: usize, night: bool) -> Value {
     let name = &scene.roles[k].name;
     let look = roles::look::<Infallible>(&scene.roles, name, Host::default(), night);
     let own = match look.map(|l| l.colour) {
-        Some(LookColour::Stored([r, g, b])) => Value::of(format!("#{r:02x}{g:02x}{b:02x}")),
+        Some(LookColour::Stored(rgb)) => hex(rgb),
         Some(LookColour::Trace) => trace(&scene.trace, night),
         Some(LookColour::Ink) | None => role("ink", night),
         Some(LookColour::Host(never)) => match never {},
@@ -224,11 +230,12 @@ fn driver(scene: &Scene, k: usize, night: bool) -> Value {
 }
 
 pub(crate) fn value(paint: Paint, scene: &Scene, night: bool) -> Value {
-    match paint {
-        Paint::Role(name) => role(name, night),
-        Paint::Trace => trace(&scene.trace, night),
-        Paint::Overlaid(k) => overlaid(&scene.overlaid[k], &scene.trace, night),
-        Paint::Driver(k) => driver(scene, k, night),
+    match (paint, scene.background) {
+        (Paint::Role("surface"), Background::Colour(rgb)) => hex(rgb),
+        (Paint::Role(name), _) => role(name, night),
+        (Paint::Trace, _) => trace(&scene.trace, night),
+        (Paint::Overlaid(k), _) => overlaid(&scene.overlaid[k], &scene.trace, night),
+        (Paint::Driver(k), _) => driver(scene, k, night),
     }
 }
 
@@ -279,6 +286,13 @@ fn style(scene: &Scene) -> Result<String, Error> {
             .collect::<Vec<_>>()
             .join("\n")
     };
+    if let Background::Colour(background) = scene.background {
+        css.push_str(&rules(
+            |v| v.colour.clone(),
+            Colours::on(background) == Colours::Night,
+        ));
+        return Ok(css);
+    }
     // Inkscape draws black what a `var()` colours, and passes over both blocks. A block nested in
     // the first would have it read that one too.
     let _ = write!(
@@ -544,11 +558,15 @@ impl Scene {
     pub fn svg(&self) -> Result<String, Error> {
         let mut out = String::new();
         let s = self.scale;
+        let (per, unit) = match self.paper {
+            true => (scene::MM_PER_PX, "mm"),
+            false => (1.0, ""),
+        };
         let _ = writeln!(
             out,
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\" text-rendering=\"geometricPrecision\">",
-            num(self.width),
-            num(self.height),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}{unit}\" height=\"{}{unit}\" viewBox=\"0 0 {} {}\" text-rendering=\"geometricPrecision\">",
+            num(self.width * per),
+            num(self.height * per),
             num(self.width * s),
             num(self.height * s)
         );
