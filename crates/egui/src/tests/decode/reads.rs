@@ -6,6 +6,7 @@ use super::super::record::{self, JTAG, SPACING, decoded, swd_blocks};
 use super::*;
 use crate::decode::{Listing, SpanFor};
 use escapement_tickwave_decode::{Id, Item, citation};
+use escapement_tickwave_present::decoding::ReadOf;
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_view::Bytes;
 use std::collections::BTreeMap;
@@ -21,7 +22,7 @@ pub(super) struct Noted {
     may: Mutex<bool>,
     stray: Mutex<usize>,
     /// The offsets whose reads fail.
-    pub(super) fails: Mutex<Option<Range<u64>>>,
+    pub(super) fails: Mutex<Vec<Range<u64>>>,
 }
 
 impl Bytes for Noted {
@@ -32,8 +33,7 @@ impl Bytes for Noted {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
         self.reads.lock().unwrap().push((offset, buf.len()));
         *self.stray.lock().unwrap() += usize::from(!*self.may.lock().unwrap());
-        let fails = self.fails.lock().unwrap();
-        if fails.as_ref().is_some_and(|f| f.contains(&offset)) {
+        if self.fails(offset) {
             return Err(io::Error::other("unreadable"));
         }
         self.bytes.read_at(offset, buf)
@@ -51,6 +51,23 @@ impl Noted {
 
     pub(super) fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    fn fails(&self, offset: u64) -> bool {
+        self.fails
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|f| f.contains(&offset))
+    }
+
+    /// How many reads were made of what fails now.
+    pub(super) fn failed(&self) -> usize {
+        let reads = self.reads.lock().unwrap();
+        reads
+            .iter()
+            .filter(|(offset, _)| self.fails(*offset))
+            .count()
     }
 }
 
@@ -215,7 +232,7 @@ fn a_checkpoint_is_read_once_while_the_window_moves() {
         };
         let taken = r.take_in(&asked).unwrap();
         assert_eq!(taken, reads == 5, "after {reads} reads");
-        if let Some(mut read) = r.next_read(|of| of.is_some()) {
+        if let Some(mut read) = r.next_read(|of| matches!(of, ReadOf::Own(_))) {
             read.read();
             assert!(r.take_read(read).unwrap_or_else(|e| panic!("{}", e.why)));
         }
@@ -238,7 +255,7 @@ fn a_cited_item_that_runs_on_past_its_window_is_found_by_the_hosts_reads() {
         assert!(r.next_read(|_| false).is_none());
         r.after_step();
         if let Some(mut read) = r.next_read(|_| true) {
-            checkpoints += usize::from(read.own().is_some());
+            checkpoints += usize::from(matches!(read.of(), ReadOf::Own(_)));
             read.read();
             assert!(r.take_read(read).unwrap_or_else(|e| panic!("{}", e.why)));
         }
@@ -246,4 +263,63 @@ fn a_cited_item_that_runs_on_past_its_window_is_found_by_the_hosts_reads() {
     let (span, ..) = r.citation_target(cited).unwrap().expect("found");
     assert_eq!(span, 468_300_004..468_613_828);
     assert_eq!(checkpoints, 2, "one for each window");
+}
+
+/// `file` with `hand` as its bundled sidecar, beside the file of a generator named "checks".
+fn bundling(file: &[u8], hand: &str) -> Vec<u8> {
+    use escapement_tickwave_format::recut::Recutter;
+    use escapement_tickwave_format::writer::{Bundle, WriteOptions};
+    let id = record::open(file.to_vec()).content_id().unwrap();
+    let checks = format!(
+        "{{\"format\":\"tickwave-annotations/1.1\",\"source\":\"checks\",\"recording_id\":\"{id}\"}}\n"
+    );
+    let mut rc = Recutter::new(WriteOptions::default());
+    rc.bundle(Bundle::Files(BTreeMap::from([
+        ("rec.toml".to_owned(), hand.to_owned()),
+        ("rec.checks.jsonl".to_owned(), checks),
+    ])));
+    rc.feed(file).unwrap();
+    let mut out = rc.take_output();
+    out.extend(rc.finish().unwrap().tail);
+    out
+}
+
+/// A read that fails says nothing about the record or the sidecar, so a bind goes on without
+/// neither: each read it makes, failing, fails it, as a read that may succeed later. Where they
+/// are there and don't read, it goes on as before.
+#[test]
+fn a_bind_fails_for_each_read_that_fails() {
+    let (swd, _) = swd_blocks(&swd_bits(200), 200);
+    let id = record::open(swd.clone()).content_id().unwrap();
+    let hand = format!(
+        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\ninclude = [\"rec.checks.jsonl\"]\n{SWD}\n\
+         [[annotation]]\nid = \"first\"\nref = \"swd/transfer/1\"\nlabel = \"A\"\n"
+    );
+    let file = Noted::new(decoded(&bundling(&swd, &hand), SWD, SPACING));
+    let bind = || {
+        let bytes = Arc::clone(&file);
+        let open = move || -> Result<Arc<Recording>, crate::BindFailure> {
+            let bytes: Arc<dyn Bytes> = bytes.clone();
+            Ok(Arc::new(Recording::open(bytes, Cache::new(0))?))
+        };
+        let recipe = Recipe::parse(SWD).unwrap();
+        Running::bind(&open, &registry(), &recipe, &DecodeOptions::default())
+    };
+    let has = |r: &Running| {
+        let record = matches!(r.record, crate::decode::Record::Read { .. });
+        (record, r.cites.len(), r.generators().to_vec())
+    };
+    let whole = (true, 1, vec!["checks".to_owned()]);
+    assert_eq!(has(&bind().unwrap()), whole);
+    let reads = std::mem::take(&mut *file.reads.lock().unwrap());
+    assert!(reads.len() > 2, "the footer, the record's head, the bundle");
+    for (offset, len) in reads {
+        file.fails.lock().unwrap().push(offset..offset + 1);
+        let Err(why) = bind() else {
+            panic!("the bind went on without {len} bytes from {offset}");
+        };
+        assert!(crate::decode::unread(&why), "{why}");
+        file.fails.lock().unwrap().clear();
+        assert_eq!(has(&bind().unwrap()), whole);
+    }
 }

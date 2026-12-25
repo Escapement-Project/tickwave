@@ -227,6 +227,10 @@ A decode goes on by itself after a read fails, in both viewers. It tries again e
 and says why until then. Before, one failed read stopped it until you changed something. In the
 native viewer, a slow server no longer holds up the window while it decodes.
 
+In the native viewer, a channel that doesn't read no longer stops the decoders on other channels, and
+the message names the decoder. A read that fails as a recording opens no longer loses its decode
+record or its references to decoded items, and a persistence view starts again by itself.
+
 Pressing Remove twice in a row removes that decoder alone. It could remove the next one too, or stop
 decoding on the page. A stretch ahead of the decode fills in once the decode reaches it, and the List
 and the Text follow a changed decoder or a moved channel. A panel opened before the decode is ready
