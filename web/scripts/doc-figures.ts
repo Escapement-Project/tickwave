@@ -559,6 +559,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
 
   await uart(page, f);
   await i2c(page, f);
+  await spi(page, f);
   await persistenceViews(page, f);
 }
 
@@ -712,6 +713,53 @@ async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
   await view.locator(".panel-open").click();
   for (const [name, start, end] of [["i2c", 565_000, 790_000], ["i2c-notes", 790_000, 922_000]] as const) {
+    await setWindow(view, start, end);
+    await settled(view);
+    await still(page, page.locator("#view"), f(name));
+  }
+}
+
+/** An SPI flash in the viewer (site/docs/viewer.md, "Reading an SPI bus"): the form on its four data
+ * lines, its ID read, and a read on all four. */
+async function spi(page: Page, f: (name: string) => string): Promise<void> {
+  writeFileSync(join(scratch, "spi.tickwave"), readFileSync(join(web, "fixtures", "spi.tickwave")));
+  const view = await openPage(page, "src=scratch/spi.tickwave");
+  await view.locator('[part~="toolbar-menu-button"]').click();
+  await view.getByRole("menuitem", { name: "Add decoder…" }).click();
+  const dialog = view.locator("dialog.decoder-dialog");
+  await dialog.locator("input.find").fill("spi");
+  await dialog.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^SPI$/ }) }).click();
+  const lines = dialog.getByRole("combobox", { name: "Data lines", exact: true });
+  if ((await lines.inputValue()) !== "4") fail(`SPI's form starts on ${await lines.inputValue()} data lines, not 4`);
+  await still(page, dialog, f("spi-form"));
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await decoded(view);
+
+  await says(view, "spi/transaction/10000", "0x9F, 4 bytes");
+  await says(view, "spi/mode/10000", "Mode 0, measured");
+  await says(view, "spi/transaction/13700", "0x03, 22 bytes");
+  await says(view, "spi/transaction/31800", "0xEB, 23 bytes");
+  await view.locator(".track-name > button.name").click();
+  await dialog.getByRole("combobox", { name: "Mode", exact: true }).selectOption("1");
+  await save.click();
+  await dialog.waitFor({ state: "hidden" });
+  await decoded(view);
+  await says(view, "spi/mode/10000", "Mode 1, given; the data fits mode 0");
+  await view.locator(".track-name > button.name").click();
+  await dialog.getByRole("combobox", { name: "Mode", exact: true }).selectOption("measured");
+  await save.click();
+  await dialog.waitFor({ state: "hidden" });
+  await decoded(view);
+  await view.getByRole("tab", { name: "Text", exact: true }).click();
+  await view.locator('[part~="panel"]').getByRole("combobox", { name: "Analysis", exact: true }).selectOption({ label: "SPI, miso" });
+  quoted("SPI, miso");
+  await view.locator('[part~="panel"]').getByText("hello from flash\\n").waitFor();
+  await view.getByRole("tab", { name: "Selected", exact: true }).click();
+
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
+  await view.locator(".panel-open").click();
+  for (const [name, start, end] of [["spi", 9_700, 15_600], ["spi-wide", 31_500, 35_000]] as const) {
     await setWindow(view, start, end);
     await settled(view);
     await still(page, page.locator("#view"), f(name));

@@ -298,7 +298,8 @@ and why; point at it for the record's own words.
 
 The list, the forms and the tracks work as they do in the browser, so [the viewer's
 page](viewer.md#decoding) covers them. [Reading a UART](viewer.md#reading-a-uart) takes you through a
-serial line, and [Reading an I2C bus](viewer.md#reading-an-i2c-bus) through a bus.
+serial line, [Reading an I2C bus](viewer.md#reading-an-i2c-bus) through a bus,
+and [Reading an SPI bus](viewer.md#reading-an-spi-bus) through a flash's.
 
 Select a decoded item in its track to inspect it in the Selected, List and Text panel, and
 double-click it to zoom to it. Choose A to B in List to see decoded items between the cursors. Each
