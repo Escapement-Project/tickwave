@@ -793,13 +793,18 @@ export class TickwaveView extends TickwaveElement {
     // A load under way reads the text once it has the recording.
     if (!l) return;
     const seq = ++this.#textSeq;
+    const key = this.#loadKey;
     this.#readSpans = [];
     const span = this.#annotationSpan();
     const annotations = await loadAnnotations(l.src, this.getAttribute("annotations"), this.#annotationsText, span);
-    if (seq !== this.#textSeq || this.#loaded !== l) return;
+    // Shaped meanwhile, the recording is the same one, moved.
+    const now = this.#loaded;
+    if (seq !== this.#textSeq || !now || this.#loadKey !== key) return;
     if (annotations.partial) this.#readSpans.push(span);
     this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
-    this.#loaded = { ...l, annotations: this.#editor.annotate(annotations) };
+    this.#loaded = { ...now, annotations: this.#editor.annotate(annotations) };
+    // Set while the load reads the file it stands in for, the text's are the view's.
+    this.#annotated = true;
     this.reportSidecar(annotations);
     this.#apply();
   }
