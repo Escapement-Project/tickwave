@@ -49,6 +49,9 @@ pub struct Input {
     /// A capture's first conversion, which shapes the capture alone again where a Remove leaves
     /// it the only one.
     pub capture: Option<First>,
+    /// The channels worked out on that capture that the merge doesn't take under their own names,
+    /// by those names, as its list had them: each's new name, None for one not taken.
+    pub added: Vec<(String, Option<String>)>,
     /// Its ticks a second, and the ticks of it one tick of its finest source spans, once read.
     pub timebase: Ratio,
     pub step: Ratio,
@@ -71,6 +74,7 @@ impl Input {
             source,
             hand,
             capture: None,
+            added: Vec::new(),
             timebase: Ratio::ONE,
             step: Ratio::ONE,
         }
@@ -148,6 +152,16 @@ pub struct Channel {
 pub struct Merging {
     pub inputs: Vec<Input>,
     pub channels: Vec<Channel>,
+}
+
+impl Merging {
+    /// What the merge takes `channel` as in place of its own name, where it was worked out on a
+    /// capture: its new name, or None where it wasn't taken there.
+    pub fn added(&self, channel: &Channel) -> Option<&Option<String>> {
+        let added = &self.inputs.get(channel.input)?.added;
+        let (_, to) = (added.iter()).find(|(own, _)| channel.derived && *own == channel.own)?;
+        Some(to)
+    }
 }
 
 /// Each channel of the merge `header` describes, as it came from the recordings `read`: a stored
@@ -311,7 +325,8 @@ pub fn alone(
     };
     let mut capture = Capture::open_source(ctx, input.source, None)?;
     capture.start_shaping(first);
-    if let Some(fields) = fields {
+    if let Some(mut fields) = fields {
+        fields.add(&input.added);
         capture.restore_fields(fields);
     }
     Ok(capture)
