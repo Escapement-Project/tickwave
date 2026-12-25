@@ -1263,6 +1263,22 @@ impl Capture {
         }
     }
 
+    /// Has the viewer and the decoders let go of a spool file, so that it goes with the capture,
+    /// and of the one Save wrote this from. It waits for a read under way, of a file on this
+    /// computer. They let go of any other file by themselves, which can take as long as a server
+    /// does.
+    pub fn let_go(&self) {
+        if self.source.spooled() {
+            self.viewer.release();
+            if let Some((decode, _)) = &self.decoding.decode {
+                decode.release();
+            }
+        }
+        if let Stage::Saved(saved) = &self.stage {
+            saved.again.let_go();
+        }
+    }
+
     /// The recording a Save under way wrote, opened, once it has; a Save that failed says why on
     /// the toolbar's line.
     pub fn poll_save(&mut self) -> Option<Written> {

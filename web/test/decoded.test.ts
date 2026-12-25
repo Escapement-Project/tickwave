@@ -77,6 +77,7 @@ function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, p
     provisional,
     deriving: false,
     skipped: false,
+    waits: null,
     density: { rows },
   };
   const d: DrawTracks = {
@@ -307,6 +308,7 @@ const answer = (items: ItemAnswer[] | null, rows: DensityRow[] | null = null): L
   provisional: false,
   deriving: false,
   skipped: false,
+  waits: null,
   ...(items && { items }),
   ...(rows && { density: { rows } }),
 });

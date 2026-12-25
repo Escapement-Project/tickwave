@@ -704,7 +704,7 @@ export class DecoderDialog {
         }),
       );
       const values = form.given[0];
-      change = Object.keys(inputs).length === 0 && Object.keys(values).length === 0 ? null : { edit: { analysis: form.analysis, inputs, values } };
+      change = Object.keys(inputs).length === 0 && Object.keys(values).length === 0 ? null : { edit: { analysis: form.tables[0].id, inputs, values } };
     }
     if (!change) {
       this.close();

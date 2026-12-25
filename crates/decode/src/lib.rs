@@ -44,7 +44,7 @@ pub use contract::{
 pub use host::{
     AnalysisId, BindError, Binding, Bound, Checkpoint, CheckpointError, Derived, Factory, Host,
     HostOptions, InputSpec, Keeping, Kept, LeftOpen, Mode, ReadError, RunId, RunView, Seek, Source,
-    SourceError, StopReason, StoppedAt, Window, WindowId, citation,
+    SourceError, StopReason, StoppedAt, Window, WindowId, WireRead, citation,
 };
 pub use output::{
     BitBytes, Cause, CutBy, Element, FieldId, Id, KindId, LinkId, MAX_BITS, MAX_FIELDS, MAX_LINKS,

@@ -530,11 +530,69 @@ fn decoding_swd(ctx: &Context) -> App {
     let mut app = app(None);
     dropping(&mut app, ctx, &[data().join("saleae/identify-swd")]);
     settled(&mut app, ctx, "identify-swd");
+    app.capture.as_mut().unwrap().decode_with(ctx, swd());
+    app
+}
+
+/// SWD over the channels identify-swd's export names.
+fn swd() -> escapement_tickwave_decode::recipe::Recipe {
     let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
                inputs = { SWCLK = \"digital_3_0\", SWDIO = \"digital_3_1\" }\n";
-    let recipe = escapement_tickwave_decode::recipe::Recipe::parse(swd).unwrap();
-    app.capture.as_mut().unwrap().decode_with(ctx, recipe);
-    app
+    escapement_tickwave_decode::recipe::Recipe::parse(swd).unwrap()
+}
+
+/// The process ends with the app, so a capture's spool file goes before it does, whatever the
+/// viewer's queries and the decoders are reading of it then: a converted capture's, with decoders
+/// and with none, that of the one a Save was made from, and an address's file sent whole.
+#[test]
+fn closing_the_app_leaves_no_spool() {
+    use crate::http::tests::{Reply, head, serve};
+    let ctx = desktop_context();
+    let spool = |of: &Capture| match &of.source {
+        source::Source::Converted(c) => c.spool.path().to_owned(),
+        other => panic!("{} has no spool", other.name()),
+    };
+    let gone = |app: App, spool: PathBuf, what: &str| {
+        assert!(spool.exists(), "{what}");
+        drop(app);
+        assert!(!spool.exists(), "{what}");
+    };
+    let mut app = decoding_swd(&ctx);
+    quiet(&mut app, &ctx);
+    let kept = spool(app.capture.as_ref().unwrap());
+    gone(app, kept, "with decoders");
+
+    let (_, app) = shaped();
+    let kept = spool(app.capture.as_ref().unwrap());
+    gone(app, kept, "with none");
+
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("saved.tickwave");
+    let mut app = decoding_swd(&ctx);
+    crate::testing::set_save_to(&ctx, to.clone());
+    press(&mut app, &ctx, "Save identify-swd.tickwave");
+    super::saving::saved(&mut app, &ctx);
+    let Stage::Saved(saved) = &mut app.capture.as_mut().unwrap().stage else {
+        panic!("saved");
+    };
+    saved.again.decode_with(&ctx, swd());
+    let kept = spool(&saved.again);
+    gone(app, kept, "saved");
+    assert!(to.exists(), "what Save wrote stays");
+
+    let file = crate::testing::fixture_bytes("energy.tickwave");
+    let server = serve(move |_| Reply::Answer {
+        head: head("200 OK", &[("Content-Length", file.len().to_string())]),
+        body: file.clone(),
+    });
+    let spools = tempfile::tempdir().unwrap();
+    let mut app = super::app(None);
+    app.spools = spools.path().to_owned();
+    let url = server.url("/f/energy.tickwave");
+    app.open_address(&ctx, url, None, OpenAt::default());
+    settled(&mut app, &ctx, "the address");
+    let kept = std::fs::read_dir(&spools).unwrap().next().unwrap().unwrap();
+    gone(app, kept.path(), "an address's");
 }
 
 /// Where the span starts that the decode gives the item `citation` names, selected, once it

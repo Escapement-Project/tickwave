@@ -998,6 +998,10 @@ export function sampleHolding(c: AnalogChannel, tick: number): number | null {
   return i !== null && tick < placeAfter(c, i) ? i : null;
 }
 
+/** A read that failed is made again no sooner than this after, ms: a plot's row's at its next
+ * redraw, and the decode's by itself. */
+export const RETRY_MS = 3000;
+
 /**
  * An error whose `name` says what went wrong, so a page can explain it: `TickwaveNetworkError` (no
  * answer, which a refused cross-origin request looks like too), `TickwaveHttpError` (an answer that

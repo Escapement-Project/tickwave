@@ -351,6 +351,7 @@ export class TickwaveInset extends TickwaveElement {
       hint: () => {},
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
+      recovered: (m) => this.forgetProblem(m),
     });
     this.#frame.addEventListener("keydown", (e) => {
       if (e.target !== this.#frame) return;
@@ -602,7 +603,7 @@ export class TickwaveInset extends TickwaveElement {
       target,
       l.annotations.decode.analyses,
       [],
-      { changed: () => {}, aliased: () => {}, failed: (e) => this.fail(e) },
+      { changed: () => {}, aliased: () => {}, failed: (e) => this.fail(e), recovered: (m) => this.forgetProblem(m) },
       { ladders: false },
     );
     return this.#persistDecode;
@@ -769,11 +770,13 @@ export class TickwaveInset extends TickwaveElement {
           this.#show();
           for (const f of [...this.#onAnswers]) f();
         },
-        failed: (e) => {
+        failed: (e, again) => {
           if (this.#decode !== decode) return;
           this.fail(e);
-          for (const f of [...this.#onAnswers]) f(true);
+          // What is read again, the first frame waits for: it lays the inset out once.
+          if (!again) for (const f of [...this.#onAnswers]) f(true);
         },
+        recovered: (m) => this.forgetProblem(m),
       },
       { ladders: false },
     );

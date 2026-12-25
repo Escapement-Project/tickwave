@@ -163,6 +163,23 @@ bundled sidecar that no `ref` names too. The view is no longer called a problem.
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.
 
+A decode goes on by itself after a read fails, in both viewers. It tries again every three seconds
+and says why until then. Before, one failed read stopped it until you changed something. In the
+native viewer, a slow server no longer holds up the window while it decodes.
+
+Pressing Remove twice in a row removes that decoder alone. It could remove the next one too, or stop
+decoding on the page. A stretch ahead of the decode fills in once the decode reaches it, and the List
+and the Text follow a changed decoder or a moved channel. A panel opened before the decode is ready
+stays open. While › looks for the next item, a drag, a zoom or Escape ends the look where it is.
+
+The List's limit of 150,000 items counts the parts of items too, and a persistence view over a long
+span starts sooner and takes less memory.
+
+For page authors, `settled()` waits for the `src`, `annotations` or `annotationsText` you just set,
+and a sidecar's text set during a load, or together with a shape, takes effect whole. For Rust hosts,
+dropping a `Decode` or a `Viewer` waits for no read, and `release` does. `Host::next_read` and
+`Host::take` split a step around its read.
+
 The Open page's editor changes only the fields you change. Applying a change to an annotation could
 delete or rewrite its other fields. An annotation that names a generated one lost its own channels
 and an empty text. A measure from a later version was deleted, and so was one of a channel the page

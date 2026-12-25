@@ -3,7 +3,8 @@
 //! it is current, the sidecar's aliases of decoded items, and a persistence view's walk over a span
 //! (`walk_span`), which `persist::Feed` hands to its fold. A host runs it where it chooses, as
 //! egui's `Decode` runs it on a worker thread: it steps the host and calls `after_step`, hands it
-//! the window its view shows with `ask`, and reads what each analysis draws with `source`.
+//! the window its view shows with `ask`, and reads what each analysis draws with `source`. A host
+//! whose frames read what it holds makes the reads itself, apart from it (`read_apart`).
 //!
 //! The forward pass keeps no items. Each analysis's tally of what it decoded, counted as items
 //! close, draws zoomed out; zoomed in, the window the view shows and a width either side of it
@@ -20,17 +21,19 @@
 pub mod cite;
 mod find;
 pub mod persist;
+mod reads;
 pub mod settings;
 #[cfg(test)]
 mod stops;
 mod walk;
 
 pub use find::Finding;
+pub use reads::{Own, Read, Unread};
 pub use walk::Walked;
 
 use crate::{Density, Labels, Reach, condition, time};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
-use escapement_tickwave_decode::record::Reading;
+use escapement_tickwave_decode::record::{At, Reading};
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Decimal, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId,
     PortDecl, RunId, Schema, Setting, SettingId, SettingType, Span, StopReason, StoppedAt, Store,
@@ -42,8 +45,10 @@ use escapement_tickwave_view::format::decode_record::{self as rec, Expect};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::{ChannelKind, Recording};
+use reads::{Apart, Blocks, NotYet};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::ops::{ControlFlow, Range};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -205,8 +210,8 @@ pub struct DecodeOptions {
     /// false: each overview is its finest level alone, which counts a window's items as the ladder
     /// does, without the coarser levels' memory or the building of them.
     pub ladders: bool,
-    /// The most items a span decoded for the List or the Text may hold (`Running::list_span`), and a
-    /// piece of a walk (`Running::walk_span`).
+    /// The most items, parts of others included, a span decoded for the List or the Text may hold
+    /// (`Running::list_span`), and a piece of a walk (`Running::walk_span`).
     pub list_at_most: u64,
     /// The span on the axis each forward pass's tally counts, where a host draws no window outside
     /// it, as a render draws one: the tally's finest buckets are a window chain's, over this span
@@ -309,6 +314,8 @@ pub struct Running {
     /// Each wire analysis's window chains, by the lane of its wire analysis.
     pub chains: Vec<Chains>,
     pub recording: Arc<Recording>,
+    /// Its reads, where its host makes them; None where each is made as it's needed.
+    apart: Option<RefCell<Apart>>,
     /// The recording's digital channels, by name: what a wire port can read.
     pub channels: Vec<String>,
     budget: usize,
@@ -521,6 +528,7 @@ impl Running {
             lanes: Vec::with_capacity(b.analyses.len()),
             chains: vec![],
             recording,
+            apart: None,
             channels,
             budget: options.checkpoint_budget,
             ladders: options.ladders,
@@ -1244,7 +1252,8 @@ impl Running {
     /// Has lane `k`'s chain decode exactly `axis` for `tab`, in a window chain of its own that
     /// nothing draws, in place of the span decoded before, whichever tab that was for. It waits for the pass where the
     /// counts don't reach the span's end yet, and decodes nothing where they count more than
-    /// `DecodeOptions::list_at_most` items in it, every analysis of the chain together.
+    /// `DecodeOptions::list_at_most` items in it, every analysis of the chain together and parts
+    /// included.
     pub fn list_span(
         &mut self,
         tab: SpanFor,
@@ -1346,8 +1355,8 @@ impl Running {
         planned(out, failed)
     }
 
-    /// How many items wire analysis lane `root`'s chain holds over `axis`, by its counts: none
-    /// while they don't reach `span`'s end.
+    /// How many items wire analysis lane `root`'s chain holds over `axis`, parts included, by its
+    /// counts: none while they don't reach `span`'s end.
     fn list_items(&self, root: usize, axis: &Range<i64>, span: Span) -> Option<u64> {
         let id = self.lanes[root].id;
         let counted = self.host.over(id)
@@ -1355,7 +1364,7 @@ impl Running {
             || self.lanes[root].overview.is_some();
         counted.then(|| {
             (self.lanes.iter().filter(|l| l.root == root))
-                .map(|l| l.counting(true).count(axis.start, axis.end, 0.0).0)
+                .map(|l| l.counting(true).every(axis.start, axis.end))
                 .sum()
         })
     }
@@ -1367,7 +1376,8 @@ impl Running {
         let Some(l) = &self.listing else {
             return Ok(());
         };
-        if l.state != Listing::Waiting {
+        // One Decoding with no chain yet waits for a read.
+        if !matches!(l.state, Listing::Waiting | Listing::Decoding(_)) || l.chain.is_some() {
             return Ok(());
         }
         let (k, axis, span) = (l.lane, l.axis.clone(), l.span);
@@ -1401,12 +1411,13 @@ impl Running {
             self.listing.as_mut().expect("the List's span").state = Listing::TooMany(items);
             return Ok(());
         }
-        let derived = match self.checkpoints(root).is_some() {
-            true => self.derive_recorded(root, span)?,
-            false => (self.host.derive(self.lanes[root].id, span)).map_err(|e| e.to_string())?,
+        let derived = match self.derive_chain(root, span) {
+            Ok(derived) => Some(derived.window),
+            Err(NotYet::Unread) => None,
+            Err(NotYet::Failed(why)) => return Err(why),
         };
         let l = self.listing.as_mut().expect("the List's span");
-        (l.chain, l.state) = (Some(derived.window), Listing::Decoding(0.0));
+        (l.chain, l.state) = (derived, Listing::Decoding(0.0));
         Ok(())
     }
 
@@ -1457,20 +1468,30 @@ impl Running {
     /// to say whether they are. A chain of summaries alone derives none: the record gives its
     /// summaries, or its pass hands them over as they close.
     pub fn ask(&mut self, asked: &Asked) -> Result<(), String> {
+        self.take_in(asked).map(drop)
+    }
+
+    /// `ask`, and whether the window is in: not while it needs a read its host makes
+    /// (`read_apart`).
+    pub fn take_in(&mut self, asked: &Asked) -> Result<bool, String> {
+        self.look_for(asked);
+        match self.derive_window(asked) {
+            Ok(()) => Ok(true),
+            Err(NotYet::Unread) => Ok(false),
+            Err(NotYet::Failed(why)) => Err(why),
+        }
+    }
+
+    fn derive_window(&mut self, asked: &Asked) -> Result<(), NotYet> {
         let wide = widened(&asked.window);
         for want in self.wanted(asked, None)? {
             let root = want.root;
             self.chains[root].to_counts = want.skipped.is_some() && want.counted;
             self.skipped[root] = want.skipped;
-            let Some((span, recorded)) = want.derive else {
+            let Some(span) = want.derive else {
                 continue;
             };
-            let derived = match recorded {
-                true => self.derive_recorded(root, span)?,
-                false => {
-                    (self.host.derive(self.lanes[root].id, span)).map_err(|e| e.to_string())?
-                }
-            };
+            let derived = self.derive_chain(root, span)?;
             let densities = (self.lanes.iter())
                 .map(|l| (l.root == root).then(|| Density::within(&l.schema, &wide)))
                 .collect();
@@ -1488,6 +1509,14 @@ impl Running {
             }
         }
         Ok(())
+    }
+
+    /// Where the pass of wire analysis lane `root` must settle, on the axis, before another `ask`
+    /// for the window it last left underived ahead of that pass counts it: none where it derived
+    /// that window, or left it to counts that had counted it.
+    pub fn waits_for(&self, root: usize) -> Option<i64> {
+        let left = self.skipped.get(root)?.as_ref()?;
+        (!self.chains[root].to_counts).then(|| widened(left).end)
     }
 
     /// Retires each of wire analysis lane `root`'s held chains that no lane draws any more.
@@ -1510,6 +1539,7 @@ impl Running {
     /// Inside the recording where it fits.
     pub fn window_for(&self, k: usize, at: i64, asked: &Asked) -> Range<i64> {
         self.window_halved(k, at, asked, false)
+            .unwrap_or_else(|| asked.window.clone())
     }
 
     /// The window in which lane `k` draws its items about axis tick `at` apart, as boxes, for a
@@ -1518,9 +1548,11 @@ impl Running {
     /// the record's overview or its pass's counts) says its items crowd it.
     pub fn window_apart(&self, k: usize, at: i64, asked: &Asked) -> Range<i64> {
         self.window_halved(k, at, asked, true)
+            .unwrap_or_else(|| asked.window.clone())
     }
 
-    fn window_halved(&self, k: usize, at: i64, asked: &Asked, apart: bool) -> Range<i64> {
+    /// None where saying takes a read its host has yet to make.
+    fn window_halved(&self, k: usize, at: i64, asked: &Asked, apart: bool) -> Option<Range<i64>> {
         let root = self.lanes[k].root;
         let least = (asked.width.ceil() as i64).max(1);
         let length = self.recording.length().max(1);
@@ -1536,31 +1568,30 @@ impl Running {
                 window: window.clone(),
                 ..asked.clone()
             };
-            let left = self.wanted(&tried, None).is_ok_and(|wants| {
-                wants
-                    .into_iter()
-                    .any(|w| w.root == root && w.skipped.is_some())
-            });
+            let left = match self.wanted(&tried, None) {
+                Ok(wants) => (wants.into_iter()).any(|w| w.root == root && w.skipped.is_some()),
+                Err(NotYet::Unread) => return None,
+                Err(NotYet::Failed(_)) => false,
+            };
             let crowded = apart
                 && self
                     .source(k, &window)
                     .density
                     .crowded(&window, asked.width);
             if !(left || crowded) || span / 2 < least {
-                return window;
+                return Some(window);
             }
             span /= 2;
         }
     }
 
     /// What `ask` does with `asked` for each wire analysis lane, decided before it derives any:
-    /// the window it leaves underived, and the span it derives, from the record's checkpoints or
-    /// not.
+    /// the window it leaves underived, and the span it derives.
     fn wanted(
         &self,
         asked: &Asked,
         mut ranges: Option<&mut Vec<(u64, u32)>>,
-    ) -> Result<Vec<Want>, String> {
+    ) -> Result<Vec<Want>, NotYet> {
         let mut failed = None;
         let (window, width) = (&asked.window, asked.width);
         let wide = widened(window);
@@ -1645,7 +1676,7 @@ impl Running {
                 let mark = ranges.as_ref().map_or(0, |r| r.len());
                 match self.derive_frames(root, span, recorded, Some(window), ranges.as_deref_mut())
                 {
-                    Ok(true) => want.derive = Some((span, recorded)),
+                    Ok(true) => want.derive = Some(span),
                     Ok(false) => {
                         if let Some(ranges) = &mut ranges {
                             ranges.truncate(mark);
@@ -1668,8 +1699,11 @@ impl Running {
     /// that list the blocks. A chain left to counts contributes no frames.
     pub fn plan(&self, asked: &Asked) -> Result<Vec<(u64, u32)>, String> {
         let mut out = vec![];
-        self.wanted(asked, Some(&mut out))?;
-        planned(out, None)
+        let failed = match self.wanted(asked, Some(&mut out)) {
+            Err(NotYet::Failed(why)) => Some(why),
+            _ => None,
+        };
+        planned(out, failed)
     }
 
     /// The bytes a derive of `span` of wire analysis lane `root`'s chain reads, into `out`: its
@@ -1684,44 +1718,33 @@ impl Running {
         out: &mut Vec<(u64, u32)>,
         failed: &mut Option<String>,
     ) {
-        if let Err(why) = self.derive_frames(root, span, recorded, None, Some(out)) {
+        if let Err(NotYet::Failed(why)) = self.derive_frames(root, span, recorded, None, Some(out))
+        {
             failed.get_or_insert(why);
         }
     }
 
-    /// The List and explicit citations have no visible window and always request their frames.
+    /// Whether a derive of `span` of wire analysis lane `root`'s chain may read what it takes
+    /// (`Blocks::fit`), for the window `visible` where it's for one. With `out`, the ranges, read
+    /// at once.
     fn derive_frames(
         &self,
         root: usize,
         span: Span,
         recorded: bool,
         visible: Option<&Range<i64>>,
-        mut out: Option<&mut Vec<(u64, u32)>>,
-    ) -> Result<bool, String> {
-        let mut budget = WindowBudget::default();
-        let mut failed = None;
-        let mut frame = |offset: u64, len: u32, edges: u32| {
-            if let Some(out) = &mut out {
-                out.push((offset, len));
-            }
-            if visible.is_some() && !budget.admit(offset, len, edges) {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        };
+        out: Option<&mut Vec<(u64, u32)>>,
+    ) -> Result<bool, NotYet> {
         let lane = &self.lanes[root];
         let mut from = self.host.derive_start(lane.id, span.start);
+        let mut frame = None;
         if recorded && let Record::Read { place, reading, .. } = &self.record {
-            match reading.latest_at(lane.id, span.start) {
-                Some(at) => {
-                    if let Some((offset, len)) = reading.opened.frame_at(at.frame) {
-                        let _ = frame(place.offset.saturating_add(offset), len, 0);
-                    }
-                    from = at.entry.consumed;
-                }
-                // From the chain's start, where a chain held is held.
-                None => from = Tick::MIN,
+            // From the chain's start, where a chain held is held, before the first.
+            from = Tick::MIN;
+            if let Some(at) = reading.latest_at(lane.id, span.start) {
+                frame = (reading.opened.frame_at(at.frame))
+                    .map(|(offset, len)| (place.offset.saturating_add(offset), len));
+                from = at.entry.consumed;
             }
         }
         // Twice as far past the span as the host reads at first: its frontier passes the span's end
@@ -1729,90 +1752,86 @@ impl Running {
         let map = lane.map;
         let past = self.host.reads_past(lane.id);
         let until = span.end.saturating_add(past.saturating_mul(2));
-        let (a, b) = (map.axis_saturating(from), map.axis_saturating(until));
         let name = self.host.name(lane.id);
         let table = self.recipe.analyses.iter().find(|t| t.id == name);
-        let channels =
-            table
-                .into_iter()
-                .flat_map(|t| &t.inputs)
-                .filter_map(|(_, input)| match input {
-                    recipe::Input::Channel(c) => self.recording.channel(c),
-                    _ => None,
-                });
-        // Collect misses across channels so the worker can fetch their index pages together.
-        for c in channels.clone() {
-            if let Err(e) = self.recording.visit_frames(c, a..b, |f| {
-                frame(f.row.offset, f.row.length, f.row.items(true))
-            }) {
-                failed.get_or_insert_with(|| e.to_string());
-            }
+        let channels = (table.into_iter().flat_map(|t| &t.inputs))
+            .filter_map(|(_, input)| match input {
+                recipe::Input::Channel(c) => self.recording.channel(c),
+                _ => None,
+            })
+            .collect();
+        let blocks = Blocks {
+            frame,
+            channels,
+            span: map.axis_saturating(from)..map.axis_saturating(until),
+            visible: visible.cloned(),
+        };
+        match out {
+            None => self.few_enough(blocks),
+            out => (blocks.fit(&self.recording, out)).map_err(|e| NotYet::Failed(e.to_string())),
         }
-        if let Some(why) = failed {
-            return Err(why);
+    }
+
+    /// Derives `span` of wire analysis lane `root`'s chain: from the record's checkpoints where the
+    /// chain takes them, else from the pass's.
+    fn derive_chain(&mut self, root: usize, span: Span) -> Result<Derived, NotYet> {
+        if self.checkpoints(root).is_some() {
+            return self.derive_recorded(root, span);
         }
-        if let Some(window) = visible
-            && budget.cost > WINDOW_BYTES
-        {
-            // A narrower view cannot reduce a single visible block per channel. Always let
-            // the reader reach items, even with a long lead-in before that block.
-            for c in channels {
-                let mut n = 0;
-                self.recording
-                    .visit_frames(c, window.clone(), |_| {
-                        n += 1;
-                        if n > 1 {
-                            ControlFlow::Break(())
-                        } else {
-                            ControlFlow::Continue(())
-                        }
-                    })
-                    .map_err(|e| e.to_string())?;
-                if n > 1 {
-                    return Ok(false);
-                }
-            }
-            if let Some(out) = out {
-                self.derive_frames(root, span, recorded, None, Some(out))?;
-            }
-        }
-        Ok(true)
+        (self.host.derive(self.lanes[root].id, span)).map_err(|e| e.to_string().into())
     }
 
     /// Derives `span` of wire analysis lane `root`'s chain from the record's latest checkpoint
     /// before it, or from the chain's start where it lies before the first, which a chain held
     /// holds. A checkpoint that doesn't restore leaves the chain without the record's checkpoints
     /// from then on: its pass goes on from its start, and this window derives as without them.
-    fn derive_recorded(&mut self, root: usize, span: Span) -> Result<Derived, String> {
+    fn derive_recorded(&mut self, root: usize, span: Span) -> Result<Derived, NotYet> {
         let id = self.lanes[root].id;
-        let Record::Read { place, reading, .. } = &self.record else {
-            unreachable!("only a chain that takes the record's checkpoints derives from them");
+        match self.derive_kept(root, span) {
+            Ok(Some(d)) => return Ok(d),
+            Err(NotYet::Unread) => return Err(NotYet::Unread),
+            Ok(None) | Err(NotYet::Failed(_)) => {}
+        }
+        (self.host.derive(id, span)).map_err(|e| e.to_string().into())
+    }
+
+    /// Derives `span` of wire analysis lane `root`'s chain from the record's latest checkpoint
+    /// before its start, or from the chain's start where it is held there; None where neither gives
+    /// it. A checkpoint that doesn't restore leaves the chain without the record's, its pass going
+    /// on from its start.
+    fn derive_kept(&mut self, root: usize, span: Span) -> Result<Option<Derived>, NotYet> {
+        let id = self.lanes[root].id;
+        let Record::Read { reading, .. } = &self.record else {
+            return Ok(None);
         };
         let derived = match reading.latest_at(id, span.start) {
-            Some(at) => {
-                let frame = (reading.opened.frame_at(at.frame))
-                    .ok_or_else(|| "its head lists a frame the record lacks".to_owned())
-                    .and_then(|(offset, len)| {
-                        let at = place.offset.saturating_add(offset);
-                        (self.recording.stored(at, len as usize)).map_err(|e| e.to_string())
-                    });
-                frame.and_then(|f| {
-                    (reading.derive(&mut self.host, id, span, at, &f)).map_err(|e| e.to_string())
-                })
-            }
+            Some(at) => match self.checkpoint_frame(at) {
+                Ok(frame) => (reading.derive(&mut self.host, id, span, at, &frame))
+                    .map_err(|e| e.to_string()),
+                Err(NotYet::Failed(why)) => Err(why),
+                Err(NotYet::Unread) => return Err(NotYet::Unread),
+            },
             None if self.host.held(id) => (self.host.checkpoint(id))
                 .and_then(|start| self.host.derive_from(id, span, &start))
                 .map_err(|e| e.to_string()),
-            None => return (self.host.derive(id, span)).map_err(|e| e.to_string()),
+            None => return Ok(None),
         };
-        match derived {
-            Ok(d) => Ok(d),
-            Err(why) => {
-                self.broken.insert(self.host.name(id).to_owned(), why);
-                let _ = self.host.hold(id, false);
-                (self.host.derive(id, span)).map_err(|e| e.to_string())
-            }
-        }
+        derived.map(Some).map_err(|why| {
+            self.broken
+                .insert(self.host.name(id).to_owned(), why.clone());
+            let _ = self.host.hold(id, false);
+            NotYet::Failed(why)
+        })
+    }
+
+    /// The bytes of the record's frame that holds checkpoint `at`.
+    fn checkpoint_frame(&self, at: At) -> Result<Arc<[u8]>, NotYet> {
+        let Record::Read { place, reading, .. } = &self.record else {
+            unreachable!("the record gave the checkpoint");
+        };
+        let (offset, len) = (reading.opened.frame_at(at.frame))
+            .ok_or_else(|| "its head lists a frame the record lacks".to_owned())?;
+        self.frame(place.offset.saturating_add(offset), len)
     }
 
     /// After a step: the tally of what each forward run closed, and each chain's density; a
@@ -1841,7 +1860,7 @@ impl Running {
             self.walk_failed(why);
         }
         self.find_step();
-        swapped || cited
+        self.look_on() || swapped || cited
     }
 
     /// Tallies what each lane's forward run closed since the last step, afresh where the run is a
@@ -2024,7 +2043,7 @@ struct Want {
     root: usize,
     skipped: Option<Range<i64>>,
     counted: bool,
-    derive: Option<(Span, bool)>,
+    derive: Option<Span>,
 }
 
 /// `window` and its width either side: what a chain derives for it.
@@ -3062,6 +3081,30 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
                 whole.2
             );
         }
+    }
+
+    /// The List's limit counts every item a span decodes, the parts of others too: one item under
+    /// what the span's decode holds, it is refused and its figure is what that decode holds.
+    #[test]
+    fn the_lists_limit_counts_the_parts_of_items() {
+        let listed = |most: u64| {
+            let (mut r, _) = swd_with(&DecodeOptions {
+                list_at_most: most,
+                ..DecodeOptions::default()
+            });
+            while r.host.step().unwrap() | r.after_step() {}
+            let all = 0..r.recording.length();
+            r.list_span(SpanFor::List, 0, all).unwrap();
+            while r.host.step().unwrap() | r.after_step() {}
+            r
+        };
+        let whole = listed(u64::MAX);
+        let items = whole.listed_store(0).unwrap().items();
+        let parts = items.values().filter(|i| i.parent.is_some()).count();
+        assert!(parts > 0, "a transfer has parts");
+        let held = items.len() as u64;
+        assert_eq!(listed(held).listed(), Some(Listing::Listed));
+        assert_eq!(listed(held - 1).listed(), Some(Listing::TooMany(held)));
     }
 
     /// A change of an analysis the decode doesn't hold is refused, whatever it changes, and

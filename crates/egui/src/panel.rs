@@ -287,6 +287,8 @@ pub(crate) struct Texted {
     lane: usize,
     /// Whether the decode was asked for it: once the window has stood for a frame.
     asked: bool,
+    /// The decode refused it.
+    pub(crate) refused: bool,
     /// The panel's reading of its items.
     index: Index,
     /// The text of the window before, drawn until this one's is read.
@@ -1263,8 +1265,8 @@ impl<'a> Panel<'a> {
     }
 
     /// Whether the Text draws analysis `a` from the window decoded for it, where the tracks count
-    /// the window's items: asked for once the window has stood for a frame, and again as it moves.
-    /// Not where the decode refused it.
+    /// the window's items: asked for once the window has stood for a frame, and again as it moves
+    /// and as the decode starts again, which lets it go. Not where the decode refused it.
     fn window_text(&mut self, ctx: &egui::Context, a: usize) -> bool {
         let Some(spans) = (self.spans.as_mut()).filter(|s| s.counted.get(a) == Some(&true)) else {
             self.let_text_go();
@@ -1272,15 +1274,22 @@ impl<'a> Panel<'a> {
         };
         let had = self.state.windowed.take();
         let same = |t: &Texted| t.lane == a && t.axis == spans.window;
-        let refused =
-            had.as_ref().is_some_and(|t| same(t) && t.asked) && spans.tab != Some(SpanFor::Text);
+        let refused = had.as_ref().is_some_and(|t| same(t) && t.refused);
+        let held = refused || spans.tab == Some(SpanFor::Text);
         self.state.windowed = Some(match had {
+            Some(t) if same(&t) && t.asked && held => t,
             Some(t) if same(&t) => {
-                if !t.asked {
-                    *spans.ask = Some(Some((SpanFor::Text, a, t.axis.clone())));
-                    spans.listing = None;
+                *spans.ask = Some(Some((SpanFor::Text, a, t.axis.clone())));
+                spans.listing = None;
+                Texted {
+                    asked: true,
+                    index: Index::default(),
+                    before: match t.index.read() {
+                        true => Some(t.index),
+                        false => t.before,
+                    },
+                    ..t
                 }
-                Texted { asked: true, ..t }
             }
             had => {
                 ctx.request_repaint();
@@ -1288,6 +1297,7 @@ impl<'a> Panel<'a> {
                     axis: spans.window.clone(),
                     lane: a,
                     asked: false,
+                    refused: false,
                     index: Index::default(),
                     before: (had.filter(|t| t.lane == a)).and_then(|t| match t.index.read() {
                         true => Some(t.index),

@@ -1,11 +1,12 @@
 //! A decode view's analyses on a worker thread, and the widget that draws them. `Decode` binds a
-//! recipe over a recording, as `present`'s `decoding::Running` holds it, and steps its host on a
-//! thread of its own. `Graph::decoded` draws the analyses under a graph, and the decoder dialog
-//! changes them, opened from a track's name or the host's menu (`Decode::menu`): a setting changed
-//! decodes the analysis's chain again, a decoder added joins the host, and one removed binds the
-//! recipe again without it. A track's name also moves its analysis among its siblings, which
-//! decodes nothing again. A span the panel's List asks for is decoded on the same worker, in a
-//! chain of its own (`Running::list_span`).
+//! recipe over a recording, as `present`'s `decoding::Running` holds it, and runs its host on a
+//! thread of its own, which makes every read with nothing locked, so a frame waits for none of
+//! them. `Graph::decoded` draws the analyses under a graph, and the decoder dialog changes them,
+//! opened from a track's name or the host's menu (`Decode::menu`): a setting changed decodes the
+//! analysis's chain again, a decoder added joins the host, and one removed binds the recipe again
+//! without it. A track's name also moves its analysis among its siblings, which decodes nothing
+//! again. A span the panel's List asks for is decoded on the same worker, in a chain of its own
+//! (`Running::list_span`).
 
 mod seek;
 
@@ -19,7 +20,7 @@ use crate::palette::{Palette, mix};
 use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Sought, Spans, Tab, menu_item};
 use crate::state::Window;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
-use crate::viewer::{Fed, FoldPost, Viewer};
+use crate::viewer::{Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
 use egui::emath::TSTransform;
 use egui::layers::{GraphicLayers, ShapeIdx};
 use egui::{
@@ -29,18 +30,18 @@ use egui::{
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, citation};
 use escapement_tickwave_present::Kept;
-use escapement_tickwave_present::decoding::Open;
 use escapement_tickwave_present::decoding::cite::Marker;
 use escapement_tickwave_present::decoding::persist::Feed;
-use escapement_tickwave_view::Recording;
+use escapement_tickwave_present::decoding::{Open, Own, Read};
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::{self as view, Recording};
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::{JoinHandle, Thread};
-use std::time::Instant;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use seek::{Ask, Counted, Planner};
 
@@ -62,7 +63,7 @@ pub enum Progress {
     Binding,
     /// Each analysis's, in the order of their tracks.
     Running(Vec<Reached>),
-    /// Why binding was refused, or a read failed.
+    /// Why binding was refused, or why the last read failed: until the worker has made it again.
     Refused(String),
     /// Released, until `reopen`.
     Released,
@@ -80,20 +81,25 @@ pub struct RecordLine {
 
 /// A recording's analyses, as a recipe names them, decoded on a worker thread. Send and Sync: a
 /// host keeps it beside its `Viewer`, and may call `release` and `reopen` from another thread.
+/// Dropping it waits for nothing: the file closes once a read under way returns. `release` waits.
 pub struct Decode {
     shared: Arc<Shared>,
     open: Arc<Open>,
     registry: Arc<Registry>,
     ctx: egui::Context,
     options: DecodeOptions,
-    worker: Mutex<Option<(JoinHandle<()>, Thread)>>,
+    /// The worker whose turn it is, last, and those before it that may not have ended.
+    workers: Mutex<Vec<JoinHandle<()>>>,
 }
 
 struct Shared {
     inner: Mutex<Inner>,
     /// The UI waits for `inner`: the worker leaves it be between steps.
     wants: AtomicBool,
-    stop: AtomicBool,
+    /// The worker whose turn it is, by number. One whose turn has passed ends after its step or the
+    /// read it makes, which it drops, and writes nothing more to `inner`. It passes under `inner`'s
+    /// lock, except at a drop, which doesn't wait for the lock.
+    turn: AtomicU64,
     /// The window the view shows, each frame.
     asked: Mutex<Option<Asked>>,
     /// The persistence view's fold the worker feeds, where the decoded graph shows one that needs
@@ -101,7 +107,22 @@ struct Shared {
     fold: Mutex<Option<Feeding>>,
     /// The feeds started, each walking the decode from its start, for the tests.
     #[cfg(test)]
-    feeds: std::sync::atomic::AtomicU64,
+    feeds: AtomicU64,
+}
+
+impl Shared {
+    /// Ends the turn of the worker whose it is. The next one's number.
+    fn pass_on(&self) -> u64 {
+        self.turn.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn is_turn(&self, turn: u64) -> bool {
+        self.turn.load(Ordering::Acquire) == turn
+    }
+
+    fn asked(&self) -> MutexGuard<'_, Option<Asked>> {
+        self.asked.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// A fold the worker feeds: present's feed of its table, where it posts, and the run of the decode
@@ -118,6 +139,9 @@ struct Feeding {
 
 pub(crate) struct Inner {
     pub(crate) phase: Phase,
+    /// Why the last read failed, while the worker waits to make it again. The analyses stay as
+    /// they were.
+    unread: Option<String>,
     /// The window last asked for, kept across a reopen.
     shown: Option<Asked>,
     /// The analyses as the reader has them, which a reopen binds.
@@ -132,6 +156,9 @@ pub(crate) struct Inner {
     refused: Option<String>,
     /// Counts the hosts the worker has run: a new one walks nothing a fold was fed from.
     run: u64,
+    /// Counts the times the recording was asked for again: a `reopen` that another call has
+    /// overtaken gives way to it.
+    opens: u64,
 }
 
 pub(crate) enum Phase {
@@ -156,86 +183,115 @@ impl Decode {
             shared: Arc::new(Shared {
                 inner: Mutex::new(Inner {
                     phase: Phase::Binding,
+                    unread: None,
                     shown: None,
                     started: recipe.clone(),
                     recipe,
                     mine: None,
                     refused: None,
                     run: 0,
+                    opens: 0,
                 }),
                 wants: AtomicBool::new(false),
-                stop: AtomicBool::new(false),
+                turn: AtomicU64::new(0),
                 asked: Mutex::new(None),
                 fold: Mutex::new(None),
                 #[cfg(test)]
-                feeds: std::sync::atomic::AtomicU64::new(0),
+                feeds: AtomicU64::new(0),
             }),
             open: Arc::new(open),
             registry: Arc::new(registry),
             ctx: ctx.clone(),
             options,
-            worker: Mutex::new(None),
+            workers: Mutex::new(vec![]),
         };
-        d.spawn(None);
+        d.spawn(&mut d.lock(), None);
         d
     }
 
-    /// Runs a worker; with a host bound already, from it, else binding first.
-    fn spawn(&self, bound: Option<Running>) {
+    /// Runs a worker in place of the one whose turn it is, without waiting for that one to end;
+    /// with a host bound already, from it, else binding first.
+    fn spawn(&self, g: &mut Inner, bound: Option<Running>) {
+        (g.phase, g.unread) = (Phase::Binding, None);
+        let turn = self.shared.pass_on();
         let shared = Arc::clone(&self.shared);
         let (open, registry) = (Arc::clone(&self.open), Arc::clone(&self.registry));
         let (ctx, options) = (self.ctx.clone(), self.options.clone());
-        shared.stop.store(false, Ordering::Release);
         let handle = std::thread::Builder::new()
             .name("tickwave decode".into())
             .spawn(move || {
                 let bind = || {
                     let recipe = lock(&shared).recipe.clone();
-                    Running::bind(&*open, &registry, &recipe, &options)
+                    let failed = Arc::new(AtomicBool::new(false));
+                    let (open, seen) = (Arc::clone(&open), Arc::clone(&failed));
+                    let open = move || {
+                        open().inspect_err(|why| seen.store(unread(why), Ordering::Relaxed))
+                    };
+                    Running::bind(&open, &registry, &recipe, &options).map_err(|why| Unbound {
+                        why,
+                        unread: failed.load(Ordering::Relaxed),
+                    })
                 };
-                work(&shared, bound.map_or_else(bind, Ok), &ctx, &options);
+                work(&shared, turn, bound, bind, &ctx, &options);
             })
             .expect("the decode worker starts");
-        let thread = handle.thread().clone();
-        *self.lock_worker() = Some((handle, thread));
+        let mut workers = self.lock_workers();
+        workers.retain(|w| !w.is_finished());
+        // One parked sees that its turn has passed.
+        workers.iter().for_each(|w| w.thread().unpark());
+        workers.push(handle);
     }
 
-    fn lock_worker(&self) -> MutexGuard<'_, Option<(JoinHandle<()>, Thread)>> {
-        self.worker.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Stops the worker after the step under way and waits for it.
-    fn stop(&self) {
-        self.shared.stop.store(true, Ordering::Release);
-        let worker = self.lock_worker().take();
-        if let Some((handle, thread)) = worker {
-            thread.unpark();
-            let _ = handle.join();
-        }
+    fn lock_workers(&self) -> MutexGuard<'_, Vec<JoinHandle<()>>> {
+        self.workers.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Lets go of the file, as `Viewer::release` does: stops the worker after the step under way
     /// and drops the host, its checkpoints with it. The tracks draw nothing until `reopen`.
     pub fn release(&self) {
-        self.stop();
-        self.lock().phase = Phase::Released;
+        let mut g = self.lock();
+        self.shared.pass_on();
+        (g.phase, g.unread) = (Phase::Released, None);
+        let workers = std::mem::take(&mut *self.lock_workers());
+        drop(g);
+        for worker in workers {
+            worker.thread().unpark();
+            let _ = worker.join();
+        }
     }
 
     /// Opens the recording and binds the recipe again, on the calling thread, and starts the
-    /// pass from the beginning.
+    /// pass from the beginning. Of two calls on two threads, or one and a `restart`, the last to
+    /// begin is the one whose recording is decoded.
     pub fn reopen(&self) -> Result<(), BindFailure> {
-        self.stop();
-        let recipe = self.lock().recipe.clone();
-        match Running::bind(&*self.open, &self.registry, &recipe, &self.options) {
-            Ok(bound) => {
-                self.lock().phase = Phase::Binding;
-                self.spawn(Some(bound));
-                Ok(())
+        let opens = {
+            let mut g = self.lock();
+            self.shared.pass_on();
+            g.opens += 1;
+            g.opens
+        };
+        self.wake();
+        loop {
+            let recipe = self.recipe();
+            let bound = Running::bind(&*self.open, &self.registry, &recipe, &self.options);
+            let mut g = self.lock();
+            if g.opens != opens {
+                return bound.map(drop).map_err(Into::into);
             }
-            Err(why) => {
-                self.lock().phase = Phase::Refused(why.clone());
-                Err(why.into())
+            // The reader changed a setting meanwhile.
+            if g.recipe != recipe {
+                continue;
             }
+            return match bound {
+                Ok(bound) => {
+                    self.spawn(&mut g, Some(bound));
+                    Ok(())
+                }
+                Err(why) => {
+                    (g.phase, g.unread) = (Phase::Refused(why.clone()), None);
+                    Err(why.into())
+                }
+            };
         }
     }
 
@@ -261,17 +317,16 @@ impl Decode {
 
     /// Binds `recipe` in place of the one bound, on the worker, from the beginning.
     fn rebuild(&self, recipe: Recipe) {
-        self.stop();
         let mut g = self.lock();
-        (g.phase, g.recipe, g.refused) = (Phase::Binding, recipe, None);
-        drop(g);
-        self.spawn(None);
+        (g.recipe, g.refused) = (recipe, None);
+        g.opens += 1;
+        self.spawn(&mut g, None);
     }
 
     /// Wakes the worker, parked where it had nothing to run.
     pub(crate) fn wake(&self) {
-        if let Some((_, thread)) = self.lock_worker().as_ref() {
-            thread.unpark();
+        if let Some(worker) = self.lock_workers().last() {
+            worker.thread().unpark();
         }
     }
 
@@ -279,6 +334,9 @@ impl Decode {
     /// runs no pass, and has finished at the recording's end.
     pub fn progress(&self) -> Progress {
         let g = self.lock();
+        if let Some(why) = &g.unread {
+            return Progress::Refused(why.clone());
+        }
         match &g.phase {
             Phase::Binding => Progress::Binding,
             Phase::Refused(why) => Progress::Refused(why.clone()),
@@ -302,11 +360,13 @@ impl Decode {
         })
     }
 
-    /// Why the worker refused the current recipe or a decoding step.
+    /// Why the worker refused the current recipe, or why its last read failed, until one
+    /// succeeds.
     pub fn failure(&self) -> Option<String> {
-        match &self.lock().phase {
+        let g = self.lock();
+        match &g.phase {
             Phase::Refused(why) => Some(why.clone()),
-            _ => None,
+            _ => g.unread.clone(),
         }
     }
 
@@ -420,14 +480,18 @@ impl Decode {
     /// Hands the worker the window the view shows, on the axis, over a plot `width` points wide,
     /// the axis's ticks `per_second` a second.
     pub(crate) fn show(&self, window: Range<i64>, width: f32, per_second: f64) {
-        let mut asked = self.shared.asked.lock().unwrap_or_else(|e| e.into_inner());
-        *asked = Some(Asked {
+        *self.shared.asked() = Some(Asked {
             window,
             width,
             per_second,
         });
-        drop(asked);
         self.wake();
+    }
+
+    /// Workers no `release` has let go of yet, for the tests.
+    #[cfg(test)]
+    pub(crate) fn workers(&self) -> usize {
+        self.lock_workers().len()
     }
 
     /// The window of the last `show` the worker has taken in and asked for, for the tests.
@@ -447,7 +511,8 @@ impl Decode {
 
 impl Drop for Decode {
     fn drop(&mut self) {
-        self.stop();
+        self.shared.pass_on();
+        self.wake();
     }
 }
 
@@ -466,87 +531,194 @@ impl std::ops::DerefMut for InnerGuard<'_> {
     }
 }
 
-/// The worker: runs the host `bound` gave, or shows why there is none, stepping it until stopped,
-/// taking in the window the view asks for and what the forward pass tallied after each step. It
-/// parks while nothing runs.
+/// Why a recipe did not bind.
+struct Unbound {
+    why: String,
+    /// The recording didn't read: it may later.
+    unread: bool,
+}
+
+/// Whether an opener failed for a read that may succeed later.
+fn unread(why: &BindFailure) -> bool {
+    let kind = match (why.downcast_ref(), why.downcast_ref()) {
+        (Some(view::Error::Io(e)), _) | (_, Some(e)) => e.kind(),
+        _ => return false,
+    };
+    kind != REPLACED
+}
+
+/// A read of the recording that failed, until it's made again and succeeds.
+struct Failed {
+    /// What it was of; None for the decode host's.
+    of: Option<Own>,
+    why: String,
+    /// When it is made again by itself; never where another file has taken the recording's place.
+    due: Option<Instant>,
+    /// Whether the decode still needs it.
+    needed: bool,
+}
+
+impl Failed {
+    fn is_due(&self, now: Instant) -> bool {
+        self.due.is_some_and(|due| due <= now)
+    }
+}
+
+/// The worker of turn `turn`: runs the host `bound`, or the one `bind` gives, or shows why there
+/// is none, until its turn passes. It makes each read the decode needs without holding `shared`'s
+/// lock, and under it hands the read back, takes in the window the view asks for and what the
+/// forward pass tallied. It parks while nothing runs. A read that fails is said and made again as
+/// the plot asks a failed query again: `RETRY` later, or for another window. What doesn't need it
+/// goes on meanwhile.
 fn work(
     shared: &Shared,
-    bound: Result<Running, String>,
+    turn: u64,
+    mut bound: Option<Running>,
+    bind: impl Fn() -> Result<Running, Unbound>,
     ctx: &egui::Context,
     options: &DecodeOptions,
 ) {
-    let running = match bound {
-        Ok(r) => r,
-        Err(why) => {
-            lock(shared).phase = Phase::Refused(why);
-            ctx.request_repaint();
+    let retry = Duration::from_secs_f64(RETRY);
+    let mut running = loop {
+        let Unbound { why, unread } = match bound.take().map_or_else(&bind, Ok) {
+            Ok(r) => break r,
+            Err(unbound) => unbound,
+        };
+        let mut g = lock(shared);
+        if !shared.is_turn(turn) {
             return;
         }
+        g.phase = Phase::Refused(why);
+        drop(g);
+        ctx.request_repaint();
+        if !unread {
+            return;
+        }
+        let due = Instant::now() + retry;
+        while Instant::now() < due {
+            std::thread::park_timeout(due.saturating_duration_since(Instant::now()));
+            if !shared.is_turn(turn) {
+                return;
+            }
+        }
     };
+    running.read_apart();
     let mut g = lock(shared);
+    if !shared.is_turn(turn) {
+        return;
+    }
     g.phase = Phase::Running(Box::new(running));
     g.run += 1;
     let shown = g.shown.clone();
     drop(g);
     if let Some(s) = shown {
-        let mut asked = shared.asked.lock().unwrap_or_else(|e| e.into_inner());
-        asked.get_or_insert(s);
+        shared.asked().get_or_insert(s);
     }
     ctx.request_repaint();
     let mut repainted = Instant::now();
     // Parked, the view repainted for where the worker left off, and nothing done since.
     let mut idle = false;
+    let mut made: Option<Read> = None;
+    let mut failed: Vec<Failed> = vec![];
+    // The window last asked for, in or not, and why the decode refused it.
+    let mut tried: Option<Asked> = None;
+    let mut refused = None;
     loop {
         while shared.wants.load(Ordering::Acquire) {
             std::thread::yield_now();
         }
-        if shared.stop.load(Ordering::Acquire) {
-            return;
-        }
-        let asked = (shared.asked.lock().unwrap_or_else(|e| e.into_inner())).take();
         let mut g = lock(shared);
-        // The view asks for its window every frame; only another window can need a new frame.
-        let moved = asked.as_ref().is_some_and(|a| g.shown.as_ref() != Some(a));
-        if let Some(a) = &asked {
-            g.shown = Some(a.clone());
+        // What was read for a decode another worker's has replaced goes with it.
+        if !shared.is_turn(turn) {
+            return;
         }
-        let run = g.run;
-        let Phase::Running(r) = &mut g.phase else {
+        let Inner {
+            phase: Phase::Running(r),
+            shown,
+            unread,
+            run,
+            ..
+        } = &mut *g
+        else {
             return;
         };
-        if let Some(a) = asked
-            && let Err(why) = r.ask(&a)
-        {
-            g.phase = Phase::Refused(why);
-            ctx.request_repaint();
-            return;
-        }
-        let ran = match r.host.step() {
-            Ok(ran) => ran,
-            Err(why) => {
-                g.phase = Phase::Refused(why.to_string());
-                ctx.request_repaint();
-                return;
+        let mut ran = false;
+        if let Some(read) = made.take() {
+            let of = read.own().cloned();
+            failed.retain(|f| f.of != of);
+            match r.take_read(read) {
+                Ok(had) => ran = had,
+                Err(e) => {
+                    let gone = e.error.inner().downcast_ref().is_some_and(replaced_under);
+                    failed.push(Failed {
+                        of,
+                        why: e.why,
+                        due: (!gone).then(|| Instant::now() + retry),
+                        needed: true,
+                    });
+                }
             }
-        };
+        }
+        let mut moved = false;
+        let asked = shared.asked().take();
+        if let Some(a) = asked {
+            if tried.as_ref() != Some(&a) {
+                (failed.iter_mut()).for_each(|f| f.due = Some(Instant::now()));
+                tried = Some(a.clone());
+            }
+            let taken = r.take_in(&a);
+            if let Ok(false) = taken {
+                // Asked for again once what it needs is read.
+                *shown = None;
+                shared.asked().get_or_insert(a);
+            } else {
+                // The view asks for its window every frame; only another needs a new frame.
+                moved = shown.as_ref() != Some(&a);
+                *shown = Some(a);
+            }
+            refused = taken.err();
+        }
         let drawn = r.after_step();
-        let fed = feed(shared, r, run);
+        let fed = feed(shared, r, *run);
+        let now = Instant::now();
+        failed.iter_mut().for_each(|f| f.needed = f.of.is_none());
+        let next = r.next_read(|of| {
+            let Some(f) = failed.iter_mut().find(|f| f.of.as_ref() == of) else {
+                return true;
+            };
+            f.needed = true;
+            f.is_due(now)
+        });
+        // One of the decode host's that was due and isn't made is needed no longer.
+        failed.retain(|f| f.needed && (f.of.is_some() || next.is_some() || !f.is_due(now)));
+        let said = refused
+            .clone()
+            .or_else(|| failed.first().map(|f| f.why.clone()));
+        let says = *unread != said;
+        *unread = said;
         drop(g);
-        if drawn {
+        if drawn || says {
             ctx.request_repaint();
         } else if ran && repainted.elapsed() >= options.repaint_every {
             ctx.request_repaint();
             repainted = Instant::now();
         }
-        // Resolving a citation can enqueue a derive after the last runnable turn.
-        if !ran && !drawn && !fed {
+        if let Some(mut read) = next {
+            idle = false;
+            read.read();
+            made = Some(read);
+        } else if ran || drawn || fed {
+            // Resolving a citation can enqueue a derive after the last read.
+            idle = false;
+        } else {
             if !idle || moved {
                 ctx.request_repaint();
             }
             idle = true;
-            std::thread::park();
-        } else {
-            idle = false;
+            match failed.iter().filter_map(|f| f.due).min() {
+                Some(due) => std::thread::park_timeout(due.saturating_duration_since(now)),
+                None => std::thread::park(),
+            }
         }
     }
 }
@@ -1327,7 +1499,12 @@ fn tracked(
         }
         if let Some(z) = state.zoom.take() {
             let width = shown.plot.end - shown.plot.start;
-            state.zoom = zoomed(r, z, &shown.window, width, per_second, &mut state.jump);
+            let asked = Asked {
+                window: shown.window.clone(),
+                width,
+                per_second,
+            };
+            state.zoom = zoomed(r, z, &asked, taken, &mut state.jump);
             if state.jump.is_some() {
                 ui.ctx().request_discard("a click zoomed in on a column");
                 ui.ctx().request_repaint();
@@ -1335,6 +1512,9 @@ fn tracked(
         }
     }
     drop(g);
+    if state.zoom.is_some() {
+        decode.wake();
+    }
     state.shown = Some(shown);
     response
 }
@@ -1873,35 +2053,33 @@ fn shifted(ui: &mut Ui, track: Track<'_>, offset: f32, alpha: f32) -> Response {
     t
 }
 
-/// A step of `z` over the window the graph shows, `width` points wide: once lane `z.lane`'s chain
-/// has drawn it, the next window where its track still counts its items there, set in `jump`;
-/// what is left of `z`, none once it is done or the reader has moved on.
+/// A step of `z` over the window the graph shows, `asked`: once the worker has `taken` it and lane
+/// `z.lane`'s chain has drawn it, the next window where its track still counts its items there, set
+/// in `jump`; what is left of `z`, none once it is done or the reader has moved on. While finding
+/// that window takes a read, the worker makes it.
 fn zoomed(
     r: &Running,
     mut z: Zoom,
-    window: &Range<i64>,
-    width: f32,
-    per_second: f64,
+    asked: &Asked,
+    taken: bool,
     jump: &mut Option<Range<i64>>,
 ) -> Option<Zoom> {
+    let window = &asked.window;
     match &z.shown {
         None => z.shown = Some(window.clone()),
         Some(w) if w != window => return None,
         Some(_) => {}
     }
-    if r.deriving(z.lane, window) {
+    if !taken || r.deriving(z.lane, window) {
         return Some(z);
     }
     let src = r.source(z.lane, window);
-    if !src.counted(window, width) || z.left == 0 {
+    if !src.counted(window, asked.width) || z.left == 0 {
         return None;
     }
-    let asked = Asked {
-        window: window.clone(),
-        width,
-        per_second,
+    let Some(to) = r.apart_window(z.lane, z.at, asked) else {
+        return Some(z);
     };
-    let to = r.window_apart(z.lane, z.at, &asked);
     if to == *window {
         return None;
     }
@@ -2089,8 +2267,11 @@ fn panel(
             Some((tab, k, axis)) => {
                 if r.list_span(tab, k, axis).is_err() {
                     r.drop_list();
-                    if tab == SpanFor::List {
-                        state.panel.span = None;
+                    match (tab, &mut state.panel.windowed) {
+                        (SpanFor::List, _) => state.panel.span = None,
+                        (SpanFor::Text, windowed) => {
+                            windowed.iter_mut().for_each(|t| t.refused = true);
+                        }
                     }
                 }
             }

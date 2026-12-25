@@ -1093,3 +1093,71 @@ test("a shaped view's persistence view refuses while a channel is moved or trimm
     expect(await shaded(view)).toBe(folded);
   }
 });
+
+const HOSTED = "fixtures/persistence.annotations.toml";
+const HOSTED_IDS = ["times", "hand", "alias", "target", "whole", "kind"];
+const hosted = () => readFileSync(resolve(import.meta.dirname, "..", HOSTED), "utf8");
+
+for (const [what, later, ids] of [
+  ["src", false, ["clock", "data", "transfers"]],
+  ["annotations", false, HOSTED_IDS],
+  ["annotationsText", false, HOSTED_IDS],
+  ["annotationsText", true, HOSTED_IDS],
+] as const)
+  test(`settled(), asked for ${later ? "a task after" : "as"} ${what} is set, resolves over what it brings`, async ({ page }) => {
+    await page.goto("/e2e/pages/view.html?open");
+    const view = page.locator("#v");
+    await view.evaluate((v) => (v as View).settled());
+    const text = hosted();
+    const shown = await view.evaluate(
+      async (v, { what, later, to }) => {
+        const w = v as View & { annotationsText: string | null };
+        if (what === "annotationsText") w.annotationsText = to;
+        else w.setAttribute(what, to);
+        if (later) await new Promise((r) => setTimeout(r, 0));
+        await w.settled();
+        return w.persistences.map((t) => t.id);
+      },
+      { what, later, to: what === "annotationsText" ? text : `../../${what === "src" ? BUNDLE : HOSTED}` },
+    );
+    expect(shown).toEqual(ids);
+  });
+
+/** Holds the request for `path` until the function returned is called, then answers with `body`, or
+ * the file where null. */
+async function held(page: Page, path: string, body: string | null): Promise<() => void> {
+  let release!: () => void;
+  const released = new Promise<void>((r) => (release = r));
+  await page.route(`**/${path}`, async (route) => {
+    await released;
+    await (body === null ? route.continue() : route.fulfill({ contentType: "text/plain", body }));
+  });
+  return release;
+}
+
+for (const first of ["the text", "the file"])
+  test(`a sidecar's text set while the file at annotations is read shows the persistence view the page asks for, ${first} read first`, async ({ page }) => {
+    const give = await held(page, HOSTED, null);
+    const giveInclude = await held(page, "fixtures/late.gen.jsonl", '{"format": "tickwave-annotations/1", "source": "late", "version": "1", "recording_id": "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"}\n');
+    await page.goto(`/e2e/pages/view.html?open&annotations=${HOSTED}&persistence=times`);
+    const view = page.locator("#v");
+    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+    const said = await view.evaluateHandle((v) => {
+      const said: string[] = [];
+      for (const name of ["tickwave-ready", "tickwave-error"]) v.addEventListener(name, (e) => said.push(`${name} ${(e as CustomEvent).detail.message ?? ""}`));
+      return said;
+    });
+    await view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), hosted().replace("\n[[decode]]", '\ninclude = ["late.gen.jsonl"]\n\n[[decode]]'));
+    if (first === "the text") {
+      giveInclude();
+      await expect.poll(() => view.evaluate((v) => (v as View).persistences.length)).toBe(HOSTED_IDS.length);
+      give();
+    } else {
+      give();
+      await page.waitForResponse(`**/${HOSTED}`);
+      giveInclude();
+    }
+    await expect(view.locator(".plot.persisting")).toBeVisible({ timeout: 20_000 });
+    await view.evaluate((v) => (v as View).settled());
+    expect(await said.jsonValue()).toEqual(["tickwave-ready "]);
+  });

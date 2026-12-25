@@ -1,10 +1,7 @@
 //! A wire decoder's input from its source's windows: stretches in which every line is known, and what
 //! lies between them.
 
-use super::{
-    SourceError,
-    window::{Known, Seam, Window},
-};
+use super::window::{Known, Seam, Window};
 use crate::{
     contract::{
         Broke, Cut, LINES_AT_MOST, Levels,
@@ -100,20 +97,24 @@ impl Lines {
         }
     }
 
-    /// Takes in what `tell` makes of a window that begins where `wants` said, for `step` to give the
-    /// decoder.
-    pub fn read(
-        &mut self,
-        tell: impl FnOnce(&mut Window) -> Result<(), SourceError>,
-    ) -> Result<(), SourceError> {
+    /// The window to read the next of its input into, empty: `take` has it back. Only with nothing
+    /// left of the last.
+    pub fn lend(&mut self) -> Window {
         (self.edge, self.seam) = (0, 0);
         let (from, _) = self.wants();
+        self.window.begin(from, []);
+        std::mem::take(&mut self.window)
+    }
+
+    /// Takes back the window lent. Where it's `read`, from where `wants` said, `step` gives it to
+    /// the decoder; else the input stands where it did.
+    pub fn take(&mut self, w: Window, read: bool) {
+        let (from, _) = self.wants();
+        self.window = w;
         let w = &mut self.window;
-        w.begin(from, []);
-        if let Err(why) = tell(w) {
+        if !read {
             // A checkpoint may be taken before the next read.
-            w.begin(from, []);
-            return Err(why);
+            return w.begin(from, []);
         }
         w.clip(from);
         w.only(self.bound);
@@ -124,7 +125,6 @@ impl Lines {
         }
         self.reached = w.end.unwrap_or(w.upto);
         self.known = w.starts;
-        Ok(())
     }
 
     /// Does the next thing there is to do with what was read.

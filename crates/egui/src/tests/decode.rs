@@ -3,6 +3,8 @@
 //! graph, on tickwave's own SWD capture.
 
 mod find;
+mod reads;
+mod worker;
 
 use super::{finished, palette, until};
 use crate::decode::{Asked, Decode, DecodeOptions, DecodeState, Phase, Place, Progress, Running};
@@ -2719,7 +2721,8 @@ fn zoomed_out_the_sessions_track_draws_the_session_from_the_pass_and_a_click_sel
 struct Configuring {
     viewer: Viewer,
     state: ViewState,
-    decode: Decode,
+    /// Shared, for a test that calls it from another thread as a host may.
+    decode: Arc<Decode>,
     decoded: DecodeState,
     lanes: Vec<usize>,
     /// The host's cursors A and B, where it has them.
@@ -2803,13 +2806,13 @@ fn configured_on(
                     window: Window::At(window),
                     ..ViewState::default()
                 },
-                decode: Decode::start(
+                decode: Arc::new(Decode::start(
                     &ctx,
                     options,
                     registry(),
                     Recipe::parse(recipe).unwrap(),
                     opening(path),
-                ),
+                )),
                 decoded: DecodeState::default(),
                 lanes,
                 cursors: None,
@@ -3830,14 +3833,10 @@ fn a_span_with_too_many_items_is_not_decoded_and_the_list_says_so() {
     h.run_steps(3);
     items_over(&mut h, "the selection");
     h.run_steps(3);
-    // The counts' figure: the items of SWD and ADIv5 that are no part of another.
+    // Every item of SWD and ADIv5, the parts of others too.
     let all = kept();
-    let top = |id: &str| {
-        (all.store(all.index(id).unwrap()).items().values())
-            .filter(|i| i.parent.is_none())
-            .count()
-    };
-    let items = top("swd") + top("adi");
+    let held = |id: &str| all.store(all.index(id).unwrap()).items().len();
+    let items = held("swd") + held("adi");
     let said = (h.query_all_by_label_contains("This span holds about "))
         .next()
         .expect("the List's line")
@@ -3944,7 +3943,7 @@ fn a_restart_binds_again_and_keeps_what_the_decode_started_with() {
     // Each binding opens the recording: counted, since a worker can bind before a frame sees it.
     let opened = Arc::new(AtomicUsize::new(0));
     let (open, by_worker) = (opening(fixture()), Arc::clone(&opened));
-    h.state_mut().decode = Decode::start(
+    h.state_mut().decode = Arc::new(Decode::start(
         &h.ctx.clone(),
         DecodeOptions::default(),
         registry(),
@@ -3953,7 +3952,7 @@ fn a_restart_binds_again_and_keeps_what_the_decode_started_with() {
             by_worker.fetch_add(1, Ordering::Relaxed);
             open()
         },
-    );
+    ));
     let running = |d: &Decode| matches!(d.progress(), Progress::Running(_));
     stepped(&mut h, "bound", running);
     h.run_steps(2);
@@ -5327,9 +5326,10 @@ fn the_tracks_follow_the_stack_whenever_an_analysis_was_added() {
 /// past it.
 #[test]
 fn a_window_ahead_of_a_pass_after_a_change_derives_on_the_count_before_it() {
-    let ctx = egui::Context::default();
-    let d = decoding(&ctx, SWD);
-    until("the pass finishes", || finished(&d));
+    let recipe = Recipe::parse(SWD).unwrap();
+    let options = DecodeOptions::default();
+    let mut r = Running::bind(&opening(fixture()), &registry(), &recipe, &options).unwrap();
+    while r.host.step().unwrap() | r.after_step() {}
     let all = kept();
     let last = (all.store(all.index("swd").unwrap()).items().values())
         .last()
@@ -5342,10 +5342,6 @@ fn a_window_ahead_of_a_pass_after_a_change_derives_on_the_count_before_it() {
         width: 1000.0,
         per_second: 1.0,
     };
-    let mut g = d.lock();
-    let Phase::Running(r) = &mut g.phase else {
-        panic!("running");
-    };
     let turnaround = [("turnaround".to_owned(), Setting::Int(1))];
     let estimated = |r: &crate::decode::Running| -> Vec<u64> {
         let count = |l: &crate::decode::Lane| l.estimate.as_ref().map_or(0, |e| e.items());
@@ -5353,11 +5349,11 @@ fn a_window_ahead_of_a_pass_after_a_change_derives_on_the_count_before_it() {
     };
     r.rebind(0, &turnaround).unwrap();
     assert!(r.lanes.iter().all(|l| l.tally.items() == 0));
-    let full = estimated(r);
+    let full = estimated(&r);
     assert!(full.iter().all(|&n| n > 0), "{full:?}");
     // Changed again before the new pass finishes: what it counted is cut short.
     r.rebind(0, &turnaround).unwrap();
-    assert_eq!(estimated(r), full, "the finished pass's count stays");
+    assert_eq!(estimated(&r), full, "the finished pass's count stays");
     r.ask(&asked).unwrap();
     let pending = r.chains[0]
         .pending
@@ -5856,6 +5852,16 @@ fn the_text_reads_a_window_whose_items_the_track_only_counts() {
 
     h.state_mut().state.window = Window::At(0..end);
     reads_as(&mut h, TX.1);
+
+    // Started again, as after a trim, the decode is asked for the same window again.
+    let Configuring {
+        decode, decoded, ..
+    } = h.state_mut();
+    decode.restart(decoded);
+    stepped(&mut h, "decoded again", finished);
+    reads_as(&mut h, TX.1);
+    h.run_steps(5);
+    assert!(h.query_by_label_contains("hello from TX").is_some());
     let row = h.get_by_label_contains("hello from TX").rect();
     let mut at = row.left_center();
     while h.state().decoded.panel.lit.is_none() {

@@ -375,6 +375,8 @@ export class TickwaveView extends TickwaveElement {
   #keyRoom = new ResizeObserver(() => this.#fitKey());
   /** Counts the texts handed in: one handed in later makes an earlier one's annotations stale. */
   #textSeq = 0;
+  /** The last read of the text's annotations (`#reannotate`). */
+  #annotating: Promise<void> | null = null;
   /** The rows last drawn, by channel index: a change of order alone keeps the view's place. */
   #rowSet = "";
   /** The mismatches between the page's summary and the recording's, warned of once each. */
@@ -502,6 +504,7 @@ export class TickwaveView extends TickwaveElement {
       say: (text) => this.#say(text),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
+      recovered: (m) => this.forgetProblem(m),
     });
     const trackUnder = (on: { readonly analysis: number } | null) => {
       const track = on && this.#plot.layout?.decoded.find((r) => r.analysis === on.analysis);
@@ -611,6 +614,7 @@ export class TickwaveView extends TickwaveElement {
       hint: () => this.#hint(),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
+      recovered: (m) => this.forgetProblem(m),
     });
     this.#resize = new ResizeObserver(() => this.#sized());
     const on = (sel: string, f: () => void) => this.root.querySelector(sel)!.addEventListener("click", f);
@@ -769,7 +773,7 @@ export class TickwaveView extends TickwaveElement {
     if (text === this.#annotationsText) return;
     this.#annotationsText = text;
     this.#plot.keepLane = text !== null || this.#laneKept;
-    void this.#reannotate();
+    this.#annotating = this.#reannotate();
   }
 
   /**
@@ -858,13 +862,18 @@ export class TickwaveView extends TickwaveElement {
     // A load under way reads the text once it has the recording.
     if (!l) return;
     const seq = ++this.#textSeq;
+    const key = this.#loadKey;
     this.#readSpans = [];
     const span = this.#annotationSpan();
     const annotations = await loadAnnotations(l.src, this.getAttribute("annotations"), this.#annotationsText, span);
-    if (seq !== this.#textSeq || this.#loaded !== l) return;
+    // Shaped meanwhile, the recording is the same one, moved.
+    const now = this.#loaded;
+    if (seq !== this.#textSeq || !now || this.#loadKey !== key) return;
     if (annotations.partial) this.#readSpans.push(span);
     this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
-    this.#loaded = { ...l, annotations: this.#editor.annotate(annotations) };
+    this.#loaded = { ...now, annotations: this.#editor.annotate(annotations) };
+    // Set while the load reads the file it stands in for, the text's are the view's.
+    this.#annotated = true;
     this.reportSidecar(annotations);
     this.#apply();
   }
@@ -981,7 +990,7 @@ export class TickwaveView extends TickwaveElement {
             this.#apply();
           }
           this.reportSidecar(list);
-          if (this.#annotationsText !== text) void this.#reannotate();
+          if (this.#annotationsText !== text) this.#annotating = this.#reannotate();
           // The view may have moved past the span read while it was read.
           else this.#readMore();
           return this.#loaded;
@@ -1191,6 +1200,8 @@ export class TickwaveView extends TickwaveElement {
       this.#rowSet = rows;
       this.#readout.measureFirstDigital();
       if (l.src.href !== this.#shownSrc) {
+        // A panel opened while the first one loads stays.
+        if (this.#shownSrc !== "") this.#panel.reset();
         this.#shownSrc = l.src.href;
         this.#forget();
       }
@@ -1326,7 +1337,6 @@ export class TickwaveView extends TickwaveElement {
    * annotations mean nothing in it. */
   #forget(): void {
     this.#decoding.selectItem(null);
-    this.#panel.reset();
     this.#setCursors(null, null);
     this.#stepping.run++;
     this.#along = this.#steppedAlong = -1;
@@ -1953,7 +1963,10 @@ export class TickwaveView extends TickwaveElement {
   /** Resolves after the next frame drawn with every row's data and the annotations, and while a
    * persistence view shows, once its fold can go no further. */
   async settled(): Promise<void> {
+    // What the page set in this task is taken up in a microtask queued before this one.
+    await Promise.resolve();
     await this.#loading;
+    await this.#annotating;
     await this.#plot.whenSettled();
     await this.#persistence.settled();
   }
@@ -2225,7 +2238,10 @@ export class TickwaveView extends TickwaveElement {
           if (this.#drag?.cursor && this.#drag.moved) {
             this.#letCursorGo(this.#drag.cursor);
             this.#drag = null;
-          } else this.#clearMarks();
+          } else {
+            this.#clearMarks();
+            this.#decoding.stopLook();
+          }
           break;
         default:
           return;
