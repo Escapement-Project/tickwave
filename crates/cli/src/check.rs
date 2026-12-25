@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
-use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
+use escapement_tickwave_decode::recipe::{self, Recipe, Registry, Stop};
 use escapement_tickwave_decode::record::{Fault, Reading};
 use escapement_tickwave_decode::{
     AnalysisId, Host, HostOptions, Id, Item, KindId, Ref, Schema, citation,
@@ -73,6 +73,9 @@ pub struct Decoded {
     pub annotations: Vec<serde_json::Value>,
     pub cited: Vec<Cited>,
     pub problems: Vec<String>,
+    /// Each decoder that broke a rule, as far as the pass went: a problem that the caller words, as
+    /// `--full` says it of the pass from the start.
+    pub stops: Vec<Stop>,
     /// The decoded items the pass held at its end, the most it held at once.
     #[cfg_attr(
         not(test),
@@ -240,6 +243,15 @@ struct Run {
     targets: Vec<KindId>,
     /// The anchors its named items are at, to keep a target whose span holds one.
     anchors: Vec<i64>,
+    /// Once the pass has run, where its decoder stopped, if it did.
+    stopped: Option<Short>,
+}
+
+/// Where a decoder stopped, on its own timeline and in words, and what it held open there.
+struct Short {
+    at: i64,
+    place: String,
+    open: HashSet<Id>,
 }
 
 /// One named item, as a `ref` or a citation names it.
@@ -481,10 +493,9 @@ fn chains_of(recipe: &Recipe, names: &[&str]) -> Recipe {
 }
 
 /// Whether analysis `a` will hand over no more items anchored before tick `t` of its timeline:
-/// it has finished, or promised to start nothing more before it and holds nothing open from
-/// before it.
+/// it is over, or promised to start nothing more before it and holds nothing open from before it.
 fn past(host: &Host, a: AnalysisId, t: i64) -> bool {
-    host.finished(a).is_some()
+    host.over(a)
         || (host.start_frontier(a) >= t && host.store(a).earliest_open().is_none_or(|s| s >= t))
 }
 
@@ -613,6 +624,7 @@ fn runs(host: &mut Host, analyses: &[recipe::Bound], named: &[Named<'_>]) -> Vec
             schema,
             map: b.map,
             anchors,
+            stopped: None,
         });
     }
     runs
@@ -932,6 +944,16 @@ impl<'a> Pass<'a> {
                 span.pb_set_position(reached.clamp(0, length) as u64);
             }
         }
+        for run in &mut self.runs {
+            run.stopped = host.stopped(run.id).map(|stop| Short {
+                at: stop.at,
+                place: recipe::place(stop.at, &run.map, rec.timebase()),
+                open: (host.store(run.id).items().values())
+                    .filter(|i| i.end.is_none())
+                    .map(|i| i.id)
+                    .collect(),
+            });
+        }
         Ok(steps)
     }
 
@@ -948,12 +970,12 @@ impl<'a> Pass<'a> {
             ));
         };
         let run = &self.runs[k];
-        if run.schema.kind_id(n.citation.kind).is_none() {
+        let Some(kind) = run.schema.kind_id(n.citation.kind) else {
             return Err(format!(
                 "{} has no kind {:?}",
                 n.citation.analysis, n.citation.kind
             ));
-        }
+        };
         let disc = n.citation.disc()?;
         if let Some(item) = self.found.get(n.text) {
             return match item.holds_anchor() {
@@ -962,9 +984,17 @@ impl<'a> Pass<'a> {
             };
         }
         let place = (run.name.clone(), n.citation.anchor, disc);
-        Err(match self.at_anchor.get(&place) {
-            Some(other) => format!("names a {other}, not a {}", n.citation.kind),
-            None => "names no item".to_owned(),
+        let mut id = Id::new(kind, n.citation.anchor);
+        id.disc = disc;
+        Err(match (&run.stopped, self.at_anchor.get(&place)) {
+            (Some(s), _) if s.open.contains(&id) => {
+                format!("{} stopped before it closed, at {}", run.name, s.place)
+            }
+            (_, Some(other)) => format!("names a {other}, not a {}", n.citation.kind),
+            (Some(s), _) if s.at <= id.anchor => {
+                format!("{} stopped before it, at {}", run.name, s.place)
+            }
+            _ => "names no item".to_owned(),
         })
     }
 
@@ -1108,6 +1138,7 @@ fn unbound(
         annotations: resolved,
         cited: vec![],
         problems,
+        stops: vec![],
         held: 0,
         steps: 0,
         from_record,
@@ -1170,6 +1201,7 @@ pub fn decode(
         annotations,
         cited,
         problems,
+        stops: bound.stops(rec.timebase(), |_| true),
         held: pass.found.len() + pass.kept.iter().map(HashMap::len).sum::<usize>(),
         steps,
         from_record: record.is_some(),
@@ -1197,7 +1229,7 @@ pub fn resolved(
         parts: false,
     };
     let included = crate::sidecar::included(files);
-    let d = decode(
+    let mut d = decode(
         registry,
         recording,
         footer,
@@ -1207,6 +1239,7 @@ pub fn resolved(
         &[],
         how,
     )?;
+    d.problems.extend(d.stops.iter().map(Stop::to_string));
     let mut broken = 0;
     if d.problems.iter().any(|p| record_exit(p).is_none()) {
         crate::sidecar::reported(sidecar, Err(d.problems))?;

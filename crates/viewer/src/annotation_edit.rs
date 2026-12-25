@@ -45,7 +45,7 @@ const NOTHING_TO_TAKE: &str = "There's no selection or cursor A to take: drag al
 pub const ASK: &str = "The form has changes that aren't applied.";
 
 /// The editor's head on a capture shaped, in place of the sidecar's path: the page's words.
-pub const HELD: &str = "The notes go into the sidecar of the recording Save writes.";
+pub const HELD: &str = "Save puts the notes in the recording it writes.";
 
 /// The Channels picker's words for an annotation on every channel.
 const EVERY: &str = "Every channel";
@@ -77,9 +77,6 @@ pub struct Mode {
     pub placed: bool,
     /// The capture is shaped (`Document::held`).
     pub held: bool,
-    /// A sidecar carried from the capture a recording was saved from, saved nowhere yet: the
-    /// document's text, over a new sidecar's.
-    pub carried: Option<String>,
 }
 
 /// What the capture takes in when a change to the document lands.
@@ -127,8 +124,8 @@ pub struct Document {
     placed: bool,
     /// A sidecar started here, saved nowhere yet.
     fresh: bool,
-    /// The capture is shaped: its notes go into the sidecar of the recording Save writes, so the
-    /// editor saves no file of its own, and the form and the list show each note where it is
+    /// The capture is shaped: its notes go into the recording Save writes, so the editor saves no
+    /// file of its own, and the form and the list show each note where it is
     /// drawn, moved with its one channel, while the file holds it unmoved.
     held: bool,
     /// Each moved channel's move, by its name, while the capture is shaped.
@@ -348,11 +345,7 @@ impl Document {
         selected_id: Option<String>,
         mode: Mode,
     ) -> Result<Self, String> {
-        let Mode {
-            placed,
-            held,
-            carried,
-        } = mode;
+        let Mode { placed, held } = mode;
         let capture = capture.into();
         let bytes = capture.bytes().map_err(message)?;
         let header = Arc::new(
@@ -388,7 +381,7 @@ impl Document {
                 })
             })?),
         };
-        let hand = carried.unwrap_or_else(|| baseline.hand.clone());
+        let hand = baseline.hand.clone();
         let entries = edit::fields(&hand).map_err(message)?;
         let included = baseline.included();
         let list = List::read(&entries, &hand, &included, &header);
@@ -3006,12 +2999,17 @@ end = 376700000
              [[annotation]]\nid = \"clk\"\nstart = 2000\nend = 3000\nchannels = [\"SWCLK\"]\n\n\
              [[annotation]]\nid = \"all\"\nstart = 2000\nend = 3000\n"
         );
+        let sidecar = Arc::new(Sidecar {
+            path: Sidecar::adjacent(&capture),
+            hand,
+            files: Vec::new(),
+        });
         let mode = Mode {
             placed: true,
             held: true,
-            carried: Some(hand),
         };
-        let mut document = Document::open(capture, viewer, None, Vec::new(), None, mode).unwrap();
+        let mut document =
+            Document::open(capture, viewer, Some(sidecar), Vec::new(), None, mode).unwrap();
         assert_eq!(document.state(), "", "no save state");
         assert_eq!(document.notes(), 2);
         let tb = document.header.timebase;

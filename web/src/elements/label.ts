@@ -1,5 +1,5 @@
-// A view's label at the pointer: what the prober reads of the row under it, or a decoded box's
-// label, placed by placement.ts's rule inside the part of the plot on screen.
+// A view's label at the pointer: what the prober reads of the row under it, a decoded box's label,
+// or where a decoder stopped, placed by placement.ts's rule inside the part of the plot on screen.
 
 import { place, tall, type Rect } from "../placement.ts";
 import type { Probed } from "../prober.ts";
@@ -30,6 +30,8 @@ export interface LabelHost {
   hoverBox(): Box | null;
   /** The track of the column of counts under the pointer, which a click zooms in on, if any. */
   hoverColumn(): { top: number; height: number } | null;
+  /** Past where a track's decoder stopped: the track, and what the tip says of it. */
+  hoverStop(): { top: number; height: number; said: string } | null;
 }
 
 /** The tip over a column of counts. */
@@ -76,6 +78,11 @@ export class PointerLabel {
     const column = this.#host.hoverColumn();
     if (!r && column && p && l) {
       this.#showItem([ZOOM_TIP], p, column);
+      return;
+    }
+    const stop = this.#host.hoverStop();
+    if (!r && stop && p && l) {
+      this.#showItem(stop.said.split("\n"), p, stop);
       return;
     }
     if (!r || !p || !l) {

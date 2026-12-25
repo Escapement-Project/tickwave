@@ -1381,6 +1381,45 @@ pub enum Mismatch {
     Unspanned { kind: KindId, field: u16 },
 }
 
+impl Mismatch {
+    /// The same for a person, by the names `schema` declares, which refused it.
+    pub fn says(&self, schema: &Schema) -> String {
+        let decl = |k: KindId| schema.kind(k);
+        let kind = |k| decl(k).map_or("?", |d| d.name.as_ref());
+        let field = |k, n: u16| {
+            let f = decl(k).and_then(|d| d.fields.get(usize::from(n)));
+            f.map_or("?", |f| f.name.as_ref())
+        };
+        match *self {
+            Self::Kind(k) => format!("its decoder declares no kind {}", k.0),
+            Self::Parent { kind: k, parent } => {
+                format!("a {} can't be part of a {}", kind(k), kind(parent))
+            }
+            Self::Field { kind: k, field } => format!("a {} has no field {field}", kind(k)),
+            Self::Type { kind, field: n } => {
+                format!("its {} doesn't take that value", field(kind, n))
+            }
+            Self::Sequence { kind: k, seq } => format!("a {} has no sequence {seq}", kind(k)),
+            Self::Element { kind, seq, value } => {
+                let s = decl(kind).and_then(|d| d.sequences.get(usize::from(seq)));
+                let s = s.map_or("?", |s| s.name.as_ref());
+                format!("its {s} has no element {value}")
+            }
+            Self::Role(n) => format!("its decoder declares no role {n}"),
+            Self::Reason(n) => format!("its decoder declares no reason {n}"),
+            Self::Need(n) => format!("its decoder declares no need {n}"),
+            Self::Cause(n) => format!("its decoder declares no cause {n}"),
+            Self::Link { kind: k, link } => format!("a {} has no link {link}", kind(k)),
+            Self::LinkTarget { kind, link, .. } => {
+                let l = decl(kind).and_then(|d| d.links.get(usize::from(link)));
+                let l = l.map_or("?", |l| l.role.as_ref());
+                format!("its {l} can't point to an item of that kind")
+            }
+            Self::Unspanned { kind, field: n } => format!("its {} needs a span", field(kind, n)),
+        }
+    }
+}
+
 fn phrase(n: Option<&Name>) -> Result<(), SchemaError> {
     match n {
         Some(n) if n.is_empty() || n.len() > MAX_PHRASE => Err(SchemaError::BadPhrase),

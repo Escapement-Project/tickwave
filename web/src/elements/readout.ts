@@ -8,6 +8,7 @@ import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type PulseFigur
 import type { Plot } from "../render/plot.ts";
 import { channelM, channelSampleTick, gapsMeeting, inChannel, isAbort, readingStep, sampleHolding, sourceEdges, spanned, type Ratio } from "../source.ts";
 import type { Loaded } from "./base.ts";
+import type { Trimmed } from "./shaping.ts";
 
 /** An analog channel's line where the recording gives its values no unit. */
 export const NO_UNIT = "no unit";
@@ -19,8 +20,10 @@ export const TAP_AGAIN = "Tap again to place B";
 export interface ReadoutHost {
   readonly plot: Plot;
   loaded(): Loaded | null;
-  /** Removes both cursors and the selection. */
+  /** Takes back the trim just made (`trimmed`), else removes both cursors and the selection. */
   clearMarks(): void;
+  /** The trim just made, where the view shapes and one was. */
+  trimmed(): Trimmed | null;
   /** Gives the focus back to the plot. */
   back(): void;
   emit(name: string, detail: unknown): void;
@@ -216,6 +219,12 @@ export class Readout {
       lines.push(div);
       return div;
     };
+    const trim = this.#host.trimmed();
+    if (trim) {
+      const step = readingStep(l.info, [trim.channel]);
+      const [from, to] = [trim.from, trim.to].map((t) => formatInterval(t, l.info.timebase, step));
+      line(item(`${trim.name} kept`, `${from} to ${to}`));
+    }
     const { a, b } = this.#host.plot.cursors;
     if (a !== null && !(await this.#cursorLines(seq, l, { a, b }, line, failed))) return;
     const sel = this.#host.plot.selection;
@@ -226,10 +235,10 @@ export class Readout {
       detail = read;
     }
     if (seq !== this.#seq) return;
-    if (a !== null || sel) {
+    if (trim || a !== null || sel) {
       const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear" });
       clear.setAttribute("part", "clear-button");
-      clear.setAttribute("aria-label", "Clear the cursors and the selection");
+      clear.setAttribute("aria-label", trim ? `Clear the trim of ${trim.name}` : "Clear the cursors and the selection");
       clear.addEventListener("click", () => {
         this.#host.clearMarks();
         // The button goes with what it cleared.

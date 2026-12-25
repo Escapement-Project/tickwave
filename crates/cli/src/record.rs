@@ -399,7 +399,17 @@ pub fn check(
     // Its density overviews, decoded, are no part of the pass's result.
     drop(reading);
     if full {
-        let written = pass(registry, path, &rec, &recipe, options)?;
+        let written = pass(registry, path, &rec, &recipe, options);
+        let stopped = written.as_ref().err().and_then(|e| e.downcast_ref());
+        if let Some(record::WriteError::Stopped(stop)) = stopped {
+            eprintln!(
+                "{}: its decode record is current, but decoding the recording again gives another \
+                 result: {stop}",
+                path.display()
+            );
+            return Err(Exit(DIFFERS_EXIT).into());
+        }
+        let written = written?;
         let now = rec::result(payload(&written.record))?;
         let held = rec::result(payload(&bytes))?;
         if let Some(part) = differs(&held, &now) {

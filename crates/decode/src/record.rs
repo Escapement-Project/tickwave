@@ -36,11 +36,8 @@ pub enum WriteError {
     #[error("{0}")]
     Read(#[from] ReadError),
     /// A decoder broke a rule, so a record would hold only what it gave before.
-    #[error("analysis {analysis} stopped {stopped}")]
-    Stopped {
-        analysis: String,
-        stopped: crate::StoppedAt,
-    },
+    #[error("{0}")]
+    Stopped(Box<recipe::Stop>),
     #[error("{0}")]
     Record(#[from] rec::RecordError),
     #[error("{0}")]
@@ -489,13 +486,12 @@ pub fn write_reporting(
                 Err(e) => return Err(e.into()),
             }
         }
-        for &a in &ids {
-            if let Some(stopped) = h.stopped(a) {
-                return Err(WriteError::Stopped {
-                    analysis: h.name(a).to_owned(),
-                    stopped: stopped.clone(),
-                });
-            }
+        if ids.iter().any(|&a| h.stopped(a).is_some())
+            && let analyses = bound.iter().map(|b| (b.id, b.map))
+            && let stops = recipe::stops(&h, analyses, recording.timebase(), |_| true)
+            && let Some(stop) = stops.into_iter().next()
+        {
+            return Err(WriteError::Stopped(Box::new(stop)));
         }
         if !more {
             break;

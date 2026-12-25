@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
+use escapement_tickwave_decode::recipe::Stop;
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::decode::Footer;
 use tracing::info;
@@ -256,6 +257,7 @@ pub fn check_decoded(
     })?;
     // Without a current record the first decode was the pass from the start: nothing to compare.
     let compared = full && d.from_record;
+    let mut stops: Vec<String> = d.stops.iter().map(Stop::to_string).collect();
     if compared {
         let pass = decoded(check::How {
             record: false,
@@ -263,7 +265,13 @@ pub fn check_decoded(
         })?;
         let differs = check::compared(&d, &pass);
         d.problems.extend(differs);
+        // The record is current, so a decoder that stops isn't the one that wrote it.
+        if !pass.stops.is_empty() {
+            let from_start = |s: &Stop| format!("{}the pass from the start: {s}", check::DIFFERS);
+            stops = pass.stops.iter().map(from_start).collect();
+        }
     }
+    d.problems.extend(stops);
     let rec = with_files(recording, files)?;
     let hand = &files[0].1;
     d.problems.extend(check::persistence_bound(

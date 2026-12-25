@@ -190,6 +190,11 @@ pub(crate) struct Spans<'a> {
     pub at_most: u64,
     /// Whether the window counts each analysis's items rather than holding them, by its place.
     pub counted: Vec<bool>,
+    /// What the List and the Text say in place of nothing, of each analysis whose decoder stopped
+    /// before the window's end, by its place, and of the span's before that ends
+    /// (`Running::stopped_before`).
+    pub stopped: Vec<Option<String>>,
+    pub span_stopped: Option<String>,
     /// What the List asked of the decode this frame: a span of an analysis's chain decoded, or
     /// with none, the span it decoded let go. A span the decode refuses puts the List back on the
     /// window (`PanelState::span`).
@@ -663,7 +668,11 @@ impl<'a> Panel<'a> {
             output.write(ui.ctx(), &mut self.state.export, name, text);
         }
         if let Some(none) = list_empty(true, total, span, counted) {
-            ui.label(self.quiet(none));
+            let stopped = (spans.as_ref()).and_then(|s| match span {
+                true => s.span_stopped.clone(),
+                false => s.stopped.get(listed)?.clone(),
+            });
+            ui.label(self.quiet(stopped.unwrap_or(none.into())));
             return;
         }
         let gap = ui.spacing().item_spacing.y;
@@ -1021,7 +1030,9 @@ impl<'a> Panel<'a> {
             output.write(ui.ctx(), &mut self.state.export, name, text);
         }
         if let Some(none) = text_empty(index.read(), index.lines().len()) {
-            ui.label(self.quiet(none));
+            let stopped = (self.spans.as_ref().filter(|_| index.read()))
+                .and_then(|s| s.stopped.get(chosen)?.clone());
+            ui.label(self.quiet(stopped.unwrap_or(none.into())));
             return;
         }
         let label_at = self.label_at(ui, chosen);
