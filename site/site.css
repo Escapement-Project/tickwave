@@ -59,16 +59,62 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .problem { border-left: 3px solid var(--attention-ink); padding: 6px 14px; margin: 18px 0; max-width: 46em; }
 .problem p { margin: 0 0 6px; }
 .problem ul { margin: 4px 0 0; padding-left: 20px; font-size: 15px; }
-/* The forms that open a recording fold away once one is shown; until then they are simply there. */
-.opener:not(.folds) > summary { display: none; }
-.opener > summary, .details > summary { cursor: pointer; font-size: 15px; color: var(--ink-2); margin: 14px 0 6px; }
-.opener > summary:hover, .details > summary:hover { color: var(--ink); }
-.local .opener, .local .share { display: none; }
-/* A recording's provenance, closed under its view. */
-.details { margin: 10px 0 0; }
-.details .facts { margin-top: 8px; }
 /* The opened recording is a region of the page, not one of the project's ruled sections. */
-.stage { margin-top: 22px; border-top: 0; padding: 0; }
+.stage { border-top: 0; padding: 0; margin: 0; }
+.stage[hidden] { display: none; }
+
+/* Until a recording is opened the page is its words and the forms. Then (site.ts sets .opened on
+   the root) it is a viewer: one bar, which drops the forms down, over the recording. */
+:root:not(.opened) .bar, .opened .intro, .opened #forms, .opened main:has(> .stage[hidden]) .of-stage { display: none; }
+:root:not(.opened) .opener > summary { display: none; }
+.local .opener, .local .share-by { display: none; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 16px 10px; }
+.bar > span { display: inline-flex; }
+.bar [hidden], .bar > :empty { display: none; }
+.bar .shown { flex: 1 1 8em; min-width: 0; max-width: none; margin: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar .shown b { font-weight: 600; }
+.bar .button[aria-expanded="true"], .drop-down[open] > summary.button { background: var(--wash); border-color: var(--ink); }
+.drop-down > summary { list-style: none; }
+.drop-down > summary::-webkit-details-marker { display: none; }
+.opened .drop-down { position: relative; }
+.opened .drop-down > .sheet { position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; box-sizing: border-box; width: min(34em, 100vw - 32px); max-height: calc(100dvh - var(--header) - 80px); overflow: auto;
+  background: var(--page); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; }
+.opened .opener > .sheet { left: 0; right: auto; width: min(46em, 100vw - 32px); }
+.opened .opener .open { margin-top: 0; }
+.drop-down .facts, .drop-down .share { margin: 0; }
+/* What the page says between the bar and the recording keeps the bar's edges. */
+.opened main > :is(.problem, .attached, .pick, .running) { margin: 0 16px 14px; }
+
+.opened main.wrap { max-width: none; padding: 0; display: flex; flex-direction: column; }
+.opened tickwave-view { margin: 0; }
+/* The bar says what the view's summary would. */
+.opened tickwave-view::part(summary) { display: none; }
+.opened tickwave-view::part(viewer) { border: 0; border-radius: 0; }
+.opened #view { border: solid var(--hair); border-width: 1px 0; }
+.found { margin: 0 16px 10px; }
+/* The channels' table and the notes' editor, the one or the other. */
+.side { container: side / inline-size; padding: 14px 16px; }
+.side:not(:has(> .settings:not([hidden], .shut), > .editor:not([hidden]))) { display: none; }
+.settings.shut { display: none; }
+.side > .editor { border-top: 0; padding: 0; margin: 0; }
+.side > .settings > h2:first-child, .side > .editor > h2:first-child { margin-top: 0; }
+/* With the room for it, the recording takes the window: the lists stand beside it, and rows that
+   don't fit scroll between the view's toolbar and its readout. */
+@media (min-width: 901px) and (min-height: 480px) {
+  .opened main.wrap { flex: none; height: calc(100dvh - var(--header)); }
+  .opened footer { display: none; }
+  .opened .stage.over { outline-offset: -6px; }
+  .opened .stage { flex: 1 1 auto; min-height: 0; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto; }
+  .opened .stage[hidden] { display: none; }
+  .found { grid-column: 1 / -1; }
+  .opened #view { grid-row: 2; min-width: 0; overflow: auto; border-bottom: 0; display: grid; --tickwave-toolbar-top: 0px; }
+  .opened tickwave-view { --tickwave-toolbar-top: 0px; min-width: 0; }
+  /* Stuck at the foot of what scrolls, so with nothing under it: it would move by that. */
+  .opened tickwave-view::part(viewer) { padding-bottom: 0; }
+  .opened tickwave-view::part(readout) { position: sticky; bottom: 0; z-index: 1; padding-bottom: 8px; background: var(--surface); }
+  .side { grid-row: 2; box-sizing: border-box; width: clamp(360px, 32vw, 520px); overflow: auto; background: var(--surface); border: solid var(--hair); border-width: 1px 0 0 1px; }
+}
+@media print { .opened main.wrap { height: auto; } .opened #view, .opened .side { overflow: visible; } .bar { display: none; } }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 18px; max-width: none; font-size: 15px; margin: 0 0 16px; }
 .facts dt { color: var(--ink-2); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
@@ -114,12 +160,9 @@ tickwave-view { margin: 12px 0; }
 
 /* The converter. */
 .drop .choose { display: flex; flex-wrap: wrap; gap: 10px; }
-/* Save's line: Save and its ▾, the stage's ⋯, and what the conversion took. The three controls
-   keep together, Save's words wrapping in it where a long name leaves them no room. */
-.saving { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 10px; }
-.saving .controls { display: inline-flex; gap: 8px; align-items: stretch; min-width: 0; }
-.saving[hidden] { display: none; }
-.settings h2 { margin-top: 28px; }
+/* Save, its ▾ and the stage's ⋯ keep together, Save's words wrapping in it where a long name leaves
+   them no room. */
+.saving { display: inline-flex; gap: 8px; align-items: stretch; min-width: 0; }
 .settings input[type="text"], .settings input[type="number"], .settings textarea { font: inherit; font-size: 15px; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; max-width: 100%; box-sizing: border-box; }
 .settings #title, .settings textarea { width: min(100%, 32em); }
 .settings input[type="number"] { width: 7em; }
@@ -143,13 +186,13 @@ tickwave-view { margin: 12px 0; }
 .derive .is { padding-bottom: 6px; }
 .derive .problem { flex: 1 1 100%; margin: 0; }
 .channels td:nth-child(4) input { width: 4.5em; }
-/* On a phone each channel's row stacks: its take box and where it comes from on a line, then its
-   fields, each under its column's name, wrapping as the width allows. The table is never wider
-   than the page. */
-@media (max-width: 520px) {
+/* In a narrow column, and on a phone, each channel's row stacks: its take box and where it comes
+   from on a line, then its fields, each under its column's name, wrapping as the width allows. The
+   table is never wider than its column. */
+@container side (max-width: 560px) {
   .channels thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .channels tr[data-source] { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
-  .channels td { padding: 0; }
+  .channels td { padding: 0; border: 0; text-align: left; }
   .channels td:empty { display: none; }
   .channels td:nth-child(2) { flex: 1 1 70%; min-width: 0; overflow-wrap: anywhere; }
   /* The name as wide as there is room, its unit and its Time on its line. */
@@ -167,13 +210,9 @@ tickwave-view { margin: 12px 0; }
 .channels tr.input .button { margin-left: 10px; font-size: 14px; padding: 2px 10px; }
 /* Its alignment and Remove keep together, the field narrower on a phone so they fit. */
 .channels tr.input .controls { white-space: nowrap; overflow-wrap: normal; }
-@media (max-width: 520px) { .channels tr.input .align { width: 6em; } }
-/* Under the view, so it moves nothing as the sidecar's tables come in. */
-.tables { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin: 12px 0 0; }
-.tables[hidden] { display: none; }
+@container side (max-width: 560px) { .channels tr.input .align { width: 6em; } }
+.tables { display: inline-flex; align-items: baseline; gap: 6px 10px; font-size: 15px; }
 .tables select { font: inherit; font-size: 15px; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; max-width: 100%; }
-.adding { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0; }
-.adding[hidden] { display: none; }
 .stage.over { outline: 2px dashed var(--ink); outline-offset: 4px; }
 .running progress { width: min(100%, 32em); height: 10px; accent-color: var(--ink); }
 .result { margin-top: 22px; }
@@ -185,9 +224,6 @@ tickwave-view { margin: 12px 0; }
 /* The form's note is as tall as its longest, so the list under it stays put. */
 .about { display: grid; }
 .about > span { grid-area: 1 / 1; }
-.editing { margin: 14px 0 0; }
-.editor { margin: 18px 0 0; }
-.editor h2 { margin-top: 0; }
 .editor h3 { margin-top: 0; }
 .editor-save { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
 .note { background: var(--surface); border-radius: 10px; padding: 14px 16px; margin: 12px 0 16px; max-width: 46em; }

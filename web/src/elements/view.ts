@@ -384,6 +384,16 @@ export class TickwaveView extends TickwaveElement {
   /** The mismatches between the page's summary and the recording's, warned of once each. */
   #warned = new Set<string>();
   #resize: ResizeObserver;
+  /** Whether the page gives the plot a height, as last laid out. */
+  #given = false;
+  /** The box around the view. Rows and a panel that fill the view hold it at the height it had, so
+   * the view doesn't shrink with the box until they do. */
+  #outside = new ResizeObserver(() => {
+    if (!this.#given) return;
+    this.#layout(true);
+    this.#decoding.fitPanel();
+    this.#persistence.sized();
+  });
   /** One a row, on its lower edge in the names column. */
   #handles: HTMLElement[] = [];
   /** One an analog row, over its scale; null for a digital row. */
@@ -594,6 +604,7 @@ export class TickwaveView extends TickwaveElement {
       readout: () => this.root.querySelector<HTMLElement>(".readout:not(.persist)"),
       // The timeline's: the view keeps its height.
       height: () => this.#plotBox.getBoundingClientRect().height,
+      given: () => this.#givenHeight() !== null,
       home: (around) => around,
       wheelAtOnce: () => this.#wheelAtOnce(),
       loaded: () => this.#loaded,
@@ -675,6 +686,7 @@ export class TickwaveView extends TickwaveElement {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#resize.observe(this.#plotBox);
+    if (this.parentElement) this.#outside.observe(this.parentElement);
     this.#keyRoom.observe(this.#key);
     this.#seen.observe(this);
     registryEvents.addEventListener("tickwave-head", this.#onHead);
@@ -686,6 +698,7 @@ export class TickwaveView extends TickwaveElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#resize.disconnect();
+    this.#outside.disconnect();
     this.#keyRoom.disconnect();
     this.#seen.disconnect();
     registryEvents.removeEventListener("tickwave-head", this.#onHead);
@@ -1392,6 +1405,29 @@ export class TickwaveView extends TickwaveElement {
     this.#persistence.sized();
   }
 
+  /** The height the page gives the plot's box, or null where it gives the element none.
+   *
+   * It is the box's with the canvas collapsed: without a height from the page, the box only wraps the
+   * canvas. Neither the box with the canvas in it nor the last layout tells the two apart: a readout
+   * appearing shrinks a given box below the canvas. Collapsed, the canvas shrinks the page for the
+   * measure, and where the page's end is in sight the browser clamps its scroll; putting the canvas
+   * back doesn't scroll back, so the measure puts the scroll back too, before anything is painted. */
+  #givenHeight(): number | null {
+    const canvas = this.#plot.canvas;
+    const page = scroller(this);
+    const at = page?.scrollTop ?? 0;
+    const height = canvas.style.height;
+    canvas.style.height = "0px";
+    // A panel beside the plot is as tall as it likes, and gives the plot no height.
+    const apart = this.#decoding.panelApart();
+    // Whole pixels, and none past the box, which the canvas would stretch.
+    const box = Math.floor(this.#plotBox.getBoundingClientRect().height);
+    apart?.();
+    canvas.style.height = height;
+    if (page && page.scrollTop !== at) page.scrollTop = at;
+    return box > 1 ? box : null;
+  }
+
   #layout(force: boolean): void {
     // Before the plot box is measured: the readout's room is taken from it.
     this.#readout.keepRoom();
@@ -1400,21 +1436,8 @@ export class TickwaveView extends TickwaveElement {
       this.rowsDrawn(this.#plot.layout);
       return;
     }
-    // The plot box's height with the canvas collapsed: the page's, when it gives the element one,
-    // else nothing, as the box only wraps the canvas. Neither the box with the canvas in it nor the
-    // last layout tells the two apart: a readout appearing shrinks a given box below the canvas.
-    // Collapsed, the canvas shrinks the page for the measure, and where the page's end is in sight
-    // the browser clamps its scroll; putting the canvas back doesn't scroll back, so the measure
-    // puts the scroll back too, before anything is painted.
-    const canvas = this.#plot.canvas;
-    const page = scroller(this);
-    const at = page?.scrollTop ?? 0;
-    const height = canvas.style.height;
-    canvas.style.height = "0px";
-    const box = this.#plotBox.clientHeight;
-    canvas.style.height = height;
-    if (page && page.scrollTop !== at) page.scrollTop = at;
-    const given = box > 1 ? box : null;
+    const given = this.#givenHeight();
+    this.#given = given !== null;
     this.rowsDrawn(this.#plot.resize(this.#size.width, given));
     this.#describeLane();
     this.#placeHandles();
@@ -1517,9 +1540,21 @@ export class TickwaveView extends TickwaveElement {
     const r = this.#plot.layout?.rows[row];
     if (!r) return;
     const [min, max] = this.#heightLimits(row);
-    const [heights, key] = r.overlay ? [this.#plot.overlayHeights, r.overlay.index] : [this.#plot.heights, r.track.index];
+    const kept = (of: Row) => (of.overlay ? ([this.#plot.overlayHeights, of.overlay.index] as const) : ([this.#plot.heights, of.track.index] as const));
+    const [heights, key] = kept(r);
+    const over = this.#plot.layout!.rows.slice(0, row);
     if (height === null) heights.delete(key);
     else heights.set(key, Math.round(Math.max(min, Math.min(max, height))));
+    this.#layout(true);
+    if (height === null) return;
+    // Rows that share the plot's spare height share it anew. Those over this one are held as they
+    // were, so that its edge follows the pointer.
+    const moved = over.filter((o, i) => Math.abs(this.#plot.layout!.rows[i].height - o.height) > 0.01);
+    if (moved.length === 0) return;
+    for (const o of moved) {
+      const [its, name] = kept(o);
+      its.set(name, o.height);
+    }
     this.#layout(true);
   }
 
@@ -2137,8 +2172,9 @@ export class TickwaveView extends TickwaveElement {
           if (this.#decoding.panelBelow()) this.#say("The note's text is below");
         }
       }
-      // The lane between its notes places a cursor as the rows do, on no row's edges.
-      else if (hit.area === "lane" && inPlot) this.#placeCursorAt(Math.round(this.#plot.tickAt(p.x)), e.pointerType === "touch");
+      // The lane between its notes, and the room under the plot, place a cursor as the rows do, on no
+      // row's edges.
+      else if ((hit.area === "lane" || p.y >= l.height) && inPlot) this.#placeCursorAt(Math.round(this.#plot.tickAt(p.x)), e.pointerType === "touch");
       else if (hit.area === "row" && inPlot) this.#placeCursor(p.x, hit.row, e.pointerType === "touch");
       else if (hit.area === "track" && hit.box) this.#decoding.selectItem(hit.box);
       else if (hit.area === "axis" && !axisSelected) this.#say(AXIS_SELECTS);

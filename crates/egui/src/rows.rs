@@ -13,6 +13,8 @@ pub(crate) const TRACE_LIMITS: RangeInclusive<f32> = 40.0..=600.0;
 pub(crate) const ROW_STEP: [f32; 2] = [4.0, 16.0];
 /// A lane's height until the reader sets one.
 pub(crate) const LANE_HEIGHT: f32 = 24.0;
+/// The tallest `grow` makes a lane, as the web view's `GROWS_TO`.
+pub(crate) const GROWN_LANE: f32 = 84.0;
 
 /// The rows from the top: each channel `order` names among the traces or the lanes where it
 /// names it, then the traces and the lanes it leaves out, in their own order.
@@ -40,6 +42,8 @@ pub(crate) struct Sized {
     /// The height the reader set: a lane's held to its limits, a trace's to its least limit
     /// alone, since traces share what they fill in proportion to theirs.
     pub set: Option<f32>,
+    /// What an unset lane takes: `LANE_HEIGHT`, or more after `grow`.
+    pub own: f32,
     /// The least an unset trace takes.
     pub least: f32,
     /// The least the row takes once its height is set: its kind's least limit, or what an overlaid
@@ -57,6 +61,7 @@ impl Sized {
         Self {
             trace,
             set: set.map(held),
+            own: LANE_HEIGHT,
             least,
             low: *limits.start(),
         }
@@ -69,6 +74,7 @@ impl Sized {
         Self {
             trace: true,
             set: set.map(|h| h.max(low)),
+            own: LANE_HEIGHT,
             least: least.max(need),
             low,
         }
@@ -77,7 +83,7 @@ impl Sized {
     /// The least height the row takes: a lane's own, a set trace's `low`, an unset trace's least.
     pub(crate) fn floor(&self) -> f32 {
         match (self.trace, self.set) {
-            (false, set) => set.unwrap_or(LANE_HEIGHT),
+            (false, set) => set.unwrap_or(self.own),
             (true, Some(_)) => self.low,
             (true, None) => self.least,
         }
@@ -91,7 +97,21 @@ pub(crate) fn limits(trace: bool) -> RangeInclusive<f32> {
     }
 }
 
-/// Each row's height. A lane takes the height set, or `LANE_HEIGHT`. Within `room`, the traces
+/// Has the lanes the reader hasn't set share what the rows leave of `room`, as much each as an unset
+/// trace, up to `GROWN_LANE`.
+pub(crate) fn grow(rows: &mut [Sized], room: f32) {
+    for r in rows.iter_mut() {
+        r.own = LANE_HEIGHT;
+    }
+    let taken: f32 = rows.iter().map(|r| r.set.unwrap_or(r.floor())).sum();
+    let unset = rows.iter().filter(|r| r.set.is_none()).count();
+    let share = ((room - taken) / unset.max(1) as f32).clamp(0.0, GROWN_LANE - LANE_HEIGHT);
+    for r in rows.iter_mut() {
+        r.own += share;
+    }
+}
+
+/// Each row's height. A lane takes the height set, or its own. Within `room`, the traces
 /// share what the lanes leave, in proportion to the heights set, an unset trace as much as the
 /// unset ones share equally, and each at least its floor. Where the traces at their floors leave
 /// the lanes too little, the lanes give way, each in proportion to what it holds above 24, down
@@ -238,6 +258,25 @@ mod tests {
 
     fn trace(set: Option<f32>) -> Sized {
         Sized::new(true, set, 112.0)
+    }
+
+    #[test]
+    fn unset_lanes_share_spare_room_with_traces_up_to_a_limit() {
+        let own = |rows: &[Sized], room| {
+            let mut rows = rows.to_vec();
+            grow(&mut rows, room);
+            rows.iter().map(Sized::floor).collect::<Vec<_>>()
+        };
+        assert_eq!(own(&[lane(None), lane(None)], 68.0), [34.0, 34.0]);
+        assert_eq!(own(&[lane(None), lane(None)], 900.0), [84.0, 84.0]);
+        assert_eq!(own(&[lane(None), lane(None)], 30.0), [24.0, 24.0]);
+        // One set stays, and leaves the others less.
+        assert_eq!(own(&[lane(Some(100.0)), lane(None)], 144.0), [100.0, 44.0]);
+        // Of the 60 spare, half goes to the trace.
+        let both = [trace(None), lane(None)];
+        let mut grown = both.to_vec();
+        grow(&mut grown, 196.0);
+        assert_eq!(heights(&grown, Some(196.0)), [142.0, 54.0]);
     }
 
     #[test]

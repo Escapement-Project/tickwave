@@ -834,7 +834,7 @@ in these tables:
 | `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its panel, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
-| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record. It waits for a `src`, `annotations` or `annotationsText` just set, and while a read that failed waits to go out again. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed |
+| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, no alias's item is still being derived from the decode record, and each `<tickwave-ref>` on the view has been told where the item it cites stands. It waits for a `src`, `annotations` or `annotationsText` just set, and while a read that failed waits to go out again. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed |
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
 | `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to |
@@ -1142,6 +1142,11 @@ Each row's lower edge, in the names column, is a handle that sets the row's heig
 focus it and press the up and down arrows (Shift for bigger steps). Home and End give the row its
 least and greatest height, and Enter or a double click its default. The view grows and shrinks with
 its rows, and another recording starts every row at its default height.
+
+Give the view a height, or a box that gives it one, and the rows share what they leave of it: a
+digital row up to 84 px and an analog one up to 320. A row whose height the reader has set stays as
+it is, and as they set it, so do the rows over it. A click or a drag under the rows does what it
+does on them.
 
 ### Cursors and spans
 

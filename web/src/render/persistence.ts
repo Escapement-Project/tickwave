@@ -196,7 +196,8 @@ export class PersistencePlot {
     const axisTop = top + 2;
     this.layout = {
       width,
-      height: Math.max(Math.ceil(axisTop + AXIS_HEIGHT), height ?? 0),
+      // Rows that share a given height add up to a hair over it at times.
+      height: Math.max(Math.ceil(axisTop + AXIS_HEIGHT - 1e-6), height ?? 0),
       plotLeft,
       plotRight: Math.max(plotLeft + 1, width - RIGHT_PAD),
       rows,

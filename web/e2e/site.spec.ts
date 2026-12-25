@@ -115,7 +115,7 @@ test.describe("the viewer", () => {
   });
 
   test("the plain wheel zooms the plot and an analog scale with no click first, and over the other channels' names it scrolls the page", async ({ page }) => {
-    await page.setViewportSize({ width: 1000, height: 500 });
+    await page.setViewportSize({ width: 800, height: 500 });
     await page.goto(`${SITE}open.html?src=fixtures/session50-cut.tickwave`);
     await viewReady(page);
     const view = page.locator("tickwave-view");
@@ -146,8 +146,8 @@ test.describe("the viewer", () => {
   });
 
   test("picks one of the recording's persistence views from one dropdown, changes it, and goes back to the timeline", async ({ page }) => {
-    // The stage's controls, the view's own aside.
-    const controls = () => page.locator("#stage").evaluate((s) => [...s.querySelectorAll("button, input, select, textarea, a[href], summary")].filter((e) => (e as HTMLElement).checkVisibility()).length);
+    // The page's controls, the view's own aside.
+    const controls = () => page.locator("main").evaluate((s) => [...s.querySelectorAll("button, input, select, textarea, a[href], summary")].filter((e) => (e as HTMLElement).checkVisibility()).length);
     await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`);
     await viewReady(page);
     // A sidecar without tables: no dropdown.
@@ -518,12 +518,12 @@ test("on a phone, an example opens with its view in sight and focused, the forms
   expect(box!.y).toBeGreaterThanOrEqual(0);
   expect(box!.y + box!.height).toBeLessThanOrEqual(801);
   await expect(page.locator("#opener")).not.toHaveAttribute("open");
-  await expect(page.getByText("Open another recording")).toBeVisible();
+  await expect(page.locator("#opener > summary")).toBeVisible();
   await expect(page.locator("#facts")).toBeHidden();
-  await page.getByText("Recording details").click();
+  await page.locator(".details > summary").click();
   await expect(page.locator("#facts")).toContainText("blake3:63773d56");
   // Unfolded, the forms open another.
-  await page.getByText("Open another recording").click();
+  await page.locator("#opener > summary").click();
   await page.locator("#src").fill("fixtures/session50-cut.tickwave");
   await page.locator("#annotations").fill("");
   await page.getByRole("button", { name: "Open", exact: true }).click();
@@ -1171,3 +1171,159 @@ for (const width of [1100, 360]) {
     });
   }
 }
+
+const SWD = `${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`;
+const boxOf = async (l: Locator) => (await l.boundingBox())!;
+
+test.describe("the Open page as a viewer", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("an opened recording has the window, its rows grown into the height, and only the empty page has its words", async ({ page }) => {
+    await page.goto(`${SITE}open.html`);
+    await expect(page.getByRole("heading", { name: "Open a recording" })).toBeVisible();
+    await expect(page.locator(".bar")).toBeHidden();
+    await page.goto(SWD);
+    const view = page.locator("#view > tickwave-view");
+    await expect(page.locator("#shown-facts")).toHaveText("524 ms; 2 channels: SWCLK, SWDIO; 4.6 KiB");
+    await expect(page.locator("h1")).toBeHidden();
+    await expect(page.locator("footer")).toBeHidden();
+    const box = await boxOf(view);
+    expect([box.x, box.width, box.y + box.height]).toEqual([0, 1440, 900]);
+    expect(box.y).toBeLessThan(130);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
+    const rows = view.locator('[part="row-handle"]');
+    await expect.poll(async () => (await boxOf(rows.nth(1))).y - (await boxOf(rows.nth(0))).y).toBe(84);
+    // One the reader sets stays as they set it, though there is height to spare.
+    const at = (await boxOf(rows.nth(0))).y;
+    await rows.nth(0).press("ArrowUp");
+    await expect.poll(async () => (await boxOf(rows.nth(0))).y).toBe(at - 4);
+    await expect.poll(async () => (await boxOf(rows.nth(1))).y - (await boxOf(rows.nth(0))).y).toBe(84);
+  });
+
+  test("a row's edge follows its handle where the rows share the height, those over it staying", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 640 });
+    await page.goto(`${SITE}open.html`);
+    await page.locator("#files").setInputFiles("../testdata/import/demo-logic.vcd");
+    const handles = page.locator('#view > tickwave-view [part="row-handle"]');
+    await expect(handles).toHaveCount(8);
+    const edges = () => handles.evaluateAll((hs) => hs.map((h) => h.getBoundingClientRect().y));
+    const before = await edges();
+    const each = before[1] - before[0];
+    expect(each).toBeGreaterThan(30);
+    expect(each).toBeLessThan(84);
+    // They shrink and grow with the window.
+    await page.setViewportSize({ width: 1440, height: 560 });
+    await expect.poll(async () => Math.abs((await edges())[7] - before[7] + 80)).toBeLessThanOrEqual(1);
+    await page.setViewportSize({ width: 1440, height: 640 });
+    await expect.poll(async () => Math.abs((await edges())[7] - before[7])).toBeLessThanOrEqual(1);
+    await handles.nth(4).press("Shift+ArrowDown");
+    await expect.poll(async () => Math.abs((await edges())[4] - before[4] - 16)).toBeLessThanOrEqual(1);
+    const after = await edges();
+    for (const i of [0, 1, 2, 3]) expect(after[i]).toBeCloseTo(before[i], 1);
+    // Those under it share what is left, and the last ends where it did.
+    expect(after[5] - after[4]).toBeLessThan(each);
+    expect(Math.abs(after[7] - before[7])).toBeLessThanOrEqual(1);
+  });
+
+  test("rows that don't fit scroll between the toolbar and the readout", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 480 });
+    await page.goto(SWD);
+    const view = page.locator("#view > tickwave-view");
+    const rows = view.locator('[part="row-handle"]');
+    await expect(rows).toHaveCount(2);
+    // The page gives the plot the focus once the recording has opened, which would take a key's.
+    await expect(view.locator(".plot")).toBeFocused();
+    for (const _ of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) await rows.nth(0).press("Shift+ArrowDown");
+    // Its annotations' lane is in, over the rows.
+    await expect.poll(() => page.locator("#view").evaluate((v) => v.scrollHeight - v.clientHeight)).toBeGreaterThan(60);
+    const [bar, foot] = [view.locator(".toolbar"), view.locator(".readout")];
+    const before = [await boxOf(bar), await boxOf(foot)];
+    expect(before[1].y + before[1].height).toBeLessThanOrEqual(480);
+    expect(await page.locator("#view").evaluate((v) => (v.scrollTop = 60, v.scrollTop))).toBe(60);
+    expect([await boxOf(bar), await boxOf(foot)]).toEqual(before);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  });
+
+  test("under the rows, a click places a cursor and a drag moves the window, as on them", async ({ page }) => {
+    await page.goto(`${SWD}&window=376ms+392ms`);
+    const view = page.locator("#view > tickwave-view");
+    await viewReady(page);
+    const [plot, drawn] = [await boxOf(view.locator(".plot")), await boxOf(view.locator(".plot canvas"))];
+    const y = drawn.y + drawn.height + 40;
+    expect(y).toBeLessThan(plot.y + plot.height);
+    const state = () => view.evaluate((v) => { const { window: w, cursors: c, selection } = v as unknown as { window: { start: number }; cursors: { a: number | null }; selection: unknown }; return { start: w.start, a: c.a, selection }; });
+    const before = await state();
+    await page.mouse.click(800, y);
+    await expect.poll(async () => (await state()).a).not.toBeNull();
+    // Off the cursor, which a press on it takes hold of.
+    await page.mouse.move(1000, y);
+    await page.mouse.down();
+    await page.mouse.move(900, y, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(async () => (await state()).start).toBeGreaterThan(before.start);
+    expect((await state()).selection).toBeNull();
+  });
+
+  test("the panel beside the plot ends with the window, and shrinks with it", async ({ page }) => {
+    await page.goto(`${SITE}open.html?src=${encodeURIComponent("/fixtures/decoding.record.tickwave")}&window=378ms%20382ms`);
+    await viewReady(page);
+    const view = page.locator("#view > tickwave-view");
+    await view.locator(".panel-open").click();
+    await view.getByRole("tab", { name: "List" }).click();
+    const panel = view.locator('[part~="panel"]');
+    const foot = async () => { const b = await boxOf(panel); return b.y + b.height; };
+    await expect.poll(async () => (await boxOf(panel)).height).toBeGreaterThan(400);
+    expect(await foot()).toBeLessThanOrEqual(900);
+    await page.setViewportSize({ width: 1440, height: 560 });
+    await expect.poll(foot).toBeLessThanOrEqual(560);
+    // Rows taller than the window scroll beside it, and it keeps to what is in sight.
+    await view.locator('[part="row-handle"]').first().press("End");
+    await expect.poll(() => page.locator("#view").evaluate((v) => v.scrollHeight > v.clientHeight)).toBe(true);
+    await page.waitForTimeout(300);
+    expect(await foot()).toBeLessThanOrEqual(560);
+  });
+
+  test("a capture's channels and the notes' editor stand beside the plot, one at a time", async ({ page }) => {
+    await page.goto(`${SITE}open.html`);
+    await page.locator("#files").setInputFiles("../testdata/import/demo-logic.vcd");
+    const [channels, editor, show, edit] = [page.locator("#settings"), page.locator("#editor"), page.locator("#show-channels"), page.locator("#edit")];
+    await expect(channels).toBeVisible();
+    const [plot, list] = [await boxOf(page.locator("#view")), await boxOf(channels)];
+    expect(list.x).toBeGreaterThanOrEqual(plot.x + plot.width);
+    await edit.click();
+    await expect(editor).toBeVisible();
+    await expect(channels).toBeHidden();
+    await expect(show).toHaveAttribute("aria-expanded", "false");
+    await show.click();
+    await expect(channels).toBeVisible();
+    await expect(editor).toBeHidden();
+    await show.click();
+    await expect(channels).toBeHidden();
+    expect((await boxOf(page.locator("#view"))).width).toBe(1440);
+  });
+
+  test("on a phone the lists come under the plot, and the page scrolls to them", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(SWD);
+    await page.locator("#edit").click();
+    await expect(page.locator("#editor")).toBeVisible();
+    const [plot, editor] = [await boxOf(page.locator("#view")), await boxOf(page.locator("#editor"))];
+    expect(editor.y).toBeGreaterThanOrEqual(plot.y + plot.height);
+    expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight > 844])).toEqual([390, true]);
+  });
+
+  test("what a button of the bar drops down goes at a press elsewhere and at Escape, which gives the button the focus", async ({ page }) => {
+    await page.goto(SWD);
+    await expect(page.locator("#shown-facts")).not.toBeEmpty();
+    const details = page.locator(".details");
+    await details.locator("summary").click();
+    await expect(page.locator("#facts")).toContainText("identify-swd.tickwave");
+    await page.locator("#shown-name").click();
+    await expect(page.locator("#facts")).toBeHidden();
+    await page.locator("#opener > summary").click();
+    await page.locator("#src").focus();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#src")).toBeHidden();
+    await expect(page.locator("#opener > summary")).toBeFocused();
+  });
+});
