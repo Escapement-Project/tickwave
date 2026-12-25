@@ -24,7 +24,7 @@ use escapement_tickwave_view::{ChannelInfo, ChannelKind, Recording};
 
 use crate::decoded::Decode;
 use crate::plot::{self, LABEL_PX, LEVEL_INSET, LINE_WEIGHT, Layout, View, layout};
-use crate::scene::{Item, OverlaidColour, Paint, Scene, Trace};
+use crate::scene::{self, Item, OverlaidColour, Paint, Scene, Trace};
 use crate::text::{Face, Text, fit_name};
 use crate::{Ask, Error, analog, info, overlaid, resolution, tokens};
 
@@ -117,7 +117,7 @@ pub(crate) fn scene(
             }
         })
         .collect();
-    let l = layout(width, gutter, lines as f64 * KEY_LINE + 2.0, &sizes, &[]);
+    let l = layout(width, gutter, lines as f64 * KEY_LINE + 4.0, &sizes, &[]);
     let columns = ((l.right - l.left) * s).round().max(1.0) as u32;
     let grids: Vec<RowGrid> = (laid.iter().zip(&l.rows))
         .map(|(row, &(top, height))| match row {
@@ -139,14 +139,7 @@ pub(crate) fn scene(
     let grid = Grid::new(p.around(), columns, grids.clone());
     let (fold, failed) = folded(rec, p, grid, decode, cancel, progress)?;
 
-    let mut items = vec![Item::Rect {
-        x: 0.0,
-        y: 0.0,
-        w: width * s,
-        h: l.height * s,
-        paint: Paint::Role("surface"),
-        alpha: 1.0,
-    }];
+    let mut items = scene::ground(ask.background, width * s, l.height * s);
     let spanned = p.span().is_some();
     let mut words = Vec::with_capacity(lines);
     for (a, anchor) in p.anchors().iter().enumerate() {
@@ -232,6 +225,8 @@ pub(crate) fn scene(
         width,
         height: l.height,
         scale: s,
+        paper: ask.paper,
+        background: ask.background,
         items,
         trace: Trace {
             series: ask.series.clone(),
@@ -477,7 +472,7 @@ fn span_of(
     };
     d.run(cancel)?;
     match d.item(id) {
-        Ok((start, end, _)) => Ok(point(start, end)),
+        Ok((start, end)) => Ok(point(start, end)),
         Err(why) => Err(Error::Persistence(format!("span names {id:?}: {why}"))),
     }
 }

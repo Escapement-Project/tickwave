@@ -118,7 +118,10 @@ export type Edit =
   /** The file's `[[decode]]` tables become those of `recipe`, a view's `recipe`, or `tables`,
    * which the WASM module writes as a recipe writes them. */
   | { op: "decode"; recipe: string }
-  | { op: "decode"; tables: readonly Analysis[] };
+  | { op: "decode"; tables: readonly Analysis[] }
+  /** How the recording opens: from `start` to `end`, each its own where not given, and with
+   * `channels`: every one where none are listed, those the file shows where not given. */
+  | { op: "view"; channels?: readonly string[]; start?: string | number; end?: string | number };
 
 /** An annotation as the hand-written file holds it, any key it has included. */
 export type HandAnnotation = Fields & Record<string, unknown>;

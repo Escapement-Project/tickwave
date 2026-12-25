@@ -8,13 +8,17 @@
 //!
 //! An edit checks no meaning: channels, times and ids are the resolver's to check. The one that
 //! puts a recipe's `[[decode]]` tables in holds them to ANNOTATIONS.md's rules for tables first.
+//! One more sets how a view of the recording starts, in the `[view]` table.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
 
 use serde::Deserialize;
-use toml_edit::{Array, ArrayOfTables, Document, DocumentMut, InlineTable, Item, Table, Value};
+use toml_edit::{
+    Array, ArrayOfTables, Document, DocumentMut, InlineTable, Item, Key, Table, Value,
+};
 
+use crate::annotations::view::KEYS;
 use crate::annotations::{Analysis, FORMAT, Input, Time, minor};
 
 /// The fields the editor manages, in the order a new table writes them: ANNOTATIONS.md's, where
@@ -69,6 +73,18 @@ pub enum Op {
         recipe: Option<String>,
         #[serde(default)]
         tables: Option<Vec<serde_json::Value>>,
+    },
+    /// The file's `[view]` table shows `start` to `end`, each the recording's own where it isn't
+    /// given, and `channels` in their order: every channel where none are listed, and those the
+    /// file shows where `channels` isn't given. Its `colour` stays, and a table left with nothing
+    /// goes. A new one stands before the file's first table.
+    View {
+        #[serde(default)]
+        channels: Option<Vec<String>>,
+        #[serde(default)]
+        start: Option<Time>,
+        #[serde(default)]
+        end: Option<Time>,
     },
 }
 
@@ -149,6 +165,10 @@ fn annotation_tables(item: &Item) -> Result<&ArrayOfTables, Error> {
     }
 }
 
+fn names(channels: &[String]) -> Value {
+    Value::Array(channels.iter().map(String::as_str).collect::<Array>())
+}
+
 fn time(t: &Time) -> Value {
     match t {
         Time::Ticks(n) => Value::from(*n),
@@ -205,12 +225,7 @@ impl Fields {
             ("ref", string(&self.target)),
             ("start", self.start.as_ref().map(time)),
             ("end", self.end.as_ref().map(time)),
-            (
-                "channels",
-                self.channels
-                    .as_ref()
-                    .map(|c| Value::Array(c.iter().map(String::as_str).collect::<Array>())),
-            ),
+            ("channels", self.channels.as_ref().map(|c| names(c))),
             ("label", string(&self.label)),
             ("kind", string(&self.kind)),
             ("text", string(&self.text)),
@@ -317,26 +332,14 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
                 .as_array_of_tables_mut()
                 .and_then(|a| a.get_mut(*index))
                 .expect("the layout found the annotation");
-            set(table, fields, remove);
-            // The header's line is kept as written; what follows it is rendered again.
-            let mut table = table.clone();
-            table.decor_mut().clear();
-            let mut one = DocumentMut::new();
+            set(table, &MANAGED, &fields.values(), |key| {
+                remove.is_none_or(|r| r.iter().any(|k| k == key))
+            });
             let mut array = ArrayOfTables::new();
-            array.push(table);
-            one.as_table_mut()
-                .insert_formatted(&key, Item::ArrayOfTables(array));
-            let rendered = one.to_string();
-            let body = rendered.split_once('\n').map_or("", |(_, body)| body);
+            array.push(table.clone());
+            let item = Item::ArrayOfTables(array);
             let start = group.ranges[0].start;
-            let line_end = text[group.header.end..]
-                .find('\n')
-                .map_or(text.len(), |i| group.header.end + i + 1);
-            let mut region = text[start..line_end].to_owned();
-            if !body.is_empty() && !region.ends_with('\n') {
-                region.push_str(eol);
-            }
-            region += &newlines(body.to_owned(), eol);
+            let region = rendered(text, start, group.header.end, &key, item, eol);
             Ok(splice.apply(Some(*index), Some((Anchor::Before(*index), region))))
         }
         Op::Remove { index } => {
@@ -379,7 +382,120 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
                 &tables.map_err(|p| Error(p.join("; ")))?,
             )
         }
+        Op::View {
+            channels,
+            start,
+            end,
+        } => {
+            let shown = channels.as_deref().filter(|c| !c.is_empty());
+            let given: Vec<(&str, Value)> = [
+                ("channels", shown.map(names)),
+                ("start", start.as_ref().map(time)),
+                ("end", end.as_ref().map(time)),
+            ]
+            .into_iter()
+            .filter_map(|(k, v)| Some((k, v?)))
+            .collect();
+            view(text, parsed, &layout, eol, &given, |key| match key {
+                "channels" => channels.is_some(),
+                key => key != "colour",
+            })
+        }
     }
+}
+
+/// The text of a table from `start`, where its lines begin, with `item`, one table or a list of
+/// one, in its place: up to its header's line, which `header_end` lies on, as the file has it, and
+/// what follows rendered again.
+fn rendered(
+    text: &str,
+    start: usize,
+    header_end: usize,
+    key: &Key,
+    mut item: Item,
+    eol: &str,
+) -> String {
+    let table = match &mut item {
+        Item::ArrayOfTables(array) => array.get_mut(0),
+        item => item.as_table_mut(),
+    };
+    table.expect("a table to render").decor_mut().clear();
+    let mut one = DocumentMut::new();
+    one.as_table_mut().insert_formatted(key, item);
+    let whole = one.to_string();
+    let body = whole.split_once('\n').map_or("", |(_, body)| body);
+    let line_end = (text[header_end..].find('\n')).map_or(text.len(), |n| header_end + n + 1);
+    let mut region = text[start..line_end].to_owned();
+    if !body.is_empty() && !region.ends_with('\n') {
+        region.push_str(eol);
+    }
+    region + &newlines(body.to_owned(), eol)
+}
+
+/// `Op::View`: `parsed`, the file `text`, with its `[view]` table's keys `given`, and without the
+/// others of them that `goes` names.
+fn view(
+    text: &str,
+    parsed: Document<&str>,
+    layout: &Layout,
+    eol: &str,
+    given: &[(&str, Value)],
+    goes: impl Fn(&str) -> bool,
+) -> Result<String, Error> {
+    let starts = |from: usize| {
+        (layout.tables.iter().map(|&(s, _)| s))
+            .find(|&s| s >= from)
+            .unwrap_or(layout.end)
+    };
+    let (was, key) = (parsed.as_table().get("view"), "view");
+    if was.is_none() {
+        if given.is_empty() {
+            return Ok(text.to_owned());
+        }
+        let at = starts(0);
+        let mut out = text[..at].to_owned();
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push_str(eol);
+        }
+        let mut table = Table::new();
+        set(&mut table, &KEYS, given, goes);
+        let blank = if out.trim().is_empty() { "" } else { "\n" };
+        table.decor_mut().set_prefix(blank);
+        let mut one = DocumentMut::new();
+        one.insert(key, Item::Table(table));
+        return Ok(out + &newlines(one.to_string(), eol) + &text[at..]);
+    }
+    let header =
+        (was.and_then(Item::as_table)).and_then(|t| Some((header_start(t, text)?, t.span()?.end)));
+    let mut doc = parsed.into_mut();
+    let Some((start, header_end)) = header else {
+        // Written inline or as dotted keys, it becomes a table of its own.
+        let table = doc.remove(key).expect("found above").into_table();
+        let mut table = table.map_err(|_| Error("`view` is not a table".into()))?;
+        table.set_dotted(false);
+        table.set_implicit(false);
+        set(&mut table, &KEYS, given, goes);
+        if !table.is_empty() {
+            table.decor_mut().set_prefix("\n");
+            doc.insert(key, Item::Table(table));
+        }
+        return Ok(newlines(doc.to_string(), eol));
+    };
+    let key = doc.as_table().key(key).expect("found above").clone();
+    let table = doc["view"].as_table_mut().expect("found above");
+    set(table, &KEYS, given, goes);
+    let region = match table.is_empty() {
+        true => String::new(),
+        false => rendered(
+            text,
+            start,
+            header_end,
+            &key,
+            Item::Table(table.clone()),
+            eol,
+        ),
+    };
+    Ok(text[..start].to_owned() + &region + &text[starts(start + 1)..])
 }
 
 /// `Op::Decode`: the file's `[[decode]]` tables replaced by `tables`.
@@ -440,24 +556,11 @@ fn decode(
                     .expect("the layout found the table")
                     .clone();
                 set_decode(&mut table, a);
-                // The header's line is kept as written; what follows it is rendered again.
-                table.decor_mut().clear();
-                let mut one = DocumentMut::new();
                 let mut array = ArrayOfTables::new();
                 array.push(table);
-                one.as_table_mut()
-                    .insert_formatted(&key, Item::ArrayOfTables(array));
-                let rendered = one.to_string();
-                let body = rendered.split_once('\n').map_or("", |(_, body)| body);
                 let header = old[i].span().expect("a parsed table has a span");
-                let line_end = text[header.end..]
-                    .find('\n')
-                    .map_or(text.len(), |n| header.end + n + 1);
-                let mut region = text[ranges[i][0].start..line_end].to_owned();
-                if !body.is_empty() && !region.ends_with('\n') {
-                    region.push_str(eol);
-                }
-                region + &newlines(body.to_owned(), eol)
+                let item = Item::ArrayOfTables(array);
+                rendered(text, ranges[i][0].start, header.end, &key, item, eol)
             }
             None => {
                 let mut table = Table::new();
@@ -830,16 +933,14 @@ fn newlines(text: String, eol: &str) -> String {
     }
 }
 
-/// Sets the managed fields `fields` gives in `table`, and removes those of the others that `remove`
-/// names, or all of them without it. A value that doesn't change keeps how it is written; one that
-/// changes keeps the spacing and comment around it. A new key goes after the managed keys that come
-/// before it in `MANAGED`.
-fn set(table: &mut Table, fields: &Fields, remove: Option<&[String]>) {
-    let given = fields.values();
-    let rank = |k: &str| MANAGED.iter().position(|m| *m == k);
-    for (mine, key) in MANAGED.into_iter().enumerate() {
+/// Sets the keys `given` in `table`, and removes those of the others of `keys` that `goes` names. A
+/// value that doesn't change keeps how it is written; one that changes keeps the spacing and
+/// comment around it. A new key goes after those that come before it in `keys`.
+fn set(table: &mut Table, keys: &[&str], given: &[(&str, Value)], goes: impl Fn(&str) -> bool) {
+    let rank = |k: &str| keys.iter().position(|m| *m == k);
+    for (mine, &key) in keys.iter().enumerate() {
         let Some((_, value)) = given.iter().find(|(k, _)| *k == key) else {
-            if remove.is_none_or(|r| r.iter().any(|k| k == key)) {
+            if goes(key) {
                 table.remove(key);
             }
             continue;

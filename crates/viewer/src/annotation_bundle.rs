@@ -89,10 +89,7 @@ pub fn bundled(
     if check.header.content_id != expected {
         return Err(io::Error::other("Bundling changed the capture's content ID.").into());
     }
-    if check
-        .read_bundle(|offset, len| read(out.file(), offset, len))?
-        .is_none()
-    {
+    if self::files(out.file(), &check)?.is_none() {
         return Err(io::Error::other("The saved capture has no annotation bundle.").into());
     }
     Ok(out)
@@ -120,6 +117,14 @@ fn chunks(
         at += n as u64;
     }
     Ok(())
+}
+
+/// The files bundled in the recording `bytes` hold, of `footer`, by name.
+pub fn files(
+    bytes: &dyn Bytes,
+    footer: &Footer,
+) -> Result<Option<BTreeMap<String, String>>, Error> {
+    footer.read_bundle(|offset, len| read(bytes, offset, len))
 }
 
 /// The footer of the recording `bytes` hold, read from its end.

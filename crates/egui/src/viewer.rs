@@ -207,10 +207,7 @@ impl Facts {
             timebase: r.timebase(),
             step: finest_step(r.timebase(), r.sources()),
             channels: r.channels().into(),
-            // A sidecar of aliases alone has no marker until a decode resolves one. Where there is
-            // no marker, `decoded_aliases` reads nothing: a file without a bundle has none to read,
-            // and a host's sidecar or a writer's annotations are read already.
-            markers: r.has_markers() || r.decoded_aliases().is_ok_and(|a| !a.is_empty()),
+            markers: r.annotated(),
             live,
             length: r.length(),
             roles: r.roles().unwrap_or_default().into(),

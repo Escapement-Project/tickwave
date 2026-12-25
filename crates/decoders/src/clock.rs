@@ -48,7 +48,7 @@ const GROUPS_AT_MOST: usize = 4096;
 /// them, a length not seen counts as the nearest that has been.
 const LENGTHS_AT_MOST: usize = 1 << 16;
 /// How many of a burst's first rises an example is looked for among, and how many of its periods
-/// wait to be counted together.
+/// are counted together.
 const HEAD_AT_MOST: usize = 4096;
 /// The most periods a restored state counts: as many as a recording has ticks.
 const PERIODS_AT_MOST: u128 = 1 << 53;
@@ -166,11 +166,11 @@ struct Group {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Burst {
     first: Tick,
-    periods: u64,
-    /// Its first periods, one fewer than `HEAD_AT_MOST` of them at the most.
+    /// Its first `HEAD_AT_MOST` periods, which its lengths count once it has them all.
     head: Vec<Tick>,
-    /// How many of its periods are each length, and those not counted yet.
+    /// How many of its periods are each length.
     lengths: BTreeMap<Tick, u64>,
+    /// The periods past its head that its lengths don't count yet.
     pending: Vec<Tick>,
 }
 
@@ -202,7 +202,7 @@ impl EdgeDecoder for Clock {
 
     fn definition() -> Definition {
         Definition::new("clock", 1, schema())
-            .with_versions(3, 2)
+            .with_versions(3, 3)
             .with_ports([PortDecl::new("clock").about("The clock, read at its rises.")])
             .with_settings(vec![
                 SettingDecl::time("pause", Time::ms(20))
@@ -280,11 +280,11 @@ impl EdgeDecoder for Clock {
     fn restore(&self, session: &mut Option<Session>) -> Result<(), &'static str> {
         let Some(s) = session else { return Ok(()) };
         s.lengths = s.groups.values().map(|g| g.lengths.len()).sum();
-        // A session's close adds these up, and takes a hundredfold of the sum.
+        // A session's close adds these up, and takes a hundredfold of the sum. The state holds each
+        // period that no length counts yet, so those are few.
         let groups = s.groups.values();
         let counts = (groups.flat_map(|g| g.lengths.values().chain([&g.periods])))
-            .chain(s.burst.lengths.values())
-            .chain([&s.burst.periods]);
+            .chain(s.burst.lengths.values());
         match counts.map(|&n| u128::from(n)).sum::<u128>() <= PERIODS_AT_MOST {
             true => Ok(()),
             false => Err("more periods than a recording has ticks"),
@@ -294,14 +294,31 @@ impl EdgeDecoder for Clock {
 
 impl Burst {
     fn add(&mut self, period: Tick) {
-        self.periods += 1;
-        self.pending.push(period);
-        if self.pending.len() >= HEAD_AT_MOST {
-            self.count_pending();
-        }
-        if self.head.len() + 1 < HEAD_AT_MOST {
+        if self.head.len() < HEAD_AT_MOST {
             self.head.push(period);
+            if self.head.len() == HEAD_AT_MOST {
+                count(&mut self.lengths, &self.head);
+            }
+        } else {
+            self.pending.push(period);
+            if self.pending.len() >= HEAD_AT_MOST {
+                self.count_pending();
+            }
         }
+    }
+
+    fn count_pending(&mut self) {
+        count(&mut self.lengths, &self.pending);
+        self.pending.clear();
+    }
+
+    /// Counts the rest of its periods, at its end. How many it has.
+    fn end(&mut self) -> u64 {
+        if self.head.len() < HEAD_AT_MOST {
+            count(&mut self.lengths, &self.head);
+        }
+        self.count_pending();
+        self.lengths.values().sum()
     }
 
     /// The rise `n` of its first periods end at.
@@ -309,53 +326,14 @@ impl Burst {
         (self.head.iter().take(n)).fold(self.first, |t, p| t.saturating_add(*p))
     }
 
-    /// Counts the periods waiting into its lengths, each length once.
-    fn count_pending(&mut self) {
-        if self.lengths.len() + self.pending.len() < LENGTHS_AT_MOST {
-            // The map cannot fill, so no tally takes a nearest length and the order they come in
-            // changes nothing. A clock's periods take a few lengths: those count here first.
-            const FEW: usize = 8;
-            let mut few = [(0 as Tick, 0u64); FEW];
-            let mut n = 0;
-            let mut past = self.pending.len();
-            for (k, &p) in self.pending.iter().enumerate() {
-                match few[..n].iter_mut().find(|(t, _)| *t == p) {
-                    Some((_, c)) => *c += 1,
-                    None if n < FEW => {
-                        few[n] = (p, 1);
-                        n += 1;
-                    }
-                    None => {
-                        past = k;
-                        break;
-                    }
-                }
-            }
-            // More lengths than that: the rest sorted, each run of one length counted once.
-            let rest = &mut self.pending[past..];
-            rest.sort_unstable();
-            for run in rest.chunk_by(|a, b| a == b) {
-                *self.lengths.entry(run[0]).or_insert(0) += run.len() as u64;
-            }
-            for &(t, c) in &few[..n] {
-                *self.lengths.entry(t).or_insert(0) += c;
-            }
-        } else {
-            self.pending.sort_unstable();
-            for run in self.pending.chunk_by(|a, b| a == b) {
-                let full = self.lengths.len() >= LENGTHS_AT_MOST;
-                crate::tally(&mut self.lengths, run[0], run.len() as u64, full);
-            }
-        }
-        self.pending.clear();
-    }
-
     /// The first run of `RUN_AT_LEAST` periods or more among its first, each at most twice `median`:
     /// its first rise, and the rise `RUN_AT_MOST` periods on or its last.
     fn example(&self, median: Tick) -> Option<(Tick, Tick)> {
         let within = |p: &Tick| *p <= median.saturating_mul(2);
         let mut from = 0;
-        for run in self.head.chunk_by(|a, b| within(a) == within(b)) {
+        // One period fewer than the rises it's looked for among.
+        let head = &self.head[..self.head.len().min(HEAD_AT_MOST - 1)];
+        for run in head.chunk_by(|a, b| within(a) == within(b)) {
             if run.len() >= RUN_AT_LEAST && within(&run[0]) {
                 let end = from + run.len().min(RUN_AT_MOST);
                 return Some((self.rise(from), self.rise(end)));
@@ -363,6 +341,45 @@ impl Burst {
             from += run.len();
         }
         None
+    }
+}
+
+/// Counts `periods` into `lengths`, each length once.
+fn count(lengths: &mut BTreeMap<Tick, u64>, periods: &[Tick]) {
+    if periods.is_empty() {
+        return;
+    }
+    // Where the map can't fill, no tally takes a nearest length and the order they come in changes
+    // nothing. A clock's periods take a few lengths: those count here first.
+    const FEW: usize = 8;
+    let mut few = [(0 as Tick, 0u64); FEW];
+    let mut n = 0;
+    let mut past = 0;
+    if lengths.len() + periods.len() < LENGTHS_AT_MOST {
+        past = periods.len();
+        for (k, &p) in periods.iter().enumerate() {
+            match few[..n].iter_mut().find(|(t, _)| *t == p) {
+                Some((_, c)) => *c += 1,
+                None if n < FEW => {
+                    few[n] = (p, 1);
+                    n += 1;
+                }
+                None => {
+                    past = k;
+                    break;
+                }
+            }
+        }
+    }
+    // The rest sorted, each run of one length counted once.
+    let mut rest = periods[past..].to_vec();
+    rest.sort_unstable();
+    for run in rest.chunk_by(|a, b| a == b) {
+        let full = lengths.len() >= LENGTHS_AT_MOST;
+        crate::tally(lengths, run[0], run.len() as u64, full);
+    }
+    for &(t, c) in &few[..n] {
+        crate::tally(lengths, t, c, false);
     }
 }
 
@@ -383,10 +400,9 @@ impl Session {
     /// Takes the burst its rises end, into its median's group, and starts the next empty.
     fn end_burst(&mut self) {
         let burst = &mut self.burst;
-        burst.count_pending();
-        let n = std::mem::take(&mut burst.periods);
+        let n = burst.end();
         if n >= BURST_AT_LEAST
-            && let Some(half) = half_median(&burst.lengths)
+            && let Some(half) = crate::half_median(&burst.lengths)
             && let Ok(median) = Tick::try_from(half.div_euclid(2))
             && (self.groups.len() < GROUPS_AT_MOST || self.groups.contains_key(&median))
         {
@@ -544,25 +560,6 @@ fn merged(groups: &BTreeMap<Tick, Group>) -> Vec<(Tick, Group)> {
     out
 }
 
-/// The median of the lengths `counts` counts in half ticks, exact: twice the middle length, or the
-/// sum of the middle two where there are two. A group is keyed by its lower half.
-fn half_median(counts: &BTreeMap<Tick, u64>) -> Option<i128> {
-    let n: u64 = counts.values().sum();
-    // The `k`th length, from 0, in order.
-    let nth = |k: u64| {
-        let mut seen = 0;
-        counts.iter().find_map(|(&t, &c)| {
-            seen += c;
-            (seen > k).then_some(t)
-        })
-    };
-    match n {
-        0 => None,
-        _ if n % 2 == 1 => Some(2 * i128::from(nth(n / 2)?)),
-        _ => Some(i128::from(nth(n / 2 - 1)?) + i128::from(nth(n / 2)?)),
-    }
-}
-
 /// `n / d` to the nearest whole number, half up, where `d` is positive.
 fn nearest(n: i128, d: i128) -> Option<Tick> {
     let (q, r) = (n.checked_div_euclid(d)?, n.checked_rem_euclid(d)?);
@@ -675,7 +672,6 @@ mod tests {
             groups: groups.iter().map(group).collect(),
             lengths: 0,
             burst: Burst {
-                periods: burst.iter().map(|&(_, n)| n).sum(),
                 lengths: burst.iter().copied().collect(),
                 ..Burst::default()
             },
@@ -699,7 +695,7 @@ mod tests {
             (&[(10, 8)], &[(10, 8)], 1),
             // A group's periods and its lengths' both count.
             (&[(10, most / 4), (20, most / 4)], &[], 2),
-            (&[], &[(10, most / 4), (11, most / 4)], 0),
+            (&[], &[(10, most / 2), (11, most / 2)], 0),
         ] {
             let mut s = session(groups, burst);
             assert_eq!(clock.restore(&mut s), Ok(()), "{groups:?}, {burst:?}");
@@ -710,16 +706,12 @@ mod tests {
         }
         for (groups, burst) in [
             (&[(10, most / 2), (20, 1)][..], &[][..]),
-            (&[], &[(10, most / 2), (11, 1)]),
+            (&[], &[(10, most), (11, 1)]),
             (&[(10, most / 2)], &[(10, 1)]),
         ] {
             let refused = clock.restore(&mut session(groups, burst));
             assert!(refused.is_err(), "{groups:?}, {burst:?}");
         }
-        // One count past the most.
-        let mut s = session(&[(10, most / 4), (20, most / 4)], &[]);
-        s.as_mut().unwrap().burst.periods = 1;
-        assert!(clock.restore(&mut s).is_err());
         assert_eq!(clock.restore(&mut None), Ok(()));
     }
 }

@@ -160,6 +160,10 @@ export class DecoderDialog {
   #shown: readonly Shown[] = [];
   #lit = 0;
   #asked = 0;
+  /** Settles once the list shows the choices for what is typed. */
+  #filtering: Promise<void> = Promise.resolve();
+  /** The analyses the list's choices were made from. */
+  #offered: Analyses | null = null;
   /** Why the change it sent last, while open, was refused: none once it opens or closes, so it
    * shows no refusal of another's change, or of one before. */
   #refused: string | null = null;
@@ -213,7 +217,7 @@ export class DecoderDialog {
     this.#refusedKey = null;
     this.#focus = "find";
     this.#show();
-    void this.#filter();
+    this.#filter();
   }
 
   /** Opened on analysis `k`'s form, as its ports and settings are bound, its first control focused. */
@@ -262,6 +266,7 @@ export class DecoderDialog {
       this.close();
       return;
     }
+    if (this.#adding && a !== this.#offered) this.#filter(this.#shown[this.#lit]?.add.id);
     this.#render();
     const progress = this.#host.decoding().progress;
     for (const e of this.el.querySelectorAll<HTMLElement>("[data-pass]")) {
@@ -344,10 +349,13 @@ export class DecoderDialog {
   }
 
   /** The list's choices for what is typed: ranked as every filter ranks, or, with nothing typed,
-   * the recent picks first. */
-  async #filter(): Promise<void> {
-    const asked = ++this.#asked;
-    const a = this.#host.decoding().analyses;
+   * the recent picks first. Choice `lit` stays lit, where given and still there, else the first. */
+  #filter(lit?: string): void {
+    this.#filtering = this.#ask(++this.#asked, lit);
+  }
+
+  async #ask(asked: number, lit?: string): Promise<void> {
+    const a = (this.#offered = this.#host.decoding().analyses);
     const all = a ? this.#addable(a) : [];
     let shown: Shown[];
     if (this.#typed.trim() === "") {
@@ -360,7 +368,7 @@ export class DecoderDialog {
     }
     if (asked !== this.#asked || !this.#adding) return;
     this.#shown = shown;
-    this.#lit = 0;
+    this.#lit = Math.max(0, shown.findIndex((s) => s.add.id === lit));
     this.#render();
   }
 
@@ -378,17 +386,24 @@ export class DecoderDialog {
     field.setAttribute("part", "decoder-dialog-find");
     field.addEventListener("input", () => {
       this.#typed = field.value;
-      void this.#filter();
+      this.#filter();
     });
     field.addEventListener("keydown", (e) => {
       const n = this.#shown.length;
       if (e.key === "ArrowDown" && n > 0) this.#light((this.#lit + 1) % n);
       else if (e.key === "ArrowUp" && n > 0) this.#light((this.#lit + n - 1) % n);
-      else if (e.key === "Enter") this.#pick(this.#lit);
+      else if (e.key === "Enter") void this.#enter();
       else return;
       e.preventDefault();
     });
     return field;
+  }
+
+  /** Takes the choice lit for what is typed, once the filter has answered for it. */
+  async #enter(): Promise<void> {
+    const asked = this.#asked;
+    await this.#filtering;
+    if (asked === this.#asked) this.#pick(this.#lit);
   }
 
   /** The add list's options for what is typed, the one lit marked. */

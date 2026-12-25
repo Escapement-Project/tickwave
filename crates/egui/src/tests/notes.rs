@@ -32,6 +32,13 @@ fn notes_show_as_the_host_asks_and_annotated_holds_its_first_layout() {
     assert!(drawn(&h).layout.notes.is_some());
     let (h, _gate) = showing_with(&fixture(), None);
     assert!(drawn(&h).layout.notes.is_none());
+    // A sidecar that holds no annotation takes no lane either.
+    let empty = bundled(&fixture(), "1.1", "[view]\ncolour = \"#1baf7a\"\n");
+    let (mut h, _gate) = showing(empty, ViewState::default(), true);
+    wait(&mut h);
+    h.step();
+    assert!(viewer(&h).recording(|r| r.has_markers()));
+    assert!(drawn(&h).layout.notes.is_none());
 
     for notes in [None, Some(Notes::Always)] {
         let mut live = Live::new(fixture());
