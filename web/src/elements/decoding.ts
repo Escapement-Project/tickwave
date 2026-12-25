@@ -337,6 +337,7 @@ export class Decoding {
         void this.#applyRecipe();
         void this.#applyCite();
         void this.#applyShape();
+        if (plot.shownNames.size > 0) void this.#applyNames();
       }
     });
   }
@@ -348,6 +349,24 @@ export class Decoding {
    * so does one the trims leave out. */
   shapeSettled(): void {
     void this.#applyShape();
+  }
+
+  /** The view shows its channels under other names: what the decoder dialog can add starts its
+   * ports by them. */
+  namesChanged(): void {
+    void this.#applyNames();
+  }
+
+  async #applyNames(): Promise<void> {
+    const decode = this.#decode;
+    if (!decode?.bound) return;
+    try {
+      await decode.setNames(this.#plot.shownNames);
+    } catch (e) {
+      if (this.#decode === decode && !isAbort(e)) this.#host.fail(e);
+      return;
+    }
+    if (this.#decode === decode) this.#dialog.refresh();
   }
 
   async #applyShape(): Promise<void> {

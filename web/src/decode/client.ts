@@ -191,9 +191,10 @@ export class Decoding {
     return call({ op: "list", key: this.key, analysis, hidden, conditions, rows, item, span }, signal);
   }
 
-  /** Has analysis `analysis`'s chain decode `span` for the List, or with null lets it go. */
-  listSpan(analysis: number, span: readonly [number, number] | null, signal?: AbortSignal): Promise<SpanListed> {
-    return call({ op: "listSpan", key: this.key, analysis, span }, signal);
+  /** Has analysis `analysis`'s chain decode `span` for the List, or for the Text where `text`, or
+   * with null lets it go. */
+  listSpan(analysis: number, span: readonly [number, number] | null, text = false, signal?: AbortSignal): Promise<SpanListed> {
+    return call({ op: "listSpan", key: this.key, text, analysis, span }, signal);
   }
 
   /** Rows `lines` of analysis `analysis`'s text, each line as rows of `columns` characters at most
@@ -228,6 +229,10 @@ export class Decoding {
 
   setShape(shape: Shape): Promise<Analyses> {
     return call({ op: "shape", key: this.key, shape });
+  }
+
+  setNames(names: Readonly<Record<string, string>>): Promise<Analyses> {
+    return call({ op: "names", key: this.key, names });
   }
 
   fetched(): Promise<Fetched> {

@@ -446,6 +446,14 @@ export class ViewDecode {
     await this.#changed(this.#decoding.setShape(shape));
   }
 
+  /** The names the view shows its channels under: what the decoder dialog can add starts its ports
+   * by them. Nothing drawn changes. */
+  async setNames(names: ReadonlyMap<string, string>): Promise<void> {
+    if (!this.#decoding) return;
+    const [epoch, analyses] = [this.#epoch, await this.#decoding.setNames(Object.fromEntries(names))];
+    if (epoch === this.#epoch) this.#analyses = analyses;
+  }
+
   async #changed(reply: Promise<Analyses>): Promise<void> {
     this.#askedAgain = null;
     this.#changes++;
@@ -516,12 +524,13 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.list(analysis, hidden, conditions, rows, item, span) : Promise.resolve(null);
   }
 
-  /** Has analysis `analysis`'s chain decode axis ticks `span` for the List alone, or with null
-   * lets that go: where it stands once decoded, too large, or let go; null before the bind. */
-  async listSpan(analysis: number, span: readonly [number, number] | null): Promise<SpanListed | null> {
+  /** Has analysis `analysis`'s chain decode axis ticks `span` for the List, or for the Text where
+   * `text`, or with null lets that go: where it stands once decoded, too large, or let go; null
+   * before the bind. */
+  async listSpan(analysis: number, span: readonly [number, number] | null, text = false): Promise<SpanListed | null> {
     if (!this.#decoding) return null;
     const at = span && ([Math.floor(span[0]), Math.ceil(span[1])] as const);
-    const got = await this.#decoding.listSpan(analysis, at);
+    const got = await this.#decoding.listSpan(analysis, at, text);
     this.#listing = span ? got : null;
     return got;
   }

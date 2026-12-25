@@ -1,7 +1,7 @@
 //! What a view shows where a decoder broke a rule: every window comes to its end, holding what the
 //! pass gave before the stop, and says where that was.
 
-use super::{Asked, BindFailure, DecodeOptions, Listing, Running, cite::Cited};
+use super::{Asked, BindFailure, DecodeOptions, Listing, Running, SpanFor, cite::Cited};
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::{
     Bound, Cut, Definition, Factory, Got, Id, KindDecl, KindId, Mode, Out, Schema, StackedDecoder,
@@ -397,7 +397,10 @@ fn a_list_and_a_walk_past_a_stop_come_to_an_end() {
         let mut r = bound(&chain("a", wire, notes));
         // Asked for before the pass has counted the span.
         let span = WRONG - 1_000..100_000;
-        assert_eq!(r.list_span(1, span.clone()).unwrap(), Listing::Waiting);
+        assert_eq!(
+            r.list_span(SpanFor::List, 1, span.clone()).unwrap(),
+            Listing::Waiting
+        );
         r.walk_span(0..LENGTH, &[(1, KindId(0))], None).unwrap();
         settle(&mut r);
         assert_eq!(r.listed(), Some(Listing::Listed), "{wire}");

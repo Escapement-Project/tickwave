@@ -23,6 +23,8 @@ const PAGE = 64;
 /** The least time between two reads of the List or the Text as the decode's answers come, ms: a
  * pan's answers come a frame apart. */
 const REFRESH_MS = 100;
+/** How long the window stands still before it is decoded for the Text, in ms. */
+const STILL_MS = 250;
 /** How long a tab's line says it copied, ms. */
 const COPIED_MS = 2000;
 
@@ -83,6 +85,7 @@ export const PANEL_CSS = `
 .panel .row .mark { flex: none; color: var(--attention-ink, CanvasText); font-weight: 600; }
 .panel .rows.text .row .time { min-width: var(--time-width, auto); }
 .panel .row .char:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.panel .row .char.doubted { color: var(--attention-ink, CanvasText); text-decoration: underline; }
 /* The selected item's characters, outlined in ink as its box is on the track. */
 .panel .row .char.picked { outline: 1px solid var(--ink, CanvasText); outline-offset: -1px; border-radius: 2px; }
 `;
@@ -128,6 +131,8 @@ export interface PanelHost {
   text(analysis: number, lines: readonly [number, number], columns: number): Promise<TextPage | null>;
   /** Selects the item, bringing it into view where the window doesn't show it whole. */
   go(at: ItemAt): void;
+  /** Selects the item a citation names, wherever it lies, bringing it into view. */
+  follow(citation: string): void;
   /** The recording's length as a time reads, at its finest step: as wide as an item's time gets. */
   widestTime(): string | null;
   /** Zooms the plot to the selected item, so its label shows. */
@@ -139,10 +144,13 @@ export interface PanelHost {
   shown(open: boolean): void;
   /** The spans the List can list besides the window. */
   spans(): ListSpans;
-  /** Has the decode decode `span` of the analysis's chain for the List, or with null lets that go:
-   * where it stands once decoded, too large, or let go. */
-  listSpan(analysis: number, span: readonly [number, number] | null): Promise<SpanListed | null>;
-  /** Where the List's span stands as the decode last said, while it decodes. */
+  /** The window shown, or the one the view is on its way to. */
+  window(): readonly [number, number];
+  /** Has the decode decode `span` of the analysis's chain for the List, or for the Text where
+   * `text`, in place of the one it decoded before for either, or with null lets that go: where it
+   * stands once decoded, too large, or let go. */
+  listSpan(analysis: number, span: readonly [number, number] | null, text?: boolean): Promise<SpanListed | null>;
+  /** Where that span stands as the decode last said, while it decodes. */
   listing(): SpanListed | null;
 }
 
@@ -168,6 +176,9 @@ const paged = <T>(version: number): Paged<T> => ({ version, answered: false, tot
 
 type ListRow = ListPage["rows"][number];
 type TextLine = TextPage["lines"][number];
+
+/** Whether any of a row's characters comes from an item whose text is in doubt. */
+const doubts = (l: TextLine): boolean => l.from.some((k) => l.items[k].doubted);
 
 /** `s` with each analysis it names at `place` of its place: none where its own is left out, and
  * no target where a link's is. */
@@ -234,7 +245,8 @@ export class DecodePanel {
   #spanState: SpanListed | null = null;
   #spanSeq = 0;
   /** The analysis the span was decoded for: another listed since, by a dropdown or the selection
-   * moving to another analysis, has it decoded again for that one. */
+   * moving to another analysis, has it decoded again for that one, and so has a return from the
+   * Text, whose window takes its place. */
   #spanFor: number | null = null;
   #list: Paged<ListRow> = paged(0);
   /** The row the keys are on, and the selection's row where the list holds it. */
@@ -242,6 +254,10 @@ export class DecodePanel {
   #picked: number | null = null;
   #texted: number | null = null;
   #text: Paged<TextLine> = paged(0);
+  /** The analysis and the window decoded for the Text, or about to be, where the tracks count its
+   * items. */
+  #windowed: { readonly analysis: number; readonly at: readonly [number, number] } | null = null;
+  #windowTimer = 0;
   #rowsEl: HTMLElement | null = null;
   /** What Selected last showed, so an answer equal to it changes nothing the reader has open,
    * and the citation of the item it showed. */
@@ -359,6 +375,7 @@ export class DecodePanel {
     this.el.hidden = true;
     for (const p of [this.#selectedMenu, this.#listMenu, this.#textMenu, this.#kinds]) p.close(false);
     this.#toWindow();
+    this.#letWindowGo();
     this.#host.shown(false);
   }
 
@@ -379,6 +396,7 @@ export class DecodePanel {
     this.#spanState = null;
     this.#spanFor = null;
     this.#spanSeq++;
+    this.#noWindow();
     this.#shown = "";
     this.#shownCitation = null;
     this.#body.replaceChildren();
@@ -402,7 +420,9 @@ export class DecodePanel {
     this.#shown = "";
     this.#list = paged(this.#list.version + 1);
     this.#text = paged(this.#text.version + 1);
-    if (this.#spanAt) this.#askSpan();
+    this.#noWindow();
+    this.#spanFor = null;
+    if (this.#spanAt && this.#tab !== "text") this.#askSpan();
     if (!this.el.hidden) this.#render();
   }
 
@@ -411,10 +431,15 @@ export class DecodePanel {
     if (this.#tab === "selected" && !this.el.hidden && !this.#selected) this.#renderSelected();
   }
 
-  /** The passes went on: the List says how far its span has decoded. */
+  /** The passes went on: the List says how far its span has decoded, and the Text how far its
+   * window has. */
   progressed(): void {
-    if (this.#spanAt && this.#listShown()) {
-      const now = this.#host.listing();
+    const now = this.#host.listing();
+    if (this.#windowed && now?.tab === "text" && now.says && !this.#text.total) {
+      this.#text.says = now.says;
+      this.#drawRows();
+    }
+    if (this.#spanAt && this.#listShown() && now?.tab !== "text") {
       const s = this.#spanState;
       // The answer once final; until then the pushes say how far.
       if (now && (!s || s.state === "decoding" || s.state === "waiting")) this.#spanState = now;
@@ -528,6 +553,7 @@ export class DecodePanel {
 
   #render(): void {
     this.#rowsEl = null;
+    if (this.#tab !== "text") this.#letWindowGo();
     if (this.#tab === "selected") this.#renderSelected();
     else if (this.#tab === "list") this.#renderList();
     else this.#renderText();
@@ -683,7 +709,8 @@ export class DecodePanel {
               b.append(named);
               b.dataset.key = `link ${l.role} ${l.citation}`;
               b.type = "button";
-              b.addEventListener("click", () => this.#host.go(target));
+              // One the window's decode doesn't hold says no start: looked for by its citation.
+              b.addEventListener("click", () => (target.start === null ? this.#host.follow(l.citation) : this.#host.go(target)));
               g.append(b);
             } else g.append(named);
           }
@@ -1165,12 +1192,14 @@ export class DecodePanel {
     const char = probe("label figures", "\\xff".repeat(8)) / 32;
     const time = Math.ceil(probe("time figures", this.#host.widestTime() ?? "000.000000\u00a0ms"));
     rows.style.setProperty("--time-width", `${time}px`);
-    const room = rows.clientWidth - time - TEXT_GAP - 2 * TEXT_PAD;
+    // Each row keeps room for its mark.
+    const room = rows.clientWidth - time - probe("mark", "!") - 2 * TEXT_GAP - 2 * TEXT_PAD;
     return char > 0 && room > 0 ? Math.max(8, Math.floor(room / char)) : 0;
   }
 
   /** The analysis's text whole, a line a line: its start's time, then its text as the tab shows
-   * it, tab-separated. Null while the decode is still being read. */
+   * it, then "!" where any of it is in doubt, tab-separated. Null while the decode is still being
+   * read. */
   async #textText(): Promise<string | null> {
     const a = this.#textAnalysis();
     if (a === null) return null;
@@ -1178,7 +1207,7 @@ export class DecodePanel {
     if (!first || first.reading) return null;
     const all = await this.#host.text(a, [0, first.total], 0);
     if (!all || all.reading) return null;
-    return all.lines.map((l) => `${l.time}\t${l.text}\n`).join("");
+    return all.lines.map((l) => `${l.time}\t${l.text}${doubts(l) ? "\t!" : ""}\n`).join("");
   }
 
   async #copyText(): Promise<void> {
@@ -1207,14 +1236,57 @@ export class DecodePanel {
     for (let i = start; i < start + PAGE; i++) text.asked.add(i);
     void this.#host.text(a, [start, start + PAGE], this.#columns).then((page) => {
       if (!page || this.#text.version !== version || this.#tab !== "text") return;
+      this.#windowText(a, page.counted);
+      // Another window's lines stay until this one's are read.
+      if (page.counted && page.reading && text.total) return;
       text.answered = true;
       text.total = page.total;
       text.reading = page.reading;
       text.says = page.says;
-      if (page.reading) text.asked.clear();
+      if (page.reading && !page.counted) text.asked.clear();
       page.lines.forEach((l, k) => text.rows.set(start + k, l));
       this.#drawRows();
     });
+  }
+
+  /** Has the decode decode the window for the Text of analysis `a` where the tracks count its items
+   * (`counted`), once the window has stood still, and lets that go where they hold them. */
+  #windowText(a: number, counted: boolean): void {
+    if (!counted) {
+      this.#letWindowGo();
+      return;
+    }
+    const at = this.#host.window();
+    const w = this.#windowed;
+    if (w && w.analysis === a && w.at[0] === at[0] && w.at[1] === at[1]) return;
+    this.#noWindow();
+    this.#windowed = { analysis: a, at };
+    this.#windowTimer = window.setTimeout(() => {
+      const seq = ++this.#spanSeq;
+      const read = () => {
+        if (seq !== this.#spanSeq || this.#tab !== "text") return;
+        this.#text.version++;
+        this.#text.asked.clear();
+        this.#fetchText();
+      };
+      void this.#host.listSpan(a, at, true).then(read, () => {});
+    }, STILL_MS);
+  }
+
+  /** Lets go of the window decoded for the Text, where one was. The List's span is decoded again
+   * when its tab next shows. */
+  #letWindowGo(): void {
+    if (!this.#windowed) return;
+    const a = this.#windowed.analysis;
+    this.#noWindow();
+    this.#spanFor = null;
+    this.#spanSeq++;
+    void this.#host.listSpan(a, null).catch(() => {});
+  }
+
+  #noWindow(): void {
+    clearTimeout(this.#windowTimer);
+    this.#windowed = null;
   }
 
   #drawText(r: HTMLElement): void {
@@ -1241,12 +1313,18 @@ export class DecodePanel {
         const item = line.items[line.from[k]];
         const span = el("span", "char", c);
         if (item) {
+          span.classList.toggle("doubted", item.doubted);
           if (s && s.analysis === a && sameKey(item.key, s.key)) span.classList.add("picked");
           span.addEventListener("click", () => this.#host.go({ analysis: a, key: item.key, start: item.start, end: item.end, frameEnd: item.frameEnd }));
         }
         chars.append(span);
       });
       e.append(chars);
+      if (doubts(line)) {
+        const mark = el("span", "mark", "!");
+        mark.title = "The underlined text is in doubt: its track says why";
+        e.append(mark);
+      }
       shown.push(e);
     }
     spacer.replaceChildren(...shown);

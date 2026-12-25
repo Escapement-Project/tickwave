@@ -371,10 +371,12 @@ it.
    nothing typed, the ones you picked before on the page come first. Choose one with a click, or
    with the arrow keys and Enter.
 3. The form has a dropdown for each input, listing the recording's channels, each with how many
-   edges it has. Each input starts on the channel of its name. A decoder's clock with no channel of
-   its name starts on the channel with clearly the most edges, at least twice any other's. Each
-   setting is named in words, with its default and what it does beside it, and hovering over a
-   setting's name shows the key a recipe gives it. A preset's form has a section for each decoder.
+   edges it has. Each input starts on the channel the view shows under its name, or under a longer
+   name that ends in it, such as `top.SDA` for SDA. A decoder's clock with no such channel starts on
+   the channel with clearly the most edges, at least twice any other's. If one input then still needs
+   a channel and only one channel is left, it starts there. Each setting is named in words, with its
+   default and what it does beside it, and hovering over a setting's name shows the key a recipe
+   gives it. A preset's form has a section for each decoder.
 4. Press Save, or Enter in a field. Save waits until every input that needs a channel has one.
 
 The new track goes right under the one it reads. Its analysis takes an id, such as `swd`, which its
@@ -452,7 +454,7 @@ List shows an analysis's items as rows in time order: each item's start, its kin
 with ! where its track marks it. Where the view runs more than one analysis, the first dropdown
 chooses the analysis. The next chooses what it lists:
 
-- the window: the items the decode holds where the view is;
+- the window: the items on screen, those the view's edges cut included;
 - the selection, or the span from cursor A to cursor B, while one is placed;
 - the selected session, or another item of a summary kind, while one is selected.
 
@@ -480,10 +482,13 @@ bytes in memory order, so a string or a log read from the target reads as it is.
 bytes its line carried, so a console reads as text. If the view has several such analyses, a
 dropdown chooses one. A line ends at a newline, shown as `\n`, and one longer than the panel goes on
 in the rows under it. Any other byte that doesn't print shows as an escape, such as `\t` for a tab
-or `\x1b`, and one the decoder couldn't know as ·. The tab holds the text around the stretch on
-screen. Zoomed out, where the track counts its items, it says "No text decoded here yet." until you
-zoom in. Text's ⋯ menu copies the text, each line with its start's time and then its text,
-tab-separated, or downloads the same as `mem.txt`, named after the analysis.
+or `\x1b`, and one the decoder couldn't know as ·. Text you shouldn't trust, such as a byte with
+wrong parity, is underlined, and its row ends in !. The tab holds the text around the stretch on
+screen. Zoomed out, where the track only counts its items, the decoder decodes that stretch for the
+Text once the view stands still, and the tab says how far it has got. It decodes at most 150,000
+items, as for the List, and says to zoom in where there are more. Text's ⋯ menu copies the text,
+each line with its start's time, its text, and ! where any of it is underlined, tab-separated, or
+downloads the same as `mem.txt`, named after the analysis.
 
 ### Stepping through items
 
@@ -643,9 +648,9 @@ To find the rate by hand, point at the shortest pulse on the line. If that's a s
 
 The panel's Text tab joins the bytes into lines of text, each with the time it starts at. It shows
 one direction at a time, so choose UART TX or UART RX from its dropdown. Click a character to select
-its byte. The marks don't show there, so check the track before you trust the first line of a
-capture. If the tab says "No text decoded here yet.", zoom in until the track draws the bytes one by
-one.
+its byte. Bytes marked on the track are underlined here, and so are those with a framing error or
+wrong parity. A carriage return that is underlined shows as `\r`, where one before a newline is
+otherwise left out.
 
 ### How a view decodes
 
