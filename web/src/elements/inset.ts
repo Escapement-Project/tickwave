@@ -31,7 +31,7 @@ import { isAbort, named, readingStep, sourceEdges, type Ratio, type RecordingInf
 import { secondsValue, toTicks } from "../time.ts";
 import { browserKey } from "../keys.ts";
 import { tableLabel, windowAtScale } from "../persistence.ts";
-import { DRAG_PX, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
+import { DRAG_PX, printCss, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { PERSISTENCE_CSS, PersistenceView } from "./persistence.ts";
 import { deepActiveElement } from "./dom.ts";
 import type { TickwaveView } from "./view.ts";
@@ -42,6 +42,7 @@ figure { margin: 0; }
 figcaption { margin: 0 4px 2px; font-size: 12px; font-weight: 600; line-height: 1.35; }
 .text { margin: 0 4px 4px; font-size: 12px; line-height: 1.4; color: var(--ink-2, GrayText); }
 .frame { position: relative; }
+${printCss("figure", ".frame")}
 canvas { display: block; }
 /* Over the plot: what the pointer and the keys reach. A link where the inset opens another page. */
 /* Two fingers zoom the trace, not the page. */
@@ -417,6 +418,7 @@ export class TickwaveInset extends TickwaveElement {
     const width = this.#frame.clientWidth;
     if (width > 0 && (width !== this.#width || fresh)) {
       this.#width = width;
+      this.#frame.style.setProperty("--drawn", `${width}px`);
       this.#layout();
       this.#persistence.sized();
     }

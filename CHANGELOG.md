@@ -89,6 +89,9 @@ Both viewers save a picture of the plot as it stands, cursors and selection incl
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
 
+On paper, a view or an inset has the colours the browser prints the page in, and fits the paper's
+width. From a dark page the traces printed white on white, and the right of a wide plot was cut off.
+
 Where the plot is narrow, the native viewer puts the buttons below it on a line of
 their own, where the window's edge cut Measurements off. Measurements itself leaves every channel in
 sight, and scrolls what doesn't fit.

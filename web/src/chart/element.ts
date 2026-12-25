@@ -35,6 +35,7 @@ const CSS = `
 :where(tickwave-chart) .tw-pt { stroke: var(--surface, Canvas); }
 :where(tickwave-chart) .tw-hollow { fill: var(--surface, Canvas); }
 :where(tickwave-chart) .tw-plot { display: block; overflow: visible; }
+@media print { :where(tickwave-chart) { print-color-adjust: exact; -webkit-print-color-adjust: exact; background: var(--page, Canvas); } }
 :where(tickwave-chart) .tw-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 6px;
   padding: 0; font-size: 13px; }
 :where(tickwave-chart) .tw-legend:empty { margin: 0; }

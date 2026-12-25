@@ -17,7 +17,7 @@ import type { ValueRange } from "../render/scale.ts";
 import { moveEach, overlaysIn } from "../render/overlay.ts";
 import { named, readingStep, type RecordingInfo } from "../source.ts";
 import { parseTime, toTicks, type TimeSpec } from "../time.ts";
-import { DRAG_PX, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
+import { DRAG_PX, printCss, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { browserKey } from "../keys.ts";
 import { GRIP_PX, SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape } from "./shaping.ts";
 import { isMergePreview } from "../merge-preview.ts";
@@ -109,6 +109,8 @@ ${PAIRS_CSS}.steps { display: flex; gap: 4px; align-items: center; }
   font-size: 13px; opacity: 0; transition: opacity .15s; }
 .hint.shown { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
+${printCss(".viewer:not(.beside) .stage, .beside .main", ".plot")}
+@media print { .hint { display: none; } .plot:focus-visible { outline: none; } }
 ${readingCss(".reading")}
 .reading .more { color: var(--ink-2, GrayText); }
 .reading.noted > div { white-space: pre-line; overflow-wrap: anywhere; max-width: 44ch; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
@@ -1384,6 +1386,7 @@ export class TickwaveView extends TickwaveElement {
     const height = this.#plotBox.clientHeight;
     if (width === this.#size.width && Math.abs(height - this.#size.height) < 1) return;
     this.#size = { width, height };
+    this.#plotBox.style.setProperty("--drawn", `${width}px`);
     this.#layout(true);
     this.#decoding.fitPanel();
     this.#persistence.sized();
