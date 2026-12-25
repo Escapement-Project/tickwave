@@ -1698,6 +1698,14 @@ impl Density {
             (row.marks).count(&self.ladder, scale.marks, scale.shift, from, to),
         )
     }
+
+    /// Items starting in `[from, to)`, parts included, by the finest buckets the range meets: what
+    /// a decode of it holds, where `count` leaves the parts out.
+    pub(crate) fn every(&self, from: i64, to: i64) -> u64 {
+        (0..self.rows.len())
+            .map(|r| self.row_count(r, self.row_scale(r, 0.0), from, to).0)
+            .sum()
+    }
 }
 
 /// What an analysis's rows of summary kinds draw as items where the analysis is crowded: summary

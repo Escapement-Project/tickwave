@@ -1244,7 +1244,8 @@ impl Running {
     /// Has lane `k`'s chain decode exactly `axis` for `tab`, in a window chain of its own that
     /// nothing draws, in place of the span decoded before, whichever tab that was for. It waits for the pass where the
     /// counts don't reach the span's end yet, and decodes nothing where they count more than
-    /// `DecodeOptions::list_at_most` items in it, every analysis of the chain together.
+    /// `DecodeOptions::list_at_most` items in it, every analysis of the chain together and parts
+    /// included.
     pub fn list_span(
         &mut self,
         tab: SpanFor,
@@ -1346,8 +1347,8 @@ impl Running {
         planned(out, failed)
     }
 
-    /// How many items wire analysis lane `root`'s chain holds over `axis`, by its counts: none
-    /// while they don't reach `span`'s end.
+    /// How many items wire analysis lane `root`'s chain holds over `axis`, parts included, by its
+    /// counts: none while they don't reach `span`'s end.
     fn list_items(&self, root: usize, axis: &Range<i64>, span: Span) -> Option<u64> {
         let id = self.lanes[root].id;
         let counted = self.host.over(id)
@@ -1355,7 +1356,7 @@ impl Running {
             || self.lanes[root].overview.is_some();
         counted.then(|| {
             (self.lanes.iter().filter(|l| l.root == root))
-                .map(|l| l.counting(true).count(axis.start, axis.end, 0.0).0)
+                .map(|l| l.counting(true).every(axis.start, axis.end))
                 .sum()
         })
     }
@@ -3070,6 +3071,30 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
                 whole.2
             );
         }
+    }
+
+    /// The List's limit counts every item a span decodes, the parts of others too: one item under
+    /// what the span's decode holds, it is refused and its figure is what that decode holds.
+    #[test]
+    fn the_lists_limit_counts_the_parts_of_items() {
+        let listed = |most: u64| {
+            let (mut r, _) = swd_with(&DecodeOptions {
+                list_at_most: most,
+                ..DecodeOptions::default()
+            });
+            while r.host.step().unwrap() | r.after_step() {}
+            let all = 0..r.recording.length();
+            r.list_span(SpanFor::List, 0, all).unwrap();
+            while r.host.step().unwrap() | r.after_step() {}
+            r
+        };
+        let whole = listed(u64::MAX);
+        let items = whole.listed_store(0).unwrap().items();
+        let parts = items.values().filter(|i| i.parent.is_some()).count();
+        assert!(parts > 0, "a transfer has parts");
+        let held = items.len() as u64;
+        assert_eq!(listed(held).listed(), Some(Listing::Listed));
+        assert_eq!(listed(held - 1).listed(), Some(Listing::TooMany(held)));
     }
 
     /// A change of an analysis the decode doesn't hold is refused, whatever it changes, and

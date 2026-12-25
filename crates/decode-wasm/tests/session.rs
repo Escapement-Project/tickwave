@@ -700,7 +700,7 @@ fn the_lists_text_and_pass_lines_are_the_sessions() {
     assert_eq!(said(&s), (json!(true), Value::Null));
     s.list_span(SpanFor::Text, 0, Some(0..1_600_000_000))
         .unwrap();
-    let refused = "This window holds about 191 items, and the Text decodes 10 at most: zoom in.";
+    let refused = "This window holds about 875 items, and the Text decodes 10 at most: zoom in.";
     assert_eq!(said(&s), (json!(false), json!(refused)));
     s.list_span(SpanFor::Text, 0, Some(0..100_000)).unwrap();
     let decoding = "Decoding 100.000\u{a0}µs for the Text: 0 %";
@@ -722,7 +722,7 @@ fn the_lists_text_and_pass_lines_are_the_sessions() {
         .unwrap();
     assert_eq!(
         s.listing()["says"],
-        "This span holds about 191 items, and the List decodes 10 at most: choose a shorter span."
+        "This span holds about 875 items, and the List decodes 10 at most: choose a shorter span."
     );
     s.list_span(SpanFor::List, 0, Some(0..100_000)).unwrap();
     assert_eq!(

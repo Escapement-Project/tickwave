@@ -798,17 +798,18 @@ The side panel holds the decode's results, in three tabs:
   to its B (`DecodedGraph::cursors`), or the selected session or other item of a summary kind, each
   offered while it exists. A span is decoded for the List alone, exactly, wherever the window is, on
   the decode's worker. The List says how far it has come, or that it waits for the pass to reach the
-  span's end, as nothing counts its items until then. A span of more than 150,000 items, every
-  analysis of its chain counted (`DecodeOptions::list_at_most`), isn't decoded: the List says about
-  how many it holds. Going back to the window, choosing another span or collapsing the panel lets
-  the span's decode go. Its Kinds button opens a list of the analysis's kinds, filtered as you type
-  and ranked as the web viewer's lists are, each ticked while the List shows it, and "marked only"
-  at its top, which shows the items their tracks mark alone: those decoding cut short, or that hold
-  a value it couldn't know. The button says how many are shown, as "Kinds: 3 of 12", as wide as the
-  widest it can say. A protocol's own errors, such as SWD's WAIT, are kinds of their own. A click
-  selects one. Its ⋯ menu's Copy the rows copies the rows shown as text: a line naming each column,
-  then a row a line, its start in milliseconds as a plain number, its kind where the List names it,
-  its label, and "!" where its track marks it, tab-separated, as the web viewer's List copies them.
+  span's end, as nothing counts its items until then. A span of more than 150,000 items, those of
+  every analysis of its chain and their parts counted (`DecodeOptions::list_at_most`), isn't
+  decoded: the List says about how many it holds. Going back to the window, choosing another span or
+  collapsing the panel lets the span's decode go. Its Kinds button opens a list of the analysis's
+  kinds, filtered as you type and ranked as the web viewer's lists are, each ticked while the List
+  shows it, and "marked only" at its top, which shows the items their tracks mark alone: those
+  decoding cut short, or that hold a value it couldn't know. The button says how many are shown, as
+  "Kinds: 3 of 12", as wide as the widest it can say. A protocol's own errors, such as SWD's WAIT,
+  are kinds of their own. A click selects one. Its ⋯ menu's Copy the rows copies the rows shown as
+  text: a line naming each column, then a row a line, its start in milliseconds as a plain number,
+  its kind where the List names it, its label, and "!" where its track marks it, tab-separated, as
+  the web viewer's List copies them.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
   analysis chosen from a dropdown where there are several: MEM-AP's reads give theirs, each read's
   bytes in memory order, and so do a UART's bytes, in the order its line sent them. The

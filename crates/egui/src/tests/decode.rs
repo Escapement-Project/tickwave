@@ -3790,14 +3790,10 @@ fn a_span_with_too_many_items_is_not_decoded_and_the_list_says_so() {
     h.run_steps(3);
     items_over(&mut h, "the selection");
     h.run_steps(3);
-    // The counts' figure: the items of SWD and ADIv5 that are no part of another.
+    // Every item of SWD and ADIv5, the parts of others too.
     let all = kept();
-    let top = |id: &str| {
-        (all.store(all.index(id).unwrap()).items().values())
-            .filter(|i| i.parent.is_none())
-            .count()
-    };
-    let items = top("swd") + top("adi");
+    let held = |id: &str| all.store(all.index(id).unwrap()).items().len();
+    let items = held("swd") + held("adi");
     let said = (h.query_all_by_label_contains("This span holds about "))
         .next()
         .expect("the List's line")
