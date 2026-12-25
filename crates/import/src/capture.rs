@@ -2,6 +2,7 @@
 //! and the Open page give them. testdata/import/described.json and converted.json hold this module,
 //! the CLI and convert-wasm to the same answers.
 
+use std::collections::HashSet;
 use std::io::{Seek, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -40,6 +41,11 @@ pub enum NotCapture {
     OneChannel,
     #[error("this zip holds no sigrok session: unzip it, and give what was in it")]
     Zip,
+    #[error(
+        "this is Logic 2's own file, which only Logic 2 reads. Open it there, click Options at the \
+         bottom right, then Export Raw Data, choose the binary format, and give the folder it writes"
+    )]
+    Logic2,
     #[error(
         "this is a DSView capture, which only DSView reads. Open it there, choose File, then \
          Export, and give the .csv or .vcd file it writes. If someone sent it to you, ask them for \
@@ -94,7 +100,7 @@ impl Capture {
 
     /// The capture at `path`, told by what is there and not by its name: a folder with a Saleae
     /// export's files, a sigrok session or a VCD file. A CSV table alone is known by its name, as its
-    /// text could be anything's, and so is a DSView capture, which is refused.
+    /// text could be anything's, and so are DSView's and Logic 2's own, which are refused.
     pub fn at(path: &Path) -> Result<Self, NotCapture> {
         if std::fs::metadata(path)?.is_dir() {
             let files = saleae::export_files(path).map_err(|e| match e {
@@ -109,6 +115,9 @@ impl Capture {
         let named = |end| (path.extension()).is_some_and(|e| e.eq_ignore_ascii_case(end));
         if named("dsl") {
             return Err(NotCapture::DsView);
+        }
+        if named("sal") {
+            return Err(NotCapture::Logic2);
         }
         let input = input::map(path)?;
         let name = (path.file_name())
@@ -263,15 +272,39 @@ impl Capture {
                     _ => vcd::Take::Named(&wanted),
                 };
                 let dump = vcd::Dump::read(in_order(&**input), name, take)?;
+                self.has(channels, dump.channels().map(|(name, _)| name))?;
                 Box::new(move || select(dump.recording(), channels))
             }
             Self::Csv { name, input } => {
                 let wanted = channels.iter().map(|(from, _)| from.as_str()).collect();
                 let wanted = (!channels.is_empty()).then_some(&wanted);
                 let sheet = csv::Sheet::read(&**input, name, wanted)?;
+                self.has(
+                    channels,
+                    sheet.recording().channels.iter().map(|c| &*c.name),
+                )?;
                 Box::new(move || select(sheet.recording(), channels))
             }
         })
+    }
+
+    /// Refuses the first of `channels` that isn't in `read`, what its reader took of them, and says
+    /// what it has: a reader asked for some by name knows of no other.
+    fn has<'a>(
+        &self,
+        channels: &[(String, String)],
+        read: impl Iterator<Item = &'a str>,
+    ) -> Result<(), convert::Error> {
+        let read: HashSet<&str> = read.collect();
+        match channels.iter().find(|(name, _)| !read.contains(&**name)) {
+            None => Ok(()),
+            Some((name, _)) => Err(convert::Error::NoChannel {
+                name: name.clone(),
+                has: (self.describe()?.channels.into_iter())
+                    .map(|c| c.name)
+                    .collect(),
+            }),
+        }
     }
 }
 
