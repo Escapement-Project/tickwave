@@ -141,7 +141,8 @@ test.describe("the viewer", () => {
     await page.mouse.wheel(0, 200);
     await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(at);
     expect(await span()).toBe(zoomed);
-    await expect(view.locator(".hint")).not.toHaveClass(/shown/);
+    // Nothing said a click comes first. The plot has the focus here, so the hint may say its keys.
+    await expect(view.locator(".hint")).not.toContainText("Click the plot");
   });
 
   test("picks one of the recording's persistence views from one dropdown, changes it, and goes back to the timeline", async ({ page }) => {
