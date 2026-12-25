@@ -92,10 +92,10 @@ impl Capture {
                 }
             }
             Self::Sigrok { name, input } => {
-                let import = sigrok::read_bytes(read_all(&**input), name)?;
+                let session = sigrok::Session::read(read_all(&**input), name)?;
                 Described {
-                    channels: offered(&import.recording),
-                    skipped: import.skipped,
+                    channels: offered(&session.recording()),
+                    skipped: session.skipped().to_vec(),
                     rate_missing: false,
                 }
             }
@@ -154,11 +154,8 @@ impl Capture {
                 Box::new(move || Ok(export.recording()))
             }
             Self::Sigrok { name, input } => {
-                let bytes: Arc<[u8]> = read_all(&**input).into();
-                Box::new(move || {
-                    let import = sigrok::read_bytes(Arc::clone(&bytes), name)?;
-                    select(import.recording, channels)
-                })
+                let session = sigrok::Session::read(read_all(&**input), name)?;
+                Box::new(move || select(session.recording(), channels))
             }
             Self::Vcd { name, input } => Box::new(move || {
                 select(

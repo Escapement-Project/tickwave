@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use escapement_tickwave_format::model::{
-    Analog, Channel, ChannelData, Digital, Ratio, Recording, Samples, Source, SourceFormat,
+    Analog, Channel, ChannelData, Digital, Edges, Ratio, Recording, Samples, Source, SourceFormat,
 };
 use ini::{Ini, ParseOption};
 use rc_zip::parse::{Archive, Method};
@@ -83,150 +83,239 @@ pub fn read_bytes(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Import
 
 /// `read_bytes`, the logic stream scanned as `scan` picks for its unitsize.
 fn read_with(data: Arc<[u8]>, file_name: &str, scan: fn(usize) -> Scan) -> Result<Import, Error> {
-    let archive = zipped::directory(&data)?;
-    let entries: Vec<_> = archive.entries().cloned().collect();
-    consistent(&data, &archive, &entries)?;
+    let session = Session::read_with(data, file_name, scan)?;
+    Ok(Import {
+        recording: session.recording(),
+        skipped: session.skipped,
+    })
+}
 
-    let mut members = HashMap::new();
-    for (index, entry) in entries.iter().enumerate() {
-        members.insert(entry.name.clone(), index);
+/// A session file read through and checked once. It holds the archive, which every channel of
+/// every recording it gives decompresses again.
+pub struct Session {
+    data: Arc<[u8]>,
+    timebase: Ratio,
+    length: i64,
+    digital: Vec<Probe>,
+    analog: Vec<(String, Arc<Stream>)>,
+    source: Source,
+    skipped: Vec<Skipped>,
+}
+
+/// A logic channel: one bit of each sample.
+struct Probe {
+    name: String,
+    bit: usize,
+    first: bool,
+    changes: u64,
+    /// Its edges, where the scan could hold them; else each read finds them in the stream again.
+    held: Option<Arc<[u8]>>,
+    unit: usize,
+    samples: u64,
+    stream: Arc<Stream>,
+}
+
+impl Session {
+    /// Reads a session file held in memory. `file_name` goes into the recording's source.
+    pub fn read(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Self, Error> {
+        Self::read_with(bytes.into(), file_name, Scan::for_unit)
     }
-    let input: Arc<dyn Input> = Arc::new(Arc::clone(&data));
-    let archive = Members {
-        input: &input,
-        entries: &entries,
-    };
-    let mut used = HashSet::new();
 
-    let version = small_member(&archive, &members, "version")?;
-    used.insert("version".to_owned());
-    let version = String::from_utf8_lossy(&version);
-    if !matches!(version.trim(), "1" | "2") {
-        return Err(invalid(format!(
-            "session file version {:?}: libsigrok reads versions 1 and 2",
-            version.trim()
-        )));
-    }
+    fn read_with(data: Arc<[u8]>, file_name: &str, scan: fn(usize) -> Scan) -> Result<Self, Error> {
+        let archive = zipped::directory(&data)?;
+        let entries: Vec<_> = archive.entries().cloned().collect();
+        consistent(&data, &archive, &entries)?;
 
-    let metadata = small_member(&archive, &members, "metadata")?;
-    used.insert("metadata".to_owned());
-    let metadata = String::from_utf8(metadata)
-        .map_err(|_| invalid("metadata is not UTF-8, which libsigrok's GKeyFile requires"))?;
-    let meta = Metadata::parse(&metadata)?;
-
-    let rate = meta
-        .samplerate
-        .ok_or_else(|| invalid("metadata has no samplerate"))?;
-    let timebase = Ratio::integer(rate).ok_or_else(|| invalid("a samplerate of 0 Hz"))?;
-    let logic_stream = match &meta.logic {
-        Some(logic) => {
-            let indices = stream_members(&members, &logic.capturefile)?;
-            let mut scan = LogicScan::new(logic, scan(logic.unitsize));
-            let stream =
-                check_stream(&archive, &indices, logic.unitsize, |bytes| scan.feed(bytes))?;
-            used.extend(stream.names.iter().cloned());
-            Some((stream, scan))
+        let mut members = HashMap::new();
+        for (index, entry) in entries.iter().enumerate() {
+            members.insert(entry.name.clone(), index);
         }
-        None => None,
-    };
-    let mut analog = Vec::new();
-    for channel in &meta.analog {
-        let base = format!("analog-1-{}", channel.index);
-        let indices = stream_members(&members, &base)?;
-        let stream = check_stream(&archive, &indices, 4, |_| {})?;
-        used.extend(stream.names.iter().cloned());
-        analog.push(stream);
-    }
+        let input: Arc<dyn Input> = Arc::new(Arc::clone(&data));
+        let archive = Members {
+            input: &input,
+            entries: &entries,
+        };
+        let mut used = HashSet::new();
 
-    let mut extra = meta.extra;
-    let mut unread: Vec<_> = members
-        .keys()
-        .filter(|name| !used.contains(*name))
-        .cloned()
-        .collect();
-    unread.sort();
-    for name in unread {
-        let size = entries[members[&name]].uncompressed_size;
-        extra.insert(format!("member {name}"), format!("{size} bytes, not read"));
-    }
+        let version = small_member(&archive, &members, "version")?;
+        used.insert("version".to_owned());
+        let version = String::from_utf8_lossy(&version);
+        if !matches!(version.trim(), "1" | "2") {
+            return Err(invalid(format!(
+                "session file version {:?}: libsigrok reads versions 1 and 2",
+                version.trim()
+            )));
+        }
 
-    let mut channels = Vec::new();
-    let mut skipped = Vec::new();
-    let mut length = 0i64;
-    if let (Some(logic), Some((stream, scan))) = (&meta.logic, logic_stream) {
-        let unit = logic.unitsize;
-        let samples = stream.bytes / unit as u64;
-        let end = ticks(samples)?;
-        length = length.max(end);
-        let stream = Arc::new(stream);
-        for part in scan.finish() {
-            match part {
-                Part::Named {
-                    bit,
-                    first,
-                    changes,
-                    ..
-                } => {
-                    let name = &logic.names[&(bit as u32 + 1)];
-                    channels.push(Channel {
-                        name: name.clone(),
-                        source_name: name.clone(),
-                        source: 0,
-                        data: ChannelData::Digital(Digital {
-                            initial: first,
-                            end,
-                            gaps: Vec::new(),
-                            count: changes,
-                            edges: Box::new(BitEdges {
-                                reader: StreamReader::new(&data, &stream),
-                                unit: unit as u64,
-                                mask: 1 << (bit % 8),
-                                level: first,
-                                tick: 0,
-                                remaining: samples,
-                                left: stream.bytes,
-                                buf: vec![0; (CHUNK as u64).min(stream.bytes) as usize],
-                                at: 0,
-                                len: 0,
-                                next: (bit / 8) as u64,
-                                #[cfg(test)]
-                                per_sample: PER_SAMPLE.get(),
-                            }),
-                        }),
-                        shaping: Default::default(),
-                    });
-                }
-                Part::Unnamed {
-                    from,
-                    to,
-                    set,
-                    clear,
-                } => {
-                    if let Some(s) = unnamed(from, to, set, clear, logic.total as usize) {
-                        skipped.push(s);
+        let metadata = small_member(&archive, &members, "metadata")?;
+        used.insert("metadata".to_owned());
+        let metadata = String::from_utf8(metadata)
+            .map_err(|_| invalid("metadata is not UTF-8, which libsigrok's GKeyFile requires"))?;
+        let meta = Metadata::parse(&metadata)?;
+
+        let rate = meta
+            .samplerate
+            .ok_or_else(|| invalid("metadata has no samplerate"))?;
+        let timebase = Ratio::integer(rate).ok_or_else(|| invalid("a samplerate of 0 Hz"))?;
+        let logic_stream = match &meta.logic {
+            Some(logic) => {
+                let indices = stream_members(&members, &logic.capturefile)?;
+                let mut scan = LogicScan::new(logic, scan(logic.unitsize));
+                let stream =
+                    check_stream(&archive, &indices, logic.unitsize, |bytes| scan.feed(bytes))?;
+                used.extend(stream.names.iter().cloned());
+                Some((stream, scan))
+            }
+            None => None,
+        };
+        let mut analog = Vec::new();
+        for channel in &meta.analog {
+            let base = format!("analog-1-{}", channel.index);
+            let indices = stream_members(&members, &base)?;
+            let stream = check_stream(&archive, &indices, 4, |_| {})?;
+            used.extend(stream.names.iter().cloned());
+            analog.push(stream);
+        }
+
+        let mut extra = meta.extra;
+        let mut unread: Vec<_> = members
+            .keys()
+            .filter(|name| !used.contains(*name))
+            .cloned()
+            .collect();
+        unread.sort();
+        for name in unread {
+            let size = entries[members[&name]].uncompressed_size;
+            extra.insert(format!("member {name}"), format!("{size} bytes, not read"));
+        }
+
+        let mut digital = Vec::new();
+        let mut voltages = Vec::new();
+        let mut skipped = Vec::new();
+        let mut length = 0i64;
+        if let (Some(logic), Some((stream, scan))) = (&meta.logic, logic_stream) {
+            let samples = stream.bytes / logic.unitsize as u64;
+            length = length.max(ticks(samples)?);
+            let stream = Arc::new(stream);
+            for part in scan.finish() {
+                match part {
+                    Part::Named {
+                        bit,
+                        first,
+                        changes,
+                        held,
+                        ..
+                    } => digital.push(Probe {
+                        name: logic.names[&(bit as u32 + 1)].clone(),
+                        bit,
+                        first,
+                        changes,
+                        held: held.map(Arc::from),
+                        unit: logic.unitsize,
+                        samples,
+                        stream: Arc::clone(&stream),
+                    }),
+                    Part::Unnamed {
+                        from,
+                        to,
+                        set,
+                        clear,
+                    } => {
+                        if let Some(s) = unnamed(from, to, set, clear, logic.total as usize) {
+                            skipped.push(s);
+                        }
                     }
                 }
             }
         }
+        for (channel, stream) in meta.analog.into_iter().zip(analog) {
+            let Some(name) = channel.name else {
+                skipped.push(Skipped {
+                    name: format!("analog{}", channel.index),
+                    reason: format!(
+                        "no analog{} key, so libsigrok treats it as disabled",
+                        channel.index
+                    ),
+                });
+                continue;
+            };
+            length = length.max(ticks(stream.bytes / 4)?);
+            voltages.push((name, Arc::new(stream)));
+        }
+
+        Ok(Self {
+            timebase,
+            // n samples cover ticks 0..n. A capture with none still covers tick 0, where nothing
+            // is known.
+            length: length.max(1),
+            digital,
+            analog: voltages,
+            source: Source {
+                files: vec![file_name.to_owned()],
+                extra,
+                ..Source::new(SourceFormat::SigrokSr, timebase)
+            },
+            skipped,
+            data,
+        })
     }
-    for (channel, stream) in meta.analog.iter().zip(analog) {
-        let count = stream.bytes / 4;
-        let Some(name) = &channel.name else {
-            skipped.push(Skipped {
-                name: format!("analog{}", channel.index),
-                reason: format!(
-                    "no analog{} key, so libsigrok treats it as disabled",
-                    channel.index
-                ),
-            });
-            continue;
-        };
-        length = length.max(ticks(count)?);
-        channels.push(Channel {
-            name: name.clone(),
-            source_name: name.clone(),
+
+    /// What it leaves out, and why.
+    pub fn skipped(&self) -> &[Skipped] {
+        &self.skipped
+    }
+
+    /// Every channel it holds.
+    pub fn recording(&self) -> Recording {
+        let channel = |name: &str, data| Channel {
+            name: name.to_owned(),
+            source_name: name.to_owned(),
             source: 0,
-            data: ChannelData::Analog(Analog {
+            data,
+            shaping: Default::default(),
+        };
+        let digital = self.digital.iter().map(|p| {
+            let edges: Edges = match &p.held {
+                Some(bytes) => Box::new(Held {
+                    bytes: Arc::clone(bytes),
+                    at: 0,
+                    tick: 0,
+                }),
+                None => Box::new(BitEdges {
+                    reader: StreamReader::new(&self.data, &p.stream),
+                    unit: p.unit as u64,
+                    mask: 1 << (p.bit % 8),
+                    level: p.first,
+                    tick: 0,
+                    remaining: p.samples,
+                    left: p.stream.bytes,
+                    buf: vec![0; (CHUNK as u64).min(p.stream.bytes) as usize],
+                    at: 0,
+                    len: 0,
+                    next: (p.bit / 8) as u64,
+                    #[cfg(test)]
+                    per_sample: PER_SAMPLE.get(),
+                }),
+            };
+            let data = ChannelData::Digital(Digital {
+                initial: p.first,
+                end: p.samples as i64,
+                gaps: Vec::new(),
+                count: p.changes,
+                edges,
+            });
+            channel(&p.name, data)
+        });
+        let analog = self.analog.iter().map(|(name, stream)| {
+            let count = stream.bytes / 4;
+            let samples = Values {
+                reader: StreamReader::new(&self.data, stream),
+                remaining: count,
+                buf: vec![0; BLOCK * 4],
+                pos: 0,
+                len: 0,
+            };
+            let data = ChannelData::Analog(Analog {
                 // srzip records no unit, and libsigrok labels every analog channel volts.
                 unit: String::new(),
                 first: 0,
@@ -235,36 +324,20 @@ fn read_with(data: Arc<[u8]>, file_name: &str, scan: fn(usize) -> Scan) -> Resul
                 count,
                 breaks: Vec::new(),
                 significant: None,
-                samples: Samples::F32(Box::new(Values {
-                    reader: StreamReader::new(&data, &Arc::new(stream)),
-                    remaining: count,
-                    buf: vec![0; BLOCK * 4],
-                    pos: 0,
-                    len: 0,
-                })),
+                samples: Samples::F32(Box::new(samples)),
                 lost_before: 0,
                 lost_after: 0,
-            }),
-            shaping: Default::default(),
+            });
+            channel(name, data)
         });
-    }
-
-    Ok(Import {
-        recording: Recording {
-            timebase,
-            // n samples cover ticks 0..n. A capture with none still covers tick 0, where nothing
-            // is known.
-            length: length.max(1),
-            channels,
+        Recording {
+            timebase: self.timebase,
+            length: self.length,
+            channels: digital.chain(analog).collect(),
             derived: Vec::new(),
-            sources: vec![Source {
-                files: vec![file_name.to_owned()],
-                extra,
-                ..Source::new(SourceFormat::SigrokSr, timebase)
-            }],
-        },
-        skipped,
-    })
+            sources: vec![self.source.clone()],
+        }
+    }
 }
 
 /// What a span of bits no probe names reports: a disabled probe always, a bit past the probes
@@ -559,6 +632,8 @@ enum Part {
         first: bool,
         level: bool,
         changes: u64,
+        /// Its edges, as `Track` writes them, where the scan held every one.
+        held: Option<Vec<u8>>,
     },
     /// Bits `from..to`: whether any is ever set, and ever clear.
     Unnamed {
@@ -582,6 +657,76 @@ impl Part {
 /// probes are; a longer one as one span.
 const SPLIT: usize = 8;
 
+/// The most a scan holds of the logic channels' edges, in bytes. Holding them saves each channel
+/// a read of the whole stream. Past this each channel reads it, in little memory however large the
+/// capture is.
+const HOLD: usize = 64 << 20;
+
+/// One bit's edges: the ticks from each to the next, seven bits a byte, the lowest first, the top
+/// bit set on all but the last.
+#[derive(Clone, Default)]
+struct Track {
+    last: u64,
+    bytes: Vec<u8>,
+}
+
+/// The edges of the named bits of a sample.
+struct Tracks {
+    /// Bit `b` of byte `p` at `p * 8 + b`; None where no probe has the bit's name.
+    bits: Vec<Option<Track>>,
+    /// Bytes they may still take.
+    room: usize,
+}
+
+impl Tracks {
+    /// Holds an edge of bit `bit` at sample `tick`; false where there is no room for it.
+    #[inline]
+    fn push(&mut self, bit: usize, tick: u64) -> bool {
+        let Some(track) = &mut self.bits[bit] else {
+            return true;
+        };
+        let mut delta = tick - track.last;
+        track.last = tick;
+        let before = track.bytes.len();
+        while delta >= 0x80 {
+            track.bytes.push(delta as u8 | 0x80);
+            delta >>= 7;
+        }
+        track.bytes.push(delta as u8);
+        let took = track.bytes.len() - before;
+        let fits = took <= self.room;
+        self.room = self.room.saturating_sub(took);
+        fits
+    }
+}
+
+/// The edges a scan held.
+struct Held {
+    bytes: Arc<[u8]>,
+    at: usize,
+    tick: i64,
+}
+
+impl Iterator for Held {
+    type Item = i64;
+
+    #[inline]
+    fn next(&mut self) -> Option<i64> {
+        let mut delta = 0;
+        let mut shift = 0;
+        loop {
+            let b = *self.bytes.get(self.at)?;
+            self.at += 1;
+            delta |= i64::from(b & 0x7f) << shift;
+            if b & 0x80 == 0 {
+                self.tick += delta;
+                return Some(self.tick);
+            }
+            shift += 7;
+        }
+    }
+}
+
 /// How the logic stream is scanned.
 enum Scan {
     /// A byte of a sample at a time, against the same byte of the sample before: a byte that
@@ -596,6 +741,8 @@ enum Scan {
         ands: Vec<u8>,
         /// Each bit's changes, by byte of a sample.
         changes: Vec<[u64; 8]>,
+        /// The named bits' edges, until they pass the most the scan holds.
+        tracks: Option<Tracks>,
     },
     /// By part, for samples too wide to keep state for each of their bytes.
     Parts {
@@ -609,17 +756,32 @@ impl Scan {
     const BYTEWISE: usize = 64;
 
     fn for_unit(unit: usize) -> Self {
+        Self::holding(unit, HOLD)
+    }
+
+    /// The scan for samples `unit` bytes wide, holding up to `room` bytes of edges.
+    fn holding(unit: usize, room: usize) -> Self {
         if unit <= Self::BYTEWISE {
             Self::Bytes {
                 first: Vec::with_capacity(unit),
                 last: Vec::with_capacity(unit),
                 ors: Vec::with_capacity(unit),
                 ands: Vec::with_capacity(unit),
-                changes: Vec::with_capacity(unit),
+                changes: vec![[0; 8]; unit],
+                tracks: Some(Tracks {
+                    bits: vec![None; unit * 8],
+                    room,
+                }),
             }
         } else {
             Self::Parts { cursor: 0 }
         }
+    }
+
+    /// A scan with room for 1,000 bytes of edges, which gives up on them past that.
+    #[cfg(test)]
+    fn cramped(unit: usize) -> Self {
+        Self::holding(unit, 1000)
     }
 
     #[cfg(test)]
@@ -636,12 +798,23 @@ struct LogicScan {
     pos: usize,
     /// Whether a whole sample has been read.
     past_first: bool,
+    /// The sample the next byte is of.
+    sample: u64,
     parts: Vec<Part>,
     scan: Scan,
 }
 
 impl LogicScan {
-    fn new(logic: &Logic, scan: Scan) -> Self {
+    fn new(logic: &Logic, mut scan: Scan) -> Self {
+        if let Scan::Bytes {
+            tracks: Some(tracks),
+            ..
+        } = &mut scan
+        {
+            for &probe in logic.names.keys() {
+                tracks.bits[probe as usize - 1] = Some(Track::default());
+            }
+        }
         let mut parts = Vec::new();
         let span = |parts: &mut Vec<Part>, from: usize, to: usize| {
             let unnamed = |from, to| Part::Unnamed {
@@ -666,6 +839,7 @@ impl LogicScan {
                 first: false,
                 level: false,
                 changes: 0,
+                held: None,
             });
             at = bit + 1;
         }
@@ -675,6 +849,7 @@ impl LogicScan {
             unit: logic.unitsize,
             pos: 0,
             past_first: false,
+            sample: 0,
             parts,
             scan,
         }
@@ -688,7 +863,16 @@ impl LogicScan {
                 ors,
                 ands,
                 changes,
+                tracks,
             } => {
+                let mut change = |p: usize, bit: usize, sample: u64| {
+                    changes[p][bit] += 1;
+                    if let Some(t) = tracks
+                        && !t.push(p * 8 + bit, sample)
+                    {
+                        *tracks = None;
+                    }
+                };
                 let mut at = 0;
                 while at < bytes.len() {
                     // Eight bytes at once against those a sample before them, where the buffer holds
@@ -700,13 +884,15 @@ impl LogicScan {
                         let mut changed = word(at) ^ word(at - self.unit);
                         while changed != 0 {
                             let k = changed.trailing_zeros() as usize;
-                            let p = (self.pos + k / 8) % self.unit;
+                            let on = self.pos + k / 8;
+                            let p = on % self.unit;
                             let b = bytes[at + k / 8];
-                            changes[p][k % 8] += 1;
+                            change(p, k % 8, self.sample + (on / self.unit) as u64);
                             ors[p] |= b;
                             ands[p] &= b;
                             changed &= changed - 1;
                         }
+                        self.sample += ((self.pos + 8) / self.unit) as u64;
                         self.pos = (self.pos + 8) % self.unit;
                         at += 8;
                         // The rest of the buffer is compared with the bytes before it by `last`.
@@ -721,7 +907,7 @@ impl LogicScan {
                     if self.past_first {
                         let mut changed = b ^ last[p];
                         while changed != 0 {
-                            changes[p][changed.trailing_zeros() as usize] += 1;
+                            change(p, changed.trailing_zeros() as usize, self.sample);
                             changed &= changed - 1;
                         }
                         last[p] = b;
@@ -732,12 +918,12 @@ impl LogicScan {
                         last.push(b);
                         ors.push(b);
                         ands.push(b);
-                        changes.push([0; 8]);
                     }
                     at += 1;
                     self.pos += 1;
                     if self.pos == self.unit {
                         self.pos = 0;
+                        self.sample += 1;
                         self.past_first = true;
                     }
                 }
@@ -756,6 +942,7 @@ impl LogicScan {
                                 first,
                                 level,
                                 changes,
+                                ..
                             } => {
                                 let now = b >> (*bit - lo) & 1 == 1;
                                 if !self.past_first {
@@ -803,6 +990,7 @@ impl LogicScan {
             ors,
             ands,
             changes,
+            mut tracks,
         } = self.scan
         else {
             return self.parts;
@@ -817,10 +1005,14 @@ impl LogicScan {
                     first: f,
                     level,
                     changes: c,
+                    held,
                 } if *i < read => {
                     *f = bit(&first, *i);
                     *level = bit(&last, *i);
                     *c = changes[*i / 8][*i % 8];
+                    *held = (tracks.as_mut())
+                        .and_then(|t| t.bits[*i].take())
+                        .map(|t| t.bytes);
                 }
                 Part::Named { .. } => {}
                 Part::Unnamed {
@@ -1464,7 +1656,7 @@ mod tests {
         zip.finish().unwrap().into_inner()
     }
 
-    /// The byte-wise scan and the edges found eight samples at a time give the import the part
+    /// The byte-wise scan, the edges it holds and the edges found eight samples at a time give the import the part
     /// scan and the edges found a sample at a time give, on every sigrok fixture and on the
     /// bench's large file: the same channels, skipped bits, edges and values.
     #[test]
@@ -1484,11 +1676,13 @@ mod tests {
         files.push(("65 bytes a sample".into(), wide(65, &[1, 8, 300, 513, 520])));
         for (name, bytes) in files {
             let data: Arc<[u8]> = bytes.into();
-            let bytewise = described(read_with(Arc::clone(&data), "f.sr", Scan::for_unit).unwrap());
+            let held = described(read_with(Arc::clone(&data), "f.sr", Scan::for_unit).unwrap());
+            let bytewise = described(read_with(Arc::clone(&data), "f.sr", Scan::cramped).unwrap());
             PER_SAMPLE.set(true);
             let reference = described(read_with(data, "f.sr", Scan::by_parts).unwrap());
             PER_SAMPLE.set(false);
             assert!(bytewise == reference, "{name} imports otherwise");
+            assert!(held == reference, "{name} holds other edges");
         }
     }
 
