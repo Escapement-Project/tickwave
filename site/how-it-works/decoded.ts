@@ -1,6 +1,6 @@
-// A real SWD recording as the decoders' figure holds it: what the real host decoded of a passage of
-// it (crates/decoders/examples/how_it_works.rs writes it), and how a figure draws a wire and the
-// items of a decoder's row.
+// A real SWD recording as the decoder and checkpoint figures hold it: what the real host decoded of a
+// passage and of windows across it (crates/decoders/examples/how_it_works.rs writes it), and how
+// both figures draw a wire and the items of a decoder's row.
 
 import { digitalFromEdges } from "../../web/src/render/columns.ts";
 import type { Edges } from "../../web/src/source.ts";
@@ -40,6 +40,18 @@ export interface StackItem {
   };
 }
 
+export interface WindowItem extends State {
+  readonly a: number;
+  readonly kind: string;
+}
+
+export interface Taken {
+  /** The checkpoint it was restored from. */
+  readonly restored: number | null;
+  readonly provisional: boolean;
+  readonly items: readonly WindowItem[];
+}
+
 /** What the decoders' figure draws: a passage of the recording. */
 export interface Passage {
   readonly from: number;
@@ -49,6 +61,31 @@ export interface Passage {
   readonly items: readonly StackItem[];
   /** What items link to outside the passage. */
   readonly elsewhere: Readonly<Record<string, State>>;
+}
+
+/** What the checkpoints' figure draws: windows across the recording. */
+export interface Checkpoints {
+  readonly length: number;
+  readonly bucket: number;
+  readonly density: readonly number[];
+  /** Edges between checkpoints. */
+  readonly every: number;
+  readonly checkpoints: readonly number[];
+  readonly edges: number;
+  readonly windows: readonly {
+    readonly start: number;
+    readonly end: number;
+    /** The part of the recording it stands for: they lie end to end across it. */
+    readonly over: readonly [number, number];
+    /** The edges before it. */
+    readonly edges: number;
+    /** Of those, the ones since its checkpoint. */
+    readonly again: number;
+    readonly clock: Steps;
+    readonly data: Steps;
+    readonly exact: Taken;
+    readonly ahead: Taken;
+  }[];
 }
 
 /** The edges of `s` from `from`, as the viewer's drawing code takes them. */
@@ -84,28 +121,40 @@ export const BOX = 24;
 export interface Look {
   /** Still open: its end is not known yet. */
   readonly open?: boolean;
+  /** Worked out without what came before: pale and dashed, as the viewer draws it. */
+  readonly provisional?: boolean;
   /** What the reader is looking at. */
   readonly lit?: boolean;
+  /** The part of the figure it shows in, `[left, right]`: all of it where not given. */
+  readonly within?: readonly [number, number];
 }
 
 /** Draws an item from `x0` to `x1` at `y` with the first of `labels` that fits it. */
 export function box(s: Stage, c: Colours, x0: number, x1: number, y: number, labels: readonly string[], look: Look = {}): void {
   const { ctx } = s;
-  const [a, b] = [Math.max(-6, x0), Math.min(s.width + 6, x1)];
+  const [from, to] = look.within ?? [0, s.width];
+  const [a, b] = [Math.max(from - 6, x0), Math.min(to + 6, x1)];
   if (b - a < 1) return;
   ctx.save();
   ctx.beginPath();
+  if (look.within) {
+    ctx.rect(from, y, to - from, BOX);
+    ctx.clip();
+    ctx.beginPath();
+  }
   if (look.open) ctx.roundRect(a, y + 0.75, b - a, BOX - 1.5, [3, 0, 0, 3]);
   else ctx.roundRect(a, y + 0.75, b - a, BOX - 1.5, 3);
   ctx.fillStyle = look.lit ? c.lume : c.raised;
+  if (look.provisional) ctx.globalAlpha = 0.35;
   ctx.fill();
-  [ctx.strokeStyle, ctx.lineWidth] = [look.lit ? c.onLume : c.rule, 1.25];
-  if (look.open) ctx.setLineDash([3, 2]);
+  ctx.globalAlpha = look.provisional ? 0.6 : 1;
+  [ctx.strokeStyle, ctx.lineWidth] = [look.lit ? c.onLume : look.provisional ? c.ink2 : c.rule, 1.25];
+  if (look.provisional || look.open) ctx.setLineDash([3, 2]);
   ctx.stroke();
   ctx.restore();
-  const [left, right] = [Math.max(0, a) + 6, Math.min(s.width, b) - 6];
+  const [left, right] = [Math.max(from, a) + 6, Math.min(to, b) - 6];
   const text = labels.find((l) => s.measure(l) <= right - left);
-  if (text) s.text(text, left, y + BOX / 2, look.lit ? c.onLume : c.ink);
+  if (text) s.text(text, left, y + BOX / 2, look.lit ? c.onLume : look.provisional ? c.ink2 : c.ink);
 }
 
 /** An item's label, then shorter ones for a narrower box. */

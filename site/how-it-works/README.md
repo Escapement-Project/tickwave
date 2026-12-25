@@ -7,6 +7,7 @@ Each figure stands apart from the text it's in. `<name>.html` is its markup, wit
 | `drawing` | why a view is quick to draw at any zoom | `data/oscan1.bin.gz` |
 | `fetching` | which bytes of the file a view asks for | `data/oscan1.bin.gz` |
 | `stack` | SWD, ADIv5 and MEM-AP reading each other's items | `data/stack.json.gz` |
+| `jump` | decoding from the middle, from a checkpoint | `data/jump.json.gz` |
 
 A document has one as a still that leads to it, alone in a paragraph:
 

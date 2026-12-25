@@ -897,7 +897,7 @@ test("the page Elements opens with draws all four elements, from the release's f
   await expect(page.locator("tickwave-view")).toHaveAttribute("open", "");
 });
 
-const EXPLORERS = ["drawing", "fetching", "stack"];
+const EXPLORERS = ["drawing", "fetching", "stack", "jump"];
 
 /** The page of the interactive figures, each of them started. */
 async function explorers(page: Page): Promise<(name: string) => Locator> {
@@ -929,7 +929,7 @@ test("How it works: its figures start as the reader comes to them, and take the 
 });
 
 test("How it works: each figure answers the reader, and a plain wheel scrolls the page", async ({ page }) => {
-  // Each animation at its end.
+  // Each animation at its end, so the pass has gone by.
   await page.emulateMedia({ reducedMotion: "reduce" });
   const figure = await explorers(page);
   const part = (name: string, p: string) => figure(name).locator(`[data-part="${p}"]`);
@@ -970,6 +970,13 @@ test("How it works: each figure answers the reader, and a plain wheel scrolls th
   await expect(part("stack", "why")).toContainText("Nothing decoded yet");
   await scrub(0.8);
   await expect(part("stack", "why")).toContainText("read 0x00001C08 = 21014798");
+
+  // Checkpoints: a window from the last one before it, never more than one's worth of edges.
+  await expect(part("jump", "why")).toContainText("Exact.");
+  await part("jump", "jump").focus();
+  await page.keyboard.press("End");
+  await expect(part("jump", "again-n")).toHaveText("65,565");
+  await expect(part("jump", "all-n")).toHaveText("6,791,956");
 });
 
 test("How it works: nothing in a figure moves as its values change", async ({ page }) => {
@@ -1004,13 +1011,16 @@ test("How it works: nothing in a figure moves as its values change", async ({ pa
         return new Promise((done) => requestAnimationFrame(done));
       }, share));
     }
+    await key("jump", "jump", "Home");
+    for (let i = 0; i < 77; i += 5) await still("jump", `stretch ${i}`, () => key("jump", "jump", "PageDown"));
+    await still("jump", "with a record", () => figure("jump").getByLabel("The file carries a decode record").check());
   }
 });
 
 test("How it works: the wires follow the pointer, pixel for pixel, and don't step from item to item", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const figure = await explorers(page);
-  for (const [name, canvas, y] of [["stack", "tracks", 34]] as const) {
+  for (const [name, canvas, y] of [["stack", "tracks", 34], ["jump", "jump", 141]] as const) {
     const wires = figure(name).locator(`[data-part="${canvas}"]`);
     await wires.scrollIntoViewIfNeeded();
     /** A row of the clock's wire. */
@@ -1089,12 +1099,21 @@ test("How it works: the fetching figure goes down to single edges at a flag, and
   await expect(note).toBeVisible();
 });
 
+test("How it works: a window ahead of the pass is provisional, and a decode record makes it exact", async ({ page }) => {
+  const figure = await explorers(page);
+  const why = figure("jump").locator('[data-part="why"]');
+  await figure("jump").getByRole("button", { name: "Run the pass again" }).click();
+  await expect(why).toContainText("Provisional.");
+  await figure("jump").getByLabel("The file carries a decode record").check();
+  await expect(why).toContainText("Exact.");
+});
+
 test("How it works: a still stands in for each figure without scripts, or where its data doesn't come", async ({ browser, page, baseURL }) => {
   const stills = 'article img.face-day[src^="img/how-it-works/"]';
   const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
   const plain = await context.newPage();
   await plain.goto(`${SITE}docs/how-it-works.html`);
-  await expect(plain.locator(stills)).toHaveCount(3);
+  await expect(plain.locator(stills)).toHaveCount(4);
   await expect(plain.locator(".explorer").first()).toBeHidden();
   await context.close();
   await page.route("**/how-it-works/*.gz", (r) => r.fulfill({ status: 404 }));

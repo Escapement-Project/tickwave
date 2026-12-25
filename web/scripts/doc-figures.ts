@@ -1271,7 +1271,7 @@ async function renderFigures(_page: Page, face: Face): Promise<void> {
 async function howItWorks(page: Page, face: Face): Promise<void> {
   const dir = join(imgRoot, "how-it-works");
   mkdirSync(dir, { recursive: true });
-  // Each animation at its end.
+  // Each animation at its end: the pass has reached the recording's.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`${base}/docs/how-it-works.html`);
   await page.evaluate(() => document.fonts.ready);
@@ -1301,6 +1301,7 @@ async function howItWorks(page: Page, face: Face): Promise<void> {
     e.value = String(Math.round(0.8 * Number(e.max)));
     e.dispatchEvent(new Event("input"));
   }), ["No address was on the wire"]);
+  await figure("jump", async () => {}, ["Exact."]);
 }
 
 /** Each page's figures, by its name under site/docs/img. Name pages after the script's arguments to

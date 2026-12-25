@@ -42,8 +42,9 @@ const [drawn] = example("escapement-tickwave-format", ["oscan1.bin"], (dir) => [
 writeFileSync(join(data, "oscan1.bin.gz"), gzipSync(drawn, { level: 9 }));
 
 const SWD = join(from, "gcc-swd-reads.tickwave");
-const [passage] = example("escapement-tickwave-decoders", ["stack.json"], (dir) => [SWD, dir, "392705800", "392727950"]);
+const [passage, checkpoints] = example("escapement-tickwave-decoders", ["stack.json", "jump.json"], (dir) => [SWD, dir, "392705800", "392727950"]);
 writeFileSync(join(data, "stack.json.gz"), gzipSync(passage, { level: 9 }));
+writeFileSync(join(data, "jump.json.gz"), gzipSync(checkpoints, { level: 9 }));
 
 // ---- What the reader asks for, view by view ----
 

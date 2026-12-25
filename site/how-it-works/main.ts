@@ -2,7 +2,8 @@
 
 import { drawing } from "./drawing.ts";
 import { fetching } from "./fetching.ts";
-import type { Passage } from "./decoded.ts";
+import type { Checkpoints, Passage } from "./decoded.ts";
+import { jump } from "./jump.ts";
 import { stack } from "./stack.ts";
 import { inflated, Recording } from "./trace.ts";
 
@@ -14,6 +15,7 @@ const json = async (name: string): Promise<unknown> => JSON.parse(new TextDecode
 const FIGURES: Record<string, (root: HTMLElement) => Promise<void>> = {
   fetching: async (root) => fetching(root, await oscan1()),
   stack: async (root) => stack(root, (await json("stack")) as Passage),
+  jump: async (root) => jump(root, (await json("jump")) as Checkpoints),
   drawing: async (root) => drawing(root, (await oscan1()).spotted),
 };
 

@@ -11,6 +11,9 @@ html:not(.js) .explorer { display: none; }
 .explorer .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
 .explorer .controls button { min-width: 6.4em; min-height: 36px; text-align: center; }
 .explorer .controls label { font-size: 15px; color: var(--ink-2); }
+.explorer .controls .check { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; color: var(--ink); }
+.explorer .controls .check input { width: 18px; height: 18px; margin: 0; accent-color: var(--series-verge); }
+.explorer canvas[data-part="jump"] { cursor: ew-resize; }
 .explorer .controls select { font: inherit; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; min-height: 36px; max-width: 100%; }
 .explorer canvas[data-part="tracks"], .explorer canvas[data-part="view"] { cursor: grab; }
 .explorer canvas[data-part="tracks"]:active, .explorer canvas[data-part="view"]:active { cursor: grabbing; }

@@ -2,8 +2,8 @@
 
 A logic capture can hold hundreds of millions of edges. tickwave opens one in a web page, shows all
 of it at once, zooms to a single edge, and decodes any moment of it, without reading most of the
-file. This page is about the ideas behind that: summaries at every scale, an index at the end of
-the file, and decoders that read each other's items.
+file. This page is about the four ideas behind that: summaries at every scale, an index at the end
+of the file, decoders that read each other's items, and checkpoints.
 
 Each figure here draws a real recording, and you can take hold of it. On GitHub the figures are
 stills, and each leads to the live one. [The recording format](../../FORMAT.md) and
@@ -78,6 +78,29 @@ remembers such things can stay small.
 Each item keeps links to what it was made from. Select one in the figure to follow them back down to
 the bits. The viewer does the same with a decoded item, and
 [Writing a decoder](../../DECODING.md#writing-a-decoder) shows how one is made.
+
+## Decoding from the middle
+
+Drawing and fetching can start anywhere in a file. Decoding can't, quite. What a transfer means can
+depend on something said long before, so a decoder that starts in the middle has missed it.
+
+The sure way is a pass from the beginning. This recording has 6,791,956 edges, and tickwave does run
+that pass, in the background. On its way it leaves a checkpoint every 100,000 edges, or further
+apart where a long recording's would take too much memory. Each is a copy of what every decoder in
+the stack had in mind at that moment. To show a window, the decoders start from the last checkpoint
+before it, and take only the edges since.
+
+Drag the window ahead of the pass, where there's no checkpoint yet, and the decoders start with
+nothing in mind. SWD's transfers come out the same, since each says all it needs. Which register an
+access is of isn't known, so ADIv5 writes a question mark there, and MEM-AP can't tell which
+accesses reach memory. When the pass gets there, the window is decoded again, exactly.
+
+[![A recording's length with a mark at each checkpoint, a flag at the last one before a window, and that window enlarged: its two wires, and the items three decoders made of them from the flag on](img/how-it-works/jump-day.webp)](https://escapement-project.github.io/tickwave/docs/how-it-works.html#figure-jump)
+
+A recording can also carry its checkpoints with it, in a decode record. Then every window is exact
+as soon as it's opened, and there's no pass to wait for.
+[Checkpoints and windows](../../DECODING.md#checkpoints-and-windows) has the rules, and [Decode
+record](../../FORMAT.md#decode-record) what a file holds.
 
 ## Where the figures' data comes from
 

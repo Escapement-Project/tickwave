@@ -1,6 +1,7 @@
-//! Writes what the "How it works" page's decoders' figure shows, from a real SWD
+//! Writes what the "How it works" page's decoder and checkpoint figures show, from a real SWD
 //! recording decoded by the real host: a passage taken a transfer at a time, with what each of the
-//! three stacked decoders had emitted after each. `web/scripts/how-it-works.ts`
+//! three stacked decoders had emitted after each, and short windows across the recording, each
+//! derived from a checkpoint and derived ahead of the forward pass. `web/scripts/how-it-works.ts`
 //! runs it and compresses what it writes; run it from the repository:
 //!
 //!     cargo run --release -p escapement-tickwave-decoders --example how_it_works -- \
@@ -11,16 +12,26 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 
 use escapement_tickwave_decode::{
-    AnalysisId, Binding, Host, HostOptions, Id, InputSpec, Item, Ref, Schema, Source, SourceError,
-    Span, Status, Tick, TickLength, Value, Window, name, wire::WireSource,
+    AnalysisId, Binding, Host, HostOptions, Id, InputSpec, Item, Keeping, Ref, Schema, Source,
+    SourceError, Span, Status, Tick, TickLength, Value, Window, name, wire::WireSource,
 };
 use escapement_tickwave_decoders::{adiv5, swd};
 use escapement_tickwave_format::decode::Index;
-use escapement_tickwave_format::header::LEVEL_BIT;
+use escapement_tickwave_format::header::{ChannelKind, LEVEL_BIT};
+use escapement_tickwave_format::overview::ChannelOverview;
 use escapement_tickwave_view::{Cache, Recording};
 use serde_json::json;
 
 type Failure = Box<dyn std::error::Error>;
+
+/// The spacing a view keeps its checkpoints at (`crates/present/src/decoding.rs`).
+const CHECKPOINT_EDGES: u64 = 100_000;
+/// How many windows are taken across the recording, and how many transfers each holds.
+const WINDOWS: usize = 72;
+const TRANSFERS: usize = 6;
+/// The wires count as idle past this long without a transfer, and a window there is this long.
+const IDLE: Tick = 20_000_000;
+const QUIET: Tick = 8_000;
 
 /// Whether a source gives its edges a tick at a time, and where the last it gave began.
 #[derive(Default)]
@@ -183,6 +194,77 @@ fn edges(
     Ok(json!({ "high": high, "steps": steps }))
 }
 
+/// The windows, in order, and the part of the recording each stands for: `WINDOWS` about a memory
+/// read, evenly among the reads, and one in each long time with nothing on the wire.
+fn stretches(reads: &[Tick], transfers: &[Span], length: Tick) -> Vec<(Span, Span)> {
+    // The times with something on the wire.
+    let mut busy: Vec<Span> = vec![];
+    for t in transfers {
+        match busy.last_mut() {
+            Some(b) if t.start - b.end < IDLE => b.end = t.end,
+            _ => busy.push(*t),
+        }
+    }
+    let windows: Vec<Span> = (0..WINDOWS)
+        .map(|k| {
+            let start = reads[reads.len() * (2 * k + 1) / (2 * WINDOWS)];
+            let first = transfers.partition_point(|t| t.start < start);
+            let end = transfers[(first + TRANSFERS - 1).min(transfers.len() - 1)].end + 100;
+            Span {
+                start: start - 300,
+                end,
+            }
+        })
+        .collect();
+    let mut out = vec![];
+    let mut idle = 0;
+    for b in busy {
+        let own: Vec<Span> = (windows.iter().copied())
+            .filter(|w| w.start >= b.start - 300 && w.start < b.end)
+            .collect();
+        // Too short for a window of its own: part of the quiet around it.
+        if own.is_empty() {
+            continue;
+        }
+        let middle = idle + (b.start - idle) / 2;
+        out.push((
+            Span {
+                start: middle,
+                end: middle + QUIET,
+            },
+            Span {
+                start: idle,
+                end: b.start,
+            },
+        ));
+        let mut from = b.start;
+        for (i, w) in own.iter().enumerate() {
+            let to = own.get(i + 1).map_or(b.end, |n| (w.end + n.start) / 2);
+            out.push((
+                *w,
+                Span {
+                    start: from,
+                    end: to,
+                },
+            ));
+            from = to;
+        }
+        idle = b.end;
+    }
+    let middle = idle + (length - idle) / 2;
+    out.push((
+        Span {
+            start: middle,
+            end: middle + QUIET,
+        },
+        Span {
+            start: idle,
+            end: length,
+        },
+    ));
+    out
+}
+
 fn main() -> Result<(), Failure> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [input, out, from, to] = &args[..] else {
@@ -211,6 +293,10 @@ fn main() -> Result<(), Failure> {
         .iter()
         .map(|&a| h.definition(a).schema.clone())
         .collect();
+    h.keep_checkpoints(
+        ids[0],
+        Keeping::new(Tick::MAX, 64 << 20).with_edges(CHECKPOINT_EDGES),
+    )?;
     h.run_until(|_| pace.given.load(Relaxed) >= from - 40_000)?;
     pace.one.store(true, Relaxed);
     let mut states: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
@@ -281,5 +367,89 @@ fn main() -> Result<(), Failure> {
     });
     let out = std::path::Path::new(out);
     std::fs::write(out.join("stack.json"), serde_json::to_vec(&stack)?)?;
+
+    // The checkpoints a view keeps of the whole pass, and windows across it: each around a memory
+    // read, from its checkpoint, and as a view has it before the pass is there.
+    let length = ix.header().length;
+    let reads: Vec<Tick> = h.store(ids[2]).items().values().map(|i| i.start).collect();
+    let transfers: Vec<Span> = (h.store(ids[0]).items().values())
+        .filter(|i| i.id.kind == swd::TRANSFER)
+        .filter_map(|i| {
+            Some(Span {
+                start: i.start,
+                end: i.end?,
+            })
+        })
+        .collect();
+    let mut checkpoints: Vec<Tick> = vec![];
+    for t in (0..length).step_by(10_000) {
+        let at = h.derive_start(ids[0], t);
+        if at > 0 && checkpoints.last() != Some(&at) {
+            checkpoints.push(at);
+        }
+    }
+    let (mut ahead, early) = host(&rec, &pace, all)?;
+    ahead.hold(early[0], true)?;
+    let mut windows = vec![];
+    for (window, over) in stretches(&reads, &transfers, length) {
+        let mut taken = vec![];
+        let mut restored = 0;
+        for (h, ids) in [(&mut h, ids), (&mut ahead, early)] {
+            let d = h.derive(ids[0], window)?;
+            h.run_until(|h| h.window_settled(d.window))?;
+            let mut items = vec![];
+            for (a, &id) in ids.iter().enumerate() {
+                let run = h.window_run(d.window, id).ok_or("the window's run")?;
+                for item in run.store().items().values() {
+                    let kind = schemas[a].kind(item.id.kind).expect("its own schema");
+                    // The rows a view shows first: whole transfers, accesses and memory accesses.
+                    if kind.row > 0 || item.parent.is_some() || item.start < window.start - 20_000 {
+                        continue;
+                    }
+                    let mut s = state(&schemas[a], item);
+                    s["a"] = json!(a);
+                    s["kind"] = json!(kind.name.to_string());
+                    items.push(s);
+                }
+            }
+            h.retire(d.window);
+            restored = restored.max(d.restored.unwrap_or(0));
+            taken.push(
+                json!({ "restored": d.restored, "provisional": d.provisional, "items": items }),
+            );
+        }
+        let count = |t: Tick| -> Result<u64, Failure> {
+            let mut n = 0;
+            for c in [clock, data] {
+                let k = ix.blocks[c].partition_point(|b| b.start <= t) - 1;
+                let block = ix.block_in(&file, c, k)?;
+                let ticks = block.data.source_ticks().ok_or("a digital block")?;
+                n += ix.blocks[c][k].first_index + ticks.partition_point(|&x| x < t) as u64;
+            }
+            Ok(n)
+        };
+        windows.push(json!({
+            "start": window.start, "end": window.end, "over": [over.start, over.end], "edges": count(window.start)?, "again": count(window.start)? - count(restored)?,
+            "clock": edges(&file, &ix, clock, window.start, window.end)?, "data": edges(&file, &ix, data, window.start, window.end)?,
+            "exact": taken[0], "ahead": taken[1],
+        }));
+    }
+    let strip = ix.footer.strip(clock)?;
+    let ChannelOverview::Digital { density, .. } = &strip.data else {
+        return Err("a digital channel's strip".into());
+    };
+    // What the file holds, which is a few more than the decoder takes.
+    let held: u64 = [clock, data]
+        .iter()
+        .map(|&c| match ix.header().channels[c].data {
+            ChannelKind::Digital { edges, .. } => edges,
+            _ => 0,
+        })
+        .sum();
+    let jump = json!({
+        "length": length, "bucket": 1u64 << strip.shift, "density": density, "every": CHECKPOINT_EDGES,
+        "checkpoints": checkpoints, "windows": windows, "edges": held,
+    });
+    std::fs::write(out.join("jump.json"), serde_json::to_vec(&jump)?)?;
     Ok(())
 }

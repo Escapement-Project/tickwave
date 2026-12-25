@@ -288,7 +288,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "the-files",
     name: "How it works",
     markdown: readFileSync(join(site, "docs/how-it-works.md"), "utf8"),
-    description: "Why a recording stays quick to draw, to fetch and to decode, in figures you can take hold of: overview levels, byte ranges and stacked decoders.",
+    description: "Why a recording stays quick to draw, to fetch and to decode, in figures you can take hold of: overview levels, byte ranges, stacked decoders and checkpoints.",
     source: "site/docs/how-it-works.md",
   },
   { href: "docs/format.html", group: "the-files", name: "Format", markdown: readFileSync(join(repo, "FORMAT.md"), "utf8"), description: "The recording format: times in whole ticks, the records a writer streams out, and the footer a reader reads first.", source: "FORMAT.md" },
