@@ -10,7 +10,7 @@ use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::header::{ChannelKind, Header};
 use escapement_tickwave_present::decoding::on_channels;
 use escapement_tickwave_present::decoding::settings::{
-    self, Given, default_of, named, reads, said, takes,
+    self, Given, as_held, default_of, named, reads, said, takes,
 };
 use tracing::info;
 
@@ -298,6 +298,20 @@ fn analysis(
         inputs,
         settings: set,
     })
+}
+
+/// What `a` sets each setting of `def` to, as a `-d` would.
+pub fn set(def: &Definition, a: &Analysis) -> String {
+    let value = |s: &SettingDecl| {
+        let given = a.settings.iter().find(|(k, _)| *k == s.name);
+        let value = given.map_or_else(|| default_of(s), |(_, v)| Some(as_held(s, v.clone())));
+        value.map_or(String::new(), |v| said(s, &v))
+    };
+    let each = def
+        .settings
+        .iter()
+        .map(|s| format!("{}={}", s.name, value(s)));
+    each.collect::<Vec<_>>().join(", ")
 }
 
 /// The decoders of `registry` whose output `def` reads.

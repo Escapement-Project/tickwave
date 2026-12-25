@@ -14,6 +14,7 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::times::{Time, ticks};
+use escapement_tickwave_present::Lines;
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::format_count;
 use escapement_tickwave_view::{Cache, Recording};
@@ -118,7 +119,65 @@ struct Run {
     /// The kinds a label reads a field of through a link, and their items once closed.
     targets: Vec<KindId>,
     closed: BTreeMap<Id, Item>,
+    /// The channels it reads off the wire, and what its settings are set to.
+    channels: Vec<String>,
+    settings: String,
+    /// The kinds the analysis is run for: those with text where it has any, else all but its
+    /// summaries. Whether any item of theirs came, asked for or not.
+    sought: Vec<bool>,
+    found: bool,
 }
+
+impl Run {
+    /// Whether `item` is one of those asked for, which it then counts.
+    fn takes(&mut self, asking: &Asking<'_>, item: &Item) -> bool {
+        let k = usize::from(item.id.kind.0);
+        let is = |kinds: &[bool]| kinds.get(k).copied().unwrap_or(false);
+        self.found |= is(&self.sought);
+        let takes = is(&self.written) && asking.meets(self, item);
+        if takes {
+            self.counts[k] += 1;
+        }
+        takes
+    }
+
+    /// How many items of the kind `name` it counted.
+    fn count(&self, name: &str) -> Option<u64> {
+        let k = usize::from(self.schema.kind_id(name)?.0);
+        self.written[k].then_some(self.counts[k])
+    }
+
+    /// Why its channels or settings may be wrong: it found nothing where there are edges, or many
+    /// of the bytes it counted have framing errors.
+    fn doubt(&self, host: &Host) -> Option<String> {
+        let edges = host.edges_taken(self.id);
+        let found = match (self.count("byte"), self.count("framing")) {
+            _ if !self.written.contains(&true) || self.channels.is_empty() || edges == 0 => {
+                return None;
+            }
+            _ if !self.found => {
+                let s = if edges == 1 { "" } else { "s" };
+                let edges = format_count(edges as i64);
+                let on = self.channels.join(" and ");
+                format!("found nothing in the {edges} edge{s} it read of {on}")
+            }
+            (Some(bytes), Some(wrong)) if wrong > 0 && wrong >= bytes.div_ceil(MISFRAMED) => {
+                let [bytes, wrong] = [bytes, wrong].map(|n| format_count(n as i64));
+                format!("{wrong} of the {bytes} bytes it found have a framing error")
+            }
+            _ => return None,
+        };
+        let s = if self.channels.len() == 1 { "" } else { "s" };
+        Some(format!(
+            "{}: {found}. Check the channel{s} and the settings: {}",
+            self.name, self.settings
+        ))
+    }
+}
+
+/// One byte in this many with a framing error says the settings may be wrong. It isn't half of them,
+/// since a line read at another rate than its own still gives many bytes that frame by chance.
+const MISFRAMED: u64 = 4;
 
 /// The kinds `schema`'s labels read a field of through a link.
 fn label_targets(schema: &Schema) -> Vec<KindId> {
@@ -200,6 +259,8 @@ struct Faults {
     /// Those that broke a rule, so that items asked for are missing.
     stops: Vec<Stop>,
     left: Vec<Left>,
+    /// Why an analysis's channels or settings may be wrong. No fault of its decoder.
+    doubts: Vec<String>,
 }
 
 /// A line of `--json` that is no item's, told by its one key.
@@ -220,6 +281,9 @@ impl Faults {
     fn said(&self, path: &Path) -> Result<()> {
         for left in &self.left {
             warn!("{}: {left}", path.display());
+        }
+        for doubt in &self.doubts {
+            warn!("{}: {doubt}", path.display());
         }
         for stop in &self.stops {
             eprintln!("{}: {stop}", path.display());
@@ -418,6 +482,17 @@ fn bind(
             .map(|k| wants.is_some_and(|w| w.is_empty() || w.iter().any(|n| *n == k.name)))
             .collect();
         let targets = label_targets(&schema);
+        let lines = Lines::of(&schema);
+        let sought = schema.kinds.iter().enumerate().map(|(k, kind)| {
+            let id = KindId(u16::try_from(k).unwrap_or(u16::MAX));
+            lines.as_ref().map_or(!kind.summary, |l| l.reads(id))
+        });
+        let sought = sought.collect();
+        let inputs = analysis.map_or(&[][..], |a| &a.inputs[..]);
+        let channels = inputs.iter().filter_map(|(_, input)| match input {
+            recipe::Input::Channel(c) => Some(c.clone()),
+            _ => None,
+        });
         // The first pass needs only the items labels read; the second, those it writes.
         let handed = written.contains(&true) && (!collect || !targets.is_empty());
         if handed {
@@ -427,6 +502,12 @@ fn bind(
             id: b.id,
             counts: vec![0; schema.kinds.len()],
             targets,
+            sought,
+            found: false,
+            channels: channels.collect(),
+            settings: analysis.map_or(String::new(), |a| {
+                crate::decoders::set(host.definition(b.id), a)
+            }),
             closed: closed.remove(&name).unwrap_or_default(),
             name,
             schema,
@@ -475,15 +556,7 @@ fn pass(
                     }
                     continue;
                 }
-                let k = usize::from(item.id.kind.0);
-                if !run.written.get(k).copied().unwrap_or(false) {
-                    continue;
-                }
-                if !asking.meets(run, &item) {
-                    continue;
-                }
-                run.counts[k] += 1;
-                if asking.json {
+                if run.takes(asking, &item) && asking.json {
                     write_line(out, &mut text, run, rec, &item, &never)?;
                 }
             }
@@ -535,11 +608,17 @@ fn faults_of(bound: &recipe::Binding, runs: &[Run], rec: &Recording, to: Option<
         })
     };
     let host = &bound.host;
+    let stops = bound.stops(rec.timebase(), short);
+    let stopped = |r: &Run| stops.iter().any(|s| s.analysis == r.name);
     Faults {
-        stops: bound.stops(rec.timebase(), short),
+        doubts: (runs.iter())
+            .filter(|r| !stopped(r))
+            .filter_map(|r| r.doubt(host))
+            .collect(),
         left: (runs.iter())
             .filter_map(|r| Left::of(host, r, rec.timebase()))
             .collect(),
+        stops,
     }
 }
 

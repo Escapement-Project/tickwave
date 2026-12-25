@@ -128,6 +128,10 @@ others as `--annotations`. `tickwave` refuses the old way with the option to typ
 `--sidecar`, `bundle` and `annotations check` take `<name>.annotations.toml` beside the recording, as
 `open` does.
 
+`tickwave decode` says when its channel or settings look wrong: where a decoder finds nothing on a
+line with edges, and where a quarter or more of a UART's bytes have framing errors. It names the
+settings it read the line with. Its exit status stays 0.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 

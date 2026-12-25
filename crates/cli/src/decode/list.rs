@@ -2,7 +2,7 @@
 //! order they start in.
 
 use escapement_tickwave_decode::recipe::Binding;
-use escapement_tickwave_present::{Labels, Line as TextLine, Lines, Row};
+use escapement_tickwave_present::{Labels, Line as TextLine, Row};
 
 use super::*;
 
@@ -130,11 +130,9 @@ fn write_holding(
         for (run, text) in runs.iter_mut().zip(texts.iter_mut()) {
             let at = place(&run.name).unwrap_or(0);
             for item in bound.host.handed(run.id) {
-                let k = usize::from(item.id.kind.0);
-                if !run.written.get(k).copied().unwrap_or(false) || !asking.meets(run, &item) {
+                if !run.takes(asking, &item) {
                     continue;
                 }
-                run.counts[k] += 1;
                 match text {
                     Some(t) if t.lines.reads(item.id.kind) => drop(t.waiting.insert(item.id, item)),
                     Some(_) => {}
@@ -196,6 +194,7 @@ fn write_holding(
         let of = faults_of(&c.bound, &c.runs, rec, asking.to);
         faults.stops.extend(of.stops);
         faults.left.extend(of.left);
+        faults.doubts.extend(of.doubts);
         runs.extend(c.runs);
     }
     runs.sort_by_key(|r| place(&r.name));
