@@ -201,6 +201,8 @@ export class Decoding {
   #merged: { readonly from: Resolved; readonly aliases: readonly AliasAnnotation[]; readonly out: Resolved } | null = null;
   /** How many of the references' asks for an alias's state (`ALIAS`) are out. */
   #asked = 0;
+  /** The reader's changes under way. */
+  readonly #changing = new Set<Promise<void>>();
   /** What a reference has asked to hear of alias changes (`WATCH`). */
   readonly #watchers = new Set<() => void>();
   /** Each decoded track's controls over its name, by its analysis's id, and the top they're at. */
@@ -571,7 +573,22 @@ export class Decoding {
    * The panel keeps its place on screen: the record line takes its room at once, as the change may
    * have the record give less, and the page scrolls by what grew above the panel, a track added or
    * the line. */
-  async readerChange(make: (d: ViewDecode) => Promise<boolean>): Promise<void> {
+  readerChange(make: (d: ViewDecode) => Promise<boolean>): Promise<void> {
+    return this.#underWay(this.#readerChange(make));
+  }
+
+  /** The view's `[CHANGING]`. */
+  async changing(): Promise<void> {
+    await Promise.all(this.#changing);
+  }
+
+  #underWay(change: Promise<void>): Promise<void> {
+    const made = change.finally(() => this.#changing.delete(made));
+    this.#changing.add(made);
+    return made;
+  }
+
+  async #readerChange(make: (d: ViewDecode) => Promise<boolean>): Promise<void> {
     const decode = this.#decode;
     if (!decode?.bound) return;
     const top = this.#panel.el.getBoundingClientRect().top;
@@ -599,7 +616,11 @@ export class Decoding {
   }
 
   /** The view's `[USE_RECORDING]`: a reader's change, from a reference's control. */
-  async useRecording(id: string, on: boolean): Promise<void> {
+  useRecording(id: string, on: boolean): Promise<void> {
+    return this.#underWay(this.#useRecording(id, on));
+  }
+
+  async #useRecording(id: string, on: boolean): Promise<void> {
     const decode = this.#decode;
     if (!decode?.bound) return;
     try {

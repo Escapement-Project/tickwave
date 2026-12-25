@@ -26,6 +26,7 @@ import { sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import type { AliasState } from "../decode/protocol.ts";
 import { rank } from "../decode/client.ts";
+import { CHANGING } from "./changing.ts";
 import { DecodePanel, PANEL_CSS, type NoteShown } from "./panel.ts";
 import { DecoderDialog, DIALOG_CSS } from "./decoders.ts";
 import { Decoding, DECODING_CSS } from "./decoding.ts";
@@ -1290,6 +1291,10 @@ export class TickwaveView extends TickwaveElement {
   /** A reader's change, from a reference's control: fires `tickwave-recipe`. */
   [USE_RECORDING](id: string, on: boolean): Promise<void> {
     return this.#decoding.useRecording(id, on);
+  }
+
+  [CHANGING](): Promise<void> {
+    return this.#decoding.changing();
   }
 
   [WATCH](f: () => void): () => void {
