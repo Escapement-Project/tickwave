@@ -199,6 +199,8 @@ export class Decoding {
   #pendingRecipe: string | null = null;
   /** The sidecar's annotations with the decode's aliases at their places, by what they came from. */
   #merged: { readonly from: Resolved; readonly aliases: readonly AliasAnnotation[]; readonly out: Resolved } | null = null;
+  /** How many of the references' asks for an alias's state (`ALIAS`) are out. */
+  #asked = 0;
   /** What a reference has asked to hear of alias changes (`WATCH`). */
   readonly #watchers = new Set<() => void>();
   /** Each decoded track's controls over its name, by its analysis's id, and the top they're at. */
@@ -225,8 +227,9 @@ export class Decoding {
         if (!d) return { kept: null };
         return d.prune(drawn) ? { kept: d.kept, paint: d.paint } : { kept: d.kept };
       },
-      // The tracks for the window, and no alias's item still deriving from a record's checkpoint.
-      settled: () => (this.#decode?.settled(this.#plot.view) ?? true) && !(this.#decode?.aliases?.annotations ?? []).some((a) => a.deriving),
+      // The tracks for the window, no alias's item still deriving from a record's checkpoint, and
+      // each reference told where its alias stands, which describes it.
+      settled: () => this.#asked === 0 && (this.#decode?.settled(this.#plot.view) ?? true) && !(this.#decode?.aliases?.annotations ?? []).some((a) => a.deriving),
     };
   }
 
@@ -512,12 +515,18 @@ export class Decoding {
     const l = this.#host.loaded();
     const decode = this.#decode;
     if (!l || !decode?.bound) return null;
-    if (!l.annotations.decode.pending.some((w) => w.alias.id === id)) {
+    const alias = l.annotations.decode.pending.some((w) => w.alias.id === id);
+    if (!alias && (l.annotations.byId.has(id) || !citesItem(id, l.annotations.decode.analyses))) return null;
+    this.#asked++;
+    try {
       // A decoded item cited directly: watched, as an alias with no fields of its own.
-      if (l.annotations.byId.has(id) || !citesItem(id, l.annotations.decode.analyses)) return null;
-      await decode.watch(id);
+      if (!alias) await decode.watch(id);
+      return await decode.aliasState(id);
+    } finally {
+      this.#asked--;
+      // The next frame looks again at whether the view has settled, the reference described by then.
+      this.#plot.invalidate();
     }
-    return decode.aliasState(id);
   }
 
   /** A reader's change, from the decoder dialog or a track's name: fires `tickwave-recipe` once
