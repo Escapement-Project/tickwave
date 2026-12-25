@@ -285,11 +285,15 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     return true;
   }
 
-  /** The editor on annotation `id`, where the sidecar holds it. */
-  function choose(id: string): void {
+  /** The editor on annotation `id`, picked on the plot, where the sidecar holds it. The form takes
+   * the focus where its first field is in sight: going to it would take the plot out of sight.
+   * Whether it is. */
+  function choose(id: string): boolean {
+    const { top, bottom } = f.label.getBoundingClientRect();
+    const seen = top >= 0 && bottom <= innerHeight;
     const a = resolved.find((x) => x.id === id);
-    if (!a) return;
-    edit(a.source === null ? { kind: "hand", index: hand.findIndex((h) => h.id === a.id) } : { kind: "generated", id: a.id });
+    if (a) edit(a.source === null ? { kind: "hand", index: hand.findIndex((h) => h.id === a.id) } : { kind: "generated", id: a.id }, seen);
+    return seen;
   }
 
   /** The view's decoders as a reader changed them, into the file's `[[decode]]` tables: null where
@@ -642,9 +646,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => void takeRecipe(e.detail.recipe)) as (e: Event) => void);
   on(view, "tickwave-annotation" as keyof HTMLElementEventMap, ((e: CustomEvent<{ id: string }>) => {
     if (reading) named = e.detail.id;
-    else if (!panel.hidden) choose(e.detail.id);
-    else return;
-    // The form has the note's text, so the view's panel stays put away.
+    else if (panel.hidden || !choose(e.detail.id)) return;
+    // The form in sight has the note's text, so the view's panel stays put away.
     e.preventDefault();
   }) as (e: Event) => void);
 

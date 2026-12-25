@@ -63,6 +63,8 @@ In both viewers, Enter in the panel's List takes its first row where none is mar
 viewer, a menu closes when you pick something in it with the keyboard. For Rust hosts,
 `panel::menu_item` does the same in a menu of theirs.
 
+On the Open page, a click on a note while you edit leaves the page where it is, where it scrolled
+down to the form.
 
 A selection on a page gives each analog channel's least, mean and greatest value, and its charge,
 energy or integral, as the native viewer does. A span that needs more than 4,000,000 samples read

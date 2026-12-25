@@ -49,7 +49,8 @@ test("a note says its time, its label and its text at the pointer, and in the pa
 });
 
 test("a note clicked while the page edits the notes is read in the form, and opens no panel", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
+  // Tall enough for the form to be in sight under the plot.
+  await page.setViewportSize({ width: 1280, height: 1800 });
   const { view, x, y } = await atNote(page);
   await page.locator("#edit").click();
   await expect(page.locator("#notes .pick").first()).toBeVisible();
