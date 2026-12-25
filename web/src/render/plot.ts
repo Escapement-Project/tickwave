@@ -45,6 +45,7 @@ import { boxAt, DASH, drawTracks, PALE, sameKey, trackGutter, trackHeight, track
 import { reducedMotion } from "../face.ts";
 import { LONGEST_SIDE, canvasRatio, onColours, tallestCanvas } from "./canvas.ts";
 import { fitName } from "./fit.ts";
+import { grown, GROWS_TO } from "./heights.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
 import { drawMarks, flagsOf, heldAt, type Flag } from "./marks.ts";
@@ -943,8 +944,13 @@ export class Plot {
     return Math.ceil(Math.max(key, marks) + 12);
   }
 
+  /** The height the reader set for a row, if they did. */
+  #own(plan: Planned): number | undefined {
+    return plan.overlay ? this.overlayHeights.get(plan.overlay.index) : this.heights.get(plan.track.index);
+  }
+
   #height(plan: Planned): number {
-    const own = plan.overlay ? this.overlayHeights.get(plan.overlay.index) : this.heights.get(plan.track.index);
+    const own = this.#own(plan);
     if (!plan.overlay) return own ?? this.defaultHeight(plan.track);
     const shared = this.overlays[plan.overlay.index].scale === "shared";
     return Math.max(own ?? this.config.analogHeight, this.#overlayLeast(plan.overlay, shared));
@@ -1019,7 +1025,9 @@ export class Plot {
     const { laneHeight, top: rowsTop, natural, fixed } = this.#stack(plans);
     let top = rowsTop;
     const extra = height !== null ? Math.max(0, Math.min(height, tallest) - fixed) : 0;
-    const analogs = plans.filter((p) => p.track.channel.kind === "analog").length;
+    // One the reader set stays as it is.
+    const most = plans.map((p) => (this.#own(p) === undefined ? GROWS_TO[p.track.channel.kind] : 0));
+    const heights = grown(natural, most, extra);
     const heads: Head[] = [];
     const rows: Row[] = plans.map((plan, i) => {
       const track = plan.track;
@@ -1028,10 +1036,7 @@ export class Plot {
       const above = this.#above(plans, i);
       if (this.#headed(plans, i)) heads.push({ group: this.groups.get(track.index)!, index: track.index, top, height: above });
       top += above;
-      let h = natural[i];
-      if (extra > 0) {
-        h += analogs > 0 ? (track.channel.kind === "analog" ? extra / analogs : 0) : Math.min(this.config.rowHeight, extra / plans.length);
-      }
+      const h = heights[i];
       const o = plan.overlay;
       const overlay: OverlayRow | undefined = o && {
         index: o.index,
@@ -1133,7 +1138,7 @@ export class Plot {
     if (row >= 0) return { area: "row", row };
     const track = l.decoded.find((r) => y >= r.top && y < r.top + r.height);
     if (track) return { area: "track", analysis: track.analysis, box: x >= l.plotLeft && x <= l.plotRight ? boxAt(this.#boxes, x, y) : null };
-    if (this.config.axis && y >= l.axisTop - 2) return { area: "axis" };
+    if (this.config.axis && y >= l.axisTop - 2 && y < l.height) return { area: "axis" };
     return { area: "none" };
   }
 

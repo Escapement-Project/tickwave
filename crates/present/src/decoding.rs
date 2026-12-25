@@ -28,7 +28,7 @@ mod stops;
 mod walk;
 
 pub use find::Finding;
-pub use reads::{Own, Read, Unread};
+pub use reads::{Own, Read, ReadOf, Unread};
 pub use walk::Walked;
 
 use crate::{Density, Labels, Reach, condition, time};
@@ -36,15 +36,15 @@ use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Regi
 use escapement_tickwave_decode::record::{At, Reading};
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Decimal, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId,
-    PortDecl, RunId, Schema, Setting, SettingDecl, SettingId, SettingType, Span, StopReason,
-    StoppedAt, Store, Tick, Time, WindowId, grouped,
+    PortDecl, ReadError, RunId, Schema, Setting, SettingDecl, SettingId, SettingType, Span,
+    StopReason, StoppedAt, Store, Tick, Time, WindowId, grouped,
 };
 use escapement_tickwave_view::format::annotations::Pending;
 use escapement_tickwave_view::format::annotations::analyses::generator_named;
 use escapement_tickwave_view::format::decode_record::{self as rec, Expect};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::format_interval;
-use escapement_tickwave_view::{ChannelKind, Recording};
+use escapement_tickwave_view::{ChannelKind, Error, Recording};
 use reads::{Apart, Blocks, NotYet};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -52,7 +52,8 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Why opening the recording failed.
+/// Why opening the recording failed, or binding a recipe over it: a read that failed is the view
+/// crate's `Error::Io`.
 pub type BindFailure = Box<dyn std::error::Error + Send + Sync>;
 
 /// Opens the recording a decode binds its recipe over, each time it binds.
@@ -372,27 +373,41 @@ pub enum Record {
 }
 
 impl Record {
-    /// The decode record `recording` places, its head fetched, and opened: none where it places
-    /// none.
-    fn head(recording: &Recording) -> Result<Option<(rec::Place, Vec<u8>, rec::Opened)>, String> {
-        let place = match recording.decode_place() {
-            None => return Ok(None),
-            Some(p) => p?,
-        };
-        let Some(id) = recording.content_id() else {
-            return Err("the recording states no content id to hold it against".into());
+    /// The decode record `recording` places, its head fetched, and opened, or why a reader ignores
+    /// it: none where it places none. Err where the head's read failed, which says nothing of the
+    /// record.
+    fn head(recording: &Recording) -> Result<Option<Result<Head, String>>, Error> {
+        let (place, id) = match (recording.decode_place(), recording.content_id()) {
+            (None, _) => return Ok(None),
+            (Some(Err(why)), _) => return Ok(Some(Err(why))),
+            (_, None) => {
+                let why = "the recording states no content id to hold it against";
+                return Ok(Some(Err(why.into())));
+            }
+            (Some(Ok(place)), Some(id)) => (place, id),
         };
         if place.head > rec::HEAD_AT_MOST as u64 {
-            return Err(format!(
+            return Ok(Some(Err(format!(
                 "a head of {} bytes, longer than a record's can be",
                 place.head
-            ));
+            ))));
         }
-        let head =
-            (recording.stored(place.offset, place.head as usize)).map_err(|e| e.to_string())?;
+        let head = recording.stored(place.offset, place.head as usize)?;
         let expect = Expect::new(*id.as_bytes(), recording.length());
-        let opened = rec::Opened::open(&head, place, &expect).map_err(|e| e.0)?;
-        Ok(Some((place, head, opened)))
+        let opened = rec::Opened::open(&head, place, &expect).map_err(|e| e.0);
+        Ok(Some(opened.map(|o| (place, head, o))))
+    }
+}
+
+/// Where a decode record lies, its head's bytes, and the head opened.
+type Head = (rec::Place, Vec<u8>, rec::Opened);
+
+/// What a read of the sidecar gave, or none of it where the sidecar doesn't read, as the viewer
+/// says. Err where the read itself failed.
+fn sidecars<T: Default>(read: Result<T, Error>) -> Result<T, Error> {
+    match read {
+        Err(e @ Error::Io(_)) => Err(e),
+        read => Ok(read.unwrap_or_default()),
     }
 }
 
@@ -489,16 +504,15 @@ impl Chain {
 impl Running {
     /// Opens the recording, reads its decode record's head, and binds `recipe` over it, but for the
     /// analyses that don't bind (`left_out`), with the sidecar's aliases of decoded items and its
-    /// generators' names as the recording has them.
+    /// generators' names as the recording has them. A record or a sidecar that doesn't read is gone
+    /// without; a read that fails fails the bind, for its host to make again.
     pub fn bind(
         open: &Open,
         registry: &Registry,
         recipe: &Recipe,
         options: &DecodeOptions,
-    ) -> Result<Self, String> {
-        let mut r = Self::bind_aliased(open, registry, recipe, options, None, vec![])?;
-        r.generators = r.recording.generators().unwrap_or_default();
-        Ok(r)
+    ) -> Result<Self, BindFailure> {
+        Self::bound(open, registry, recipe, options, None, None)
     }
 
     /// `bind`, with the sidecar's aliases of decoded items, each with its place in sidecar order,
@@ -512,14 +526,35 @@ impl Running {
         aliases: Option<Vec<(usize, Pending)>>,
         generators: Vec<String>,
     ) -> Result<Self, String> {
-        let recording = open().map_err(|e| e.to_string())?;
-        let head = Record::head(&recording);
+        Self::bound(open, registry, recipe, options, aliases, Some(generators))
+            .map_err(|e| e.to_string())
+    }
+
+    /// `bind`, with the sidecar's aliases and its generators' names where they are given.
+    fn bound(
+        open: &Open,
+        registry: &Registry,
+        recipe: &Recipe,
+        options: &DecodeOptions,
+        aliases: Option<Vec<(usize, Pending)>>,
+        generators: Option<Vec<String>>,
+    ) -> Result<Self, BindFailure> {
+        let recording = open()?;
+        let head = Record::head(&recording)?;
+        let aliases = match aliases {
+            Some(given) => given,
+            None => sidecars(recording.decoded_aliases())?,
+        };
+        let generators = match generators {
+            Some(given) => given,
+            None => sidecars(recording.generators())?,
+        };
         // A window from the record's checkpoints takes every step until it settles, rather than
         // sharing them with the forward pass of a chain the record doesn't give. Set wherever the
         // head reads, the record current or not: it changes how soon a window draws, nothing
         // that draws.
         let mut host = HostOptions::default();
-        if let Ok(Some(_)) = &head {
+        if let Some(Ok(_)) = &head {
             host.window_steps = usize::MAX;
         }
         let recipe::Rest {
@@ -559,9 +594,9 @@ impl Running {
             r.lane(a)?;
         }
         r.record = match head {
-            Ok(None) => Record::None,
-            Err(why) => Record::Ignored(why),
-            Ok(Some((place, head, opened))) => Record::Read {
+            None => Record::None,
+            Some(Err(why)) => Record::Ignored(why),
+            Some(Ok((place, head, opened))) => Record::Read {
                 place,
                 head,
                 reading: Box::new(Reading::new(opened, &r.host, &r.recipe)),
@@ -571,11 +606,6 @@ impl Running {
             .filter(|&k| r.lanes[k].reads.is_none())
             .collect();
         r.take(&roots);
-        // A sidecar whose annotations don't read gives no aliases; the viewer says why.
-        let aliases = match aliases {
-            Some(given) => given,
-            None => r.recording.decoded_aliases().unwrap_or_default(),
-        };
         r.take_aliases(aliases);
         if options.cite_on_bind {
             r.cite();
@@ -925,6 +955,14 @@ impl Running {
         match self.stopped_why(k, stop) {
             Ok(why) => format!("{name} stopped at {when}{between}{why}"),
             Err(up) => format!("{name} stopped at {when} with {up}, which it reads"),
+        }
+    }
+
+    /// What a reader is told where a decoder's input doesn't read.
+    pub fn unread_says(&self, e: &ReadError) -> String {
+        match self.lanes.iter().find(|l| l.id == e.run.analysis) {
+            Some(lane) => format!("{}'s input doesn't read: {}", lane.name, e.why.inner()),
+            None => e.to_string(),
         }
     }
 

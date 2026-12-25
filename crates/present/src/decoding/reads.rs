@@ -9,13 +9,13 @@ use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
 
 use super::{Asked, Running, WINDOW_BYTES, WindowBudget};
-use escapement_tickwave_decode::{SourceError, WireRead};
+use escapement_tickwave_decode::{RunId, SourceError, WireRead};
 use escapement_tickwave_view::{Error, Recording};
 
 /// A read the decode goes on with once it's made (`Running::next_read`).
-pub struct Read(Of);
+pub struct Read(Made);
 
-enum Of {
+enum Made {
     Wire(WireRead),
     Own {
         own: Own,
@@ -28,8 +28,8 @@ impl Read {
     /// Makes it: all that waits for the recording.
     pub fn read(&mut self) {
         match &mut self.0 {
-            Of::Wire(read) => read.read(),
-            Of::Own {
+            Made::Wire(read) => read.read(),
+            Made::Own {
                 own,
                 recording,
                 made,
@@ -37,13 +37,19 @@ impl Read {
         }
     }
 
-    /// What it's of; None for the decode host's.
-    pub fn own(&self) -> Option<&Own> {
+    pub fn of(&self) -> ReadOf {
         match &self.0 {
-            Of::Wire(_) => None,
-            Of::Own { own, .. } => Some(own),
+            Made::Wire(read) => ReadOf::Run(read.run()),
+            Made::Own { own, .. } => ReadOf::Own(own.clone()),
         }
     }
+}
+
+/// What a read is of: the input of one of the decode host's runs, or something else.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReadOf {
+    Run(RunId),
+    Own(Own),
 }
 
 /// Why a read failed.
@@ -216,42 +222,43 @@ impl Running {
     }
 
     /// The next read the decode needs, its own before the decode host's; None where it needs none
-    /// that the caller `may` make now. That is asked of each of its own it still needs, and of
-    /// None, the host's.
-    pub fn next_read(&mut self, mut may: impl FnMut(Option<&Own>) -> bool) -> Option<Read> {
+    /// that the caller `may` make now. That is asked of each of its own it still needs, and where
+    /// it may make none of those, of each run with input to read.
+    pub fn next_read(&mut self, mut may: impl FnMut(&ReadOf) -> bool) -> Option<Read> {
         let mut next = None;
         if let Some(apart) = &mut self.apart {
             let apart = apart.get_mut();
             (apart.got).retain_mut(|(_, _, used)| std::mem::take(used));
             for own in std::mem::take(&mut apart.needs) {
-                if may(Some(&own)) && next.is_none() {
-                    next = Some(own);
+                let of = ReadOf::Own(own);
+                if may(&of) && next.is_none() {
+                    next = Some(of);
                 }
             }
         }
-        if let Some(own) = next {
+        if let Some(ReadOf::Own(own)) = next {
             let recording = Arc::clone(&self.recording);
-            return Some(Read(Of::Own {
+            return Some(Read(Made::Own {
                 own,
                 recording,
                 made: None,
             }));
         }
-        let read = may(None).then(|| self.host.next_read())??;
-        Some(Read(Of::Wire(read)))
+        let read = self.host.next_read(|run| may(&ReadOf::Run(run)))?;
+        Some(Read(Made::Wire(read)))
     }
 
     /// Takes back a read made. Whether the decode has it: not one for a run that is gone
     /// (`Host::take`).
     pub fn take_read(&mut self, read: Read) -> Result<bool, Unread> {
         let (own, made) = match read.0 {
-            Of::Wire(read) => {
+            Made::Wire(read) => {
                 return (self.host.take(read)).map_err(|e| Unread {
-                    why: e.to_string(),
+                    why: self.unread_says(&e),
                     error: e.why,
                 });
             }
-            Of::Own { own, made, .. } => (own, made),
+            Made::Own { own, made, .. } => (own, made),
         };
         match (made, &mut self.apart) {
             (Some(Ok(got)), Some(apart)) => {

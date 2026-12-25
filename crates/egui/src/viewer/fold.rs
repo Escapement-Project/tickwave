@@ -19,7 +19,7 @@ use escapement_tickwave_view::persistence::{
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{ChannelKind, Drawn, Error, Oversample, Recording};
 
-use super::{Shared, Slot, Viewer};
+use super::{RETRY, Shared, Slot, Viewer, replaced_under};
 
 /// Occurrences a slice folds at most, between the query thread's other jobs; it draws at most
 /// about `STEP_PIXELS` too. `Fold::step` bounds the blocks it reads and the occurrences it passes
@@ -227,7 +227,9 @@ enum Run {
     Slicing,
     /// Waiting on the feed: no slice runs until it posts.
     Fed,
-    /// Complete, refused, failed, or waiting on what nothing gives: no slice runs.
+    /// A read failed: the fold starts again then.
+    Unread(Instant),
+    /// Complete, refused, failed for good, or waiting on what nothing gives: no slice runs.
     Ended,
 }
 
@@ -251,9 +253,18 @@ impl FoldSlot {
                     || match job.run {
                         Run::Slicing => true,
                         Run::Fed => !self.inbox.is_empty(),
+                        Run::Unread(due) => due <= Instant::now(),
                         Run::Ended => false,
                     }
             }
+        }
+    }
+
+    /// How long until a fold whose read failed is due to start again; None where none is.
+    pub(super) fn due_in(&self) -> Option<Duration> {
+        match self.job.as_ref()?.run {
+            Run::Unread(due) => Some(due.saturating_duration_since(Instant::now())),
+            _ => None,
         }
     }
 
@@ -433,6 +444,18 @@ impl Job {
         }
     }
 
+    /// Ends it as `why` says, or where a read failed, until it starts again as long after as the
+    /// plot asks a failed query again.
+    fn fail(&mut self, why: &Error) {
+        self.state.error = Some(why.to_string());
+        self.run = match why {
+            Error::Io(_) if !replaced_under(why) => {
+                Run::Unread(Instant::now() + Duration::from_secs_f64(RETRY))
+            }
+            _ => Run::Ended,
+        };
+    }
+
     fn at(&self, x: u32, y: u32) -> At {
         At {
             generation: self.generation,
@@ -454,18 +477,24 @@ impl Job {
     }
 }
 
-/// Starts the fold of the newest ask where none of it has started, else runs a slice of the one
-/// under way: the job out of the slot and its work done with the slot let go, then put back
-/// unless a newer ask came meanwhile. A shown image takes a new fold's counts once that fold has
-/// folded as many occurrences as it shows, or has ended.
+/// Starts the fold of the newest ask where none of it has started or a read of it failed, else runs
+/// a slice of the one under way: the job out of the slot and its work done with the slot let go,
+/// then put back unless a newer ask came meanwhile. A shown image takes a new fold's counts once
+/// that fold has folded as many occurrences as it shows, or has ended.
 pub(super) fn fold_job<'s>(
     shared: &'s Shared,
     mut slot: MutexGuard<'s, Slot>,
 ) -> MutexGuard<'s, Slot> {
-    let Some((generation, ask)) = slot.fold.asked.clone() else {
+    let Some((mut generation, ask)) = slot.fold.asked.clone() else {
         return slot;
     };
-    let job = slot.fold.job.take();
+    let mut job = slot.fold.job.take();
+    if let Some(j) = job.take_if(|j| j.generation == generation && matches!(j.run, Run::Unread(_)))
+    {
+        // The step that failed may have counted part of an occurrence, so none of it is kept. One
+        // that failed before it asked for its feed has let that go: it takes a new one.
+        generation = slot.fold.ask(ask.clone(), true, j.feeds.is_some());
+    }
     // A job of an ask before the newest is let go.
     let stale = job.as_ref().is_some_and(|j| j.generation != generation);
     let job = job.filter(|_| !stale);
@@ -559,14 +588,24 @@ pub(super) fn fold_job<'s>(
 /// `job`'s state and its counts to the slot's `shown`, where the image shown is its own or none,
 /// or it has caught that image up, or it has ended; the counts uploaded at most every
 /// `UPLOAD_EVERY`, and whenever it ends. A job with no fold, refused or failed, takes the image
-/// away, so no fold's counts draw under its words.
+/// away, so no fold's counts draw under its words. One whose read failed takes away nothing that
+/// folded more, and why the last failed is said until a fold gets past where it did.
 fn publish(ctx: &egui::Context, f: &mut FoldSlot, job: &mut Job) {
     let folded: u64 = job.state.folded.iter().sum();
     let catches = match &f.shown.image {
         None => true,
         Some(image) => image.generation == job.generation || folded >= image.folded,
     };
-    let ended = job.run == Run::Ended;
+    let before = f.shown.state.folded.iter().sum();
+    match job.run {
+        Run::Unread(_) if folded < before => {
+            Arc::make_mut(&mut f.shown).state.error = job.state.error.clone();
+            return;
+        }
+        Run::Slicing if folded <= before && f.shown.state.error.is_some() => return,
+        _ => {}
+    }
+    let ended = matches!(job.run, Run::Unread(_) | Run::Ended);
     if !(catches || ended) {
         return;
     }
@@ -674,10 +713,7 @@ fn slice(rec: &Recording, job: &mut Job, gives: Vec<(Option<Given>, Fed)>) -> bo
         }
         Ok(_) => {}
         Err(Error::Cancelled) => return true,
-        Err(e) => {
-            job.state.error = Some(e.to_string());
-            job.run = Run::Ended;
-        }
+        Err(e) => job.fail(&e),
     }
     job.stand();
     false
@@ -703,7 +739,7 @@ fn start(
                 (Arc::clone(&t), Some(t))
             }
             Err(e) => {
-                job.state.error = Some(e.to_string());
+                job.fail(&e);
                 return (job, None);
             }
         },
@@ -713,11 +749,15 @@ fn start(
         job.state.refused = Some(format!("the sidecar has no [[persistence]] table {id:?}"));
         return (job, read);
     };
-    job.wholes = Some(
-        (table.traces().iter())
-            .map(|t| whole(rec, t.channel(), &job.cancel))
-            .collect(),
-    );
+    let wholes = (table.traces().iter()).map(|t| whole(rec, t.channel(), &job.cancel));
+    match wholes.collect() {
+        Ok(wholes) => job.wholes = Some(wholes),
+        Err(e) => {
+            job.table = Some(table);
+            job.fail(&e);
+            return (job, read);
+        }
+    }
     // As the web's `readingStep` over no channels: the finest of the sources' ticks.
     job.step = (0..rec.channels().len())
         .map(|c| rec.mapping(c).map_or(Ratio::ONE, |m| m.m()))
@@ -730,7 +770,7 @@ fn start(
     let decodes = match table.decodes(rec) {
         Ok(decodes) => decodes,
         Err(e) => {
-            job.state.error = Some(e.to_string());
+            job.fail(&e);
             return (job, read);
         }
     };
@@ -754,7 +794,7 @@ fn start(
         Some(SpanOf::Annotation { id }) => match named_span(rec, id) {
             Ok(span) => span,
             Err(e) => {
-                job.state.error = Some(e.to_string());
+                job.fail(&e);
                 return (job, read);
             }
         },
@@ -774,7 +814,7 @@ fn start(
             fold.give(given);
         }
         Err(e) => {
-            job.state.error = Some(e.to_string());
+            job.fail(&e);
             return (job, read);
         }
     }
@@ -788,16 +828,20 @@ fn start(
 }
 
 /// Analog or derived channel `c`'s least and greatest value over the recording; None for one of
-/// another kind, or one with no value.
-fn whole(rec: &Recording, c: usize, cancel: &AtomicBool) -> Option<ValueRange> {
-    let kind = &rec.channels().get(c)?.kind;
-    if !matches!(kind, ChannelKind::Analog | ChannelKind::Derived { .. }) {
-        return None;
+/// another kind, or one with no value or none that decodes. Err where a read failed.
+fn whole(rec: &Recording, c: usize, cancel: &AtomicBool) -> Result<Option<ValueRange>, Error> {
+    let kind = rec.channels().get(c).map(|ch| &ch.kind);
+    if !matches!(
+        kind,
+        Some(ChannelKind::Analog | ChannelKind::Derived { .. })
+    ) {
+        return Ok(None);
     }
     let over = Oversample::By(NonZeroU32::MIN);
-    let drawn = (rec.render_columns(c, 0..rec.length(), 1, over, cancel, &|_, _| {})).ok()?;
-    let Drawn::Analog { columns, .. } = drawn else {
-        return None;
+    let columns = match rec.render_columns(c, 0..rec.length(), 1, over, cancel, &|_, _| {}) {
+        Ok(Drawn::Analog { columns, .. }) => columns,
+        Err(e @ Error::Io(_)) => return Err(e),
+        _ => return Ok(None),
     };
     let finite = |v: &&f64| v.is_finite();
     let lo = (columns.min.iter())
@@ -806,12 +850,13 @@ fn whole(rec: &Recording, c: usize, cancel: &AtomicBool) -> Option<ValueRange> {
     let hi = (columns.max.iter())
         .filter(finite)
         .fold(f64::NEG_INFINITY, |a, &b| a.max(b));
-    (lo <= hi).then_some(ValueRange { lo, hi })
+    Ok((lo <= hi).then_some(ValueRange { lo, hi }))
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     use escapement_tickwave_format::decode::Footer;
     use escapement_tickwave_format::header::{
@@ -823,10 +868,12 @@ mod tests {
     use escapement_tickwave_view::scale::ValueRange;
     use escapement_tickwave_view::{MarkerQuery, Recording};
 
+    #[cfg(feature = "decode")]
+    use super::Fed;
     use super::{FoldAsk, Viewer};
     use crate::Window;
     use crate::tests::{Gate, Opens, gated};
-    use crate::viewer::Request;
+    use crate::viewer::{RETRY, Request};
 
     /// C, D, digital; A, analog. 1 ns a tick.
     const C: usize = 0;
@@ -1260,6 +1307,145 @@ mod tests {
             at(3),
             "an ended fold takes it whatever it folded"
         );
+    }
+
+    /// Waits for the viewer to have made another read that failed, holding meanwhile that the fold
+    /// says `why` and shows as much as it did. How long that took.
+    fn fails_again(viewer: &Viewer, gate: &Gate, why: &str) -> Duration {
+        let (since, failed) = (Instant::now(), gate.failed());
+        let had = viewer.folding();
+        until(viewer, |v| {
+            let f = v.folding();
+            assert_eq!(f.state.error.as_deref(), Some(why));
+            assert_eq!(f.state.folded, had.state.folded);
+            assert_eq!(f.image.is_some(), had.image.is_some());
+            gate.failed() > failed
+        });
+        since.elapsed()
+    }
+
+    /// A fold one of whose reads failed says so and starts again after the plot's wait, again and
+    /// again while it fails. Meanwhile what it had folded shows. Once it reads, it folds the whole,
+    /// each occurrence once.
+    #[test]
+    fn a_fold_whose_read_failed_starts_again_after_the_plots_wait() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let _opens = Opens(Arc::clone(&gate));
+        let viewer = opened(&ctx, 100_000, &gate, false);
+        held_after(&viewer, &gate, 2);
+        gate.fail(true);
+        gate.open();
+        until(&viewer, |v| v.folding().state.error.is_some());
+        let had = viewer.folding();
+        assert!(had.state.folded[0] > 0 && had.image.is_some());
+        for _ in 0..2 {
+            let took = fails_again(&viewer, &gate, "unreadable");
+            assert!(took.as_secs_f64() > RETRY - 0.5, "{took:?}");
+        }
+        gate.fail(false);
+        until(&viewer, |v| {
+            let s = v.folding().state;
+            assert!(s.error.is_some() || s.folded > had.state.folded);
+            s.complete
+        });
+        let f = viewer.folding();
+        assert_eq!((f.state.error, f.state.folded), (None, vec![100_000]));
+        assert_eq!(f.image.expect("an image").folded, 100_000);
+    }
+
+    /// Nor does a failed read leave an analog trace without its range: it is measured again.
+    #[test]
+    fn a_trace_whose_read_failed_is_measured_again() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let viewer = opened(&ctx, 40, &gate, false);
+        gate.fail(true);
+        viewer.fold(Some(FoldAsk {
+            table: "a".into(),
+            grid: None,
+            dashes: vec![vec![]],
+            fed: false,
+        }));
+        until(&viewer, |v| v.folding().state.error.is_some());
+        assert_eq!(viewer.folding().wholes, None);
+        gate.fail(false);
+        until(&viewer, |v| v.folding().wholes.is_some());
+        let f = viewer.folding();
+        assert_eq!(f.wholes, Some(vec![Some(ValueRange { lo: -1.5, hi: 2.0 })]));
+        assert_eq!(f.state.error, None);
+    }
+
+    /// A fold that a decode feeds starts again with what its feed gave. Where it fails before it
+    /// asks for its feed, the decode lets the feed go and feeds it from the start: each occurrence
+    /// is folded once all the same.
+    #[cfg(feature = "decode")]
+    #[test]
+    fn a_fed_fold_that_starts_again_folds_each_occurrence_once() {
+        use escapement_tickwave_view::persistence::Given;
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let file = written(40);
+        let viewer = gated(&ctx, file.clone(), &gate, false);
+        let tables = sidecar(&file, "-2ns..6ns")
+            + "\n[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+               inputs = { SWCLK = \"C\", SWDIO = \"D\" }\n\n\
+               [[persistence]]\nid = \"t\"\nanchor = \"wire/transfer\"\naround = \"-2ns..6ns\"\n\
+               traces = [{ channel = \"A\" }]\n";
+        viewer.annotate(Some((&tables, &[]))).unwrap();
+        let value = ValueRange { lo: -2.0, hi: 2.0 };
+        viewer.fold(Some(FoldAsk {
+            table: "t".into(),
+            grid: Some(Grid::new(
+                -2..6,
+                8,
+                vec![RowGrid::new(0, 3, vec![Some(value)])],
+            )),
+            fed: true,
+            ..ask(8)
+        }));
+        let post = |feed: u64, tick: i64, done: bool| {
+            let mut given = Given::default();
+            given.occurrences = vec![(0, vec![tick])];
+            (given.through, given.done) = (tick + 1, done);
+            viewer.fold_post(feed).post(Some(given), &Fed::default());
+        };
+        let feed = |v: &Viewer| v.folding().feeds.map(|f| f.feed);
+        until(&viewer, |v| feed(v).is_some());
+        let first = feed(&viewer).unwrap();
+        post(first, 5, false);
+        until(&viewer, |v| v.folding().state.folded == [1]);
+        gate.fail(true);
+        post(first, 15, true);
+        until(&viewer, |v| v.folding().state.error.is_some());
+        assert_eq!(feed(&viewer), Some(first), "its feed stays");
+        until(&viewer, |v| feed(v).is_none());
+        gate.fail(false);
+        until(&viewer, |v| feed(v).is_some());
+        // As the decode does for a feed it had let go.
+        let again = feed(&viewer).unwrap();
+        post(again, 5, false);
+        post(again, 15, true);
+        until(&viewer, |v| v.folding().state.error.is_none());
+        settle(&viewer);
+        let s = viewer.folding().state;
+        assert_eq!((s.error, s.folded, s.complete), (None, vec![2], true));
+    }
+
+    /// A file replaced under the fold says so for good: reading it again brings nothing.
+    #[test]
+    fn a_fold_whose_file_was_replaced_ends() {
+        let ctx = egui::Context::default();
+        let gate = Arc::new(Gate::default());
+        let viewer = opened(&ctx, 40, &gate, false);
+        gate.fail(true);
+        gate.replaced(true);
+        viewer.fold(Some(ask(8)));
+        until(&viewer, |v| v.folding().state.error.is_some());
+        let (since, failed) = (Instant::now(), gate.failed());
+        until(&viewer, |_| since.elapsed().as_secs_f64() > 1.25 * RETRY);
+        assert_eq!(gate.failed(), failed);
+        assert_eq!(viewer.folding().state.error.as_deref(), Some("replaced"));
     }
 
     /// The recording these tests write reads back with its three channels and its sidecar.

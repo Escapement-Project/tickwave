@@ -70,6 +70,43 @@ accurate views.
 
 **Licence: MIT OR Apache-2.0.**
 
+## Code a person can follow
+
+The user answers for the core, so has to be able to follow it, and leaves the drawing and the web to
+agents. The core is `crates/format`, `crates/view` and `crates/decode`, with `FORMAT.md`,
+`ANNOTATIONS.md` and `DECODING.md`. These rules keep it small enough to hold in one head.
+
+**A change to the core waits for the user.** Say what a caller could rely on before, what they can
+rely on now, and which one or two functions to read first. Don't merge it until the user says they
+have read it. A passing build isn't that, and neither is another agent's review. A change to what a
+document above promises is agreed with the user before the code is written.
+
+**Keep a change to the core small.** CI fails one that adds over 400 lines of code there, tests and
+moved lines left out. Move code in one change and alter it in another.
+
+**Modules depend one way.** A type, constant or helper that two modules need goes in the lower one,
+or in a module beneath both. CI fails a new loop between a core crate's modules.
+
+**A function does one thing a reader can name.** In the core, CI fails a new one over 80 lines of
+code, or a longer one that grows. Split it at its steps, and pass what a step needs. Splitting only
+to pass, into parts that make sense only together, is worse than the long function: ask instead.
+
+**Say a rule once.** Both viewers stay, and share what they can. What a recording says is worked out
+in `view` or `present`, and each viewer draws it. Ask before writing a second copy of a rule, in
+TypeScript or in Rust.
+
+**Take the simpler way, and say what the other would buy.** Don't add an option, a trait or a layer
+for a use nobody has yet. Where speed or safety needs the harder way, give the figure or the case
+that shows it.
+
+**Comments start from what a newcomer knows.** A module's first lines say what it's for, what it
+relies on and where to start reading. Explain why, and leave what the code already says.
+
+`.github/scripts/simple.py check` runs CI's check, and `.github/simple.json` lists what breaks these
+rules today. For another crate it says what is new or has grown, and passes: fix it where it's yours.
+Run `simple.py update` when either changes. Only the user agrees to add to the core's part of the
+list, with `update --accept`.
+
 ## Peers
 
 The Escapement Project session oversees the project and owns the pages that embed tickwave and the

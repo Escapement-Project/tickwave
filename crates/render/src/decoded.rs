@@ -196,8 +196,8 @@ impl Decode {
             }),
             ..DecodeOptions::default()
         };
-        let mut running =
-            Running::bind(&open, registry, &recipe, &options).map_err(Error::Decode)?;
+        let mut running = Running::bind(&open, registry, &recipe, &options)
+            .map_err(|e| Error::Decode(e.to_string()))?;
         if let Some(c) = citation {
             running.watch(c);
         }
@@ -258,7 +258,7 @@ fn settle(running: &mut Running, cancel: &AtomicBool) -> Result<(), Error> {
         if cancel.load(Ordering::Relaxed) {
             return Err(Error::View(escapement_tickwave_view::Error::Cancelled));
         }
-        let did = (running.host.step()).map_err(|e| Error::Decode(e.to_string()))?;
+        let did = (running.host.step()).map_err(|e| Error::Decode(running.unread_says(&e)))?;
         let moved = running.after_step();
         if !(did || moved) {
             return Ok(());
