@@ -28,7 +28,8 @@ place of the page's colour, in the ink that stands out on it. `--background none
 figure lies on show through, and `--face` gives a PNG its ink.
 
 A figure from `tickwave render` is shorter. An annotation sits right over the first row it's about,
-and a decoded row with nothing in the window takes only the height of its name.
+and a decoded row with nothing in the window takes only the height of its name. In a narrow figure
+the names have more room, up to two fifths of the width, so an overlaid row's key keeps its names.
 `tickwave render --annotation` draws the annotation's own label over its span. For Rust hosts,
 `Ask::annotation` takes the place of `Ask::inset`, and `Ask::paper` and `Ask::background` are new.
 

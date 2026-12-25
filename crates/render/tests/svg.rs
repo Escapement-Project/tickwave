@@ -763,7 +763,7 @@ fn the_svg_embeds_a_subset_of_each_face_it_uses() {
 #[test]
 fn a_name_wider_than_its_room_is_squeezed_into_it_or_cut() {
     use escapement_tickwave_bench::{digital_declaration, digital_file};
-    // The names column takes at most 30 % of the width: 60 px of 200, 50 of them for the name.
+    // The names column takes at most 40 % of the width: 60 px of 150, 50 of them for the name.
     let names = ["Clock", "A rather long channel name", "Twelve chars"];
     let d = digital_declaration(&names, 1_000_000_000, "test", 6);
     let lines: Vec<Vec<i64>> = (0..3)
@@ -771,7 +771,7 @@ fn a_name_wider_than_its_room_is_squeezed_into_it_or_cut() {
         .collect();
     let file = digital_file(d, &lines, 10_000);
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap());
-    let ask = Ask::new(0..10_000, vec![0, 1, 2]).width(200.0);
+    let ask = Ask::new(0..10_000, vec![0, 1, 2]).width(150.0);
     let out = svg(&rec, &ask);
     let doc = roxmltree::Document::parse(&out).unwrap();
     let shown: Vec<(String, Option<String>)> = (doc.descendants())
@@ -1048,6 +1048,65 @@ fn an_overlaid_row_names_its_traces_in_a_key_each_after_its_dashed_swatch() {
     );
 }
 
+#[test]
+fn a_key_too_wide_for_its_room_takes_that_of_the_line_samples_beside_the_marks() {
+    let labelled = |label: &str| {
+        let own = format!("{label}\nscale = \"own\"");
+        let sidecar = overlaid_sidecar().replacen("scale = \"own\"", &own, 1);
+        let rec = open_with(OVERLAID, &sidecar);
+        let ask = Ask::new(0..rec.length(), channels(&rec, &["I", "P"]));
+        (rec, ask)
+    };
+    // The names shown, how many line samples lie beside them and the marks, and how much of the
+    // width is left of the plot.
+    let drawn = |(rec, ask): (Arc<Recording>, Ask)| {
+        let out = svg(&rec, &ask);
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        let (left, _) = plot_edges(&doc);
+        let names: Vec<String> = (texts(&doc, "f-ink-2 t500").into_iter())
+            .chain(texts(&doc, "f-ink-2 t400"))
+            .filter(|t| t.1 < left && !t.0.contains('\u{a0}'))
+            .map(|t| t.0)
+            .collect();
+        let samples = (doc.descendants())
+            .filter(|n| n.has_tag_name("path"))
+            .filter(|n| (n.attribute("class")).is_some_and(|c| c.starts_with("s-overlaid")))
+            .flat_map(|n| runs(n.attribute("d").unwrap()))
+            .filter(|r| r.iter().all(|p| p.0 < left))
+            .count();
+        let across: f64 = (doc.root_element().attribute("viewBox").unwrap())
+            .split(' ')
+            .nth(2)
+            .unwrap()
+            .parse()
+            .unwrap();
+        (names, samples, left / across)
+    };
+    let at_85_mm = |label: &str| {
+        let (rec, ask) = labelled(label);
+        drawn((rec, ask.paper(85.0, 300.0)))
+    };
+    // A journal's column: every name, and a line sample beside each in the key and each mark.
+    let (names, samples, left) = at_85_mm("");
+    assert_eq!((names.join(", "), samples), ("I / P, I, P".into(), 6));
+    assert!(left < 0.41, "{left}");
+    // Narrower, the names stay, and the marks' samples go.
+    let (rec, ask) = labelled("");
+    let (names, samples, _) = drawn((rec, ask.width(270.0)));
+    assert_eq!((names.join(", "), samples), ("I / P, I, P".into(), 2));
+    // A label is squeezed for the samples, but not cut for them.
+    let (names, samples, _) = at_85_mm("label = \"Battery load\"");
+    assert_eq!(
+        (names.join(", "), samples),
+        ("Battery load, I, P".into(), 6)
+    );
+    let (names, samples, _) = at_85_mm("label = \"Load at the battery\"");
+    assert_eq!(
+        (names.join(", "), samples),
+        ("Load at the battery, I, P".into(), 2)
+    );
+}
+
 /// The y of each corner or point of the trace drawn in `class`, in device px.
 fn drawn_ys(doc: &roxmltree::Document, class: &str) -> Vec<f64> {
     (doc.descendants())
@@ -1137,9 +1196,7 @@ fn a_dashed_bands_steep_column_draws_whole_and_its_flat_columns_take_the_dash() 
     // The load's step at 10 ms is steep, whatever the dash: a rect holds it.
     let step = x(10_000);
     assert!(
-        rects
-            .iter()
-            .any(|&(a, b)| a <= step - 0.5 && b >= step + 0.5),
+        rects.iter().any(|&(a, b)| a <= step && step < b),
         "the step at {step} in a gap: {rects:?}"
     );
     // I is first: solid, its bands clipped to its data alone.
@@ -1395,7 +1452,7 @@ fn fitted_values_follow_the_window_and_mark_a_set_ranges_round_values() {
     let rec = ramps(&two_ramps()[..1], None);
     let nb = |s: &str| s.replace(' ', "\u{a0}");
     // Whole: 1 V to 2 V, out to steps of a quarter of its spread, 0.5 V.
-    let whole = Ask::new(0..250, vec![0]).width(200.0);
+    let whole = Ask::new(0..250, vec![0]).width(240.0);
     assert_eq!(mark_labels(&rec, &whole), [nb("2.0 V"), nb("1.0 V")]);
     // Fitted, the first 250 µs show 1 V to 1.25 V: inside the row's limits, so that is the range,
     // and its marks are round values a tenth of it apart, 0.05 V, the highest and lowest inside.
@@ -1403,7 +1460,7 @@ fn fitted_values_follow_the_window_and_mark_a_set_ranges_round_values() {
     assert_eq!(mark_labels(&rec, &fit), [nb("1.25 V"), nb("1.00 V")]);
     // Where the window shows nothing, the whole range stays.
     let past = Ask::new(2000..3000, vec![0])
-        .width(200.0)
+        .width(240.0)
         .values(Values::Fit);
     assert_eq!(mark_labels(&rec, &past), [nb("2.0 V"), nb("1.0 V")]);
     // Four samples, 1 V to 1.003 V: narrower than the row's limit, four resolution steps, so the
@@ -1670,9 +1727,9 @@ fn a_window_too_crowded_for_its_items_draws_each_rows_counts_instead() {
             .filter(|n| n.has_tag_name("rect") && n.attribute("fill") == Some("none"))
             .count()
     };
-    // The plot at 274 px is too narrow to draw the transfers apart, at 276 not: the plot's width,
+    // The plot at 299 px is too narrow to draw the transfers apart, at 301 not: the plot's width,
     // not the figure's or its device px, decides.
-    let (crowded, apart) = (swd_whole(274.0), swd_whole(276.0));
+    let (crowded, apart) = (swd_whole(299.0), swd_whole(301.0));
     assert_eq!(outlines(&crowded), 0);
     assert!(outlines(&apart) > 100, "{}", outlines(&apart));
     // Crowded, the counts: ink at the band's opacities.
@@ -1724,8 +1781,8 @@ fn a_transfers_parts_show_their_bits_where_every_cell_holds_one() {
 #[test]
 fn a_label_fits_where_its_shaped_width_is_at_most_its_boxs_room() {
     // "Read AP 0x0C: OK, 0x24770011" shaped in Hanken Grotesk at 12 px is 170.892 px wide at 400,
-    // as HarfBuzz shapes it, and 171.420 at 500. The transfer's box less 3 px either side: at 273
-    // px, 171.149 px, which holds it; at 272, 170.170, which holds "Read AP 0x0C: OK" alone.
+    // as HarfBuzz shapes it, and 171.420 at 500. The transfer's box less 3 px either side: at 299
+    // px, 171.149 px, which holds it; at 298, 170.170, which holds "Read AP 0x0C: OK" alone.
     let at = |width: f64| {
         let rec = open_with(
             SWD,
@@ -1746,10 +1803,10 @@ fn a_label_fits_where_its_shaped_width_is_at_most_its_boxs_room() {
             .find(|t| t.starts_with("Read AP"));
         (room, label)
     };
-    let (room, label) = at(273.0);
+    let (room, label) = at(299.0);
     assert!((room - 171.149).abs() < 1e-3, "{room}");
     assert_eq!(label.as_deref(), Some("Read AP 0x0C: OK, 0x24770011"));
-    let (room, label) = at(272.0);
+    let (room, label) = at(298.0);
     assert!((room - 170.170).abs() < 1e-3, "{room}");
     assert_eq!(label.as_deref(), Some("Read AP 0x0C: OK"));
 }

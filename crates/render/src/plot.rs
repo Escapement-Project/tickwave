@@ -47,10 +47,14 @@ pub(crate) struct Layout {
     pub height: f64,
 }
 
+/// The most of a figure's width its names column takes: the plot stays the larger part, wide enough
+/// at a paper's column for more than one time on its axis.
+const NAMES: f64 = 0.4;
+
 /// The layout at `width` of rows each `(above, height)`, the room above it and its own, `head` px
-/// kept over the first, and under them decoded tracks `tracks` high, their names column `gutter`
-/// wide at most: plot.ts's `resize` with no heads. What draws over the first row is two px under
-/// the top.
+/// kept over the first, and under them decoded tracks `tracks` high, their names column as wide as
+/// the `gutter` they need, up to `NAMES` of the width: plot.ts's `resize` with no heads, but for that
+/// limit, which a view has at 30 %. What draws over the first row is two px under the top.
 pub(crate) fn layout(
     width: f64,
     gutter: f64,
@@ -60,7 +64,7 @@ pub(crate) fn layout(
 ) -> Layout {
     let left = (gutter + 14.0)
         .max(40.0)
-        .min((width * 0.3).max(40.0))
+        .min((width * NAMES).max(40.0))
         .ceil();
     let mut top = 2.0 + if head > 0.0 { head } else { 4.0 };
     let rows = (rows.iter())
@@ -528,11 +532,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_plot_starts_past_the_widest_name_and_no_further_than_a_third_of_the_width() {
+    fn the_plot_starts_past_the_widest_name_and_no_further_than_two_fifths_of_the_width() {
         let two = [(0.0, ROW), (0.0, ROW)];
         assert_eq!(layout(960.0, 40.0, 0.0, &two, &[]).left, 54.0);
         assert_eq!(layout(960.0, 10.0, 0.0, &two, &[]).left, 40.0);
-        assert_eq!(layout(200.0, 100.0, 0.0, &two, &[]).left, 60.0);
+        assert_eq!(layout(200.0, 100.0, 0.0, &two, &[]).left, 80.0);
         let l = layout(960.0, 40.0, 0.0, &two, &[]);
         assert_eq!(
             (l.right, l.rows[0].0, l.axis_top, l.height),

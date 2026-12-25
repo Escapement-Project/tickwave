@@ -97,7 +97,6 @@ For paper, give the width in millimetres, such as a journal's column:
 
 ```sh
 tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml \
-    --channel V5 --channel V3 --channel V1 --channel EN \
     --width 85mm --background white -o rails.png
 ```
 
@@ -128,8 +127,10 @@ A sidecar's `[[overlay]]` tables draw several analog channels in one row
 ([Overlays](../../ANNOTATIONS.md#overlays)), and render draws them as the viewer does. The row's
 names column holds its label, or its channels' names, and a key of each trace's line and name. In
 the figure at the top, the rails share one scale, marked once for all three, and the load's current
-and power each keep their own, their marks stacked beside each trace's line. `--no-overlays` draws
-each channel in a row of its own instead.
+and power each keep their own, their marks stacked beside each trace's line. A figure too narrow for
+the key's names and those lines leaves out the lines beside the marks. The marks at the row's edges
+are then the first trace's, and the next trace's lie inside them. `--no-overlays` draws each channel
+in a row of its own instead.
 
 ## Decoded tracks
 

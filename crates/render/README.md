@@ -46,7 +46,9 @@ A view holds room so that nothing moves as its reader pans, and a figure, being 
 note, an annotation or a decode's alias of a decoded item, lies over the first row that shows a
 channel it's about, in as few sub-lanes as give each note there the label a view's three would. A
 decoded row takes the lanes its items use, and one with nothing in the window the height of its
-name.
+name. The names column takes what its rows need, up to two fifths of the width, where a view's stops
+at 30 %. An overlaid row without room for its key's names beside its marks draws no line samples
+beside the marks.
 
 `progress` is told, for each channel by its place in the ask, the edges or samples read so far and
 how many its window holds, while the channel is read from them. Setting the cancel flag stops the
