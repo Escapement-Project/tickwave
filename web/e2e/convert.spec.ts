@@ -818,6 +818,14 @@ test("a decoder alone on a capture is asked about before another is opened or ad
   await converted(page);
   const view = page.locator("#stage tickwave-view");
   const decoders = () => view.evaluate((v) => ((v as unknown as { decoders?: { decoder: string }[] }).decoders ?? []).map((d) => d.decoder));
+  // The worker that writes the decoder into the notes loads for the first one, and comes only once
+  // the page has asked and Save is pressed.
+  let come = () => {};
+  const held = new Promise<void>((resolve) => (come = resolve));
+  await page.route("**/tickwave-convert-worker.js", async (route) => {
+    await held;
+    await route.continue();
+  });
   const d = await addFrom(view, "clock", /^Clock$/);
   await d.locator("select").first().selectOption({ index: 1 });
   await d.getByRole("button", { name: "Save", exact: true }).click();
@@ -830,7 +838,10 @@ test("a decoder alone on a capture is asked about before another is opened or ad
     "The annotations have changes that aren't saved. Add another recording and lose them?",
   ]);
   expect(await decoders()).toEqual(["clock"]);
-  await save(page);
+  const saved = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  come();
+  await saved;
   await expect(view).not.toHaveAttribute("shaping");
   await fromPageMenu(page, "stage", "Shape again");
   await expect(view).toHaveAttribute("shaping", "");
