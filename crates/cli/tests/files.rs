@@ -603,3 +603,83 @@ fn a_command_says_what_it_replaced_and_no_more() {
         );
     }
 }
+
+/// A command told to end while it writes: it ends by that signal, as a program that does nothing
+/// about it, and leaves the old file and nothing beside it. One started with the signal ignored goes
+/// on.
+#[test]
+fn an_interrupted_command_leaves_no_unfinished_file() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(20));
+    for (signal, number, ignored) in [
+        ("INT", 2, false),
+        ("TERM", 15, false),
+        ("HUP", 1, false),
+        ("INT", 2, true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+        // An input that starts as a recording and never comes holds the command where it has begun to
+        // write its output.
+        let made = Command::new("mkfifo").arg(path("input")).status();
+        assert!(made.unwrap().success());
+        fs::write(path("out"), "the old file\n").unwrap();
+        let names = || -> Vec<String> {
+            let mut names: Vec<_> = (fs::read_dir(dir.path()).unwrap())
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        let mut run = Command::new(env!("CARGO_BIN_EXE_tickwave"));
+        run.args(["recut", &path("input"), "-o", &path("out")]);
+        // Set for each, as a test run started in the background is itself given some to ignore.
+        let set = move || {
+            for each in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                let to = match ignored && each == number {
+                    true => libc::SIG_IGN,
+                    false => libc::SIG_DFL,
+                };
+                // SAFETY: neither runs code of this program's when a signal comes.
+                unsafe { libc::signal(each, to) };
+            }
+            Ok(())
+        };
+        // SAFETY: `signal` may be called between a fork and what it runs.
+        unsafe { run.pre_exec(set) };
+        let mut run = run.spawn().unwrap();
+        let input = path("input");
+        std::thread::spawn(move || fs::write(input, escapement_tickwave_format::header::MAGIC));
+        // The check before the work makes a file and removes it: the one that stays is the output.
+        let unfinished = || names().into_iter().find(|n| n.ends_with(".partial"));
+        let mut last = None;
+        for _ in 0..500 {
+            let now = unfinished();
+            if now.is_some() && now == last {
+                break;
+            }
+            last = now;
+            pause();
+        }
+        assert!(last.is_some(), "{signal}: it began no output");
+        let send = |signal: &str| {
+            let sent = Command::new("kill")
+                .args([&format!("-{signal}"), &run.id().to_string()])
+                .status();
+            assert!(sent.unwrap().success());
+        };
+        send(signal);
+        if ignored {
+            for _ in 0..10 {
+                pause();
+            }
+            assert_eq!(unfinished(), last, "{signal}: ignored, it stops the work");
+            send("TERM");
+        }
+        let status = run.wait().unwrap();
+        let ended = if ignored { 15 } else { number };
+        assert_eq!(status.signal(), Some(ended), "{signal}: {status}");
+        assert_eq!(names(), ["input", "out"], "{signal}");
+        assert_eq!(fs::read(path("out")).unwrap(), b"the old file\n");
+    }
+}

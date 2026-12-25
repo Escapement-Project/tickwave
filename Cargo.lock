@@ -1048,6 +1048,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ctrlc"
+version = "3.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e3856ec917bc75acd6f710368fe26b352b5d274c20642d2c0a3ee620e27f818"
+dependencies = [
+ "dispatch2",
+ "nix",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "cursor-icon"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1540,6 +1551,7 @@ dependencies = [
  "axum",
  "blake3",
  "clap",
+ "ctrlc",
  "escapement-tickwave-decode",
  "escapement-tickwave-decoders",
  "escapement-tickwave-files",
@@ -1551,10 +1563,12 @@ dependencies = [
  "getrandom 0.4.3",
  "http-body-util",
  "indicatif",
+ "libc",
  "percent-encoding",
  "rust-embed",
  "serde",
  "serde_json",
+ "signal-hook",
  "tempfile",
  "tokio",
  "toml",
@@ -4595,6 +4609,16 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signal-hook"
+version = "0.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49f7447afd772ca79ad17ae0a3972a6b0df0cb4b80990fd82707593e9e012a74"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
 
 [[package]]
 name = "signal-hook-registry"

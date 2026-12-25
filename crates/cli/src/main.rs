@@ -11,6 +11,7 @@ mod decode;
 mod decoders;
 mod info;
 mod input;
+mod interrupt;
 mod merge;
 mod open;
 mod output;
@@ -926,6 +927,7 @@ fn run() -> Result<()> {
         .with(indicatif)
         .init();
     let cli = Cli::parse();
+    interrupt::watch();
     execute(cli.command, usize::from(cli.max_decoded_mib) << 20)
 }
 

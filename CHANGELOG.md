@@ -689,6 +689,9 @@ a PNG off a terminal. The other commands refuse it.
 A command whose output replaces a file says so on standard error. `tickwave repair` says it of each
 generator's file it writes beside its output too.
 
+Ctrl-C, or closing the terminal, during a conversion or any other command that writes a file no
+longer leaves a `tickwave-….partial` beside its output.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

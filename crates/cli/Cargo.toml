@@ -36,6 +36,13 @@ escapement-tickwave-render = { version = "0.3.0", path = "../render" }
 tempfile = "3.27.0"
 escapement-tickwave-present = { version = "0.3.0", path = "../present" }
 
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"
+signal-hook = "0.4.6"
+
+[target."cfg(windows)".dependencies]
+ctrlc = { version = "3.5.4", features = ["termination"] }
+
 [[bin]]
 name = "tickwave"
 path = "src/main.rs"
