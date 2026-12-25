@@ -789,7 +789,8 @@ and a line that warns starts with "Warning:". `-v` or `--verbose` puts them back
 blocks, the content id and how long it took. Standard output is as it was.
 
 Long digital channels read faster. A clock's edges take about a quarter less time in the native
-viewer and on the command line, and about a third less on a page.
+viewer and on the command line, and about a third less on a page. In the first two, samples a scope
+stored as whole numbers take about half the time.
 
 ## v0.3.0
 
