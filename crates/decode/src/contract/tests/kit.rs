@@ -2,12 +2,12 @@
 
 use crate::{
     contract::{
-        Breach, Broke, Cut, Element, StackedDecoder, Val, Why,
+        Breach, Broke, Cut, StackedDecoder, Val,
         run::{Batch, Feed, ItemRun, OnEdges, OnFrames, OnItems, Reads, Step},
         *,
     },
     host::Bound,
-    output::{FieldId, Id, KindId, LinkId, Ref, Role, SeqId, Span, Status, Tick},
+    output::{CutBy, Element, FieldId, Id, KindId, LinkId, Ref, Role, SeqId, Span, Status, Tick},
     schema::{Definition, InputId, Schema},
 };
 
@@ -47,13 +47,13 @@ pub fn wire(lines: usize, levels: u64, end: Tick, changes: Vec<(Tick, u8, bool)>
 /// How the host cuts the lines into reads.
 #[derive(Clone, Copy, Debug)]
 pub struct Ways {
-    /// The edges a turn is filled to.
+    /// The edges a read asks for.
     pub fill: usize,
     /// The most ticks the input goes on by, as one still being written does.
     pub creep: Option<Tick>,
     /// The records after which a call ends.
     pub room: usize,
-    /// Whether each turn goes to a run restored from a checkpoint taken after the one before.
+    /// Whether each read goes to a run restored from a checkpoint taken after the one before.
     pub restored: bool,
     /// The most edges a frame holds.
     pub holds: usize,
@@ -108,7 +108,7 @@ pub struct Made {
     pub start: Tick,
     pub opens: bool,
     pub inside: bool,
-    pub closes: Option<(Tick, Status, Option<Why>)>,
+    pub closes: Option<(Tick, Status, Option<CutBy>)>,
     pub fields: Vec<(FieldId, String, Option<Span>, Option<Role>)>,
     pub elements: Vec<(SeqId, Element)>,
     pub links: Vec<(LinkId, Ref)>,
@@ -380,8 +380,8 @@ fn give(fed: &mut Feed, lines: &Lines, s: &Stretch, next: &mut usize, creep: Opt
         return false;
     }
     fed.end(match s.end == lines.end {
-        true => Why::RecordingEnd,
-        false => Why::Gap,
+        true => CutBy::RecordingEnd,
+        false => CutBy::Gap,
     });
     true
 }

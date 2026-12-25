@@ -32,7 +32,8 @@ use crate::model::{Break, Gap, Grid, Sample};
 use crate::overview::{self, Column, Ladder, Pair, Settled, Unpaired};
 use crate::parts::{Part, PartRow, placed_span};
 use crate::record::{
-    self, BlockHead, Kind, MAX_BLOCK, MAX_GENERATORS, MAX_PART, MAX_WAITING_GAP_COUNT, OverviewHead,
+    self, BlockHead, Kind, MAX_BLOCK, MAX_DECLARATION, MAX_GENERATORS, MAX_PART,
+    MAX_WAITING_GAP_COUNT, OverviewHead,
 };
 use crate::samples;
 use crate::snapshot::{
@@ -226,8 +227,8 @@ pub enum WriteError {
     /// annotations, or files it can't split into parts.
     #[error("the annotation bundle: {0}")]
     Bundle(String),
-    #[error("the footer is {0} bytes, more than its u32 length holds")]
-    FooterTooLarge(usize),
+    #[error(transparent)]
+    FooterTooLarge(#[from] record::FooterTooLarge),
     #[error("the header would not read back: {0}")]
     Header(String),
     #[error("zstd: {0}")]
@@ -906,6 +907,12 @@ impl Bundling {
                 }
                 // ANNOTATIONS.md, "Checks": every provided file is included.
                 let included = included_generators(&files);
+                if included.len() > MAX_GENERATORS {
+                    return Err(WriteError::Bundle(format!(
+                        "{} generators' files, more than the {MAX_GENERATORS} a recording has",
+                        included.len()
+                    )));
+                }
                 if let Some(name) = files.iter().find_map(|(name, text)| {
                     (crate::annotations::generator_source(text).is_some()
                         && !included.contains(name))
@@ -1106,8 +1113,10 @@ pub(crate) fn bundle_payload(
     files: &BTreeMap<String, String>,
     level: i32,
 ) -> Result<Vec<u8>, WriteError> {
-    crate::bundle::bundle_payload(files, level)
-        .map_err(|e| WriteError::Zstd(std::io::Error::other(e.to_string())))
+    crate::bundle::bundle_payload(files, level).map_err(|e| match e {
+        crate::decode::DecodeError::Corrupt(why) => WriteError::Bundle(why),
+        e => WriteError::Zstd(std::io::Error::other(e.to_string())),
+    })
 }
 
 /// A generator file: its first line, then `lines` (ANNOTATIONS.md).
@@ -1376,6 +1385,12 @@ impl Writer {
         }
         let partners = groups(chans.len(), &products);
         let json = serde_json::to_vec(&declaration).expect("a declaration serialises");
+        if json.len() > MAX_DECLARATION {
+            return Err(WriteError::Declaration(format!(
+                "{} bytes, more than the {MAX_DECLARATION} one holds",
+                json.len()
+            )));
+        }
         let mut out = Vec::new();
         out.extend_from_slice(&Preamble::CURRENT.to_bytes());
         record::write(&mut out, Kind::Declaration, &[&json]);
@@ -3853,7 +3868,7 @@ pub(crate) fn footer_payload(
             table(&mut top, t);
         }
     }
-    record::footer_bytes(&json, &top, &frames).map_err(WriteError::FooterTooLarge)
+    Ok(record::footer_bytes(&json, &top, &frames)?)
 }
 
 #[cfg(test)]

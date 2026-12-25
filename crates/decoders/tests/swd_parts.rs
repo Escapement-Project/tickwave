@@ -58,12 +58,11 @@ fn decode(w: Wires, settings: &[(&str, Setting)]) -> Vec<Item> {
     let s = h
         .add(
             name("swd"),
-            swd::definition(),
+            swd::factory(),
             InputSpec::Wire {
                 source: Box::new(w),
                 local: None,
             },
-            swd::Swd::factory(64),
             settings,
             all,
         )

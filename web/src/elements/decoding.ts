@@ -10,7 +10,7 @@ import { EASE_MS, type Plot } from "../render/plot.ts";
 import { isAbort, named } from "../source.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type Shown } from "../decode/tracks.ts";
-import { sameKey, countedAt, LANE_PX, NAME_LEFT, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
+import { sameKey, countedAt, stoppedAt, LANE_PX, NAME_LEFT, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { isMergePreview } from "../merge-preview.ts";
@@ -1084,6 +1084,13 @@ export class Decoding {
     const l = this.#plot.layout;
     if (!l || x < l.plotLeft || x > l.plotRight) return null;
     return countedAt(this.#plot.decoded.answers[k] ?? null, x, (t) => this.#plot.xAt(t));
+  }
+
+  /** What a tip at `x`, in the plot, says of where track `k`'s decoder stopped, past there. */
+  stoppedAt(k: number, x: number): string | null {
+    const l = this.#plot.layout;
+    if (!l || x < l.plotLeft || x > l.plotRight) return null;
+    return stoppedAt(this.#plot.decoded.answers[k] ?? null, x, (t) => this.#plot.xAt(t));
   }
 
   /**

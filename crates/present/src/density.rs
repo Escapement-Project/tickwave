@@ -1846,7 +1846,9 @@ impl<'a, A: Iterator<Item = &'a Item>, B: Iterator<Item = &'a Item>> Iterator fo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use escapement_tickwave_decode::{KindDecl, Span, Status, Value};
+    use escapement_tickwave_decode::{
+        Cause, Draft, FieldId, KindDecl, Out, Role, Span, Status, Store, Val,
+    };
 
     /// A schema of `n` kinds, kind `k` in row `k`.
     fn rows(n: usize) -> Schema {
@@ -1855,11 +1857,28 @@ mod tests {
                 .map(|k| KindDecl::new(format!("k{k}")).with_row(k))
                 .collect(),
         )
+        .with_causes(["a cause"])
     }
 
-    /// A schema of kinds in one row, enough for every kind the tests below make.
+    /// A schema of kinds in one row, enough for every kind the tests below make, each a part of any
+    /// and with two fields a role may drive.
     fn one_row() -> Schema {
-        Schema::new((0..4).map(|k| KindDecl::new(format!("k{k}"))).collect())
+        use escapement_tickwave_decode::{FieldType, field};
+        let named: Vec<String> = (0..4).map(|k| format!("k{k}")).collect();
+        let phases = || ["first", "second"].map(|n| field(n, FieldType::Phase));
+        let kinds = named.iter().map(|n| {
+            KindDecl::new(n.clone())
+                .with_parents(named.clone())
+                .with_fields(phases().to_vec())
+        });
+        Schema::new(kinds.collect())
+            .with_roles(["probe", "target"])
+            .with_causes(["a cause"])
+    }
+
+    /// Has `store` take what `f` gives of `schema`.
+    fn give(store: &mut Store, schema: &Schema, f: impl FnOnce(&mut Out<'_>)) {
+        store.fill(schema, None, f).unwrap();
     }
 
     /// A crowded analysis's rows of summary kinds alone draw their items where few enough meet the
@@ -2698,7 +2717,6 @@ mod tests {
         few: usize,
         mut seen: impl FnMut(&Density, &BTreeMap<Id, Item>, Tick),
     ) -> (escapement_tickwave_decode::Store, Density) {
-        use escapement_tickwave_decode::{Cause, Op, Store};
         let mut rng = seed;
         let mut next = |n: u64| {
             rng ^= rng << 13;
@@ -2732,41 +2750,31 @@ mod tests {
             *first = (first.0, first.0 + 1_000_000, false, first.0 + 999_000);
         }
         let mut store = Store::with_keep(vec![keep]);
-        let mut d = Density::new(&rows(3));
+        let schema = rows(3).with_open_at_most(1 << 16);
+        let mut d = Density::new(&schema);
         d.few_at_most = few;
         let (mut opened, mut closed) = (0, vec![false; items.len()]);
         while opened < items.len() || closed.iter().any(|c| !c) {
             // Open up to the next few starts, then close everything ending before the last.
             let upto = (opened + 1 + next(60) as usize).min(items.len());
             let now = items.get(upto).map_or(i64::MAX, |i| i.0);
-            let mut ops = vec![];
-            for (k, &(start, _, _, anchor)) in items.iter().enumerate().take(upto).skip(opened) {
-                let id = Id::new(KindId((k % 3) as u16), anchor);
-                ops.push(Op::Open {
-                    id,
-                    parent: None,
-                    start,
-                });
-            }
-            opened = upto;
-            for (k, &(_, end, bad, anchor)) in items.iter().enumerate().take(opened) {
-                if !closed[k] && end <= now {
-                    let id = Id::new(KindId((k % 3) as u16), anchor);
-                    let status = if bad {
-                        Status::Incomplete(Cause(0))
-                    } else {
-                        Status::Complete
-                    };
-                    ops.push(Op::Close {
-                        cut: None,
-                        id,
-                        end,
-                        status,
-                    });
-                    closed[k] = true;
+            give(&mut store, &schema, |out| {
+                let kind = |k: usize| KindId((k % 3) as u16);
+                for (k, i) in items.iter().enumerate().take(upto).skip(opened) {
+                    out.anchored(kind(k), i.0, i.3);
                 }
-            }
-            store.apply_batch(&ops, 1 << 20).unwrap();
+                for (k, &(_, end, bad, anchor)) in items.iter().enumerate().take(upto) {
+                    if !closed[k] && end <= now {
+                        let item = out.again(Id::new(kind(k), anchor));
+                        match bad {
+                            true => item.incomplete(end, Cause(0)),
+                            false => item.close(end),
+                        };
+                        closed[k] = true;
+                    }
+                }
+            });
+            opened = upto;
             // A host's frontier can lag where the items are: no new one starts before it. At no
             // lag, the next item is anchored at the frontier itself.
             let lag = if next(3) == 0 { 0 } else { next(5_000) as i64 };
@@ -2821,7 +2829,6 @@ mod tests {
     }
 
     fn paint_of_every_item(no_lag: bool) {
-        use escapement_tickwave_decode::{FieldId, Op, Role, Store};
         let mut rng = 0xd71e_u64;
         let mut next = |n: u64| {
             rng ^= rng << 13;
@@ -2834,13 +2841,10 @@ mod tests {
             0,
             escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
         );
-        let schema = Schema::new(vec![]).with_roles(["probe", "target"]);
-        let driven = |id, field, start, end, role| Op::Set {
-            id,
-            field: FieldId(field),
-            value: Value::Phase,
-            span: Some(Span { start, end }),
-            driver: Some(Role(role)),
+        let schema = one_row().with_open_at_most(1 << 16);
+        let phase = |item: &mut Draft<'_>, field, start, end, role| {
+            let over = Span { start, end };
+            item.driven(FieldId(field), Val::Phase, over, Role(role));
         };
         // (start, end, anchor, driven when it opens, driven when it closes, with a driven part)
         let mut items = vec![];
@@ -2862,54 +2866,33 @@ mod tests {
         let mut checked = 0;
         while closed.iter().any(|c| !c) {
             now += 1 + next(20_000) as i64;
-            let mut ops = vec![];
             let upto = items.partition_point(|i| i.0 < now);
-            let opening = items.iter().enumerate().take(upto).skip(opened);
-            for (k, &(start, end, anchor, at_open, _, part)) in opening {
-                let id = Id::new(KindId(0), anchor);
-                ops.push(Op::Open {
-                    id,
-                    parent: None,
-                    start,
-                });
-                if at_open {
-                    ops.push(driven(id, 0, start, start + 5, (k % 2) as u16));
-                }
-                if part {
-                    let p = Id::new(KindId(1), start);
-                    ops.push(Op::Open {
-                        id: p,
-                        parent: Some(id),
-                        start,
-                    });
-                    ops.push(driven(p, 0, start, (start + 4).min(end), 1));
-                    ops.push(Op::Close {
-                        cut: None,
-                        id: p,
-                        end: (start + 4).min(end),
-                        status: Status::Complete,
-                    });
-                }
-            }
-            opened = upto;
-            for (&(_, end, anchor, _, at_close, _), closed) in
-                items.iter().zip(&mut closed).take(opened)
-            {
-                if !*closed && end <= now {
-                    let id = Id::new(KindId(0), anchor);
-                    if at_close {
-                        ops.push(driven(id, 1, end - 3, end, 0));
+            give(&mut store, &schema, |out| {
+                let opening = items.iter().enumerate().take(upto).skip(opened);
+                for (k, &(start, end, anchor, at_open, _, part)) in opening {
+                    let mut item = out.anchored(KindId(0), start, anchor);
+                    if at_open {
+                        phase(&mut item, 0, start, start + 5, (k % 2) as u16);
                     }
-                    ops.push(Op::Close {
-                        cut: None,
-                        id,
-                        end,
-                        status: Status::Complete,
-                    });
-                    *closed = true;
+                    if part {
+                        let mut part = item.child(KindId(1), start);
+                        phase(&mut part, 0, start, (start + 4).min(end), 1);
+                        part.close((start + 4).min(end));
+                    }
                 }
-            }
-            store.apply_batch(&ops, 1 << 20).unwrap();
+                for (i, closed) in items.iter().zip(&mut closed).take(upto) {
+                    let &(_, end, anchor, _, at_close, _) = i;
+                    if !*closed && end <= now {
+                        let mut item = out.again(Id::new(KindId(0), anchor));
+                        if at_close {
+                            phase(&mut item, 1, end - 3, end, 0);
+                        }
+                        item.close(end);
+                        *closed = true;
+                    }
+                }
+            });
+            opened = upto;
             // At no lag, a short item still open is counted, and closes after later ones are.
             let lag = if no_lag && next(3) == 0 {
                 0
@@ -2951,41 +2934,27 @@ mod tests {
     /// that meets it finds it, though the item before it starts past the window.
     #[test]
     fn a_driven_item_anchored_past_a_later_ones_start_is_found() {
-        use escapement_tickwave_decode::{FieldId, Op, Role, Store};
         let map = Mapping::new(
             0,
             0,
             escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
         );
-        let schema = Schema::new(vec![]).with_roles(["probe"]);
+        let schema = one_row();
         let mut store = Store::with_keep(vec![all()]);
         // (start, end, anchor, driven): the first over 0..60 anchored at 50, the second over
         // 20..30 anchored at 21, then a thousand short ones so both count as short.
         let mut items = vec![(0, 60, 50, true), (20, 30, 21, true)];
         items
             .extend((0..1_000).map(|k| (1_000 + 100 * k, 1_010 + 100 * k, 1_000 + 100 * k, false)));
-        for (start, end, anchor, driven) in items {
-            let id = Id::new(KindId(0), anchor);
-            let mut ops = vec![Op::Open {
-                id,
-                parent: None,
-                start,
-            }];
-            ops.extend(driven.then_some(Op::Set {
-                id,
-                field: FieldId(0),
-                value: Value::Phase,
-                span: Some(Span { start, end }),
-                driver: Some(Role(0)),
-            }));
-            ops.push(Op::Close {
-                cut: None,
-                id,
-                end,
-                status: Status::Complete,
-            });
-            store.apply_batch(&ops, 8).unwrap();
-        }
+        give(&mut store, &schema, |out| {
+            for (start, end, anchor, driven) in items {
+                let mut item = out.anchored(KindId(0), start, anchor);
+                if driven {
+                    item.driven(FieldId(0), Val::Phase, Span { start, end }, Role(0));
+                }
+                item.close(end);
+            }
+        });
         let d = Density::of(&one_row(), store.items(), &map, condition);
         assert_eq!(d.driving.len(), 2, "both driven items are short");
         let w = 0..10;
@@ -3292,38 +3261,17 @@ mod tests {
 
     #[test]
     fn exact_window_an_open_item_beside_a_short_one_keeps_boxes() {
-        use escapement_tickwave_decode::{Op, Store};
         let schema = Schema::new(vec![
             KindDecl::new("item"),
             KindDecl::new("summary").as_summary().with_row(1),
         ]);
         for (kind, anchor) in [(0, 30), (0, 300), (1, 30)] {
             let mut store = Store::with_keep(vec![all()]);
-            let id = Id::new(KindId(0), 10);
             let long = Id::new(KindId(kind), anchor);
-            store
-                .apply_batch(
-                    &[
-                        Op::Open {
-                            id,
-                            parent: None,
-                            start: 10,
-                        },
-                        Op::Close {
-                            cut: None,
-                            id,
-                            end: 11,
-                            status: Status::Complete,
-                        },
-                        Op::Open {
-                            id: long,
-                            parent: None,
-                            start: 30,
-                        },
-                    ],
-                    8,
-                )
-                .unwrap();
+            give(&mut store, &schema, |out| {
+                out.item(KindId(0), 10).close(11);
+                out.anchored(long.kind, 30, long.anchor);
+            });
             let mut d = Density::within(&schema, &(0..200));
             d.grow(store.items(), &Mapping::IDENTITY, condition, 200);
             d.note_open(store.items(), &Mapping::IDENTITY, 200);
@@ -3331,17 +3279,9 @@ mod tests {
             assert!(d.crowded(&(201..240), 10.));
             assert!(d.crowded(&(0..100), 2.));
             assert_eq!(d.crowded(&(0..100), 10.), kind == 1);
-            store
-                .apply_batch(
-                    &[Op::Close {
-                        cut: None,
-                        id: long,
-                        end: anchor + 1,
-                        status: Status::Complete,
-                    }],
-                    8,
-                )
-                .unwrap();
+            give(&mut store, &schema, |out| {
+                out.again(long).close(anchor + 1);
+            });
             d.grow(store.items(), &Mapping::IDENTITY, condition, 400);
             d.note_open(store.items(), &Mapping::IDENTITY, 400);
             assert!(d.crowded(&(0..10_000), 10.));
@@ -3350,7 +3290,6 @@ mod tests {
 
     #[test]
     fn the_cut_between_short_and_long_rises_as_long_items_become_common() {
-        use escapement_tickwave_decode::{Op, Store};
         let map = Mapping::new(
             0,
             0,
@@ -3358,21 +3297,9 @@ mod tests {
         );
         let mut store = Store::with_keep(vec![all()]);
         let put = |store: &mut Store, k: i64, len: i64| {
-            let (id, start) = (Id::new(KindId(0), k * 100), k * 100);
-            let ops = [
-                Op::Open {
-                    id,
-                    parent: None,
-                    start,
-                },
-                Op::Close {
-                    cut: None,
-                    id,
-                    end: start + len,
-                    status: Status::Complete,
-                },
-            ];
-            store.apply_batch(&ops, 8).unwrap();
+            give(store, &one_row(), |out| {
+                out.item(KindId(0), k * 100).close(k * 100 + len);
+            });
         };
         // A few items 3,000 ticks long among short ones: held apart.
         for k in 0..25 {
@@ -3405,26 +3332,13 @@ mod tests {
     /// a window finds every item it meets on the axis.
     #[test]
     fn a_density_finds_what_a_window_meets_on_a_timeline_that_is_not_the_axis() {
-        use escapement_tickwave_decode::{Op, Store};
         use escapement_tickwave_view::format::model::Ratio;
         let mut store = Store::with_keep(vec![all()]);
-        for k in 0..1_000 {
-            let (id, start) = (Id::new(KindId(0), k * 100), k * 100);
-            let ops = [
-                Op::Open {
-                    id,
-                    parent: None,
-                    start,
-                },
-                Op::Close {
-                    cut: None,
-                    id,
-                    end: start + 40,
-                    status: Status::Complete,
-                },
-            ];
-            store.apply_batch(&ops, 8).unwrap();
-        }
+        give(&mut store, &one_row(), |out| {
+            for start in (0..100_000).step_by(100) {
+                out.item(KindId(0), start).close(start + 40);
+            }
+        });
         let m = |n| Ratio::integer(n).unwrap();
         for map in [
             Mapping::new(1_000_000, 0, m(1)),
@@ -3468,32 +3382,21 @@ mod tests {
                 start: Tick::MIN,
                 end: Tick::MAX,
             };
-            let mut store = escapement_tickwave_decode::Store::with_keep(vec![all]);
+            let mut store = Store::with_keep(vec![all]);
             for _ in 0..5_000 {
                 let start = origin + next(4_000_000) as i64;
                 let id = Id::new(KindId(next(2) as u16), start);
                 if store.items().contains_key(&id) {
                     continue;
                 }
-                let status = match next(5) {
-                    0 => Status::Incomplete(escapement_tickwave_decode::Cause(0)),
-                    _ => Status::Complete,
-                };
-                let end = start + 1 + next(1000) as i64;
-                let ops = [
-                    escapement_tickwave_decode::Op::Open {
-                        id,
-                        parent: None,
-                        start,
-                    },
-                    escapement_tickwave_decode::Op::Close {
-                        cut: None,
-                        id,
-                        end,
-                        status,
-                    },
-                ];
-                store.apply_batch(&ops, 8).unwrap();
+                let (bad, end) = (next(5) == 0, start + 1 + next(1000) as i64);
+                give(&mut store, &one_row(), |out| {
+                    let item = out.item(id.kind, start);
+                    match bad {
+                        true => item.incomplete(end, Cause(0)),
+                        false => item.close(end),
+                    };
+                });
             }
             let d = Density::of(&one_row(), store.items(), &map, condition);
             for _ in 0..400 {
@@ -3513,54 +3416,23 @@ mod tests {
     /// each with four parts of 15 ticks inside it, every third transfer's last part closing
     /// incomplete.
     fn transfers(n: i64, parts: bool) -> BTreeMap<Id, Item> {
-        use escapement_tickwave_decode::{Cause, FieldId, Op, Role, Store};
         let mut store = Store::with_keep(vec![all()]);
         for k in 0..n {
             let start = 100 * k;
-            let id = Id::new(KindId(0), start);
-            let mut ops = vec![
-                Op::Open {
-                    id,
-                    parent: None,
-                    start,
-                },
-                Op::Set {
-                    id,
-                    field: FieldId(0),
-                    value: Value::Phase,
-                    span: Some(Span {
-                        start,
-                        end: start + 40,
-                    }),
-                    driver: Some(Role(0)),
-                },
-            ];
-            for j in (0..4).filter(|_| parts) {
-                let at = start + 20 * j;
-                let part = Id::new(KindId(1), at);
-                let status = match (j, k % 3) {
-                    (3, 0) => Status::Incomplete(Cause(0)),
-                    _ => Status::Complete,
-                };
-                ops.push(Op::Open {
-                    id: part,
-                    parent: Some(id),
-                    start: at,
-                });
-                ops.push(Op::Close {
-                    cut: None,
-                    id: part,
-                    end: at + 15,
-                    status,
-                });
-            }
-            ops.push(Op::Close {
-                cut: None,
-                id,
-                end: start + 80,
-                status: Status::Complete,
+            give(&mut store, &one_row(), |out| {
+                let mut item = out.item(KindId(0), start);
+                let end = start + 40;
+                item.driven(FieldId(0), Val::Phase, Span { start, end }, Role(0));
+                for j in (0..4).filter(|_| parts) {
+                    let at = start + 20 * j;
+                    let part = item.child(KindId(1), at);
+                    match (j, k % 3) {
+                        (3, 0) => part.incomplete(at + 15, Cause(0)),
+                        _ => part.close(at + 15),
+                    };
+                }
+                item.close(start + 80);
             });
-            store.apply_batch(&ops, 8).unwrap();
         }
         store.items().clone()
     }

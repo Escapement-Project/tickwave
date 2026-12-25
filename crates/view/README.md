@@ -168,7 +168,8 @@ the recording as it was then. It blocks while it reads, so a host calls it from 
 period runs across a gap: `source_gap_ends` gives the ends of a channel's gaps in a span, each where
 its level is known again, which `PeriodCounter::gap` takes with the edges, and `periods` gives the
 gaps a span meets. `source_edges` gives a span's edges with those ends, as `readouts::period_stats`
-and `readouts::measure_reading` take them.
+and `readouts::measure_reading` take them, and `source_edges_along` those of a span of the channel's
+source's own timeline, as a decoded item's is.
 
 `Recording::query` answers a `Query`: a window in ticks, its columns, the channels drawn, the
 statistics and the markers. Build it with `Query::new(window, columns)` and set the rest, the

@@ -4,16 +4,9 @@ mod common;
 
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, Decimal, Host, InputSpec, Item, Measure, Setting, Span, Status, Tick, Time, name,
+    AnalysisId, Decimal, Host, Item, Measure, Setting, Source, Span, Status, Tick, Time,
 };
 use escapement_tickwave_decoders::clock;
-
-fn all() -> Vec<Span> {
-    vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]
-}
 
 /// A clock rising at each of `rises` and falling a tick later.
 fn line(rises: &[Tick]) -> Wires {
@@ -47,30 +40,24 @@ fn bursts(spec: &[(usize, Tick)], gap: Tick) -> Vec<Tick> {
     rises
 }
 
-/// The clock on `w`, reading windows of `window` ticks, run to the end.
-fn run_reading(w: Wires, settings: &[(&str, Setting)], window: Tick) -> (Host, AnalysisId) {
+/// The clock on `source`, not run yet.
+fn clock_on(source: impl Source + 'static, settings: &[(&str, Setting)]) -> (Host, AnalysisId) {
     let mut h = Host::default();
-    let source = InputSpec::Wire {
-        source: Box::new(w),
-        local: None,
-    };
-    let factory = clock::Clock::factory(window);
-    let a = h.add(
-        name("clock"),
-        clock::definition(),
-        source,
-        factory,
-        settings,
-        all(),
-    );
-    let a = a.unwrap();
+    let (factory, input) = (clock::factory(), wire(source, None));
+    let a = add(&mut h, "clock", factory, input, settings);
+    (h, a)
+}
+
+fn run_on(source: impl Source + 'static, settings: &[(&str, Setting)]) -> (Host, AnalysisId) {
+    let (mut h, a) = clock_on(source, settings);
     h.run_until(|_| false).unwrap();
+    assert_eq!((h.stopped(a), h.left_open(a).1), (None, 0));
     fits_its_rows(&h, a);
     (h, a)
 }
 
 fn run(rises: &[Tick], settings: &[(&str, Setting)]) -> (Host, AnalysisId) {
-    run_reading(line(rises), settings, 1 << 20)
+    run_on(line(rises), settings)
 }
 
 fn of(h: &Host, a: AnalysisId, kind: escapement_tickwave_decode::KindId) -> Vec<Item> {
@@ -204,6 +191,10 @@ fn an_example_is_the_first_run_of_32_periods_within_twice_the_median_up_to_64() 
         (ex[0].start, ex[0].end),
         (rises[second], Some(rises[second + 30] + 1))
     );
+    // Of two bursts as long, the first.
+    let rises = bursts(&[(30, 33), (30, 33)], GAP);
+    let (h, a) = run(&rises, &[]);
+    assert_eq!(of(&h, a, clock::EXAMPLE)[0].start, rises[0]);
 }
 
 #[test]
@@ -222,6 +213,12 @@ fn a_group_has_an_example_once_it_holds_the_share_setting_of_the_sessions_period
     assert_eq!(examples(3), (label, 1));
     assert_eq!(examples(0).1, 2);
     // The label names the four largest groups of at least 1%.
+    let rises = bursts(&[(792, 33), (8, 53)], GAP);
+    let (h, a) = run(&rises, &[]);
+    assert_eq!(
+        headings(&h, a, clock::SESSION),
+        ["Bursts at 33 ns 99%, 53 ns 1% of the periods"]
+    );
     let rises = bursts(&[(800, 33), (8, 53)], GAP);
     let (h, a) = run(&rises, &[]);
     assert_eq!(
@@ -305,7 +302,7 @@ fn lost_input_closes_its_session_incomplete() {
         start: cut,
         end: cut + 200,
     }];
-    let (h, a) = run_reading(w, &[], 1 << 20);
+    let (h, a) = run_on(w, &[]);
     let s = of(&h, a, clock::SESSION);
     assert_eq!(s.len(), 2);
     assert_eq!(s[0].status, Some(Status::Incomplete(clock::GAP_CUT)));
@@ -318,16 +315,16 @@ fn lost_input_closes_its_session_incomplete() {
 }
 
 #[test]
-fn window_size_does_not_change_its_items() {
+fn reads_of_a_few_ticks_do_not_change_its_items() {
     let rises = bursts(&[(40, 33), (12, 53), (70, 20), (7, 20), (9, 33)], GAP);
-    let items = |window: Tick| {
-        let (h, a) = run_reading(line(&rises), &[], window);
-        let v: Vec<Item> = h.store(a).items().values().cloned().collect();
-        format!("{v:?}")
+    let items = |most| {
+        let of = line(&rises);
+        let (h, a) = run_on(Few { of, most }, &[]);
+        all_items(&h, &[a])
     };
-    let want = items(1 << 20);
-    for window in [7, 100, 5000] {
-        assert_eq!(items(window), want, "window {window}");
+    let want = items(usize::MAX);
+    for most in [1, 7, 100] {
+        assert_eq!(items(most), want, "{most} ticks a read");
     }
 }
 
@@ -340,7 +337,7 @@ fn a_session_holds_at_most_4096_groups() {
         ("share", Setting::Int(0)),
         ("gap", Setting::Time(Time::ms(1))),
     ];
-    let (h, a) = run_reading(line(&bursts(&spec, 2_000_000)), &settings, 1 << 30);
+    let (h, a) = run_on(line(&bursts(&spec, 2_000_000)), &settings);
     assert_eq!(of(&h, a, clock::EXAMPLE).len(), 4096, "the last joins none");
 }
 
@@ -360,7 +357,7 @@ fn a_session_counts_at_most_65536_period_lengths_together() {
         ("share", Setting::Int(0)),
         ("gap", Setting::Time(Time::ms(1))),
     ];
-    let (h, a) = run_reading(line(&rises), &settings, 1 << 30);
+    let (h, a) = run_on(line(&rises), &settings);
     let ex = headings(&h, a, clock::EXAMPLE);
     assert_eq!(ex.len(), 4096);
     // Lengths as common as each other: counted in pairs from the shortest, 20 and 21 ns as 21,
@@ -384,7 +381,7 @@ fn a_session_counts_at_most_65536_period_lengths_together() {
 #[test]
 fn an_example_is_looked_for_among_a_bursts_first_4096_periods() {
     // Runs of 31 periods at 33 ns, each ended by one of 200, for 4,128 periods; then 100 at 33.
-    // The first run of 32 starts past the burst's first 4,096 periods, so the example is the
+    // The first run of 32 ends past the burst's first 4,096 rises, so the example is the
     // burst's first 64.
     let mut rises = vec![100];
     for k in 0..4228 {
@@ -397,6 +394,51 @@ fn an_example_is_looked_for_among_a_bursts_first_4096_periods() {
     assert_eq!((ex[0].start, ex[0].end), (rises[0], Some(rises[64] + 1)));
 }
 
+/// The example of one burst of `periods`: how many of them come before it, and how many it holds.
+fn example_of(periods: &[Tick]) -> (usize, usize) {
+    let mut rises = vec![100];
+    for p in periods {
+        rises.push(rises.last().unwrap() + p);
+    }
+    let (h, a) = run(&rises, &[]);
+    let ex = of(&h, a, clock::EXAMPLE);
+    assert_eq!(ex.len(), 1);
+    let at = |t: Tick| rises.iter().position(|&r| r == t).unwrap();
+    let first = at(ex[0].start);
+    (first, at(ex[0].end.unwrap() - 1) - first)
+}
+
+/// A run is 32 periods or more of at most twice the median. Where a burst has none, its example is
+/// its first periods.
+#[test]
+fn a_run_is_32_periods_each_at_most_twice_the_median() {
+    let burst = |n: usize, odd: Tick| {
+        let mut run = vec![33; n];
+        run[n / 2] = odd;
+        [&[100; 5][..], &run, &[100]].concat()
+    };
+    assert_eq!(example_of(&burst(32, 33)), (5, 32));
+    assert_eq!(example_of(&burst(31, 33)), (0, 37));
+    assert_eq!(example_of(&burst(32, 66)), (5, 32));
+    assert_eq!(example_of(&burst(32, 67)), (0, 38));
+}
+
+/// A run that ends at a burst's rise 4,096 is found, and one that ends at the next isn't.
+#[test]
+fn a_run_ends_within_a_bursts_first_4096_rises() {
+    let burst = |before: usize| {
+        let mut periods: Vec<Tick> = (0..before)
+            .map(|k| if k % 32 == 31 { 200 } else { 33 })
+            .collect();
+        periods[before - 1] = 200;
+        periods.extend([33; 32]);
+        periods.push(200);
+        periods
+    };
+    assert_eq!(example_of(&burst(4095 - 32)), (4095 - 32, 32));
+    assert_eq!(example_of(&burst(4096 - 32)), (0, 64));
+}
+
 #[test]
 fn a_burst_counts_at_most_65536_period_lengths() {
     // One burst: 65,536 periods each a different length from 70,000 ns, then 70,000 from 3 ns.
@@ -407,7 +449,7 @@ fn a_burst_counts_at_most_65536_period_lengths() {
         rises.push(rises.last().unwrap() + p);
     }
     let settings = [("gap", Setting::Time(Time::ms(1)))];
-    let (h, a) = run_reading(line(&rises), &settings, 1 << 30);
+    let (h, a) = run_on(line(&rises), &settings);
     assert_eq!(
         headings(&h, a, clock::EXAMPLE),
         ["Bursts at 70000 ns: 70000 ns 52%, 70002 ns 0%, 135535 ns 0% of their 135,536 periods"]
@@ -551,42 +593,6 @@ fn a_median_of_half_a_tick_is_written_rounded_up() {
     );
 }
 
-/// The clock on `w` with `settings`, reading windows of `window` ticks, swapped every `every`th
-/// turn for one restored from its state where `every` is given.
-fn swapped(
-    w: Wires,
-    settings: &[(&str, Setting)],
-    window: Tick,
-    every: Option<usize>,
-) -> (Host, AnalysisId, Written) {
-    let written = Written::default();
-    let factory = match every {
-        Some(n) => swapping(
-            clock::Clock::factory(window),
-            clock::Clock::restorer(window),
-            n,
-            &written,
-        ),
-        None => clock::Clock::factory(window),
-    };
-    let mut h = Host::default();
-    let source = InputSpec::Wire {
-        source: Box::new(w),
-        local: None,
-    };
-    let a = (h.add(
-        name("clock"),
-        clock::definition(),
-        source,
-        factory,
-        settings,
-        all(),
-    ))
-    .unwrap();
-    h.run_until(|_| false).unwrap();
-    (h, a, written)
-}
-
 /// Two sessions 300 µs apart, past `PAUSE`, each with bursts in several groups and one long
 /// enough to count its periods in a batch.
 fn two_sessions() -> Wires {
@@ -605,47 +611,47 @@ fn pause() -> (&'static str, Setting) {
     ("pause", Setting::Time(Time::us(100)))
 }
 
-/// Windows of a few ticks end turns mid-burst, among the periods a burst holds to count, and
-/// between sessions.
+/// Reads of a few ticks end steps mid-burst, among the periods a burst holds to count, and between
+/// sessions.
 #[test]
-fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
+fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
     let w = two_sessions();
     let ns = |t: u64| Setting::Time(Time::ns(t));
-    let set = [
+    for settings in [
         vec![pause()],
         vec![pause(), ("gap", ns(1_000)), ("share", Setting::Int(10))],
-    ];
-    let cases = [
-        (0, 37, 1),
-        (0, 1000, 1),
-        (0, 1000, 7),
-        (0, 1 << 30, 1),
-        (1, 1000, 1),
-        (1, 1000, 7),
-    ];
-    for (s, window, every) in cases {
-        let settings = &set[s];
-        {
-            let (want, a, _) = swapped(w.clone(), settings, window, None);
-            let (got, _, written) = swapped(w.clone(), settings, window, Some(every));
-            let case = format!("windows of {window}, every {every}, {settings:?}");
-            assert_eq!(got.store(a).counts, want.store(a).counts, "{case}");
-            assert_eq!(of(&want, a, clock::SESSION).len(), 2, "{case}");
-            assert!(!written.lock().unwrap().is_empty(), "{case}");
+    ] {
+        let (want, a) = run_on(w.clone(), &settings);
+        assert_eq!(of(&want, a, clock::SESSION).len(), 2);
+        for (most, every) in [(3, 1), (50, 1), (50, 7), (256, 1)] {
+            let few = Few {
+                of: w.clone(),
+                most,
+            };
+            let (mut got, a) = clock_on(few, &settings);
+            let written = run_restored(&mut got, a, every);
+            let case = format!("{most} ticks a read, every {every}, {settings:?}");
+            assert_eq!(all_items(&got, &[a]), all_items(&want, &[a]), "{case}");
+            assert!(written[0].len() > 4, "{case}: {}", written[0].len());
         }
     }
 }
 
 #[test]
 fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
-    let (h, a, written) = swapped(two_sessions(), &[pause()], 1000, Some(1));
-    let written = written.lock().unwrap();
-    refuses_broken_states(&clock::Clock::restorer(1000), h.settings(a), &written);
+    let few = Few {
+        of: two_sessions(),
+        most: 50,
+    };
+    let (mut h, a) = clock_on(few, &[pause()]);
+    let written = run_restored(&mut h, a, 1);
+    let restorer = clock::factory();
+    refuses_broken_states(&restorer, h.settings(a), &written[0]);
 }
 
 #[test]
 fn only_a_proven_pause_before_loss_or_eof_ends_a_clock_session() {
-    use escapement_tickwave_decode::Cut::*;
+    use escapement_tickwave_decode::CutBy::*;
     let rises = bursts(&[(10, 33)], 0);
     for boundary in [Gap, RecordingEnd] {
         for tail in [9999, 10000, 10001] {
@@ -659,7 +665,10 @@ fn only_a_proven_pause_before_loss_or_eof_ends_a_clock_session() {
                     end: w.end,
                 });
             }
-            let (h, a) = run_reading(w, &[("pause", Setting::Time(Time::us(10)))], 128);
+            let (h, a) = run_on(
+                Few { of: w, most: 3 },
+                &[("pause", Setting::Time(Time::us(10)))],
+            );
             let session = of(&h, a, clock::SESSION);
             assert_eq!(session.len(), 1);
             let proven = tail > 10000;

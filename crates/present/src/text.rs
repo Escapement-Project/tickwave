@@ -129,18 +129,15 @@ pub fn when(map: &Mapping, timebase: Ratio, start: Tick, end: Option<Tick>) -> S
     }
 }
 
-/// The note on an item, or an analysis, whose chain has a decoder older than contract 1.2: it may
-/// give a recording boundary as an item's end. Held to testdata/view/ends.json.
-pub const LEGACY_ENDS: &str = "This decoder may use a recording boundary as an item's end.";
-
-/// What a reader is told of an item's end that boundary `cut` kept out of the recording. Held to
+/// What a reader is told of an item's end where `cut` kept its decoder from seeing it. Held to
 /// testdata/view/ends.json.
-pub fn cut_label(cut: escapement_tickwave_decode::Cut) -> &'static str {
+pub fn cut_label(cut: escapement_tickwave_decode::CutBy) -> &'static str {
     match cut {
-        escapement_tickwave_decode::Cut::Gap => "end not recorded (gap)",
-        escapement_tickwave_decode::Cut::RecordingEnd => "end not recorded (recording ended)",
-        // A boundary of a later kind: its end is still not recorded.
-        _ => "end not recorded",
+        escapement_tickwave_decode::CutBy::Gap => "end not recorded (gap)",
+        escapement_tickwave_decode::CutBy::RecordingEnd => "end not recorded (recording ended)",
+        escapement_tickwave_decode::CutBy::TooDense => "end not decoded (too many edges)",
+        // One of a later kind: its end is still not known.
+        _ => "end not known",
     }
 }
 
@@ -316,7 +313,7 @@ pub fn link_role<'s>(schema: &'s Schema, item: &Item, link: LinkId) -> &'s str {
 mod tests {
     use super::*;
     use escapement_tickwave_decode::{
-        Cause, Cut, FieldDecl, FieldId, FieldType, KindDecl, Need, Reason, Span,
+        Cause, CutBy, FieldDecl, FieldId, FieldType, KindDecl, Need, Reason, Span,
     };
 
     /// The words for an end the recording doesn't hold are testdata/view/ends.json's, which the
@@ -333,12 +330,11 @@ mod tests {
                 let words = match row["fn"].as_str().unwrap() {
                     "cut_label" => {
                         let code = row["args"]["cut"].as_str().unwrap();
-                        let cut = [Cut::Gap, Cut::RecordingEnd]
+                        let cut = [CutBy::Gap, CutBy::RecordingEnd, CutBy::TooDense]
                             .into_iter()
                             .find(|c| c.code() == code);
                         cut_label(cut.unwrap_or_else(|| panic!("[{i}]: no cut {code}")))
                     }
-                    "legacy_ends" => LEGACY_ENDS,
                     other => panic!("[{i}]: ends.json has no {other}"),
                 };
                 assert_eq!(words, row["expect"], "[{i}]");

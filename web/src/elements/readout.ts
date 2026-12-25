@@ -3,7 +3,7 @@
 // periods of the channel it measures, and where a span holds gaps, how many. Each line is read
 // from the recording; one overtaken by the next says nothing more.
 
-import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatRate, formatSourceInterval, formatValue, periodStats, type PeriodStats } from "../readouts.ts";
+import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatDifference, formatInterval, formatRate, formatSourceInterval, formatValue, periodStats, type PeriodStats } from "../readouts.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type PulseFigures } from "../probe.ts";
 import type { Plot } from "../render/plot.ts";
@@ -81,6 +81,20 @@ export async function gapsIn(l: Pick<Loaded, "info" | "source">, index: number, 
   const listed = (await l.source.overview(index, from, to, Number.MAX_SAFE_INTEGER))?.listed ?? (await l.source.edges(index, from, to)).listed;
   const s = spanned(c, listed);
   return s.kind === "digital" ? gapsMeeting(s.gaps, from, to) : 0;
+}
+
+/** The value of analog channel `index` a cursor at `tick` reads: the sample's whose time holds it, the
+ * last where several share a tick; null where none does. */
+export async function valueAt(l: Pick<Loaded, "info" | "source">, index: number, tick: number): Promise<number | null> {
+  const c = l.info.channels[index];
+  // A channel whose breaks are in pages is placed by those an answer at the tick carries.
+  const cc = c.kind === "analog" && c.paged ? spanned(c, (await l.source.samples(index, tick, tick + 1)).listed) : c;
+  if (cc.kind !== "analog") return null;
+  const i = sampleHolding(cc, tick);
+  if (i === null) return null;
+  const from = channelSampleTick(cc, i);
+  const s = await l.source.samples(index, from, from + 1);
+  return s.values[i - s.first] ?? null;
 }
 
 /** A span's gaps as a readout says them, so neither its edge counts nor its periods read as
@@ -361,16 +375,7 @@ export class Readout {
     for (const t of this.#host.plot.drawn) {
       const c = t.channel;
       if (c.kind !== "analog") continue;
-      const at = async (tick: number) => {
-        // A channel whose breaks are in pages is placed by those an answer at the tick carries.
-        const cc = c.paged ? spanned(c, (await l.source.samples(t.index, tick, tick + 1)).listed) : c;
-        if (cc.kind !== "analog") return null;
-        const i = sampleHolding(cc, tick);
-        if (i === null) return null;
-        const from = channelSampleTick(cc, i);
-        const s = await l.source.samples(t.index, from, from + 1);
-        return s.values.length > 0 ? s.values[0] : null;
-      };
+      const at = (tick: number) => valueAt(l, t.index, tick);
       let values: (number | null)[];
       try {
         values = await Promise.all([at(a), b !== null ? at(b) : null]);
@@ -385,7 +390,8 @@ export class Readout {
       parts.push(item("A", figure(values[0])));
       if (b !== null) {
         parts.push(item("B", figure(values[1])));
-        if (values[0] !== null && values[1] !== null) parts.push(item("Δ", figure(values[1] - values[0])));
+        const [x, y] = values;
+        if (x !== null && y !== null) parts.push(item("Δ", Number.isFinite(x) && Number.isFinite(y) ? formatDifference(x, y, c.resolution, c.unit, c.significant) : "–"));
       }
       // Where the recording gives its values no unit, its line says so rather than leave it out.
       if (c.unit === "") parts.push(NO_UNIT);
@@ -414,13 +420,14 @@ export class Readout {
       line(...parts);
     }
     if (b === null) return true;
-    // Each digital channel's periods between the cursors, as the selection's readout gives one's.
+    // Each digital channel's periods between the cursors, as the selection's readout gives one's, but
+    // for a period that ends on the later cursor, which a selection's end leaves out.
     const digital = this.#host.plot.drawn.filter((t) => t.channel.kind === "digital");
     const [from, to] = a <= b ? [a, b] : [b, a];
     let stats: (PeriodStats | null)[];
     let gaps: number[];
     try {
-      [stats, gaps] = await Promise.all([Promise.all(digital.map((t) => periodsOf(l, t.index, from, to))), Promise.all(digital.map((t) => gapsIn(l, t.index, from, to)))]);
+      [stats, gaps] = await Promise.all([Promise.all(digital.map((t) => periodsOf(l, t.index, from, to + 1))), Promise.all(digital.map((t) => gapsIn(l, t.index, from, to)))]);
     } catch (e) {
       failed(e);
       return false;

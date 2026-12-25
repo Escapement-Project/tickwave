@@ -120,7 +120,6 @@ fn until(h: &mut Harness<'static, Fed>, what: &str, done: impl Fn(&Folded) -> bo
 /// SWD's transfers in the recording, from a host of its own that keeps every item, run to the
 /// end: each one's citation, start and end.
 fn transfers() -> Vec<(String, i64, i64)> {
-    use escapement_tickwave_decode::recipe;
     use escapement_tickwave_decode::{HostOptions, Span, Tick};
     let bytes: Arc<[u8]> = wires(false).into();
     let rec = Arc::new(Recording::open(Arc::new(bytes), Cache::new(16 << 20)).unwrap());
@@ -128,9 +127,8 @@ fn transfers() -> Vec<(String, i64, i64)> {
         start: Tick::MIN,
         end: Tick::MAX,
     }];
-    let window = recipe::window(&rec);
     let bound = (Recipe::parse(RECIPE).unwrap())
-        .bind(&registry(), &rec, window, &all, HostOptions::default())
+        .bind(&registry(), &rec, &all, HostOptions::default())
         .unwrap();
     let (mut h, a) = (bound.host, bound.analyses[0].id);
     h.run_until(|_| false).unwrap();
