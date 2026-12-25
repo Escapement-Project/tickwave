@@ -501,9 +501,7 @@ fn lane_of(rec: &Recording, ask: &Ask, shown: &[String]) -> Lane {
             taken if taken.is_empty() => Lane::None,
             taken => Lane::Inset(taken),
         },
-        None if rec.has_markers() || rec.decoded_aliases().is_ok_and(|a| !a.is_empty()) => {
-            Lane::View
-        }
+        None if rec.annotated() => Lane::View,
         None => Lane::None,
     }
 }

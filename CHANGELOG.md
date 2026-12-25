@@ -88,6 +88,9 @@ smaller.
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
 
+In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
+no empty strip over its rows, as on a page.
+
 The Open page's editor changes only the fields you change. Applying a change to an annotation could
 delete or rewrite its other fields. An annotation that names a generated one lost its own channels
 and an empty text. A measure from a later version was deleted, and so was one of a channel the page
