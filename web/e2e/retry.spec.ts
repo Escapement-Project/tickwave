@@ -6,6 +6,8 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import type { Fetched } from "../src/decode/protocol.ts";
+import type { Hold } from "./decode-harness.ts";
 
 type View = HTMLElement & { settled(): Promise<void>; window: { start: number; end: number }; setWindow(a: number, b: number): void; recipe: string; readonly decoders: { id: string }[] };
 
@@ -216,4 +218,32 @@ test("a view whose decoder's channel can't be read holds up no other view of the
   await expect(notice(v)).toContainText("HTTP 503");
   await expect(notice(other)).toBeHidden();
   await expect(other).not.toHaveAttribute("data-failed");
+});
+
+test("while a session's reads fail, another's hold the worker up for none of theirs: they are read ahead", async ({ page }, info) => {
+  const tag = tagOf(info);
+  await refuseData(page, tag);
+  await page.goto("/e2e/pages/decode.html");
+  await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready === true);
+  const bind = (id: string, line: string) =>
+    page.evaluate(
+      ([id, line, src]) =>
+        (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.bind(id, src, [{ id, decoder: "uart", version: 1, label: null, inputs: { line }, settings: { baud: 4_000_000 } }], []),
+      [id, line, `/${TWO}?tag=${tag}`] as const,
+    );
+  const fetched = (id: string): Promise<Fetched> => page.evaluate((id) => (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.get(id).fetched(), id);
+  await bind("data", "SWDIO");
+  await expect.poll(() => failures(tag)).toBeGreaterThan(0);
+  const before = await fetched("data");
+  await bind("clock", "SWCLK");
+  const over = () =>
+    page.evaluate(() => {
+      const { get, pushes } = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode;
+      return pushes.some((p) => p.push === "progress" && p.key === get("clock").key && p.progress[0].over);
+    });
+  await expect.poll(over, { timeout: 30_000 }).toBe(true);
+  const after = await fetched("clock");
+  // The store counts for both. One can go between a read's wait and its next failing.
+  expect(after.sync.requests - before.sync.requests).toBeLessThan(10);
+  expect(after.ahead.requests - before.ahead.requests).toBeGreaterThan(50);
 });
