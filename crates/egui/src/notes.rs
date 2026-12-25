@@ -240,15 +240,15 @@ impl Laid<'_> {
         })
     }
 
-    /// Note `i` of `out` answers the pointer resting on it with its time and its words, or an
-    /// alias with what its decode says of it. `tick` is the recording's timebase and the finest
+    /// Note `i` of `out` answers the pointer resting on it with its time, its words and its text, or
+    /// an alias with what its decode says of it. `tick` is the recording's timebase and the finest
     /// source's tick.
     pub(crate) fn hover(&self, ui: &Ui, id: egui::Id, i: usize, tick: (Ratio, Ratio)) {
         let Some(o) = self.out.get(i) else {
             return;
         };
         let n = &self.notes[o.note];
-        let text = match n.hover {
+        let mut said = match n.hover {
             Some(said) => said.to_owned(),
             None => {
                 let at = |t: i64| format_interval(t, tick.0, tick.1);
@@ -263,8 +263,13 @@ impl Laid<'_> {
                 }
             }
         };
+        if let Some(text) = n.annotation.text.as_deref().map(str::trim)
+            && !text.is_empty()
+        {
+            said = format!("{said}\n{text}");
+        }
         ui.interact(self.extent(o), id.with(("note", i)), Sense::hover())
-            .on_hover_text(text);
+            .on_hover_text(said);
     }
 
     /// Draws the lane, the note `lit` washed and the note `focus` names in ink: each note's

@@ -1080,6 +1080,32 @@ fn a_notes_tooltip_reads_to_the_finest_sources_tick() {
     assert_eq!(note_said(&h), ["10.001\u{a0}µs · 1 one"]);
 }
 
+/// A note's text, which its label leaves out, is said under its time and label.
+#[test]
+fn a_notes_tooltip_gives_its_text() {
+    let note = r#"
+[[annotation]]
+id = "held"
+start = "5 s"
+end = "5.2 s"
+label = "held"
+text = """
+The sensor holds the clock.
+The master waits."""
+"#;
+    let mut h = super::notes::annotated(&fixture(), note, 4 * SECOND..6 * SECOND);
+    h.event(egui::Event::PointerMoved(label_of(&h, "held").center()));
+    for _ in 0..60 {
+        h.step();
+    }
+    assert_eq!(
+        note_said(&h),
+        [
+            "5.000000\u{a0}s to 5.200000\u{a0}s · held\nThe sensor holds the clock.\nThe master waits."
+        ]
+    );
+}
+
 #[test]
 fn the_note_under_the_pointer_is_washed_the_one_its_tooltip_names() {
     let mut cap = Capture::new(1000, 20_000, noisy);
