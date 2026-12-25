@@ -803,7 +803,8 @@ fn with_strip(file: &[u8], edit: impl FnOnce(&mut [u8])) -> Vec<u8> {
     new[entry..entry + 4].copy_from_slice(&(frame.len() as u32).to_le_bytes());
     let at = footer.as_ptr() as usize - file.as_ptr() as usize;
     let mut out = file[..at].to_vec();
-    record::write_footer(&mut out, 0, &new);
+    let version = escapement_tickwave_format::header::Preamble::stating(&[]);
+    record::write_footer(&mut out, 0, &new, version);
     out
 }
 
