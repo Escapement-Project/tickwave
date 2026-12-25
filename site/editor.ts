@@ -11,6 +11,7 @@ import type { Analysis } from "../web/src/annotations.ts";
 import type { Edit, Fields, FromWorker, HandAnnotation, ToWorker } from "../web/src/convert/protocol.ts";
 import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
+import { readingStep } from "../web/src/source.ts";
 import { Menu, Picker, type Choice } from "../web/src/elements/menu.ts";
 import type { Note } from "./carry.ts";
 import { idFrom, shifted, timeText } from "./editor-fields.ts";
@@ -358,7 +359,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       const isCurrent = (current?.kind === "hand" && current.index === index && index >= 0) || (current?.kind === "generated" && current.id === a.id);
       pick.setAttribute("aria-current", String(isCurrent));
       const d = moved(a.channels);
-      const when = a.end === null ? formatInterval(a.start + d, tb) : `${formatInterval(a.start + d, tb)} to ${formatInterval(a.end + d, tb)}`;
+      const at = (tick: number) => formatInterval(tick + d, tb, readingStep(info));
+      const when = a.end === null ? at(a.start) : `${at(a.start)} to ${at(a.end)}`;
       pick.append(
         Object.assign(document.createElement("span"), { className: "what", textContent: [a.id, a.kind, a.label].filter(Boolean).join(" · ") }),
         Object.assign(document.createElement("span"), { className: "when", textContent: when }),

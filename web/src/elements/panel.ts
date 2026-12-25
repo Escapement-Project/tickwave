@@ -7,7 +7,7 @@
 // and each choice among several is one control: a dropdown, or a list filtered as the reader types.
 
 import type { AnalysisInfo, ItemAt, ItemKey, ListPage, Ranked, Selected, SpanListed, TextPage } from "../decode/protocol.ts";
-import { CUT_WORDS, LEGACY_ENDS } from "./ends.ts";
+import { CUT_WORDS } from "./ends.ts";
 import { sameKey } from "../render/decoded.ts";
 import { download, el, held } from "./dom.ts";
 import { Menu, Picker, type Choice } from "./menu.ts";
@@ -623,7 +623,6 @@ export class DecodePanel {
     ];
     const cut = s.cut;
     if (cut) out.push({ key: "cut", from: cut, draw: () => held(CUT_WORDS[cut], Object.values(CUT_WORDS), "cut") });
-    if (s.legacyEnds) out.push({ key: "legacy", from: "", draw: () => el("div", "quiet", LEGACY_ENDS) });
     const marked = s.marked;
     if (marked) out.push({ key: "marked", from: marked, draw: () => el("div", "marked", marked) });
     out.push({

@@ -15,7 +15,7 @@ use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, Kept, Shaping, SourceFormat, SourceHeader,
 };
-use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::model::{Gap, Ratio};
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
 
 use super::*;
@@ -190,7 +190,8 @@ fn a_crowded_pixel_of_a_stretched_channel_reads_its_edges_at_their_own_times() {
         assert!(own && answer.grid.per == per as f64);
         let read = lines(&at(&mut h, window.start + 100 * per + per / 2, 0));
         let edges = format!("{} edges in {per} ns", per * 2 / 3);
-        assert_eq!(read, [edges.as_str(), "high 50.0 %", "zoom in to measure"]);
+        // Of 2 or 20 of the source's ticks: no tenth of a percent.
+        assert_eq!(read, [edges.as_str(), "high 50 %", "zoom in to measure"]);
     }
 }
 
@@ -515,6 +516,59 @@ fn a_pulse_measured_to_a_gap_of_lost_edges_doesnt_read_past_the_gap() {
     answered(&mut h, window);
     let r = at(&mut h, 4_023_050, 3).expect("a reading");
     assert!(r.measuring, "not the pulse past the gap: {:?}", r.lines);
+}
+
+#[test]
+fn a_pointer_outside_the_data_its_column_holds_measures_nothing() {
+    // D is known from 1,004,000 ns, high, to a loss from 1,100,000 to 9,000,000, and high again to
+    // 9,500,000. A column of the whole is about 10,000 ns.
+    const LENGTH: i64 = 10_000_000;
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let channel = |name: &str, from, to, high| {
+        let kept = Shaping::default().with_kept(Some(Kept { from, to }));
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(high)).with_shaping(kept)
+    };
+    let channels = vec![
+        channel("D", 1_004_000, 9_500_000, true),
+        channel("E", 0, LENGTH, false),
+    ];
+    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+    let d = Declaration::new(timebase, channels, vec![source]).with_overview_shift(10);
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    let gap = Gap {
+        from: 1_100_000,
+        to: 9_000_000,
+        level: true,
+    };
+    w.gap(0, gap).unwrap();
+    let mut file = w.take_output();
+    let ends = [9_500_000, LENGTH];
+    file.extend(w.finish(LENGTH, &ends, Finish::default()).unwrap().tail);
+    let (mut h, _gate) = lanes_of(file, 0..LENGTH, true);
+    let per = LENGTH / drawn(&h).layout.traced().width() as i64;
+    let outside = 1_004_000 / per * per + per / 4;
+    assert!((outside - per / 4..1_004_000).contains(&outside), "{per}");
+    let r = at(&mut h, outside, 0).expect("the column holds data");
+    assert!(r.measuring && r.tick < 1_004_000, "{r:?}");
+    let l = until_read(&mut h, "failed", |l| l.len() == 1);
+    assert_eq!(l, ["high"]);
+    // Each span its own pulse, before the loss and after it.
+    for (tick, want) in [
+        (
+            1_050_000,
+            ["high all it records, 96.000 µs", "edges lost after"],
+        ),
+        (
+            9_300_000,
+            ["high all it records, 500.000 µs", "edges lost before"],
+        ),
+    ] {
+        assert!(at(&mut h, tick, 0).is_some_and(|r| r.measuring), "{tick}");
+        let l = until_read(&mut h, "measured", |l| {
+            l.first().is_some_and(|l| l != "high")
+        });
+        assert_eq!(l, want);
+    }
 }
 
 /// The line segments of `colour` a frame painted inside `clip`.
@@ -990,8 +1044,40 @@ fn label_of(h: &Harness<'_, Host>, words: &str) -> Rect {
 fn note_said(h: &Harness<'_, Host>) -> Vec<String> {
     (texts(h).into_iter())
         .map(|(t, _)| t)
-        .filter(|t| t.contains("\u{a0}s · "))
+        .filter(|t| t.contains("\u{a0}s · ") || t.contains("\u{a0}µs · "))
         .collect()
+}
+
+#[test]
+fn a_notes_tooltip_reads_to_the_finest_sources_tick() {
+    // Sources at 1 GHz and 96 MHz on an axis of 12 GHz, and a marker at 10.00058 µs.
+    let source = |hz| {
+        let hz = Ratio::integer(hz).unwrap();
+        SourceHeader::new(SourceFormat::Other("test".into()), hz)
+    };
+    let channel = |name: &str, source, to| {
+        let kept = Shaping::default().with_kept(Some(Kept { from: 0, to }));
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source(source)
+            .with_shaping(kept)
+    };
+    let d = Declaration::new(
+        Ratio::integer(12_000_000_000).unwrap(),
+        vec![channel("D", 0, 40_000), channel("E", 1, 3_840)],
+        vec![source(1_000_000_000), source(96_000_000)],
+    );
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    marker(&mut w, &(120_007, 1, "one".into()));
+    let mut file = w.take_output();
+    let finish = Finish::default().with_bundle(Some(Bundle::generated("test".into())));
+    file.extend(w.finish(480_000, &[40_000, 3_840], finish).unwrap().tail);
+    let (mut h, _gate) = lanes_of(file, 0..480_000, true);
+    let on = label_of(&h, "1 one").center();
+    h.event(egui::Event::PointerMoved(on));
+    for _ in 0..60 {
+        h.step();
+    }
+    assert_eq!(note_said(&h), ["10.001\u{a0}µs · 1 one"]);
 }
 
 #[test]

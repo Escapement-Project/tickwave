@@ -1,6 +1,6 @@
-//! What a decoder emits. Kinds, fields, sequences, links, roles, reasons and causes are named by
-//! their index in the decoder's schema, so an operation carries no strings of the schema's and an
-//! id stays small and `Copy`.
+//! What an item is made of. Kinds, fields, sequences, links, roles, reasons and causes are named by
+//! their index in the decoder's schema, so an item carries no strings of the schema's and an id
+//! stays small and `Copy`.
 //!
 //! Each type's field and variant order is part of the state bytes of any decoder that holds it, so
 //! reordering them raises that decoder's state version.
@@ -35,7 +35,7 @@ index!(
     LinkId
 );
 index!(
-    /// A driver role, in phase 7d's sense, by its index in the schema's roles.
+    /// Who drives a line, by its index in the schema's roles.
     Role
 );
 index!(
@@ -182,29 +182,13 @@ impl<'de> serde::Deserialize<'de> for BitBytes {
     }
 }
 
-/// The input an element was decoded from: the wire observation that sampled it, or for a decoder
-/// stacked on another, the upstream element, so a view can follow it down to the wire.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[non_exhaustive]
-pub enum Observation {
-    Wire(Tick),
-    Upstream { id: Id, seq: SeqId, index: u32 },
-}
-
-/// One member of a sequence: its value, the observation that defines it, and the cell a view
+/// One member of a sequence: its value, the wire's tick it was sampled at, and the cell a view
 /// draws for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Element {
-    pub value: u8,
-    pub at: Observation,
+    pub at: Tick,
     pub cell: Span,
-}
-
-impl Element {
-    pub const fn new(value: u8, at: Observation, cell: Span) -> Self {
-        Self { value, at, cell }
-    }
+    pub value: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -214,18 +198,18 @@ pub enum Status {
     Incomplete(Cause),
 }
 
-/// The boundary that stopped observation before the item ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// What cut the input off where an item was still under way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[non_exhaustive]
-pub enum Cut {
+pub enum CutBy {
     Gap,
     RecordingEnd,
-    /// Its decoder needed more edges at once than the host holds of a frame. The input goes on from
-    /// there.
+    /// A frame needed more edges than one may hold. The input goes on from there.
     TooDense,
 }
 
-impl Cut {
+impl CutBy {
+    /// Its name in a decode's answers.
     pub fn code(self) -> &'static str {
         match self {
             Self::Gap => "gap",
@@ -235,150 +219,11 @@ impl Cut {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Op {
-    Open {
-        id: Id,
-        parent: Option<Id>,
-        start: Tick,
-    },
-    Set {
-        id: Id,
-        field: FieldId,
-        value: Value,
-        span: Option<Span>,
-        driver: Option<Role>,
-    },
-    Extend {
-        id: Id,
-        seq: SeqId,
-        offset: u32,
-        elements: Vec<Element>,
-    },
-    Link {
-        id: Id,
-        link: LinkId,
-        other: Ref,
-    },
-    Close {
-        id: Id,
-        end: Tick,
-        cut: Option<Cut>,
-        status: Status,
-    },
-}
-
-impl Op {
-    /// The item the operation belongs to.
-    pub fn id(&self) -> &Id {
-        match self {
-            Op::Open { id, .. }
-            | Op::Set { id, .. }
-            | Op::Extend { id, .. }
-            | Op::Link { id, .. }
-            | Op::Close { id, .. } => id,
-        }
-    }
-
-    pub(crate) fn letter(&self) -> char {
-        match self {
-            Op::Open { .. } => 'O',
-            Op::Set { .. } => 'S',
-            Op::Extend { .. } => 'X',
-            Op::Link { .. } => 'L',
-            Op::Close { .. } => 'C',
-        }
-    }
-}
-
 /// The most fields an item holds.
 pub const MAX_FIELDS: usize = 32;
 /// The most links an item holds.
 pub const MAX_LINKS: usize = 16;
-/// The most elements one extend carries.
-pub const MAX_CHUNK: usize = 64;
 /// The longest bit string a field holds.
 pub const MAX_BITS: u32 = 256;
 /// The longest text a field holds, in bytes.
 pub const MAX_TEXT: usize = 256;
-
-/// A turn's output as the decoder writes it.
-#[derive(Clone, Debug, Default)]
-#[non_exhaustive]
-pub struct Out {
-    pub ops: Vec<Op>,
-    /// The room `ops` takes at its first op: as many as the run's last batch held.
-    pub(crate) hint: usize,
-}
-
-impl Out {
-    fn push(&mut self, op: Op) {
-        if self.ops.capacity() == 0 {
-            self.ops.reserve(self.hint);
-        }
-        self.ops.push(op);
-    }
-
-    pub fn open(&mut self, id: Id, parent: Option<Id>, start: Tick) {
-        self.push(Op::Open { id, parent, start });
-    }
-
-    pub fn set(&mut self, id: Id, field: FieldId, value: Value) {
-        self.push(Op::Set {
-            id,
-            field,
-            value,
-            span: None,
-            driver: None,
-        });
-    }
-
-    /// A field with its own span, driven by `driver` where the decoder knows who drove it.
-    pub fn part(&mut self, id: Id, field: FieldId, value: Value, span: Span, driver: Option<Role>) {
-        self.push(Op::Set {
-            id,
-            field,
-            value,
-            span: Some(span),
-            driver,
-        });
-    }
-
-    /// Elements of a sequence that is still growing, from element `offset` on, in chunks the host
-    /// admits.
-    pub fn extend(&mut self, id: Id, seq: SeqId, offset: u32, elements: &[Element]) {
-        let mut offset = offset;
-        for chunk in elements.chunks(MAX_CHUNK) {
-            self.push(Op::Extend {
-                id,
-                seq,
-                offset,
-                elements: chunk.to_vec(),
-            });
-            offset = offset.saturating_add(chunk.len() as u32);
-        }
-    }
-
-    pub fn link(&mut self, id: Id, link: LinkId, other: Ref) {
-        self.push(Op::Link { id, link, other });
-    }
-
-    pub fn close(&mut self, id: Id, end: Tick, status: Status) {
-        self.close_with(id, end, status, None);
-    }
-
-    /// A cut retains its extent for drawing and indexing.
-    pub fn cut(&mut self, id: Id, end: Tick, status: Status, cut: Cut) {
-        self.close_with(id, end, status, Some(cut));
-    }
-
-    pub fn close_with(&mut self, id: Id, end: Tick, status: Status, cut: Option<Cut>) {
-        self.push(Op::Close {
-            id,
-            end,
-            status,
-            cut,
-        });
-    }
-}

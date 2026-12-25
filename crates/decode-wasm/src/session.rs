@@ -14,8 +14,8 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, NO_SUCH_ANALYSIS,
-    Origin, Record, Running, cite, held, list_empty, not_bound, on_channels, pass_says,
-    preset_says, settings, tab_added, text_empty,
+    Origin, Record, Running, cite, held, list_empty, not_bound, on_channels, preset_says, settings,
+    tab_added, text_empty,
 };
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
@@ -193,8 +193,17 @@ impl Session {
         aliases: Vec<(usize, Pending)>,
         with: BindWith,
     ) -> Result<Self, String> {
+        Self::bind_through(registry(), held, tables, aliases, with)
+    }
+
+    fn bind_through(
+        registry: Registry,
+        held: Arc<Held>,
+        tables: &[Table],
+        aliases: Vec<(usize, Pending)>,
+        with: BindWith,
+    ) -> Result<Self, String> {
         let recipe = Recipe::from_tables(tables).map_err(|e| e.to_string())?;
-        let registry = registry();
         // The aliases' derives start at the first step, once the worker has fetched `plan_cites`.
         let running = bound(&held, &with, &registry, &recipe, &aliases, false)?;
         let mut s = Self {
@@ -245,7 +254,7 @@ impl Session {
         let analyses: Vec<Json> = (0..r.lanes.len()).map(|k| self.analysis(k)).collect();
         let decoders: Vec<Json> = (self.registry.decoders.iter())
             .map(|e| {
-                let d = &e.definition;
+                let d = e.definition();
                 let ports: Vec<Json> = (d.ports.iter())
                     .map(|p| json!({"name": p.name.as_ref(), "optional": p.optional, "about": p.about.as_deref()}))
                     .collect();
@@ -262,9 +271,9 @@ impl Session {
         // recording's channels as a form starts them, and each decoder that reads an analysis
         // here, at once.
         let wire: Vec<Json> = (self.registry.decoders.iter().enumerate())
-            .filter(|(_, e)| e.definition.wire_input().is_some())
+            .filter(|(_, e)| e.definition().wire_input().is_some())
             .map(|(k, e)| {
-                let d = &e.definition;
+                let d = e.definition();
                 let one = recipe::Analysis {
                     id: d.name.to_string(),
                     decoder: d.name.to_string(),
@@ -299,7 +308,7 @@ impl Session {
             .collect();
         let fits: Vec<Json> = (r.fits(&self.registry, &self.recipe).into_iter())
             .map(|(k, e, port)| {
-                let d = &self.registry.decoders[e].definition;
+                let d = self.registry.decoders[e].definition();
                 let one = recipe::Analysis {
                     id: d.name.to_string(),
                     decoder: d.name.to_string(),
@@ -357,7 +366,7 @@ impl Session {
                 let Some(e) = self.registry.find(&t.decoder, t.version) else {
                     return json!([]);
                 };
-                let def = &e.definition;
+                let def = e.definition();
                 let read = (t.inputs.iter()).find_map(|(_, i)| match i {
                     recipe::Input::Analysis(x) => Some(x.as_str()),
                     recipe::Input::Channel(_) => None,
@@ -453,7 +462,6 @@ impl Session {
             "id": name,
             "label": lane.name,
             "decoder": def.name.as_ref(),
-            "legacyEnds": r.legacy_ends(k),
             "version": def.version,
             "reads": lane.reads,
             "lanes": lanes,
@@ -474,7 +482,8 @@ impl Session {
     }
 
     /// How far each analysis's pass has gone, on the axis: `settled` where nothing before it will
-    /// change (none for everywhere), and where it `finished`, once it has.
+    /// change (none for everywhere), where it `finished`, once it has, and whether it's `over`,
+    /// finished or stopped short.
     pub fn progress(&self) -> Json {
         let r = &self.running;
         let reached: Vec<Json> = (0..r.lanes.len())
@@ -484,9 +493,10 @@ impl Session {
                 json!({
                     "settled": tick(at.settled).map(|_| map.axis_saturating(at.settled) as f64),
                     "finished": at.finished.map(|f| map.axis_saturating(f) as f64),
+                    "over": at.over(),
                     "done": done,
                     "items": items,
-                    "pass": pass_says(items, done),
+                    "pass": r.pass_says(k),
                 })
             })
             .collect();
@@ -914,10 +924,14 @@ impl Session {
                 let lost: Vec<[f64; 2]> = (src.lost.iter())
                     .map(|l| [axis(l.start) as f64, axis(l.end) as f64])
                     .collect();
+                let stopped = src
+                    .stopped
+                    .map(|s| json!({"at": axis(s.at) as f64, "said": r.stop_tip(k, s)}));
                 let mut out = json!({
                     "analysis": k,
                     "settled": tick(src.settled).map(|_| axis(src.settled) as f64),
                     "lost": lost,
+                    "stopped": stopped,
                     "provisional": src.provisional,
                     "deriving": deriving[k],
                     "skipped": r.skipped.get(lane.root).is_some_and(Option::is_some),
@@ -1096,7 +1110,6 @@ impl Session {
         };
         let tb = r.recording.timebase();
         let mut sel = selected::selected(&analyses, &found, a, item, tb);
-        sel.legacy_ends = r.legacy_ends(a);
         if unknown_end(item, r.source(a, &window).provisional) {
             sel.status = END_UNKNOWN.to_owned();
         }
@@ -1136,7 +1149,6 @@ impl Session {
             "end": end,
             "frameEnd": frame_end,
             "cut": item.cut.map(|c| c.code()),
-            "legacyEnds": sel.legacy_ends,
             "kind": sel.kind,
             "summary": lane.schema.kind(item.id.kind).is_some_and(|k| k.summary),
             "heading": sel.heading,
@@ -1323,12 +1335,15 @@ impl Session {
             let w = &asked.window;
             !span && r.source(a, w).counted(w, asked.width)
         });
+        let listed = (r.list_axis().filter(|_| span).cloned()).unwrap_or(self.window_asked());
+        let says = list_empty(true, shown.len(), span, counted)
+            .map(|none| r.stopped_before(a, &listed).unwrap_or(none.into()));
         let page = json!({
             "reading": false,
             "total": shown.len(),
             "row": row,
             "header": Row::header(kinds),
-            "says": list_empty(true, shown.len(), span, counted),
+            "says": says,
         });
         joined(page, [("rows", Json::Array(out))])
     }
@@ -1390,7 +1405,8 @@ impl Session {
                 joined(row, moved)
             })
             .collect();
-        let says = text_empty(true, rows.len());
+        let says = text_empty(true, rows.len())
+            .map(|none| r.stopped_before(a, &window).unwrap_or(none.into()));
         let page = json!({"reading": false, "total": rows.len(), "says": says});
         joined(page, [("lines", Json::Array(out))])
     }
@@ -1434,7 +1450,7 @@ impl Session {
                 };
                 for (name, v) in t.settings.iter_mut() {
                     let Some(decl) = e
-                        .definition
+                        .definition()
                         .settings
                         .iter()
                         .find(|d| d.name.as_ref() == name)
@@ -1920,11 +1936,13 @@ fn look_name(look: cite::Look) -> &'static str {
 }
 
 #[cfg(test)]
+mod stops;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use escapement_tickwave_decode::{
-        Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, Observation, SeqDecl,
-        Span, Value,
+        Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, SeqDecl, Span, Value,
     };
 
     /// A write's data part, its sequence's first cell 80 ticks, as after a turnaround held, and
@@ -1946,7 +1964,11 @@ mod tests {
         );
         f.span = Some(Span { start: 0, end: 700 });
         item.fields = vec![f];
-        let cell = |start, end| Element::new(1, Observation::Wire(start), Span { start, end });
+        let cell = |start, end| Element {
+            at: start,
+            cell: Span { start, end },
+            value: 1,
+        };
         let cells =
             std::iter::once(cell(0, 80)).chain((0..31).map(|i| cell(80 + i * 20, 100 + i * 20)));
         item.seqs = vec![(SeqId(0), cells.collect())];

@@ -1,242 +1,54 @@
-//! cJTAG on synthetic wires, with JTAG stacked on it, against a direct pipeline that feeds JTAG
-//! from cJTAG's own clocks.
+//! cJTAG on synthetic wires, with JTAG stacked on it.
 
 mod common;
 
 use common::cjtag_wire::*;
 use common::*;
 use escapement_tickwave_decode::{
-    AnalysisId, Counts, Decoder, Exchange, Host, HostOptions, InputDecl, InputSpec, Item, KindId,
-    Observation, Observed, Out, Pause, Request, Span, Status, Tick, Value, Window, name,
+    AnalysisId, Bound, Cut, Definition, Factory, Got, Host, InputSpec, Item, KindDecl, KindId,
+    Mode, Out, Schema, Setting, Span, StackedDecoder, Status, Tick, UpstreamDecl, Value, name,
 };
-use escapement_tickwave_decoders::{
-    cjtag::{self, Change, Cjtag, Feed, Lines, Oscan},
-    jtag::{self, Tap},
-};
-use std::sync::atomic::Ordering::Relaxed;
-
-fn all() -> Vec<Span> {
-    vec![Span {
-        start: Tick::MIN,
-        end: Tick::MAX,
-    }]
-}
+use escapement_tickwave_decoders::{cjtag, jtag};
 
 // ---- Running it ---------------------------------------------------------------------------------
 
-fn host(w: Wires, window: Tick, local: Option<Tick>, qualified: bool) -> (Host, [AnalysisId; 2]) {
-    host_with(HostOptions::default(), w, window, local, qualified)
-}
-
-fn host_with(
-    options: HostOptions,
-    w: Wires,
-    window: Tick,
+/// cJTAG on `w` from `local`, and JTAG on it.
+fn host(
+    w: Few<Wires>,
     local: Option<Tick>,
-    qualified: bool,
+    settings: &[(&str, Setting)],
 ) -> (Host, [AnalysisId; 2]) {
-    let mut h = Host::new(options);
-    let c = h
-        .add(
-            name("cjtag"),
-            cjtag::definition(),
-            InputSpec::Wire {
-                source: Box::new(w),
-                local,
-            },
-            Cjtag::factory(window),
-            &[cjtag::assume_qualified(qualified)],
-            all(),
-        )
-        .unwrap();
-    let j = h
-        .add(
-            name("jtag"),
-            jtag::definition(),
-            InputSpec::Upstream(c),
-            jtag::Jtag::factory(1 << 16),
-            &[],
-            all(),
-        )
-        .unwrap();
+    let mut h = Host::default();
+    let (factory, input) = (cjtag::factory(), wire(w, local));
+    let c = add(&mut h, "cjtag", factory, input, settings);
+    let (factory, input) = (jtag::factory(), InputSpec::Upstream(c));
+    let j = add(&mut h, "jtag", factory, input, &[]);
     (h, [c, j])
 }
 
-fn run(w: Wires, window: Tick) -> (Host, [AnalysisId; 2]) {
-    run_with(HostOptions::default(), w, window)
+fn finish(h: &mut Host, a: [AnalysisId; 2]) {
+    h.run_until(|_| false).unwrap();
+    for x in a {
+        assert!(h.finished(x).is_some());
+        assert_eq!((h.stopped(x), h.left_open(x).1), (None, 0));
+        fits_its_rows(h, x);
+    }
 }
 
-fn run_with(options: HostOptions, w: Wires, window: Tick) -> (Host, [AnalysisId; 2]) {
-    let (mut h, a) = host_with(options, w, window, None, true);
-    h.run_until(|_| false).unwrap();
-    assert!(a.iter().all(|&x| h.finished(x).is_some()));
+fn run(w: Wires) -> (Host, [AnalysisId; 2]) {
+    run_few(w, usize::MAX)
+}
+
+/// `run`, with reads of at most `most` ticks of observations.
+fn run_few(w: Wires, most: usize) -> (Host, [AnalysisId; 2]) {
+    let (mut h, a) = host(Few { of: w, most }, None, &[cjtag::assume_qualified(true)]);
+    finish(&mut h, a);
     (h, a)
 }
 
-/// Each analysis's counts and lost stretches.
-fn everything(h: &Host, a: [AnalysisId; 2]) -> Vec<(Counts, Vec<Span>)> {
-    a.iter()
-        .map(|&x| (h.store(x).counts, h.lost(x).to_vec()))
-        .collect()
-}
-
-/// cJTAG and JTAG in one wire decoder, JTAG fed from cJTAG's own clocks: only JTAG's ops are
-/// emitted.
-#[derive(Clone)]
-struct Direct {
-    lines: Option<Lines>,
-    oscan: Option<Oscan>,
-    tap: Tap,
-    started: bool,
-    next: Tick,
-    window: Tick,
-    first: [Option<bool>; 2],
-}
-
-impl Direct {
-    fn feed(&mut self, c: Change, out: &mut Out) {
-        let mut scratch = Out::default();
-        match (c, &mut self.oscan) {
-            (Change::Gap { from, to, .. }, Some(o)) if from < to => o.change(&c, &mut scratch),
-            (Change::Gap { .. }, Some(_)) => {}
-            (
-                Change::Gap {
-                    from,
-                    to,
-                    clock,
-                    line,
-                },
-                None,
-            ) => {
-                self.oscan = Some(Oscan::new(to, clock, line, true));
-                if from < to {
-                    self.tap.gap(from, to, out);
-                }
-            }
-            (_, Some(o)) => o.change(&c, &mut scratch),
-            (_, None) => {}
-        }
-        if let Some(o) = &mut self.oscan {
-            for f in o.clocks.drain(..) {
-                match f {
-                    Feed::Clock(c) => self.tap.clock(&c, out),
-                    Feed::Gap { from, to } => self.tap.gap(from, to, out),
-                }
-            }
-        }
-    }
-
-    fn observe(&mut self, w: &Window, out: &mut Out) {
-        let mut changes = vec![];
-        for e in &w.events {
-            match *e {
-                Observed::Start { port, level } => {
-                    if self.lines.is_none() {
-                        self.first[usize::from(port)] = level;
-                    }
-                }
-                Observed::Unknown { at, .. } if w.end == Some(at) => {}
-                e => {
-                    let first = self.first;
-                    if self.lines.is_none()
-                        && let [Some(clock), Some(line)] = first
-                    {
-                        self.oscan = Some(Oscan::new(w.from, clock, line, true));
-                    }
-                    let l = self.lines.get_or_insert_with(|| Lines::new(w.from, first));
-                    l.observe(&e, &mut changes);
-                    for c in changes.drain(..) {
-                        self.feed(c, out);
-                    }
-                }
-            }
-        }
-        if let Some(l) = &mut self.lines {
-            l.flush(&mut changes);
-        }
-        for c in changes.drain(..) {
-            self.feed(c, out);
-        }
-    }
-}
-
-impl Decoder for Direct {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        if !std::mem::replace(&mut self.started, true) {
-            self.tap.begin(&mut ex.out);
-        }
-        let Some(w) = ex.reply() else {
-            ex.request(Request::Window {
-                from: self.next,
-                upto: self.next + self.window,
-            });
-            return Pause::Input;
-        };
-        self.observe(&w, &mut ex.out);
-        if let Some(end) = w.end {
-            if let (Some(from), Some(l)) = (self.lines.as_ref().and_then(Lines::gap), &self.lines)
-                && from < end
-            {
-                let [clock, line] = l.levels();
-                let c = Change::Gap {
-                    from,
-                    to: end,
-                    clock,
-                    line,
-                };
-                self.feed(c, &mut ex.out);
-            }
-            self.tap.finish(end, &mut ex.out);
-            ex.finish(end);
-            return Pause::Finished;
-        }
-        self.next = w.upto;
-        ex.request(Request::Window {
-            from: self.next,
-            upto: self.next + self.window,
-        });
-        Pause::Input
-    }
-
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        Some(Box::new(self.clone()))
-    }
-}
-
-/// JTAG's output from the direct pipeline.
-fn direct(w: Wires) -> Counts {
-    let mut h = Host::default();
-    let d = h
-        .add(
-            name("direct"),
-            std::sync::Arc::new(
-                (*jtag::definition())
-                    .clone()
-                    .with_inputs([InputDecl::Wire])
-                    .with_ports(["TCKC", "TMSC"]),
-            ),
-            InputSpec::Wire {
-                source: Box::new(w),
-                local: None,
-            },
-            Box::new(|_, _| {
-                Box::new(Direct {
-                    lines: None,
-                    oscan: None,
-                    tap: Tap::new(0, true),
-                    started: false,
-                    next: 0,
-                    window: 1 << 20,
-                    first: [None; 2],
-                })
-            }),
-            &[],
-            all(),
-        )
-        .unwrap();
-    h.run_until(|_| false).unwrap();
-    assert!(h.finished(d).is_some());
-    h.store(d).counts
+/// Each analysis's items and lost stretches.
+fn everything(h: &Host, a: [AnalysisId; 2]) -> (Vec<String>, [Vec<Span>; 2]) {
+    (all_items(h, &a), a.map(|x| h.lost(x).to_vec()))
 }
 
 fn of(h: &Host, a: AnalysisId, kinds: &[KindId]) -> Vec<Item> {
@@ -279,7 +91,7 @@ fn only_the_last_frame_is_cut(h: &Host, c: AnalysisId) {
     let ends = Some(Status::Incomplete(cjtag::RECORDING_ENDS));
     assert!(
         cut.iter()
-            .all(|i| i.cut == Some(escapement_tickwave_decode::Cut::RecordingEnd))
+            .all(|i| i.cut == Some(escapement_tickwave_decode::CutBy::RecordingEnd))
     );
     assert!(cut.iter().all(|i| i.status == ends), "{cut:?}");
 }
@@ -294,41 +106,21 @@ fn long_scan(h: &Host, j: AnalysisId, after: Tick) -> Item {
 
 // ---- Tests --------------------------------------------------------------------------------------
 
-/// Host options that bound each read to `ticks` ticks of observations.
-fn reads_of(ticks: usize) -> HostOptions {
-    let mut o = HostOptions::default();
-    o.window_ticks = ticks;
-    o
-}
-
-/// Host options that fill each window to `n` observations.
-fn filled(n: usize) -> HostOptions {
-    let mut o = HostOptions::default();
-    o.window_fill = n;
-    o
-}
-
 #[test]
-fn reads_bounded_to_a_few_ticks_or_filled_do_not_change_the_output() {
+fn reads_of_a_few_ticks_do_not_change_the_output() {
     for w in [synth(), gapped().0] {
-        let (h, a) = run(w.clone(), 1 << 40);
+        let (h, a) = run(w.clone());
         let want = everything(&h, a);
-        for ticks in [1, 2, 5, 64] {
-            let (h, a) = run_with(reads_of(ticks), w.clone(), 1 << 40);
-            assert_eq!(everything(&h, a), want, "reads of {ticks} ticks");
-        }
-        for n in [1, 5, 256] {
-            let (h, a) = run_with(filled(n), w.clone(), 7);
-            assert_eq!(everything(&h, a), want, "windows filled to {n}");
+        for most in [1, 2, 5, 64] {
+            let (h, a) = run_few(w.clone(), most);
+            assert_eq!(everything(&h, a), want, "reads of {most} ticks");
         }
     }
 }
 
 #[test]
 fn the_activation_and_the_packets_decode() {
-    let (h, [c, j]) = run(synth(), 1000);
-    fits_its_rows(&h, c);
-    fits_its_rows(&h, j);
+    let (h, [c, j]) = run(synth());
     let esc = of(&h, c, &[cjtag::ESCAPE]);
     assert_eq!(esc.len(), 1);
     assert_eq!(
@@ -401,29 +193,70 @@ fn the_activation_and_the_packets_decode() {
     assert!(h.lost(c).is_empty() && h.lost(j).is_empty());
 }
 
+/// Each of JTAG's bits names the tick cJTAG read it at.
 #[test]
-fn a_jtag_bit_names_the_cjtag_element_it_came_from() {
-    let (h, [c, j]) = run(synth(), 1000);
+fn a_jtag_bit_names_the_tick_its_cjtag_element_was_read_at() {
+    let (h, [c, j]) = run(synth());
     let scan = long_scan(&h, j, 0);
-    for (k, e) in scan.seq(jtag::TDI_BITS).iter().enumerate() {
-        let Observation::Upstream { id, seq, index } = e.at else {
-            panic!("bit {k} names no upstream element");
-        };
-        assert_eq!((id.kind, seq, index), (cjtag::PACKET, cjtag::NTDI_BITS, 0));
-        let packet = &h.store(c).items()[&id];
+    let packets = of(&h, c, &[cjtag::PACKET]);
+    let (tdi, tdo) = (scan.seq(jtag::TDI_BITS), scan.seq(jtag::TDO_BITS));
+    assert_eq!((tdi.len(), tdo.len()), (256, 256));
+    for (i, o) in tdi.iter().zip(tdo) {
+        let packet = packets.iter().find(|p| p.start == i.cell.start).unwrap();
         let ntdi = packet.seq(cjtag::NTDI_BITS)[0];
-        assert_eq!(ntdi.value, 1 - e.value, "nTDI is TDI inverted");
-        assert!(matches!(ntdi.at, Observation::Wire(_)));
-        assert_eq!(e.cell.start, packet.start);
+        assert_eq!(ntdi.value, 1 - i.value, "nTDI is TDI inverted");
+        assert_eq!(i.at, ntdi.at);
+        let read = packet.seq(cjtag::TDO_BITS)[0];
+        assert_eq!((o.at, o.value), (read.at, read.value));
+        assert!(i.at < o.at);
     }
-    let tdo = scan.seq(jtag::TDO_BITS)[0].at;
-    assert!(matches!(
-        tdo,
-        Observation::Upstream {
-            seq: cjtag::TDO_BITS,
-            ..
-        }
-    ));
+}
+
+/// The session's clocks on four wires, after a reset, decode to the scans and states that JTAG on
+/// cJTAG gives of them.
+#[test]
+fn jtag_on_cjtag_decodes_what_jtag_does_of_the_same_clocks_on_four_wires() {
+    let mut s = jtag_wire::Session::new(1_000, 100);
+    s.tms(&[1, 1, 1, 1, 1, 0]);
+    let from = s.t;
+    for (tms, tdi, tdo) in session_clocks() {
+        s.clock(tms, tdi, tdo);
+    }
+    s.end = s.t + 20;
+    let mut wired = Host::default();
+    let (factory, input) = (jtag::factory(), wire(s.wires(), None));
+    let w = add(&mut wired, "jtag", factory, input, &[]);
+    wired.run_until(|_| false).unwrap();
+
+    let (h, [c, j]) = run(synth());
+    let packets = of(&h, c, &[cjtag::PACKET]);
+    let session = packets[packets.len() - session_clocks().len()].start;
+    // What each said of its bits and states, and not when. The last of a scan's TDO and of a state's
+    // clocks are read as the recording ends.
+    let said = |h: &Host, a: AnalysisId, from: Tick| -> Vec<_> {
+        (of(
+            h,
+            a,
+            &[jtag::STATE, jtag::PATH, jtag::IR_SCAN, jtag::DR_SCAN],
+        )
+        .into_iter())
+        .filter(|i| i.start >= from)
+        .map(|i| {
+            let bits = |s| i.seq(s).iter().map(|e| e.value).collect::<Vec<u8>>();
+            let fields: Vec<_> = i
+                .fields
+                .iter()
+                .map(|f| (f.field, f.value.clone()))
+                .collect();
+            let bits = [jtag::TDI_BITS, jtag::TDO_BITS].map(bits);
+            (i.id.kind, i.status, fields, bits)
+        })
+        .collect()
+    };
+    let (want, got) = (said(&wired, w, from), said(&h, j, session));
+    let scans = |of: &[(KindId, _, _, _)]| of.iter().filter(|i| i.0 == jtag::DR_SCAN).count();
+    assert_eq!(scans(&want), 2);
+    assert_eq!(got, want);
 }
 
 /// Each Scan Packet's TDO driver: its role, and the driver field where one is set.
@@ -444,8 +277,10 @@ fn after_a_reset_the_counts_say_who_drives_tdo_whatever_the_setting() {
     // The activation: SGC 0, then MSC for controller zero selects one, this one, so in the Shift
     // states it drives alone, and elsewhere every controller drives a 1.
     for qualified in [true, false] {
-        let (mut h, [c, _]) = host(synth(), 1000, None, qualified);
-        h.run_until(|_| false).unwrap();
+        let mut g = Gen::new();
+        g.edges = synth_with(&[], 1).1.edges;
+        g.t = synth().end - 100;
+        let (h, [c, _]) = decode(&g, qualified);
         let after = of(&h, c, &[cjtag::PACKET]).len() - session_clocks().len();
         let session = &drivers(&h, c)[after..];
         assert!(
@@ -690,23 +525,15 @@ fn assume_qualified_changes_what_cjtag_emits_and_saves_the_same_state() {
     for &(m, i, o) in &session_clocks() {
         g.clock_oscan1(m, i, o);
     }
-    let (want, items) = chain_states(g.wires(), 50, &[cjtag::assume_qualified(false)]);
-    let (got, emitted) = chain_states(g.wires(), 50, &[cjtag::assume_qualified(true)]);
+    let few = |g: &Gen| Few {
+        of: g.wires(),
+        most: 5,
+    };
+    let (want, items) = chain_states(few(&g), &[cjtag::assume_qualified(false)]);
+    let (got, emitted) = chain_states(few(&g), &[cjtag::assume_qualified(true)]);
     assert!(want.len() > 50, "{} states", want.len());
     assert!(got == want, "the same state at every step");
     assert_ne!(emitted, items, "what it emits differs");
-}
-
-#[test]
-fn hosted_cjtag_feeds_jtag_as_the_direct_run_does() {
-    let want = direct(synth());
-    let (h, [c, _]) = run(synth(), 1 << 40);
-    let cjtag = h.store(c).counts;
-    for window in [1, 7, 1000, 1 << 40] {
-        let (h, [c, j]) = run(synth(), window);
-        assert_eq!(h.store(j).counts, want, "window {window}");
-        assert_eq!(h.store(c).counts, cjtag, "window {window}");
-    }
 }
 
 /// JTAG on cJTAG cuts its scans by the chain setting as on the wire: with one TAP of a 4-bit IR,
@@ -714,37 +541,13 @@ fn hosted_cjtag_feeds_jtag_as_the_direct_run_does() {
 /// is read is the wire's setting only.
 #[test]
 fn the_chain_setting_cuts_jtags_scans_on_cjtag() {
-    let mut h = Host::default();
-    let c = h
-        .add(
-            name("cjtag"),
-            cjtag::definition(),
-            InputSpec::Wire {
-                source: Box::new(synth()),
-                local: None,
-            },
-            Cjtag::factory(1000),
-            &[cjtag::assume_qualified(true)],
-            all(),
-        )
-        .unwrap();
-    let j = h
-        .add(
-            name("jtag"),
-            jtag::definition(),
-            InputSpec::Upstream(c),
-            jtag::Jtag::factory(1 << 16),
-            &[jtag::chain(&[4])],
-            all(),
-        )
-        .unwrap();
+    let (mut h, [c, j]) = cjtag_stack(synth(), &[cjtag::assume_qualified(true)]);
     let edge = h.add(
         name("edge"),
-        jtag::definition(),
+        jtag::factory(),
         InputSpec::Upstream(c),
-        jtag::Jtag::factory(1 << 16),
         &[jtag::tdo_edge(jtag::TdoEdge::Fall)],
-        all(),
+        vec![],
     );
     assert_eq!(
         edge.err(),
@@ -762,7 +565,7 @@ fn the_chain_setting_cuts_jtags_scans_on_cjtag() {
 /// Nothing is framed after it until the second session's reset escape. Also where the cut scan
 /// starts.
 fn gapped() -> (Wires, Span, Tick) {
-    let (h, [_, j]) = run(synth_with(&[], 2).0, 1000);
+    let (h, [_, j]) = run(synth_with(&[], 2).0);
     let scan = long_scan(&h, j, 0);
     let mid = scan.start + (scan.end.unwrap() - scan.start) / 2;
     let (w, _) = synth_with(&[(0, mid, mid + 400), (1, mid + 300, mid + 700)], 2);
@@ -776,15 +579,8 @@ fn gapped() -> (Wires, Span, Tick) {
 #[test]
 fn lost_input_reaches_jtag_and_is_declared_again() {
     let (w, lost, start) = gapped();
-    let want = direct(w.clone());
-    for window in [1, 13, 1000, 1 << 40] {
-        let (h, [c, j]) = run(w.clone(), window);
-        assert_eq!(h.store(j).counts, want, "window {window}");
-        assert_eq!((h.lost(c), h.lost(j)), (&[lost][..], &[lost][..]));
-        fits_its_rows(&h, c);
-        fits_its_rows(&h, j);
-    }
-    let (h, [c, j]) = run(w.clone(), 1000);
+    let (h, [c, j]) = run(w.clone());
+    assert_eq!((h.lost(c), h.lost(j)), (&[lost][..], &[lost][..]));
     let cut = (of(&h, j, &[jtag::DR_SCAN]).into_iter())
         .find(|i| i.start == start)
         .unwrap();
@@ -794,7 +590,7 @@ fn lost_input_reaches_jtag_and_is_declared_again() {
     );
     assert!(
         (of(&h, c, &[cjtag::FORMAT]).iter()).any(|i| i.end == Some(lost.start)
-            && i.cut == Some(escapement_tickwave_decode::Cut::Gap)
+            && i.cut == Some(escapement_tickwave_decode::CutBy::Gap)
             && i.status == Some(Status::Incomplete(cjtag::GAP_CUT))),
         "the gap cuts the format"
     );
@@ -815,8 +611,9 @@ fn lost_input_reaches_jtag_and_is_declared_again() {
     assert_eq!(bytes_of(second.seq(jtag::TDI_BITS)), DR_TEXT);
     // A run that starts inside the gap knows nothing until it ends, and says so.
     let inside = lost.start + 350;
-    let (mut h, [c, j]) = host(w, 1000, Some(inside), true);
-    h.run_until(|_| false).unwrap();
+    let few = Few { of: w, most: 50 };
+    let (mut h, [c, j]) = host(few, Some(inside), &[cjtag::assume_qualified(true)]);
+    finish(&mut h, [c, j]);
     let rest = Span {
         start: inside,
         end: lost.end,
@@ -827,7 +624,7 @@ fn lost_input_reaches_jtag_and_is_declared_again() {
 #[test]
 fn a_restored_chain_resumes_inside_a_gap_a_command_and_a_scan() {
     let (w, lost, start) = gapped();
-    let (h, a) = run(w.clone(), 50);
+    let (h, a) = run(w.clone());
     let want = everything(&h, a);
     let command = &of(&h, a[0], &[cjtag::COMMAND])[0];
     let later = long_scan(&h, a[1], lost.end);
@@ -844,9 +641,12 @@ fn a_restored_chain_resumes_inside_a_gap_a_command_and_a_scan() {
         ),
     ];
     for (inside, at) in cuts {
-        let (mut h, a) = host(w.clone(), 50, None, true);
-        h.run_until(|h| h.consumed(a[0]) >= at && h.quiet_below(a[0]))
-            .unwrap();
+        let few = Few {
+            of: w.clone(),
+            most: 5,
+        };
+        let (mut h, a) = host(few, None, &[cjtag::assume_qualified(true)]);
+        h.run_until(|h| h.consumed(a[0]) >= at).unwrap();
         let cut = h.checkpoint(a[0]).unwrap();
         h.run_until(|_| false).unwrap();
         assert_eq!(everything(&h, a), want, "forward past {inside}");
@@ -854,38 +654,6 @@ fn a_restored_chain_resumes_inside_a_gap_a_command_and_a_scan() {
         h.run_until(|_| false).unwrap();
         assert_eq!(everything(&h, a), want, "restored inside {inside}");
     }
-}
-
-/// Runs `h` turn by turn until `last` finishes, raising each analysis's interrupt before its turn
-/// where `interrupt`. Returns the turns taken.
-fn turn_by_turn(h: &mut Host, a: [AnalysisId; 2], interrupt: bool) -> u64 {
-    let mut turns = 0;
-    while h.finished(a[1]).is_none() {
-        while let Some(r) = h.take_io().unwrap() {
-            h.reply(r).unwrap();
-        }
-        let x = *a.iter().rev().find(|&&x| h.runnable(x)).unwrap();
-        h.interrupt(x).store(interrupt, Relaxed);
-        h.turn(x).unwrap();
-        turns += 1;
-        assert!(turns < 1_000_000, "no progress");
-    }
-    turns
-}
-
-#[test]
-fn an_interrupted_turn_carries_on_to_the_same_output() {
-    let (w, _, _) = gapped();
-    let (mut h, a) = host(w.clone(), 1000, None, true);
-    let plain = turn_by_turn(&mut h, a, false);
-    let want = everything(&h, a);
-    let (mut h, a) = host(w, 1000, None, true);
-    let interrupted = turn_by_turn(&mut h, a, true);
-    assert_eq!(everything(&h, a), want);
-    assert!(
-        interrupted > 20 * plain,
-        "{interrupted} turns against {plain}"
-    );
 }
 
 /// The session with the TMSC edge before bit `k`'s rise moved back onto the TCKC fall before it.
@@ -902,17 +670,17 @@ fn moved_to_fall(w: &Wires, g: &Gen, k: usize) -> Wires {
 #[test]
 fn a_tmsc_change_at_a_tckc_fall_counts_after_it_in_either_order() {
     let (w, g) = synth_with(&[], 1);
-    let want = run(w.clone(), 1000);
-    let want = everything(&want.0, want.1);
+    let (h, a) = run(w.clone());
+    let want = everything(&h, a);
     // A TMSC change in the middle of the text scan's packets.
     let k = (g.edges[0].len() / 2 - 40..)
         .find(|&k| g.edges[1].contains(&(g.edges[0][2 * k - 1] + 10)))
         .unwrap();
     let mut moved = moved_to_fall(&w, &g, k);
-    let (h, a) = run(moved.clone(), 1000);
+    let (h, a) = run(moved.clone());
     assert_eq!(everything(&h, a), want);
     moved.reversed = true;
-    let (h, a) = run(moved, 1000);
+    let (h, a) = run(moved);
     assert_eq!(
         everything(&h, a),
         want,
@@ -920,43 +688,45 @@ fn a_tmsc_change_at_a_tckc_fall_counts_after_it_in_either_order() {
     );
 }
 
-/// Every edge counts, a pulse stamped with one time too: TMSC rising and falling at one tick, in
-/// TCKC's high phase, is two of an escape's toggles.
+/// Every edge counts, a pulse stamped with one time too: TMSC changing twice at one tick, in TCKC's
+/// high phase, is two of an escape's toggles. So does one at the very tick TCKC rises, and none at
+/// the one it falls.
 #[test]
 fn edges_at_one_tick_on_one_line_each_count() {
-    use cjtag::{Change, Lines};
-    let mut lines = Lines::new(0, [Some(false), Some(false)]);
-    let mut out = vec![];
-    let edge = |at, port, level| Observed::Edge { at, port, level };
-    for e in [
-        edge(10, cjtag::TMSC, true),
-        edge(10, cjtag::TMSC, false),
-        edge(10, cjtag::TCKC, true),
-        edge(20, cjtag::TMSC, true),
-        edge(20, cjtag::TMSC, false),
-        edge(20, cjtag::TMSC, true),
-    ] {
-        lines.observe(&e, &mut out);
-    }
-    lines.flush(&mut out);
+    let toggles = |at: &[Tick]| {
+        let line = |edges: &[Tick]| Line {
+            edges: edges.to_vec(),
+            ..Line::default()
+        };
+        let w = Wires {
+            lines: vec![line(&[100, 200, 300, 400]), line(at)],
+            end: 500,
+            reversed: false,
+        };
+        let (h, [c, _]) = run(w);
+        let escapes = of(&h, c, &[cjtag::ESCAPE]);
+        (escapes.iter().map(|e| e.seq(cjtag::TOGGLE_BITS).len())).collect::<Vec<_>>()
+    };
+    assert_eq!(toggles(&[110, 120, 130, 140, 150, 160, 170, 180]), [8]);
+    assert_eq!(toggles(&[110, 110, 130, 130, 130, 130, 170, 170]), [8]);
+    assert_eq!(toggles(&[100, 100, 120, 130, 140, 150, 160, 170]), [8]);
+    let at_the_fall = [100, 110, 120, 130, 140, 150, 200, 200];
     assert_eq!(
-        out,
-        [
-            Change::Clock(10, true),
-            Change::Line(10, true),
-            Change::Line(10, false),
-            Change::Line(20, true),
-            Change::Line(20, false),
-            Change::Line(20, true),
-        ]
+        toggles(&at_the_fall),
+        [6],
+        "a selection, of what came before"
     );
-    assert_eq!(lines.levels(), [true, true]);
+    // Eight make a reset already, so 16 are kept.
+    for (n, kept) in [(15, 15), (16, 16), (17, 16), (40, 16)] {
+        let at: Vec<Tick> = (0..n).map(|k| 101 + 2 * k).collect();
+        assert_eq!(toggles(&at), [kept], "{n} toggles");
+    }
 }
 
 #[test]
 fn after_sredge_oscan_bits_are_sampled_at_the_rise() {
     let (w, g) = synth_with(&[], 1);
-    let (h, [c, _]) = run(w, 1000);
+    let (h, [c, _]) = run(w);
     let formats = of(&h, c, &[cjtag::FORMAT]);
     assert_eq!(
         value(&formats[0], cjtag::SAMPLING),
@@ -967,10 +737,7 @@ fn after_sredge_oscan_bits_are_sampled_at_the_rise() {
     for p in of(&h, c, &[cjtag::PACKET]) {
         for s in [cjtag::NTDI_BITS, cjtag::TMS_BITS, cjtag::TDO_BITS] {
             for e in p.seq(s) {
-                let Observation::Wire(t) = e.at else {
-                    panic!("a packet element names no wire tick");
-                };
-                assert!(rises.contains(&t), "{t} is not a TCKC rise");
+                assert!(rises.contains(&e.at), "{} is not a TCKC rise", e.at);
             }
         }
     }
@@ -1055,11 +822,16 @@ impl Gen {
 }
 
 fn decode(g: &Gen, qualified: bool) -> (Host, [AnalysisId; 2]) {
-    let (mut h, a) = host(g.wires(), 1000, None, qualified);
-    h.run_until(|_| false).unwrap();
-    for &x in &a {
-        fits_its_rows(&h, x);
-    }
+    decode_with(g, &[cjtag::assume_qualified(qualified)])
+}
+
+fn decode_with(g: &Gen, settings: &[(&str, Setting)]) -> (Host, [AnalysisId; 2]) {
+    let few = Few {
+        of: g.wires(),
+        most: usize::MAX,
+    };
+    let (mut h, a) = host(few, None, settings);
+    finish(&mut h, a);
     (h, a)
 }
 
@@ -1382,35 +1154,7 @@ impl Gen {
 
 /// Decodes with cJTAG's `start_up` setting offline.
 fn decode_offline_start(g: &Gen) -> (Host, [AnalysisId; 2]) {
-    let mut h = Host::new(HostOptions::default());
-    let c = h
-        .add(
-            name("cjtag"),
-            cjtag::definition(),
-            InputSpec::Wire {
-                source: Box::new(g.wires()),
-                local: None,
-            },
-            Cjtag::factory(1000),
-            &[cjtag::assume_qualified(true), cjtag::start_up(true)],
-            all(),
-        )
-        .unwrap();
-    let j = h
-        .add(
-            name("jtag"),
-            jtag::definition(),
-            InputSpec::Upstream(c),
-            jtag::Jtag::factory(1 << 16),
-            &[],
-            all(),
-        )
-        .unwrap();
-    h.run_until(|_| false).unwrap();
-    for &x in &[c, j] {
-        fits_its_rows(&h, x);
-    }
-    (h, [c, j])
+    decode_with(g, &[cjtag::assume_qualified(true), cjtag::start_up(true)])
 }
 
 /// Each CR scan's register, and whether it carries a value.
@@ -1679,9 +1423,8 @@ fn offline_at_start_up_a_selection_needs_its_preamble() {
             Some(0),
             "the TAPC is in Run-Test/Idle"
         );
-        // JTAG learns the TAP state from TMS bits, and the controller moved its TAPC with none.
         assert_eq!(of(&h, c, &[cjtag::PACKET]).len(), session_clocks().len());
-        assert!(!idcode_read(&h, j));
+        assert!(idcode_read(&h, j), "JTAG goes on from Run-Test/Idle");
     }
 
     // A CNFG0 read whose DAS bit is 1 says the controller starts Offline, setting or not.
@@ -2097,10 +1840,10 @@ fn the_scan_format_row_shows_a_jscan_format_stfmt_stores_and_ends_at_test_logic_
     assert!(formats[0].end.unwrap() <= tms[5].cell.start, "{formats:?}");
 }
 
-/// Windows of a few ticks end turns inside every escape, selection, command, Scan Packet and its
+/// Reads of a few ticks end steps inside every escape, selection, command, Scan Packet and its
 /// elements, a TCKC high phase among its TMSC toggles, and a gap.
 #[test]
-fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
+fn a_state_restored_at_any_step_decodes_the_rest_as_an_unbroken_run_does() {
     let mid = 30_000;
     let (gapped, _) = synth_with(&[(0, mid, mid + 400), (1, mid + 300, mid + 700)], 2);
     let settings = [
@@ -2110,19 +1853,18 @@ fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
     ];
     for w in [synth(), gapped] {
         for set in &settings {
-            for (window, every) in [(13, 1), (100, 1), (100, 3), (1000, 1)] {
-                let (want, a, _) = cjtag_stack(w.clone(), window, set, None);
-                let (got, _, written) = cjtag_stack(w.clone(), window, set, Some(every));
-                let case = format!("windows of {window}, every {every}, {set:?}");
-                assert_eq!(
-                    a.map(|x| got.store(x).counts),
-                    a.map(|x| want.store(x).counts),
-                    "{case}"
-                );
-                assert!(
-                    written.iter().all(|w| !w.lock().unwrap().is_empty()),
-                    "{case}"
-                );
+            let (mut want, a) = cjtag_stack(w.clone(), set);
+            want.run_until(|_| false).unwrap();
+            for (most, every) in [(1, 1), (5, 1), (5, 3), (64, 1)] {
+                let few = Few {
+                    of: w.clone(),
+                    most,
+                };
+                let (mut got, _) = cjtag_stack(few, set);
+                let written = run_restored(&mut got, a[0], every);
+                let case = format!("{most} ticks a read, every {every}, {set:?}");
+                assert!(all_items(&got, &a) == all_items(&want, &a), "{case}");
+                assert!(written[0].len() > 10, "{case}: {}", written[0].len());
             }
         }
     }
@@ -2130,9 +1872,262 @@ fn a_state_restored_at_any_turn_decodes_the_rest_as_an_unbroken_run_does() {
 
 #[test]
 fn a_cut_short_long_or_changed_state_is_refused_or_restores_without_a_panic() {
-    let (h, a, written) = cjtag_stack(synth(), 13, &[cjtag::assume_qualified(true)], Some(1));
-    let restorers = [Cjtag::restorer(13), jtag::Jtag::restorer(1 << 16)];
+    let few = Few {
+        of: synth(),
+        most: 5,
+    };
+    let (mut h, a) = cjtag_stack(few, &[cjtag::assume_qualified(true)]);
+    let written = run_restored(&mut h, a[0], 1);
+    let restorers = [cjtag::factory(), jtag::factory()];
     for ((r, &x), w) in restorers.iter().zip(&a).zip(&written) {
-        refuses_broken_states(r, h.settings(x), &w.lock().unwrap());
+        refuses_broken_states(r, h.settings(x), w);
     }
+}
+
+// ---- Resets ---------------------------------------------------------------------------------------
+
+impl Gen {
+    /// A Check Packet whose directive resets the controller: two ones, between its preamble and the
+    /// bit after them.
+    fn check_that_resets(&mut self) {
+        self.bits(0b0110, 4);
+    }
+}
+
+/// A Check Packet that resets the controller ends its control level and its scan format, as a reset
+/// escape does.
+#[test]
+fn a_check_packet_that_resets_ends_the_control_level_and_the_format() {
+    for by_escape in [false, true] {
+        let mut g = Gen::new();
+        g.activate_oscan1();
+        g.oscan1(&enter_command_level());
+        // A register store brings the Check Packet, inside the level.
+        g.oscan1(&command(0, 4));
+        g.clock_oscan1(false, false, true);
+        if by_escape {
+            g.check();
+            g.bit(true, 10);
+        } else {
+            g.check_that_resets();
+        }
+        // The Standard Protocol's Test-Logic-Reset, then another control level.
+        g.jscan(&[1, 1, 1, 1, 1, 0]);
+        g.jscan(&enter_command_level());
+        let (h, [c, _]) = decode(&g, true);
+        let check = of(&h, c, &[cjtag::CHECK]).pop().unwrap();
+        let resets = u16::from(by_escape);
+        assert_eq!(name_of(&check, cjtag::RESULT), Some(resets));
+        let reset = match by_escape {
+            true => of(&h, c, &[cjtag::ESCAPE]).pop().unwrap().start,
+            false => check.end.unwrap(),
+        };
+        let levels = of(&h, c, &[cjtag::LEVEL]);
+        let ends: Vec<_> = levels.iter().map(|l| (l.end, l.status, l.cut)).collect();
+        assert_eq!(
+            levels.len(),
+            3,
+            "the activation's, the reset one, and the next"
+        );
+        assert_eq!(ends[1], (Some(reset), Some(Status::Complete), None));
+        assert!(levels[2].start >= reset);
+        let format = of(&h, c, &[cjtag::FORMAT]).pop().unwrap();
+        assert_eq!((format.end, format.status), (ends[1].0, ends[1].1));
+        assert!(
+            of(&h, c, &[cjtag::PACKET])
+                .iter()
+                .all(|p| p.end <= Some(reset))
+        );
+    }
+}
+
+/// The states JTAG gives from `from`, each with where it starts, a path's states among them.
+fn states(h: &Host, j: AnalysisId, from: Tick) -> Vec<(Tick, Option<u16>)> {
+    (of(h, j, &[jtag::STATE, jtag::PATH]).iter())
+        .filter(|i| i.start >= from)
+        .flat_map(|i| match i.id.kind {
+            jtag::STATE => vec![(i.start, name_of(i, jtag::TAP_STATE))],
+            _ => (i.seq(jtag::VIA).iter())
+                .map(|e| (e.cell.start, Some(e.value.into())))
+                .collect(),
+        })
+        .collect()
+}
+
+/// A reset, by an escape or a Check Packet, puts JTAG's TAP in Test-Logic-Reset where it ends,
+/// whatever its state was: here in a DR scan, which it cuts.
+#[test]
+fn a_reset_puts_jtag_in_test_logic_reset_and_cuts_its_scan() {
+    for by_escape in [false, true] {
+        let mut g = Gen::new();
+        g.activate_oscan1();
+        if by_escape {
+            g.oscan1(&[1, 0, 0, 0, 0, 0]);
+            g.bit(true, 10);
+        } else {
+            // A store's Check Packet comes as the TAP is in Run-Test/Idle, and the TMS bits after it
+            // are the Standard Protocol's.
+            g.oscan1(&enter_command_level());
+            g.oscan1(&command(0, 4));
+            g.clock_oscan1(false, false, true);
+            g.check_that_resets();
+        }
+        let reset = g.t;
+        // From Test-Logic-Reset to Run-Test/Idle and round to Shift-DR: from any other state the
+        // first 1 would go elsewhere.
+        g.jscan(&[1, 0, 1, 0, 0, 0]);
+        let (h, [_, j]) = decode(&g, true);
+        let after: Vec<_> = states(&h, j, reset).iter().map(|s| s.1).collect();
+        assert_eq!(after, [0, 1, 2, 3, 4].map(Some), "{by_escape}");
+        assert_eq!(states(&h, j, reset)[0].0, reset);
+        let before = of(&h, j, &[jtag::STATE, jtag::PATH]);
+        let before = before.iter().rfind(|i| i.start < reset).unwrap();
+        assert_eq!(before.end, Some(reset));
+        let scans = of(&h, j, &[jtag::DR_SCAN]);
+        let cut: Vec<_> = scans.iter().filter(|s| s.end == Some(reset)).collect();
+        assert_eq!(cut.len(), usize::from(by_escape));
+        for scan in cut {
+            let status = Some(Status::Incomplete(jtag::RESET_CUT));
+            assert_eq!(
+                (scan.status, scan.cut, length(scan)),
+                (status, None, Some(3))
+            );
+        }
+    }
+}
+
+/// A TAP in Test-Logic-Reset stays in it through a reset, one state as long as both.
+#[test]
+fn a_reset_in_test_logic_reset_changes_nothing_of_it() {
+    let mut g = Gen::new();
+    g.bit(true, 10);
+    let first = g.t;
+    g.jscan(&[1, 1]);
+    g.bit(true, 10);
+    g.jscan(&[1, 0]);
+    let (h, [_, j]) = decode(&g, true);
+    let left = g.edges[0][g.edges[0].len() - 2];
+    let want = [(first, Some(0)), (left, Some(1))];
+    assert_eq!(states(&h, j, first), want);
+}
+
+/// A TAP parked by a deselection, in Pause-DR here, stays where it is parked.
+#[test]
+fn going_offline_with_no_reset_leaves_the_tap_in_its_state() {
+    let mut g = Gen::new();
+    g.reset_to_idle();
+    g.jscan(&[1, 0, 1, 0]);
+    g.bit(false, 4);
+    g.bits(0b1011, 4);
+    let (h, [c, j]) = decode(&g, true);
+    let offline = of(&h, c, &[cjtag::OFFLINE]);
+    assert_eq!(name_of(&offline[0], cjtag::OFFLINE_BY), Some(0));
+    let last = *states(&h, j, 0).last().unwrap();
+    assert_eq!(last.1, Some(6), "Pause-DR to the end");
+    assert!(last.0 < offline[0].start);
+}
+
+/// A controller that comes up Offline after a reset has its TAP in Run-Test/Idle, and JTAG gives no
+/// Test-Logic-Reset of no length before it, whatever state it comes from.
+#[test]
+fn a_reset_that_comes_up_offline_puts_jtag_in_run_test_idle() {
+    let (reset, idle) = (Some(0), Some(1));
+    let mut g = Gen::new();
+    g.jscan(&[0, 1]);
+    g.bit(true, 10);
+    let first = g.t;
+    g.bits(0, 5);
+    g.bit(true, 10);
+    let second = g.t;
+    let (h, [c, j]) = decode_offline_start(&g);
+    let by: Vec<_> = (of(&h, c, &[cjtag::OFFLINE]).iter())
+        .map(|o| (o.start, name_of(o, cjtag::OFFLINE_BY)))
+        .collect();
+    let start_up = Some(cjtag::BY_START_UP);
+    assert_eq!(by, [(first, start_up), (second, start_up)]);
+    assert_eq!(states(&h, j, first), [(first, idle), (second, idle)]);
+
+    // From a Test-Logic-Reset that TMS brought.
+    let mut g = Gen::new();
+    g.select(0b0000, 0b1000, None);
+    g.jscan(&[1, 1, 1, 1, 1, 1]);
+    let entered = g.edges[0][g.edges[0].len() - 4];
+    g.bit(true, 10);
+    let (h, [_, j]) = decode_offline_start(&g);
+    assert_eq!(states(&h, j, entered), [(entered, reset), (g.t, idle)]);
+}
+
+/// A gap inside a directive leaves nothing of it: what comes after starts where it ends.
+#[test]
+fn a_gap_inside_a_directive_leaves_nothing_of_it() {
+    let mut g = Gen::new();
+    g.ssde_on();
+    g.ssd(&ssd_bits(SOC, 0, 4)[..4], false);
+    let mut w = g.wires();
+    let gap = Span {
+        start: g.t + 5,
+        end: g.t + 200,
+    };
+    g.t = gap.end + 50;
+    g.reset_to_idle();
+    w = Wires {
+        lines: g.wires().lines,
+        end: g.t + 100,
+        ..w
+    };
+    w.lines.iter_mut().for_each(|l| l.gaps.push(gap));
+    let (h, [c, j]) = run(w);
+    assert!(of(&h, c, &[cjtag::SSD]).is_empty());
+    assert!(h.start_frontier(c) > gap.end);
+    assert_eq!(states(&h, j, gap.end).last().unwrap().1, Some(1));
+}
+
+/// Notes where what its upstream couldn't finish began, at each cut.
+struct Notes;
+
+impl StackedDecoder for Notes {
+    type State = ();
+
+    fn definition() -> Definition {
+        let input = UpstreamDecl::new("in", Mode::Whole).with_kinds(["packet"]);
+        Definition::new("notes", 1, Schema::new(vec![KindDecl::new("cut")])).with_inputs([input])
+    }
+
+    fn bind(_: &Bound) -> Self {
+        Self
+    }
+
+    fn start(&self, _: Option<Tick>) {}
+
+    fn take(&self, (): &mut (), _: &Got<'_>, _: &mut Out<'_>) {}
+
+    fn cut(&self, (): &mut (), cut: Cut, clear: Tick, out: &mut Out<'_>) {
+        out.item(KindId(0), clear).close(cut.at.max(clear + 1));
+    }
+}
+
+/// Where the recording ends inside a Scan Packet, or a Selection Alert, cJTAG says where it began.
+#[test]
+fn what_the_end_cuts_part_way_is_told_downstream() {
+    let clear = |g: &Gen| {
+        let mut h = Host::default();
+        let (factory, input) = (cjtag::factory(), wire(g.wires(), None));
+        let c = add(&mut h, "cjtag", factory, input, &[]);
+        let (factory, input) = (Factory::items::<Notes>(), InputSpec::Upstream(c));
+        let n = add(&mut h, "notes", factory, input, &[]);
+        h.run_until(|_| false).unwrap();
+        of(&h, n, &[KindId(0)])[0].start
+    };
+    let mut g = Gen::new();
+    g.activate_oscan1();
+    assert_eq!(clear(&g), g.wires().end);
+    let from = g.t;
+    g.bit(true, 0);
+    g.bit(false, 0);
+    assert_eq!(clear(&g), from);
+    let mut g = Gen::new();
+    g.bits(0xFF, 8);
+    let from = g.t;
+    g.bits(0x392, 10);
+    assert_eq!(clear(&g), from);
 }

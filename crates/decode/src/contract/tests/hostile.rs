@@ -7,7 +7,7 @@ use crate::{
         run::{Answer, Batch, Feed, Input, Run, Step, Stopped, WireRun},
         *,
     },
-    output::Tick,
+    output::{CutBy, Tick},
 };
 
 /// Takes all it is shown, and says so but for one thing.
@@ -172,7 +172,7 @@ fn reads_on(bytes: &[u8], lines: &Lines) -> bool {
         feed.changes([(t, line, level)]);
     }
     feed.known(stretch.end);
-    feed.end(Why::Gap);
+    feed.end(CutBy::Gap);
     let mut batch = Batch::default();
     for _ in 0..10_000 {
         if let Err(_) | Ok(Step::Wants) = feed.step(&mut batch) {

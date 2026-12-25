@@ -128,6 +128,8 @@ enum Command {
     /// Run protocol decoders over a recording, from its start, and count the items of each kind
     /// they decode, or with --json write each item out. With --record, write what they decode into
     /// the recording as its decode record; with --check, say whether the one it holds is current.
+    /// Where a decoder breaks a rule of its contract, it's stopped there: what came before is
+    /// written, and the command says where and why and exits with status 1.
     Decode(DecodeArgs),
     /// Draw a window of a recording as an SVG or a PNG, as the web view draws it: its channels in
     /// rows on one time axis, overlaid where its sidecar overlays them, its annotations in a lane
@@ -166,8 +168,8 @@ enum Command {
     },
     /// Write a recording again with blocks of the usual size, as one a recorder flushed often
     /// needs. The copy holds the same content, with the same id, and is checked before it is
-    /// written. A recording cut off before its end is finished as `repair` would finish it, and
-    /// each annotation generator's file goes beside the copy.
+    /// written. A recording cut off before its end is finished as `repair` would finish it, but the
+    /// copy alone holds its annotations: `repair` also writes each generator's file beside it.
     Recut {
         input: PathBuf,
         #[arg(short, long)]
@@ -280,7 +282,8 @@ struct DecodeArgs {
     to: Option<String>,
     /// Write one JSON object a line for each item, each analysis's in the order they close: its
     /// citation, kind, span in axis ticks, label, fields, links, who drives the line, and
-    /// its kind's measure as an inset shows it.
+    /// its kind's measure as an inset shows it. After them, a line whose one key is `stopped` for
+    /// each decoder that broke a rule, and `left_open` for each that left items open.
     #[arg(long)]
     json: bool,
     /// Decode the whole recording and write its decode record into it, in place: its

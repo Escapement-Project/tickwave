@@ -14,12 +14,13 @@ use escapement_tickwave_format::model::{Gap, Ratio};
 use escapement_tickwave_format::snapshot::Snapshot;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use escapement_tickwave_view::columns::{Edges, State};
+use escapement_tickwave_view::cursor::timeline_map;
 use escapement_tickwave_view::probe::{
     self, EdgeAt, Known, Pulse, PulseFigures, known_span, pulse_figures,
 };
 use escapement_tickwave_view::readouts::{Measure, SourceEdges, measure_reading, period_stats};
 use escapement_tickwave_view::spans::{Tick, known_spans};
-use escapement_tickwave_view::{Bytes, Cache, Drawn, Query, Recording};
+use escapement_tickwave_view::{Bytes, Cache, Drawn, Overview, Query, Recording};
 
 mod common;
 use common::open;
@@ -101,6 +102,16 @@ impl Line {
         (turns.iter().take_while(|x| before(x.0))).fold(false, |high, x| x.1.unwrap_or(!high))
     }
 
+    /// Where the axis shows the data before source tick `to` end: at a gap, at the first source tick
+    /// that shares the axis tick the gap starts at, since an edge there isn't shown.
+    fn shown_to(&self, map: &Mapping, to: i64) -> i64 {
+        let shares = |k: &i64| map.axis(*k) == map.axis(to);
+        match to == self.end {
+            true => to,
+            false => (0..=to).rev().take_while(shares).last().unwrap(),
+        }
+    }
+
     /// The figures of the pulse at axis tick `t`, from source ticks alone: the edges on the axis
     /// at or before the tick are before it. None outside its data and in a gap.
     fn figures(&self, map: &Mapping, tb: Ratio, t: i64) -> Option<PulseFigures> {
@@ -132,15 +143,15 @@ impl Line {
         };
         let known = Known {
             start: own(known.0),
-            end: own(known.1),
+            end: own(self.shown_to(map, known.1)),
         };
         Some(pulse_figures(&pulse, tb, known, map.m()))
     }
 }
 
 /// A line of `n` edges from 1 to 40 ticks apart, some a tick apart, and a gap about every 30, its
-/// level either, with an edge a tick after some and a tick before others; and for an odd `seed` one
-/// from its start.
+/// level either, with an edge a tick after some and a tick before others. An odd `seed`'s has a gap
+/// from its start, an even one's an edge at it.
 fn drawn(seed: u64, n: usize) -> Line {
     let mut s = seed;
     let mut draw = |below: u64| {
@@ -155,6 +166,8 @@ fn drawn(seed: u64, n: usize) -> Line {
             to: t,
             level: draw(2) == 1,
         });
+    } else {
+        edges.push(0);
     }
     for _ in 0..n {
         t += match draw(3) {
@@ -333,6 +346,44 @@ fn a_spans_periods_and_measures_count_its_sources_ticks() {
     assert!(counted[1] > 2_000, "{counted:?}");
 }
 
+/// Over a span of its source's own timeline, as a decoded item has, a channel's edges and gap ends
+/// are those at the span's source ticks, however many of those share the axis ticks at its ends.
+#[test]
+fn a_span_of_its_sources_timeline_holds_that_spans_edges() {
+    let mut shared = 0;
+    let sources = sources().into_iter().flat_map(|s| [(s, 0), (s, 3)]);
+    for (k, (source, offset)) in sources.enumerate() {
+        let line = drawn(170 + k as u64, 200);
+        let rec = open(&line.file(source, offset, 4));
+        for rec in [rec.moved(&[(0, 0)]).unwrap(), shifted(&rec)] {
+            let map = mapped(&rec).0;
+            let timeline = timeline_map(&rec, 0).unwrap();
+            let ends: Vec<i64> = (line.edges.iter().copied())
+                .chain(line.gaps.iter().map(|g| g.to))
+                .flat_map(|k| [k, k + 1])
+                .collect();
+            for (i, &a) in ends.iter().enumerate().step_by(5) {
+                for &b in ends[i..].iter().step_by(7).filter(|&&b| b > a) {
+                    let within = |k: &i64| (a..b).contains(k);
+                    let edges: Vec<i64> = line.edges.iter().copied().filter(within).collect();
+                    let gaps = line.gaps.iter().filter(|g| within(&g.to));
+                    let gaps: Vec<(i64, bool)> = gaps.map(|g| (g.to, g.level)).collect();
+                    let span = a + map.offset()..b + map.offset();
+                    let name = format!("{source:?}, {span:?}, {map:?}");
+                    let got = rec.source_edges_along(0, &timeline, span, &NEVER).unwrap();
+                    assert_eq!((&got.ticks, &got.gap_ends), (&edges, &gaps), "{name}");
+                    // A gap that ends at `a` sets the level from there itself.
+                    if gaps.first().is_none_or(|g| g.0 > a) {
+                        assert_eq!(got.level, line.level(|x| x < a), "{name}");
+                    }
+                    shared += usize::from(map.axis(b - 1) == map.axis(b));
+                }
+            }
+        }
+    }
+    assert!(shared > 1_000, "{shared}");
+}
+
 /// A crowded pixel's time and its share high are its edges' own times, from an answer that lists
 /// the edges and from one whose columns alone hold them. The times are worked here in whole parts
 /// of an axis tick, one for each of the denominator of `m`.
@@ -365,7 +416,7 @@ fn a_crowded_pixels_share_high_takes_its_edges_at_their_own_times() {
                     i128::from(a) * den
                 };
                 let end = if b > on(to) {
-                    time(to)
+                    time(line.shown_to(&map, to))
                 } else {
                     i128::from(b) * den
                 };
@@ -468,4 +519,64 @@ fn a_recording_being_written_has_its_gaps_ends_in_its_sources_ticks() {
         }
     }
     assert!(compared > 500, "{compared} spans");
+}
+
+/// A crowded pixel's share high from an overview holds the exact one, each edge at its own time,
+/// where that lies between two ticks of the axis: a duty has it at the tick before.
+#[test]
+fn an_overviews_share_high_holds_its_edges_own_times() {
+    let mut read = 0;
+    for (k, source) in sources().into_iter().enumerate() {
+        // Edges 1 to 6 ticks apart: many to a bucket of 16 of the axis's.
+        let mut t = 0;
+        let edges: Vec<i64> = (0..4_000)
+            .map(|i: i64| {
+                t += 1 + (i * i + k as i64) % 6;
+                t
+            })
+            .collect();
+        let line = Line {
+            end: t + 5,
+            edges,
+            gaps: vec![],
+        };
+        let rec = open(&line.file(source, 3, 4));
+        let map = rec.mapping(0).unwrap();
+        let den = i128::from(map.m().den());
+        let time = |k: i64| (i128::from(k) + 3) * i128::from(map.m().num());
+        for columns in [60, 170, 400] {
+            let answer = rec.query(&whole(&rec, columns), &NEVER).unwrap();
+            let Drawn::Digital { crowded, .. } = &answer.channels[0] else {
+                panic!("not digital")
+            };
+            let per = answer.grid.per;
+            let Some(Overview::Digital { bucket, .. }) =
+                rec.overview(0, 0..1, per, &NEVER).unwrap()
+            else {
+                continue;
+            };
+            for (k, d) in crowded.iter() {
+                let Some((least, most)) = d.share else {
+                    continue;
+                };
+                let t0 = answer.grid.x0 + k as f64 * per;
+                let from = i128::from((t0 as i64).div_euclid(bucket) * bucket) * den;
+                let to = from + d.ticks as i128 * den;
+                let turns = (line.edges.iter().map(|&k| time(k))).chain([to]);
+                let (mut high, mut at, mut level) = (0, from, false);
+                for x in turns {
+                    let x = x.clamp(from, to);
+                    high += if level { x - at } else { 0 };
+                    (at, level) = (x, !level);
+                }
+                let share = high as f64 / (to - from) as f64;
+                assert!(
+                    least - 1e-9 <= share && share <= most + 1e-9,
+                    "{source:?}, column {k} of {columns}: {share} outside {least} to {most}"
+                );
+                read += 1;
+            }
+        }
+    }
+    assert!(read > 500, "{read}");
 }

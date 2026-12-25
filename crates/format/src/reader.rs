@@ -326,6 +326,9 @@ struct Covering {
 /// the level's table.
 struct Levels {
     finest: u8,
+    /// What its buckets hold, and the stored channels it is of, one or a derived channel's two;
+    /// None where this version can't read it.
+    of: Option<(overview::Column, [usize; 2])>,
     by_shift: HashMap<u8, (u64, Follow<OverviewRow>)>,
 }
 
@@ -763,20 +766,28 @@ impl Reader {
                         DeclaredKind::Other { .. } => Channel::Other,
                     });
                 }
-                let overview_channels = d.channels.len() + d.derived.len();
-                self.levels = (0..overview_channels)
-                    .map(|o| Levels {
-                        finest: d.shift(o).expect("a checked declaration's channel"),
-                        by_shift: HashMap::new(),
-                    })
-                    .collect();
+                let rules = overview::rules(&d.channels, &d.derived);
+                self.levels = (overview::columns(&d.channels, &d.derived)
+                    .into_iter()
+                    .enumerate())
+                .map(|(o, column)| Levels {
+                    finest: d.shift(o).expect("a checked declaration's channel"),
+                    of: d
+                        .available(o)
+                        .then(|| match o.checked_sub(d.channels.len()) {
+                            None => (column, [o, o]),
+                            Some(k) => {
+                                let (a, b, _) = rules[k].expect("an available derived channel's");
+                                (column, [a, b])
+                            }
+                        }),
+                    by_shift: HashMap::new(),
+                })
+                .collect();
                 self.next_start = vec![0; d.channels.len()];
                 self.available = d.channels.iter().map(|c| c.available()).collect();
                 let mut partners = vec![Vec::new(); d.channels.len()];
-                for (a, b, _) in overview::rules(&d.channels, &d.derived)
-                    .into_iter()
-                    .flatten()
-                {
+                for (a, b, _) in rules.into_iter().flatten() {
                     if a != b {
                         partners[a].push(b);
                         partners[b].push(a);
@@ -1404,11 +1415,18 @@ impl Reader {
         }
         *k += u64::from(head.n);
         let frame_offset = record_at + (record::PAYLOAD_AT + OverviewHead::LEN) as u64;
-        // A level's last block may hold fewer buckets, which only the length says: the row takes
-        // the size the frame states, which the footer's rows are held to.
-        let decoded = zstd::zstd_safe::get_frame_content_size(frame_head)
-            .ok()
-            .flatten()
+        // The frame may state its size, and what its buckets take is the same. A level's last block
+        // comes once its channel has ended, so how far that is known gives its buckets.
+        let known = self.known.unwrap_or(0);
+        let next = &self.next_start;
+        let worked_out = levels.of.map(|(column, of)| {
+            let known = of.iter().map(|&c| next[c].max(known)).min().unwrap_or(0);
+            let (_, n) = overview::block_buckets(known, head.shift, head.k);
+            column.decoded_len(n)
+        });
+        let stated = zstd::zstd_safe::get_frame_content_size(frame_head);
+        let decoded = (stated.ok().flatten())
+            .or(worked_out)
             .and_then(|n| u32::try_from(n).ok())
             .ok_or_else(|| corrupt("an overview block's frame does not state its size"))?;
         follow.admit(OverviewRow {

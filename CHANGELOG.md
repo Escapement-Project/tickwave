@@ -103,7 +103,11 @@ at a time, into a `PartsRead` the host keeps.
 
 Decoding a slow or mostly silent line takes a fraction of the time it did, in the viewers and in
 `tickwave decode`. With `--json`, the items of several analyses may interleave in another order; each
-analysis's own keep theirs. For Rust hosts, `HostOptions::filling` turns this on.
+analysis's own keep theirs.
+
+A decoder takes at most 65,536 edges as one frame. A longer frame is cut there, and the decoder starts
+again. An item cut so says "end not decoded (too many edges)" in the viewers, and `too-dense` as its
+`cut` in `tickwave decode --json`.
 
 Around lost data, several readings change. In the native viewer, a pixel that holds many edges and
 several gaps no longer counts the same edges once for each gap. In both viewers, a pixel read from
@@ -112,17 +116,91 @@ ends, since the time lost was counted in it. On a page, a cursor where samples w
 instrument paused shows a dash, as in the native viewer, where it gave the last sample before. The
 label at the pointer gives no value in a pause either.
 
-For Rust hosts, `probe::dense_from_overview` takes the channel's known span around the pixel, and
-`runs::sample_holding` gives the sample whose time holds a tick.
+Between two cursors, a period that ends on the later one counts. Where a channel starts on an edge,
+a cursor in its first pulse gives the pulse's width and period, not "at least" its width. A decoded
+item's measure keeps its last edge on a source that a merge's stretch shortens.
+
+Several figures give fewer digits, or a digit more, so that each says what its source supports. The
+difference between two cursors' values stops at the coarser reading's last digit. A value just under
+a power of ten reads to four figures, as 1.000 V. The time high of a pixel with few ticks reads as a
+duty does. A recording's details give one tick of 400 MHz as 2.5 ns. The times in `tickwave info`,
+in an editor's list and in a note's tooltip stop at the finest source's tick.
+
+On a page, a label reads "unmeasured" over the samples lost before a channel's first and after its
+last, and a cursor on a tick that two samples share reads the last of them. In the native viewer, a
+charge, an energy or an integral over a span where nothing was measured is a dash, and a pointer in
+a column where a channel's data starts no longer reads a pulse across a later gap.
+
+On a page, a channel moved while a capture is shaped takes its lost spans with it, where a long list
+of them stayed behind, and a pulse of a stretched channel keeps its width.
+
+For Rust hosts, `probe::dense_from_overview` takes the channel's known span around the pixel and its
+`m`, and `runs::sample_holding` gives the sample whose time holds a tick. `readouts` has
+`format_difference`, `format_tick` and `finest_step`, and `Recording::source_edges_along` reads the
+edges of a span of a source's own timeline.
 
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.
 
-For decoder authors, a decoder can be written against `contract`: it reads its input a frame, an
-edge or an upstream item at a time, and takes no turns. `contract::run::{frames, edges, items}` make
-what `Host::add` takes of one. `Host::stopped` says where and why the host stopped a decoder that
-broke a rule, and `Host::left_open` which items it closed for one. Decoders that take turns run as
-before, and can stack on these.
+The lengths in the labels of the clock's and the sessions' items stop at the last digit their source's
+tick supports: 7 ticks of 96 MHz read "70 ns", where they read "72.917 ns".
+
+A cJTAG Check Packet that resets the controller ends its control level and its scan format on the
+tracks, as a reset escape does. JTAG on cJTAG takes the reset too. It goes to Test-Logic-Reset, or
+to Run-Test/Idle where the controller comes up offline, and a scan the reset interrupts says so. It
+went on from the state before the reset. Test-Logic-Reset starts where the reset ends, so its id can
+differ from 0.3.0's. If an annotation cites a TAP state over cJTAG, check it. Each of its bits shows
+the time it was read at, where it said "from upstream".
+
+A window over JTAG stops once nothing more starts in it, whatever is stacked on JTAG. A TAP state
+that runs on past the window shows no end until a window reads as far as its end. An exact window
+read on for that end where JTAG-DP was stacked on JTAG.
+
+The decode records that 0.3.0 wrote are stale, and a view decodes those recordings from the start.
+`tickwave decode --record` writes them anew, as version 3 of the record. For an older one,
+`tickwave decode --check` exits with status 3. The new ones are smaller for JTAG and cJTAG, and
+about as long as before for SWD.
+
+If a decoder breaks a rule of how decoders work, tickwave stops it there and says so.
+`tickwave decode` writes the items that came before, says which decoder stopped, when and why, and
+exits with status 1. Its `--json` ends with a line whose one key is `stopped`. Items a decoder leaves
+open where its input ends are a warning, and a line of `left_open`. `annotations check --decode`
+lists a stop as a problem, and `decode --check --full` exits with status 4. Both viewers and
+`tickwave render` shade a track from where its decoder stopped, and in the viewers the pointer over
+the shading says why.
+
+For decoder authors, the contract is a new one, and a decoder written for 0.3.0 has to be written
+again. A decoder reads its input a frame, an edge or an upstream item at a time, as a `WireDecoder`,
+an `EdgeDecoder` or a `StackedDecoder`. It takes no turns, asks for no windows, and gives the same
+items however the host reads. DECODING.md, "Writing a decoder", says where to begin. The contract's
+version is one number, `CONTRACT`, and a host takes only decoders built for its own.
+
+For Rust hosts that run decoders:
+
+- `Host::add` takes a `Factory` in place of a definition and a factory, and `Entry::new` a label and
+  a `Factory`. A reference decoder's module gives its own: `swd::factory()`, or
+  `adiv5::adi_factory()` and `adiv5::mem_factory()`. `Factory::frames`, `Factory::edges` and
+  `Factory::items` make one of a decoder of yours, and `Factory::definition` gives back its
+  definition.
+- `Host::stopped` says where and why the host stopped a decoder that broke a rule, and
+  `Host::left_open` which items it closed for one. `Got::heading` gives the label of an item a
+  decoder reads.
+- `Host::over` says whether an analysis gives nothing more: it has finished, or the host stopped it.
+  Wait for a pass to end by that, as one that was stopped never finishes.
+- The host's calls for turns, requests and replies are gone, and so is `interrupt`. `Host::step`
+  reads and decodes. `Source::window` takes no flag to cancel it, and always gives a window.
+- `HostOptions` holds `recent_at_most`, `open_at_most` and `window_steps`.
+- An analysis you add to a chain that you have just restored to a checkpoint gets the chain's items
+  from the start. It got only those past the checkpoint.
+- An item's `cut` is an `Option<CutBy>`, which has a third value, `TooDense`. An element's `at` is
+  the wire's tick it was sampled at. `Mode::Completed` and `Mode::Pieces` are `Mode::Whole` and
+  `Mode::Parts`.
+- A program that fills a `Store` itself calls `Store::fill`, and `Op` is gone.
+- `Recipe::bind` takes no window. `Host::reads_past` says how far past its end a window's chain is
+  read at first.
+- What each reference decoder was built from is gone from its module: SWD's `Recogniser`, `Track`,
+  `Transfer`, `Rise` and `BadSetting`, JTAG's `Tap`, `Clocked` and `Inputs`, and cJTAG's `Oscan`,
+  `Lines`, `Change`, `Feed` and `JtagOnCjtag`.
 
 A page that shows a recording while it's replaced on its server says so and asks for a reload, where
 it could draw parts of both versions.
@@ -173,6 +251,15 @@ characters.
 A click on a chart's point opens the page's view even before the view's script has loaded, where it
 closed the popover and opened nothing. A drag that begins on an inset's plot no longer selects the
 text around it.
+
+A page lets go of a recording 10 s after the last element showing it is gone, so the browser can take
+back the memory it took. A recording that the decoder stops on no longer keeps the page's others from
+reading, and can be read again.
+
+On a page, the views, insets and references of a recording share one list of the annotations it
+bundles, where each kept a copy of its own. Many references to a large recording could use up a
+browser tab's memory. A bundled hand-written sidecar is worked through once at the first read, not
+twice.
 
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
@@ -316,6 +403,20 @@ A merge, and Save on one, takes more of what it's given:
 
 A merge of a merge leaves its title and metadata off the recordings in it that had none.
 
+A merge leaves out a sidecar made for another recording, and says so with both ids. If you converted
+a capture again and left its old sidecar beside it, a merge carried the annotations at their old
+times, and the merged recording passed its check. Check the annotations of a merge you made that
+way.
+
+A merge carries the roles that a hand-written sidecar declares where a generated annotation paints
+with one, and keeps the order the sidecar includes its files in. It leaves out a generated
+annotation that breaks a rule in its own recording, and names it with the reason, where it dropped a
+channel that doesn't exist or carried an annotation from past the recording's end. Two recordings
+whose sidecars declare such a role differently stop a merge, which names the role and both files.
+
+For Rust hosts, the import crate's `merge::Note` gains `LinesLeftOut` and `OtherRecording`, which a
+full match has to take, and `recording::Opened` has a `left_out` field.
+
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.
@@ -323,6 +424,28 @@ a link.
 The commands that read a sidecar name what they leave out of one written for a later version of the
 format: `annotations check`, `bundle`, `render`, `chart`, `decode`, `merge` and `open`. The lines go
 to standard error. Exit statuses and what `--json` prints stay as they were.
+
+A sidecar's annotation may name a derived channel, such as a power computed from a voltage and a
+current. It shows where that channel does. An earlier version refuses a sidecar file that has one.
+Of a recording that bundles one, its views leave the annotation out, and its `render` and `decode`
+stop with an error. `tickwave merge` keeps such an annotation, under the channel's name in the
+merged recording.
+
+`tickwave info` says how many gaps each digital channel has and for how long its level is unknown,
+and how many samples each analog channel lost and where. `--json` gives them under `losses`.
+
+`tickwave bundle` names the annotations the recording held that the new sidecar doesn't. `tickwave
+repair` and `tickwave recut` name what they leave out of the hand-written file that a cut-off
+recording had bundled.
+
+`tickwave bundle` refuses a sidecar larger than a recording can carry, where it used to write a file
+that nothing opens. For Rust hosts, `Writer` refuses a declaration, header, footer, sidecar or
+number of generators past FORMAT.md's limits, and `WriteError::FooterTooLarge` holds a
+`record::FooterTooLarge` rather than a size. `Repaired::hand_written` and `Recutter::hand_written`
+give what a cut-off recording's hand-written file held.
+
+`tickwave verify`, `repair` and `recut` read a recording whose overview blocks don't state their
+decoded size, and one written on a machine that stores a NaN sum with other bits.
 
 ## v0.3.0
 

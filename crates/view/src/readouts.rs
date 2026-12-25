@@ -15,6 +15,8 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
+use escapement_tickwave_format::header::SourceHeader;
+use escapement_tickwave_format::mapping::axis_ratio;
 use escapement_tickwave_format::model::{Exact, Ratio};
 use escapement_tickwave_format::units;
 
@@ -214,6 +216,15 @@ pub fn tick_place(timebase: Ratio, step: Ratio) -> i32 {
     )
 }
 
+/// The step of a time tied to no channel, `tick_place`'s: the finest of `sources`' ticks, in ticks of
+/// the recording at `timebase`. The web's `readingStep` over no channels.
+pub fn finest_step(timebase: Ratio, sources: &[SourceHeader]) -> Ratio {
+    (sources.iter())
+        .filter_map(|s| axis_ratio(s.stretch.unwrap_or(Ratio::ONE), timebase, s.timebase))
+        .reduce(|a, b| if b.less_than(a) { b } else { a })
+        .unwrap_or(Ratio::ONE)
+}
+
 /// An interval of a whole number of ticks: 1234567 ticks at 1 GS/s is 1.234567 ms. `step` is
 /// the ticks one tick of the reading's source spans, where a merged recording ticks finer than
 /// its sources: the last digit sits at the source's tick.
@@ -252,6 +263,22 @@ pub fn format_source_interval(ticks: i64, timebase: Ratio, m: Ratio) -> String {
         Some(scaled) => format_scaled(scaled, p, TIME_UNITS, None),
         None => PAST.into(),
     }
+}
+
+/// How long one of a source's ticks lasts, `m` of the recording's. The header states it as a ratio,
+/// so it isn't read to a tick: four figures, or fewer where those say it exactly, 2.5 ns at 400 MHz.
+pub fn format_tick(timebase: Ratio, m: Ratio) -> String {
+    let digits = || {
+        let n = big(m.num()).checked_mul(big(timebase.den()))?;
+        let d = big(m.den()).checked_mul(big(timebase.num()))?;
+        let mut p = value_place(n, d, None, None)?;
+        let mut scaled = round_at(n, d, p)?;
+        while scaled % 10 == 0 {
+            (scaled, p) = (scaled / 10, p + 1);
+        }
+        Some(format_scaled(scaled, p, TIME_UNITS, None))
+    };
+    digits().unwrap_or_else(|| PAST.into())
 }
 
 /// A size in bytes, as the web's `formatBytes` writes it: "1023 bytes", "4.6 KiB", "373 KiB",
@@ -385,9 +412,32 @@ pub fn format_source_mean_period(
     Some(digits().unwrap_or_else(|| PAST.into()))
 }
 
-/// The value n/d to the place of one code step, step_n/step_d where there is one, and to
-/// `significant` figures, whichever is coarser. Without a step it gets four figures unless it
-/// states otherwise.
+/// The place the value n/d reads to: that of one code step, step_n/step_d where there is one, or of
+/// the last of its `significant` figures, whichever is coarser. Without a step it gets four figures
+/// unless it states otherwise. Zero has no leading digit to count figures from: it keeps to the
+/// code step where there is one. None past i128.
+fn value_place(
+    n: i128,
+    d: i128,
+    step: Option<(i128, i128)>,
+    significant: Option<u32>,
+) -> Option<i32> {
+    let step = step.map(|(sn, sd)| place_of(sn.unsigned_abs(), sd.unsigned_abs()));
+    let figures = significant.or(step.is_none().then_some(4));
+    let Some(figures) = figures.filter(|_| n != 0) else {
+        return Some(step.unwrap_or(0));
+    };
+    let p = place_of(n.unsigned_abs(), d.unsigned_abs()) - (figures as i32 - 1);
+    if let Some(step) = step.filter(|&s| s > p) {
+        return Some(step);
+    }
+    // Rounding up can add a figure (0.99996 to 1.0000): one place coarser then.
+    let more = pow10(figures)
+        .is_some_and(|t| round_at(n, d, p).is_some_and(|x| x.unsigned_abs() >= t.unsigned_abs()));
+    Some(p + i32::from(more))
+}
+
+/// The value n/d to its place (`value_place`).
 fn format_exact(
     n: i128,
     d: i128,
@@ -395,21 +445,7 @@ fn format_exact(
     unit: &str,
     significant: Option<u32>,
 ) -> Option<String> {
-    let figures = significant.or(if step.is_some() { None } else { Some(4) });
-    let mut p = step.map(|(sn, sd)| place_of(sn.unsigned_abs(), sd.unsigned_abs()));
-    // Zero has no leading digit to count figures from: it keeps to the code step where there is
-    // one.
-    if let Some(figures) = figures
-        && (n != 0 || p.is_none())
-    {
-        let by_figures = if n == 0 {
-            0
-        } else {
-            place_of(n.unsigned_abs(), d.unsigned_abs()) - (figures as i32 - 1)
-        };
-        p = Some(p.map_or(by_figures, |p| p.max(by_figures)));
-    }
-    let p = p.expect("a step or a figure count sets the place");
+    let p = value_place(n, d, step, significant)?;
     Some(format_scaled(
         round_at(n, d, p)?,
         p,
@@ -439,6 +475,42 @@ pub fn format_value(
             None => None,
         };
         format_exact(n, d, step, unit, significant)
+    };
+    Some(digits().unwrap_or_else(|| PAST.into()))
+}
+
+/// How far `b` lies from `a`, two values of an analog channel, to no finer a place than either reads
+/// to (`format_value`, whose arguments the others are). None where `format_value` gives none for
+/// one of them.
+pub fn format_difference(
+    a: f64,
+    b: f64,
+    resolution: Option<f64>,
+    unit: &str,
+    significant: Option<u32>,
+) -> Option<String> {
+    let resolution = resolution.filter(|&r| r > 0.0);
+    if !(a.is_finite() && b.is_finite()) || resolution.is_some_and(|r| !r.is_finite()) {
+        return None;
+    }
+    let digits = || {
+        let step = match resolution {
+            Some(r) => Some(rational(r)?),
+            None => None,
+        };
+        let mut p = step.map(|(sn, sd)| place_of(sn.unsigned_abs(), sd.unsigned_abs()));
+        for x in [a, b] {
+            let (n, d) = rational(x)?;
+            // A zero without a step has no place of its own.
+            if n != 0 {
+                let own = value_place(n, d, step, significant)?;
+                p = Some(p.map_or(own, |p| p.max(own)));
+            }
+        }
+        let (n, d) = rational(b - a)?;
+        let p = p.unwrap_or(0);
+        let scaled = round_at(n, d, p)?;
+        Some(format_scaled(scaled, p, &prefixed_units(unit), None))
     };
     Some(digits().unwrap_or_else(|| PAST.into()))
 }

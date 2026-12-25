@@ -978,6 +978,73 @@ fn page_ids(page: &Page) -> Vec<String> {
     ids(&page.entries)
 }
 
+/// ANNOTATIONS.md, "Fields": a note on a derived channel, in a hand-written file and in a
+/// generator's, lies in the lane where that channel shows and not where another does, and paints
+/// it, from a sidecar given and from the same one bundled.
+#[test]
+fn a_note_on_a_derived_channel_shows_and_paints_where_that_channel_does() {
+    let d = declaration(
+        vec![analog("V"), analog("I")],
+        vec![Derived::multiply("P", "W", "V", "I")],
+    );
+    let written = |bundle: Option<Bundle>| {
+        let mut w = Writer::new(d.clone(), WriteOptions::default()).unwrap();
+        for c in 0..2 {
+            w.run(c, 0, 0).unwrap();
+            for i in 0..100u64 {
+                w.sample(c, i).unwrap();
+            }
+        }
+        let mut file = w.take_output();
+        let finish = Finish::default().with_bundle(bundle);
+        file.extend(w.finish(1000, &[], finish).unwrap().tail);
+        file
+    };
+    let plain = written(None);
+    let id = Footer::parse_file(&plain).unwrap().header.content_id;
+    let hand = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\ninclude = \
+         [\"rec.g.jsonl\"]\n[[role]]\nname = \"peak\"\n{}channels = [\"P\"]\npaint = \"peak\"\n",
+        note("hand", 100, Some(200))
+    );
+    let on = |id: &str, channel: &str| {
+        format!(r#"{{"id":"{id}","start":300,"end":400,"label":"{id}","channels":["{channel}"]}}"#)
+    };
+    let lines = [on("p", "P"), on("v", "V")];
+    let generated = generator_file("g", None, id, &lines);
+    let given = Recording::open(Arc::new(plain), Cache::new(1 << 20))
+        .unwrap()
+        .with_sidecar(
+            &hand,
+            &[Included {
+                name: "rec.g.jsonl",
+                text: &generated,
+            }],
+        )
+        .unwrap();
+    let files = BTreeMap::from([
+        ("rec.annotations.toml".to_owned(), hand.clone()),
+        ("rec.g.jsonl".to_owned(), generated.clone()),
+    ]);
+    let file = written(Some(Bundle::Files(files)));
+    let bundled = Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap();
+    for (rec, what) in [(&given, "given"), (&bundled, "bundled")] {
+        assert_eq!(rec.markers_left_out(), [""; 0], "{what}");
+        let shown = |channel: &str| {
+            let lane = NoteLane::new(vec![channel.into()], 1000, 3);
+            page_ids(&answer(rec, 0..1000, lane, 100, None).markers.window)
+        };
+        assert_eq!(shown("P"), ["hand", "g/p"], "{what}");
+        assert_eq!(shown("V"), ["g/v"], "{what}");
+        let paints = rec.paints(0..1000).unwrap();
+        assert_eq!(paints.len(), 1, "{what}");
+        assert_eq!(
+            (&paints[0].channels[..], &paints[0].span),
+            (&["P".to_owned()][..], &(100..200))
+        );
+    }
+}
+
 /// The page is the notes the lane places, in its order: the longer of two that start together
 /// first, and a span no sub-lane has room for left out. `total` counts it.
 #[test]

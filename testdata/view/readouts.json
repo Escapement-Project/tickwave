@@ -134,17 +134,29 @@
         {"fn":"format_value","args":{"value":1.2000000000000002e-8,"resolution":1e-9,"unit":"A","significant":4},"expect":"12\u00a0nA","note":"12 nA: four figures would go past the step, so the step wins."},
         {"fn":"format_value","args":{"value":0,"resolution":1e-9,"unit":"A","significant":4},"expect":"0\u00a0nA","note":"Zero has no figures to count: it keeps to the step. The test compared this with the next row's call; both are written out here."},
         {"fn":"format_value","args":{"value":0,"resolution":1e-9,"unit":"A"},"expect":"0\u00a0nA"},
-        {"fn":"format_value","args":{"value":0.00012345,"resolution":null,"unit":"A","significant":6},"expect":"123.450\u00a0µA","note":"A float channel stating six figures: 123.45 uA to 1 nA."}
+        {"fn":"format_value","args":{"value":0.00012345,"resolution":null,"unit":"A","significant":6},"expect":"123.450\u00a0µA","note":"A float channel stating six figures: 123.45 uA to 1 nA."},
+        {"fn":"format_value","args":{"value":0.99996,"resolution":null,"unit":"V"},"expect":"1.000\u00a0V","note":"Four figures, 1.000: rounding up doesn't make a fifth."},
+        {"fn":"format_value","args":{"value":-0.99996,"resolution":null,"unit":"V"},"expect":"−1.000\u00a0V","note":"Either way from zero."},
+        {"fn":"format_value","args":{"value":0.99994,"resolution":null,"unit":"V"},"expect":"999.9\u00a0mV","note":"Under it, rounded down."},
+        {"fn":"format_value","args":{"value":9.9999e-05,"resolution":1e-09,"unit":"A","significant":4},"expect":"100.0\u00a0µA","note":"99,999 nA to four figures; its step is finer."},
+        {"fn":"format_value","args":{"value":0.0099996,"resolution":1e-06,"unit":"V","significant":4},"expect":"10.00\u00a0mV","note":"A step at the last of its four figures' place: rounded up, the figures' place is the coarser."},
+        {"fn":"format_difference","args":{"a":0.350422456,"b":0.349899956,"resolution":1e-09,"unit":"A","significant":4},"expect":"−500\u00a0µA","note":"Readings of 350.4 and 349.9 mA, four figures of a channel whose step is 1 nA: the difference to 0.1 mA, not −522.5 µA."},
+        {"fn":"format_difference","args":{"a":3.305,"b":3.3,"resolution":0.001,"unit":"V"},"expect":"−5\u00a0mV","note":"Both to the step."},
+        {"fn":"format_difference","args":{"a":0.5,"b":0.001234,"resolution":null,"unit":"V"},"expect":"−498.8\u00a0mV","note":"0.5000 and 1.234 mV: to the coarser's 0.1 mV."},
+        {"fn":"format_difference","args":{"a":0,"b":0.001234,"resolution":null,"unit":"V"},"expect":"1.234\u00a0mV","note":"A zero of a channel with no step has no place of its own."},
+        {"fn":"format_difference","args":{"a":0,"b":0,"resolution":null,"unit":"V"},"expect":"0\u00a0V","note":"Two of them read as a zero does."},
+        {"fn":"format_difference","args":{"a":0.99996,"b":1.0002,"resolution":null,"unit":"V"},"expect":"0\u00a0mV","note":"Both read 1.000 V: alike to the millivolt."},
+        {"fn":"format_difference","args":{"a":2.5,"b":2.5,"resolution":1e-09,"unit":"A","significant":4},"expect":"0\u00a0mA","note":"Alike, to 1 mA."}
       ]
     },
     {
       "name": "formatMarks: a range's two marks in the one unit the larger magnitude picks",
       "rows": [
-        {"fn":"format_marks","args":{"top":0.002,"bottom":0,"place":-4,"unit":"A"},"expect":["2.0 mA","0.0 mA"],"note":"Zero against mA: alone, zero at place -4 takes the first unit at or finer than the place, and reads 0 uA."},
-        {"fn":"format_marks","args":{"top":0.002,"bottom":-0.0004,"place":-4,"unit":"A"},"expect":["2.0 mA","−0.4 mA"],"note":"A negative bottom: alone, -0.4 mA reads -400 uA."},
-        {"fn":"format_marks","args":{"top":0.0005,"bottom":-0.0015,"place":-4,"unit":"A"},"expect":["0.5 mA","−1.5 mA"],"note":"The larger magnitude below zero picks the unit."},
-        {"fn":"format_marks","args":{"top":0.0035,"bottom":0.0012,"place":-4,"unit":"A"},"expect":["3.5 mA","1.2 mA"],"note":"Both under the same prefix: as each reads alone."},
-        {"fn":"format_marks","args":{"top":1.2,"bottom":0.8,"place":-1,"unit":"V"},"expect":["1.2 V","0.8 V"],"note":"Across a prefix boundary: alone, 0.8 V reads 800 mV."}
+        {"fn":"format_marks","args":{"top":0.002,"bottom":0,"place":-4,"unit":"A"},"expect":["2.0\u00a0mA","0.0\u00a0mA"],"note":"Zero against mA: alone, zero at place -4 takes the first unit at or finer than the place, and reads 0 uA."},
+        {"fn":"format_marks","args":{"top":0.002,"bottom":-0.0004,"place":-4,"unit":"A"},"expect":["2.0\u00a0mA","−0.4\u00a0mA"],"note":"A negative bottom: alone, -0.4 mA reads -400 uA."},
+        {"fn":"format_marks","args":{"top":0.0005,"bottom":-0.0015,"place":-4,"unit":"A"},"expect":["0.5\u00a0mA","−1.5\u00a0mA"],"note":"The larger magnitude below zero picks the unit."},
+        {"fn":"format_marks","args":{"top":0.0035,"bottom":0.0012,"place":-4,"unit":"A"},"expect":["3.5\u00a0mA","1.2\u00a0mA"],"note":"Both under the same prefix: as each reads alone."},
+        {"fn":"format_marks","args":{"top":1.2,"bottom":0.8,"place":-1,"unit":"V"},"expect":["1.2\u00a0V","0.8\u00a0V"],"note":"Across a prefix boundary: alone, 0.8 V reads 800 mV."}
       ]
     },
     {
@@ -195,6 +207,20 @@
         {"fn":"format_source_interval","args":{"ticks":-1,"timebase":[1000000000,1],"m":[15,1]},"expect":"\u221220\u00a0ns","note":"The same half below zero, away from zero too."},
         {"fn":"format_source_interval","args":{"ticks":2,"timebase":[1,9007199254740991],"m":[9007199254740991,1]},"expect":"160000000000000000000000000000000\u00a0s","note":"2 \u00d7 (2^53 \u2212 1)^2 s, held under 2^127 \u2212 1; the tick is (2^53 \u2212 1)^2 s, so the place is 10^31: 16.2259\u2026 rounds to 16."},
         {"fn":"format_source_interval","args":{"ticks":9007199254740991,"timebase":[1,9007199254740991],"m":[9007199254740991,1]},"expect":"\u2013","note":"(2^53 \u2212 1)^3, the ticks times m's numerator times the timebase's denominator, passes 2^127 \u2212 1."}
+      ]
+    },
+    {
+      "name": "formatTick: how long a tick lasts, exactly or to four figures",
+      "rows": [
+        {"fn":"format_tick","args":{"timebase":[1000000000,1],"m":[1,1]},"expect":"1\u00a0ns","note":"Exact, so no zeros after it."},
+        {"fn":"format_tick","args":{"timebase":[400000000,1],"m":[1,1]},"expect":"2.5\u00a0ns","note":"Exact in two figures, not rounded to a whole nanosecond."},
+        {"fn":"format_tick","args":{"timebase":[96000000,1],"m":[1,1]},"expect":"10.42\u00a0ns","note":"1/96 of a µs, 10.41666…: four figures."},
+        {"fn":"format_tick","args":{"timebase":[12000000000,1],"m":[125,1]},"expect":"10.42\u00a0ns","note":"The same source in a merged recording that ticks at 12 GHz."},
+        {"fn":"format_tick","args":{"timebase":[44100,1],"m":[1,1]},"expect":"22.68\u00a0µs","note":"22.6757… µs."},
+        {"fn":"format_tick","args":{"timebase":[1000000000,1],"m":[10001,10000]},"expect":"1\u00a0ns","note":"Stretched by 100 ppm, 1.0001 ns: four figures are 1.000."},
+        {"fn":"format_tick","args":{"timebase":[100000100,1],"m":[1,1]},"expect":"10\u00a0ns","note":"9.99999 ns: rounded up, it is 10.00."},
+        {"fn":"format_tick","args":{"timebase":[1,1],"m":[1,1]},"expect":"1\u00a0s","note":"A tick of a whole second."},
+        {"fn":"format_tick","args":{"timebase":[1,60],"m":[1,1]},"expect":"60\u00a0s","note":"And of a minute."}
       ]
     },
     {
