@@ -13,14 +13,8 @@ pub mod jtagdp;
 #[cfg(feature = "recipe")]
 pub mod recipe;
 pub mod sessions;
-mod state;
 pub mod swd;
 pub mod uart;
-
-/// The bytes a vector or queue has allocated, for a decoder's `heap_bytes`.
-pub(crate) fn held<T>(capacity: usize) -> usize {
-    capacity * std::mem::size_of::<T>()
-}
 
 /// Counts `n` at `key` in `map`. Where `full`, a key the map lacks counts at the nearest it holds
 /// instead, the lower of two as near, so a map that is full grows no more. Whether it added a key.
@@ -51,13 +45,6 @@ pub(crate) fn tally(
     true
 }
 
-/// The bytes a held window's events take.
-pub(crate) fn window_bytes(w: &Option<(escapement_tickwave_decode::Window, usize)>) -> usize {
-    w.as_ref().map_or(0, |(w, _)| {
-        held::<escapement_tickwave_decode::Observed>(w.events.capacity())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,17 +73,17 @@ mod tests {
     #[test]
     fn every_port_setting_and_input_says_what_it_is() {
         let defs = [
-            swd::definition(),
-            jtag::definition(),
-            cjtag::definition(),
-            jtagdp::definition(),
-            adiv5::adi_definition(),
-            adiv5::mem_definition(),
-            sessions::definition(),
-            uart::definition(),
-            clock::definition(),
+            swd::factory(),
+            jtag::factory(),
+            cjtag::factory(),
+            jtagdp::factory(),
+            adiv5::adi_factory(),
+            adiv5::mem_factory(),
+            sessions::factory(),
+            uart::factory(),
+            clock::factory(),
         ];
-        for d in defs {
+        for d in defs.iter().map(|f| f.definition()) {
             for p in &d.ports {
                 assert!(p.about.is_some(), "{} port {}", d.name, p.name);
             }

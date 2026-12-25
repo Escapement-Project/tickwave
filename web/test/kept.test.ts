@@ -53,7 +53,7 @@ const analyses = {
 
 /** What a window holds: an item over it, and its paint. */
 const lanes = (w: { start: number; end: number }): LaneAnswer[] =>
-  [{ analysis: 0, settled: null, lost: [], provisional: false, deriving: false, skipped: false, items: [{ key: { anchor: w.start, kind: 0, disc: 0 }, start: w.start, end: w.end }], paint: [[0, w.start, w.end]] }] as unknown as LaneAnswer[];
+  [{ analysis: 0, settled: null, lost: [], stopped: null, provisional: false, deriving: false, skipped: false, items: [{ key: { anchor: w.start, kind: 0, disc: 0 }, start: w.start, end: w.end }], paint: [[0, w.start, w.end]] }] as unknown as LaneAnswer[];
 
 /** The i-th window of a pan: 100 ticks, 10 on from the last. */
 const at = (i: number) => ({ start: i * 10, end: i * 10 + 100 });

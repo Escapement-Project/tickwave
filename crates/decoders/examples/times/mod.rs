@@ -9,15 +9,10 @@ use std::time::{Duration, Instant};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-/// The stack `kind` names over `rec`, its wire decoder reading windows of `window` ticks, every
-/// analysis keeping every item where `keep` and none where not; and its wire analysis. `swd` is
-/// SWD, ADIv5 and MEM-AP; `jtag`, JTAG; `cjtag`, cJTAG with JTAG on it.
-pub fn stack(
-    rec: &Arc<Recording>,
-    kind: &str,
-    window: Tick,
-    keep: bool,
-) -> Result<(Host, AnalysisId), Error> {
+/// The stack `kind` names over `rec`, every analysis keeping every item where `keep` and none where
+/// not; and its wire analysis. `swd` is SWD, ADIv5 and MEM-AP; `jtag`, JTAG; `cjtag`, cJTAG with
+/// JTAG on it.
+pub fn stack(rec: &Arc<Recording>, kind: &str, keep: bool) -> Result<(Host, AnalysisId), Error> {
     let keep = || {
         if keep {
             vec![Span {
@@ -39,27 +34,18 @@ pub fn stack(
     let root = match kind {
         "swd" => {
             let ports = vec![Some(channel("SWCLK")?), Some(channel("SWDIO")?)];
-            let s = h.add(
-                name("swd"),
-                swd::definition(),
-                wire(ports)?,
-                swd::Swd::factory(window),
-                &[],
-                keep(),
-            )?;
+            let s = h.add(name("swd"), swd::factory(), wire(ports)?, &[], keep())?;
             let a = h.add(
                 name("adiv5"),
-                adiv5::adi_definition(),
+                adiv5::adi_factory(),
                 InputSpec::Upstream(s),
-                adiv5::Adi::factory(),
                 &[],
                 keep(),
             )?;
             h.add(
                 name("mem-ap"),
-                adiv5::mem_definition(),
+                adiv5::mem_factory(),
                 InputSpec::Upstream(a),
-                adiv5::Mem::factory(),
                 &[],
                 keep(),
             )?;
@@ -71,30 +57,21 @@ pub fn stack(
                 .map(|n| channel(n).map(Some))
                 .collect::<Result<_, _>>()?;
             ports.push(rec.channel("TDO"));
-            h.add(
-                name("jtag"),
-                jtag::definition(),
-                wire(ports)?,
-                jtag::Jtag::factory(window),
-                &[],
-                keep(),
-            )?
+            h.add(name("jtag"), jtag::factory(), wire(ports)?, &[], keep())?
         }
         "cjtag" => {
             let ports = vec![Some(channel("TCKC")?), Some(channel("TMSC")?)];
             let c = h.add(
                 name("cjtag"),
-                cjtag::definition(),
+                cjtag::factory(),
                 wire(ports)?,
-                cjtag::Cjtag::factory(window),
                 &[cjtag::assume_qualified(true)],
                 keep(),
             )?;
             h.add(
                 name("jtag"),
-                jtag::definition(),
+                jtag::factory(),
                 InputSpec::Upstream(c),
-                jtag::Jtag::factory(window),
                 &[],
                 keep(),
             )?;

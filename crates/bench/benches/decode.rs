@@ -2,23 +2,24 @@
 //! synthetic lines: no recording, no file and no query thread, so a count is the pattern's alone.
 //!
 //! - `swd_session`: SWD, ADIv5 and MEM-AP over 2,000 transfers through the host, from windows already
-//!   built: the per-transfer path from framing to admission and delivery.
+//!   built: the per-transfer path from framing to admission and what is stacked on it.
 //! - `cjtag_session`: cJTAG with JTAG stacked on it over an OScan1 session of about 2,700 Scan
-//!   Packets: per-bit framing, packets and the TAP engine stacked by pieces.
+//!   Packets: per-bit framing, packets and the TAP engine on them.
+//! - `jtag_session`: JTAG over 400 accesses of a debug port, about 16,000 clocks, with JTAG-DP and
+//!   ADIv5 stacked on it: per clock, a bit of a scan, and per scan, its part and the access.
 //! - `sessions_session`: SWD and its sessions stacked on it over the 2,000 transfers: per
 //!   transfer, its clocks, its group, its own item and its label read from SWD's.
 //! - `clock_bursts`: the clock over 2,000 bursts of 64 periods: per rise, bursts, medians and
 //!   groups.
 //! - `clock_jitter`: the clock over 40 bursts of 5,000 periods, each one of 16 lengths in no
 //!   order: a burst holding more lengths than a few.
-//! - `clock_slow`: the clock over 2,000 periods of 1 ms, each longer than the windows it asks for,
-//!   read as a viewer reads: per read and turn.
+//! - `clock_slow`: the clock over 2,000 periods of 1 ms, read as a viewer reads: per read.
 //! - `uart_session`: a UART over 4,000 bytes of text at a given rate, every other line of it back to
 //!   back and the rest spaced: per byte, its edges, its samples and its item.
 //! - `uart_measured`: the same line with its rate measured, so what measuring costs is the
 //!   difference.
 //! - `uart_sparse`: a UART over 2,000 single bytes 1 ms apart, read as a viewer reads: a console
-//!   line, mostly reads and turns that hold no edge.
+//!   line, mostly silence.
 //! - `track_frame`: one egui frame, its shapes built and tessellated, of an SWD track over those
 //!   transfers, zoomed in on six of them with labels and parts, on half of one with its bits, and
 //!   zoomed out on all of them as density bins; and of the cJTAG track over its session, zoomed in
@@ -30,15 +31,14 @@
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::ops::Range;
-use std::sync::atomic::AtomicBool;
 
 use egui::{Pos2, RawInput, Rect, vec2};
-use escapement_tickwave_bench::{cjtag_wires, log_text, uart_edges, uart_text};
+use escapement_tickwave_bench::{cjtag_wires, jtag_wires, log_text, uart_edges, uart_text};
 use escapement_tickwave_decode::{
     Host, HostOptions, Id, InputSpec, Item, KindDecl, KindId, Observed, Schema, Setting, Source,
     SourceError, Span, Status, Store, Tick, TickLength, Window, name,
 };
-use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, sessions, swd, uart};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
 use escapement_tickwave_present as present;
@@ -95,11 +95,12 @@ fn bits() -> Vec<bool> {
 struct Wires {
     events: Vec<(Tick, u8, bool)>,
     end: Tick,
+    ports: u8,
 }
 
 impl Wires {
     /// Lines from their edges: each low before its first.
-    fn of(lines: [Vec<Tick>; 2], end: Tick) -> Self {
+    fn of<const N: usize>(lines: [Vec<Tick>; N], end: Tick) -> Self {
         let mut events = vec![];
         for (port, edges) in lines.iter().enumerate() {
             for (k, &at) in edges.iter().enumerate() {
@@ -107,7 +108,8 @@ impl Wires {
             }
         }
         events.sort();
-        Self { events, end }
+        let ports = N as u8;
+        Self { events, end, ports }
     }
 
     fn new() -> Self {
@@ -123,20 +125,17 @@ impl Wires {
             events.push((at + PERIOD, 0, false));
         }
         let end = events.last().map_or(0, |e| e.0) + PERIOD;
-        Self { events, end }
+        let ports = 2;
+        Self { events, end, ports }
     }
 }
 
 impl Source for Wires {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        _: usize,
-        _: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
-        let mut w = Window::new(from, upto);
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let before = self.events.partition_point(|e| e.0 < from);
+        let full = self.events.get(before.saturating_add(most));
+        let upto = full.map_or(upto, |e| e.0.min(upto));
+        let mut w = Window::new(from, upto);
         let level = |port: u8| {
             self.events[..before]
                 .iter()
@@ -144,7 +143,7 @@ impl Source for Wires {
                 .find(|e| e.1 == port)
                 .is_some_and(|e| e.2)
         };
-        for port in 0..2 {
+        for port in 0..self.ports {
             let known = from > 0;
             w.events.push(Observed::Start {
                 port,
@@ -152,7 +151,7 @@ impl Source for Wires {
             });
         }
         if from <= 0 {
-            for port in 0..2 {
+            for port in 0..self.ports {
                 w.events.push(Observed::Known {
                     at: 0,
                     port,
@@ -167,7 +166,7 @@ impl Source for Wires {
         if self.end < upto {
             w.end = Some(self.end);
         }
-        Ok(Some(w))
+        Ok(w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -175,7 +174,7 @@ impl Source for Wires {
     }
 
     fn ports(&self) -> Vec<bool> {
-        vec![true; 2]
+        vec![true; self.ports.into()]
     }
 
     /// Ticks of a nanosecond, so a decoder's time settings bind.
@@ -197,13 +196,7 @@ struct Line {
 }
 
 impl Source for Line {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        _: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let before = self.edges.partition_point(|&e| e < from);
         let full = self.edges.get(before.saturating_add(most));
         let upto = full.map_or(upto, |&e| e.min(upto));
@@ -227,7 +220,7 @@ impl Source for Line {
         if self.end < upto {
             w.end = Some(self.end);
         }
-        Ok(Some(w))
+        Ok(w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -260,25 +253,50 @@ fn cjtag_keeping(keep: Vec<Span>) -> Host {
     let c = h
         .add(
             name("cjtag"),
-            cjtag::definition(),
+            cjtag::factory(),
             InputSpec::Wire {
                 source: Box::new(oscan1()),
                 local: None,
             },
-            cjtag::Cjtag::factory(1 << 16),
             &[cjtag::assume_qualified(true)],
             keep.clone(),
         )
         .unwrap();
     h.add(
         name("jtag"),
-        jtag::definition(),
+        jtag::factory(),
         InputSpec::Upstream(c),
-        jtag::Jtag::factory(1 << 16),
         &[],
         keep,
     )
     .unwrap();
+    h
+}
+
+/// JTAG over 400 accesses of a debug port, JTAG-DP on it and ADIv5 on that, counting their items
+/// only.
+fn jtag_host(_: ()) -> Host {
+    let (edges, end) = jtag_wires(400);
+    let mut h = Host::default();
+    let on = InputSpec::Wire {
+        source: Box::new(Wires::of(edges, end)),
+        local: None,
+    };
+    let (factory, chain) = (jtag::factory(), [jtag::chain(&[4])]);
+    let j = h.add(name("jtag"), factory, on, &chain, vec![]);
+    let on = InputSpec::Upstream(j.unwrap());
+    let dp = h.add(name("dp"), jtagdp::factory(), on, &[], vec![]);
+    let on = InputSpec::Upstream(dp.unwrap());
+    h.add(name("adi"), adiv5::adi_factory(), on, &[], vec![])
+        .unwrap();
+    h
+}
+
+#[library_benchmark]
+#[bench::counted(args = ((),), setup = jtag_host)]
+fn jtag_session(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
     h
 }
 
@@ -303,12 +321,11 @@ fn host(keep: Vec<Span>) -> Host {
     let s = h
         .add(
             name("swd"),
-            swd::definition(),
+            swd::factory(),
             InputSpec::Wire {
                 source: Box::new(Wires::new()),
                 local: None,
             },
-            swd::Swd::factory(4096),
             &[],
             keep.clone(),
         )
@@ -316,18 +333,16 @@ fn host(keep: Vec<Span>) -> Host {
     let a = h
         .add(
             name("adi"),
-            adiv5::adi_definition(),
+            adiv5::adi_factory(),
             InputSpec::Upstream(s),
-            adiv5::Adi::factory(),
             &[],
             keep.clone(),
         )
         .unwrap();
     h.add(
         name("mem"),
-        adiv5::mem_definition(),
+        adiv5::mem_factory(),
         InputSpec::Upstream(a),
-        adiv5::Mem::factory(),
         &[],
         keep,
     )
@@ -355,21 +370,19 @@ fn sessions_host(_: ()) -> Host {
     let s = h
         .add(
             name("swd"),
-            swd::definition(),
+            swd::factory(),
             InputSpec::Wire {
                 source: Box::new(Wires::new()),
                 local: None,
             },
-            swd::Swd::factory(4096),
             &[],
             vec![],
         )
         .unwrap();
     h.add(
         name("sessions"),
-        sessions::definition(),
+        sessions::factory(),
         InputSpec::Upstream(s),
-        sessions::Sessions::factory(),
         &[],
         vec![],
     )
@@ -413,7 +426,7 @@ fn clock_over(options: HostOptions, edges: Vec<Tick>, end: Tick) -> Host {
     let mut h = Host::new(options);
     h.add(
         name("clock"),
-        clock::definition(),
+        clock::factory(),
         InputSpec::Wire {
             source: Box::new(Line {
                 high: false,
@@ -422,7 +435,6 @@ fn clock_over(options: HostOptions, edges: Vec<Tick>, end: Tick) -> Host {
             }),
             local: None,
         },
-        clock::Clock::factory(1 << 16),
         &[],
         vec![],
     )
@@ -459,7 +471,7 @@ fn clock_jitter(mut h: Host) -> Host {
 /// 2,000 periods of 1 ms.
 fn slow_host(_: ()) -> Host {
     let edges = (0..2_000).flat_map(|k| [k * 1_000_000 + 100, k * 1_000_000 + 500_100]);
-    clock_over(HostOptions::filling(), edges.collect(), 2_000_000_000)
+    clock_over(HostOptions::default(), edges.collect(), 2_000_000_000)
 }
 
 #[library_benchmark]
@@ -485,12 +497,11 @@ fn uart_over(options: HostOptions, line: Line, measured: bool) -> Host {
     let mut h = Host::new(options);
     h.add(
         name("uart"),
-        uart::definition(),
+        uart::factory(),
         InputSpec::Wire {
             source: Box::new(line),
             local: None,
         },
-        uart::Uart::factory(1 << 16),
         &[("measure", Setting::Flag(measured))],
         vec![],
     )
@@ -528,7 +539,7 @@ fn uart_measured(mut h: Host) -> Host {
 /// 2,000 bytes, one each millisecond.
 fn uart_sparse_host(_: ()) -> Host {
     let line = uart_line(&log_text(2_000), |k, _| (k as Tick + 1) * 1_000_000);
-    uart_over(HostOptions::filling(), line, false)
+    uart_over(HostOptions::default(), line, false)
 }
 
 #[library_benchmark]
@@ -730,6 +741,7 @@ library_benchmark_group!(
     benchmarks = [
         swd_session,
         cjtag_session,
+        jtag_session,
         sessions_session,
         clock_bursts,
         clock_jitter,

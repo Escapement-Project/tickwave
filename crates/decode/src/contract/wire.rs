@@ -1,7 +1,7 @@
 //! What a decoder of the wire reads: its lines' edges, and for one that reads frames, a cursor on
 //! them that never blocks.
 
-use crate::output::Tick;
+use crate::output::{CutBy, Tick};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
@@ -70,20 +70,11 @@ impl Stop {
     }
 }
 
-/// Where a stretch of known input ends, and why. Nothing from `at` on was seen.
+/// Where a stretch of known input ends, and what cut it. Nothing from `at` on was seen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cut {
     pub at: Tick,
-    pub why: Why,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[non_exhaustive]
-pub enum Why {
-    Gap,
-    RecordingEnd,
-    /// A frame needed more edges than one may hold. The input goes on from there.
-    TooDense,
+    pub by: CutBy,
 }
 
 /// The decoder's lines, from where its last frame ended. A wait (`next`, `peek`, `rise`, `fall`,
@@ -114,7 +105,7 @@ pub struct Wire<'a> {
     pub(super) loose: bool,
     /// Where the input at hand ends, and why, where it's the input's own end.
     known: Tick,
-    cut: Option<Why>,
+    cut: Option<CutBy>,
     /// Where each line had last changed when the read began.
     since: &'a [Cell<Tick>],
     /// The lines as they were where a read begun again first began, until its first wait: the find
@@ -417,7 +408,7 @@ impl<'a> Wire<'a> {
         }
         let at = self.known;
         Stop {
-            cut: self.cut.map(|why| Cut { at, why }),
+            cut: self.cut.map(|by| Cut { at, by }),
         }
     }
 

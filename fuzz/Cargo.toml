@@ -231,14 +231,6 @@ doc = false
 bench = false
 required-features = ["fuzz"]
 
-[[bin]]
-name = "host"
-path = "fuzz_targets/host.rs"
-test = false
-doc = false
-bench = false
-required-features = ["fuzz"]
-
 # As the workspace's: rc-zip from the fork.
 [patch.crates-io]
 rc-zip = { git = "https://github.com/CordlessCoder/rc-zip", rev = "ab4f462cd290a7aea2a4c0262bf13d710aec188b" }

@@ -61,7 +61,7 @@ pub enum Progress {
     Binding,
     /// Each analysis's, in the order of their tracks.
     Running(Vec<Reached>),
-    /// Why binding or a turn was refused.
+    /// Why binding was refused, or a read failed.
     Refused(String),
     /// Released, until `reopen`.
     Released,
@@ -1700,6 +1700,7 @@ fn track_row(
     )
     .settled(src.settled)
     .lost(src.lost)
+    .stopped(src.stopped.map(|s| (s.at, r.stop_tip(k, s))))
     .parts(lane.reads.is_none())
     .provisional(src.provisional)
     .summaries((r.summaries_of(k)).map(|s| (s.items(), r.summary_reach(k))))
@@ -1951,9 +1952,13 @@ fn panel(
         counted: (0..r.lanes.len())
             .map(|k| r.source(k, &window).counted(&window, plot.end - plot.start))
             .collect(),
+        stopped: (0..r.lanes.len())
+            .map(|k| r.stopped_before(k, &window))
+            .collect(),
+        span_stopped: (state.panel.span.as_ref())
+            .and_then(|s| r.stopped_before(s.lane, r.list_axis()?)),
         ask: &mut ask,
         beyond,
-        legacy_ends: state.panel.selected.is_some_and(|(k, _)| r.legacy_ends(k)),
         selected_provisional: state
             .panel
             .selected
@@ -2055,10 +2060,9 @@ fn dialog(
                     inputs,
                     label: &l.name,
                     definition: r.host.definition(l.id),
-                    legacy_ends: r.legacy_ends(k),
                     bound: r.host.settings(l.id),
                     reads: l.reads,
-                    done: r.done(k),
+                    pass: r.pass_says(k),
                     items: r.items(k),
                     record: r.recorded(k),
                     record_said: r.recorded_plainly(k),

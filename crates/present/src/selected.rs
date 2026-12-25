@@ -3,8 +3,7 @@
 use std::collections::BTreeMap;
 
 use escapement_tickwave_decode::{
-    ElementType, Field, FieldId, Id, Item, Observation, Ref, Schema, SeqId, Span, Status, Tick,
-    Value, citation,
+    ElementType, Field, FieldId, Id, Item, Ref, Schema, SeqId, Span, Status, Tick, Value, citation,
 };
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -39,8 +38,7 @@ pub struct Selected {
     pub heading: String,
     pub when: String,
     pub status: String,
-    pub cut: Option<escapement_tickwave_decode::Cut>,
-    pub legacy_ends: bool,
+    pub cut: Option<escapement_tickwave_decode::CutBy>,
     /// Why its track marks it, outlined in the attention ink and marked along its row zoomed out,
     /// where it is a condition (`condition`).
     pub marked: Option<String>,
@@ -166,7 +164,6 @@ pub fn selected(
         when: when(&an.map, timebase, item.start, item.recorded_end()),
         status: status(schema, item),
         cut: item.cut,
-        legacy_ends: false,
         marked: marked(item),
         citation: citation(an.id, schema, &item.id),
         fields: flat_fields(schema, item),
@@ -248,10 +245,9 @@ pub fn part_elements(
                 _ => e.value.to_string(),
             };
             // From the part's start, which the section's line gives in full.
-            let at = match (e.at, f.span) {
-                (Observation::Wire(t), Some(span)) => offset(span.start, t),
-                (Observation::Wire(t), None) => time(map, timebase, t),
-                _ => "from upstream".to_owned(),
+            let at = match f.span {
+                Some(span) => offset(span.start, e.at),
+                None => time(map, timebase, e.at),
             };
             (n, value, at)
         })
@@ -266,9 +262,6 @@ impl Selected {
         let mut lines = vec![self.heading.clone(), self.when.clone(), self.status.clone()];
         if let Some(cut) = self.cut {
             lines.push(crate::cut_label(cut).into());
-        }
-        if self.legacy_ends {
-            lines.push(crate::LEGACY_ENDS.into());
         }
         lines.push(self.citation.clone());
         lines.extend(self.marked.iter().cloned());
@@ -347,7 +340,7 @@ mod tests {
             start: 9_999,
             end: 10_999,
         });
-        let at = |t| Element::new(1, Observation::Wire(t), cell);
+        let at = |at| Element { at, cell, value: 1 };
         i.seqs = vec![(SeqId(0), vec![at(8_999), at(10_999)])];
         let map = Mapping::new(0, 0, Ratio::new(9_999, 10_000).unwrap());
         let ns = Ratio::integer(1_000_000_000).unwrap();

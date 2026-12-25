@@ -1,7 +1,8 @@
 // A view's decode taking a window's answer a lane at a time: the worker pushes the lanes that have
 // taken the window asked for while others still derive it, and the tracks draw them at once, the
 // others keeping what they drew and the window still asked for until its answer comes. Against a
-// stand-in decode worker the test answers by hand, as kept.test.ts's.
+// stand-in decode worker the test answers by hand, as kept.test.ts's. And what a decode waits for
+// ending where a decoder broke a rule, whose pass never finishes.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -47,7 +48,7 @@ const analyses = {
 
 /** Analysis `k`'s lane holding one item over `w`, deriving or not. */
 const lane = (k: number, w: { start: number; end: number }, deriving = false) =>
-  ({ analysis: k, settled: null, lost: [], provisional: false, deriving, skipped: false, items: [{ key: { anchor: w.start, kind: 0, disc: 0 }, start: w.start, end: w.end }], paint: [] }) as unknown as LaneAnswer;
+  ({ analysis: k, settled: null, lost: [], stopped: null, provisional: false, deriving, skipped: false, items: [{ key: { anchor: w.start, kind: 0, disc: 0 }, start: w.start, end: w.end }], paint: [] }) as unknown as LaneAnswer;
 
 const [first, next] = [{ start: 0, end: 100 }, { start: 300, end: 400 }];
 const starts = (d: InstanceType<typeof ViewDecode>) => d.answers.map((a) => (a?.lane.items as { start: number }[] | undefined)?.[0]?.start ?? null);
@@ -71,6 +72,32 @@ test("a lane pushed while the others still derive the window draws it at once, t
   assert.equal(posted.filter((m) => m.op === "window").length, 1);
   await reply("window", [lane(0, next), lane(1, next)]);
   assert.deepEqual(starts(d), [next.start, next.start]);
+  assert.equal(d.settled(next), true);
+  d.close();
+});
+
+test("a pass whose decoder stopped is over: what waited for it goes on", async () => {
+  let told = 0;
+  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)), decoders: () => told++ });
+  await settle();
+  const pass = (over: boolean) => ({ settled: 50, finished: null, over, done: over ? null : 0.1, items: 3, pass: "" });
+  const progress = (...p: unknown[]) => ({ push: "progress", key, progress: p, line: null, listing: null });
+  const { key } = await reply("bind", { analyses, aliases: { markers: [], lines: [], annotations: [] }, progress: [pass(false), pass(false)], line: null });
+  await d.ready;
+  // Left to the counts, as a window ahead of the pass is.
+  d.ask(next, 100, { x0: 300, per: 1, count: 100 }, 9);
+  await reply("window", [0, 1].map((k) => ({ ...lane(k, next), skipped: true })));
+  const waits = [0, 1].map((k) => d.decodedAt(k, 350));
+  const out = () => posted.filter((m) => m.op === "window").length;
+  assert.deepEqual([d.over, told, out()], [false, 0, 0]);
+  // SWD stopped at tick 60, and ADIv5 with it.
+  worker!.onmessage!({ data: progress(pass(true), pass(true)) });
+  await settle();
+  assert.deepEqual([d.over, told], [true, 1]);
+  const stopped = (k: number) => ({ ...lane(k, next), settled: 60, stopped: { at: 60, said: "stopped" }, items: [] });
+  assert.equal(out(), 1, "the window is asked for again");
+  await reply("window", [stopped(0), stopped(1)]);
+  await Promise.all(waits);
   assert.equal(d.settled(next), true);
   d.close();
 });

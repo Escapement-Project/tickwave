@@ -1,25 +1,22 @@
-//! The host facing decoders on `contract` that do anything its cursor and its output let them: each
+//! The host facing decoders that do anything its cursor and its output let them: each
 //! plays a program of what to look for in a frame and what to make of it. Nothing may panic. What
 //! they give is the same however their input is cut into reads and wherever they go on from a
-//! checkpoint, in a pass and in a window. One that takes turns, stacked on them, is given operations
-//! that make the same items. And a checkpoint with bytes changed is refused or gone on from.
+//! checkpoint, in a pass and in a window. So it is while the host keeps checkpoints, derives and
+//! retires windows, seeks and replaces the pass, and it stays inside its bounds. And a checkpoint
+//! with bytes changed is refused or gone on from.
 
 use crate::wires::{self, LineIn, Wires};
 use arbitrary::{Arbitrary, Result, Unstructured};
-use escapement_tickwave_decode::contract::{
-    Cut, Edge, EdgeDecoder, Element, Got, Item, Out, Raw, StackedDecoder, Stop, Val, Why, Wire,
-    WireDecoder, run,
-};
 use escapement_tickwave_decode::{
-    AnalysisId, Bound, Cause, Decoder, Definition, Delivery, ElementType, Exchange, FieldId,
-    FieldType, Host, HostOptions, Id, InputSpec, KindDecl, KindId, LinkDecl, LinkId, LinkTo, Mode,
-    Need, Pause, Reason, Ref, Role, Schema, SeqId, Source, SourceError, Span, Status, Tick,
-    TickLength, UpstreamDecl, Window, field, name, seq,
+    AnalysisId, Bound, Cause, Cut, CutBy, Definition, Draft, Edge, EdgeDecoder, Element,
+    ElementType, Factory, FieldId, FieldType, Got, Host, HostOptions, Id, InputSpec, Keeping,
+    KindDecl, KindId, LinkDecl, LinkId, LinkTo, Mode, Need, Out, Raw, Reason, Ref, Role, Schema,
+    SeqId, Source, SourceError, Span, StackedDecoder, Status, Stop, Tick, TickLength, UpstreamDecl,
+    Val, Window, WindowId, Wire, WireDecoder, field, name, seq,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 /// A byte from here on asks for what breaks a rule. Below it a player keeps to the contract, as far
 /// as it knows it, so that most programs are played to the input's end.
@@ -153,6 +150,19 @@ pub struct Program {
     pub holds: u8,
 }
 
+/// What the host is asked between its steps.
+#[derive(Arbitrary, Clone, Debug)]
+pub enum Control {
+    Step(u8),
+    /// Checkpoints so many ticks apart.
+    Keep(u8),
+    Derive(u16, u8),
+    Retire(u8),
+    Seek(u16),
+    /// The pass from its start again, or from a tick on.
+    Replace(Option<u16>),
+}
+
 #[derive(Arbitrary, Debug)]
 pub struct Case {
     pub wire: Program,
@@ -173,6 +183,10 @@ pub struct Case {
     #[arbitrary(with = lines)]
     pub lines: Vec<LineIn>,
     pub end: u16,
+    #[arbitrary(with = some::<_, 12>)]
+    pub control: Vec<Control>,
+    /// How many ids and losses a run may hold, where that's fewer than the host's own bound.
+    pub few: Option<u8>,
 }
 
 thread_local! {
@@ -283,7 +297,7 @@ impl Playing {
     }
 
     /// Puts `holds` in `item`, which holds `left`. Where the last of it ends.
-    fn fills(&mut self, mut item: Item<'_>, holds: &Holds, from: Tick, mut left: Left) -> Tick {
+    fn fills(&mut self, mut item: Draft<'_>, holds: &Holds, from: Tick, mut left: Left) -> Tick {
         let id = left.id;
         // A part has one field and no more.
         let (fields, seqs) = if id.kind.0 == 0 { (6, 2) } else { (1, 0) };
@@ -364,7 +378,7 @@ impl Playing {
         let (t, status, cut) = match holds.ends {
             Ends::Open(t) | Ends::At(t) => (t, Status::Complete, None),
             Ends::Incomplete(t, why) => (t, Status::Incomplete(Cause(below(why, 2))), None),
-            Ends::Cut(t) => (t, Status::Complete, Some(Why::Gap)),
+            Ends::Cut(t) => (t, Status::Complete, Some(CutBy::Gap)),
         };
         let end = near(left.last, t);
         if let Some(l) = self.open.iter_mut().find(|l| left.parent == Some(l.id)) {
@@ -603,38 +617,6 @@ fn definition(name_: &'static str, open: usize) -> Definition {
     Definition::new(name_, 1, schema).with_versions(1, 1)
 }
 
-/// The input a decoder that takes turns reads the wire's items by, all of what they hold.
-fn pieces() -> UpstreamDecl {
-    UpstreamDecl::new("in", Mode::Pieces)
-        .with_kinds(["a", "b"])
-        .with_sequences(["bits", "names"])
-}
-
-/// Emits the operations it's given as its own, which the host holds to its rules again.
-struct Echoes;
-
-impl Decoder for Echoes {
-    fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-        while let Some(d) = ex.receive() {
-            match d {
-                Delivery::Piece { piece, .. } => ex.out.ops.push(piece.op().clone()),
-                Delivery::Frontier { start, .. } => ex.frontier(start),
-                Delivery::Lost { span, .. } => ex.lost(span.start, span.end),
-                Delivery::End { end, .. } => {
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
-                _ => {}
-            }
-        }
-        if ex.more() { Pause::Work } else { Pause::Input }
-    }
-
-    fn save(&self) -> Option<Box<dyn Decoder>> {
-        Some(Box::new(Self))
-    }
-}
-
 /// The wires, each read cut to as many ticks as its turn says.
 #[derive(Clone)]
 struct Cuts {
@@ -644,20 +626,14 @@ struct Cuts {
 }
 
 impl Source for Cuts {
-    fn window(
-        &mut self,
-        from: Tick,
-        upto: Tick,
-        most: usize,
-        cancel: &AtomicBool,
-    ) -> Result<Option<Window>, SourceError> {
+    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
         let cut = self.reads.get(self.next % self.reads.len().max(1));
         self.next += 1;
         let most = match cut {
             Some(&n) if n < ODD => most.min(usize::from(n % 16) + 1),
             _ => most,
         };
-        self.inner.window(from, upto, most, cancel)
+        self.inner.window(from, upto, most)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -684,64 +660,40 @@ fn all() -> Vec<Span> {
     }]
 }
 
-/// A host of the case's decoders, its input read `reads` at a time, and one that echoes the wire
-/// decoder's items where `echo`.
-fn host(case: &Case, reads: &[u8], keep: &[Span], echo: bool) -> (Host, Vec<AnalysisId>) {
+/// A host of the case's decoders, its input read `reads` at a time.
+fn host(case: &Case, reads: &[u8], keep: &[Span], options: HostOptions) -> (Host, Vec<AnalysisId>) {
     let source = Cuts {
         inner: wires::source(&case.lines, case.end),
         reads: reads.to_vec(),
         next: 0,
     };
-    let mut h = Host::new(HostOptions::default());
+    let mut h = Host::new(options);
     let input = InputSpec::Wire {
         source: Box::new(source),
         local: None,
     };
     let makes = match case.edges {
-        true => run::edges::<ByEdges>(),
-        false => run::frames::<ByFrames>(),
+        true => Factory::edges::<ByEdges>(),
+        false => Factory::frames::<ByFrames>(),
     };
-    let def = Arc::new(ByFrames::definition());
-    let wire = h.add(name("wire"), def, input, makes.factory, &[], keep.to_vec());
+    let wire = h.add(name("wire"), makes, input, &[], keep.to_vec());
     let wire = wire.expect("it binds");
-    h.set_restorer(wire, makes.restorer);
     let mut ids = vec![wire];
     if let Some((follows, _)) = &case.stacked {
         let input = match follows {
-            true => pieces(),
-            false => UpstreamDecl::new("in", Mode::Completed).with_kinds(["a", "b"]),
+            true => UpstreamDecl::new("in", Mode::Parts).with_sequences(["bits", "names"]),
+            false => UpstreamDecl::new("in", Mode::Whole),
         };
-        let input = input.with_fields("a", ["w", "n", "b"]);
+        let input = input
+            .with_kinds(["a", "b"])
+            .with_fields("a", ["w", "n", "b"]);
         let def = OnItems::definition().with_inputs([input]);
-        let makes = run::items::<OnItems>();
+        let makes = Factory::items::<OnItems>();
+        let factory = Factory::by_input(def, move |_| makes.clone());
         let on = InputSpec::Upstream(wire);
-        let a = h.add(
-            name("stacked"),
-            Arc::new(def),
-            on,
-            makes.factory,
-            &[],
-            keep.to_vec(),
-        );
+        let a = h.add(name("stacked"), factory, on, &[], keep.to_vec());
         let a = a.expect("it binds");
-        h.set_restorer(a, makes.restorer);
         ids.push(a);
-    }
-    if echo {
-        // As operations, an item given whole is open for a moment beside those left open, and a
-        // part of it with it.
-        let def = definition("echo", 6).with_inputs([pieces()]);
-        let make = |_: &Bound, _| Box::new(Echoes) as Box<dyn Decoder>;
-        let on = InputSpec::Upstream(wire);
-        let a = h.add(
-            name("echo"),
-            Arc::new(def),
-            on,
-            Box::new(make),
-            &[],
-            keep.to_vec(),
-        );
-        ids.push(a.expect("it binds"));
     }
     (h, ids)
 }
@@ -752,16 +704,6 @@ fn items(h: &Host, a: AnalysisId) -> Vec<String> {
         .values()
         .map(|i| format!("{i:?}"))
         .collect()
-}
-
-/// Its items without who drove what, which an input is told nothing of.
-fn undriven(h: &Host, a: AnalysisId) -> Vec<String> {
-    let without = |i: &escapement_tickwave_decode::Item| {
-        let mut i = i.clone();
-        i.fields.iter_mut().for_each(|f| f.driver = None);
-        format!("{i:?}")
-    };
-    h.store(a).items().values().map(without).collect()
 }
 
 /// All that a run came to.
@@ -785,6 +727,7 @@ pub struct Reached {
     pub finished: usize,
     pub restored: usize,
     pub windows: usize,
+    pub derived: usize,
     pub changed: usize,
 }
 
@@ -792,81 +735,17 @@ pub fn run(case: &Case) {
     reach(case);
 }
 
-pub fn reach(case: &Case) -> Reached {
-    let stacked = case.stacked.as_ref().map(|s| s.1.clone());
-    PROGRAMS.set([case.wire.clone(), stacked.unwrap_or_default()].map(Arc::new));
-    let mut reached = Reached::default();
-
-    let (mut whole, ids) = host(case, &[], &all(), true);
-    whole.run_until(|_| false).expect("no refusal");
-    let (wire, echo) = (ids[0], ids[ids.len() - 1]);
-    if whole.stopped(wire).is_none() {
-        assert_eq!(
-            undriven(&whole, wire),
-            undriven(&whole, echo),
-            "as operations"
-        );
-        reached.finished += 1;
-    }
-    reached.items = whole.store(wire).items().len();
-
-    let (mut cut, _) = host(case, &case.reads, &all(), true);
-    let mut last = Tick::MIN;
-    let every = u32::from(case.every % 8) + 1;
-    for step in 1.. {
-        if !cut.step().expect("no refusal") {
-            break;
-        }
-        if step % every == 0 && cut.consumed(wire) > last {
-            last = cut.consumed(wire);
-            // A state may be one that wouldn't be read back, and nothing goes on from there.
-            if let Ok(at) = cut.checkpoint(wire) {
-                cut.restore(&at).expect("its own checkpoint");
-                reached.restored += 1;
-            }
-        }
-    }
-    for &a in &ids {
-        assert_eq!(came_to(&whole, a), came_to(&cut, a), "{}", whole.name(a));
-    }
-
-    let own = &ids[..ids.len() - 1];
-    let long = |l: &LineIn| l.steps.iter().map(|&s| Tick::from(s) + 1).sum::<Tick>();
-    let last = case.lines.iter().map(long).max().unwrap_or(0);
-    let start = Tick::from(case.window.0) % (last.min(case.end.into()) + 1);
-    let window = Span {
-        start,
-        end: start + 8 * Tick::from(case.window.1) + 1,
-    };
-    let reads = if case.reads.is_empty() {
-        &[2][..]
-    } else {
-        &case.reads
-    };
-    let (mut h, _) = host(case, reads, &[], false);
-    let mut kept = None;
-    for step in 1.. {
-        if !h.step().expect("no refusal") {
-            break;
-        }
-        if step % every == 0 && h.quiet_below(wire) && h.consumed(wire) <= window.start {
-            kept = h.checkpoint_data(wire).ok().or(kept);
-        }
-    }
-    let Some((consumed, observed, data)) = kept else {
-        return reached;
-    };
-    let at = h.checkpoint_from_data(wire, consumed, observed, &data);
-    let at = at.expect("its own checkpoint, as data");
-    let d = h.derive_from(wire, window, &at).expect("a window from it");
-    h.run_until(|h| h.window_settled(d.window))
-        .expect("no refusal");
-    for &a in own {
-        let got = h
-            .window_run(d.window, a)
-            .expect("a run of it")
-            .store()
-            .items();
+/// Holds the items of window chain `w`, over `window`, to those `whole`'s pass has there: how many.
+fn holds_the_passs(
+    h: &Host,
+    w: WindowId,
+    window: Span,
+    whole: &Host,
+    analyses: &[AnalysisId],
+) -> usize {
+    let mut held = 0;
+    for &a in analyses {
+        let got = h.window_run(w, a).expect("a run of it").store().items();
         // A decoder stopped past the window took more input to do so than the window may.
         for (id, i) in whole.store(a).items() {
             let over = i.start < window.end && i.end.is_some_and(|e| e > window.start);
@@ -888,9 +767,164 @@ pub fn reach(case: &Case) -> Reached {
                 g.end.is_none() || is(g) == is(i),
                 "{window:?}: {g:?}, not {i:?}"
             );
-            reached.windows += 1;
+            held += 1;
         }
     }
+    held
+}
+
+/// Plays the case's controls on a host that keeps nothing, and holds it to its bounds after each. A
+/// window it says is exact has the items of `whole`, whose lines' edges end by `last`. Gives how
+/// many of those it held.
+fn controlled(
+    case: &Case,
+    reads: &[u8],
+    whole: &Host,
+    analyses: &[AnalysisId],
+    last: Tick,
+) -> usize {
+    let mut options = HostOptions::default();
+    if let Some(few) = case.few {
+        options.recent_at_most = usize::from(few) + 1;
+    }
+    let (mut h, _) = host(case, reads, &[], options);
+    let wire = analyses[0];
+    for &a in analyses {
+        h.hand_over(a);
+    }
+    let there = |t: &u16| Tick::from(*t) % (last + 1);
+    // Each with whether it's one of the pass that `whole` ran.
+    let mut windows: Vec<(WindowId, Span, bool)> = vec![];
+    let (mut same, mut held) = (case.few.is_none(), 0);
+    for c in &case.control {
+        match c {
+            Control::Step(n) => {
+                for _ in 0..*n {
+                    if !h.step().expect("no refusal") {
+                        break;
+                    }
+                }
+            }
+            Control::Keep(every) => {
+                let keeping = Keeping::new(Tick::from(*every) + 1, 1 << 16);
+                h.keep_checkpoints(wire, keeping).expect("it's a wire's");
+            }
+            Control::Derive(start, len) => {
+                let start = there(start);
+                let window = Span {
+                    start,
+                    end: start + Tick::from(*len) + 1,
+                };
+                let d = h.derive(wire, window).expect("a source that forks");
+                windows.push((d.window, window, same && !d.provisional));
+            }
+            Control::Retire(k) => {
+                if let Some(k) = usize::from(*k).checked_rem(windows.len()) {
+                    let (w, window, exact) = windows.remove(k);
+                    if exact && h.window_settled(w) {
+                        held += holds_the_passs(&h, w, window, whole, analyses);
+                    }
+                    h.retire(w);
+                }
+            }
+            Control::Seek(t) => {
+                h.seek(wire, there(t)).expect("its own checkpoint");
+            }
+            Control::Replace(local) => {
+                same &= local.is_none();
+                let local = local.as_ref().map(there);
+                h.replace(wire, local).expect("it's a wire's");
+            }
+        }
+        for &a in analyses {
+            for i in h.handed(a) {
+                let closed = i.end.is_some_and(|e| e >= i.start) && i.status.is_some();
+                assert!(closed, "{i:?} handed over open");
+            }
+            let lost = h.lost(a).len();
+            let most = options.recent_at_most + 1;
+            assert!(lost <= most, "{lost} losses held, past {most}");
+            let of = windows.iter().filter_map(|w| h.window_run(w.0, a));
+            for s in of.map(|r| r.store()).chain([h.store(a)]) {
+                assert!(s.open_count() <= OPEN, "{} open", s.open_count());
+            }
+        }
+    }
+    h.run_until(|_| false).expect("no refusal");
+    for (w, window, exact) in windows {
+        assert!(h.window_settled(w), "{window:?} isn't settled at the end");
+        if exact {
+            held += holds_the_passs(&h, w, window, whole, analyses);
+        }
+    }
+    held
+}
+
+pub fn reach(case: &Case) -> Reached {
+    let stacked = case.stacked.as_ref().map(|s| s.1.clone());
+    PROGRAMS.set([case.wire.clone(), stacked.unwrap_or_default()].map(Arc::new));
+    let mut reached = Reached::default();
+
+    let usual = HostOptions::default();
+    let (mut whole, ids) = host(case, &[], &all(), usual);
+    whole.run_until(|_| false).expect("no refusal");
+    let wire = ids[0];
+    reached.finished += usize::from(whole.stopped(wire).is_none());
+    reached.items = whole.store(wire).items().len();
+
+    let (mut cut, _) = host(case, &case.reads, &all(), usual);
+    let mut last = Tick::MIN;
+    let every = u32::from(case.every % 8) + 1;
+    for step in 1.. {
+        if !cut.step().expect("no refusal") {
+            break;
+        }
+        if step % every == 0 && cut.consumed(wire) > last {
+            last = cut.consumed(wire);
+            // A state may be one that wouldn't be read back, and nothing goes on from there.
+            if let Ok(at) = cut.checkpoint(wire) {
+                cut.restore(&at).expect("its own checkpoint");
+                reached.restored += 1;
+            }
+        }
+    }
+    for &a in &ids {
+        assert_eq!(came_to(&whole, a), came_to(&cut, a), "{}", whole.name(a));
+    }
+
+    let long = |l: &LineIn| l.steps.iter().map(|&s| Tick::from(s) + 1).sum::<Tick>();
+    let last = case.lines.iter().map(long).max().unwrap_or(0);
+    let start = Tick::from(case.window.0) % (last.min(case.end.into()) + 1);
+    let window = Span {
+        start,
+        end: start + 8 * Tick::from(case.window.1) + 1,
+    };
+    let reads = if case.reads.is_empty() {
+        &[2][..]
+    } else {
+        &case.reads
+    };
+    reached.derived = controlled(case, reads, &whole, &ids, last);
+
+    let (mut h, _) = host(case, reads, &[], usual);
+    let mut kept = None;
+    for step in 1.. {
+        if !h.step().expect("no refusal") {
+            break;
+        }
+        if step % every == 0 && h.consumed(wire) <= window.start {
+            kept = h.checkpoint_data(wire).ok().or(kept);
+        }
+    }
+    let Some((consumed, observed, data)) = kept else {
+        return reached;
+    };
+    let at = h.checkpoint_from_data(wire, consumed, observed, &data);
+    let at = at.expect("its own checkpoint, as data");
+    let d = h.derive_from(wire, window, &at).expect("a window from it");
+    h.run_until(|h| h.window_settled(d.window))
+        .expect("no refusal");
+    reached.windows = holds_the_passs(&h, d.window, window, &whole, &ids);
 
     let mut changed = data;
     for &(which, at, flip) in &case.flips {
@@ -929,6 +963,7 @@ mod tests {
             all.finished += r.finished;
             all.restored += r.restored;
             all.windows += r.windows;
+            all.derived += r.derived;
             all.changed += r.changed;
         }
         println!("{n} cases: {all:?}");

@@ -223,7 +223,7 @@ impl Running {
         let mut waiting = std::mem::take(&mut w.waiting);
         waiting.retain(|&k| {
             let lane = &self.lanes[k];
-            if lane.summaries.is_none() && self.host.finished(lane.id).is_none() {
+            if lane.summaries.is_none() && !self.host.over(lane.id) {
                 return true;
             }
             let paints = w.painting.contains(&k) && self.summary_chain(lane.root);
@@ -248,7 +248,7 @@ impl Running {
             let until = self.lanes[root].map.first_at(end);
             let derived = (self.lanes.iter().filter(|l| l.root == root)).all(|l| {
                 (self.host.window_run(id, l.id))
-                    .is_some_and(|r| r.finished().is_some() || r.start_frontier() >= until)
+                    .is_some_and(|r| r.over() || r.start_frontier() >= until)
             });
             if !derived {
                 return Ok(());
@@ -287,10 +287,10 @@ impl Running {
     /// as far towards `end` as holds `list_at_most` items, or the finest bucket holding `at` where
     /// that alone holds more. None while the counts reach neither `end` nor a whole piece's end.
     /// The counts, and the context a derive starts from, reach all the way where the chain's pass
-    /// has finished or the record gives the chain whole, else to where its pass has read.
+    /// is over or the record gives the chain whole, else to where its pass has read.
     fn piece_end(&self, root: usize, at: i64, end: i64) -> Option<i64> {
         let lane = &self.lanes[root];
-        let reach = match self.host.finished(lane.id).is_some() || self.whole(root) {
+        let reach = match self.host.over(lane.id) || self.whole(root) {
             true => end,
             false => lane
                 .map
