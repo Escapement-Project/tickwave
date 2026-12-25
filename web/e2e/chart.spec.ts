@@ -400,13 +400,16 @@ test.describe("at rest", () => {
         });
       await add((c) => c.setAttribute("src", "/fixtures/missing.chart.json"));
       await add((c) => ((c as HTMLElement & { data: unknown }).data = { format: "tickwave-chart/2" }));
+      await add((c) => c.setAttribute("src", "http://127.0.0.1:9/unanswered.chart.json"));
       return seen;
     });
     expect(errors[0]).toBe("/fixtures/missing.chart.json: HTTP 404");
     expect(errors[1].split("\n")[0]).toBe('format: "tickwave-chart/2", not "tickwave-chart/1"');
+    const unanswered = "http://127.0.0.1:9/unanswered.chart.json: no answer from 127.0.0.1:9";
+    expect(errors[2]).toBe(unanswered);
     const notices = page.locator("body > tickwave-chart .tw-notice");
-    for (const k of [0, 1]) await expect(notices.nth(k)).toBeVisible();
-    await expect(notices).toHaveText(["/fixtures/missing.chart.json: HTTP 404", 'format: "tickwave-chart/2", not "tickwave-chart/1"']);
+    for (const k of [0, 1, 2]) await expect(notices.nth(k)).toBeVisible();
+    await expect(notices).toHaveText(["/fixtures/missing.chart.json: HTTP 404", 'format: "tickwave-chart/2", not "tickwave-chart/1"', unanswered]);
   });
 });
 
