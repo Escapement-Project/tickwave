@@ -7,11 +7,12 @@ use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool};
 
 use anyhow::{Context, Result, bail};
-use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
+use escapement_tickwave_decode::recipe::{self, Recipe, Registry, Stop};
 use escapement_tickwave_decode::{
-    AnalysisId, HostOptions, Id, Item, KindId, LabelPiece, LinkTo, Measure, Ref, Schema, Status,
-    Tick, Value, citation,
+    AnalysisId, Host, HostOptions, Id, Item, KindId, LabelPiece, LinkTo, Measure, Ref, Schema,
+    Status, Tick, Value, citation,
 };
+use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::times::{Time, ticks};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::format_count;
@@ -19,7 +20,7 @@ use escapement_tickwave_view::{Cache, Recording};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 use std::collections::HashMap;
-use tracing::info_span;
+use tracing::{info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::recording::read_footer;
@@ -133,6 +134,96 @@ fn label_targets(schema: &Schema) -> Vec<KindId> {
     out
 }
 
+/// The items a decoder left open where its input ended, which the host closed there.
+#[derive(Serialize)]
+struct Left {
+    analysis: String,
+    count: u64,
+    /// The first of them, as many as the host names.
+    items: Vec<LeftItem>,
+    #[serde(skip)]
+    first: String,
+}
+
+#[derive(Serialize)]
+struct LeftItem {
+    citation: String,
+    at: i64,
+}
+
+impl Left {
+    fn of(host: &Host, run: &Run, timebase: Ratio) -> Option<Self> {
+        let (named, count) = host.left_open(run.id);
+        let first = named.first()?;
+        let items = named.iter().map(|l| LeftItem {
+            citation: host.id_text(run.id, &l.id),
+            at: run.map.axis_saturating(l.at),
+        });
+        Some(Self {
+            analysis: run.name.clone(),
+            count,
+            items: items.collect(),
+            first: recipe::place(first.at, &run.map, timebase),
+        })
+    }
+}
+
+impl std::fmt::Display for Left {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (what, was) = match self.count {
+            1 => ("1 item".to_owned(), "it was closed there:"),
+            n => (
+                format!("{} items", format_count(n as i64)),
+                "they were closed there: the first is",
+            ),
+        };
+        let citation = self.items.first().map_or("?", |i| &i.citation);
+        write!(
+            f,
+            "{} left {what} open where its input ended, so {was} {citation}, at {}",
+            self.analysis, self.first
+        )
+    }
+}
+
+/// What a decoder did that it shouldn't, over a pass.
+#[derive(Default)]
+struct Faults {
+    /// Those that broke a rule, so that items asked for are missing.
+    stops: Vec<Stop>,
+    left: Vec<Left>,
+}
+
+/// A line of `--json` that is no item's, told by its one key.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum FaultLine<'a> {
+    Stopped(&'a Stop),
+    LeftOpen(&'a Left),
+}
+
+impl Faults {
+    fn lines(&self) -> impl Iterator<Item = FaultLine<'_>> {
+        let stopped = self.stops.iter().map(FaultLine::Stopped);
+        self.left.iter().map(FaultLine::LeftOpen).chain(stopped)
+    }
+
+    /// Says each of them of the recording at `path`. Fails where a decoder stopped.
+    fn said(&self, path: &Path) -> Result<()> {
+        for left in &self.left {
+            warn!("{}: {left}", path.display());
+        }
+        for stop in &self.stops {
+            eprintln!("{}: {stop}", path.display());
+        }
+        match self.stops.len() {
+            0 => Ok(()),
+            1 => bail!("1 decoder stopped"),
+            n => bail!("{n} decoders stopped"),
+        }
+    }
+}
+
 /// What a pass does with the items handed over.
 enum Pass {
     /// Keeps the closed items of the kinds labels read through links, and writes nothing.
@@ -153,7 +244,8 @@ struct Asking<'a> {
 /// Runs `recipe`'s analyses over the recording at `path` through `registry`, writing the items
 /// `asked` names to `out`. Where a label written out reads a field of an item it links to,
 /// a first pass keeps the items labels read, so the second writes every line whole in the order
-/// the items close.
+/// the items close. Where a decoder broke a rule and left some of them out, it writes what there
+/// is, then says so and fails.
 pub fn decode(
     registry: &Registry,
     path: &Path,
@@ -213,13 +305,18 @@ pub fn decode(
         wanted: &wanted,
     };
     let closed = if asked.json && reads_links(registry, &recipe, &wanted) {
-        let runs = pass(registry, &rec, &recipe, &asking, Pass::Linked, out)?;
+        let (runs, _) = pass(registry, &rec, &recipe, &asking, Pass::Linked, out)?;
         runs.into_iter().map(|r| (r.name, r.closed)).collect()
     } else {
         HashMap::new()
     };
-    let runs = pass(registry, &rec, &recipe, &asking, Pass::Write(closed), out)?;
-    if !asked.json {
+    let (runs, faults) = pass(registry, &rec, &recipe, &asking, Pass::Write(closed), out)?;
+    if asked.json {
+        for line in faults.lines() {
+            serde_json::to_writer(&mut *out, &line)?;
+            out.write_all(b"\n")?;
+        }
+    } else {
         for run in &runs {
             for (k, kind) in run.schema.kinds.iter().enumerate() {
                 if run.written[k] {
@@ -230,7 +327,7 @@ pub fn decode(
         }
     }
     out.flush()?;
-    Ok(())
+    faults.said(path)
 }
 
 /// Whether a label of a kind `wanted` names reads a field of an item it links to.
@@ -244,7 +341,7 @@ fn reads_links(
         else {
             return false;
         };
-        let schema = &e.definition.schema;
+        let schema = &e.definition().schema;
         (schema.kinds.iter().enumerate()).any(|(k, kind)| {
             let id = KindId(u16::try_from(k).unwrap_or(u16::MAX));
             (kinds.is_empty() || kinds.iter().any(|n| *n == kind.name)) && schema.reads_links(id)
@@ -253,7 +350,8 @@ fn reads_links(
 }
 
 /// One pass of `recipe`'s analyses over `rec`, from its start until every item asked for that
-/// starts before `--to` has closed, doing with each item handed over what `mode` says.
+/// starts before `--to` has closed, doing with each item handed over what `mode` says; and what its
+/// decoders did that they shouldn't.
 fn pass(
     registry: &Registry,
     rec: &Arc<Recording>,
@@ -261,9 +359,8 @@ fn pass(
     asking: &Asking<'_>,
     mode: Pass,
     out: &mut dyn Write,
-) -> Result<Vec<Run>> {
-    let window = recipe::window(rec);
-    let mut bound = recipe.bind(registry, rec, window, &[], HostOptions::filling())?;
+) -> Result<(Vec<Run>, Faults)> {
+    let mut bound = recipe.bind(registry, rec, &[], HostOptions::default())?;
     let host = &mut bound.host;
     let (collect, mut closed) = match mode {
         Pass::Linked => (true, HashMap::new()),
@@ -359,7 +456,7 @@ fn pass(
         }
         let writing = || runs.iter().filter(|r| r.written.contains(&true));
         if let Some(t) = to
-            && writing().all(|r| past(host, r, t))
+            && writing().all(|r| past(host, r, t) || host.over(r.id))
         {
             break;
         }
@@ -373,12 +470,26 @@ fn pass(
         }
     }
     drop(entered);
-    Ok(runs)
+    // A stop is no matter to an analysis that had given every item asked of it by then.
+    let short = |a| {
+        let run = runs.iter().find(|r| r.id == a);
+        run.is_some_and(|r| {
+            r.written.contains(&true) && to.is_none_or(|t| !past(&bound.host, r, t))
+        })
+    };
+    let host = &bound.host;
+    let faults = Faults {
+        stops: bound.stops(rec.timebase(), short),
+        left: (runs.iter())
+            .filter_map(|r| Left::of(host, r, rec.timebase()))
+            .collect(),
+    };
+    Ok((runs, faults))
 }
 
-/// Whether analysis `r` will hand over no more items that start before axis tick `to`: it has
+/// Whether analysis `r` has handed over every item that starts before axis tick `to`: it has
 /// finished, or promised to start nothing more before it and holds nothing open from before it.
-fn past(host: &escapement_tickwave_decode::Host, r: &Run, to: i64) -> bool {
+fn past(host: &Host, r: &Run, to: i64) -> bool {
     let t = r.map.first_at(to);
     host.finished(r.id).is_some()
         || (host.start_frontier(r.id) >= t
@@ -410,7 +521,7 @@ fn wanted_kinds(
                 continue;
             }
             let has = (registry.find(&a.decoder, a.version))
-                .is_some_and(|e| e.definition.schema.kind_id(kind).is_some());
+                .is_some_and(|e| e.definition().schema.kind_id(kind).is_some());
             if has {
                 found = true;
                 wanted
@@ -623,12 +734,15 @@ fn line<'a>(run: &'a Run, rec: &Recording, item: &Item, cancel: &AtomicBool) -> 
 }
 
 #[cfg(test)]
+mod stops;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use escapement_tickwave_decode::recipe::Entry;
     use escapement_tickwave_decode::{
-        Decoder, Definition, Exchange, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl,
-        LinkId, LinkTo, Notation, Pause, Request, field, name,
+        Bound, Cut, Definition, Factory, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl,
+        LinkId, LinkTo, Notation, Out, State, Stop, Val, Wire, WireDecoder, field, name,
     };
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, Kept, Shaping, SourceFormat, SourceHeader,
@@ -636,50 +750,81 @@ pub(crate) mod tests {
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 
-    /// Reads the wire 100 ticks a turn, its frontier at what it has read. It opens one item at
-    /// tick 1010 and closes it at 3000: an item that starts before `--to` and stays open long
-    /// after the frontier has passed it.
-    struct Late {
-        at: Tick,
-        open: bool,
+    /// What a test's decoder makes of its line's every hundredth tick, whatever the line does.
+    pub(crate) trait Hundreds: Send + Sync + 'static {
+        type Keeps: State + Default;
+        fn definition() -> Definition;
+        fn at(keeps: &mut Self::Keeps, t: Tick, out: &mut Out<'_>);
     }
+
+    /// The decoder of an `H`.
+    pub(crate) struct Every<H>(std::marker::PhantomData<H>);
+
+    impl<H: Hundreds> WireDecoder for Every<H> {
+        /// The next of them, and what `H` keeps.
+        type State = (Tick, H::Keeps);
+        type Frame<'a> = ();
+
+        fn definition() -> Definition {
+            H::definition()
+        }
+
+        fn bind(_: &Bound) -> Self {
+            Self(std::marker::PhantomData)
+        }
+
+        fn start(&self, from: Option<Tick>) -> Self::State {
+            let next = from.unwrap_or(0).max(0) as u64;
+            (next.next_multiple_of(100) as Tick, H::Keeps::default())
+        }
+
+        fn begin(&self, (next, _): &mut Self::State, at: Tick, _: &mut Out<'_>) {
+            *next = (at.max(*next) as u64).next_multiple_of(100) as Tick;
+        }
+
+        fn read(&self, (next, _): &Self::State, wire: &mut Wire<'_>) -> Result<(), Stop> {
+            wire.level_at(0, *next).map(drop)
+        }
+
+        fn take(&self, (next, keeps): &mut Self::State, (): (), out: &mut Out<'_>) {
+            H::at(keeps, *next, out);
+            *next += 100;
+        }
+
+        fn cut(&self, _: &mut Self::State, _: Cut, _: &mut Out<'_>) {}
+    }
+
+    /// `H`'s decoder in a registry, `label` its track's name.
+    pub(crate) fn entry<H: Hundreds>(label: &str) -> Entry {
+        Entry::new(label, Factory::frames::<Every<H>>())
+    }
+
+    /// One item from tick 1010 to 3000: it starts before `--to` and stays open long after what has
+    /// been read has passed that.
+    struct Late;
 
     const ITEM: Id = Id::new(KindId(0), 1010);
 
-    impl Decoder for Late {
-        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-            if let Some(w) = ex.reply() {
-                if (w.from..w.upto).contains(&ITEM.anchor) {
-                    ex.out.open(ITEM, None, ITEM.anchor);
-                    self.open = true;
-                }
-                if self.open && w.upto >= 3000 {
-                    ex.out.close(ITEM, 3000, Status::Complete);
-                    self.open = false;
-                }
-                self.at = w.upto;
-                ex.frontier(w.upto);
-                if let Some(end) = w.end {
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
+    impl Hundreds for Late {
+        type Keeps = ();
+
+        fn definition() -> Definition {
+            let schema = Schema::new(vec![KindDecl::new("span")]);
+            Definition::new("late", 1, schema).with_ports(["line"])
+        }
+
+        fn at((): &mut (), t: Tick, out: &mut Out<'_>) {
+            match t {
+                1000 => drop(out.item(ITEM.kind, ITEM.anchor)),
+                3000 => drop(out.again(ITEM).close(t)),
+                _ => {}
             }
-            ex.request(Request::Window {
-                from: self.at,
-                upto: self.at + 100,
-            });
-            Pause::Input
         }
     }
 
     fn registry() -> Registry {
-        let schema = Schema::new(vec![KindDecl::new("span")]);
-        let def = Definition::new("late", 1, schema).with_ports(["line"]);
-        let entry = Entry::new(Arc::new(def), "Late", |_| {
-            Box::new(|_, _| Box::new(Late { at: 0, open: false }))
-        });
         Registry {
-            decoders: vec![entry],
+            decoders: vec![entry::<Late>("Late")],
             presets: vec![],
         }
     }
@@ -688,6 +833,16 @@ pub(crate) mod tests {
     /// and its data from the axis's tick 0 or its source's, whichever is later, for 5,000 ticks.
     /// Beside it, a channel of a source that starts at the axis's tick 0.
     pub(crate) fn recording(path: &Path, origin: i64) {
+        recording_of(path, origin, []);
+    }
+
+    /// `recording`, with `line` changing every other tick from its 201st, or from its data's first:
+    /// the host reads some 500 ticks of it a step, to the 713th first.
+    pub(crate) fn ticking(path: &Path, origin: i64) {
+        recording_of(path, origin, ((-origin).max(200) + 1..5000).step_by(2));
+    }
+
+    fn recording_of(path: &Path, origin: i64, edges: impl IntoIterator<Item = i64>) {
         let timebase = Ratio::integer(1_000_000).unwrap();
         let from = (-origin).max(0);
         let length = origin + from + 5000;
@@ -718,6 +873,10 @@ pub(crate) mod tests {
         .with_overview_shift(6);
         let mut w = Writer::new(d, WriteOptions::default()).unwrap();
         let mut bytes = w.take_output();
+        for t in edges {
+            w.edge(0, t).unwrap();
+        }
+        bytes.extend(w.take_output());
         let finished = w.finish(length, &[line.to, length], Finish::default());
         bytes.extend(&finished.unwrap().tail);
         std::fs::write(path, bytes).unwrap();
@@ -741,7 +900,7 @@ inputs = { line = "line" }
         let dir = tempfile::tempdir().unwrap();
         for origin in [0, 1000, -1000] {
             let path = dir.path().join(format!("line{origin}.tickwave"));
-            recording(&path, origin);
+            ticking(&path, origin);
             let lines = |from: i64, to: i64| {
                 let a = Asked {
                     from: Some(from.to_string()),
@@ -772,76 +931,61 @@ inputs = { line = "line" }
         }
     }
 
-    /// Reads the wire 100 ticks a turn. A group opens at 100 and closes at 1000 with its count,
-    /// and two members of it close well before it does, at 300 and 500.
-    pub(crate) struct Groups {
-        pub(crate) at: Tick,
-    }
+    /// A group from 100 to 1000 with its count, and two members of it that close well before it
+    /// does, at 300 and 500.
+    pub(crate) struct Groups;
 
     const GROUP: Id = Id::new(KindId(0), 100);
 
-    impl Decoder for Groups {
-        fn turn(&mut self, ex: &mut Exchange<'_>) -> Pause {
-            if let Some(w) = ex.reply() {
-                let inside = |t: Tick| (w.from..w.upto).contains(&t);
-                if inside(GROUP.anchor) {
-                    ex.out.open(GROUP, None, GROUP.anchor);
+    impl Hundreds for Groups {
+        type Keeps = ();
+
+        fn definition() -> Definition {
+            let count = FieldId(0);
+            let schema = Schema::new(vec![
+                KindDecl::new("group")
+                    .with_fields(vec![
+                        field("count", FieldType::Word { bits: 64 }).in_notation(Notation::Grouped),
+                    ])
+                    .with_labels(vec![Label::default().field(count).text(" members")]),
+                KindDecl::new("member")
+                    .with_links(vec![LinkDecl::new(
+                        "group",
+                        vec![LinkTo::Own(name("group"))],
+                    )])
+                    .with_labels(vec![
+                        Label::default()
+                            .text("a member of ")
+                            .linked(LinkId(0), count),
+                        Label::default().text("a member"),
+                    ])
+                    .with_measure(Measure::Duration, "line"),
+            ])
+            .with_open_at_most(2);
+            Definition::new("groups", 1, schema).with_ports(["line"])
+        }
+
+        fn at((): &mut (), t: Tick, out: &mut Out<'_>) {
+            match t {
+                100 => drop(out.item(GROUP.kind, t)),
+                200 | 400 => {
+                    let mut member = out.item(KindId(1), t);
+                    member.link(LinkId(0), Ref::Own(GROUP));
+                    member.close(t + 100);
                 }
-                for (a, z) in [(200, 300), (400, 500)] {
-                    if inside(a) {
-                        let m = Id::new(KindId(1), a);
-                        ex.out.open(m, None, a);
-                        ex.out.link(m, LinkId(0), Ref::Own(GROUP));
-                        ex.out.close(m, z, Status::Complete);
-                    }
+                1000 => {
+                    let mut group = out.again(GROUP);
+                    group.set(FieldId(0), Val::Word(2));
+                    group.close(t);
                 }
-                if inside(1000) {
-                    let count = Value::Word { value: 2, bits: 64 };
-                    ex.out.set(GROUP, FieldId(0), count);
-                    ex.out.close(GROUP, 1000, Status::Complete);
-                }
-                self.at = w.upto;
-                ex.frontier(w.upto);
-                if let Some(end) = w.end {
-                    ex.finish(end);
-                    return Pause::Finished;
-                }
+                _ => {}
             }
-            ex.request(Request::Window {
-                from: self.at,
-                upto: self.at + 100,
-            });
-            Pause::Input
         }
     }
 
     fn groups_registry() -> Registry {
-        let count = FieldId(0);
-        let schema = Schema::new(vec![
-            KindDecl::new("group")
-                .with_fields(vec![
-                    field("count", FieldType::Word { bits: 64 }).in_notation(Notation::Grouped),
-                ])
-                .with_labels(vec![Label::default().field(count).text(" members")]),
-            KindDecl::new("member")
-                .with_links(vec![LinkDecl::new(
-                    "group",
-                    vec![LinkTo::Own(name("group"))],
-                )])
-                .with_labels(vec![
-                    Label::default()
-                        .text("a member of ")
-                        .linked(LinkId(0), count),
-                    Label::default().text("a member"),
-                ]),
-        ])
-        .with_open_at_most(2);
-        let def = Definition::new("groups", 1, schema).with_ports(["line"]);
-        let entry = Entry::new(Arc::new(def), "Groups", |_| {
-            Box::new(|_, _| Box::new(Groups { at: 0 }))
-        });
         Registry {
-            decoders: vec![entry],
+            decoders: vec![entry::<Groups>("Groups")],
             presets: vec![],
         }
     }

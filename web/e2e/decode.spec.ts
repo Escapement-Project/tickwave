@@ -5,7 +5,7 @@
 
 import { test, expect, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "smol-toml";
@@ -496,11 +496,12 @@ async function counted(page: Page, name: string, length: number, pieces: number)
   return counts;
 }
 
-/** The decoders' committed expected output's count of analysis `id`'s items in case `name`. */
+/** The decoders' committed expected output's count of analysis `id`'s items in case `name`, each
+ * decoder's in a file named by its versions too. */
 function expected(name: string, id: string): number {
   const dir = "../crates/decoders/tests/expected";
-  for (const f of ["jtag", "jtag-dp", "adiv5", "mem-ap", "cjtag"]) {
-    const text = readFileSync(`${dir}/${f}.1.o2.s1.txt`, "utf8");
+  for (const f of readdirSync(dir)) {
+    const text = readFileSync(`${dir}/${f}`, "utf8");
     const at = text.indexOf(`case ${name} analysis ${id}\n`);
     if (at >= 0) return Number(/\nitems (\d+)/.exec(text.slice(at))![1]);
   }
@@ -537,8 +538,8 @@ test("a local file is read synchronously where nothing was fetched ahead: its pa
   expect(last[0].items!.length).toBe(lanes[0].items!.length);
 });
 
-test("a window asked ahead of the pass is pushed a lane at a time: SWD's once its own run is ready, while MEM-AP stacked on it still derives, each lane once, then answered whole", async ({ page }) => {
-  // End each worker slice after one host turn. Otherwise all three lanes can finish in 8 ms.
+test("a window asked ahead of the pass is pushed as its lanes are ready: SWD's and those stacked on it, while another decoder of the wire still derives, each lane once, then answered whole", async ({ page }) => {
+  // End each worker slice after one host turn. Otherwise every lane can finish in 8 ms.
   await page.route("**/tickwave-decode-worker.js", async (route) => {
     const response = await route.fetch();
     const clock = "let elapsed = 0; performance.now = () => (elapsed += 10);";
@@ -549,25 +550,25 @@ test("a window asked ahead of the pass is pushed a lane at a time: SWD's once it
     ...WIRE,
     { id: "adi", decoder: "adiv5", version: 1, label: null, inputs: { transfers: { analysis: "wire" } }, settings: {} },
     { id: "mem", decoder: "mem-ap", version: 1, label: null, inputs: { accesses: { analysis: "adi" } }, settings: {} },
+    ...WIRE.map((a) => ({ ...a, id: "other" })),
   ];
   await bind(page, "a", "/fixtures/swd-long.tickwave", stack);
   // 300 µs at 85 % of the capture, asked at once, while the pass is near its start.
   const lanes = await ask<LaneAnswer[]>(page, "a", "window", { start: 40_800_000, end: 41_100_000, width: 1200 });
-  expect(lanes.map((l) => l.deriving)).toEqual([false, false, false]);
+  expect(lanes.map((l) => l.deriving)).toEqual([false, false, false, false]);
   const sent = (await pushes(page)).filter((p): p is Extract<DecodePush, { push: "window" }> => p.push === "window" && p.lanes.length > 0);
   // Each push holds the lanes that took the window since the last, none still deriving it, until
   // every lane has; the pushes after the answer hold every lane.
   const [taking, seen] = [[] as (typeof sent)[number][], new Set<number>()];
   for (const p of sent) {
-    if (seen.size === 3) break;
+    if (seen.size === 4) break;
     taking.push(p);
     for (const l of p.lanes) seen.add(l.analysis);
   }
-  const pushed = taking.map((p) => p.lanes.map((l) => [l.analysis, l.deriving]));
-  expect(pushed[0][0], "SWD's lane first").toEqual([0, false]);
-  expect(pushed[0].length, "a lane still deriving").toBeLessThan(3);
+  const chains = taking.map((p) => p.lanes.map((l) => l.analysis)).sort((a, b) => a[0] - b[0]);
+  expect(chains, "SWD and those stacked on it in one push, the other decoder in another").toEqual([[0, 1, 2], [3]]);
+  expect(taking.flatMap((p) => p.lanes.map((l) => l.deriving))).toEqual([false, false, false, false]);
   expect(taking[0].lanes[0].items!.length).toBeGreaterThan(0);
-  expect(pushed.flat(), "each lane once, taken").toEqual([0, 1, 2].map((k) => [k, false]));
 });
 
 test("on another site, the worker starts from a script of the page's own, and its module and the recording come from there", async ({ page }) => {

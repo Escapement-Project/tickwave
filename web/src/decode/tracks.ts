@@ -61,7 +61,7 @@ export type DecodeTarget = { readonly url: string; readonly tail?: FileTail } | 
 export interface DecodeHooks {
   /** What the tracks draw changed. */
   changed(): void;
-  /** The analyses as bound changed, or every pass has finished. */
+  /** The analyses as bound changed, or every pass is over. */
   decoders?(): void;
   /** The passes' progress, or the line on the decode record, changed. */
   progressed?(): void;
@@ -178,9 +178,9 @@ export class ViewDecode {
     return this.#listing;
   }
 
-  /** Whether every analysis's pass has finished, or the record gives it whole. */
-  get finished(): boolean {
-    return this.#progress.length > 0 && this.#progress.every((p) => p.finished !== null);
+  /** Whether every analysis's pass is over, or the record gives it whole. */
+  get over(): boolean {
+    return this.#progress.length > 0 && this.#progress.every((p) => p.over);
   }
 
   /** Each analysis's track as it lays out, by the analysis's place. */
@@ -299,16 +299,17 @@ export class ViewDecode {
 
   /** Resolves at the next window answered over tick `at` with no chain still deriving it and
    * analysis `analysis`'s items derived there, not counted and not ahead of the pass, and settled
-   * past `at`: where the decode holds its item at `at` as it now is, or holds none. A window
-   * decoded ahead of the pass starts without what came before it, so its items can start elsewhere
-   * than the pass's do and be keyed otherwise; it is decoded again once the pass is past it. An
-   * analysis of summaries alone derives no window: its pass hands each item over as it closes. */
+   * past `at`, or as far as its decoder came: where the decode holds its item at `at` as it now is,
+   * or holds none. A window decoded ahead of the pass starts without what came before it, so its
+   * items can start elsewhere than the pass's do and be keyed otherwise; it is decoded again once
+   * the pass is past it. An analysis of summaries alone derives no window: its pass hands each item
+   * over as it closes. */
   decodedAt(analysis: number, at: number): Promise<void> {
     return new Promise((resolve) =>
       this.#decoded.add({
         at: (asked, lanes) => {
           const lane = lanes.find((l) => l.analysis === analysis);
-          return asked.window.start <= at && at < asked.window.end && !!lane && !lane.skipped && !lane.provisional && (lane.settled === null || lane.settled > at) && lanes.every((l) => !l.deriving);
+          return asked.window.start <= at && at < asked.window.end && !!lane && !lane.skipped && !lane.provisional && (lane.settled === null || lane.settled > at || lane.stopped !== null) && lanes.every((l) => !l.deriving);
         },
         resolve,
       }),
@@ -323,7 +324,7 @@ export class ViewDecode {
     if (!a || a === this.#askedAgain || this.#asking) return;
     const again = this.#answers.some((x, k) => {
       const p = this.#progress[k];
-      return x?.lane.skipped && p !== undefined && (p.finished !== null || p.settled === null || p.settled >= a.window.end);
+      return x?.lane.skipped && p !== undefined && (p.over || p.settled === null || p.settled >= a.window.end);
     });
     if (!again) return;
     this.#askedAgain = a;
@@ -342,12 +343,12 @@ export class ViewDecode {
     else if (p.push === "window" && this.#answered) this.#answer(this.#answered, p.lanes, this.#epoch);
     else if (p.push === "failed") this.#hooks.failed(Object.assign(new Error(p.message), { name: p.name }));
     else if (p.push === "progress") {
-      const was = this.finished;
+      const was = this.over;
       this.#progress = p.progress;
       this.#line = p.line;
       this.#listing = p.listing;
       this.#hooks.progressed?.();
-      if (!was && this.finished) this.#hooks.decoders?.();
+      if (!was && this.over) this.#hooks.decoders?.();
       this.#askAgain();
     } else if (p.push === "decoders") {
       this.#setAnalyses(p.analyses);

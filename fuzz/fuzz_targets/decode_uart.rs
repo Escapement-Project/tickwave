@@ -1,5 +1,5 @@
-//! A UART through the host on a line a structured input builds: no panic, and no batch the host
-//! refuses.
+//! A UART through the host on a line a structured input builds: no panic, nothing the host stops it
+//! for, and no item it has to close.
 #![no_main]
 
 use escapement_tickwave_fuzz::wires::{self, Case};

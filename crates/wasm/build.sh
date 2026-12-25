@@ -11,3 +11,4 @@ wasm-bindgen --target web --out-dir crates/wasm/pkg target/wasm32-unknown-unknow
 wasm-opt --remove-exports --pass-arg='remove-exports@rust_zstd_wasm_shim_*' \
   -O3 --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
   crates/wasm/pkg/escapement_tickwave_wasm_bg.wasm -o crates/wasm/pkg/escapement_tickwave_wasm_bg.wasm
+node crates/wasm/instance.mjs

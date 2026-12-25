@@ -5,7 +5,7 @@
 //! time against the pass alone, and how long stopping the worker blocks the thread that stops it.
 //!
 //! `cargo run --release -p escapement-tickwave-decoders --example view_times -- REC STACK
-//! [WINDOW] [FPS] [DRAW_MS]`. Run under `taskset -c 0` for one core. With `VIEW_TIMES_TRACE` set,
+//! [FPS] [DRAW_MS]`. Run under `taskset -c 0` for one core. With `VIEW_TIMES_TRACE` set,
 //! the worker prints its progress to stderr each second.
 
 #[path = "times/mod.rs"]
@@ -26,9 +26,6 @@ struct Args {
     /// `swd` (SWD, ADIv5 and MEM-AP), `jtag` or `cjtag` (cJTAG with JTAG on it).
     #[arg(default_value = "swd")]
     stack: String,
-    /// The wire decoder's window, in ticks.
-    #[arg(default_value_t = 100_000)]
-    window: Tick,
     /// The UI's frames a second.
     #[arg(default_value_t = 60.0)]
     fps: f64,
@@ -81,7 +78,7 @@ fn work(
             told = Instant::now();
             let chain = |w: Option<WindowId>| {
                 w.and_then(|w| h.window_run(w, root))
-                    .map(|r| format!("consumed {} quiet {}", r.consumed(), r.quiet_below()))
+                    .map(|r| format!("consumed {}", r.consumed()))
             };
             eprintln!(
                 "{:.1} s: {steps} steps, ran {ran}; forward consumed {} finished {:?}; live {:?} {:?}; shown {:?}",
@@ -96,7 +93,7 @@ fn work(
         if let Some((id, w, asked)) = live {
             let drawn = h
                 .window_run(id, root)
-                .is_some_and(|r| r.consumed() >= w.end && r.quiet_below());
+                .is_some_and(|r| r.consumed() >= w.end);
             if drawn {
                 asks.lock()
                     .map_err(|_| "poisoned")?
@@ -116,7 +113,7 @@ fn work(
 
 fn main() -> Result<(), Error> {
     let args = Args::parse();
-    let (kind, window, fps) = (args.stack.as_str(), args.window, args.fps);
+    let (kind, fps) = (args.stack.as_str(), args.fps);
     let draw = Duration::from_secs_f64(args.draw_ms / 1e3);
     let frame = Duration::from_secs_f64(1.0 / fps);
     let file = std::fs::File::open(&args.rec)?;
@@ -125,12 +122,12 @@ fn main() -> Result<(), Error> {
     let per_s = tb.num() as f64 / tb.den() as f64;
     let ticks = |s: f64| (s * per_s) as Tick;
     println!(
-        "{}: {kind}, window {window} ticks, {fps} frames a second, draw {draw:?}",
+        "{}: {kind}, {fps} frames a second, draw {draw:?}",
         args.rec.display()
     );
 
     // The pass alone, keeping nothing, as the baseline.
-    let (mut h, _) = stack(&rec, kind, window, false)?;
+    let (mut h, _) = stack(&rec, kind, false)?;
     let all = Instant::now();
     h.run_until(|_| false)?;
     let alone = all.elapsed();
@@ -139,7 +136,7 @@ fn main() -> Result<(), Error> {
 
     // The same, each analysis tallying what it closes, taken after every step as a view does.
     if std::env::var_os("VIEW_TIMES_TALLY").is_some() {
-        let (mut h, _) = stack(&rec, kind, window, false)?;
+        let (mut h, _) = stack(&rec, kind, false)?;
         let analyses: Vec<AnalysisId> = (0..).map_while(|k| h.index(&format!("{k}"))).collect();
         let ids: Vec<AnalysisId> = ["swd", "adiv5", "mem-ap", "jtag", "cjtag"]
             .iter()
@@ -161,7 +158,7 @@ fn main() -> Result<(), Error> {
         );
     }
 
-    let (mut h, root) = stack(&rec, kind, window, false)?;
+    let (mut h, root) = stack(&rec, kind, false)?;
     h.keep_checkpoints(
         root,
         Keeping::new(ticks(1.0), 64 << 20).with_events(100_000),
@@ -219,7 +216,7 @@ fn main() -> Result<(), Error> {
     // Stopping: a worker stopped at a point in the pass, timed from the stop to its join.
     let mut stops = vec![];
     for k in 0..10u64 {
-        let (h, root) = stack(&rec, kind, window, false)?;
+        let (h, root) = stack(&rec, kind, false)?;
         let host = Arc::new(Mutex::new(h));
         let stop = Arc::new(AtomicBool::new(false));
         let worker = {

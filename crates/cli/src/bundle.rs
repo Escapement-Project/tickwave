@@ -1,26 +1,28 @@
 //! `tickwave bundle`: a recording's sidecar put inside a copy of it, or a copy compared with the
 //! one that would write.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_files::{Original, same_file};
+use escapement_tickwave_format::annotations::{Annotation, Checked, Pending, resolve_lenient};
 use escapement_tickwave_format::bundle::Tail;
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::TRAILER_LEN;
 use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::writer::WriteOptions;
 use escapement_tickwave_import::convert::Settings;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::output::{copy_then, write_atomically};
 use crate::recording::{footer_of, read_footer};
 use crate::sidecar::{
-    SidecarFiles, load_sidecar, read_sidecar, reported, resolve_bundled, say_later,
+    SidecarFiles, included, load_sidecar, read_sidecar, reported, resolve_bundled, say_later,
 };
-use crate::words::annotations;
+use crate::words::{annotations, listed};
 use crate::{Exit, TARGET, record};
 
 /// Bundles `sidecar` into `recording` at `output`, or, for `--check`, compares `recording` with the
@@ -124,6 +126,33 @@ fn recut_with_sidecar(
     Ok(())
 }
 
+/// The ids of the annotations the recording at `path` bundles that aren't among `kept`, the sidecar
+/// to go in their place.
+fn replaced_ids(
+    path: &Path,
+    file: &mut fs::File,
+    head: &Footer,
+    kept: &Checked,
+) -> Result<Vec<String>> {
+    let Some((_, files)) = record::bundled(path, file, head)? else {
+        return Ok(Vec::new());
+    };
+    let held = resolve_lenient(&files[0].1, &included(&files), &head.header, None);
+    let kept: HashSet<&str> = ids(&kept.annotations, &kept.pending).collect();
+    Ok(ids(&held.annotations, &held.pending)
+        .filter(|id| !kept.contains(id))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The ids of a sidecar's annotations, then of its aliases of decoded items.
+fn ids<'a>(
+    annotations: &'a [Annotation],
+    pending: &'a [(usize, Pending)],
+) -> impl Iterator<Item = &'a str> {
+    (annotations.iter().map(|a| &*a.id)).chain(pending.iter().map(|(_, a)| &*a.id))
+}
+
 /// Bundles `sidecar` into `recording` at `output`, which can be `recording` itself. Then it is an
 /// error, and stays, where another recording took its place meanwhile.
 pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()> {
@@ -131,7 +160,7 @@ pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()
     let in_place = same_file(output, recording);
     let mut id = None;
     let mut tries = 0..crate::output::TRIES;
-    let resolved = loop {
+    let (resolved, replaced) = loop {
         if tries.next().is_none() {
             return Err(crate::output::changing(recording));
         }
@@ -141,6 +170,7 @@ pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()
             return Err(crate::output::replaced(recording));
         }
         let (resolved, files) = load_sidecar(&head.header, recording, sidecar)?;
+        let replaced = replaced_ids(recording, &mut file, &head, &resolved)?;
         let tail = bundled_tail(&mut file, &head, files)?;
         let bundle = |out: &mut fs::File| {
             match tail {
@@ -156,10 +186,10 @@ pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()
         };
         if !in_place {
             write_atomically(output, bundle)?;
-            break resolved;
+            break (resolved, replaced);
         }
         if crate::output::update(output, &original, bundle)? {
-            break resolved;
+            break (resolved, replaced);
         }
     };
     info!(
@@ -169,6 +199,16 @@ pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()
         recording.display(),
         annotations((resolved.annotations.len() + resolved.pending.len()) as u64)
     );
+    if !replaced.is_empty() {
+        warn!(
+            target: TARGET,
+            "{}: left out what {} held and {} doesn't: {}",
+            output.display(),
+            recording.display(),
+            sidecar.display(),
+            listed(&replaced)
+        );
+    }
     Ok(())
 }
 

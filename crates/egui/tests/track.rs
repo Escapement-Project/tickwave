@@ -10,13 +10,15 @@
 
 #![cfg(all(feature = "decode", feature = "face"))]
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use egui_kittest::Harness;
 use escapement_tickwave_decode::{
-    AnalysisId, Host, Id, InputSpec, Ref, Schema, Span, Store, Tick, Value, name, wire::WireSource,
+    AnalysisId, Host, Id, InputSpec, Out, Ref, Schema, Span, Store, Tick, Value, name,
+    wire::WireSource,
 };
 use escapement_tickwave_decoders::{adiv5, cjtag, jtag, swd};
 use escapement_tickwave_desktop::{DAY, NIGHT};
@@ -117,12 +119,11 @@ fn jtag_case(path: &Path) -> Case {
     let j = h
         .add(
             name("JTAG"),
-            jtag::definition(),
+            jtag::factory(),
             InputSpec::Wire {
                 source: Box::new(source),
                 local: None,
             },
-            jtag::Jtag::factory(50_000),
             &[],
             all(),
         )
@@ -151,12 +152,11 @@ fn cjtag_case(path: &Path, ahead: Tick) -> Case {
     let c = h
         .add(
             name("cJTAG"),
-            cjtag::definition(),
+            cjtag::factory(),
             InputSpec::Wire {
                 source: Box::new(source),
                 local: None,
             },
-            cjtag::Cjtag::factory(1_000_000),
             &[cjtag::assume_qualified(true)],
             all(),
         )
@@ -164,9 +164,8 @@ fn cjtag_case(path: &Path, ahead: Tick) -> Case {
     let j = h
         .add(
             name("JTAG"),
-            jtag::definition(),
+            jtag::factory(),
             InputSpec::Upstream(c),
-            jtag::Jtag::factory(1 << 16),
             &[],
             all(),
         )
@@ -224,12 +223,11 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
     let s = h
         .add(
             name("SWD"),
-            swd::definition(),
+            swd::factory(),
             InputSpec::Wire {
                 source: Box::new(source),
                 local: None,
             },
-            swd::Swd::factory(1 << 16),
             &[],
             all(),
         )
@@ -237,9 +235,8 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
     let a = h
         .add(
             name("ADIv5"),
-            adiv5::adi_definition(),
+            adiv5::adi_factory(),
             InputSpec::Upstream(s),
-            adiv5::Adi::factory(),
             &[],
             all(),
         )
@@ -247,9 +244,8 @@ fn decode_with(path: &Path, mem: bool) -> (Vec<Decoded>, Mapping, [usize; 2]) {
     let m = mem.then(|| {
         h.add(
             name("MEM-AP"),
-            adiv5::mem_definition(),
+            adiv5::mem_factory(),
             InputSpec::Upstream(a),
-            adiv5::Mem::factory(),
             &[],
             all(),
         )
@@ -969,45 +965,39 @@ const PLOT: f32 = 300.0;
 /// `READ_AT_MOST` ids a frame shared between two analyses.
 const READ_FRAMES: u64 = 4096;
 
-/// A store holding `items` as given, each replayed through its ops: an open one left open.
-fn replayed<'a>(items: impl IntoIterator<Item = &'a escapement_tickwave_decode::Item>) -> Store {
-    use escapement_tickwave_decode::{MAX_CHUNK, Op};
+/// A store holding `items` of `schema` as given, an open one left open, each in no other. What they
+/// link to is of `upstream`.
+fn replayed<'a>(
+    items: impl IntoIterator<Item = &'a escapement_tickwave_decode::Item>,
+    schema: &Schema,
+    upstream: Option<&Schema>,
+) -> Store {
+    // In the order of their ids, so that those that share an anchor get them again.
+    let items: BTreeMap<Id, _> = items.into_iter().map(|i| (i.id, i)).collect();
     let mut store = Store::with_keep(all());
-    for i in items {
-        let id = i.id;
-        let mut ops = vec![Op::Open {
-            id,
-            parent: None,
-            start: i.start,
-        }];
-        ops.extend(i.fields.iter().map(|f| Op::Set {
-            id,
-            field: f.field,
-            value: f.value.clone(),
-            span: f.span,
-            driver: f.driver,
-        }));
-        for (seq, elements) in &i.seqs {
-            for (n, chunk) in elements.chunks(MAX_CHUNK).enumerate() {
-                ops.push(Op::Extend {
-                    id,
-                    seq: *seq,
-                    offset: (n * MAX_CHUNK) as u32,
-                    elements: chunk.to_vec(),
-                });
+    let given = store.fill(schema, upstream, |out| {
+        for (&id, i) in &items {
+            let mut item = out.anchored(id.kind, i.start, id.anchor);
+            assert_eq!(item.id(), id);
+            for f in &i.fields {
+                match (f.span, f.driver) {
+                    (None, _) => item.set(f.field, &f.value),
+                    (Some(over), None) => item.part(f.field, &f.value, over),
+                    (Some(over), Some(by)) => item.driven(f.field, &f.value, over, by),
+                };
+            }
+            for (seq, elements) in &i.seqs {
+                item.elements(*seq, elements.iter().copied());
+            }
+            for &(link, other) in &i.links {
+                item.link(link, other);
+            }
+            if let (Some(end), Some(status)) = (i.end, i.status) {
+                item.end(end, status, i.cut);
             }
         }
-        ops.extend((i.links.iter()).map(|&(link, other)| Op::Link { id, link, other }));
-        if let (Some(end), Some(status)) = (i.end, i.status) {
-            ops.push(Op::Close {
-                cut: None,
-                id,
-                end,
-                status,
-            });
-        }
-        store.apply_batch(&ops, usize::MAX).unwrap();
-    }
+    });
+    given.unwrap();
     store
 }
 
@@ -1027,7 +1017,8 @@ fn placed<'a>(
     let held = (decoded[k].store.items().get(&item.id)).is_some_and(|i| std::ptr::eq(i, item));
     let replaced = (!held).then(|| {
         let others = (decoded[k].store.items().values()).filter(|i| i.id != item.id);
-        replayed(others.chain([item]))
+        let reads = k.checked_sub(1).map(|up| &decoded[up].schema);
+        replayed(others.chain([item]), &decoded[k].schema, reads)
     });
     let mut state = PanelState::default();
     state.selected = Some((k, item.id));
@@ -1549,7 +1540,7 @@ fn text_decoded(
     ty: escapement_tickwave_decode::FieldType,
     values: Vec<Value>,
 ) -> Decoded {
-    use escapement_tickwave_decode::{FieldId, KindDecl, KindId, Op, Status, field};
+    use escapement_tickwave_decode::{FieldId, KindDecl, KindId, field};
     let schema = Schema::new(vec![
         KindDecl::new("byte")
             .with_fields(vec![field("data", ty)])
@@ -1557,31 +1548,14 @@ fn text_decoded(
     ])
     .with_reasons(["a framing error"]);
     let mut store = Store::with_keep(all());
-    for (k, value) in values.into_iter().enumerate() {
-        let start = 1000 * (k as Tick + 1);
-        let id = Id::new(KindId(0), start);
-        let ops = [
-            Op::Open {
-                id,
-                parent: None,
-                start,
-            },
-            Op::Set {
-                id,
-                field: FieldId(0),
-                value,
-                span: None,
-                driver: None,
-            },
-            Op::Close {
-                cut: None,
-                id,
-                end: start + 800,
-                status: Status::Complete,
-            },
-        ];
-        store.apply_batch(&ops, 8).unwrap();
-    }
+    let given = store.fill(&schema, None, |out| {
+        for (start, value) in (1000..).step_by(1000).zip(&values) {
+            let mut item = out.item(KindId(0), start);
+            item.set(FieldId(0), value);
+            item.close(start + 800);
+        }
+    });
+    given.unwrap();
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let density = Density::of(&schema, store.items(), &map, condition);
     Decoded {
@@ -2167,37 +2141,20 @@ fn growing(
 /// Adds an item of kind 0 at `start` to `d`'s store: its field 0 `value`, its link 0 to `of`
 /// upstream.
 fn push(d: &mut Decoded, start: Tick, value: Option<Value>, of: Option<Id>) -> Id {
-    use escapement_tickwave_decode::{FieldId, KindId, LinkId, Op, Status};
-    let id = Id::new(KindId(0), start);
-    let mut ops = vec![Op::Open {
-        id,
-        parent: None,
-        start,
-    }];
-    if let Some(value) = value {
-        ops.push(Op::Set {
-            id,
-            field: FieldId(0),
-            value,
-            span: None,
-            driver: None,
-        });
-    }
-    if let Some(o) = of {
-        ops.push(Op::Link {
-            id,
-            link: LinkId(0),
-            other: Ref::Upstream(o),
-        });
-    }
-    ops.push(Op::Close {
-        cut: None,
-        id,
-        end: start + 800,
-        status: Status::Complete,
+    use escapement_tickwave_decode::{FieldId, KindId, LinkId};
+    let read = bytes_decoded(&[]).schema;
+    let given = d.store.fill(&d.schema, Some(&read), |out| {
+        let mut item = out.item(KindId(0), start);
+        if let Some(value) = &value {
+            item.set(FieldId(0), value);
+        }
+        if let Some(o) = of {
+            item.link(LinkId(0), Ref::Upstream(o));
+        }
+        item.close(start + 800);
     });
-    d.store.apply_batch(&ops, 8).unwrap();
-    id
+    given.unwrap();
+    Id::new(KindId(0), start)
 }
 
 fn byte(b: u8) -> Option<Value> {
@@ -2242,7 +2199,7 @@ fn the_panel_takes_in_what_a_growing_store_gains() {
         bytes: b.to_vec().into(),
         bits: 8 * b.len() as u32,
     };
-    let ty = escapement_tickwave_decode::FieldType::Bits { max: 16 };
+    let ty = escapement_tickwave_decode::FieldType::Bits { max: 64 };
     let decoded = vec![text_decoded("frames", ty, vec![frame(b"ab\ncd")])];
     let first = *decoded[0].store.items().keys().next().unwrap();
     let mut h = growing(decoded, (0, first), Tab::Text);
@@ -2290,7 +2247,7 @@ fn the_panel_takes_in_what_a_growing_store_gains() {
 #[test]
 fn a_reader_linked_in_a_later_batch_reads_the_selected_item() {
     use egui_kittest::kittest::Queryable;
-    use escapement_tickwave_decode::{KindDecl, KindId, LinkDecl, LinkId, LinkTo, Op, Status};
+    use escapement_tickwave_decode::{KindDecl, KindId, LinkDecl, LinkId, LinkTo};
     use escapement_tickwave_egui::panel::Tab;
     let readers = Schema::new(vec![KindDecl::new("reader").with_links(vec![
         LinkDecl::new("of", vec![LinkTo::Upstream(name("byte"))]),
@@ -2308,31 +2265,18 @@ fn a_reader_linked_in_a_later_batch_reads_the_selected_item() {
     let mut decoded = vec![bytes_decoded(&[Some(b'a'), Some(b'b')]), reader];
     let last = *decoded[0].store.items().keys().next_back().unwrap();
     let rid = Id::new(KindId(0), 2500);
-    let open = Op::Open {
-        id: rid,
-        parent: None,
-        start: 2500,
+    let read = decoded[0].schema.clone();
+    let give = |d: &mut Decoded, f: &dyn Fn(&mut Out<'_>)| {
+        d.store.fill(&d.schema, Some(&read), f).unwrap();
     };
-    decoded[1].store.apply_batch(&[open], 8).unwrap();
+    give(&mut decoded[1], &|out| drop(out.item(KindId(0), 2500)));
     let mut h = growing(decoded, (0, last), Tab::Selected);
     assert!(h.query_by_label_contains("read as ").is_none());
-    let later = [
-        Op::Link {
-            id: rid,
-            link: LinkId(0),
-            other: Ref::Upstream(last),
-        },
-        Op::Close {
-            cut: None,
-            id: rid,
-            end: 3300,
-            status: Status::Complete,
-        },
-    ];
-    h.state_mut().decoded[1]
-        .store
-        .apply_batch(&later, 8)
-        .unwrap();
+    give(&mut h.state_mut().decoded[1], &|out| {
+        let mut reader = out.again(rid);
+        reader.link(LinkId(0), Ref::Upstream(last));
+        reader.close(3300);
+    });
     h.run();
     h.get_by_label_contains("read as ");
 }
@@ -2340,7 +2284,7 @@ fn a_reader_linked_in_a_later_batch_reads_the_selected_item() {
 #[test]
 fn the_panel_lets_go_of_what_its_store_drops() {
     use egui_kittest::kittest::Queryable;
-    use escapement_tickwave_decode::{FieldId, KindId, Op, Span, Status};
+    use escapement_tickwave_decode::{FieldId, KindId, Span, Val};
     use escapement_tickwave_egui::panel::Tab;
     let mut d = bytes_decoded(&[Some(b'a'), Some(b'b')]);
     d.store.keep = vec![Span {
@@ -2352,40 +2296,22 @@ fn the_panel_lets_go_of_what_its_store_drops() {
     h.get_by_label_contains("  ab");
     // Open past the kept span, the store holds it; closed there, it drops it.
     let id = Id::new(KindId(0), 3000);
-    let open = [
-        Op::Open {
-            id,
-            parent: None,
-            start: 3000,
-        },
-        Op::Set {
-            id,
-            field: FieldId(0),
-            value: byte(b'z').unwrap(),
-            span: None,
-            driver: None,
-        },
-    ];
-    h.state_mut().decoded[0]
-        .store
-        .apply_batch(&open, 8)
-        .unwrap();
+    let schema = h.state().decoded[0].schema.clone();
+    let opened = h.state_mut().decoded[0].store.fill(&schema, None, |out| {
+        out.item(KindId(0), 3000)
+            .set(FieldId(0), Val::Word(u64::from(b'z')));
+    });
+    opened.unwrap();
     h.run();
     h.get_by_label_contains("  abz");
     h.state_mut().panel.tab = Tab::List;
     h.run();
     let rows = |h: &Harness<'_, Grown>| h.query_all_by_label_contains("  byte").count();
     assert_eq!(rows(&h), 3);
-    let close = Op::Close {
-        cut: None,
-        id,
-        end: 3800,
-        status: Status::Complete,
-    };
-    h.state_mut().decoded[0]
-        .store
-        .apply_batch(&[close], 8)
-        .unwrap();
+    let closed = h.state_mut().decoded[0].store.fill(&schema, None, |out| {
+        out.again(id).close(3800);
+    });
+    closed.unwrap();
     assert!(!h.state().decoded[0].store.items().contains_key(&id));
     h.run();
     assert_eq!(rows(&h), 2);

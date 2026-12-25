@@ -11,8 +11,9 @@
 //! a click there asks the host to zoom in on it (`Track::zoomed`). Conditions (an item closed
 //! incomplete, a value unknown, anything the host marks) show at every zoom, and so does the
 //! selected item, as an ink tick at its start while the track draws density. Lost input is shaded
-//! as the waveform's lost time is, input not decoded yet is hatched, and decoded input with nothing
-//! in it is left bare, so the three differ without hue.
+//! as the waveform's lost time is, and so is all that comes after a decoder broke a rule and was
+//! stopped, where the pointer says why. Input not decoded yet is hatched, and decoded input with
+//! nothing in it is left bare, so the three differ without hue.
 
 use egui::{Align2, CursorIcon, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2};
 use escapement_tickwave_decode::{Element, Id, Item, Schema, Span, Tick};
@@ -138,6 +139,7 @@ pub struct Track<'a> {
     map: Mapping,
     settled: Tick,
     lost: &'a [Span],
+    stopped: Option<(Tick, String)>,
     parts: bool,
     provisional: bool,
     selected: Option<Id>,
@@ -187,6 +189,7 @@ impl<'a> Track<'a> {
             map,
             settled: Tick::MAX,
             lost: &[],
+            stopped: None,
             parts: false,
             provisional: false,
             selected: None,
@@ -233,6 +236,14 @@ impl<'a> Track<'a> {
     /// them.
     pub fn lost(mut self, lost: &'a [Span]) -> Self {
         self.lost = lost;
+        self
+    }
+
+    /// Where the analysis's decoder stopped, on its timeline, and what the pointer resting past
+    /// there says of it. Nothing comes from there on, so it's shaded as over lost input rather than
+    /// hatched.
+    pub fn stopped(mut self, at: Option<(Tick, String)>) -> Self {
+        self.stopped = at;
         self
     }
 
@@ -363,6 +374,7 @@ impl Widget for Track<'_> {
         let double = response.double_clicked();
         let (mut clicked, mut pointed, mut zoomed) = (None, None, None);
         let (mut found, mut counted) = (None, None);
+        let mut on_column = false;
         if self.under.is_some() {
             ui.data_mut(|d| d.insert_temp(response.id.with("under"), None::<Under>));
         }
@@ -420,19 +432,23 @@ impl Widget for Track<'_> {
         let axis = |t: Tick| self.map.axis_saturating(t);
         let painter = ui.painter_at(plot);
         let mut shapes = Vec::new();
+        // Past where its decoder stopped, nothing is still to come.
+        let stop = self.stopped.as_ref().map(|(at, _)| axis(*at));
+        let stop_x = stop.map(|at| s.x(at as f64).clamp(plot.left(), plot.right()));
         // Not decoded yet: hatched, so it differs from decoded and quiet without hue.
         let settled = axis(self.settled);
-        if settled < w.end {
+        if settled < stop.unwrap_or(i64::MAX).min(w.end) {
             let x0 = s.x(settled as f64).max(plot.left());
+            let x1 = stop_x.unwrap_or(plot.right());
             let wash = p.ink_2.gamma_multiply(p.pale * 0.25);
             shapes.push(Shape::rect_filled(
-                Rect::from_min_max(pos2(x0, plot.top()), plot.right_bottom()),
+                Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom())),
                 0.0,
                 wash,
             ));
             let stroke = Stroke::new(1.0, p.hair);
             let mut x = x0 - plot.height();
-            while x < plot.right() {
+            while x < x1 {
                 shapes.push(Shape::line_segment(
                     [pos2(x, plot.bottom()), pos2(x + plot.height(), plot.top())],
                     stroke,
@@ -474,6 +490,7 @@ impl Widget for Track<'_> {
             let hover = response.hover_pos().filter(|_| pointed.is_none());
             let column = |x: f32| self.counted_column(&s, &grid, &summary.rows, x);
             if let Some((a, b)) = hover.and_then(|p| column(p.x)) {
+                on_column = true;
                 let x0 = s.x(a).max(plot.left());
                 let x1 = s.x(b).min(plot.right()).max(x0 + 1.0);
                 let band = Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom()));
@@ -520,6 +537,7 @@ impl Widget for Track<'_> {
         }
         // Lost input, across every row, as the waveform shades its lost time: only the spans the
         // window meets.
+        let lost = p.attention_fill.gamma_multiply(p.shade);
         let first = self.lost.partition_point(|l| axis(l.end) <= w.start);
         for l in &self.lost[first..] {
             let (a, b) = (axis(l.start), axis(l.end));
@@ -531,8 +549,12 @@ impl Widget for Track<'_> {
             shapes.push(Shape::rect_filled(
                 Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom())),
                 0.0,
-                p.attention_fill.gamma_multiply(p.shade),
+                lost,
             ));
+        }
+        if let Some(x) = stop_x.filter(|&x| x < plot.right()) {
+            let past = Rect::from_min_max(pos2(x, plot.top()), plot.right_bottom());
+            shapes.push(Shape::rect_filled(past, 0.0, lost));
         }
         if let Some(l) = self.lit {
             let (a, b) = (axis(l.start), axis(l.end));
@@ -550,10 +572,14 @@ impl Widget for Track<'_> {
                 d.insert_temp(response.id.with("under"), under);
             }
         });
-        match pointed {
-            Some((item, store)) => response.on_hover_text_at_pointer(self.hover(item, store)),
-            None => response,
-        }
+        let past_stop =
+            |at: egui::Pos2| !on_column && plot.contains(at) && stop_x.is_some_and(|x| at.x >= x);
+        let said = match (pointed, &self.stopped) {
+            (Some((item, store)), _) => self.hover(item, store),
+            (None, Some((_, said))) if response.hover_pos().is_some_and(past_stop) => said.clone(),
+            _ => return response,
+        };
+        response.on_hover_text_at_pointer(said)
     }
 }
 
@@ -1151,31 +1177,20 @@ pub(crate) mod tests {
     /// than `shade::RATE_TOP` a second, the band takes its top opacity.
     #[test]
     fn a_steady_run_of_items_draws_one_band_of_the_rows_height() {
-        use escapement_tickwave_decode::{Op, Store};
+        use escapement_tickwave_decode::Store;
         use escapement_tickwave_view::shade::TOP;
         // A tick a nanosecond: 400 ticks apart over the first 100,000 ticks, then 4 apart.
         let starts = (0..250i64)
             .map(|k| k * 400)
             .chain((0..25_000).map(|k| 100_000 + k * 4));
-        let mut store = Store::with_keep(vec![all()]);
-        for t in starts {
-            let id = Id::new(KindId(0), t);
-            let ops = [
-                Op::Open {
-                    id,
-                    parent: None,
-                    start: t,
-                },
-                Op::Close {
-                    cut: None,
-                    id,
-                    end: t + 1,
-                    status: Status::Complete,
-                },
-            ];
-            store.apply_batch(&ops, 8).unwrap();
-        }
         let schema = Schema::new(vec![escapement_tickwave_decode::KindDecl::new("item")]);
+        let mut store = Store::with_keep(vec![all()]);
+        let points = store.fill(&schema, None, |out| {
+            for t in starts {
+                out.item(KindId(0), t).close(t + 1);
+            }
+        });
+        points.unwrap();
         let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
         let density = Density::of(&schema, store.items(), &map, condition);
         // 1,000 ticks a point.
@@ -1240,40 +1255,21 @@ pub(crate) mod tests {
         provisional: bool,
         lanes: usize,
     ) -> (Vec<(Rect, egui::Color32)>, Palette) {
-        use escapement_tickwave_decode::{Cause, Op, Store};
-        let mut store = Store::with_keep(vec![all()]);
-        let (id, part) = (Id::new(KindId(0), 0), Id::new(KindId(1), 1_900));
-        let ops = [
-            Op::Open {
-                id,
-                parent: None,
-                start: 0,
-            },
-            Op::Open {
-                id: part,
-                parent: Some(id),
-                start: 1_900,
-            },
-            Op::Close {
-                cut: None,
-                id: part,
-                end: 1_950,
-                status: Status::Incomplete(Cause(0)),
-            },
-            Op::Close {
-                cut: None,
-                id,
-                end: 2_000,
-                status: Status::Complete,
-            },
-        ];
-        store.apply_batch(&ops, 8).unwrap();
+        use escapement_tickwave_decode::{Cause, Store};
         let schema = Schema::new(vec![
             escapement_tickwave_decode::KindDecl::new("item"),
             (escapement_tickwave_decode::KindDecl::new("part").with_parents(["item"]))
                 .with_row(1)
                 .with_lanes(lanes),
-        ]);
+        ])
+        .with_causes(["a cause"]);
+        let mut store = Store::with_keep(vec![all()]);
+        let items = store.fill(&schema, None, |out| {
+            let mut item = out.item(KindId(0), 0);
+            item.child(KindId(1), 1_900).incomplete(1_950, Cause(0));
+            item.close(2_000);
+        });
+        items.unwrap();
         let map = Mapping::new(
             0,
             0,
@@ -1405,34 +1401,20 @@ pub(crate) mod tests {
     /// track is handed no summaries, every row bands.
     #[test]
     fn zoomed_out_a_summary_row_draws_its_items_beside_the_other_rows_bands() {
-        use escapement_tickwave_decode::{KindDecl, Op, Store};
+        use escapement_tickwave_decode::{KindDecl, Store};
         // A session from 20,000 to 150,000 ticks over 250 transfers, a tick a nanosecond.
         let schema = Schema::new(vec![
             KindDecl::new("session").as_summary(),
             KindDecl::new("transfer").with_row(1),
         ]);
         let mut store = Store::with_keep(vec![all()]);
-        let item = |kind: u16, start: i64, end: i64| {
-            let id = Id::new(KindId(kind), start);
-            [
-                Op::Open {
-                    id,
-                    parent: None,
-                    start,
-                },
-                Op::Close {
-                    cut: None,
-                    id,
-                    end,
-                    status: Status::Complete,
-                },
-            ]
-        };
-        store.apply_batch(&item(0, 20_000, 150_000), 8).unwrap();
-        for k in 0..250 {
-            let t = 20_000 + k * 500;
-            store.apply_batch(&item(1, t, t + 100), 8).unwrap();
-        }
+        let items = store.fill(&schema, None, |out| {
+            out.item(KindId(0), 20_000).close(150_000);
+            for t in (0..250).map(|k| 20_000 + k * 500) {
+                out.item(KindId(1), t).close(t + 100);
+            }
+        });
+        items.unwrap();
         let summaries: std::collections::BTreeMap<Id, Item> = (store.items().iter())
             .filter(|(id, _)| id.kind == KindId(0))
             .map(|(id, i)| (*id, i.clone()))
@@ -1512,7 +1494,7 @@ pub(crate) mod tests {
             let mut item = Item::new(Id::new(KindId(0), start), start);
             if closed {
                 item.end = Some(cut.unwrap_or(120));
-                item.cut = cut.map(|_| escapement_tickwave_decode::Cut::Gap);
+                item.cut = cut.map(|_| escapement_tickwave_decode::CutBy::Gap);
                 item.status = Some(Status::Complete);
             }
             let mut other = Item::new(Id::new(KindId(0), -100), -100);
@@ -1564,8 +1546,8 @@ pub(crate) mod tests {
     #[test]
     fn a_parts_bits_draw_once_its_narrowest_cell_holds_a_digit() {
         use escapement_tickwave_decode::{
-            Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, Observation,
-            SeqDecl, SeqId, Value,
+            Element, ElementType, Field, FieldDecl, FieldId, FieldType, KindDecl, SeqDecl, SeqId,
+            Value,
         };
         let schema = Schema::new(vec![
             KindDecl::new("transfer")
@@ -1583,7 +1565,11 @@ pub(crate) mod tests {
         );
         f.span = Some(Span { start: 0, end: 700 });
         item.fields = vec![f];
-        let cell = |start, end| Element::new(1, Observation::Wire(start), Span { start, end });
+        let cell = |start, end| Element {
+            at: start,
+            cell: Span { start, end },
+            value: 1,
+        };
         let cells =
             std::iter::once(cell(0, 80)).chain((0..31).map(|i| cell(80 + i * 20, 100 + i * 20)));
         item.seqs = vec![(SeqId(0), cells.collect())];

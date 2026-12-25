@@ -13,7 +13,7 @@ use eframe::egui;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{Pending, Role, Stopped, picker, text};
 use escapement_tickwave_egui::panel::pick::{self, Choice, Pick};
-use escapement_tickwave_egui::view::readouts::format_interval;
+use escapement_tickwave_egui::view::readouts::{finest_step, format_interval};
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error};
 use escapement_tickwave_egui::{Palette, Viewer};
@@ -1469,8 +1469,9 @@ struct Row {
 #[derive(Default)]
 struct List {
     rows: Vec<Row>,
-    /// The timebase its spans' times are worded in; none for a list with no rows.
-    timebase: Option<Ratio>,
+    /// The timebase its spans' times are worded in, and the finest source's tick, their last digit;
+    /// none for a list with no rows.
+    tick: Option<(Ratio, Ratio)>,
     /// The generated annotations, in the rows' order: what the form shows of one, read-only, and
     /// what an alias of one takes as hints.
     generated: Vec<Annotation>,
@@ -1589,7 +1590,7 @@ impl List {
         }
         Self {
             rows,
-            timebase: Some(tb),
+            tick: Some((tb, finest_step(tb, &header.sources))),
             generated,
             kinds,
         }
@@ -1599,13 +1600,13 @@ impl List {
     /// row, so a change on a long list words only the rows shown. A span `moved` ticks later, as
     /// its note is drawn on a channel moved, is worded each time.
     fn when<'r>(&self, r: &'r Row, moved: i64) -> std::borrow::Cow<'r, str> {
-        match (r.span, self.timebase) {
-            (Some((start, end)), Some(tb)) if moved != 0 => {
+        match (r.span, self.tick) {
+            (Some((start, end)), Some(tick)) if moved != 0 => {
                 let later = |t: i64| t.saturating_add(moved);
-                std::borrow::Cow::Owned(span_words(later(start), end.map(later), tb))
+                std::borrow::Cow::Owned(span_words(later(start), end.map(later), tick))
             }
-            _ => std::borrow::Cow::Borrowed(r.when.get_or_init(|| match (r.span, self.timebase) {
-                (Some((start, end)), Some(tb)) => span_words(start, end, tb),
+            _ => std::borrow::Cow::Borrowed(r.when.get_or_init(|| match (r.span, self.tick) {
+                (Some((start, end)), Some(tick)) => span_words(start, end, tick),
                 _ => String::new(),
             })),
         }
@@ -1633,9 +1634,10 @@ fn what_words(id: &str, kind: Option<&str>, label: Option<&str>) -> String {
         .join(" · ")
 }
 
-/// A span's times, "a to b", or a point's.
-fn span_words(start: i64, end: Option<i64>, tb: Ratio) -> String {
-    let time = |t| format_interval(t, tb, Ratio::ONE);
+/// A span's times, "a to b", or a point's, at timebase `tb` to one tick of the finest source's,
+/// `step`.
+fn span_words(start: i64, end: Option<i64>, (tb, step): (Ratio, Ratio)) -> String {
+    let time = |t| format_interval(t, tb, step);
     match end {
         Some(end) => format!("{} to {}", time(start), time(end)),
         None => time(start),
@@ -2212,8 +2214,8 @@ fn optional_text(
     changed
 }
 
-/// A time a form shows but can't change, as the list words it (`span_words`), its no-break
-/// space a space, as the web's form writes one.
+/// A time a form shows but can't change, to the recording's own tick, its no-break space a space, as
+/// the web's form writes one.
 fn read_only_time(tick: i64, tb: Ratio) -> String {
     format_interval(tick, tb, Ratio::ONE).replace('\u{a0}', " ")
 }
@@ -2861,6 +2863,38 @@ end = 376700000
         assert_eq!(document.notice, None, "the notice cleared");
     }
 
+    /// The form offers a derived channel among the recording's, and a note on one is taken and
+    /// saved.
+    #[test]
+    fn a_note_on_a_derived_channel_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("energy.tickwave");
+        fs::write(
+            &capture,
+            include_bytes!("../../../web/fixtures/energy.tickwave"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let mut document =
+            Document::open(capture, viewer, None, Vec::new(), None, placed(true)).unwrap();
+        let fields = Fields {
+            id: Some("peak".into()),
+            start: Some(Time::Ticks(1000)),
+            channels: Some(vec!["P".into()]),
+            ..Fields::default()
+        };
+        document.apply(&ctx, Op::Insert { index: 0, fields });
+        settle(&mut document);
+        assert_eq!(document.problem(), None);
+        let path = dir.path().join("energy.annotations.toml");
+        document.write(&ctx, path.clone(), Output::Save, false);
+        settle(&mut document);
+        assert_eq!(document.problem(), None);
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("channels = [\"P\"]"), "{saved}");
+    }
+
     /// Discarding puts the baseline back in the document and in the viewer.
     #[test]
     fn discarding_puts_the_baseline_back_in_the_viewer() {
@@ -2911,6 +2945,32 @@ end = 376700000
         assert_eq!(ids(&viewer), baseline);
     }
 
+    /// A merged recording ticks finer than its sources: the list's times read to the finest
+    /// source's tick, 1 ns of a recording at 12 GHz.
+    #[test]
+    fn the_lists_times_read_to_the_finest_sources_tick() {
+        let file = include_bytes!("../../../web/fixtures/identify-swd.tickwave");
+        let footer = escapement_tickwave_format::decode::Footer::parse_file(file);
+        let mut header = footer.unwrap().header;
+        header.timebase = Ratio::integer(12_000_000_000).unwrap();
+        let hand = format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{}\"\n\n\
+             [[annotation]]\nid = \"one\"\nstart = 120007\nend = 360011\n",
+            header.content_id
+        );
+        let one = Fields {
+            id: Some("one".into()),
+            start: Some(Time::Ticks(120_007)),
+            end: Some(Time::Ticks(360_011)),
+            ..Fields::default()
+        };
+        let list = List::read(&[one], &hand, &[], &header);
+        // 10.00058 and 30.00092 µs, on ticks of 1/12 ns.
+        let when = |moved| list.when(&list.rows[0], moved).replace('\u{a0}', " ");
+        assert_eq!(when(0), "10.001 µs to 30.001 µs");
+        assert_eq!(when(12_000), "11.001 µs to 31.001 µs");
+    }
+
     pub(crate) fn finish(document: &mut Document) -> Option<Landed> {
         let landed = settle(document);
         assert!(document.problem.is_none(), "{:?}", document.problem);
@@ -2959,7 +3019,8 @@ end = 376700000
                 .map(|r| r[1].clone())
                 .collect::<Vec<_>>()
         };
-        let words = |a: i64, b: i64| span_words(a, Some(b), tb).replace('\u{a0}', " ");
+        let words =
+            |a: i64, b: i64| span_words(a, Some(b), (tb, Ratio::ONE)).replace('\u{a0}', " ");
         assert_eq!(when(&document), [words(2000, 3000), words(2000, 3000)]);
         document.shaped(vec![("SWCLK".into(), 500)]);
         assert_eq!(

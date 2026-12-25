@@ -7,11 +7,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::annotations::{Carried, Lines, carried_notes};
+use crate::annotations::{self, Carried, Lines, carried_notes};
 use crate::compress::compress;
 use crate::decode::{
     BlockChannel, DecodeError, MAX_DECODED, check_header, corrupt, gaps_ending_in, inflate_limited,
-    level_after,
+    level_after, parse_bundle,
 };
 use crate::hash::{self, ChannelHasher};
 use crate::header::{
@@ -67,6 +67,14 @@ pub(crate) fn trimmed_notes(
         ))
     };
     partners.iter().enumerate().filter_map(note).collect()
+}
+
+/// What the hand-written file among a bundle's `files` holds of its own.
+pub(crate) fn held_by_hand(files: &BTreeMap<String, String>) -> Vec<String> {
+    match annotations::hand_written(files.keys().map(String::as_str)) {
+        Ok(hand) => annotations::hand_written_holds(&files[hand]),
+        Err(_) => Vec::new(),
+    }
 }
 
 /// The latest start among annotations, with the line `line` taken in.
@@ -268,6 +276,10 @@ pub struct Repaired {
     /// For each operand of a derived channel that held samples past its partner's last, how many
     /// went with the cut, as `Recutter::trimmed` gives them.
     pub trimmed: Vec<String>,
+    /// What the hand-written file of the bundle the file held says of its own, which repair doesn't
+    /// carry, as `annotations::hand_written_holds` names it: a cut inside the footer leaves the
+    /// bundle whole.
+    pub hand_written: Vec<String>,
 }
 
 /// The records of a file read in order that a repair or a re-cut may still drop: those after its
@@ -609,8 +621,9 @@ pub struct Repairer {
     after: Vec<(u64, Event)>,
     /// Why the bytes before the cut can't be kept, found on the way: nothing after it is taken in.
     recut: Option<RepairError>,
-    /// `Repaired::trimmed`, once the cut is known.
+    /// `Repaired::trimmed` and `Repaired::hand_written`, once the cut is known.
     trimmed: Vec<String>,
+    hand_written: Vec<String>,
     /// Whether the file ends as a finished one does.
     tail: Tail,
 }
@@ -636,6 +649,7 @@ impl Repairer {
             after: Vec::new(),
             recut: None,
             trimmed: Vec::new(),
+            hand_written: Vec::new(),
             tail: Tail::default(),
         }
     }
@@ -917,12 +931,12 @@ impl Repairer {
                 let want = (next.ok().flatten())
                     .filter(|w| (w.k, w.n) == (head.k, head.n))
                     .ok_or(RepairError::Overview)?;
+                let oc = &mut s.ochans[o];
                 if !inflate_limited(&frame, want.raw.len(), MAX_DECODED)
-                    .is_ok_and(|raw| raw == *want.raw)
+                    .is_ok_and(|raw| oc.column.alike(&raw, &want.raw))
                 {
                     return Err(RepairError::Overview);
                 }
-                let oc = &mut s.ochans[o];
                 let levels = &mut oc.levels;
                 if levels.len() <= want.li {
                     levels.resize_with(want.li + 1, || None);
@@ -1069,6 +1083,10 @@ impl Repairer {
                 Event::Part {
                     part, covers: 0, ..
                 } => again.push(Again::Part(part)),
+                Event::Bundle(payload) => {
+                    let files = parse_bundle(&payload, crate::decode::inflate)?;
+                    self.hand_written = held_by_hand(&files);
+                }
                 Event::Gap { channel, gap } => {
                     let ch = &state.chans[channel];
                     let known = state.known.unwrap_or(ch.next_start);
@@ -1597,6 +1615,7 @@ impl Repairer {
             left_out: self.left_out,
             carried: carried_notes(&self.carried),
             trimmed: self.trimmed,
+            hand_written: self.hand_written,
         })
     }
 }

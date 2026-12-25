@@ -12,6 +12,7 @@ import {
   dataEnd,
   IDENTITY,
   isAbort,
+  joined,
   named,
   type AnalogOverview,
   type Break,
@@ -33,18 +34,11 @@ import type { Role } from "../roles.ts";
 import { HttpBytes, join, type Bytes } from "./bytes.ts";
 import type { FileTail } from "./client.ts";
 import { handJson } from "./hand.ts";
+import { Budget, faulted, type Module, type Tenant, type WasmApi } from "./instances.ts";
 import { FIRST_READ } from "./protocol.ts";
 
 /** The length of the magic a recording starts with. */
 const MAGIC_LEN = 8;
-
-/** What the opened recording needs from the wasm-bindgen module. */
-export interface WasmApi {
-  footerStart(tail: Uint8Array, fileLen: number): number;
-  cutOff(head: Uint8Array, tail: Uint8Array): boolean;
-  setCacheBytes(bytes: number): void;
-  Recording: new (tail: Uint8Array, fileLen: number, maxDecoded?: number) => WasmRecording;
-}
 
 interface HeaderShaped {
   offset?: number;
@@ -122,8 +116,8 @@ interface HeaderDerived extends HeaderTables {
 
 /** The value one code step stands for, or null for a float channel. */
 function resolution(coding: Coding): number | null {
-  if (coding.type === "codes") return coding.scale;
-  if (coding.type === "int") return coding.scale ? coding.scale[0] / coding.scale[1] : 1;
+  if (coding.type === "codes") return Math.abs(coding.scale);
+  if (coding.type === "int") return coding.scale ? Math.abs(coding.scale[0] / coding.scale[1]) : 1;
   return null;
 }
 
@@ -169,16 +163,13 @@ export interface AnnotationsRead {
   readonly generators: string[];
 }
 
-/** The module the page's recordings are read by, once one is open. */
-let module: WasmApi | null = null;
-let cacheBytes = 192 << 20;
+/** What the page's recordings keep between them of what they decoded and read. */
+const budget = new Budget(192 << 20);
 
-/** Sizes what the page's recordings keep between them of what they decoded and read, whichever was
- * used last. Every recording's open asks for the page's size, so the same size changes nothing. */
+/** Sizes what the page's recordings keep between them of what they decoded and read. Every recording's
+ * open asks for the page's size, so the same size changes nothing. */
 export function setCacheBytes(bytes: number): void {
-  if (bytes === cacheBytes) return;
-  cacheBytes = bytes;
-  module?.setCacheBytes(bytes);
+  budget.resize(bytes);
 }
 
 /**
@@ -366,10 +357,35 @@ function gapOn(map: Mapping, from: number, to: number, level: boolean): Gap {
   return { from: axisTick(map, from), to: axisTick(map, to), level: level ? 1 : 0, ...(shares(map) && { sourceTicks: [from, to] as const }) };
 }
 
-export class Opened {
+/** What a recording's footer takes to be parsed again: the file's end that holds it, and the open's
+ * settings. */
+interface Footer {
+  readonly tail: Uint8Array;
+  readonly size: number;
+  readonly maxDecoded: number | undefined;
+}
+
+/** A recording in an instance of the module. */
+interface Awake {
+  readonly api: WasmApi;
+  readonly rec: WasmRecording;
+  /** Whether it holds every annotation part read so far. */
+  parts: boolean;
+}
+
+/** A read of recording `name` that a fault in the module ended, as `e`. */
+const fault = (name: string, e: unknown) => named("TickwaveFault", `${name}: the decoder stopped on it (${e instanceof Error ? e.message : e})`);
+
+export class Opened implements Tenant {
   readonly header: Header;
   readonly info: RecordingInfo;
-  readonly #rec: WasmRecording;
+  readonly #module: Module;
+  readonly #footer: Footer;
+  /** Its instance, null while it sleeps: `#rec` makes it another from the footer it keeps. */
+  #awake: Awake | null;
+  /** The requests reading it, and whether it closes once they have their answers. */
+  #requests = 0;
+  #closing = false;
   readonly #reader: Reader;
   readonly #bytes: Bytes;
   readonly #name: string;
@@ -377,9 +393,10 @@ export class Opened {
   readonly #maps: Mapping[];
   readonly #starts: number[];
 
-  private constructor(rec: WasmRecording, fileLength: number, bytes: Bytes) {
-    this.#rec = rec;
-    this.#reader = new Reader(bytes, (from, b) => rec.keep(from, b));
+  private constructor(module: Module, awake: Awake, footer: Footer, bytes: Bytes) {
+    const { rec } = awake;
+    [this.#module, this.#footer, this.#awake] = [module, footer, awake];
+    this.#reader = this.#readerOf(bytes);
     this.#bytes = bytes;
     this.#name = bytes.name;
     this.header = JSON.parse(rec.header) as Header;
@@ -491,7 +508,7 @@ export class Opened {
       timebase,
       length: h.length,
       channels,
-      bytes: fileLength,
+      bytes: footer.size,
       contentId: h.content_id,
       sources: h.sources,
       ...(h.meta && { meta: h.meta }),
@@ -502,9 +519,10 @@ export class Opened {
 
   /** Reads the footer: the file's last bytes, then the rest of it if the trailer places it
    * earlier, and parses it once. */
-  static async open(api: WasmApi, bytes: Bytes, firstRead = FIRST_READ, maxDecoded?: number, signal?: AbortSignal): Promise<Opened> {
+  static async open(module: Module, bytes: Bytes, firstRead = FIRST_READ, maxDecoded?: number, signal?: AbortSignal): Promise<Opened> {
     let { bytes: tail, size } = await bytes.tail(firstRead, signal);
-    const notRecording = (e: unknown) => named("TickwaveNotRecording", `${bytes.name}: ${e instanceof Error ? e.message : e}`);
+    const api = module();
+    const notRecording = (e: unknown) => faulted(e) ? fault(bytes.name, e) : named("TickwaveNotRecording", `${bytes.name}: ${e instanceof Error ? e.message : e}`);
     const footerStart = (t: Uint8Array) => {
       try {
         return api.footerStart(t, size);
@@ -528,14 +546,91 @@ export class Opened {
       if (more.length !== from - need) throw new Error(`${bytes.name}: the file changed while it was read`);
       tail = join(more, tail);
     }
+    const footer = { tail, size, maxDecoded };
     let rec: WasmRecording;
-    if (module !== api) (module = api).setCacheBytes(cacheBytes);
     try {
       rec = new api.Recording(tail, size, maxDecoded);
     } catch (e) {
       throw notRecording(e);
     }
-    return new Opened(rec, size, bytes);
+    const r = new Opened(module, { api, rec, parts: false }, footer, bytes);
+    budget.used(r);
+    return r;
+  }
+
+  /** What reads the file for it. Not made in the constructor, whose scope holds the first instance: a
+   * function made there would hold that for as long as the recording is open. */
+  #readerOf(bytes: Bytes): Reader {
+    return new Reader(bytes, (from, b) => this.#awake && this.#in((rec) => rec.keep(from, b)));
+  }
+
+  /** The recording in its instance, a new one where it has none. */
+  get #rec(): WasmRecording {
+    if (!this.#awake) {
+      const { tail, size, maxDecoded } = this.#footer;
+      const api = this.#module();
+      this.#awake = { api, rec: new api.Recording(tail, size, maxDecoded), parts: false };
+      budget.used(this);
+    }
+    return this.#awake.rec;
+  }
+
+  /** What `f` gives of the recording. A fault inside the module ends the instance, and the next read
+   * has another. */
+  #in<T>(f: (rec: WasmRecording) => T): T {
+    try {
+      return f(this.#rec);
+    } catch (e) {
+      if (!faulted(e)) throw e;
+      // Nothing more is asked of it, not even to free what it holds.
+      this.#awake = null;
+      budget.left(this);
+      throw fault(this.#name, e);
+    }
+  }
+
+  memory(): number {
+    return this.#awake?.api.memory() ?? 0;
+  }
+
+  get busy(): boolean {
+    return this.#requests > 0;
+  }
+
+  keep(bytes: number): void {
+    this.#awake?.api.setCacheBytes(bytes);
+  }
+
+  /** Drops the instance, and with it all it decoded, read and grew to. The next read makes another,
+   * with no request for it. */
+  sleep(): void {
+    // Freed at once: the glue would have the collector come round again for it.
+    this.#awake?.rec.free();
+    this.#awake = null;
+  }
+
+  /** Drops the instance now that no element shows the recording, or once the requests reading it have
+   * their answers. One made after that wakes it. */
+  close(): void {
+    this.#closing = this.busy;
+    if (this.busy) return;
+    this.sleep();
+    // The bundle's text can take tens of megabytes. The spans stay: an answer holds what was read before.
+    this.#hand = this.#fits = null;
+    budget.left(this);
+  }
+
+  /** Runs `read`, whose requests want one instance between them: it stays awake until the last. */
+  async #reading<T>(read: () => Promise<T>): Promise<T> {
+    this.#requests++;
+    this.#closing = false;
+    try {
+      return await read();
+    } finally {
+      this.#requests--;
+      if (this.#closing) this.close();
+      else if (this.#awake) budget.used(this);
+    }
   }
 
   /** A copy of the file's end as the open read it, `[from, size)`, for the decode worker to take
@@ -550,16 +645,23 @@ export class Opened {
   /** What `ask` gives of the recording once the bytes it needs are here: undefined says it lacks
    * some, which `missing` names, and it is asked again once they are read. The request holds on to
    * all it read until then, and hands in what the module let go of meanwhile. */
-  async #ask<T>(ask: () => T | undefined, signal?: AbortSignal): Promise<T> {
+  #ask<T>(ask: (rec: WasmRecording) => T | undefined, signal?: AbortSignal): Promise<T> {
+    return this.#reading(() => this.#asked(ask, signal));
+  }
+
+  async #asked<T>(ask: (rec: WasmRecording) => T | undefined, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) throw aborted();
     const mine = new Map<string, [number, Uint8Array]>();
     const flights = new Set<Flight>();
     try {
       for (;;) {
-        for (const [from, bytes] of mine.values()) if (!this.#rec.holds(from, from + bytes.length)) this.#rec.hand(from, bytes);
-        const got = ask();
-        if (got !== undefined) return got;
-        const lacks = pairs(this.#rec.missing());
+        const [got, missing] = this.#in((rec) => {
+          for (const [from, bytes] of mine.values()) if (!rec.holds(from, from + bytes.length)) rec.hand(from, bytes);
+          const got = ask(rec);
+          return [got, got === undefined ? rec.missing() : null] as const;
+        });
+        if (missing === null) return got!;
+        const lacks = pairs(missing);
         if (lacks.length === 0 || lacks.some((r) => mine.has(keyOf(r)))) throw new Error(`${this.#name}: a read stopped short of its bytes`);
         const bytes = await this.#reader.get(lacks, flights, signal);
         lacks.forEach((r, i) => mine.set(keyOf(r), [r[0], bytes[i]]));
@@ -596,7 +698,7 @@ export class Opened {
 
   async edges(channel: number, start: number, end: number, signal?: AbortSignal): Promise<Edges> {
     this.#digital(channel);
-    const { level, ticks, sourceTicks, listed } = await this.#ask(() => this.#rec.edges(channel, start, end), signal);
+    const { level, ticks, sourceTicks, listed } = await this.#ask((rec) => rec.edges(channel, start, end), signal);
     return { level, ticks, ...(sourceTicks && { sourceTicks }), ...(listed && { listed: this.#listing(channel, listed) }) };
   }
 
@@ -617,25 +719,36 @@ export class Opened {
   ): Promise<PeriodStats | null> {
     const { distinctAtMost = DISTINCT_AT_MOST, groupEdges = PIECE_EDGES } = limits;
     this.#digital(channel);
-    // Freed with the collector where a read fails: the next group's may still be on its way to it.
-    const periods = await this.#ask(() => this.#rec.periods(channel, start, end, groupEdges, distinctAtMost), signal);
-    const read = (g: number) => this.#ask(() => this.#rec.readPeriods(periods, g), signal);
-    const { groups } = periods;
-    do {
-      let next = groups > 0 ? read(0) : null;
-      for (let g = 0; g < groups; g++) {
-        await next;
-        if (g + 1 < groups) {
-          next = read(g + 1);
-          // Awaited with the next group; a throw before then would leave it unhandled.
-          next.catch(() => {});
+    return this.#reading(async () => {
+      // Freed with the collector where a read fails: the next group's may still be on its way to it.
+      const [periods, mine] = await this.#ask((rec) => {
+        const periods = rec.periods(channel, start, end, groupEdges, distinctAtMost);
+        return periods && ([periods, rec] as const);
+      }, signal);
+      /** `f`, in the instance that counts: what is counted goes with it, where another request's fault
+       * ends it. */
+      const counting = <T>(f: () => T) => (rec: WasmRecording): T => {
+        if (rec !== mine) throw fault(this.#name, "while it counted periods");
+        return f();
+      };
+      const read = (g: number) => this.#ask(counting(() => mine.readPeriods(periods, g)), signal);
+      const { groups } = periods;
+      do {
+        let next = groups > 0 ? read(0) : null;
+        for (let g = 0; g < groups; g++) {
+          await next;
+          if (g + 1 < groups) {
+            next = read(g + 1);
+            // Awaited with the next group; a throw before then would leave it unhandled.
+            next.catch(() => {});
+          }
+          this.#in(counting(() => periods.count()));
         }
-        periods.count();
-      }
-    } while (periods.passed());
-    const stats = periods.stats();
-    periods.free();
-    return stats;
+      } while (this.#in(counting(() => periods.passed())));
+      const stats = this.#in(counting(() => periods.stats()));
+      periods.free();
+      return stats;
+    });
   }
 
   /** The pairs being read, by the number the page has for each. */
@@ -655,7 +768,7 @@ export class Opened {
   /** Reads pairs `n` on, for `ms` or to their end, and gives what is read so far. The next stretch's
    * bytes are asked for while one is read. */
   async pairsOn(n: number, signal?: AbortSignal, ms = 80): Promise<PairsRead> {
-    const p = this.#reading(n);
+    const p = this.#pairsOf(n);
     const fetch = (k: number) => this.#ask(() => this.#rec.fetchPairs(p.pairs, k), signal);
     const until = performance.now() + ms;
     for (let done = false; !done; ) {
@@ -671,7 +784,7 @@ export class Opened {
   }
 
   pairsPast(n: number, floor: number, ceil: number): PairsPast | null {
-    return this.#rec.pairsPast(this.#reading(n).pairs, floor, ceil);
+    return this.#rec.pairsPast(this.#pairsOf(n).pairs, floor, ceil);
   }
 
   /** Lets pairs `n` go: with the collector, as a stretch may still be on its way to them. */
@@ -679,7 +792,7 @@ export class Opened {
     this.#pairs.delete(n);
   }
 
-  #reading(n: number) {
+  #pairsOf(n: number) {
     const p = this.#pairs.get(n);
     if (!p) throw new Error(`${this.#name}: no pairs ${n} are being read`);
     return p;
@@ -694,13 +807,13 @@ export class Opened {
    * the span's two ends, decoded (FORMAT.md, "Index"). */
   async edgeCount(channel: number, start: number, end: number, signal?: AbortSignal): Promise<number> {
     this.#digital(channel);
-    return this.#ask(() => this.#rec.edgeCount(channel, start, end), signal);
+    return this.#ask((rec) => rec.edgeCount(channel, start, end), signal);
   }
 
   async samples(channel: number, start: number, end: number, signal?: AbortSignal): Promise<Samples> {
     this.#readable(channel);
     if (this.info.channels[channel]?.kind !== "analog") throw new RangeError(`channel ${channel} is not analog`);
-    const { first, values, runs, listed } = await this.#ask(() => this.#rec.samples(channel, start, end), signal);
+    const { first, values, runs, listed } = await this.#ask((rec) => rec.samples(channel, start, end), signal);
     return { first, values, runs, ...(listed && { listed: this.#listing(channel, listed) }) };
   }
 
@@ -711,7 +824,7 @@ export class Opened {
    */
   async overview(channel: number, start: number, end: number, maxBucket: number, signal?: AbortSignal): Promise<DigitalOverview | AnalogOverview | null> {
     this.#readable(channel);
-    const read = await this.#ask(() => this.#rec.overview(channel, start, end, maxBucket), signal);
+    const read = await this.#ask((rec) => rec.overview(channel, start, end, maxBucket), signal);
     if (!read) return null;
     const { listed, ...buckets } = read;
     return { ...buckets, ...(listed && { listed: this.#listing(channel, listed) }) };
@@ -720,7 +833,7 @@ export class Opened {
   /** The annotation bundle's files, by name; null for a recording that bundles none. */
   async bundle(signal?: AbortSignal): Promise<Record<string, string> | null> {
     if (!this.info.bundled) return null;
-    return JSON.parse(await this.#ask(() => this.#rec.bundleFiles(), signal)) as Record<string, string>;
+    return JSON.parse(await this.#ask((rec) => rec.bundleFiles(), signal)) as Record<string, string>;
   }
 
   /** The bundled sidecar's hand-written file, by name; null for a recording that bundles none. */
@@ -733,16 +846,16 @@ export class Opened {
   }
 
   #hand: Promise<string | null> | null = null;
+  #fits: Promise<void> | null = null;
+  /** The spans whose annotation parts are read. */
+  #spans: readonly (readonly [number, number])[] = [];
 
   /** The bundled hand-written file as JSON, read the first time asked; null without one. */
   #bundledHand(): Promise<string | null> {
     // Read once for every caller, so none's abort ends another's read: it is one range.
     this.#hand ??= this.bundleHand().then(async (hand) => {
       if (!hand) return null;
-      const { json } = handJson(hand.text, hand.name);
-      // Refuses a bundle whose files don't fit together, before anything is asked of an edit of it.
-      await this.#annotations(json, [0, 0]);
-      return json;
+      return handJson(hand.text, hand.name).json;
     });
     this.#hand.catch(() => (this.#hand = null));
     return this.#hand;
@@ -753,7 +866,12 @@ export class Opened {
    * are: a file it includes that the bundle doesn't hold is among the problems. Null for a
    * recording that bundles none. */
   async textAnnotations(text: string, signal?: AbortSignal): Promise<AnnotationsRead | null> {
-    if ((await this.#bundledHand()) === null) return null;
+    const bundled = await this.#bundledHand();
+    if (bundled === null) return null;
+    // Refuses a bundle whose files don't fit together, before anything is asked of an edit of it.
+    this.#fits ??= this.#annotations(bundled, [0, 0]).then(() => {});
+    this.#fits.catch(() => (this.#fits = null));
+    await this.#fits;
     return this.#annotations(handJson(text, "the TOML file").json, null, signal);
   }
 
@@ -774,13 +892,23 @@ export class Opened {
   async #annotations(hand: string, span: readonly [number, number] | null, signal?: AbortSignal): Promise<AnnotationsRead> {
     // Rows may pass the length, and start before 0 only in a crafted file: every tick a double holds.
     const [start, end] = span ?? [-(2 ** 53), 2 ** 53];
-    const read = JSON.parse(await this.#ask(() => this.#rec.annotations(hand, start, end), signal)) as AnnotationsRead | { refused: string };
+    const json = await this.#reading(async () => {
+      const mine = this.#in(() => this.#awake!);
+      if (!mine.parts) for (const [a, b] of this.#spans) await this.#ask((rec) => rec.annotations(hand, a, b), signal);
+      const json = await this.#ask((rec) => rec.annotations(hand, start, end), signal);
+      // Another request's fault ended the instance, and the parts read before went with it.
+      if (this.#awake !== mine) throw fault(this.#name, "while it read annotations");
+      mine.parts = true;
+      return json;
+    });
+    const read = JSON.parse(json) as AnnotationsRead | { refused: string };
     if ("refused" in read) throw new Error(`${this.#name}: ${read.refused}`);
+    if (start < end) this.#spans = joined([...this.#spans, [start, end]]);
     return read;
   }
 
   /** Resolves a sidecar (the hand-written file as JSON, and the files it includes) against this recording. */
   resolveAnnotations(hand: string, names: string[], texts: string[], recordingFile: string | null): string {
-    return this.#rec.resolveAnnotations(hand, names, texts, recordingFile);
+    return this.#in((rec) => rec.resolveAnnotations(hand, names, texts, recordingFile));
   }
 }

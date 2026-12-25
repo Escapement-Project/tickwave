@@ -11,6 +11,7 @@ export const MAX_DECODED = 64 << 20;
 
 export type Request =
   | { id: number; op: "open"; key: string; url?: string; file?: File; firstRead?: number; maxDecoded?: number; cacheBytes?: number }
+  | { id: number; op: "close"; key: string }
   | { id: number; op: "edges" | "samples" | "edgeCount" | "periods"; key: string; channel: number; start: number; end: number }
   /** Starts reading pairs of edges, and gives the number the next three take. */
   | { id: number; op: "pairs"; key: string; ask: PairsAsk }

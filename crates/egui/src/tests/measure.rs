@@ -598,25 +598,22 @@ fn frame_reads() {
     );
 }
 
-/// A window derived while the forward pass runs, with the host's default `window_turns` (4) and
+/// A window derived while the forward pass runs, with the host's default `window_steps` (4) and
 /// with `usize::MAX`, as a view binds where a record's head reads: the pass run to 40% in, then a
 /// window of 400 µs 20% in (from a checkpoint the pass kept) and one 70% in (ahead of the pass,
 /// provisional) derived, each to settled. The time, the steps, and how far the pass moved
 /// meanwhile, for the first wire analysis's chain.
 #[test]
 #[ignore = "prints wall-clock latencies"]
-fn window_turns() {
+fn window_steps() {
     let t = Timed::open();
     cpu_cap();
     let recipe = Recipe::parse(&t.recipe).unwrap();
-    for turns in [4, usize::MAX] {
+    for most in [4, usize::MAX] {
         let rec = Arc::new(Recording::open(Arc::clone(&t.without), Cache::new(64 << 20)).unwrap());
-        let window = escapement_tickwave_decode::recipe::window(&rec);
         let mut options = HostOptions::default();
-        options.window_turns = turns;
-        let mut b = recipe
-            .bind(&registry(), &rec, window, &[], options)
-            .unwrap();
+        options.window_steps = most;
+        let mut b = recipe.bind(&registry(), &rec, &[], options).unwrap();
         let root = b.analyses[0].id;
         let map = b.analyses[0].map;
         b.host.set_keep(root, vec![]);
@@ -643,7 +640,7 @@ fn window_turns() {
             let moved = (b.host.consumed(root) - before) as f64 / t.per_us / 1e3;
             b.host.retire(d.window);
             println!(
-                "window_turns {turns}: {:.0}% in, {}: {:.2} ms, {steps} steps, the pass moved \
+                "window_steps {most}: {:.0}% in, {}: {:.2} ms, {steps} steps, the pass moved \
                  {moved:.1} ms of the recording meanwhile",
                 q * 100.0,
                 if d.provisional {

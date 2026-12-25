@@ -530,7 +530,7 @@ impl Verify {
                 ))
             })?;
         let raw = inflate_limited(frame, want.raw.len(), self.max)?;
-        if raw != *want.raw {
+        if !ov.columns[o].alike(&raw, &want.raw) {
             return Err(mismatch(format!(
                 "channel {o}: overview level 2^{shift}, block {k}: differs from the content"
             )));
@@ -562,7 +562,7 @@ impl Verify {
             let (strip, _) = (ov.tracks.take_end(o))
                 .ok_or_else(|| mismatch("the blocks don't reach the length"))?;
             let got = footer.strip_bytes(o, |frame, len| inflate_limited(frame, len, self.max))?;
-            if got != strip.to_bytes(ov.columns[o]) {
+            if !ov.columns[o].alike(&got, &strip.to_bytes(ov.columns[o])) {
                 return Err(mismatch(format!(
                     "channel {o}: the footer's strip differs from the content"
                 )));

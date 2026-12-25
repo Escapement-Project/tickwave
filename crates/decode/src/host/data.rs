@@ -1,32 +1,36 @@
 //! A chain's checkpoint as a decode record holds it (FORMAT.md, "Checkpoints"): each analysis's
 //! run, its store's open items and closed ones that end past the input taken, its recent ids and
 //! its decoder's state as bytes; and back, every item held to its analysis's schema as the host
-//! holds an operation to it.
+//! holds one a decoder gives it.
 
 use super::*;
-use crate::output::{BitBytes, Cause, FieldId, LinkId, Need, Reason, Role, Value};
+use crate::output::{
+    BitBytes, Cause, CutBy, KindId, LinkId, Need, Reason, Ref, Role, Status, Value,
+};
 use crate::schema::MAX_SEQUENCES;
-use crate::store::OpenState;
+use crate::store::{self, Field, OpenState};
 use escapement_tickwave_view::format::decode_record as rec;
+use foldhash::HashSet;
 
 const GAP: u16 = 0x1000;
 const RECORDING_END: u16 = 0x2000;
+const TOO_DENSE: u16 = 0x3000;
 
-fn encode(status: Status, cut: Option<Cut>) -> Option<u16> {
+fn encode(status: Status, cut: Option<CutBy>) -> Option<u16> {
     let index = match status {
         Status::Complete => None,
         Status::Incomplete(c) => Some(c.0),
     };
     let tag = match cut {
         None => return index,
-        // `item_data` refuses the last.
-        Some(Cut::Gap | Cut::TooDense) => GAP,
-        Some(Cut::RecordingEnd) => RECORDING_END,
+        Some(CutBy::Gap) => GAP,
+        Some(CutBy::RecordingEnd) => RECORDING_END,
+        Some(CutBy::TooDense) => TOO_DENSE,
     };
     Some(tag | index.map_or(0, |i| i + 1))
 }
 
-fn decode(value: Option<u16>, contract: Contract) -> Result<(Status, Option<Cut>), String> {
+fn decode(value: Option<u16>) -> Result<(Status, Option<CutBy>), String> {
     let Some(raw) = value else {
         return Ok((Status::Complete, None));
     };
@@ -34,12 +38,13 @@ fn decode(value: Option<u16>, contract: Contract) -> Result<(Status, Option<Cut>
         return Ok((Status::Incomplete(Cause(raw)), None));
     }
     let cut = match raw & 0xf000 {
-        GAP => Cut::Gap,
-        RECORDING_END => Cut::RecordingEnd,
+        GAP => CutBy::Gap,
+        RECORDING_END => CutBy::RecordingEnd,
+        TOO_DENSE => CutBy::TooDense,
         _ => return Err("unknown close tag".into()),
     };
     let payload = raw & 0xfff;
-    if !contract.states_cuts() || payload > crate::MAX_LIST as u16 {
+    if payload > crate::MAX_LIST as u16 {
         return Err("unsupported cut or cause".into());
     }
     let status = payload
@@ -109,16 +114,9 @@ fn value_of(v: &rec::Value) -> Value {
 }
 
 /// Item `item` as a record holds it, open with `open`'s bookkeeping, its kind declaring `seqs`
-/// sequences. Refused where it was cut as too dense, which a record has no code for.
-pub(crate) fn item_data(
-    item: &Item,
-    open: Option<OpenState>,
-    seqs: usize,
-) -> Result<rec::Item, CheckpointError> {
+/// sequences.
+pub(crate) fn item_data(item: &Item, open: Option<OpenState>, seqs: usize) -> rec::Item {
     let state = match (item.end, open) {
-        _ if item.cut == Some(Cut::TooDense) => {
-            return broken("an item cut as too dense, which a record can't say");
-        }
         (Some(end), _) => rec::ItemState::Closed {
             end,
             cause: encode(item.status.unwrap_or(Status::Complete), item.cut),
@@ -132,7 +130,7 @@ pub(crate) fn item_data(
             elements: vec![0; seqs.min(MAX_SEQUENCES)],
         },
     };
-    Ok(rec::Item {
+    rec::Item {
         id: id_data(&item.id),
         start: item.start,
         parent: item.parent.as_ref().map(id_data),
@@ -158,7 +156,7 @@ pub(crate) fn item_data(
                 }
             })
             .collect(),
-    })
+    }
 }
 
 impl Host {
@@ -170,45 +168,22 @@ impl Host {
         chain
     }
 
-    /// Item `it` of analysis `x`, held to the analysis's schema as the host holds the operations
-    /// that would make it: its kind, parent, fields and their values, links and cause. An open one
+    /// Item `it` of analysis `x`, held to the analysis's schema as the host holds one its decoder
+    /// gives: its kind, parent, fields and their values, links and cause. An open one
     /// comes with its bookkeeping, a count of elements for each sequence its kind declares.
     fn item_of(&self, x: usize, it: &rec::Item) -> Result<(Item, Option<OpenState>), String> {
         let an = &self.analyses[x];
         let schema = &an.def.schema;
         let id = id_of(&it.id);
         let parent = it.parent.as_ref().map(id_of);
-        let kind = schema.kind(id.kind).ok_or_else(|| {
-            format!(
-                "an item of kind {}, which its schema doesn't declare",
-                id.kind.0
-            )
-        })?;
-        if it.fields.len() > crate::MAX_FIELDS || it.links.len() > crate::MAX_LINKS {
-            return Err("an item past the fields or links it holds".into());
-        }
-        let mut ops = vec![Op::Open {
-            id,
-            parent,
-            start: it.start,
-        }];
-        let mut fields = Vec::with_capacity(it.fields.len());
-        for f in &it.fields {
-            let field = Field {
+        let fields = (it.fields.iter())
+            .map(|f| Field {
                 field: FieldId(f.field),
                 value: value_of(&f.value),
                 span: f.span.map(|(start, end)| Span { start, end }),
                 driver: f.driver.map(Role),
-            };
-            ops.push(Op::Set {
-                id,
-                field: field.field,
-                value: field.value.clone(),
-                span: field.span,
-                driver: field.driver,
-            });
-            fields.push(field);
-        }
+            })
+            .collect();
         let links: Vec<(LinkId, Ref)> = (it.links.iter())
             .map(|l| {
                 let other = match l.upstream {
@@ -218,24 +193,14 @@ impl Host {
                 (LinkId(l.link), other)
             })
             .collect();
-        ops.extend(
-            links
-                .iter()
-                .map(|&(link, other)| Op::Link { id, link, other }),
-        );
         let (end, status, cut, open) = match &it.state {
             rec::ItemState::Closed { end, cause } => {
-                let (status, cut) = decode(*cause, an.def.contract)?;
-                ops.push(Op::Close {
-                    cut,
-                    id,
-                    end: *end,
-                    status,
-                });
+                let (status, cut) = decode(*cause)?;
                 (Some(*end), Some(status), cut, None)
             }
             rec::ItemState::Open { latest, elements } => {
-                if elements.len() != kind.sequences.len() {
+                let declared = schema.kind(id.kind).map_or(0, |k| k.sequences.len());
+                if elements.len() != declared {
                     return Err(
                         "an open item's counts not of each sequence its kind declares".into(),
                     );
@@ -245,27 +210,6 @@ impl Host {
                 (None, None, None, Some((*latest, next)))
             }
         };
-        for op in &ops {
-            schema
-                .check(&an.resolved, op)
-                .map_err(|m| format!("an item its schema refuses: {m}"))?;
-        }
-        // The store's own checks of a value, a span and an end, on a store of its own.
-        let mut scratch = Store::default();
-        let lone: Vec<Op> = ops
-            .into_iter()
-            .map(|op| match op {
-                Op::Open { id, start, .. } => Op::Open {
-                    id,
-                    parent: None,
-                    start,
-                },
-                op => op,
-            })
-            .collect();
-        scratch
-            .apply_batch(&lone, usize::MAX)
-            .map_err(|(_, why)| format!("an item breaks its lifecycle: {why}"))?;
         let item = Item {
             id,
             parent,
@@ -277,6 +221,8 @@ impl Host {
             seqs: vec![],
             links,
         };
+        store::holds(schema, &an.resolved, &item)
+            .map_err(|why| format!("an item its schema refuses: {why}"))?;
         Ok((item, open))
     }
 
@@ -305,9 +251,8 @@ impl Host {
 
     /// Wire analysis `a`'s chain as a decode record keeps a checkpoint of it: each analysis's
     /// run, the items open and those closed that end past the input taken, the recent ids, and
-    /// its decoder's state as bytes. Taken between turns where the chain is quiet, as a
-    /// checkpoint kept in memory is; a decoder that writes no state there has none. Returns the
-    /// input the wire analysis had taken, the observations that was, and the checkpoint.
+    /// its decoder's state as bytes. Refused where one of its decoders was stopped. Returns the
+    /// input the wire analysis had taken, the edges that was, and the checkpoint.
     pub fn checkpoint_data(
         &self,
         a: AnalysisId,
@@ -318,23 +263,8 @@ impl Host {
         for x in self.in_order(root) {
             let an = &self.analyses[x];
             let r = &an.run;
-            if r.out {
-                return Err(CheckpointError::Unsupported(an.name.clone()));
-            }
-            if x != root && (!r.inbox.is_empty() || r.more) {
-                return Err(CheckpointError::NotQuiet(an.name.clone()));
-            }
-            let mut decoder = vec![];
-            if let Some(carried) = Carried::of(&*r.decoder) {
-                if r.stopped.is_some() {
-                    return Err(CheckpointError::Unsupported(an.name.clone()));
-                }
-                decoder = carried.bytes().map_err(|why| CheckpointError::State {
-                    analysis: an.name.clone(),
-                    why,
-                })?;
-            } else if !r.decoder.write_state(&mut decoder) {
-                return Err(CheckpointError::Unsupported(an.name.clone()));
+            if r.stopped.is_some() {
+                return Err(CheckpointError::Stopped(an.name.clone()));
             }
             let schema = &an.def.schema;
             let items = (r.store.items().values())
@@ -343,42 +273,30 @@ impl Host {
                     let seqs = schema.kind(i.id.kind).map_or(0, |k| k.sequences.len());
                     item_data(i, r.store.open_state(&i.id), seqs)
                 })
-                .collect::<Result<_, _>>()?;
-            let floor = (r.frontier, Id::new(KindId(0), Tick::MIN));
-            let recent = match r.on_contract {
-                // One still open is among the items.
-                true => (r.seen.ids().iter())
-                    .filter(|id| r.store.open_state(id).is_none())
-                    .map(id_data)
-                    .collect(),
-                false => r.recent.range(floor..).map(|(_, id)| id_data(id)).collect(),
-            };
+                .collect();
+            // One still open is among the items.
+            let closed = (r.seen.ids().into_iter()).filter(|id| r.store.open_state(id).is_none());
             states.push(rec::State {
                 run: rec::Run {
                     frontier: none_below(r.frontier),
                     settled: none_below(r.settled),
-                    input: none_below(r.input),
                     finished: r.finished,
                     lost: r.lost.iter().map(|s| (s.start, s.end)).collect(),
-                    lost_end: none_below(r.lost_end),
                     lost_total: r.lost_total,
-                    lost_input: none_below(r.lost_input),
                 },
                 items,
-                recent,
-                decoder,
+                recent: closed.map(|id| id_data(&id)).collect(),
+                decoder: an.state()?,
             });
         }
         let r = &self.analyses[root].run;
         Ok((r.consumed, r.observed, rec::Checkpoint { analyses: states }))
     }
 
-    /// The checkpoint of wire analysis `a`'s chain that `data` holds, as `checkpoint_data` took
-    /// it once the wire analysis had taken its input to `consumed`, `observed` observations: each
-    /// item held to its schema and to the checkpoint's rules, the stores and what the host
-    /// assembles rebuilt from the open items, and each decoder made by its restorer
-    /// (`set_restorer`) from its state. A checkpoint that breaks a rule, or whose state a decoder
-    /// refuses, is refused whole.
+    /// The checkpoint of wire analysis `a`'s chain that `data` holds, as `checkpoint_data` took it
+    /// once the wire analysis had taken its input to `consumed`, `observed` edges: each item held
+    /// to its schema and to the checkpoint's rules, and each decoder's state read as its own. A
+    /// checkpoint that breaks a rule, or whose state a decoder refuses, is refused whole.
     pub fn checkpoint_from_data(
         &self,
         a: AnalysisId,
@@ -418,72 +336,29 @@ impl Host {
             {
                 return broken("more recent ids or losses than the host holds");
             }
-            let restorer = (an.restorer.as_ref())
-                .ok_or_else(|| CheckpointError::Unsupported(an.name.clone()))?;
-            let decoder = restorer(&an.bound, &s.decoder)
-                .map_err(|e| CheckpointError::Broken(format!("{}: {e}", an.name)))?;
-            // What a completed input reads of this analysis's open items, assembled.
-            let assemble: HashSet<KindId> = (an.downstream.iter())
-                .filter_map(|&d| match &self.analyses[d].input {
-                    Input::Upstream { sub, .. } if sub.mode == Mode::Completed => {
-                        Some(sub.kinds.iter().copied())
-                    }
-                    _ => None,
-                })
-                .flatten()
-                .collect();
-            let mut assembling = HashMap::default();
-            for (i, o) in &items {
-                let Some((_, next)) = o else {
-                    continue;
-                };
-                if !assemble.contains(&i.id.kind) {
-                    continue;
-                }
-                let lengths = (next.iter().enumerate())
-                    .filter(|&(_, &n)| n > 0)
-                    .map(|(k, &n)| (SeqId(k as u16), n))
-                    .collect();
-                let c = Completed {
-                    id: i.id,
-                    parent: i.parent,
-                    start: i.start,
-                    end: i.start,
-                    status: Status::Complete,
-                    cut: None,
-                    fields: i.fields.clone(),
-                    links: i.links.clone(),
-                    lengths,
-                };
-                assembling.insert(i.id, c);
-            }
-            let wire = x == root;
+            let hand = an.factory.restore(&an.bound, &s.decoder);
+            let hand =
+                hand.map_err(|why| CheckpointError::Broken(format!("{}: {why}", an.name)))?;
             // The bytes say too where the wire's input is read on from. Before any was, `consumed`
             // is `Tick::MIN`.
-            let taken = Carried::of(&*decoder).and_then(Carried::taken);
+            let taken = hand.taken();
             if taken.is_some_and(|t| t != consumed && consumed != Tick::MIN) {
                 return broken("a decoder that took its input to elsewhere");
             }
-            let recent = || s.recent.iter().map(id_of);
             let mut seen = Seen::default();
-            if Carried::of(&*decoder).is_some() {
-                for id in recent().chain(open.iter().copied()) {
-                    if !seen.see(id) {
-                        return broken("an id twice");
-                    }
-                }
+            let recent = s.recent.iter().map(id_of);
+            if !recent.chain(open).all(|id| seen.see(id)) {
+                return broken("an id twice");
             }
+            let wire = x == root;
             snaps.push(Snapshot {
                 analysis: x,
                 taken: RunId {
                     analysis: AnalysisId(x as u16),
                     generation: 0,
                 },
-                decoder,
+                state: Some(s.decoder.clone()),
                 store: Store::restored(items, vec![]),
-                inbox: VecDeque::new(),
-                assembling,
-                recent: recent().map(|id| (id.anchor, id)).collect(),
                 seen,
                 stopped: None,
                 left_open: vec![],
@@ -491,16 +366,13 @@ impl Host {
                 local: None,
                 frontier: s.run.frontier.unwrap_or(Tick::MIN),
                 settled: s.run.settled.unwrap_or(Tick::MIN),
-                input: s.run.input.unwrap_or(Tick::MIN),
                 consumed: if wire { consumed } else { Tick::MIN },
                 observed: if wire { observed } else { 0 },
                 finished: s.run.finished,
                 lost: (s.run.lost.iter())
                     .map(|&(start, end)| Span { start, end })
                     .collect(),
-                lost_end: s.run.lost_end.unwrap_or(Tick::MIN),
                 lost_total: s.run.lost_total,
-                lost_input: s.run.lost_input.unwrap_or(Tick::MIN),
             });
         }
         // A checkpoint in memory holds its runs as `below` orders them.
@@ -518,20 +390,19 @@ impl Host {
 
 #[test]
 fn only_declared_close_encodings_round_trip() {
-    let old = Contract { major: 1, minor: 1 };
-    for cut in [None, Some(Cut::Gap), Some(Cut::RecordingEnd)] {
+    let cuts = [CutBy::Gap, CutBy::RecordingEnd, CutBy::TooDense];
+    for cut in [None].into_iter().chain(cuts.map(Some)) {
         for status in
             std::iter::once(Status::Complete).chain((0..256).map(|i| Status::Incomplete(Cause(i))))
         {
             let code = encode(status, cut);
-            assert_eq!(decode(code, CONTRACT), Ok((status, cut)));
-            assert_eq!(decode(code, old).is_ok(), cut.is_none());
+            assert_eq!(decode(code), Ok((status, cut)));
         }
     }
     for raw in 0..=u16::MAX {
         assert_eq!(
-            decode(Some(raw), CONTRACT).is_ok(),
-            matches!(raw,0..=255|0x1000..=0x1100|0x2000..=0x2100),
+            decode(Some(raw)).is_ok(),
+            matches!(raw, 0..=255 | 0x1000..=0x1100 | 0x2000..=0x2100 | 0x3000..=0x3100),
             "{raw:x}"
         );
     }

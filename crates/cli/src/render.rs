@@ -21,7 +21,7 @@ use escapement_tickwave_view::time;
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 use indicatif::ProgressStyle;
 use tracing::span::EnteredSpan;
-use tracing::{info, info_span};
+use tracing::{info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::sidecar::SidecarFiles;
@@ -450,6 +450,10 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
             (window, Some(s))
         }
     };
+    // The picture shades what a decoder that stopped leaves out.
+    for stop in decode.iter().flat_map(|d| d.stops(window.end)) {
+        warn!("{}: {stop}", path.display());
+    }
     let ask = Ask::new(window.clone(), channels)
         .width(asked.width)
         .scale(asked.scale)
