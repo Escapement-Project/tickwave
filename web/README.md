@@ -347,8 +347,8 @@ there, and the three elements are defined:
 ```
 
 A published directory never changes, and its `SHA256SUMS` lists each file's SHA-256 digest. To serve
-the files from your own site instead, copy the whole directory. The snippets below leave the address
-out, as for files beside the page.
+the files from your own site instead, unpack the release's `tickwave-web-vX.Y.Z.zip` there and link
+the two from its folder. The snippets below leave the address out, as for files beside the page.
 
 `tickwave.js` reads recordings through a decoder in a worker. The first time a page needs a
 recording, it loads `tickwave-worker.js` and `tickwave.wasm` from beside itself, so keep the three

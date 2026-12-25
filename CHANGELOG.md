@@ -499,6 +499,9 @@ number of generators past FORMAT.md's limits, and `WriteError::FooterTooLarge` h
 `record::FooterTooLarge` rather than a size. `Repaired::hand_written` and `Recutter::hand_written`
 give what a cut-off recording's hand-written file held.
 
+Each release comes with `tickwave-web-vX.Y.Z.zip`, the files a page needs to show recordings, for
+serving them from a site of your own.
+
 `tickwave verify`, `repair` and `recut` read a recording whose overview blocks don't state their
 decoded size, and one written on a machine that stores a NaN sum with other bits.
 
