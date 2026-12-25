@@ -302,6 +302,16 @@ shows them. Where you left out the channel that began first, as an analog channe
 can, both landed later than shown by the time between the starts, and a trim could lose the edges it
 held.
 
+A VCD from a simulator converts whole, in `tickwave convert`, on the Open page and in the native
+viewer. A bus comes as a channel for each bit, `data[7]` to `data[0]`, and a signal has a gap for as
+long as its level is unknown. A signal that was unknown at any time was left out before, and so was
+every bus, which often left nothing to convert. Files from GHDL and from `fst2vcd` convert too, and
+so do sigrok's with a space in a channel's name.
+
+A Saleae export converts where a digital channel paused, with a gap there, and where an analog channel
+was downsampled. sigrok sessions and VCD files convert faster. For Rust hosts, `sigrok::Session` and
+`vcd::Dump` read a file once for all of a conversion's passes, and `vcd::read_from` takes any `Read`.
+
 The native viewer's editor opens a sidecar from a later version whose `measure` holds a key it
 doesn't know, and keeps the key when you save. It changes only the fields you change too. An
 annotation that names a generated one used to lose an empty `kind` when you changed another field.
