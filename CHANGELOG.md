@@ -24,6 +24,9 @@ the edges in no pair. Press a figure to go to that pair, and step through the re
 For Rust hosts, `Recording::pairs` and the view crate's `pairs` module read them, and
 `Cursors::channels` gives the channel each cursor was put on an edge of.
 
+Both viewers save a picture of the plot as it stands, cursors and selection included, as a PNG:
+"Save a picture" in the page's ⋯ menu, and in the native viewer's View menu.
+
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
 
 In a window under 960 points wide, the native viewer puts the buttons below the plot on a line of

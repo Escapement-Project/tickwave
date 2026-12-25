@@ -363,6 +363,13 @@ A span can hold a gap, where the instrument lost edges. The readout then says so
 channel's edge count and its periods, such as "1 gap in span", since neither counts the edges it
 lost. No period runs across a gap.
 
+### Saving a picture
+
+To show somebody the plot, for example in a forum post, choose Save a picture from the ⋯ menu beside
+Panel. You get a PNG of the plot as it stands: every row and decoded track, the notes, your cursors
+and the selection, on the page's own background. What the pointer adds is left out. For an SVG, or a
+picture at another width, use [`tickwave render`](render.md).
+
 ## Annotations
 
 A recording can come with annotations from its sidecar: named spans and points, shown above the

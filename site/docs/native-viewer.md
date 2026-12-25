@@ -189,6 +189,12 @@ pair of edges like those two and gives how many there are, their shortest, media
 and the edges in no pair, at the top of Measurements. It works as in the
 [web viewer](viewer.md#from-one-channels-edge-to-anothers), and in a merge you haven't saved too.
 
+### Saving a picture
+
+View → Save a picture… writes the plot as a PNG, with its decoded tracks, your cursors and the
+selection. It holds the rows the window shows, so make the window taller first if you want more of
+them. The panel beside the tracks and what the pointer adds are left out.
+
 ### Day and night
 
 The window wears day or night as the desktop is set, or as you choose in the toolbar's Desktop menu,
