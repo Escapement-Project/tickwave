@@ -40,7 +40,7 @@ button.primary:hover, .button:hover { background: var(--wash); }
 /* A split control: its action, and its ▾ with the others, as one button of two parts. Its menu
    overlays the page (the viewer's menu styles, which the page adds). */
 .split { display: inline-flex; vertical-align: baseline; }
-.split > .button:first-child, .split > label.button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split:has(.menu-button) > .button:first-child, .split:has(.menu-button) > label.button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .split .menu-button { border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 5px 9px; min-width: 0; letter-spacing: 0; }
 .menu-button.button { letter-spacing: 1px; }
 .drop p { margin: 0 0 10px; }
@@ -116,9 +116,7 @@ tickwave-view { margin: 12px 0; }
    keep together, Save's words wrapping in it where a long name leaves them no room. */
 .saving { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 10px; }
 .saving .controls { display: inline-flex; gap: 8px; align-items: stretch; min-width: 0; }
-.saving .split { min-width: 0; }
 .saving[hidden] { display: none; }
-#save-says { margin-top: 0; }
 .settings h2 { margin-top: 28px; }
 .settings input[type="text"], .settings input[type="number"], .settings textarea { font: inherit; font-size: 15px; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; max-width: 100%; box-sizing: border-box; }
 .settings #title, .settings textarea { width: min(100%, 32em); }

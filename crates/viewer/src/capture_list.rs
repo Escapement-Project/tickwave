@@ -41,6 +41,29 @@ use crate::source::filename;
 /// The list's height until the reader drags it, and the least it takes.
 const LIST_HEIGHT: f32 = 260.0;
 const LIST_LEAST: f32 = 120.0;
+
+/// The list as last drawn. One for the window, as egui keeps the height the reader drags it to: a
+/// capture opened over another finds the list as that one left it.
+#[derive(Clone, Copy)]
+pub struct Drawn {
+    pub height: f32,
+    /// How much of its height it gives the Measurements panel.
+    lent: f32,
+}
+
+impl Drawn {
+    fn id() -> egui::Id {
+        egui::Id::unique("capture list drawn")
+    }
+
+    pub fn load(ctx: &egui::Context) -> Self {
+        let first = Self {
+            height: LIST_HEIGHT,
+            lent: 0.0,
+        };
+        ctx.data(|d| d.get_temp(Self::id())).unwrap_or(first)
+    }
+}
 /// The widths of a row's Name and Unit fields, and of a Time field.
 const NAME_WIDTH: f32 = 160.0;
 const UNIT_WIDTH: f32 = 64.0;
@@ -67,9 +90,6 @@ const MERGE_NOTE: &str = "Each recording heads its own rows. Drag its grip, by i
                           recording's rows. Times here are each recording's own, such as -40 ns. \
                           A recording's generated annotations come with it; annotations written \
                           by hand don't, as their times are the recording's own.";
-/// Save with its sidecar's reason for being off on a merge being made.
-pub const MERGE_BUNDLES: &str = "Save puts the recordings' generated annotations in the merge's \
-                                 recording itself, and says what it leaves out.";
 
 /// A channel the capture offers, and what the list says to do with it.
 struct Row {
@@ -206,12 +226,11 @@ struct Saving {
     result: Pending<Result<Written, String>>,
 }
 
-/// What was pressed on the capture bar: Save and Save with its sidecar ask where; Shape again
-/// puts the saved recording away for the capture. The bar acts on the rest itself.
+/// What was pressed on the capture bar: Save asks where; Shape again puts the saved recording away
+/// for the capture. The bar acts on the rest itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pressed {
     Save,
-    SaveWithSidecar,
     Cancel,
     Trim,
     ShapeAgain,
@@ -890,17 +909,11 @@ impl Shaping {
         self.write_times();
     }
 
-    /// The bar under the toolbar: Save, Cancel in its place while it runs; its ▾, which holds
-    /// Save with its sidecar, enabled where Save `carries` a sidecar to bundle; Trim to the
-    /// selection, which trims to the view's `selection`; then what the conversion found, the
-    /// recording's size and how long it took, and how each analog channel is stored, or while
-    /// Save runs, how far it has got. What was pressed.
-    pub fn bar(
-        &mut self,
-        ui: &mut egui::Ui,
-        selection: Option<Range<i64>>,
-        carries: bool,
-    ) -> Option<Pressed> {
+    /// The bar under the toolbar: Save, Cancel in its place while it runs; Trim to the selection,
+    /// which trims to the view's `selection`; then what the conversion found, the recording's size
+    /// and how long it took, and how each analog channel is stored, or while Save runs, how far it
+    /// has got. What was pressed.
+    pub fn bar(&mut self, ui: &mut egui::Ui, selection: Option<Range<i64>>) -> Option<Pressed> {
         let idle = self.saving.is_none();
         let place = match idle {
             true => Place::Save(&self.recording),
@@ -913,12 +926,7 @@ impl Shaping {
             }
             Some(saving) => Line::Saving(saving.converting.0.line()),
         };
-        // A merge's Save bundles what it carries itself.
-        let bundle = match self.of {
-            Of::Capture { .. } => Ok(idle && carries),
-            Of::Merge { .. } => Err(MERGE_BUNDLES),
-        };
-        let pressed = bar(ui, &self.recording, place, bundle, idle, line);
+        let pressed = bar(ui, &self.recording, place, idle, line);
         match pressed {
             Some(Pressed::Cancel) => self.saving = None,
             Some(Pressed::Trim) => self.trim_to(selection),
@@ -958,27 +966,40 @@ impl Shaping {
     /// heading and facts, its rows under a head row a recording, which gives its name, Aligned by
     /// and Remove, In its recording for In the capture, and the merge note after its rows. Each
     /// channel whose Take changed, and whether it is taken now; and the recording whose Remove was
-    /// pressed, by its place in the merge.
+    /// pressed, by its place in the merge. It gives up `lend` of its height, as far as the least it
+    /// takes, and has it back once `lend` is less: the Measurements panel opens in that room, and
+    /// the view's rows stay where they are.
     pub fn list(
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
+        lend: f32,
     ) -> (Vec<(usize, bool)>, Option<usize>) {
         let mut listed = (Vec::new(), None);
         let idle = self.saving.is_none();
-        egui::Panel::bottom("capture list")
-            .default_size(LIST_HEIGHT)
-            .resizable(true)
-            .size_range(LIST_LEAST..=(ui.available_height() - 120.0).max(LIST_LEAST))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("capture list")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        // While Save runs it converts what the list said when it was pressed.
-                        ui.add_enabled_ui(idle, |ui| listed = self.draw(ui, palette));
-                    });
-            });
+        let drawn = Drawn::load(ui.ctx());
+        let whole = drawn.height + drawn.lent;
+        let lent = lend.min(whole - LIST_LEAST).max(0.0);
+        let panel = egui::Panel::bottom("capture list").resizable(true);
+        // The height given for the frame it changes in is the one egui keeps from then on.
+        let panel = if lent == drawn.lent {
+            panel
+                .default_size(LIST_HEIGHT)
+                .size_range(LIST_LEAST..=(ui.available_height() - 120.0).max(LIST_LEAST))
+        } else {
+            panel.exact_size(whole - lent)
+        };
+        let shown = panel.show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("capture list")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    // While Save runs it converts what the list said when it was pressed.
+                    ui.add_enabled_ui(idle, |ui| listed = self.draw(ui, palette));
+                });
+        });
+        let height = shown.response.rect.height();
+        ui.data_mut(|d| d.insert_temp(Drawn::id(), Drawn { height, lent }));
         listed
     }
 
@@ -1199,23 +1220,22 @@ impl Shaping {
 
 impl Saved {
     /// The bar under the toolbar once Save has written the recording, laid out as the shaped
-    /// capture's: Shape again in Save's place, the ▾ and Trim to the selection held there
-    /// disabled, then what the Save's conversion found. Whether Shape again was pressed.
+    /// capture's: Shape again in Save's place, Trim to the selection held there disabled, then what
+    /// the Save's conversion found. Whether Shape again was pressed.
     pub fn bar(&self, ui: &mut egui::Ui) -> Option<Pressed> {
         let recording = (self.again.stage.shaping()).map_or("", |s| s.recording.as_str());
         let line = Line::Facts(&self.took, &self.stored, self.carried.as_deref());
-        bar(ui, recording, Place::ShapeAgain, Ok(false), false, line)
+        bar(ui, recording, Place::ShapeAgain, false, line)
     }
 }
 
 /// The capture bar under the toolbar, as wide a place for Save as its widest words, Save
-/// `recording`, Cancel and Shape again need, so each stands where the others did; Save with its
-/// sidecar enabled where `bundle` is, or off saying why; and Trim to the selection where `trim`.
+/// `recording`, Cancel and Shape again need, so each stands where the others did; and Trim to the
+/// selection where `trim`.
 fn bar(
     ui: &mut egui::Ui,
     recording: &str,
     place: Place,
-    bundle: Result<bool, &str>,
     trim: bool,
     line: Line,
 ) -> Option<Pressed> {
@@ -1243,22 +1263,6 @@ fn bar(
                 if ui.add(button).clicked() {
                     pressed = Some(says);
                 }
-                // Beside Save, as the toolbar's ▾ stands beside Open….
-                ui.scope(|ui| {
-                    ui.spacing_mut().item_spacing.x = ui.spacing().button_padding.x;
-                    ui.menu_button("▾", |ui| {
-                        let item = egui::Button::new("Save with its sidecar");
-                        let mut item = ui.add_enabled(bundle == Ok(true), item);
-                        if let Err(why) = bundle {
-                            item = item.on_disabled_hover_text(why);
-                        }
-                        if item.clicked() {
-                            pressed = Some(Pressed::SaveWithSidecar);
-                        }
-                    })
-                    .response
-                    .on_hover_text("More ways to save");
-                });
                 let button = egui::Button::new("Trim to the selection");
                 if ui.add_enabled(trim, button).clicked() {
                     pressed = Some(Pressed::Trim);

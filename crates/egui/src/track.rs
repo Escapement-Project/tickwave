@@ -11,8 +11,9 @@
 //! a click there asks the host to zoom in on it (`Track::zoomed`). Conditions (an item closed
 //! incomplete, a value unknown, anything the host marks) show at every zoom, and so does the
 //! selected item, as an ink tick at its start while the track draws density. Lost input is shaded
-//! as the waveform's lost time is, input not decoded yet is hatched, and decoded input with nothing
-//! in it is left bare, so the three differ without hue.
+//! as the waveform's lost time is, and so is all that comes after a decoder broke a rule and was
+//! stopped, where the pointer says why. Input not decoded yet is hatched, and decoded input with
+//! nothing in it is left bare, so the three differ without hue.
 
 use egui::{Align2, CursorIcon, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2};
 use escapement_tickwave_decode::{Element, Id, Item, Schema, Span, Tick};
@@ -138,6 +139,7 @@ pub struct Track<'a> {
     map: Mapping,
     settled: Tick,
     lost: &'a [Span],
+    stopped: Option<(Tick, String)>,
     parts: bool,
     provisional: bool,
     selected: Option<Id>,
@@ -187,6 +189,7 @@ impl<'a> Track<'a> {
             map,
             settled: Tick::MAX,
             lost: &[],
+            stopped: None,
             parts: false,
             provisional: false,
             selected: None,
@@ -233,6 +236,14 @@ impl<'a> Track<'a> {
     /// them.
     pub fn lost(mut self, lost: &'a [Span]) -> Self {
         self.lost = lost;
+        self
+    }
+
+    /// Where the analysis's decoder stopped, on its timeline, and what the pointer resting past
+    /// there says of it. Nothing comes from there on, so it's shaded as over lost input rather than
+    /// hatched.
+    pub fn stopped(mut self, at: Option<(Tick, String)>) -> Self {
+        self.stopped = at;
         self
     }
 
@@ -363,6 +374,7 @@ impl Widget for Track<'_> {
         let double = response.double_clicked();
         let (mut clicked, mut pointed, mut zoomed) = (None, None, None);
         let (mut found, mut counted) = (None, None);
+        let mut on_column = false;
         if self.under.is_some() {
             ui.data_mut(|d| d.insert_temp(response.id.with("under"), None::<Under>));
         }
@@ -420,19 +432,23 @@ impl Widget for Track<'_> {
         let axis = |t: Tick| self.map.axis_saturating(t);
         let painter = ui.painter_at(plot);
         let mut shapes = Vec::new();
+        // Past where its decoder stopped, nothing is still to come.
+        let stop = self.stopped.as_ref().map(|(at, _)| axis(*at));
+        let stop_x = stop.map(|at| s.x(at as f64).clamp(plot.left(), plot.right()));
         // Not decoded yet: hatched, so it differs from decoded and quiet without hue.
         let settled = axis(self.settled);
-        if settled < w.end {
+        if settled < stop.unwrap_or(i64::MAX).min(w.end) {
             let x0 = s.x(settled as f64).max(plot.left());
+            let x1 = stop_x.unwrap_or(plot.right());
             let wash = p.ink_2.gamma_multiply(p.pale * 0.25);
             shapes.push(Shape::rect_filled(
-                Rect::from_min_max(pos2(x0, plot.top()), plot.right_bottom()),
+                Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom())),
                 0.0,
                 wash,
             ));
             let stroke = Stroke::new(1.0, p.hair);
             let mut x = x0 - plot.height();
-            while x < plot.right() {
+            while x < x1 {
                 shapes.push(Shape::line_segment(
                     [pos2(x, plot.bottom()), pos2(x + plot.height(), plot.top())],
                     stroke,
@@ -474,6 +490,7 @@ impl Widget for Track<'_> {
             let hover = response.hover_pos().filter(|_| pointed.is_none());
             let column = |x: f32| self.counted_column(&s, &grid, &summary.rows, x);
             if let Some((a, b)) = hover.and_then(|p| column(p.x)) {
+                on_column = true;
                 let x0 = s.x(a).max(plot.left());
                 let x1 = s.x(b).min(plot.right()).max(x0 + 1.0);
                 let band = Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom()));
@@ -520,6 +537,7 @@ impl Widget for Track<'_> {
         }
         // Lost input, across every row, as the waveform shades its lost time: only the spans the
         // window meets.
+        let lost = p.attention_fill.gamma_multiply(p.shade);
         let first = self.lost.partition_point(|l| axis(l.end) <= w.start);
         for l in &self.lost[first..] {
             let (a, b) = (axis(l.start), axis(l.end));
@@ -531,8 +549,12 @@ impl Widget for Track<'_> {
             shapes.push(Shape::rect_filled(
                 Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom())),
                 0.0,
-                p.attention_fill.gamma_multiply(p.shade),
+                lost,
             ));
+        }
+        if let Some(x) = stop_x.filter(|&x| x < plot.right()) {
+            let past = Rect::from_min_max(pos2(x, plot.top()), plot.right_bottom());
+            shapes.push(Shape::rect_filled(past, 0.0, lost));
         }
         if let Some(l) = self.lit {
             let (a, b) = (axis(l.start), axis(l.end));
@@ -550,10 +572,14 @@ impl Widget for Track<'_> {
                 d.insert_temp(response.id.with("under"), under);
             }
         });
-        match pointed {
-            Some((item, store)) => response.on_hover_text_at_pointer(self.hover(item, store)),
-            None => response,
-        }
+        let past_stop =
+            |at: egui::Pos2| !on_column && plot.contains(at) && stop_x.is_some_and(|x| at.x >= x);
+        let said = match (pointed, &self.stopped) {
+            (Some((item, store)), _) => self.hover(item, store),
+            (None, Some((_, said))) if response.hover_pos().is_some_and(past_stop) => said.clone(),
+            _ => return response,
+        };
+        response.on_hover_text_at_pointer(said)
     }
 }
 

@@ -4,8 +4,9 @@
 // its edges, with its conditions marked along its top, and the parts row where its rows' items
 // start together, but for rows of summary kinds, which draw their items where few enough meet the
 // window; zoomed in, each item as a box with the fullest label that fits, and its parts and bits in
-// the parts row. Input not decoded yet is hatched, lost input shaded. What a track draws
-// comes from the decode worker as it is (decode/protocol.ts): this module fits text and paints.
+// the parts row. Input not decoded yet is hatched. Lost input is shaded, and so is what comes after
+// a decoder broke a rule and was stopped. What a track draws comes from the decode worker as it is
+// (decode/protocol.ts): this module fits text and paints.
 
 import type { Palette } from "../palette.ts";
 import type { Columns, ItemKey, LaneAnswer } from "../decode/protocol.ts";
@@ -226,6 +227,13 @@ export function countedAt(answer: TrackAnswer | null, x: number, xAt: (tick: num
   return best === null ? null : { start: c.x0 + best * c.per, end: c.x0 + (best + 1) * c.per };
 }
 
+/** What a tip at `x` says of where `answer`'s decoder stopped: null short of it, and on a track
+ * that hasn't stopped. */
+export function stoppedAt(answer: TrackAnswer | null, x: number, xAt: (tick: number) => number): string | null {
+  const stop = answer?.lane.stopped;
+  return stop && x >= xAt(stop.at) ? stop.said : null;
+}
+
 export interface DrawTracks {
   readonly ctx: CanvasRenderingContext2D;
   readonly palette: Palette;
@@ -380,8 +388,11 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
   ctx.beginPath();
   ctx.rect(plotLeft, row.top, plotRight - plotLeft, row.height);
   ctx.clip();
+  // Where its decoder stopped: past it nothing is still to come, so it's no input not decoded yet.
+  const stop = answer?.lane.stopped ?? null;
+  const stopX = stop === null ? plotRight : Math.min(plotRight, Math.max(plotLeft, d.xAt(stop.at)));
   const settledX = answer === null ? plotLeft : answer.lane.settled === null ? Infinity : Math.max(plotLeft, d.xAt(answer.lane.settled));
-  if (settledX < plotRight) hatch(d, row, settledX);
+  if (settledX < stopX) hatch(d, row, settledX, stopX);
   if (d.kept) keptTrack(d, k, row, d.kept, answer, boxes);
   if (answer) {
     const a = answer.lane;
@@ -406,26 +417,34 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
       const x1 = Math.min(plotRight, d.xAt(to));
       if (x1 > x0) ctx.fillRect(x0, row.top, Math.max(1, x1 - x0), row.height);
     }
+    // From a stop on, as over lost input.
+    if (stopX < plotRight) ctx.fillRect(stopX, row.top, plotRight - stopX, row.height);
   }
   ctx.restore();
 }
 
-/** Not decoded yet, from `x0`: a pale wash with hairlines across it, quiet and without hue. */
-function hatch(d: DrawTracks, row: TrackRow, x0: number): void {
-  const { ctx, palette: p, plotRight } = d;
+/** Not decoded yet, from `x0` to `x1`: a pale wash with hairlines across it, quiet and without
+ * hue. */
+function hatch(d: DrawTracks, row: TrackRow, x0: number, x1: number): void {
+  const { ctx, palette: p } = d;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(d.plotLeft, row.top, x1 - d.plotLeft, row.height);
+  ctx.clip();
   ctx.save();
   ctx.globalAlpha *= PALE * 0.25;
   ctx.fillStyle = p.ink2;
-  ctx.fillRect(x0, row.top, plotRight - x0, row.height);
+  ctx.fillRect(x0, row.top, x1 - x0, row.height);
   ctx.restore();
   ctx.strokeStyle = p.hair;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let x = x0 - row.height; x < plotRight; x += HATCH) {
+  for (let x = x0 - row.height; x < x1; x += HATCH) {
     ctx.moveTo(x, row.top + row.height);
     ctx.lineTo(x + row.height, row.top);
   }
   ctx.stroke();
+  ctx.restore();
 }
 
 /** Where each row's items start, in its lanes, as a crowded channel draws its edges: each column
