@@ -1675,11 +1675,16 @@ fn row_button(
             (false, false) => format!("{when} · {}", r.from),
             _ => format!("{when}{}", r.from),
         };
-        let under = line(&second, palette.ink_2);
+        // The second ink is for the page's ground, not the lit row's.
+        let second_ink = match current {
+            true => visuals.text_color(),
+            false => palette.ink_2,
+        };
+        let under = line(&second, second_ink);
         let at = rect.min + egui::vec2(pad.x, 2.0);
         let below = at + egui::vec2(0.0, top.size().y);
         ui.painter().galley(at, top, visuals.text_color());
-        ui.painter().galley(below, under, palette.ink_2);
+        ui.painter().galley(below, under, second_ink);
     }
     response
 }
