@@ -49,6 +49,7 @@ use escapement_tickwave_desktop::{
     self as desktop, FaceChoice, KeptFace, Pending, Role, Stopped, picker,
 };
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
@@ -103,9 +104,9 @@ struct Args {
     /// What to open: a finished .tickwave recording, a file or an http:// or https:// address; or
     /// a capture to convert, a folder or a zip, as Open… takes them.
     capture: Option<PathBuf>,
-    /// Open with this annotation sidecar: a file, or an address.
-    #[arg(long, requires = "capture")]
-    annotations: Option<PathBuf>,
+    /// Open with this sidecar's hand-written TOML file: a file, or an address.
+    #[arg(long, requires = "capture", value_name = "FILE")]
+    sidecar: Option<PathBuf>,
     /// Open at an annotation ID or decoded citation.
     #[arg(long, requires = "capture", value_name = "ID")]
     at: Option<String>,
@@ -293,6 +294,9 @@ const LOSE_ON_OPEN: &str =
 /// The same before Shape again puts away the recording Save wrote, and its notes with it.
 const LOSE_ON_SHAPE_AGAIN: &str =
     "The annotations have changes that aren't saved. Shape again and lose them?";
+/// The same where they were saved, in a sidecar: the capture still has them as they were.
+const LEAVE_ON_SHAPE_AGAIN: &str =
+    "The annotations saved in the sidecar since aren't on the capture. Shape again without them?";
 /// The asks' words where a capture shaped isn't saved as it stands.
 const LOSE_CAPTURE_ON_CLOSE: &str = "The capture isn't saved: its channels' settings, moves, trims, \
                                      notes and decoders go with it. Close the window and lose them?";
@@ -388,7 +392,7 @@ impl App {
         };
         let target = args.target();
         if let Some(capture) = args.capture {
-            app.open_given(ctx, capture, args.annotations, target);
+            app.open_given(ctx, capture, args.sidecar, target);
         }
         app
     }
@@ -1179,7 +1183,10 @@ impl App {
             }
             (Leave::Close, false) => (LOSE_ON_CLOSE, "Close without saving"),
             (Leave::Open(Next::ShapeAgain), false) => {
-                (LOSE_ON_SHAPE_AGAIN, "Shape again without saving")
+                match (self.capture.as_ref()).is_some_and(Capture::unsaved) {
+                    true => (LOSE_ON_SHAPE_AGAIN, "Shape again without saving"),
+                    false => (LEAVE_ON_SHAPE_AGAIN, "Shape again without them"),
+                }
             }
             (Leave::Open(_) | Leave::Place { .. }, false) => (LOSE_ON_OPEN, "Open without saving"),
         };
@@ -1411,18 +1418,20 @@ impl App {
                         // The web's split control, "Choose files ▾": the other ways to open.
                         ui.add_enabled_ui(idle, |ui| {
                             ui.menu_button("▾", |ui| {
-                                pressed.folder = ui.button("Open a folder…").clicked();
+                                pressed.folder =
+                                    menu_item(ui, true, egui::Button::new("Open a folder…"));
                                 let key = ctx.format_shortcut(&ADDRESS);
                                 let address =
                                     egui::Button::new("Open an address…").shortcut_text(key);
-                                pressed.address = ui.add(address).clicked();
+                                pressed.address = menu_item(ui, true, address);
                                 ui.separator();
                                 let shaped = matches!(self.shown(), Shown::Capture);
-                                let setup = egui::Button::new("Use the setup of a recording…");
-                                pressed.setup = (ui.add_enabled(shaped, setup))
-                                    .on_hover_text(SETUP)
-                                    .on_disabled_hover_text(NO_SETUP)
-                                    .clicked();
+                                let setup = |ui: &mut egui::Ui| {
+                                    ui.button("Use the setup of a recording…")
+                                        .on_hover_text(SETUP)
+                                        .on_disabled_hover_text(NO_SETUP)
+                                };
+                                pressed.setup = menu_item(ui, shaped, setup);
                             })
                             .response
                             .on_hover_text("More ways to open");
@@ -1488,7 +1497,7 @@ impl App {
                     .accesskit_node_builder(add.id, |node| node.set_label(ADD));
                 pressed.0 = add.on_hover_text(ADD).clicked();
                 let more = ui.menu_button("▾", |ui| {
-                    pressed.1 = ui.button("Add an export's folder…").clicked();
+                    pressed.1 = menu_item(ui, true, egui::Button::new("Add an export's folder…"));
                 });
                 // Its own name, where Open's ▾ is ▾ alone.
                 ui.ctx()
@@ -1841,10 +1850,11 @@ fn settings_problem(what: &str, path: &Path, error: &io::Error) -> String {
 
 impl Drop for App {
     /// A Save under way when the window closes is cancelled, and its partial file goes before
-    /// the process does.
+    /// the process does, as the capture's spool file does.
     fn drop(&mut self) {
         if let Some(capture) = &mut self.capture {
             capture.stop_save();
+            capture.remove_spools();
         }
     }
 }
@@ -1971,10 +1981,12 @@ impl eframe::App for App {
         }
         match bar {
             Some(BarPressed::Save) if self.dialog.is_none() => self.save_capture(&ctx, frame),
-            Some(BarPressed::ShapeAgain) => match unsaved {
-                true => self.leaving = Some(Leave::Open(Next::ShapeAgain)),
-                false => self.shape_again(&ctx),
-            },
+            Some(BarPressed::ShapeAgain) => {
+                match unsaved || (self.capture.as_ref()).is_some_and(Capture::sidecar_since) {
+                    true => self.leaving = Some(Leave::Open(Next::ShapeAgain)),
+                    false => self.shape_again(&ctx),
+                }
+            }
             _ => {}
         }
         let addressed = self.address_form(&ctx);
@@ -2104,8 +2116,8 @@ mod tests {
     use crate::testing::{generated, labelled};
 
     /// A capture read with a sidecar Open annotations chose over the shown one takes its place
-    /// where the sidecar opened, and not where it has problems; a capture opened afresh always
-    /// does.
+    /// where the sidecar opened, and not where none of it is the recording's; a capture opened
+    /// afresh always does.
     #[test]
     fn a_sidecar_with_problems_opened_over_a_capture_leaves_it_shown() {
         if !generated("identify-swd.swd.jsonl") {

@@ -48,13 +48,13 @@ const analyses = {
 
 /** Analysis `k`'s lane holding one item over `w`, deriving or not. */
 const lane = (k: number, w: { start: number; end: number }, deriving = false) =>
-  ({ analysis: k, settled: null, lost: [], stopped: null, provisional: false, deriving, skipped: false, items: [{ key: { anchor: w.start, kind: 0, disc: 0 }, start: w.start, end: w.end }], paint: [] }) as unknown as LaneAnswer;
+  ({ analysis: k, settled: null, lost: [], stopped: null, provisional: false, deriving, skipped: false, waits: null, items: [{ key: { anchor: w.start, kind: 0, disc: 0 }, start: w.start, end: w.end }], paint: [] }) as unknown as LaneAnswer;
 
 const [first, next] = [{ start: 0, end: 100 }, { start: 300, end: 400 }];
 const starts = (d: InstanceType<typeof ViewDecode>) => d.answers.map((a) => (a?.lane.items as { start: number }[] | undefined)?.[0]?.start ?? null);
 
 test("a lane pushed while the others still derive the window draws it at once, the others keeping what they drew, and the window stays asked for until its answer", async () => {
-  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)) });
+  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)), recovered: () => {} });
   await settle();
   const { key } = await reply("bind", { analyses, aliases: { markers: [], lines: [], annotations: [] }, progress: [], line: null });
   await d.ready;
@@ -76,9 +76,39 @@ test("a lane pushed while the others still derive the window draws it at once, t
   d.close();
 });
 
+test("a window skipped ahead of the passes of two chains is asked for again once for each, as its pass comes far enough", async () => {
+  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)), recovered: () => {} });
+  await settle();
+  const pass = (settled: number) => ({ settled, finished: null, over: false, done: 0.5, items: 3, pass: "" });
+  const { key } = await reply("bind", { analyses, aliases: { markers: [], lines: [], annotations: [] }, progress: [pass(0), pass(0)], line: null });
+  await d.ready;
+  const progress = async (...at: number[]) => {
+    worker!.onmessage!({ data: { push: "progress", key, progress: at.map(pass), line: null, listing: null } });
+    await settle();
+  };
+  const waiting = (k: number) => ({ ...lane(k, next), skipped: true, waits: 500 });
+  const out = () => posted.filter((m) => m.op === "window").length;
+  d.ask(next, 100, { x0: 300, per: 1, count: 100 }, 9);
+  await reply("window", [waiting(0), waiting(1)]);
+  await progress(499, 499);
+  assert.equal(out(), 0, "past the window's end, and not far enough");
+  await progress(500, 499);
+  assert.equal(out(), 1);
+  // The other's pass comes far enough, its last push with it, while the first's window is out.
+  await progress(520, 500);
+  await reply("window", [lane(0, next), waiting(1)]);
+  assert.equal(out(), 1, "the second chain's");
+  assert.equal(d.settled(next), false);
+  await reply("window", [lane(0, next), lane(1, next)]);
+  await progress(600, 600);
+  assert.equal(out(), 0);
+  assert.equal(d.settled(next), true);
+  d.close();
+});
+
 test("a pass whose decoder stopped is over: what waited for it goes on", async () => {
   let told = 0;
-  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)), decoders: () => told++ });
+  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)), recovered: () => {}, decoders: () => told++ });
   await settle();
   const pass = (over: boolean) => ({ settled: 50, finished: null, over, done: over ? null : 0.1, items: 3, pass: "" });
   const progress = (...p: unknown[]) => ({ push: "progress", key, progress: p, line: null, listing: null });
@@ -86,7 +116,7 @@ test("a pass whose decoder stopped is over: what waited for it goes on", async (
   await d.ready;
   // Left to the counts, as a window ahead of the pass is.
   d.ask(next, 100, { x0: 300, per: 1, count: 100 }, 9);
-  await reply("window", [0, 1].map((k) => ({ ...lane(k, next), skipped: true })));
+  await reply("window", [0, 1].map((k) => ({ ...lane(k, next), skipped: true, waits: 500 })));
   const waits = [0, 1].map((k) => d.decodedAt(k, 350));
   const out = () => posted.filter((m) => m.op === "window").length;
   assert.deepEqual([d.over, told, out()], [false, 0, 0]);

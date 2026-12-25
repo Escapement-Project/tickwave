@@ -213,8 +213,7 @@ export class WasmSource implements Source {
 
   /** The sidecar whose hand-written file is `text`. Its includes are beside `base`; with no
    * `base`, among the local files that came with the recording, else among the files the
-   * recording bundles, read as its bundled sidecar's are. Rejects with every problem, one a
-   * line. */
+   * recording bundles, read as its bundled sidecar's are. */
   async sidecarText(text: string, base: URL | null): Promise<Sidecar> {
     await this.#open();
     let json: string;
@@ -225,8 +224,7 @@ export class WasmSource implements Source {
     } else {
       const read = base === null ? await call<AnnotationsRead | null>({ op: "bundledText", key: this.#key, hand: text }) : null;
       if (read) {
-        if (read.problems.length > 0) throw new Error(read.problems.join("\n"));
-        return { annotations: read.list.map(fromCore), notes: read.notes, analyses: read.analyses, pending: read.pending, generators: read.generators, ...declaredFromCore(read.roles, read.view, read.overlays, read.persistences) };
+        return { annotations: read.list.map(fromCore), problems: read.problems, notes: read.notes, analyses: read.analyses, pending: read.pending, generators: read.generators, ...declaredFromCore(read.roles, read.view, read.overlays, read.persistences) };
       }
       json = await call<string>({ op: "sidecarText", key: this.#key, hand: text, base: base?.href ?? null, recordingFile: this.fileName });
     }
@@ -243,7 +241,7 @@ export class WasmSource implements Source {
    * whole. */
   async bundled(): Promise<Sidecar | null> {
     const read = await this.bundledIn(null);
-    return read && { annotations: read.annotations, ...(read.declared ?? NONE_DECLARED), notes: read.notes, analyses: read.analyses, pending: read.pending, generators: read.generators };
+    return read && { annotations: read.annotations, ...(read.declared ?? NONE_DECLARED), problems: read.problems, notes: read.notes, analyses: read.analyses, pending: read.pending, generators: read.generators };
   }
 
   /** A local file's sidecar files when it came with them, whole; else the recording's bundled
@@ -258,7 +256,7 @@ export class WasmSource implements Source {
       const [text, ...texts] = await Promise.all([hand[0].text(), ...rest.map((f) => f.text())]);
       const json = await call<string>({ op: "resolve", key: this.#key, hand: text, names: rest.map((f) => f.name), texts, recordingFile: this.fileName });
       const whole = sidecarFromCore(json);
-      return { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole, analyses: whole.analyses, pending: whole.pending, generators: whole.generators };
+      return { annotations: whole.annotations, problems: whole.problems ?? [], notes: whole.notes, complete: true, declared: whole, analyses: whole.analyses, pending: whole.pending, generators: whole.generators };
     }
     const read = await call<AnnotationsRead | null>({ op: "bundled", key: this.#key, span });
     return (
@@ -278,8 +276,8 @@ export class WasmSource implements Source {
 
 /** A sidecar as the decoder resolves it whole (`Recording.resolveAnnotations`). */
 function sidecarFromCore(json: string): Sidecar {
-  const s = JSON.parse(json) as { annotations: CoreAnnotation[]; pending: Waiting[]; analyses: Analysis[]; generators: string[]; notes: string[]; roles: Role[]; view: StoredView | null; overlays: DeclaredOverlay[]; persistences: DeclaredPersistence[] };
-  return { annotations: s.annotations.map(fromCore), notes: s.notes, analyses: s.analyses, pending: s.pending, generators: s.generators, ...declaredFromCore(s.roles, s.view, s.overlays, s.persistences) };
+  const s = JSON.parse(json) as { annotations: CoreAnnotation[]; problems: string[]; pending: Waiting[]; analyses: Analysis[]; generators: string[]; notes: string[]; roles: Role[]; view: StoredView | null; overlays: DeclaredOverlay[]; persistences: DeclaredPersistence[] };
+  return { annotations: s.annotations.map(fromCore), problems: s.problems, notes: s.notes, analyses: s.analyses, pending: s.pending, generators: s.generators, ...declaredFromCore(s.roles, s.view, s.overlays, s.persistences) };
 }
 
 function abortOf(signal: AbortSignal): Promise<never> {

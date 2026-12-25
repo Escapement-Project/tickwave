@@ -40,12 +40,14 @@ pub enum Tables<'a> {
     Recipe(&'a Path),
     /// A sidecar's hand-written file, its includes beside it.
     Sidecar(&'a Path),
+    /// The decoders `-d` gives, of a registry.
+    Given(&'a Registry, &'a [String]),
     /// The sidecar bundled in the recording.
     Bundled,
 }
 
 /// Reads `len` bytes of `file` from `at`.
-pub fn fetch(file: &mut fs::File) -> impl FnMut(u64, u32) -> Result<Vec<u8>> + '_ {
+pub fn fetch(file: &mut (impl Read + Seek)) -> impl FnMut(u64, u32) -> Result<Vec<u8>> + '_ {
     |at, len| {
         let mut bytes = vec![0; len as usize];
         file.seek(SeekFrom::Start(at))?;
@@ -60,7 +62,7 @@ pub fn fetch(file: &mut fs::File) -> impl FnMut(u64, u32) -> Result<Vec<u8>> + '
 /// the file the sidecar was bundled from.
 pub fn recipe_of(
     path: &Path,
-    file: &mut fs::File,
+    file: &mut (impl Read + Seek),
     footer: &Footer,
     tables: Tables<'_>,
 ) -> Result<Recipe> {
@@ -69,12 +71,15 @@ pub fn recipe_of(
             let text = fs::read_to_string(r).with_context(|| format!("reading {}", r.display()))?;
             return Recipe::parse(&text).with_context(|| format!("reading {}", r.display()));
         }
+        Tables::Given(registry, given) => {
+            return crate::decoders::recipe(registry, &footer.header, given);
+        }
         Tables::Sidecar(s) => (s.to_owned(), crate::sidecar::read_sidecar(s)?),
         Tables::Bundled => match bundled(path, file, footer)? {
             Some(sidecar) => sidecar,
             None => bail!(
-                "{}: bundles no sidecar to take [[decode]] tables from; give --sidecar or \
-                 --recipe",
+                "{}: bundles no sidecar to say what to decode. Give a decoder with -d, such as \
+                 `-d uart` (`tickwave decoders` lists them), or --recipe or --sidecar",
                 path.display()
             ),
         },
@@ -97,7 +102,7 @@ pub fn recipe_of(
 /// first, and the name its problems are reported under; None where it bundles none.
 pub fn bundled(
     path: &Path,
-    file: &mut fs::File,
+    file: &mut (impl Read + Seek),
     footer: &Footer,
 ) -> Result<Option<(PathBuf, SidecarFiles)>> {
     let sidecar = footer.read_sidecar(fetch(file))?;
@@ -126,7 +131,7 @@ pub fn bundled_name(path: &Path, hand: &str) -> PathBuf {
 /// `sidecar::say_later` of the sidecar bundled in the recording at `path`, for a command that reads
 /// of it only what it shows. A generator's lines are read only where its first line names a later
 /// version. A bundle that doesn't read is for what reads it to report.
-pub fn say_later(path: &Path, file: &mut fs::File, footer: &Footer) {
+pub fn say_later(path: &Path, file: &mut (impl Read + Seek), footer: &Footer) {
     let Ok(Some(heads)) = footer.read_bundle(fetch(file)) else {
         return;
     };
@@ -203,7 +208,7 @@ pub fn write(
         dest,
         match tables {
             Tables::Recipe(p) | Tables::Sidecar(p) => Some(p),
-            Tables::Bundled => None,
+            Tables::Given(..) | Tables::Bundled => None,
         },
     )?;
     let in_place = same_file(dest, path);

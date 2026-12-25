@@ -20,13 +20,17 @@ use crate::sidecar::Sidecar;
 
 /// The web's lead over a sidecar's problems.
 pub(super) const PROBLEMS_LEAD: &str =
-    "The sidecar has problems, so the recording shows without its annotations:";
+    "The sidecar has problems, so the recording shows without what breaks a rule:";
+/// The lead where the whole sidecar is refused and the recording has annotations bundled, which
+/// show in its place.
+pub(super) const OWN_LEAD: &str =
+    "The sidecar has problems, so the recording shows the annotations it holds:";
 /// The lead over the problems of a sidecar opened over the capture shown, which keeps its own.
 pub(super) const REFUSED_LEAD: &str = "The sidecar has problems, so it wasn't opened:";
 /// The most the problems' list takes of the window's height; past it, it scrolls.
 const PROBLEMS_HEIGHT: f32 = 96.0;
 
-/// A sidecar that didn't resolve: where it is, a line a problem, the lead over them, and whether
+/// A sidecar with problems: where it is, a line a problem, the lead over them, and whether
 /// its box is shown.
 pub(super) struct SidecarProblems {
     pub(super) path: PathBuf,
@@ -74,10 +78,11 @@ pub(super) type Viewed = Arc<Mutex<Option<Arc<Sidecar>>>>;
 /// The capture's annotations: the sidecar they are read from, and the editor's document of it.
 pub(super) struct Annotating {
     pub(super) sidecar: Option<Arc<Sidecar>>,
-    /// Save writes the sidecar where it stands: one read from disk, or beside a local recording.
-    /// Otherwise the editor's first Save asks where.
+    /// The sidecar is a file on disk, or would be beside a local recording. Otherwise the editor's
+    /// first Save asks where.
     pub(super) placed: bool,
-    /// The sidecar that didn't resolve, the capture shown without it.
+    /// The sidecar's problems: the capture is shown with the rest of it, or where none of it is this
+    /// recording's to show, without it (`sidecar` is then None).
     pub(super) problems: Option<SidecarProblems>,
     /// The measure reading of the annotation the Annotations panel shows.
     measure: measurements::Read<MeasureAsk, Result<Option<Reading>, Error>>,
@@ -123,10 +128,13 @@ impl Annotating {
             .or_else(|| self.sidecar.clone())
     }
 
-    /// A sidecar opened over this capture, `opened` read with it: where it has problems, this
-    /// capture keeps its own annotations and its box lists the other's, and it says so. Where the
-    /// sidecar opened, false, and `opened` takes this capture's place.
+    /// A sidecar opened over this capture, `opened` read with it: where none of it shows, this
+    /// capture keeps its own annotations and its box lists the other's problems, and it says so.
+    /// Where the sidecar opened, false, and `opened` takes this capture's place.
     pub(super) fn refuse(&mut self, opened: &mut Annotating) -> bool {
+        if opened.sidecar.is_some() {
+            return false;
+        }
         let Some(problems) = opened.problems.take() else {
             return false;
         };

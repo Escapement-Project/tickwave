@@ -187,7 +187,7 @@ const EMPTY_LANE = "No annotations on the channels shown";
 
 /** What the plot says as the keyboard brings the focus to it, until a key is pressed there: the
  * keys its label names. */
-const KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes it to the next edge, Esc clears";
+const KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes A to the next edge and > B, Esc clears";
 /** The most steps from edge to edge that wait their turn, so a key held down stops soon after it is
  * let go. */
 const STEPS_DUE = 8;
@@ -222,6 +222,8 @@ interface Drag {
   readonly values: ValueRange[] | null;
   /** The cursor it moves: which, where it was, and how far from it the press was, CSS px. */
   readonly cursor: { readonly which: "a" | "b"; readonly was: number; readonly off: number } | null;
+  /** Where the span it selects starts from, once it has moved. */
+  from: number | null;
   moved: boolean;
 }
 
@@ -314,9 +316,9 @@ export class TickwaveView extends TickwaveElement {
   #pointers = new Map<number, { x: number; y: number }>();
   #drag: Drag | null = null;
   #pinch: { distance: number; mid: number; view: { start: number; end: number } } | null = null;
-  /** Whether the plain wheel zooms: once the reader has pressed in the plot with a mouse or a pen,
-   * until the pointer leaves it. Before that it scrolls the page, which a view embedded in it
-   * mustn't trap. */
+  /** The reader has pressed in the plot with a mouse or a pen, and the pointer hasn't left it: the
+   * plain wheel zooms. Before that it scrolls the page, which a view embedded in it mustn't trap,
+   * unless the page says otherwise (`#wheelAtOnce`). */
   #wheelZooms = false;
   /** The `values` attribute is `"fit"`: each analog row's values follow what the view shows. */
   #valuesFit = false;
@@ -373,6 +375,8 @@ export class TickwaveView extends TickwaveElement {
   #keyRoom = new ResizeObserver(() => this.#fitKey());
   /** Counts the texts handed in: one handed in later makes an earlier one's annotations stale. */
   #textSeq = 0;
+  /** The last read of the text's annotations (`#reannotate`). */
+  #annotating: Promise<void> | null = null;
   /** The rows last drawn, by channel index: a change of order alone keeps the view's place. */
   #rowSet = "";
   /** The mismatches between the page's summary and the recording's, warned of once each. */
@@ -500,6 +504,7 @@ export class TickwaveView extends TickwaveElement {
       say: (text) => this.#say(text),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
+      recovered: (m) => this.forgetProblem(m),
     });
     const trackUnder = (on: { readonly analysis: number } | null) => {
       const track = on && this.#plot.layout?.decoded.find((r) => r.analysis === on.analysis);
@@ -588,6 +593,7 @@ export class TickwaveView extends TickwaveElement {
       // The timeline's: the view keeps its height.
       height: () => this.#plotBox.getBoundingClientRect().height,
       home: (around) => around,
+      wheelAtOnce: () => this.#wheelAtOnce(),
       loaded: () => this.#loaded,
       palette: () => this.palette,
       annotations: async () => {
@@ -608,6 +614,7 @@ export class TickwaveView extends TickwaveElement {
       hint: () => this.#hint(),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
+      recovered: (m) => this.forgetProblem(m),
     });
     this.#resize = new ResizeObserver(() => this.#sized());
     const on = (sel: string, f: () => void) => this.root.querySelector(sel)!.addEventListener("click", f);
@@ -766,7 +773,7 @@ export class TickwaveView extends TickwaveElement {
     if (text === this.#annotationsText) return;
     this.#annotationsText = text;
     this.#plot.keepLane = text !== null || this.#laneKept;
-    void this.#reannotate();
+    this.#annotating = this.#reannotate();
   }
 
   /**
@@ -855,13 +862,18 @@ export class TickwaveView extends TickwaveElement {
     // A load under way reads the text once it has the recording.
     if (!l) return;
     const seq = ++this.#textSeq;
+    const key = this.#loadKey;
     this.#readSpans = [];
     const span = this.#annotationSpan();
     const annotations = await loadAnnotations(l.src, this.getAttribute("annotations"), this.#annotationsText, span);
-    if (seq !== this.#textSeq || this.#loaded !== l) return;
+    // Shaped meanwhile, the recording is the same one, moved.
+    const now = this.#loaded;
+    if (seq !== this.#textSeq || !now || this.#loadKey !== key) return;
     if (annotations.partial) this.#readSpans.push(span);
     this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
-    this.#loaded = { ...l, annotations: this.#editor.annotate(annotations) };
+    this.#loaded = { ...now, annotations: this.#editor.annotate(annotations) };
+    // Set while the load reads the file it stands in for, the text's are the view's.
+    this.#annotated = true;
     this.reportSidecar(annotations);
     this.#apply();
   }
@@ -978,7 +990,7 @@ export class TickwaveView extends TickwaveElement {
             this.#apply();
           }
           this.reportSidecar(list);
-          if (this.#annotationsText !== text) void this.#reannotate();
+          if (this.#annotationsText !== text) this.#annotating = this.#reannotate();
           // The view may have moved past the span read while it was read.
           else this.#readMore();
           return this.#loaded;
@@ -1188,6 +1200,8 @@ export class TickwaveView extends TickwaveElement {
       this.#rowSet = rows;
       this.#readout.measureFirstDigital();
       if (l.src.href !== this.#shownSrc) {
+        // A panel opened while the first one loads stays.
+        if (this.#shownSrc !== "") this.#panel.reset();
         this.#shownSrc = l.src.href;
         this.#forget();
       }
@@ -1323,7 +1337,6 @@ export class TickwaveView extends TickwaveElement {
    * annotations mean nothing in it. */
   #forget(): void {
     this.#decoding.selectItem(null);
-    this.#panel.reset();
     this.#setCursors(null, null);
     this.#stepping.run++;
     this.#along = this.#steppedAlong = -1;
@@ -1566,7 +1579,7 @@ export class TickwaveView extends TickwaveElement {
         return traces && { ranges: traces.map((t) => t.range), limits: traces.map((t) => t.limits) };
       },
       boxTop: () => this.#plotBox.getBoundingClientRect().top,
-      wheelZooms: () => this.#wheelZooms,
+      wheelZooms: () => this.#wheelZooms || this.#wheelAtOnce(),
       frozen: () => this.#valuesFit,
       pressed: () => this.#prober.hide(),
       set: (ranges) => this.#setRanges(row, ranges),
@@ -1950,7 +1963,10 @@ export class TickwaveView extends TickwaveElement {
   /** Resolves after the next frame drawn with every row's data and the annotations, and while a
    * persistence view shows, once its fold can go no further. */
   async settled(): Promise<void> {
+    // What the page set in this task is taken up in a microtask queued before this one.
+    await Promise.resolve();
     await this.#loading;
+    await this.#annotating;
     await this.#plot.whenSettled();
     await this.#persistence.settled();
   }
@@ -1979,6 +1995,11 @@ export class TickwaveView extends TickwaveElement {
   }
 
   // Pointer and keys ------------------------------------------------------------------------------
+
+  /** The `wheel` attribute is `"zoom"`: the plain wheel zooms with no press first. */
+  #wheelAtOnce(): boolean {
+    return this.getAttribute("wheel") === "zoom";
+  }
 
   #local(e: PointerEvent | WheelEvent | MouseEvent): { x: number; y: number } {
     const r = this.#plotBox.getBoundingClientRect();
@@ -2025,6 +2046,7 @@ export class TickwaveView extends TickwaveElement {
         view: { ...this.#plot.view },
         values,
         cursor: which && was !== null ? { which, was, off: p.x - this.#plot.xAt(was) } : null,
+        from: null,
         moved: false,
       };
     });
@@ -2054,9 +2076,10 @@ export class TickwaveView extends TickwaveElement {
         this.#prober.hide();
         if (d.cursor) this.#dragCursor(d.cursor.which, p.x - d.cursor.off, this.#plot.hit(p.x, p.y));
         else if (d.area === "axis" || d.selects) {
-          const l = this.#plot.layout!;
-          const inside = (x: number) => Math.max(l.plotLeft, Math.min(l.plotRight, x));
-          this.#plot.selection = { start: this.#plot.tickAt(inside(d.x)), end: this.#plot.tickAt(inside(p.x)) };
+          d.from ??= this.#spanEnd(d.x, d);
+          const end = this.#spanEnd(p.x, this.#plot.hit(p.x, p.y));
+          // Both by one edge make no span: the end goes with the pointer until it is past it.
+          this.#plot.selection = { start: d.from, end: end === d.from ? Math.round(this.#plot.tickAt(this.#inside(p.x))) : end };
           this.#plot.invalidate();
         } else {
           box.classList.add("panning");
@@ -2152,9 +2175,11 @@ export class TickwaveView extends TickwaveElement {
         const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.#plot.layout.width : 1;
         const dx = e.deltaX * unit;
         const dy = e.deltaY * unit;
+        // Over the names the plain wheel is the page's: a tall view would trap the reader.
+        const plain = this.#wheelZooms || (this.#wheelAtOnce() && this.#local(e).x >= this.#plot.layout.plotLeft);
         // Ctrl or Cmd zooms; a trackpad pinch arrives as a wheel with ctrlKey and small deltas. Once
         // the reader has pressed in the plot, the plain wheel turned up or down zooms too.
-        if (e.ctrlKey || e.metaKey || (this.#wheelZooms && !e.shiftKey && Math.abs(dy) >= Math.abs(dx))) {
+        if (e.ctrlKey || e.metaKey || (plain && !e.shiftKey && Math.abs(dy) >= Math.abs(dx))) {
           e.preventDefault();
           this.#zoomBy(Math.exp(dy * 0.004), this.#local(e).x);
           return;
@@ -2213,7 +2238,10 @@ export class TickwaveView extends TickwaveElement {
           if (this.#drag?.cursor && this.#drag.moved) {
             this.#letCursorGo(this.#drag.cursor);
             this.#drag = null;
-          } else this.#clearMarks();
+          } else {
+            this.#clearMarks();
+            this.#decoding.stopLook();
+          }
           break;
         default:
           return;
@@ -2224,8 +2252,9 @@ export class TickwaveView extends TickwaveElement {
 
   #hintTimer = 0;
 
-  /** Says how to zoom: the capture, or `what`. */
+  /** Says how to zoom: the capture, or `what`. Nothing where the wheel zooms as it is. */
   #hint(what: string | null = null): void {
+    if (this.#wheelAtOnce()) return;
     this.#say(`Click the plot and scroll to zoom${what ? ` ${what}` : ""}, or ${zoomKey()} + scroll`, 1600);
   }
 
@@ -2321,13 +2350,28 @@ export class TickwaveView extends TickwaveElement {
     return snapped;
   }
 
+  /** `x` where it is over the plot's times, else the end of them it is past. */
+  #inside(x: number): number {
+    const l = this.#plot.layout!;
+    return Math.max(l.plotLeft, Math.min(l.plotRight, x));
+  }
+
+  /** Where an end of a dragged span goes for a pointer at `x`: to a near cursor, else to a near edge
+   * of the row the pointer is on, or below the rows, of any. */
+  #spanEnd(x: number, on: { readonly area: Hit["area"]; readonly row?: number }): number {
+    const inside = this.#inside(x);
+    const { a, b } = this.#plot.cursors;
+    const away = (tick: number) => Math.abs(this.#plot.xAt(tick) - inside);
+    const near = [a, b].filter((c) => c !== null && away(c) <= SNAP_PX) as number[];
+    if (near.length > 0) return near.reduce((x, y) => (away(y) < away(x) ? y : x));
+    return this.#snapped(inside, on.area === "row" ? [this.#plot.trackOf(on.row ?? -1)] : this.#plot.drawn).tick;
+  }
+
   /** Moves cursor `which` to `x` as a drag does: to a near edge of the row the pointer is on, or on
    * the axis, of any row. */
   #dragCursor(which: "a" | "b", x: number, hit: Hit): void {
-    const l = this.#plot.layout!;
-    const inside = Math.max(l.plotLeft, Math.min(l.plotRight, x));
     const under = hit.area === "row" ? this.#plot.trackOf(hit.row) : undefined;
-    const { tick, on } = this.#snapped(inside, hit.area === "axis" ? this.#plot.drawn : [under]);
+    const { tick, on } = this.#snapped(this.#inside(x), hit.area === "axis" ? this.#plot.drawn : [under]);
     this.#along = on ?? (under?.channel.kind === "digital" ? under.index : this.#along);
     if (this.#moveCursor(which, tick, false)) this.#readout.follow();
   }

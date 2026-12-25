@@ -86,7 +86,7 @@ test("the Open page lists the first of a sidecar's problems, and says how many m
   });
   await page.goto("/dist/site/open.html?src=../../fixtures/unavailable.tickwave&annotations=../../many.annotations.toml");
   const problem = page.locator("#problem");
-  await expect(problem.locator("p").first()).toHaveText("The sidecar has problems, so the recording shows without its annotations:");
+  await expect(problem.locator("p").first()).toHaveText("The sidecar has problems, so the recording shows without what breaks a rule:");
   await expect(problem.locator("li")).toHaveCount(100);
   await expect(problem.locator("p").last()).toHaveText(`And ${MANY - 100} more.`);
   // The lead, the list and the last line, each put in once.

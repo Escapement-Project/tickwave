@@ -66,13 +66,22 @@ impl PartialEq for Ticks {
 /// order: samples, least, mean, greatest and integral, charge from a current and energy from a
 /// power; and the integral's unit.
 pub fn statistics_names(unit: &str) -> ([&'static str; 5], String) {
-    let (integral, unit) = match unit {
-        "A" => ("charge", "C".to_owned()),
-        "W" => ("energy", "J".to_owned()),
-        "" => ("integral", "s".to_owned()),
-        u => ("integral", format!("{u}·s")),
+    let (integral, unit) = match (total_name(unit), unit) {
+        (Some((name, unit)), _) => (name, unit.to_owned()),
+        (None, "") => ("integral", "s".to_owned()),
+        (None, u) => ("integral", format!("{u}·s")),
     };
     (["samples", "min", "mean", "max", integral], unit)
+}
+
+/// The integral over time of values in `unit`, and its unit, where it is a quantity of its own: the
+/// charge of a current and the energy of a power.
+pub fn total_name(unit: &str) -> Option<(&'static str, &'static str)> {
+    match unit {
+        "A" => Some(("charge", "C")),
+        "W" => Some(("energy", "J")),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

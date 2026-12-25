@@ -343,6 +343,64 @@ fn the_channels_menu_lists_the_names_typed_and_stays_open() {
     assert_eq!(top(&seen, "Move digital_4_0"), None, "ticked off");
 }
 
+/// A right click on a row opens a menu of what the list does for its channel: Rename… puts the
+/// reader in its Name with the name there to type over, and the reading opens the form under the
+/// list with the channel chosen, its output to type. Hide takes the row away, and its Take stays.
+#[test]
+fn a_right_click_on_a_row_does_what_the_list_does() {
+    let (ctx, mut app) = shaped();
+    let menu = |app: &mut App, row: &str| -> Vec<String> {
+        let grip = nodes(app, &ctx);
+        let grip = grip.iter().find(|n| n.label.starts_with(row)).unwrap().rect;
+        let at = egui::pos2(SIZE.x / 2.0, grip.center().y);
+        for events in crate::testing::right_click(at) {
+            frame(app, &ctx, events, false, None).drop_without_applying_deltas();
+        }
+        let items = [
+            "Rename…",
+            "Add a sensor's reading from it…",
+            "Fit its values",
+            "Hide",
+        ];
+        let nodes = nodes(app, &ctx);
+        let offered = |i: &&str| nodes.iter().any(|n| n.label == *i && !n.off);
+        (items.into_iter().filter(offered))
+            .map(str::to_owned)
+            .collect()
+    };
+    let typed = |app: &mut App, text: &str| {
+        frame(app, &ctx, vec![egui::Event::Text(text.into())], false, None)
+            .drop_without_applying_deltas();
+    };
+
+    let offered = menu(&mut app, "Move analog_1,");
+    assert_eq!(
+        offered,
+        ["Rename…", "Add a sensor's reading from it…", "Hide"]
+    );
+    press(&mut app, &ctx, "Rename…");
+    quiet(&mut app, &ctx);
+    typed(&mut app, "VBUS");
+    let seen = quiet(&mut app, &ctx);
+    assert!(top(&seen, "Move VBUS,").is_some(), "{seen:?}");
+    assert_eq!(top(&seen, "Hide"), None, "the menu closed");
+
+    menu(&mut app, "Move VBUS,");
+    press(&mut app, &ctx, "Add a sensor's reading from it…");
+    quiet(&mut app, &ctx);
+    typed(&mut app, "50 mV");
+    let seen = nodes(&mut app, &ctx);
+    assert_eq!(node(&seen, "Its output").value, "50 mV");
+    assert_eq!(node(&seen, "From").value, "VBUS");
+
+    assert_eq!(menu(&mut app, "Move digital_4_0,"), ["Rename…", "Hide"]);
+    press(&mut app, &ctx, "Hide");
+    let seen = quiet(&mut app, &ctx);
+    assert_eq!(top(&seen, "Move digital_4_0,"), None);
+    let taken = app.capture.as_ref().unwrap().stage.shaping().unwrap();
+    assert_eq!(taken.taken(channel(&app, "digital_4_0")), Some(true));
+}
+
 /// Opening Measurements over a capture takes its room from the list under the view, and the rows
 /// stay where they were; closed, the list has it back.
 #[test]
@@ -363,6 +421,32 @@ fn measurements_take_their_room_from_the_list() {
     press(&mut app, &ctx, "Measurements");
     assert_eq!(places(&mut app), before, "closed");
     assert_eq!(height(), list);
+}
+
+/// Before Save, Measurements calls a channel by the name typed for it, as its row does: its own may
+/// be another row's new one.
+#[test]
+fn measurements_take_the_names_the_rows_show() {
+    let (ctx, mut app) = shaped();
+    let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
+    let names = [("analog_0", "analog_1"), ("analog_1", "VDD")];
+    list.take_as(&names.map(|(c, n)| (c.to_owned(), n.to_owned())));
+    let plot = (quiet(&mut app, &ctx).into_iter())
+        .find(|(l, _)| l.starts_with("Plot."))
+        .unwrap()
+        .1;
+    click(&mut app, &ctx, plot.center());
+    press(&mut app, &ctx, "Measurements");
+    run_until(&mut app, &ctx, SIZE, "the reading", |app| {
+        app.capture.as_ref().unwrap().placed()[0].is_some()
+    });
+    // The table's rows, above the list's, which say each channel's own name too.
+    let mut table = nodes(&mut app, &ctx);
+    table.retain(|n| ["analog_0", "analog_1", "VDD"].contains(&n.value.as_str()));
+    table.sort_by(|m, n| m.rect.top().total_cmp(&n.rect.top()));
+    let mut said: Vec<&str> = table.iter().map(|n| n.value.as_str()).collect();
+    said.dedup();
+    assert_eq!(said[..2], ["analog_1", "VDD"], "{said:?}");
 }
 
 /// Trim to the selection with nothing selected says to select a span first; with a span
@@ -389,6 +473,13 @@ fn trim_to_the_selection_trims_every_channel() {
     let seen = nodes(&mut app, &ctx);
     assert_eq!(node(&seen, "Keep analog_1 from").value, "10.040 µs");
     assert_eq!(node(&seen, "Keep analog_1 to").value, "20.040 µs");
+    // Beside Save, how much of the capture that leaves, in the place of its size.
+    let beside = |seen: &[crate::testing::Node]| {
+        let mut said = seen.iter().map(|n| n.value.clone());
+        said.find(|v| v.starts_with("Save writes "))
+    };
+    let of = beside(&seen).expect("how much Save writes");
+    assert!(of.starts_with("Save writes 10.000 µs of "), "{of}");
 
     // Past the analog channels' 50,000 samples: their last tick.
     app.capture
@@ -439,11 +530,71 @@ fn decoding_swd(ctx: &Context) -> App {
     let mut app = app(None);
     dropping(&mut app, ctx, &[data().join("saleae/identify-swd")]);
     settled(&mut app, ctx, "identify-swd");
+    app.capture.as_mut().unwrap().decode_with(ctx, swd());
+    app
+}
+
+/// SWD over the channels identify-swd's export names.
+fn swd() -> escapement_tickwave_decode::recipe::Recipe {
     let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
                inputs = { SWCLK = \"digital_3_0\", SWDIO = \"digital_3_1\" }\n";
-    let recipe = escapement_tickwave_decode::recipe::Recipe::parse(swd).unwrap();
-    app.capture.as_mut().unwrap().decode_with(ctx, recipe);
-    app
+    escapement_tickwave_decode::recipe::Recipe::parse(swd).unwrap()
+}
+
+/// The process ends with the app, so a capture's spool file goes before it does, though a thread
+/// still holds what it reads: a converted capture's, a merge's and its recordings', that of the
+/// capture a Save was made from, and an address's file sent whole.
+#[test]
+fn closing_the_app_leaves_no_spool() {
+    use crate::http::tests::{Reply, head, serve};
+    let ctx = desktop_context();
+    let gone = |app: App, held: source::Source, what: &str| {
+        let spool = held.spool().expect(what);
+        assert!(spool.exists(), "{what}");
+        drop(app);
+        assert!(!spool.exists(), "{what}");
+    };
+    let mut app = decoding_swd(&ctx);
+    quiet(&mut app, &ctx);
+    let held = app.capture.as_ref().unwrap().source.clone();
+    gone(app, held, "converted");
+
+    let mut app = decoding_swd(&ctx);
+    let other = crate::testing::fixtures().join("energy.tickwave");
+    app.add(&ctx, vec![other], None);
+    settled(&mut app, &ctx, "the merge");
+    let capture = app.capture.as_ref().unwrap();
+    let held = capture.source.clone();
+    let input = capture.merged_so_far().remove(0).source;
+    gone(app, held, "a merge");
+    assert!(!input.spool().unwrap().exists(), "its first recording's");
+
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("saved.tickwave");
+    let mut app = decoding_swd(&ctx);
+    crate::testing::set_save_to(&ctx, to.clone());
+    press(&mut app, &ctx, "Save identify-swd.tickwave");
+    super::saving::saved(&mut app, &ctx);
+    let Stage::Saved(saved) = &app.capture.as_ref().unwrap().stage else {
+        panic!("saved");
+    };
+    let held = saved.again.source.clone();
+    gone(app, held, "saved");
+    assert!(to.exists(), "what Save wrote stays");
+
+    let file = crate::testing::fixture_bytes("energy.tickwave");
+    let server = serve(move |_| Reply::Answer {
+        head: head("200 OK", &[("Content-Length", file.len().to_string())]),
+        body: file.clone(),
+    });
+    let spools = tempfile::tempdir().unwrap();
+    let mut app = super::app(None);
+    app.spools = spools.path().to_owned();
+    let url = server.url("/f/energy.tickwave");
+    app.open_address(&ctx, url, None, OpenAt::default());
+    settled(&mut app, &ctx, "the address");
+    let held = app.capture.as_ref().unwrap().source.clone();
+    gone(app, held, "an address's");
 }
 
 /// Where the span starts that the decode gives the item `citation` names, selected, once it

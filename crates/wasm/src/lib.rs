@@ -149,7 +149,9 @@ impl Recording {
     /// aliases of decoded items, which wait for a decode, as `pending`, each with the `place` in
     /// `annotations` it takes once resolved, those before it first, the `analyses` its
     /// `[[decode]]` tables give, its `generators`' names, which no analysis takes, the `roles` it
-    /// declares and its stored `view`, or null. Throws with every problem found, one a line.
+    /// declares, its stored `view`, or null, and its `problems`, what each names left out. Throws
+    /// with every problem, one a line, where none of it is this recording's to show
+    /// (`annotations::Resolved::refused`).
     #[cfg(feature = "annotations")]
     #[wasm_bindgen(js_name = resolveAnnotations)]
     pub fn resolve_annotations(
@@ -165,12 +167,15 @@ impl Recording {
             .map(|(name, text)| Included { name, text })
             .collect();
         let header = &self.footer.header;
-        let resolved =
-            annotations::resolve_json(hand, &included, header, recording_file.as_deref())
-                .map_err(|problems| JsError::new(&problems.join("\n")))?;
-        // Resolving checked the roles, the view and the analyses, so none has a problem left.
+        let file = recording_file.as_deref();
+        let resolved = annotations::resolve_lenient_json(hand, &included, header, file);
+        if resolved.refused {
+            return Err(JsError::new(&resolved.problems.join("\n")));
+        }
+        // `problems` names what each of these leaves out.
         let out = Sidecar {
             annotations: &resolved.annotations,
+            problems: &resolved.problems,
             pending: placed(&resolved.pending),
             analyses: annotations::analyses_json(hand, &included, header).0,
             generators: annotations::generator_names(&included),
@@ -281,11 +286,12 @@ impl Recording {
     }
 }
 
-/// A sidecar resolved whole: its annotations, and what it declares beside them.
+/// A sidecar resolved: its annotations, what it declares beside them, and what is wrong with it.
 #[cfg(feature = "annotations")]
 #[derive(Serialize)]
 struct Sidecar<'a> {
     annotations: &'a [Annotation],
+    problems: &'a [String],
     pending: Vec<Waiting<'a>>,
     analyses: Vec<Analysis>,
     generators: Vec<String>,

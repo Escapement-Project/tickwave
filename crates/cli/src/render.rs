@@ -233,7 +233,7 @@ enum Window {
 /// has none, as `id` is an alias of a decoded item or a citation, which the render's decode finds.
 fn annotation_of(
     path: &Path,
-    file: &mut std::fs::File,
+    file: &mut crate::input::Data,
     footer: &Footer,
     sidecar: Option<(&Path, &SidecarFiles)>,
     id: &str,
@@ -338,7 +338,7 @@ impl Folds {
 /// one; where it is left out, its problems, printed, fail.
 fn table_of(
     path: &Path,
-    file: &mut std::fs::File,
+    file: &mut crate::input::Data,
     footer: &Footer,
     sidecar: Option<(&Path, &SidecarFiles)>,
     rec: &Recording,
@@ -374,6 +374,32 @@ fn table_of(
     bail!("{}: no [[persistence]] table {id:?}", name.display())
 }
 
+/// Says that analysis `name` is decoded from the start, and the command whose decode record saves
+/// that. A capture holds no record.
+fn say_from_start(asked: &RenderArgs, name: &str) {
+    let path = asked.recording.display();
+    if !crate::recording::is_recording(&asked.recording) {
+        return;
+    }
+    let sidecar = asked
+        .sidecar
+        .iter()
+        .map(|s| format!(" --sidecar {}", s.display()));
+    let decoders = (asked.decoders.iter()).map(|d| format!(" -d {}", crate::words::quoted(d)));
+    let given: String = sidecar.chain(decoders).collect();
+    info!(
+        "{path}: decoding {name} from the start, as no current decode record gives it; \
+         `tickwave decode {path} --record{given}` writes one"
+    );
+}
+
+/// Names each analysis `decode`, over the recording at `path`, leaves out.
+fn say_left_out(path: &Path, decode: Option<&Decode>) {
+    for why in decode.into_iter().flat_map(Decode::left_out) {
+        warn!("{}: {why}", path.display());
+    }
+}
+
 /// `tickwave render --persistence`: `table` folded and drawn, decoding the recording where the
 /// table needs decoded items.
 fn fold(
@@ -390,15 +416,9 @@ fn fold(
         true => Decode::bind(rec, registry, None, None)?,
         false => None,
     };
+    say_left_out(path, decode.as_ref());
     if let Some(name) = decode.as_ref().and_then(|d| d.from_start()) {
-        let given = (asked.sidecar.as_ref())
-            .map_or_else(String::new, |s| format!(" --sidecar {}", s.display()));
-        info!(
-            "{}: decoding {name} from the start, as no current decode record gives it; \
-             `tickwave decode {} --record{given}` writes one",
-            path.display(),
-            path.display()
-        );
+        say_from_start(asked, name);
     }
     let anchors: Vec<String> = (table.anchors().iter())
         .map(|a| a.text(rec.channels()))
@@ -462,7 +482,7 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     if let Some(output) = &asked.output {
         check_output(output, [Some(path), asked.sidecar.as_ref()])?;
     }
-    let (mut file, _, footer) = crate::recording::read_footer(path)?;
+    let (mut file, _, footer) = crate::input::open(path)?;
     let sidecar = match &asked.sidecar {
         Some(s) => {
             let files = crate::sidecar::read_sidecar(s)?;
@@ -486,6 +506,21 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
             .with_context(|| format!("reading {}", s.display()))?,
         None => rec,
     };
+    let given = match &asked.decoders[..] {
+        [] => None,
+        given => Some(crate::decoders::recipe(registry, &footer.header, given)?),
+    };
+    let rec = match &given {
+        Some(recipe) => rec.with_analyses(recipe.to_tables())?,
+        None => rec,
+    };
+    // A citation of an item that one of the decoders given decodes.
+    let cites = |id: &str| {
+        let analyses = given.iter().flat_map(|r| &r.analyses);
+        analyses
+            .map(|a| a.id.as_str())
+            .any(|a| id.split('/').next() == Some(a))
+    };
     let rec = Arc::new(rec);
     if let Some(id) = &asked.persistence {
         let sidecar = sidecar.as_ref().map(|(s, files)| (*s, files));
@@ -508,6 +543,10 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
             }
             Window::Given(from..to, None)
         }
+        (None, Some(id)) if cites(id) => Window::Decoded {
+            sidecar: path.clone(),
+            id: id.clone(),
+        },
         (None, Some(id)) => {
             let given = sidecar.as_ref().map(|(s, files)| (*s, files));
             match annotation_of(path, &mut file, &footer, given, id)? {
@@ -553,16 +592,10 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
         Window::Given(window, _) => Decode::bind(&rec, registry, Some(window), None)?,
         Window::Decoded { id, .. } => Decode::bind(&rec, registry, None, Some(id))?,
     };
+    say_left_out(path, decode.as_ref());
     if let Some(d) = &mut decode {
         if let Some(name) = d.from_start() {
-            let given = (asked.sidecar.as_ref())
-                .map_or_else(String::new, |s| format!(" --sidecar {}", s.display()));
-            info!(
-                "{}: decoding {name} from the start, as no current decode record gives it; \
-                 `tickwave decode {} --record{given}` writes one",
-                path.display(),
-                path.display()
-            );
+            say_from_start(&asked, name);
         }
         d.run(&cancel)?;
     }

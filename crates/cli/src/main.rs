@@ -8,7 +8,9 @@ mod chart;
 mod check;
 mod convert;
 mod decode;
+mod decoders;
 mod info;
+mod input;
 mod merge;
 mod open;
 mod output;
@@ -23,13 +25,14 @@ mod sidecar;
 mod verify;
 mod words;
 
+use std::convert::Infallible;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
-use escapement_tickwave_import::convert::Keep;
+use escapement_tickwave_import::convert::{Keep, KeepAll};
 use escapement_tickwave_import::derive::{Derive, Rule};
 use escapement_tickwave_import::merge::{Anchor, check_mark, parse_stretch};
 use escapement_tickwave_import::saleae::SampleRate;
@@ -69,8 +72,10 @@ enum Command {
         #[command(subcommand)]
         from: Source,
     },
-    /// Describe a recording.
+    /// Describe a recording, or a capture as the recording it converts to.
     Info {
+        /// The recording, or a capture: a sigrok session, a VCD file or the folder of a Saleae
+        /// export. A capture is converted in memory, and nothing is written.
         file: PathBuf,
         /// Print the header and the block statistics as JSON.
         #[arg(long)]
@@ -104,8 +109,12 @@ enum Command {
     /// sidecar is checked first. The copy holds no decode record.
     Bundle {
         recording: PathBuf,
-        /// The hand-written TOML file. Its includes are read from beside it.
-        sidecar: PathBuf,
+        /// The sidecar's hand-written TOML file. Its includes are read from beside it. Defaults to
+        /// `<name>.annotations.toml` beside the recording.
+        #[arg(long, value_name = "FILE")]
+        sidecar: Option<PathBuf>,
+        #[arg(hide = true, value_name = "SIDECAR", value_parser = moved_to_sidecar)]
+        _sidecar: Option<Infallible>,
         #[arg(
             short,
             long,
@@ -131,6 +140,12 @@ enum Command {
     /// Where a decoder breaks a rule of its contract, it's stopped there: what came before is
     /// written, and the command says where and why and exits with status 1.
     Decode(DecodeArgs),
+    /// List the decoders `tickwave decode` and `render` run, each with what it reads. Given one,
+    /// say what it takes: its channels, its inputs and its settings, and a `-d` line to copy.
+    Decoders {
+        /// The decoder to say more of, by its name or the start of it.
+        name: Option<String>,
+    },
     /// Draw a window of a recording as an SVG or a PNG, as the web view draws it: its channels in
     /// rows on one time axis, overlaid where its sidecar overlays them, its annotations in a lane
     /// over the rows, and under them the tracks of any decode its sidecar's [[decode]] tables give.
@@ -225,10 +240,11 @@ struct MergeArgs {
     /// of them, or a decimal with a unit, within 0.01 of one. Positive is later.
     #[arg(long = "offset", value_name = "NAME=TIME", value_parser = offset)]
     offsets: Vec<(String, String)>,
-    /// Keep only part of an output channel, as `<name>=<from>..<to>`, in its input's own
-    /// time, before any alignment or --offset moves it. Both times take a unit, or neither.
-    #[arg(long = "keep", value_name = "NAME=FROM..TO", value_parser = keep)]
-    keeps: Vec<Keep>,
+    /// Keep only part of each input, as `<from>..<to>`, or of an output channel, as
+    /// `<name>=<from>..<to>`, in the input's own time, before any alignment or --offset moves it.
+    /// Both times take a unit, or neither. A channel named takes its own in place of the other.
+    #[arg(long = "keep", value_name = "[NAME=]FROM..TO", value_parser = keep)]
+    keeps: Vec<(Option<String>, KeepAll)>,
     /// An analog output channel's unit, as `<name>=<unit>`.
     #[arg(long = "unit", value_name = "NAME=UNIT", value_parser = named)]
     units: Vec<(String, String)>,
@@ -258,10 +274,25 @@ struct MergeArgs {
 
 #[derive(Args)]
 struct DecodeArgs {
+    /// The recording, or a capture: a sigrok session, a VCD file or the folder of a Saleae
+    /// export. A capture is converted in memory, and nothing is written.
     recording: PathBuf,
+    /// A decoder to run, such as `uart:line=D0,baud=115200`. Give it once for each. A key is one
+    /// of the decoder's channels, inputs or settings, which `tickwave decoders <NAME>` lists. A
+    /// channel left out is found by its name, a clock by its edges, or as the only one no decoder
+    /// reads yet, and a line says which it is. A decoder that reads another's output, such as
+    /// adiv5, reads the last one before it. ID= names it, as in `tx=uart:line=D0`: citations of
+    /// its items start with its ID.
+    #[arg(
+        short,
+        long = "decoder",
+        value_name = "[ID=]DECODER[:KEY=VALUE,...]",
+        conflicts_with_all = ["recipe", "sidecar"]
+    )]
+    decoders: Vec<String>,
     /// A recipe: a TOML file of `[[decode]]` tables, each naming a decoder and the channels or
-    /// the analysis it reads. Without it or --sidecar, the tables of the sidecar bundled in the
-    /// recording.
+    /// the analysis it reads. Without it, -d or --sidecar, the tables of the sidecar bundled in
+    /// the recording.
     #[arg(long, conflicts_with = "sidecar")]
     recipe: Option<PathBuf>,
     /// A sidecar's hand-written TOML file, whose `[[decode]]` tables to run. Its includes are
@@ -286,6 +317,11 @@ struct DecodeArgs {
     /// each decoder that broke a rule, and `left_open` for each that left items open.
     #[arg(long)]
     json: bool,
+    /// Write a line for each item, in the order they start in: its start, its kind and its label.
+    /// A decoder of text, such as UART, gives the lines of its text instead, unless --kinds asks
+    /// for its items. Where several decoders run, each line names its own. The counts go to stderr
+    #[arg(long, conflicts_with_all = ["json", "record", "check"])]
+    list: bool,
     /// Decode the whole recording and write its decode record into it, in place: its
     /// summaries, how many items start where, and checkpoints, from which a view decodes any
     /// stretch at once. Where the record it holds gives the same result already, the file is
@@ -311,6 +347,15 @@ struct DecodeArgs {
 #[derive(Args)]
 struct RenderArgs {
     recording: PathBuf,
+    /// A decoder to draw the track of, in place of those the sidecar's [[decode]] tables give, as
+    /// `tickwave decode` takes one, such as `uart:line=D0,baud=115200`. Give it once for each.
+    #[arg(
+        short,
+        long = "decoder",
+        value_name = "[ID=]DECODER[:KEY=VALUE,...]",
+        conflicts_with = "sidecar"
+    )]
+    decoders: Vec<String>,
     /// The window, as START..END: both ends whole numbers of the recording's ticks or both
     /// decimals with a unit, as `tickwave open --window` takes it, such as 8ms..27ms. Without it
     /// or --annotation, the span the recording's stored view opens at (its sidecar's `[view]`),
@@ -411,8 +456,10 @@ struct OpenArgs {
     native: bool,
     /// The sidecar's hand-written TOML file; with --native, a file or an address. Defaults
     /// to `<name>.annotations.toml` beside the recording if it exists.
-    #[arg(long)]
-    annotations: Option<PathBuf>,
+    #[arg(long, value_name = "FILE")]
+    sidecar: Option<PathBuf>,
+    #[arg(long, hide = true, value_name = "FILE", value_parser = moved_to_sidecar)]
+    _annotations: Option<Infallible>,
     /// Open at an annotation's ID or a decoded citation, such as swd/read/377094557.
     #[arg(long, value_name = "ID")]
     at: Option<String>,
@@ -480,8 +527,12 @@ enum AnnotationsCommand {
     /// recording id. Exits non-zero, listing every problem, if any is found.
     Check {
         recording: PathBuf,
-        /// The hand-written TOML file. Its includes are read from beside it.
-        sidecar: PathBuf,
+        /// The sidecar's hand-written TOML file. Its includes are read from beside it. Defaults to
+        /// `<name>.annotations.toml` beside the recording.
+        #[arg(long, value_name = "FILE")]
+        sidecar: Option<PathBuf>,
+        #[arg(hide = true, value_name = "SIDECAR", value_parser = moved_to_sidecar)]
+        _sidecar: Option<Infallible>,
         /// Print the resolved annotations as JSON.
         #[arg(long)]
         json: bool,
@@ -592,12 +643,13 @@ struct Common {
     /// tick.
     #[arg(long = "offset", value_name = "NAME=TIME", value_parser = offset)]
     offsets: Vec<(String, String)>,
-    /// Keep only part of a channel, as `<name>=<from>..<to>`, such as `SWCLK=1.2ms..2ms`; either
-    /// end may be left open, as in `SWCLK=1.2ms..`. Both take a unit, or neither. The times are
-    /// the channel's own in the source, before any --offset moves it, and round to the nearest
-    /// tick.
-    #[arg(long = "keep", value_name = "NAME=FROM..TO", value_parser = keep)]
-    keeps: Vec<Keep>,
+    /// Keep only part of the capture, as `<from>..<to>`, such as `1.2ms..2ms`, or of one channel,
+    /// as `<name>=<from>..<to>`, such as `SWCLK=1.2ms..2ms`; a channel named takes its own in
+    /// place of the other. Either end may be left open, as in `1.2ms..`. Both take a unit, or
+    /// neither. The times are the source's own, before any --offset moves a channel, and round to
+    /// the nearest tick.
+    #[arg(long = "keep", value_name = "[NAME=]FROM..TO", value_parser = keep)]
+    keeps: Vec<(Option<String>, KeepAll)>,
     /// Add what a sensor measures, worked out from the channel that records its output, as
     /// `<name>=<channel>:<output>=<reading>`: `I=VSENSE:100mV=1mA` for a current sensor that gives
     /// 100 mV for each mA. Where it gives something at 0, say what: `I=VSENSE:100mV=1mA,0=3mV`.
@@ -762,12 +814,22 @@ fn offset(s: &str) -> Result<(String, String), String> {
     Ok((name, time))
 }
 
-fn keep(s: &str) -> Result<Keep, String> {
-    let wrong = || format!("expected <name>=<from>..<to>, got {s:?}");
-    let (name, span) = s
-        .rsplit_once('=')
-        .filter(|(name, _)| !name.is_empty())
-        .ok_or_else(wrong)?;
+/// Refuses a sidecar given as it was before `--sidecar`.
+fn moved_to_sidecar(s: &str) -> Result<Infallible, String> {
+    let sidecar = words::quoted(s);
+    Err(format!(
+        "the sidecar goes after its option: --sidecar {sidecar}"
+    ))
+}
+
+/// A `--keep`: of the channel it names, or of all.
+fn keep(s: &str) -> Result<(Option<String>, KeepAll), String> {
+    let wrong = || format!("expected <from>..<to>, or <name>=<from>..<to>, got {s:?}");
+    let (name, span) = match s.rsplit_once('=') {
+        Some(("", _)) => return Err(wrong()),
+        Some((name, span)) => (Some(name.to_owned()), span),
+        None => (None, s),
+    };
     // A third dot would read as the point of a time below 1.
     if span.contains("...") {
         return Err(format!(
@@ -789,7 +851,25 @@ fn keep(s: &str) -> Result<Keep, String> {
     {
         return Err(format!("{span:?}: give both times a unit, or neither"));
     }
-    Ok((name.to_owned(), from, to))
+    Ok((name, (from, to)))
+}
+
+/// The `--keep`s `given`: those that name a channel, and the one of all the others.
+fn keeps(given: &[(Option<String>, KeepAll)]) -> anyhow::Result<(Vec<Keep>, KeepAll)> {
+    let named = |(name, (from, to)): &(Option<String>, KeepAll)| {
+        Some((name.clone()?, from.clone(), to.clone()))
+    };
+    let mut all = given.iter().filter(|(name, _)| name.is_none());
+    let keep_all = all.next().map(|(_, span)| span.clone()).unwrap_or_default();
+    if let Some((_, (from, to))) = all.next() {
+        anyhow::bail!(
+            "a second --keep without a channel's name, {}..{}: give one for the whole file, and \
+             <name>=<from>..<to> for a channel that differs",
+            from.as_deref().unwrap_or_default(),
+            to.as_deref().unwrap_or_default()
+        );
+    }
+    Ok((given.iter().filter_map(named).collect(), keep_all))
 }
 
 fn main() -> std::process::ExitCode {
@@ -861,7 +941,11 @@ fn execute(command: Command, max: usize) -> Result<()> {
             sidecar,
             output,
             check,
-        } => bundle::run(&recording, &sidecar, output.as_deref(), check),
+            ..
+        } => {
+            let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
+            bundle::run(&recording, &sidecar, output.as_deref(), check)
+        }
         Command::Annotations {
             command:
                 AnnotationsCommand::Check {
@@ -872,18 +956,27 @@ fn execute(command: Command, max: usize) -> Result<()> {
                     cite,
                     full,
                     persistence,
+                    ..
                 },
-        } => annotations::check_annotations(
-            &recording,
-            &sidecar,
-            json,
-            decode || full,
-            full,
-            &cite,
-            &persistence,
-            &mut std::io::stdout(),
-        ),
+        } => {
+            let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
+            annotations::check_annotations(
+                &recording,
+                &sidecar,
+                json,
+                decode || full,
+                full,
+                &cite,
+                &persistence,
+                &mut std::io::stdout(),
+            )
+        }
         Command::Decode(args) => decode::run(args),
+        Command::Decoders { name } => decoders::list(
+            &escapement_tickwave_decoders::recipe::registry(),
+            name.as_deref(),
+            &mut std::io::stdout().lock(),
+        ),
         Command::Render(args) => {
             render::run(&escapement_tickwave_decoders::recipe::registry(), args)
         }
@@ -1024,43 +1117,29 @@ mod tests {
     }
 
     #[test]
-    fn each_cite_takes_one_citation_so_the_paths_may_follow_it() {
+    fn each_cite_takes_one_citation_so_the_recording_may_follow_it() {
         let parsed = |args: &[&str]| {
             let all = [&["tickwave", "annotations", "check"], args].concat();
             match Cli::try_parse_from(all).map(|c| c.command) {
                 Ok(Command::Annotations {
                     command:
                         AnnotationsCommand::Check {
-                            recording,
-                            sidecar,
-                            cite,
-                            ..
+                            recording, cite, ..
                         },
-                }) => Some((recording, sidecar, cite)),
+                }) => Some((recording, cite)),
                 _ => None,
             }
         };
         let want = |cite: &[&str]| {
             Some((
                 PathBuf::from("r.tickwave"),
-                PathBuf::from("r.annotations.toml"),
                 cite.iter().map(|c| c.to_string()).collect::<Vec<_>>(),
             ))
         };
         let (one, two) = ("swd/transfer/100", "adi/dp-read/100");
+        assert_eq!(parsed(&["--cite", one, "r.tickwave"]), want(&[one]));
         assert_eq!(
-            parsed(&["--cite", one, "r.tickwave", "r.annotations.toml"]),
-            want(&[one])
-        );
-        assert_eq!(
-            parsed(&[
-                "r.tickwave",
-                "--cite",
-                one,
-                "r.annotations.toml",
-                "--cite",
-                two
-            ]),
+            parsed(&["--cite", one, "r.tickwave", "--cite", two]),
             want(&[one, two])
         );
     }
@@ -1099,7 +1178,10 @@ mod tests {
         assert_eq!(args.offsets, [text("A=B", "-5ns")]);
         assert_eq!(
             args.keeps,
-            [("A=B".to_owned(), Some("1ms".into()), Some("2ms".into()))]
+            [(
+                Some("A=B".to_owned()),
+                (Some("1ms".into()), Some("2ms".into()))
+            )]
         );
         assert_eq!(args.units, [text("A=B", "V")]);
         assert_eq!(args.meta, [text("url", "x?a=b")]);
@@ -1120,7 +1202,10 @@ mod tests {
 
     #[test]
     fn a_kept_span_has_two_dots_and_a_unit_on_both_ends_or_neither() {
-        let kept = |span: &str| merge_args(&[&format!("--keep=CLK={span}")]).map(|a| a.keeps);
+        let kept = |span: &str| {
+            let flags = ["CLK=", ""].map(|name| format!("--keep={name}{span}"));
+            merge_args(&flags.each_ref().map(String::as_str)).map(|a| a.keeps)
+        };
         for (span, from, to) in [
             ("1ms..2ms", Some("1ms"), Some("2ms")),
             ("1000..2000", Some("1000"), Some("2000")),
@@ -1129,8 +1214,10 @@ mod tests {
             ("7..", Some("7"), None),
             ("..2ms", None, Some("2ms")),
         ] {
-            let want = ("CLK".to_owned(), from.map(Into::into), to.map(Into::into));
-            assert_eq!(kept(span).unwrap(), [want], "{span}");
+            let want: KeepAll = (from.map(Into::into), to.map(Into::into));
+            let named = Some("CLK".to_owned());
+            let all = [(named, want.clone()), (None, want)];
+            assert_eq!(kept(span).unwrap(), all, "{span}");
         }
         for (span, why) in [
             ("1..2ms", "give both times a unit, or neither"),

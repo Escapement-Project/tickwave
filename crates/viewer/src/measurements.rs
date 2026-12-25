@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +14,7 @@ use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::view::spans::ChannelPlace;
 use escapement_tickwave_egui::view::{
     ChannelInfo, ChannelKind, ChannelStatistics, Error, Periods, Recording, Resolution,
-    statistics_names,
+    statistics_names, total_name,
 };
 use escapement_tickwave_egui::{Palette, Step, Viewer};
 
@@ -25,6 +26,9 @@ use crate::pairs::{EveryPair, PairSteps, Reads, Went};
 /// The most of the capture's height the panel takes; past it, its lines scroll.
 pub const MOST: f32 = 0.45;
 
+/// What it may take of that height where the plot's rows, at their least, leave it less.
+pub const LEAST: f32 = 0.25;
+
 #[derive(Default)]
 pub struct Measurements {
     pub open: bool,
@@ -32,6 +36,7 @@ pub struct Measurements {
     /// recording closes, so nothing moves under the reader as lines come and go.
     room: f32,
     cursor: Read<CursorAsk, CursorRead>,
+    totals: Read<TotalsAsk, TotalsRead>,
     /// The cursor rows hold their last figures until the next are in.
     following: bool,
     selection: Read<SelectionAsk, SelectionRead>,
@@ -126,6 +131,16 @@ struct CursorRead {
     between: Vec<Result<Periods, Error>>,
 }
 
+/// The charge or the energy from one cursor to the other of each trace that has one. It goes through
+/// every sample, so it has a read of its own, which the cursors' other figures don't wait for.
+#[derive(Clone, PartialEq)]
+struct TotalsAsk {
+    span: Range<i64>,
+    channels: Vec<usize>,
+}
+
+type TotalsRead = Vec<Result<ChannelStatistics, Error>>;
+
 /// The selection's readings: each digital row's edges in it, and the chosen one's periods.
 #[derive(Clone, PartialEq)]
 struct SelectionAsk {
@@ -150,7 +165,8 @@ enum Reading {
 
 /// What the panel reads of the capture as the frame draws it.
 pub struct Shown<'a> {
-    pub channels: &'a [ChannelInfo],
+    /// The recording's, under the names their rows show.
+    pub channels: Cow<'a, [ChannelInfo]>,
     /// Each channel's reading step, the ticks one tick of its source spans.
     pub steps: &'a [Ratio],
     /// The cursors' and the selection's reading step: the finest source's tick, as the web's
@@ -239,6 +255,16 @@ impl Measurements {
             && read.asked.as_ref().map(rows) == cursor.as_ref().map(rows);
         let name = "tickwave cursor measurements";
         (self.cursor).ask(ctx, viewer, (cursor, self.following), name, read_cursor);
+        let totals = (a.zip(b).filter(|_| self.open && !shown.moving)).map(|(a, b)| TotalsAsk {
+            span: a.min(b)..a.max(b),
+            channels: (shown.traces.iter().copied())
+                .filter(|&c| total_name(&shown.channels[c].unit).is_some())
+                .collect(),
+        });
+        let totals = totals.filter(|ask| !ask.channels.is_empty());
+        let name = "tickwave cursor totals";
+        self.totals
+            .ask(ctx, viewer, (totals, false), name, read_totals);
         let chosen = self.chosen(&digital);
         let selection = (shown.selection.clone())
             .filter(|_| self.open)
@@ -360,7 +386,10 @@ impl Measurements {
                 let channel = &shown.channels[asked.channels[i]];
                 let line = match rows.get(i) {
                     None => Some(Line(vec![words(channel.name.clone()), figures(WAITING)])),
-                    Some(row) => cursor_line(channel, row, asked.b.is_some()),
+                    Some(row) => {
+                        let total = self.total(shown, asked, i);
+                        cursor_line(channel, row, asked.b.is_some(), total)
+                    }
                 };
                 line.map(|l| l.text())
             }
@@ -456,6 +485,30 @@ impl Measurements {
         went
     }
 
+    /// The charge or the energy between the cursors of row `i`, and its name; None for a channel that
+    /// has neither, or with one cursor placed. "…" until read, and while a cursor is dragged.
+    fn total(&self, shown: &Shown, asked: &CursorAsk, i: usize) -> Option<(&'static str, String)> {
+        let c = asked.channels[i];
+        let channel = &shown.channels[c];
+        let (name, unit) = total_name(&channel.unit).filter(|_| asked.b.is_some())?;
+        let at = (self.totals.asked.as_ref())
+            .and_then(|asked| asked.channels.iter().position(|&asked| asked == c));
+        let read = at.and_then(|at| self.totals.answer.as_ref()?.get(at));
+        let figure = match read {
+            None if self.totals.problem.is_some() => NONE.into(),
+            None => WAITING.into(),
+            Some(Err(error)) => error.to_string(),
+            Some(Ok(s)) if s.measured.units == 0 => NONE.into(),
+            // A code step is no integral's resolution: its significant figures alone.
+            Some(Ok(s)) => {
+                let significant = channel.significant.map(u32::from);
+                format_value(s.integral(shown.timebase), None, unit, significant)
+                    .unwrap_or_else(|| NONE.into())
+            }
+        };
+        Some((name, figure))
+    }
+
     fn cells(&self, ui: &mut egui::Ui, palette: &Palette, shown: &Shown, i: usize) {
         let Some(asked) = &self.cursor.asked else {
             return;
@@ -466,6 +519,10 @@ impl Measurements {
             Some(Ok(Reading::Analog(values))) => {
                 for (name, value) in ["A", "B", "Δ"].iter().zip(values) {
                     let text = format!("{name}  {}", value.as_deref().unwrap_or(NONE));
+                    cell(ui, RichText::new(text).font(palette.figures.clone()), 198.0);
+                }
+                if let Some((name, total)) = self.total(shown, asked, i) {
+                    let text = format!("{name}  {total}");
                     cell(ui, RichText::new(text).font(palette.figures.clone()), 198.0);
                 }
                 if channel.unit.is_empty() {
@@ -546,8 +603,14 @@ fn statistics_line(
 }
 
 /// A cursor row as the web's readout gives its line: an analog channel's value at A, and at B and
-/// between them where B is placed; a digital channel's pulse at A, and no line where it has none.
-fn cursor_line(channel: &ChannelInfo, row: &Row, b: bool) -> Option<Line> {
+/// between them where B is placed, and its `total`; a digital channel's pulse at A, and no line where
+/// it has none.
+fn cursor_line(
+    channel: &ChannelInfo,
+    row: &Row,
+    b: bool,
+    total: Option<(&'static str, String)>,
+) -> Option<Line> {
     let figure = |v: &Option<String>| v.clone().unwrap_or_else(|| NONE.into());
     let mut parts = vec![words(channel.name.clone())];
     match row {
@@ -557,6 +620,9 @@ fn cursor_line(channel: &ChannelInfo, row: &Row, b: bool) -> Option<Line> {
                 parts.extend(item("B", figure(at_b)));
                 if at_a.is_some() && at_b.is_some() {
                     parts.extend(item("Δ", figure(delta)));
+                }
+                if let Some((name, total)) = total {
+                    parts.extend(item(name, total));
                 }
             }
             if channel.unit.is_empty() {
@@ -601,6 +667,12 @@ fn read_cursor(recording: &Recording, ask: &CursorAsk, cancel: &AtomicBool) -> C
     CursorRead { rows, between }
 }
 
+fn read_totals(recording: &Recording, ask: &TotalsAsk, cancel: &AtomicBool) -> TotalsRead {
+    (ask.channels.iter())
+        .map(|&c| recording.channel_statistics(c, ask.span.clone(), cancel))
+        .collect()
+}
+
 fn read_selection(recording: &Recording, ask: &SelectionAsk, cancel: &AtomicBool) -> SelectionRead {
     let span = &ask.span;
     let count = |c: usize| -> Result<(u64, usize), Error> {
@@ -615,9 +687,12 @@ fn read_selection(recording: &Recording, ask: &SelectionAsk, cancel: &AtomicBool
     };
     SelectionRead {
         counts: ask.digital.iter().map(|&c| count(c)).collect(),
-        periods: ask
-            .chosen
-            .map(|c| recording.periods(c, span.clone(), cancel)),
+        // A period that ends as the span does is in it, and a gap that starts there isn't.
+        periods: ask.chosen.map(|c| {
+            let mut p = recording.periods(c, span.start..span.end.saturating_add(1), cancel)?;
+            p.gaps.retain(|g| g.from < span.end);
+            Ok(p)
+        }),
     }
 }
 

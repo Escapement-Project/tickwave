@@ -888,6 +888,15 @@ pub fn export_files(dir: &Path) -> Result<Vec<ExportFile>, Error> {
     Ok(files)
 }
 
+/// Whether `input` starts as a file of an export does.
+pub(crate) fn is_export(input: &dyn Input) -> bool {
+    let mut magic = [0; MAGIC.len()];
+    input.size() >= magic.len() as u64 && {
+        input.read_at(0, &mut magic);
+        magic == *MAGIC
+    }
+}
+
 /// Reads the named channels, as `read` does, from the export's files already opened: each with
 /// the path errors show, named as `file_name` names it.
 pub fn read_files(

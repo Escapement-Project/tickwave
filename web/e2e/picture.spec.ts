@@ -10,7 +10,8 @@ type View = HTMLElement & { settled(): Promise<void>; tickAt(x: number): number 
 const settled = (view: Locator) => view.evaluate((v) => (v as View).settled());
 
 /** The picture the menu saves, how much larger it is than `canvas`, how many of its pixels differ
- * from `canvas` drawn over the viewer's background, and its first pixel. */
+ * from `canvas` drawn over the viewer's background, their last pixels together, and its first
+ * pixel. */
 async function saved(page: Page, view: Locator, canvas: string): Promise<{ png: Buffer; name: string; size: [number, number]; differ: number; corner: number[] }> {
   const [d] = await Promise.all([page.waitForEvent("download"), fromMenu(view, "toolbar", "Save a picture")]);
   const png = readFileSync((await d.path())!);
@@ -24,7 +25,7 @@ async function saved(page: Page, view: Locator, canvas: string): Promise<{ png: 
       await img.decode();
       const plot = v.shadowRoot!.querySelector<HTMLCanvasElement>(canvas)!;
       const pixels = (draw: (ctx: CanvasRenderingContext2D) => void) => {
-        const c = Object.assign(document.createElement("canvas"), { width: plot.width, height: plot.height });
+        const c = Object.assign(document.createElement("canvas"), { width: img.naturalWidth, height: img.naturalHeight });
         const ctx = c.getContext("2d")!;
         draw(ctx);
         return new Uint32Array(ctx.getImageData(0, 0, c.width, c.height).data.buffer);
@@ -33,7 +34,7 @@ async function saved(page: Page, view: Locator, canvas: string): Promise<{ png: 
       const want = pixels((ctx) => {
         ctx.fillStyle = getComputedStyle(v.shadowRoot!.querySelector(".viewer")!).backgroundColor;
         ctx.fillRect(0, 0, plot.width, plot.height);
-        ctx.drawImage(plot, 0, 0);
+        ctx.drawImage(plot, img.naturalWidth - plot.width, img.naturalHeight - plot.height);
       });
       return {
         size: [img.naturalWidth - plot.width, img.naturalHeight - plot.height] as [number, number],
@@ -79,4 +80,22 @@ test("a persistence view is saved as its fold stands", async ({ page }) => {
   const view = page.locator("#v");
   await settled(view);
   expect(await saved(page, view, ".persistence > canvas")).toMatchObject({ name: "persistence-analog.bundle.png", size: [0, 0], differ: 0 });
+});
+
+test("the room for the grips and a lane that holds no note stay out of the picture", async ({ page }) => {
+  await page.goto("/e2e/pages/view.html?open&shaping&src=fixtures/identify-swd.4k.tickwave");
+  const view = page.locator("#v");
+  await settled(view);
+  const height = () => view.locator(".plot > canvas").evaluate((c) => (c as HTMLCanvasElement).height);
+  const bare = await height();
+  await view.evaluate((v) => ((v as unknown as { annotationsText: string }).annotationsText = 'format = "tickwave-annotations/1"\n'));
+  await expect.poll(height).toBeGreaterThan(bare);
+  await settled(view);
+  const lane = (await height()) - bare;
+  const { size, differ } = await saved(page, view, ".plot > canvas");
+  const ratio = await page.evaluate(() => devicePixelRatio);
+  expect(size[0]).toBe(-14 * ratio);
+  expect(size[1]).toBeLessThan(-lane + 4 * ratio);
+  expect(size[1]).toBeGreaterThanOrEqual(-lane - 4 * ratio);
+  expect(differ).toBe(0);
 });

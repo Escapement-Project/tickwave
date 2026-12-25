@@ -356,6 +356,7 @@ pub fn convert(request: &str) -> Result<Converted, JsError> {
         units: r.units,
         offsets: r.offsets,
         keeps: r.keeps,
+        keep_all: Default::default(),
         keeps_begin_s: r.keeps_begin_s,
         derived: r.derived,
     };
@@ -463,6 +464,7 @@ pub fn merge(request: &str) -> Result<MergedFile, JsError> {
             .collect(),
         offsets: r.offsets,
         keeps: r.keeps,
+        keep_all: Default::default(),
         units: r.units,
         title: r.title.filter(|t| !t.is_empty()),
         meta: r.meta.into_iter().collect(),

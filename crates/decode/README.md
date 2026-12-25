@@ -21,9 +21,10 @@ Whatever reads the recording takes it over each item's span, as an inset takes a
 `Schema::heading` gives the label a view heads an item with, and `Schema::value_text` a field's
 value as a label writes it. A label may name a field of the item a link points to, which it shows
 once that item has closed: `Schema::heading_with` takes a lookup of the closed items. A time setting
-(`SettingDecl::time`) is given with its unit and binds to the nearest whole number of the timeline's
-ticks, which `Bound::time` reads; `Source::tick` says how long a tick is. A setting's `label` is the
-words a form names it by, while a recipe, a sidecar and a record give it by its name.
+(`SettingDecl::time`) is given with its unit and binds to the timeline's ticks: `Bound::time` reads
+the nearest whole number of them, or the fewest that last at least as long where the setting is
+declared so (`SettingDecl::at_least`). `Source::tick` says how long a tick is. A setting's `label`
+is the words a form names it by, while a recipe, a sidecar and a record give it by its name.
 
 A decoder implements one of three traits: `WireDecoder`, which reads its lines a frame at a time,
 `EdgeDecoder`, which is given every edge, or `StackedDecoder`, which is given another analysis's

@@ -490,6 +490,7 @@ fn a_bundled_sidecar_answers_for_its_annotations() {
     let (ok, _, err) = tickwave(&[
         "bundle",
         f.rec.to_str().unwrap(),
+        "--sidecar",
         f.sidecar(),
         "-o",
         bundled.to_str().unwrap(),
@@ -725,6 +726,7 @@ fn the_overlays_a_bundle_declares_share_rows_unless_asked_not_to() {
     let (ok, _, err) = tickwave(&[
         "bundle",
         fixtures.join("overlaid.tickwave").to_str().unwrap(),
+        "--sidecar",
         fixtures.join("overlaid.annotations.toml").to_str().unwrap(),
         "-o",
         bundle.to_str().unwrap(),

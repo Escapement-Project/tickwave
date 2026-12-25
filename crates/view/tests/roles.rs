@@ -322,14 +322,16 @@ fn a_hosts_sidecar_gives_its_own_roles_and_view() {
     let names: Vec<String> = rec.roles().unwrap().into_iter().map(|r| r.name).collect();
     assert_eq!(names, ["bus"]);
     assert_eq!(rec.paints(0..100).unwrap().len(), 1);
-    // A host's sidecar is checked whole, so one that paints with a role it doesn't declare is
-    // refused, saying so.
+    // An annotation painted with a role the sidecar doesn't declare paints nothing, and is named.
     let other = hand.replace("paint = \"bus\"", "paint = \"other\"");
-    let refused = open().with_sidecar(&other, &[] as &[Included<'_>]);
+    let rec = open().with_sidecar(&other, &[] as &[Included<'_>]).unwrap();
+    assert_eq!(rec.paints(0..100).unwrap(), []);
+    assert_eq!(rec.marker_count(), 1);
+    let named = rec.markers_left_out();
     assert!(
-        matches!(&refused, Err(escapement_tickwave_view::Error::Annotations(p)) if p.contains(r#"paint "other" names no role the sidecar declares"#)),
-        "{:?}",
-        refused.err()
+        named.len() == 1
+            && named[0].contains(r#"paint "other" names no role the sidecar declares"#),
+        "{named:?}"
     );
 }
 

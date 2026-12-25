@@ -7,7 +7,7 @@ use escapement_tickwave_decode::{
     AnalysisId, Factory, Host, InputSpec, Setting, Source, SourceError, Span, Tick, TickLength,
     Time, Window,
 };
-use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
@@ -467,6 +467,23 @@ pub fn uart_with(c: &Case, mode: &Mode) {
     ];
     let mut stack = Stack::new(mode);
     let (factory, on) = (uart::factory(), wires(c, 1, None));
+    stack.add(factory, on, &settings);
+    stack.run();
+}
+
+/// The analyses `i2c_with` adds.
+pub const I2C_STACK: usize = 1;
+
+pub fn i2c(c: &Case) {
+    i2c_with(c, &Mode::Plain)
+}
+
+/// I2C, passing over pulses as short as a case's steps, or none.
+pub fn i2c_with(c: &Case, mode: &Mode) {
+    let ns = |n: u8| Setting::Time(Time::ns(n.into()));
+    let settings = [("pulse", ns(c.setting % 16)), ("held", ns(c.setting))];
+    let mut stack = Stack::new(mode);
+    let (factory, on) = (i2c::factory(), wires(c, 2, None));
     stack.add(factory, on, &settings);
     stack.run();
 }

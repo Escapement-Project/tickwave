@@ -143,6 +143,8 @@ async function resolve(recording: URL, annotations: string | null, text: string 
     list = sidecar.annotations;
     declared = sidecar;
     decode = { analyses: sidecar.analyses ?? [], pending: sidecar.pending ?? [], generators: sidecar.generators ?? [] };
+    // Not spread into a call: there can be more than its arguments take.
+    for (const p of sidecar.problems ?? []) errors.push(p);
     notes = sidecar.notes ?? [];
   } else {
     list = read?.annotations ?? [];

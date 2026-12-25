@@ -193,7 +193,8 @@ A compaction renames a copy over the file, and Windows refuses that while the fi
 `reopen`, while the graph draws the answer it holds, moved to the window on screen. Meanwhile,
 whatever `Viewer::recording` reads of the file fails. A `reopen` that finds the file still being
 written returns `Error::Unfinished`, and a live viewer that was let go of reads the file again and
-carries on live.
+carries on live. Dropping a `Viewer` doesn't wait for a read under way, so call `release` first
+where the file must be closed.
 
 Queries run on a thread of their own. A newer query replaces one that hasn't started and cancels one
 that has, so only the newest answer is kept, and its arrival asks egui for a frame. Until the first
@@ -718,8 +719,10 @@ density a zoomed-out track draws, and the analyses a `Decode` runs on its worker
 
 `Decode::start` takes a recipe, the registry to bind it through, and a function that opens the
 recording. It returns at once, and a worker opens the recording, binds the recipe and runs the
-forward pass. `Decode::progress` says where that stands, or why the recipe didn't bind. Wait for a
-pass to end by `Reached::over`: one whose decoder was stopped never finishes.
+forward pass. `Decode::progress` says where that stands, or why the recording didn't open. Wait for a
+pass to end by `Reached::over`: one whose decoder was stopped never finishes. An analysis that doesn't
+bind is left out with those that read it, `Decode::left_out` says why, and the others decode.
+`Decode::recipe` keeps its table, so a sidecar written from it loses none.
 
 The pass keeps no items. It tallies each analysis's items as they close, each in its kind's row, and a track
 draws that tally zoomed out as a crowded lane draws its edges. In each row, a column where its items
@@ -767,11 +770,13 @@ keep the `ViewState`. A channel on a port that several drivers take turns on, su
 is drawn in the look of the role that drives each part of its analysis's items;
 `DecodedGraph::painted` names other channels. `DecodedGraph::panel` places the side panel beside the
 plot, or under it where the plot would be left too narrow. `Decode::release` and `Decode::reopen`
-let go of the file and open it again, as the viewer's do. `Decode::restart` opens the recording and
-binds the analyses again on the worker, as the reader has them, for an opener that now opens it
-otherwise, such as moved (`Recording::moved`). What the decode started with, the reader's analyses
-kept for "Use my settings", the window asked for and the `DecodeState` stay. The selection is read
-again as after a change of the decoders (below).
+let go of the file and open it again, as the viewer's do, and dropping a `Decode` waits for no read
+either. A read that fails is made again as a failed query is: three seconds later, or at once for
+another window. `Decode::failure` says why until one succeeds, and the tracks stay as they were.
+`Decode::restart` opens the recording and binds the analyses again on the worker, as the reader has
+them, for an opener that now opens it otherwise, such as moved (`Recording::moved`). What the decode
+started with, the reader's analyses kept for "Use my settings", the window asked for and the
+`DecodeState` stay. The selection is read again as after a change of the decoders (below).
 
 Nothing in the graph or the side panel adds a decoder, so place `Decode::menu` in a menu of your
 own, as the demo does in its top bar. It adds "Add decoder…" and "Use the recording's settings" to
@@ -824,20 +829,22 @@ The side panel holds the decode's results, in three tabs:
   to its B (`DecodedGraph::cursors`), or the selected session or other item of a summary kind, each
   offered while it exists. A span is decoded for the List alone, exactly, wherever the window is, on
   the decode's worker. The List says how far it has come, or that it waits for the pass to reach the
-  span's end, as nothing counts its items until then. A span of more than 150,000 items, every
-  analysis of its chain counted (`DecodeOptions::list_at_most`), isn't decoded: the List says about
-  how many it holds. Going back to the window, choosing another span or collapsing the panel lets
-  the span's decode go. Its Kinds button opens a list of the analysis's kinds, filtered as you type
-  and ranked as the web viewer's lists are, each ticked while the List shows it, and "marked only"
-  at its top, which shows the items their tracks mark alone: those decoding cut short, or that hold
-  a value it couldn't know. The button says how many are shown, as "Kinds: 3 of 12", as wide as the
-  widest it can say. A protocol's own errors, such as SWD's WAIT, are kinds of their own. A click
-  selects one. Its ⋯ menu's Copy the rows copies the rows shown as text: a line naming each column,
-  then a row a line, its start in milliseconds as a plain number, its kind where the List names it,
-  its label, and "!" where its track marks it, tab-separated, as the web viewer's List copies them.
+  span's end, as nothing counts its items until then. A span of more than 150,000 items, those of
+  every analysis of its chain and their parts counted (`DecodeOptions::list_at_most`), isn't
+  decoded: the List says about how many it holds. Going back to the window, choosing another span or
+  collapsing the panel lets the span's decode go. Its Kinds button opens a list of the analysis's
+  kinds, filtered as you type and ranked as the web viewer's lists are, each ticked while the List
+  shows it, and "marked only" at its top, which shows the items their tracks mark alone: those
+  decoding cut short, or that hold a value it couldn't know. The button says how many are shown, as
+  "Kinds: 3 of 12", as wide as the widest it can say. A protocol's own errors, such as SWD's WAIT,
+  are kinds of their own. A click selects one. Its ⋯ menu's Copy the rows copies the rows shown as
+  text: a line naming each column, then a row a line, its start in milliseconds as a plain number,
+  its kind where the List names it, its label, and "!" where its track marks it, tab-separated, as
+  the web viewer's List copies them.
 - **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
   analysis chosen from a dropdown where there are several: MEM-AP's reads give theirs, each read's
-  bytes in memory order, and so do a UART's bytes, in the order its line sent them. The
+  bytes in memory order, and so do a UART's bytes, in the order its line sent them, and an I2C bus's
+  data bytes, those written among those read. The
   characters of an item whose track marks it, or with a field at the name its declaration calls
   wrong (`FieldDecl::with_wrong`), are underlined in the attention ink, and their row marked with
   "!". Where the tracks count the window's items, the window is decoded for the Text alone once it

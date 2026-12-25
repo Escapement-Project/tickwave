@@ -7,6 +7,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { hold, holdable, letGo } from "./held-decode.ts";
 import { fromMenu, menuItems, pickerButton, pickerField, pickerOptions } from "./menus.ts";
 
 const VIEW = "/e2e/pages/view.html";
@@ -25,9 +26,12 @@ const UART = "fixtures/uart.tickwave";
 const SENT = { TX: ["hello from TX\\n", "\\tand a tab\\n"], RX: ["ok?go on\\n"] };
 /** The first start bit on its TX, which cites the first byte and the rate from there on. */
 const FIRST = 100_000;
+/** An I2C bus: a memory's text read once its place is written, from this START on. */
+const I2C = "fixtures/i2c.tickwave";
+const I2C_START = 100_000;
 const SITE = "/dist/site/";
 
-test.skip(![RECORD, LONG, UART, "dist/site/open.html"].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it, and the site built");
+test.skip(![RECORD, LONG, UART, I2C, "dist/site/open.html"].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it, and the site built");
 
 /** Opens a view, counting each `tickwave-recipe` it fires with its recipe. Its panel opens under
  * the plot, as these tests measure it. */
@@ -1185,6 +1189,26 @@ async function dragGrip(page: Page, view: Locator, label: string, y: number): Pr
   await page.mouse.move(g.x + g.width / 2, y, { steps: 6 });
 }
 
+test("Remove pressed again before the first press is answered removes that decoder alone: one tickwave-recipe, and nothing said", async ({ page }) => {
+  // The sidecar with ADIv5 and the sessions on its SWD.
+  const on = (id: string, decoder: string) => `\n[[decode]]\nid = "${id}"\ndecoder = "${decoder}"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n`;
+  const three = `${OPEN_SIDECAR}${on("adi", "adiv5")}${on("sessions", "swd-sessions")}`;
+  await page.route("**/fixtures/three.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: three }));
+  await holdable(page);
+  const view = await open(page, `src=fixtures/identify-swd.tickwave&annotations=fixtures/three.annotations.toml&window=${READ.start}%20${READ.end}`);
+  const ids = () => decoders(view).then((d) => d.map(([id]) => id));
+  await expect.poll(ids).toEqual(["wire", "adi", "sessions"]);
+  await hold(page);
+  await fromTrackMenu(view, "ADIv5", "Remove");
+  await fromTrackMenu(view, "ADIv5", "Remove");
+  await letGo(page);
+  await expect.poll(ids).not.toContain("adi");
+  await settled(view);
+  expect(await ids()).toEqual(["wire", "sessions"]);
+  expect(await page.evaluate(() => (window as unknown as { recipes: string[] }).recipes.length)).toBe(1);
+  await expect(view.locator('[part="notice"]')).toBeHidden();
+});
+
 test("a track's grip with nothing to move among, as the only decoder reading what it reads, shows dimmed and says why; a drag of it moves nothing and fires no tickwave-recipe", async ({ page }) => {
   const view = await open(page, `src=${SESSIONS}&window=${READ.start}%20${READ.end}`);
   await expect.poll(() => decoders(view)).toHaveLength(2);
@@ -1511,6 +1535,28 @@ for (const [width, height] of [
     await expect(view.locator('[part~="toolbar-menu-button"]')).toBeFocused();
   });
 }
+
+test("a decoder the page lacks is left out and named, and the others decode; on the Open page a change of one keeps the other's table in the sidecar as the file has it", async ({ page }) => {
+  const lacking = '\n# Beside the wires.\n[[decode]]\nid = "swo"\ndecoder = "itm"\nversion = 3   # a later one\ninputs = { transfers = { analysis = "wire" } }\nsettings = { ports = ["a", "b"], share = 0.250 }\n';
+  const wire = 'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
+  const sidecar = OPEN_SIDECAR.replace(wire, wire + lacking);
+  await page.route("**/fixtures/lacking.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
+  await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/lacking.annotations.toml`);
+  const view = page.locator("tickwave-view");
+  await page.waitForFunction(() => document.querySelector("tickwave-view") !== null && customElements.get("tickwave-view") !== undefined);
+  await settled(view);
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
+  await settled(view);
+  expect((await decoders(view)).map(([id]) => id)).toEqual(["wire"]);
+  await expect(view.locator(".notice")).toHaveText('decode "swo" does not bind: swo: no decoder itm of major version 3; this tickwave has no decoder of that name');
+  await edit(view, "SWD", { "Turnaround cycles": "2" });
+  const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
+  await expect.poll(handed).toBe(sidecar.replace(wire, `${wire}settings = { turnaround = 2 }\n`));
+  // The analysis it reads removed: the file refuses tables that would leave it reading none.
+  await fromTrackMenu(view, "SWD", "Remove");
+  await expect(page.locator("#edit-state")).toContainText('decode "swo": input "transfers": no [[decode]] table is "wire"');
+  expect(await handed()).toContain(lacking);
+});
 
 test("on the Open page a change in the dialog goes into the sidecar's text, which the view takes without binding again, and saved, opens the same", async ({ page }) => {
   expect(OPEN_SIDECAR).toContain("[[decode]]");
@@ -1992,4 +2038,13 @@ test("the preset of a UART's two directions adds a track for each, TX and RX, ea
     await view.locator(".panel").getByRole("combobox", { name: "Analysis", exact: true }).selectOption({ label: `UART ${c}` });
     await expect(lines).toHaveText(SENT[c]);
   }
+});
+
+test("I2C is added on the channels named SCL and SDA, and its transfer shows what was addressed and moved", async ({ page }) => {
+  const view = await open(page, `src=${I2C}`);
+  const form = await pickToAdd(view, "i2c", "I2C");
+  for (const c of ["SCL", "SDA"]) await expect(form.getByRole("combobox", { name: `I2C: ${c}`, exact: true })).toHaveValue(c);
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await settled(view);
+  await expect(await headingOf(view, `i2c/transfer/${I2C_START}`)).toHaveText("Write 0x50, 1 byte");
 });

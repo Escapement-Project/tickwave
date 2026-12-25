@@ -113,6 +113,19 @@ impl Source {
         }
     }
 
+    /// The spool file it keeps, which goes with the last that holds this source.
+    pub fn spool(&self) -> Option<&Path> {
+        match self {
+            Source::File(_) => None,
+            Source::Zipped(z) => match &z.data {
+                Entry::Stored { .. } => None,
+                Entry::Spooled(spool) => Some(spool.path()),
+            },
+            Source::Url(http) => http.whole(),
+            Source::Converted(c) => Some(c.spool.path()),
+        }
+    }
+
     /// Its bytes, opened afresh: a file's, or a zip's file's, in place or from its spool.
     pub fn bytes(&self) -> io::Result<Arc<dyn Bytes>> {
         match self {

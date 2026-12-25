@@ -9,7 +9,7 @@
 //!
 //! The bench crate's layout here (`declaration`, `edges`, `codes`, `marker`) is also what view's
 //! `synth` example and egui's demo write. The `seek_budget` example's SWD and cJTAG wires, and the
-//! decode and contract benches' cJTAG and UART, come from here too.
+//! decode and contract benches' cJTAG, UART and I2C, come from here too.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -853,6 +853,49 @@ pub fn jtag_wires(accesses: u64) -> ([Vec<i64>; 4], i64) {
         }
     }
     (edges, t + 100)
+}
+
+/// An I2C bus's SCL and SDA, pulled up at tick 1,000, on which a controller reads eight of a device's
+/// registers `reads` times: a write of the first one's number and, on a repeated START, a read of
+/// eight bytes. SCL is low and high for two `quarter`s each, and SDA changes half of one after SCL
+/// falls. Their edges, and the end, a clock after the last.
+pub fn i2c_wires(reads: u64, quarter: i64) -> ([Vec<i64>; 2], i64) {
+    let (mut scl, mut sda, mut high) = (vec![1_000], vec![1_000], true);
+    let mut put = |t: i64, to: bool| {
+        if high != to {
+            sda.push(t);
+            high = to;
+        }
+    };
+    let mut t = 1_000 + 4 * quarter;
+    for k in 0..reads {
+        let word = k.wrapping_mul(0x9E37_79B9_7F4A_7C15).to_be_bytes();
+        for (sends, more) in [
+            (&[0xA0, k as u8][..], true),
+            (&[&[0xA1], &word[..]].concat(), false),
+        ] {
+            put(t, false);
+            t += 2 * quarter;
+            scl.push(t);
+            for (n, &byte) in sends.iter().enumerate() {
+                // The last byte read isn't acknowledged.
+                let nack = !more && n + 1 == sends.len();
+                let bits = u16::from(byte) << 1 | u16::from(nack);
+                for bit in (0..9).rev() {
+                    put(t + quarter / 2, bits >> bit & 1 == 1);
+                    scl.extend([t + 2 * quarter, t + 4 * quarter]);
+                    t += 4 * quarter;
+                }
+            }
+            // Up for a repeated START, or down for a STOP.
+            put(t + quarter / 2, more);
+            scl.push(t + 2 * quarter);
+            t += 4 * quarter;
+        }
+        put(t, true);
+        t += 4 * quarter;
+    }
+    ([scl, sda], t)
 }
 
 impl Capture {

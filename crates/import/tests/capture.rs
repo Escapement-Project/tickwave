@@ -200,6 +200,7 @@ fn settings(a: &Asked) -> Settings {
         units: a.units.clone(),
         offsets: a.offsets.clone(),
         keeps: a.keeps.clone(),
+        keep_all: Default::default(),
         keeps_begin_s: None,
         derived: a.derived.clone(),
     }

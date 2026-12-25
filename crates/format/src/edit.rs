@@ -998,6 +998,9 @@ fn same_value(old: &Value, new: &Value) -> bool {
     match (old, new) {
         (Value::String(a), Value::String(b)) => a.value() == b.value(),
         (Value::Integer(a), Value::Integer(b)) => a.value() == b.value(),
+        (Value::Float(a), Value::Float(b)) => a.value() == b.value(),
+        // A decimal with no places comes back as a whole number.
+        (Value::Float(a), Value::Integer(b)) => *a.value() == *b.value() as f64,
         (Value::Boolean(a), Value::Boolean(b)) => a.value() == b.value(),
         (Value::Array(a), Value::Array(b)) => {
             a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| same_value(a, b))

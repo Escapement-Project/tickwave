@@ -9,6 +9,7 @@
 mod common;
 mod sent;
 
+use common::i2c_wire::{Bus, SCL, SDA};
 use common::uart_wire::{N81, Sender};
 use common::*;
 use escapement_tickwave_decode::recipe::{Entry, Recipe};
@@ -17,7 +18,7 @@ use escapement_tickwave_decode::{
     Keeping, Out, Setting, Span, Status, Stop, Tick, Time, Wire, WireDecoder, record,
 };
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_decoders::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
+use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
 use escapement_tickwave_format::decode_record;
 use escapement_tickwave_view::{Cache, Recording};
 use std::sync::Arc;
@@ -408,6 +409,57 @@ fn a_uarts_windows_and_checkpoints_give_what_its_pass_does() {
         ];
         vec![layer(uart::factory(), settings, None)]
     });
+}
+
+/// Transfers of 7 and 10-bit addresses, some with their clock held or cut short, and chatter here
+/// and there as a line changes or while it doesn't.
+fn i2c_wire(r: &mut fastrand::Rng) -> Wires {
+    let mut b = Bus::new(100, r.i64(10..200));
+    b.after = r.i64(0..2 * b.quarter);
+    for _ in 0..r.usize(1..8) {
+        b.start();
+        match r.u8(0..4) {
+            0 => b.bytes(&[0xF0 | r.u8(0..4) << 1, r.u8(..)]),
+            1 => b.bytes(&[0xF1 | r.u8(0..4) << 1]),
+            _ => b.byte(r.u8(..), r.bool()),
+        }
+        for _ in 0..r.usize(0..6) {
+            if r.u8(..) < 40 {
+                b.hold = r.i64(500..5_000);
+            }
+            b.byte(r.u8(..), r.u8(..) > 40);
+        }
+        if r.u8(..) < 60 {
+            (0..r.usize(1..9)).for_each(|_| b.bit(r.bool()));
+        }
+        if r.bool() {
+            b.stop();
+        }
+    }
+    for _ in 0..r.usize(0..12) {
+        let line = [SCL, SDA][r.usize(..2)];
+        let at = match r.bool() {
+            true => b.edges[line][r.usize(..b.edges[line].len())],
+            false => r.i64(1..b.at),
+        };
+        for k in 1..=r.i64(1..6) {
+            b.pulse(line, at + 8 * k, r.i64(0..8));
+        }
+    }
+    let w = b.wires(r.i64(1..500));
+    match r.bool() {
+        true => w,
+        false => perturb(r, w),
+    }
+}
+
+#[test]
+fn i2cs_windows_and_checkpoints_give_what_its_pass_does() {
+    let n = holds("I2C", 120, i2c_wire, |r| {
+        let settings = vec![("pulse", ns(r.u64(0..30))), ("held", ns(r.u64(100..2_000)))];
+        vec![layer(i2c::factory(), settings, None)]
+    });
+    assert!(n[0] > 2_000, "{n:?}");
 }
 
 /// ADIv5 on the decoder at `on`, whose transfers it reads, and MEM-AP on it.

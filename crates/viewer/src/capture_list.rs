@@ -28,9 +28,9 @@ use escapement_tickwave_import::merge;
 
 use crate::capture::Capture;
 use crate::capture_words::{
-    SELECT_FIRST, Unreadable, align_label, bad_time, capture_facts, channel_about, left_out,
-    merging_facts, merging_heading, meta_of, not_merged, recording_about, remove_label,
-    setting_time, stored, taken_problem, ticks_of, time_of, took,
+    SELECT_FIRST, Trimmed, Unreadable, align_label, bad_time, capture_facts, channel_about,
+    left_out, merging_facts, merging_heading, meta_of, not_merged, recording_about, remove_label,
+    setting_time, stored, taken_problem, ticks_of, time_of, took, trimmed,
 };
 use crate::carry::Kept;
 use crate::convert::{Converting, Progress};
@@ -182,6 +182,8 @@ pub struct Shaping {
     saving: Option<Saving>,
     /// The form for a channel worked out from the capture's.
     deriving: derive_form::Form,
+    /// The channel whose Name takes the focus as the list is next drawn.
+    naming: Option<usize>,
 }
 
 /// What was pressed in the list.
@@ -435,6 +437,7 @@ impl Shaping {
             last: None,
             saving: None,
             deriving: Default::default(),
+            naming: None,
         }
     }
 
@@ -532,6 +535,7 @@ impl Shaping {
             last: None,
             saving: None,
             deriving: Default::default(),
+            naming: None,
         }
     }
 
@@ -1206,18 +1210,35 @@ impl Shaping {
         self.write_times();
     }
 
+    /// How much of the capture Save writes, where a channel taken is trimmed.
+    fn trimmed(&self) -> Option<String> {
+        let shapes = self.shape.shaped();
+        let channels: Vec<Trimmed> = (self.rows.iter().filter(|r| r.take))
+            .filter_map(|r| {
+                let shape = shapes.iter().find(|s| s.channel == r.channel);
+                Some(Trimmed {
+                    data: self.spans.get(r.channel)?.clone()?,
+                    moved: shape.map_or(0, |s| s.by),
+                    keep: self.shape.keep(r.channel),
+                })
+            })
+            .collect();
+        trimmed(&channels, self.timebase)
+    }
+
     /// The bar under the toolbar: Save, Cancel in its place while it runs; Trim to the selection,
     /// which trims to the view's `selection`; then what the conversion found, the recording's size
-    /// and how long it took, and how each analog channel is stored, or while Save runs, how far it
-    /// has got. What was pressed.
+    /// and how long it took, or how much of it Save writes once a channel is trimmed, and how each
+    /// analog channel is stored, or while Save runs, how far it has got. What was pressed.
     pub fn bar(&mut self, ui: &mut egui::Ui, selection: Option<Range<i64>>) -> Option<Pressed> {
         let idle = self.saving.is_none();
         let place = match idle {
             true => Place::Save(&self.recording),
             false => Place::Cancel,
         };
+        let trimmed = self.trimmed();
         let line = match &self.saving {
-            None => Line::Facts(&self.took, &self.stored, None),
+            None => Line::Facts(trimmed.as_ref().unwrap_or(&self.took), &self.stored, None),
             Some(saving) if saving.copying => {
                 Line::Saving(format!("Saving {}", filename(&saving.destination)))
             }
@@ -1344,12 +1365,13 @@ impl Shaping {
         // A capture's rows, under no head; a merge's, each recording's under its head, in the
         // list's order.
         let rows = &mut self.rows;
+        let naming = self.naming.take().filter(|_| ui.is_enabled());
         let (mut take_times, mut take_align, mut remove) = (None, None, None);
         let (mut take_away, mut add) = (None, None);
         match &mut self.of {
             Of::Capture { .. } => {
                 for (r, row) in rows.iter_mut().enumerate() {
-                    match row_ui(ui, row, widths, height, palette, &mut taken) {
+                    match row_ui(ui, row, widths, height, palette, naming, &mut taken) {
                         Some(InRow::Times) => take_times = Some(r),
                         Some(InRow::Remove) => take_away = Some(r),
                         None => {}
@@ -1374,7 +1396,8 @@ impl Shaping {
                     remove = remove.or(removed.then_some(g));
                     for (r, row) in rows.iter_mut().enumerate() {
                         if row.input == Some(g)
-                            && row_ui(ui, row, widths, height, palette, &mut taken).is_some()
+                            && row_ui(ui, row, widths, height, palette, naming, &mut taken)
+                                .is_some()
                         {
                             take_times = Some(r);
                         }
@@ -1456,6 +1479,35 @@ impl Shaping {
             removed: remove,
             add,
         }
+    }
+
+    /// Whether the list has a row for `channel`.
+    pub fn lists(&self, channel: usize) -> bool {
+        self.rows.iter().any(|r| r.channel == channel)
+    }
+
+    /// Puts the reader in `channel`'s Name, as the list is next drawn.
+    pub fn rename(&mut self, channel: usize) {
+        self.naming = Some(channel);
+    }
+
+    /// Whether the form can work a sensor's reading out from `channel`.
+    pub fn reads(&self, channel: usize) -> bool {
+        self.reading_key(channel).is_some()
+    }
+
+    /// Opens the form for a sensor's reading from `channel`.
+    pub fn add_reading(&mut self, channel: usize) {
+        if let Some(key) = self.reading_key(channel) {
+            self.deriving.sensor(key);
+        }
+    }
+
+    fn reading_key(&self, channel: usize) -> Option<String> {
+        let row = self.rows.iter().find(|r| r.channel == channel)?;
+        let offered = self.choices();
+        let choice = (offered.into_iter()).find(|c| c.key == row.source && !c.added)?;
+        Some(choice.key)
     }
 
     /// The channels the form works from: the capture's analog ones, and the readings added, which
@@ -1659,7 +1711,7 @@ enum InRow {
 }
 
 /// A channel's row, `widths` its columns' and `height` tall, and its Time fields under it while
-/// open: a change of Take goes in `taken`. One worked out from others says its unit and has Remove
+/// open: a change of Take goes in `taken`, and its Name takes the focus where it is `naming`. One worked out from others says its unit and has Remove
 /// for Time: it lies where they do.
 fn row_ui(
     ui: &mut egui::Ui,
@@ -1667,6 +1719,7 @@ fn row_ui(
     widths: [f32; 5],
     height: f32,
     palette: &Palette,
+    naming: Option<usize>,
     taken: &mut Vec<(usize, bool)>,
 ) -> Option<InRow> {
     let mut removed = false;
@@ -1689,7 +1742,11 @@ fn row_ui(
         });
         cell(ui, widths[2], height, |ui| {
             let label = format!("Name for {}", row.source);
-            field(ui, &mut row.name, egui::vec2(widths[2], height), &label);
+            let name = field(ui, &mut row.name, egui::vec2(widths[2], height), &label);
+            if naming == Some(row.channel) {
+                take_whole(&name, &row.name);
+                name.scroll_to_me(None);
+            }
         });
         cell(ui, widths[3], height, |ui| {
             if row.derived.is_some() {
@@ -1825,9 +1882,22 @@ fn cell(ui: &mut egui::Ui, width: f32, height: f32, add: impl FnOnce(&mut egui::
 }
 
 /// A text field `size` large, named `label` for a screen reader.
-fn field(ui: &mut egui::Ui, text: &mut String, size: egui::Vec2, label: &str) {
+fn field(ui: &mut egui::Ui, text: &mut String, size: egui::Vec2, label: &str) -> egui::Response {
     let edit = ui.add_sized(size, egui::TextEdit::singleline(text));
     named(ui, &edit, label);
+    edit
+}
+
+/// Puts the reader in `edit` with all of its `text` selected.
+pub(crate) fn take_whole(edit: &egui::Response, text: &str) {
+    let all = egui::text::CCursorRange::two(
+        egui::text::CCursor::new(0),
+        egui::text::CCursor::new(text.chars().count()),
+    );
+    let mut state = egui::text_edit::TextEditState::load(&edit.ctx, edit.id).unwrap_or_default();
+    state.cursor.set_char_range(Some(all));
+    state.store(&edit.ctx, edit.id);
+    edit.request_focus();
 }
 
 /// `response`'s widget named `label` for a screen reader: the words of the label beside it, or

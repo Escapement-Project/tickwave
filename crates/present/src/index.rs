@@ -175,7 +175,7 @@ impl Index {
             self.read = store.items().range((from, Unbounded)).next().is_none();
         }
         if let Some((first, last)) = joined {
-            self.join(store, schema, &text, first, last);
+            self.join(store, schema, first, last);
         }
         budget - left
     }
@@ -320,14 +320,7 @@ impl Index {
     /// Joins the text again from the last line starting before `first`, which holds the byte
     /// before `first`'s and so a carriage return that may wait on them, until a line starts past
     /// `last` where one started before: from there the lines are as they were.
-    fn join(
-        &mut self,
-        store: &Store,
-        schema: &Schema,
-        text: &[(KindId, FieldId)],
-        first: Id,
-        last: Id,
-    ) {
+    fn join(&mut self, store: &Store, schema: &Schema, first: Id, last: Id) {
         let from = self
             .lines
             .partition_point(|l| l.at.0 < first)
@@ -339,13 +332,7 @@ impl Index {
         let mut after = self.lines.split_off(from);
         let aligned =
             |at: (Id, usize)| at.0 > last && after.binary_search_by(|l| l.at.cmp(&at)).is_ok();
-        let mut j = Joiner {
-            schema,
-            text,
-            lines: Vec::new(),
-            line: None,
-            cr: None,
-        };
+        let mut j = Joiner::new(schema);
         let to = if self.read { None } else { self.read_to };
         let items = store.items().range((Included(start), Unbounded));
         let mut resumed = None;
@@ -394,7 +381,7 @@ pub struct Meeting {
 /// before it dropped, and a line wraps at `LINE_AT_MOST` characters.
 struct Joiner<'a> {
     schema: &'a Schema,
-    text: &'a [(KindId, FieldId)],
+    text: Vec<(KindId, FieldId)>,
     lines: Vec<Line>,
     line: Option<Line>,
     /// A carriage return waiting on the next byte: dropped before a newline, unless its item's
@@ -412,7 +399,52 @@ struct Byte {
     doubted: bool,
 }
 
-impl Joiner<'_> {
+/// Items' text joined into the lines `Index::lines` holds, for a reader that keeps no store: it is
+/// given each item in the order of their ids, and gives each line once it ends.
+pub struct Lines<'a>(Joiner<'a>);
+
+impl<'a> Lines<'a> {
+    /// None where `schema` declares no kind's text.
+    pub fn of(schema: &'a Schema) -> Option<Self> {
+        let joiner = Joiner::new(schema);
+        (!joiner.text.is_empty()).then_some(Self(joiner))
+    }
+
+    /// Whether an item of `kind` holds text.
+    pub fn reads(&self, kind: KindId) -> bool {
+        self.0.text.iter().any(|(k, _)| *k == kind)
+    }
+
+    /// Takes the next item, and gives the lines it ends.
+    pub fn push(&mut self, item: &Item) -> Vec<Line> {
+        self.0.item(item, 0, &|_| false);
+        std::mem::take(&mut self.0.lines)
+    }
+
+    /// Where the line under way starts.
+    pub fn under_way(&self) -> Option<Tick> {
+        let cr = self.0.cr.as_ref().map(|b| b.start);
+        self.0.line.as_ref().map(|l| l.start).or(cr)
+    }
+
+    /// The last line, where the items end inside one.
+    pub fn finish(mut self) -> Vec<Line> {
+        self.0.finish();
+        self.0.lines
+    }
+}
+
+impl<'a> Joiner<'a> {
+    fn new(schema: &'a Schema) -> Self {
+        Self {
+            schema,
+            text: texts(schema),
+            lines: Vec::new(),
+            line: None,
+            cr: None,
+        }
+    }
+
     /// Takes `item`'s bytes past the first `skip`. Stops, and returns where, before starting a
     /// line where `aligned` holds.
     fn item(
@@ -864,19 +896,12 @@ mod tests {
     type Joined = (Tick, (Id, usize), String, Vec<Id>);
 
     fn joined(store: &Store, schema: &Schema) -> Vec<Joined> {
-        let text = texts(schema);
-        let mut j = Joiner {
-            schema,
-            text: &text,
-            lines: Vec::new(),
-            line: None,
-            cr: None,
-        };
+        let mut j = Lines::of(schema).unwrap();
+        let mut lines = vec![];
         for item in store.items().values() {
-            j.item(item, 0, &|_| false);
+            lines.extend(j.push(item));
         }
-        j.finish();
-        let lines = j.lines;
+        lines.extend(j.finish());
         (lines.into_iter())
             .map(|l| (l.start, l.at, l.text, l.doubted))
             .collect()

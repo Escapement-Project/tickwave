@@ -90,25 +90,26 @@ export interface CountAt {
 /** What a reader changes: an analysis's settings, analyses added as `[[decode]]` tables or as a
  * preset's stack on the recording's channels, an analysis removed with whatever reads it, an
  * analysis's wire port put on another channel, or on none, or an analysis moved among its
- * siblings. */
+ * siblings. Each names its analysis by its id: a change sent before the page has heard of another
+ * would find another analysis at its place. */
 export type Change =
-  | { readonly settings: { readonly analysis: number; readonly values: Readonly<Record<string, unknown>> } }
+  | { readonly settings: { readonly analysis: string; readonly values: Readonly<Record<string, unknown>> } }
   | { readonly add: readonly Analysis[] }
   | { readonly preset: string }
-  | { readonly remove: number }
-  | { readonly input: { readonly analysis: number; readonly port: string; readonly channel: string | null } }
+  | { readonly remove: string }
+  | { readonly input: { readonly analysis: string; readonly port: string; readonly channel: string | null } }
   /** The analysis's ports and settings as its form gives them, made at once: a port by name on a
    * channel, or on none where null; a setting by name, typed or not, as `settings` takes it. */
   | {
       readonly edit: {
-        readonly analysis: number;
+        readonly analysis: string;
         readonly inputs: Readonly<Record<string, string | null>>;
         readonly values: Readonly<Record<string, unknown>>;
       };
     }
   /** The analysis moved to place `to` among its siblings, with everything stacked on it: nothing
    * decodes again. */
-  | { readonly move: { readonly analysis: number; readonly to: number } };
+  | { readonly move: { readonly analysis: string; readonly to: number } };
 
 /** What a view shaping a capture does to one channel, by its name in the recording: its move in
  * whole axis ticks, and the span of its own data it keeps, from and to in whole axis ticks before
@@ -184,11 +185,11 @@ export type DecodeRequest =
    * that go. Answers `SpanListed` once the span is decoded, holds more items than are decoded for
    * a tab, or is let go; the progress pushes say how far it is meanwhile. */
   | { id: number; op: "listSpan"; key: string; text: boolean; analysis: number; span: readonly [number, number] | null }
-  /** Finds what `typed` spells among analysis `analysis`'s items, over axis ticks [a, b) or, with
-   * null, the whole capture, in place of what the session looked for before: whether it looks for
-   * anything, as it doesn't for text of no word. The progress pushes say how it goes on (`Finding`),
+  /** Finds what `typed` spells among the items of analysis `analysis`, by its id, over axis ticks
+   * [a, b) or, with null, the whole capture, in place of what the session looked for before: whether
+   * it looks for anything, as it doesn't for text of no word or an analysis no longer held. The progress pushes say how it goes on (`Finding`),
    * with any change of the decode too, which has it start over. */
-  | { id: number; op: "find"; key: string; analysis: number; span: readonly [number, number] | null; typed: string }
+  | { id: number; op: "find"; key: string; analysis: string; span: readonly [number, number] | null; typed: string }
   /** Rows [a, b) of what the find has found so far, its kinds `hidden` left out, or only those
    * holding a condition, and the row of `item` where it found it: `FoundPage`, or null where there is
    * no find. */
@@ -213,7 +214,8 @@ export type DecodeRequest =
   /** With `on`, every analysis takes the recording's settings again, as the tables bound it, the
    * reader's kept; without, the reader's back: `Analyses`. */
   | { id: number; op: "useRecordingAll"; key: string; on: boolean }
-  /** Answers `Analyses`, the analyses as bound again; a change refused says why in `refused`. */
+  /** Answers `Analyses`, the analyses as bound again; a change refused says why in `refused`. Null,
+   * and nothing changed, where the decode no longer holds the analysis the change is of. */
   | { id: number; op: "change"; key: string; change: Change }
   /** Reads the recording with each channel named moved and trimmed, in place of the shape it had,
    * and binds the analyses as the reader has them afresh over it: `Analyses`, or an error saying why
@@ -269,9 +271,13 @@ export type DecodePush =
   | { push: "decoders"; key: string; analyses: Analyses }
   /** Window `gen` again, when what it draws changed after its answer. */
   | { push: "window"; key: string; gen: number; lanes: LaneAnswer[] }
-  /** A pass stopped: a read failed. The next request tries the read again. A fold stopped by a
-   * read is told so under its own key, and folds no more. */
-  | { push: "failed"; key: string; name: string; message: string }
+  /** The decode, a bind still out among them, or a fold, under its own key, can't go on. `again`: a
+   * read failed, and is made again until it lands (`recovered`), a request that waits for it
+   * meanwhile unanswered. Otherwise nothing steps the decode until the next request, and the fold
+   * folds no more. */
+  | { push: "failed"; key: string; name: string; message: string; again: boolean }
+  /** Every read `failed` told of with `again` has landed since, or is wanted no more. */
+  | { push: "recovered"; key: string }
   /** Fold `key`'s image as it grows, at most every 100 ms and once when it can go no further: its
    * grid's pixels shaded, transferred, null for a grid of none; and where it stands. */
   | ({ push: "persisted"; key: string; bitmap: ImageBitmap | null } & PersistState);
@@ -414,6 +420,8 @@ export interface Analyses {
   readonly painted: readonly (readonly [string, number])[];
   /** The decode record: read, ignored and why, or none. */
   readonly record: "read" | { readonly ignored: string } | null;
+  /** Why each analysis of `tables` that doesn't bind was left out, as `annotations check` names it. */
+  readonly leftOut: readonly string[];
   /** Why the last change was refused. */
   readonly refused: string | null;
   /** Where it refused a value a form gave a setting, which: the table's place among those the
@@ -582,6 +590,10 @@ export interface LaneAnswer {
   readonly deriving: boolean;
   /** The window was too far from a checkpoint to derive. */
   readonly skipped: boolean;
+  /** Where its pass must settle before the window, skipped ahead of it, is worth asking for again.
+   * Null where nothing waits, and of an analysis stacked on another, whose window derives with
+   * that one's. */
+  readonly waits: number | null;
   readonly density?: { readonly rows: readonly DensityRow[] };
   readonly items?: readonly ItemAnswer[];
   /** [role, start, end] */

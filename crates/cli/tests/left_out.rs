@@ -65,6 +65,7 @@ fn every_command_takes_a_note_on_a_derived_channel() {
         "annotations",
         "check",
         "r.tickwave",
+        "--sidecar",
         "r.annotations.toml",
         "--json",
     ]);
@@ -73,6 +74,7 @@ fn every_command_takes_a_note_on_a_derived_channel() {
     ran(&[
         "bundle",
         "r.tickwave",
+        "--sidecar",
         "r.annotations.toml",
         "-o",
         "b.tickwave",
@@ -98,20 +100,41 @@ fn bundle_names_the_annotations_it_replaces() {
     sidecar(dir, "one.toml", &id, &notes(&["a", "b", "c"]));
     let (ok, _, said) = run(
         dir,
-        &["bundle", "r.tickwave", "one.toml", "-o", "1.tickwave"],
+        &[
+            "bundle",
+            "r.tickwave",
+            "--sidecar",
+            "one.toml",
+            "-o",
+            "1.tickwave",
+        ],
     );
     assert!(ok, "{said}");
     assert!(said.contains("doesn't: verge/"), "{said}");
     sidecar(dir, "two.toml", &id, &notes(&["b", "d"]));
     let (ok, _, said) = run(
         dir,
-        &["bundle", "1.tickwave", "two.toml", "-o", "2.tickwave"],
+        &[
+            "bundle",
+            "1.tickwave",
+            "--sidecar",
+            "two.toml",
+            "-o",
+            "2.tickwave",
+        ],
     );
     assert!(ok, "{said}");
     assert!(said.contains("two.toml doesn't: a, c\n"), "{said}");
     let (ok, _, said) = run(
         dir,
-        &["bundle", "2.tickwave", "two.toml", "-o", "3.tickwave"],
+        &[
+            "bundle",
+            "2.tickwave",
+            "--sidecar",
+            "two.toml",
+            "-o",
+            "3.tickwave",
+        ],
     );
     assert!(ok && !said.contains("left out"), "{said}");
     // More than a line holds.
@@ -121,13 +144,27 @@ fn bundle_names_the_annotations_it_replaces() {
     assert!(
         run(
             dir,
-            &["bundle", "r.tickwave", "many.toml", "-o", "4.tickwave"]
+            &[
+                "bundle",
+                "r.tickwave",
+                "--sidecar",
+                "many.toml",
+                "-o",
+                "4.tickwave"
+            ]
         )
         .0
     );
     let (_, _, said) = run(
         dir,
-        &["bundle", "4.tickwave", "two.toml", "-o", "5.tickwave"],
+        &[
+            "bundle",
+            "4.tickwave",
+            "--sidecar",
+            "two.toml",
+            "-o",
+            "5.tickwave",
+        ],
     );
     assert!(
         said.contains("doesn't: n0, n1, n2, n3, n4, n5, n6, n7 and 4 more\n"),
@@ -153,6 +190,7 @@ fn repair_and_recut_name_the_hand_written_notes_a_cut_off_recording_bundled() {
             &[
                 "bundle",
                 "r.tickwave",
+                "--sidecar",
                 "r.annotations.toml",
                 "-o",
                 "b.tickwave"

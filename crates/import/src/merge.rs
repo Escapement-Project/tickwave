@@ -38,7 +38,9 @@ use serde_json::Value;
 
 use crate::convert::{Pass, Progress, Step, counted_by, stopped, total};
 use crate::recording::{Check, Opened};
-use crate::shape::{self, AnalogCut, Keep, Span, bare_ticks, check_time, exact, off_grid, rounded};
+use crate::shape::{
+    self, AnalogCut, Keep, KeepAll, Span, bare_ticks, check_time, exact, off_grid, rounded,
+};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -390,6 +392,8 @@ pub struct Settings {
     pub offsets: Vec<(String, String)>,
     /// Output channels to keep part of, by name, each end in the channel's own input time.
     pub keeps: Vec<Keep>,
+    /// The part to keep of every channel `keeps` leaves out, each end in its own input's time.
+    pub keep_all: KeepAll,
     /// Analog output channels' units, by name.
     pub units: Vec<(String, String)>,
     pub title: Option<String>,
@@ -411,6 +415,7 @@ impl Default for Settings {
             inputs: Vec::new(),
             offsets: Vec::new(),
             keeps: Vec::new(),
+            keep_all: KeepAll::default(),
             units: Vec::new(),
             title: None,
             meta: BTreeMap::new(),
@@ -1455,6 +1460,22 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
         offsets[c] = Some(on_grid(name, time, source_rate, "source")?);
     }
     let mut keeps = vec![None; chosen.len()];
+    let span = |c: usize, from: &Option<String>, to: &Option<String>| -> Result<_, Error> {
+        let tb = inputs[chosen[c].0].recording.timebase;
+        let tick = |time: &Option<String>| {
+            time.as_deref()
+                .map(|t| exact(t, tb).and_then(|e| rounded(t, &e)))
+                .transpose()
+                .map_err(|problem| Error::Time {
+                    name: chosen[c].2.clone(),
+                    problem,
+                })
+        };
+        Ok(Some(Span {
+            from: tick(from)?,
+            to: tick(to)?,
+        }))
+    };
     for (name, from, to) in &settings.keeps {
         let c = find("a keep", name)?;
         if keeps[c].is_some() {
@@ -1463,20 +1484,13 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
                 name: name.clone(),
             });
         }
-        let tb = inputs[chosen[c].0].recording.timebase;
-        let tick = |time: &Option<String>| {
-            time.as_deref()
-                .map(|t| exact(t, tb).and_then(|e| rounded(t, &e)))
-                .transpose()
-                .map_err(|problem| Error::Time {
-                    name: name.clone(),
-                    problem,
-                })
-        };
-        keeps[c] = Some(Span {
-            from: tick(from)?,
-            to: tick(to)?,
-        });
+        keeps[c] = span(c, from, to)?;
+    }
+    let (from, to) = &settings.keep_all;
+    if from.is_some() || to.is_some() {
+        for (c, keep) in keeps.iter_mut().enumerate().filter(|(_, k)| k.is_none()) {
+            *keep = span(c, from, to)?;
+        }
     }
     let mut units = vec![None; chosen.len()];
     for (name, unit) in &settings.units {
@@ -2605,15 +2619,9 @@ fn carried(
                 }
                 a.insert("channels".into(), channels.into());
                 a.insert("start".into(), (start as i64).into());
-                match end {
-                    Some(e) => {
-                        let e = e.min(i128::from(layout.length));
-                        a.insert("end".into(), (e as i64).into());
-                    }
-                    // A point's may be null.
-                    None => {
-                        a.remove("end");
-                    }
+                if let Some(e) = end {
+                    let e = e.min(i128::from(layout.length));
+                    a.insert("end".into(), (e as i64).into());
                 }
                 if let Some(Value::Object(m)) = a.get_mut("measure") {
                     match m

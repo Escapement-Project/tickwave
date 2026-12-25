@@ -209,8 +209,9 @@ fn the_readouts_lines_on_energy() {
         // 3,297 and 3,291 mV. 1,250,950 and 1,500,900 nA read to four figures, 1 µA, and so does
         // what lies between them. P states no figures, so it reads to its step.
         analog(&v, a.0 as f64 * 1e-3, b.0 as f64 * 1e-3, "−6\u{a0}mV"),
-        analog(&i, a.1 as f64 * 1e-9, b.1 as f64 * 1e-9, "250\u{a0}µA"),
-        analog(&p, power(a), power(b), "815.079750\u{a0}µW"),
+        // From A to B: 1.2506 mA over 500 µs, and 4.122 mW.
+        analog(&i, a.1 as f64 * 1e-9, b.1 as f64 * 1e-9, "250\u{a0}µA") + " charge 625.3\u{a0}nC",
+        analog(&p, power(a), power(b), "815.079750\u{a0}µW") + " energy 2.061\u{a0}µJ",
         "range low at least 5.00000\u{a0}ms".into(),
         "under_range low at least 3.12500\u{a0}ms".into(),
         // From the second edge of its pulse at tick 0.
@@ -308,8 +309,60 @@ fn the_panel_keeps_its_room_as_lines_go() {
     assert_eq!(foot(&nodes), measured);
 }
 
-/// The panel's lines take no more than `MOST` of the room under the toolbar, and scroll past
-/// it: energy's fifteen lines in a short window.
+/// The panel leaves the plot the least height its rows take, so that none goes out of sight, up to
+/// `MOST` of the view.
+#[test]
+fn the_panel_leaves_the_plots_rows_in_sight() {
+    let room = |height: f32| {
+        let mut capture = Scene::energy(egui::vec2(1400.0, height));
+        capture.measurements.open = true;
+        capture.cursors.place_at(48_000);
+        capture.cursors.place_at(96_000);
+        capture.state.selection = Some(0..96_000);
+        assert_eq!(capture.settled().len(), 16);
+        capture.drawn(vec![]);
+        (
+            capture.measurements_most(height),
+            height - capture.plot_least,
+        )
+    };
+    let (most, left) = room(900.0);
+    assert!(left < MOST * 900.0, "{left}");
+    assert_eq!(most, left);
+    let (most, left) = room(2000.0);
+    assert!(left > most, "{left}");
+    assert_eq!(most, MOST * 2000.0);
+}
+
+/// In the app's own type and spacing the plot's axis, its last row, shows whole above the panel.
+#[test]
+fn the_panel_cuts_nothing_off_the_plots_axis() {
+    let size = egui::vec2(1400.0, 900.0);
+    let mut capture = Scene::desktop(fixture("energy.tickwave"), None, size);
+    capture.measurements.open = true;
+    capture.cursors.place_at(48_000);
+    capture.cursors.place_at(96_000);
+    capture.state.selection = Some(0..96_000);
+    for _ in 0..4 {
+        capture.settled();
+    }
+    let output = capture.frame(vec![]);
+    let mut labels = 0;
+    for s in &output.shapes {
+        if let egui::Shape::Text(t) = &s.shape
+            && t.galley.text().ends_with("\u{a0}ms")
+        {
+            let label = t.visual_bounding_rect();
+            assert!(s.clip_rect.contains_rect(label), "{label:?} is cut off");
+            labels += 1;
+        }
+    }
+    assert!(labels > 10, "{labels}");
+    output.drop_without_applying_deltas();
+}
+
+/// In a window too short for the plot's rows and the panel, its lines take `LEAST` of the room
+/// under the toolbar, and scroll past it: energy's fifteen lines.
 #[test]
 fn the_panel_takes_at_most_its_share_of_the_window() {
     let size = egui::vec2(1400.0, 500.0);
@@ -328,9 +381,9 @@ fn the_panel_takes_at_most_its_share_of_the_window() {
     })
     .drop_without_applying_deltas();
     let room = capture.measurements.height(0.0, f32::INFINITY);
-    assert!(15.0 * line > size.y * MOST, "the lines fit: {line}");
-    assert!(room <= size.y * MOST, "{room}");
-    assert!(room > size.y * MOST - 2.0 * line, "{room}");
+    assert!(15.0 * line > size.y * LEAST, "the lines fit: {line}");
+    assert!(room <= size.y * LEAST, "{room}");
+    assert!(room > size.y * LEAST - 2.0 * line, "{room}");
     // In a shorter window it takes no more than its share of that: from its first line, V's
     // cells, to the cursor row's Clear.
     let size = egui::vec2(1400.0, 380.0);
@@ -341,7 +394,7 @@ fn the_panel_takes_at_most_its_share_of_the_window() {
         .map(|(_, r)| r.top())
         .fold(f32::NEG_INFINITY, f32::max);
     let panel = at(&nodes, "Clear").top() - first;
-    assert!(panel <= size.y * MOST, "{panel}");
+    assert!(panel <= size.y * LEAST, "{panel}");
 }
 
 /// The periods menu starts on the first lane, and choosing another gives its periods: SWDIO's
@@ -534,7 +587,7 @@ fn each_readout_line_is_a_live_region() {
 /// Over a span holding a gap, the readout says so beside the lane's edges, its periods and its
 /// periods from A to B: middle-gap's A, a 10 µs clock from 400 µs not known from 600 to
 /// 700 µs, holds 20 edges from 500 µs to the gap and 39 from 705 µs to 900 µs, and 9 periods
-/// before the gap and 18 after, or 19 with the one that ends on cursor B.
+/// before the gap and 19 after, with the one that ends on cursor B and as the selection does.
 #[test]
 fn a_gap_in_the_span_is_said() {
     let mut capture = Scene::measured(
@@ -557,7 +610,7 @@ fn a_gap_in_the_span_is_said() {
             "B from A to B fewer than two rising edges".into(),
             "Selection 500.000\u{a0}µs to 900.000\u{a0}µs Δt 400.000\u{a0}µs".into(),
             "A 59 edges, 1 gap in span B 0 edges".into(),
-            format!("Periods of A {}", a(27)),
+            format!("Periods of A {}", a(28)),
         ]
     );
     // Cursors on two rises ten periods apart, then one with B where the gap starts: it isn't

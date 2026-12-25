@@ -6,7 +6,7 @@ use escapement_tickwave_egui::Progress;
 use super::*;
 use crate::capture::annotating::REFUSED_LEAD;
 
-/// A sidecar with three problems opens the capture without it, and lists them under the
+/// A sidecar with three problems opens the capture with the rest of it, and lists them under the
 /// toolbar from the first frame, under the web's lead, a line each, in place of the toolbar's
 /// one-line notice. Close puts the box away.
 #[test]
@@ -33,6 +33,11 @@ end = 376700000
 [[annotation]]
 id = "late"
 start = 999999999999
+
+[[annotation]]
+id = "kept"
+start = 376900000
+kind = "mark"
 "#
         ),
     )
@@ -40,6 +45,11 @@ start = 999999999999
     // The desktop face, whose Close is taller than the lead: the box cut its list off in it.
     let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
     assert_eq!(capture.failure(), None, "no toolbar notice");
+    let shown = capture.viewer.recording(|r| {
+        r.load_markers().unwrap();
+        r.marker_count()
+    });
+    assert_eq!(shown, 1, "the one that holds");
     let nodes = capture.whole(vec![]);
     let labels = heard(&nodes);
     let lead = (labels.iter())
@@ -95,10 +105,10 @@ start = 999999999999
     );
 }
 
-/// A sidecar opened over the capture shown that has problems isn't opened: the capture keeps
-/// its own annotations, and its box lists the other's problems under "The sidecar has
+/// A sidecar opened over the capture shown that isn't this recording's isn't opened: the capture
+/// keeps its own annotations, and its box lists the other's problems under "The sidecar has
 /// problems, so it wasn't opened:", a line each, in place of a one-line error. Close puts the
-/// box away. A sidecar that opens takes the capture's place.
+/// box away. A sidecar that opens takes the capture's place, one that lists problems too.
 #[test]
 fn a_sidecar_with_problems_opened_over_a_capture_is_listed_and_not_opened() {
     if !generated("identify-swd.swd.jsonl") {
@@ -110,7 +120,7 @@ fn a_sidecar_with_problems_opened_over_a_capture_is_listed_and_not_opened() {
         &sidecar,
         format!(
             r#"format = "tickwave-annotations/1"
-recording_id = "{CONTENT}"
+recording_id = "blake3:{}"
 
 [[annotation]]
 id = "nowhere"
@@ -125,7 +135,8 @@ end = 376700000
 [[annotation]]
 id = "late"
 start = 999999999999
-"#
+"#,
+            "ab".repeat(32)
         ),
     )
     .unwrap();
@@ -136,6 +147,20 @@ start = 999999999999
     shown.catalogued();
     let mut good = Capture::open(&ctx, recording.clone(), Some(own.clone())).unwrap();
     assert!(!shown.refuse_sidecar(&mut good), "one that opens");
+    let some = dir.path().join("some.annotations.toml");
+    let text = fs::read_to_string(&sidecar).unwrap();
+    fs::write(
+        &some,
+        text.replace(&format!("blake3:{}", "ab".repeat(32)), CONTENT),
+    )
+    .unwrap();
+    let mut with_some = Capture::open(&ctx, recording.clone(), Some(some.clone())).unwrap();
+    assert!(!shown.refuse_sidecar(&mut with_some), "one with problems");
+    assert_eq!(with_some.sidecar_path(), Some(some.as_path()));
+    assert!(
+        with_some.annotation_failure().is_some(),
+        "and it lists them"
+    );
     let mut opened = Capture::open(&ctx, recording, Some(sidecar)).unwrap();
     assert!(shown.refuse_sidecar(&mut opened));
     let nodes = shown.whole(vec![]);

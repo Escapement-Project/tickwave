@@ -1318,12 +1318,15 @@ export class Plot {
     return (this.view.end - this.view.start) / Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr));
   }
 
-  /** The plot as it stands over `colours` (`onColours`), without what the pointer adds to it. */
+  /** The plot as it stands over `colours` (`onColours`), without what the pointer adds to it, the
+   * room kept for the view's grips, and a lane that shows no note. */
   picture(colours: readonly string[]): HTMLCanvasElement {
     const { hoverRow, hoverNote, pulseMark, trackControls } = this;
     Object.assign(this, { hoverRow: null, hoverNote: null, pulseMark: null, trackControls: new Map() });
     this.drawNow();
-    const picture = onColours(this.canvas, colours);
+    const l = this.layout;
+    const bare = l && l.laneHeight > 0 && this.#notes.length === 0 ? l.laneTop + l.laneHeight : 0;
+    const picture = onColours(this.canvas, colours, Math.round(this.grip * this.#dpr), Math.round(bare * this.#dpr));
     Object.assign(this, { hoverRow, hoverNote, pulseMark, trackControls });
     this.drawNow();
     return picture;

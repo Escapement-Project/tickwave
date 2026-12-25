@@ -91,7 +91,7 @@ fn the_editor_on_a_shaped_capture_holds_its_notes() {
     });
     let nodes = quiet(&mut app, &ctx);
     assert!(nodes.iter().any(|(l, _)| l == HELD), "{nodes:?}");
-    for gone in ["Save sidecar", "Save a copy", "Discard changes…"] {
+    for gone in ["Save", "Discard changes…"] {
         assert!(!nodes.iter().any(|(l, _)| l == gone), "{gone}");
     }
     assert!(!capture(&mut app).unsaved(), "no notes yet");
@@ -523,8 +523,45 @@ fn save_writes_one_file_with_the_notes_in_it() {
     assert!(capture(&mut app).stage.shaping().is_some(), "no ask");
 }
 
+/// Notes saved in the recording Save wrote are notes the capture hasn't: Shape again asks before it
+/// leaves them. Saved again, the recording has the capture's own.
+#[test]
+fn notes_saved_since_are_asked_about_as_the_capture_is_shaped_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("x.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+    edit(&mut app, &ctx, note(0, "first", (100, 200), &[]));
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    edit(&mut app, &ctx, note(1, "second", (5000, 6000), &[]));
+    press(&mut app, &ctx, "Edit");
+    press(&mut app, &ctx, "Save");
+    until_drawn(&mut app, &ctx, "Saved x.tickwave");
+    assert!(!capture(&mut app).unsaved());
+    let held = |app: &mut App| {
+        press(app, &ctx, "Annotations");
+        ["first", "second"].map(|note| says(app, &ctx, note))
+    };
+    let mut other = super::adding::showing(&ctx, &to);
+    assert_eq!(held(&mut other), [true, true]);
+
+    press(&mut app, &ctx, "Shape again");
+    assert!(says(&mut app, &ctx, LEAVE_ON_SHAPE_AGAIN));
+    assert!(capture(&mut app).stage.shaping().is_none(), "asked first");
+    press(&mut app, &ctx, "Shape again without them");
+    quiet(&mut app, &ctx);
+    let list = capture(&mut app).stage.shaping_mut().expect("the capture");
+    let (moved, _) = list.channel_named("analog_0").unwrap();
+    list.shape.set_offset(moved, 1000);
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
+    saved(&mut app, &ctx);
+    drop(app);
+    let mut other = super::adding::showing(&ctx, &to);
+    assert_eq!(held(&mut other), [true, false]);
+}
+
 /// In a window narrow enough that the toolbar takes two rows, the line it says once a note is made
-/// on the recording Save wrote ("Changes not saved") comes on its last row and leaves it as tall as
+/// on the recording Save wrote ("Changes not saved: …") comes on its last row and leaves it as tall as
 /// it was: Shape again stands where Save did. The editor is open on the capture, so the toolbar
 /// says nothing of it before.
 #[test]
@@ -552,7 +589,10 @@ fn shape_again_stands_where_save_did_in_a_narrow_window() {
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
     edit(&mut app, &ctx, note(1, "since", (5000, 6000), &[]));
-    let said = at(&mut app, "Changes not saved");
+    let said = at(
+        &mut app,
+        "Changes not saved: Save puts them in the recording",
+    );
     assert!(said.top() > 40.0, "said on the second row: {said:?}");
     assert_eq!(at(&mut app, "Shape again"), save);
 }
@@ -564,40 +604,4 @@ fn until_drawn(app: &mut App, ctx: &Context, label: &str) {
         assert!(t.elapsed() < std::time::Duration::from_secs(20), "{label}");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-}
-
-/// A file where the editor's Save writes the saved recording's sidecar, other than the one it read,
-/// is replaced only once the reader says to, in the portal's words: Cancel leaves it as it was,
-/// and Replace writes the sidecar over it.
-#[test]
-fn the_editors_save_asks_before_it_replaces_a_file_there() {
-    let dir = tempfile::tempdir().unwrap();
-    let to = dir.path().join("stale.tickwave");
-    let stale = dir.path().join("stale.annotations.toml");
-    let old = "format = \"tickwave-annotations/1\"\n# another recording's\n";
-    std::fs::write(&stale, old).unwrap();
-    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
-    press(&mut app, &ctx, "Save swd50-cut.tickwave");
-    saved(&mut app, &ctx);
-    edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
-    press(&mut app, &ctx, "Edit");
-    let ask = "A file named “stale.annotations.toml” already exists. Do you want to replace it?";
-    press(&mut app, &ctx, "Save sidecar");
-    until_drawn(&mut app, &ctx, ask);
-    assert_eq!(std::fs::read_to_string(&stale).unwrap(), old, "asked first");
-    press(&mut app, &ctx, "Cancel");
-    assert!(!says(&mut app, &ctx, ask), "the ask goes");
-    assert_eq!(
-        std::fs::read_to_string(&stale).unwrap(),
-        old,
-        "left as it was"
-    );
-    assert!(capture(&mut app).unsaved());
-    press(&mut app, &ctx, "Save sidecar");
-    until_drawn(&mut app, &ctx, ask);
-    press(&mut app, &ctx, "Replace");
-    until_drawn(&mut app, &ctx, "Saved stale.annotations.toml");
-    let written = std::fs::read_to_string(&stale).unwrap();
-    assert!(written.contains("id = \"every\""), "{written}");
-    assert!(!capture(&mut app).unsaved(), "saved");
 }

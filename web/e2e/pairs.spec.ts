@@ -202,7 +202,8 @@ test("another kind of edge and a selection each read the pairs again; Clear leav
   await expect.poll(() => line(pairs, 1)).toContain("count 39 min 3 µs");
   await expect(pairs.locator(".line").nth(3)).toBeHidden();
   await expect(pairs.locator("select").first()).toBeFocused();
-  // Requests 6 to 8, an answer in the selection whose request isn't, and a request whose answer isn't.
+  // Requests 6 to 8, and from the row of ACK, whose edge it snaps to, an answer whose request isn't in
+  // the selection.
   await view.evaluate((v) => (v as View).setWindow(4000, 10_000));
   await pairs.locator("select").first().selectOption("rise");
   await page.keyboard.down("Shift");
@@ -210,9 +211,10 @@ test("another kind of edge and a selection each read the pairs again; Clear leav
     const box = v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect();
     const [a, b] = [(v as View).tickAt(box.left + box.width * 0.4), (v as View).tickAt(box.left + box.width * 0.8)];
     const x = (t: number) => box.left + box.width * (0.4 + (0.4 * (t - a)) / (b - a));
-    return [x(5005), x(8500), box.top + 14];
+    return [x(5010), x(8500), box.top + 14];
   });
-  await page.mouse.move(x5, y);
+  const [, ack] = await view.evaluate((v) => [...v.shadowRoot!.querySelectorAll(".row-handle")].map((h) => h.getBoundingClientRect().top - 12));
+  await page.mouse.move(x5, ack);
   await page.mouse.down();
   await page.mouse.move(x9, y, { steps: 6 });
   await page.mouse.up();

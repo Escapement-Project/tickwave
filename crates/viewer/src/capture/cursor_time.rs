@@ -8,6 +8,7 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::time::{to_ticks, typed_time};
 
+use crate::capture_list::take_whole;
 use crate::lines::NONE;
 
 /// What the plot says of text that isn't a time, as the web view does.
@@ -76,14 +77,7 @@ impl Typing {
             .align(Align2::LEFT_CENTER);
         let field = ui.put(place, edit);
         if self.fresh {
-            field.request_focus();
-            let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-            let all = egui::text::CCursorRange::two(
-                egui::text::CCursor::new(0),
-                egui::text::CCursor::new(self.text.chars().count()),
-            );
-            state.cursor.set_char_range(Some(all));
-            TextEdit::store_state(ui.ctx(), id, state);
+            take_whole(&field, &self.text);
             ui.ctx().request_repaint();
         }
         self.wrong &= !field.changed();

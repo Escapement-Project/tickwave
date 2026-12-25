@@ -8,7 +8,7 @@ import { fileNameOf } from "../web/src/names.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "./capture.ts";
+import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
 import { NOTHING_HERE, RECORDING, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
@@ -292,6 +292,7 @@ function openPage(): void {
     if (annotations) view.setAttribute("annotations", annotations);
     if (persistence) view.setAttribute("persistence", persistence);
     view.setAttribute("open", "");
+    view.setAttribute("wheel", "zoom");
     const sidecar: string[] = [];
     let saying = false;
     view.addEventListener("tickwave-error", (e) => {
@@ -303,7 +304,7 @@ function openPage(): void {
         saying = true;
         queueMicrotask(() => {
           saying = false;
-          if (token === opened) say("The sidecar has problems, so the recording shows without its annotations:", sidecar);
+          if (token === opened) say("The sidecar has problems, so the recording shows without what breaks a rule:", sidecar);
         });
       } else say(explain(error, src, name));
     });
@@ -325,8 +326,8 @@ function openPage(): void {
       tables.hidden = listed.length === 0;
     });
     const recording = link ? fileNameOf(new URL(src, location.href)) || "recording.tickwave" : name;
-    // A recording the page converts or merges has its sidecar saved by Save's control; one from this
-    // computer as it came, by the editor's, which can put it in the recording too.
+    // Save puts the notes in a recording the page converts or merges, and in one from this computer
+    // as it came, the editor's Save.
     const own = !link && !converted && onStage !== null;
     editor = attachEditor(view as TickwaveView, info, { src, recording, annotations, file: hand, save: saveTo, pageSaves: !!converted, bundle: own ? () => void saveWithSidecar(onStage!.file) : undefined, ...extra });
     const spec = parseWindow(span);
@@ -363,8 +364,25 @@ function openPage(): void {
     }
   }
 
-  /** Whether to go on when another recording would put away unsaved annotations. */
-  const leaveEdits = () => !editor?.unsaved || confirm("The annotations have changes that aren't saved. Open another recording and lose them?");
+  /** The table's settings, moves and trims as the capture came, or as Save last took them. */
+  let settled = "";
+  const setNow = () => JSON.stringify(inputs.length >= 2 ? mergeSettings() : shapedSettings());
+  /** Whether a capture or a merge has names, moves or other settings no saved recording holds. */
+  const unsavedSettings = () => making() && setNow() !== settled;
+  /** Whether to go on where `what` puts away annotations or decoders that aren't saved, and with no
+   * `what`, for another recording, a capture's settings too. */
+  const leaveEdits = (what?: string) => {
+    const lost = editor?.unsaved ? "The annotations have" : what === undefined && unsavedSettings() ? "This capture has" : null;
+    return lost === null || confirm(`${lost} changes that aren't saved. ${what ?? "Open another recording"} and lose them?`);
+  };
+  window.addEventListener("beforeunload", (e) => {
+    if (unsavedSettings()) e.preventDefault();
+  });
+  function shapeAgain(): void {
+    if (!leaveEdits("Shape again")) return;
+    if (inputs.length >= 2) void showMerge();
+    else shapeCapture();
+  }
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -561,6 +579,7 @@ function openPage(): void {
     skippedBox.hidden = skipped.length === 0;
     rateRow.hidden = !described.rateMissing;
     rateField.value = "";
+    settled = JSON.stringify(settings());
     return true;
   }
 
@@ -733,6 +752,7 @@ function openPage(): void {
     const every = allTaken();
     none.classList.toggle("off", !every);
     all.classList.toggle("off", every);
+    showTook();
     const v = shapedView;
     if (!v) return;
     const names = rowsOf()
@@ -790,6 +810,7 @@ function openPage(): void {
       if (heads.length === 0) rows.append(...all.flatMap(withTimes));
       else for (const h of heads) rows.append(h, ...all.filter((tr) => tr.dataset.input === h.dataset.input).flatMap(withTimes));
     }
+    showTook();
   }
 
   /** The metadata field's lines, or what is wrong with one. */
@@ -973,9 +994,24 @@ function openPage(): void {
     return null;
   }
 
+  /** The size of what was converted or merged, and how long that took; empty for a merge not made. */
+  let tookSaid = "";
+
+  /** That, beside Save, or how much of it Save writes where a channel taken is trimmed. */
+  function showTook(): void {
+    const v = shapedView;
+    const channels = (merged?.mergedInfo ?? captureInfo)?.channels ?? [];
+    const kept = rowsOf().flatMap((tr) => {
+      const c = input(tr, "take")!.checked && !derivedOf.has(tr) ? channels.find((c) => c.name === shownNames.get(tr.dataset.source!)) : undefined;
+      return c ? [{ start: channelStart(c), end: c.end, moved: moveOf(c.name), keep: v?.shape[c.name]?.keep ?? null }] : [];
+    });
+    byId("took").textContent = (v && recordingTimebase && trimmed(kept, recordingTimebase)) || tookSaid;
+  }
+
   /** What the conversion found, beside Save: how each analog channel is stored, in words. */
   function conversionFacts(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null): void {
-    byId("took").textContent = took(file.size, seconds, report !== null);
+    tookSaid = took(file.size, seconds, report !== null);
+    showTook();
     found.textContent = report ? mergeReport(report) : stored(codes);
   }
 
@@ -1063,7 +1099,7 @@ function openPage(): void {
     const tables = editor?.tables() ?? [];
     const text = editor?.text ?? null;
     // Not read yet, as just after Shape again: the notes kept from the last Save stay.
-    if (text !== null) captureNotes = notes.length > 0 ? new File([text], `${stem}.annotations.toml`) : null;
+    if (text !== null) captureNotes = notes.length > 0 || tables.length > 0 ? new File([text], `${stem}.annotations.toml`) : null;
     const info = captureInfo;
     if ((notes.length === 0 && tables.length === 0) || !info || !shapedView) return null;
     const shape = shapedView.shape;
@@ -1106,6 +1142,7 @@ function openPage(): void {
       file = whole;
     }
     download(file);
+    settled = setNow();
     [result, resultHand, resultWindow] = [file, hand?.text ?? null, window];
     onStage = { name: file.name, file, sidecar: [], from: null };
     await open(registerFile(file, []), null, file.name, false, () => {
@@ -1318,7 +1355,7 @@ function openPage(): void {
   /** Files added to merge with what the stage shows: a recording joins as it is, with its
    * sidecar's files, and a capture converts whole first. */
   async function add(list: File[], folder: string | null): Promise<void> {
-    if (!leaveEdits()) return;
+    if (!leaveEdits("Add another recording")) return;
     clear();
     const a = added(list.map((f) => f.name), folder);
     if (a.add === "unzip") {
@@ -1433,7 +1470,8 @@ function openPage(): void {
       });
       byId("edit").parentElement!.hidden = true;
       save.textContent = `Save ${mergedStem()}.tickwave`;
-      byId("took").textContent = "";
+      tookSaid = "";
+      showTook();
       found.textContent = "";
       save.focus();
     });
@@ -1521,6 +1559,8 @@ function openPage(): void {
     inputs = [];
     merged = null;
     if (last.from) {
+      // The notes kept are the first capture's, whichever stays.
+      if (last.from.converted !== capture) captureNotes = null;
       ({ kind, files, described: lastDescribed, converted: capture } = last.from);
       stem = last.stem;
       show(last.from.described);
@@ -1600,9 +1640,10 @@ function openPage(): void {
     "stage",
     "More for the recording",
     () => [
-      { label: "Shape again", disabled: result === null || (capture === null && inputs.length < 2), run: () => (inputs.length >= 2 ? void showMerge() : shapeCapture()) },
+      { label: "Shape again", disabled: result === null || (capture === null && inputs.length < 2), run: shapeAgain },
       { label: "Trim every channel to the selection", disabled: !making(), run: trimAll },
       { label: "Use the setup of a recording…", disabled: !making() || inputs.length >= 2, run: () => setupFiles.click() },
+      { label: "Download the sidecar", disabled: result === null || !editor, run: () => editor?.download() },
     ],
     () => null,
   );
@@ -1666,6 +1707,7 @@ function openPage(): void {
   async function saveRecording(): Promise<void> {
     const token = opened;
     const now = await stands();
+    await editor?.settled();
     if (token !== opened || save.ariaDisabled) return;
     if (result) {
       const shown = result;

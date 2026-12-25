@@ -882,7 +882,7 @@ fn a_saved_merge_opens_as_the_view_stood() {
     assert_eq!(capture.window(), Some(now..now + 6_000_000));
     let bundle = (capture.viewer()).recording(|r| r.bundled_sidecar(1 << 20).unwrap());
     let files: Vec<String> = bundle.unwrap().files.into_keys().collect();
-    assert_eq!(files, ["annotations.toml", "opens.verge.jsonl"]);
+    assert_eq!(files, ["opens.annotations.toml", "opens.verge.jsonl"]);
     let said = "It opens on the window shown, with 2 channels hidden.";
     let nodes = quiet(&mut app, &ctx);
     assert!(nodes.iter().any(|(l, _)| l.contains(said)), "{nodes:?}");

@@ -392,6 +392,7 @@ pub struct Gate {
     slow: std::sync::atomic::AtomicU64,
     /// Reads waiting for it to open.
     holding: std::sync::atomic::AtomicU64,
+    failed: std::sync::atomic::AtomicU64,
 }
 
 impl Gate {
@@ -427,6 +428,12 @@ impl Gate {
     /// Reads waiting for it to open.
     pub fn holding(&self) -> u64 {
         self.holding.load(Ordering::Relaxed)
+    }
+
+    /// Reads it has failed so far.
+    #[cfg(feature = "decode")]
+    pub fn failed(&self) -> u64 {
+        self.failed.load(Ordering::Relaxed)
     }
 
     /// The reads it lets through before it closes; None while it is open.
@@ -475,6 +482,7 @@ impl Bytes for Gated {
             std::thread::sleep(Duration::from_micros(slow));
         }
         if self.gate.fail.load(Ordering::Relaxed) {
+            self.gate.failed.fetch_add(1, Ordering::Relaxed);
             return Err(match self.gate.replaced.load(Ordering::Relaxed) {
                 true => io::Error::new(io::ErrorKind::StaleNetworkFileHandle, "replaced"),
                 false => io::Error::other("unreadable"),

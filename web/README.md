@@ -228,12 +228,13 @@ files it includes, each by its name beside that file, while the recording's foot
 resolves them with the Rust core once both are in. Without the attribute, a recording with a bundled
 sidecar uses that, read from the file when a view first asks for it. A view draws before its
 annotations come, with room kept for their lane, and once they've come, a lane with none on the
-channels shown says so. A sidecar's problems go to the console and to a short notice in the element,
-and the recording still draws. Past 100 of them, the console gets the rest in one message. A sidecar
-of a later minor version than this reader knows (ANNOTATIONS.md, "Versions") reads as far as this
-reader can, and what it leaves out goes to the console and to the notice too, without a
-`tickwave-error`. A notice shows a problem before a note. A notice goes with its cause, so a new
-recording or sidecar starts without the last one's.
+channels shown says so. A sidecar's problems go to the console and to a short notice in the element.
+Past 100 of them, the console gets the rest in one message. The recording still draws, with what
+holds to the rules (ANNOTATIONS.md, "What a reader leaves out"). A `[[decode]]` table that can't run
+here is named there too, and the others decode. A sidecar of a later minor version than this reader
+knows (ANNOTATIONS.md, "Versions") reads as far as this reader can, and what it leaves out goes to
+the console and to the notice too, without a `tickwave-error`. A notice shows a problem before a
+note. A notice goes with its cause, so a new recording or sidecar starts without the last one's.
 
 Resolved annotations keep the sidecar's order: the hand-written file's, then each included file's.
 That order says which kind a view steps through first, while the lane and the stepping sort by time
@@ -267,10 +268,12 @@ Committed, in `fixtures/`:
 the SWD decoder's annotations of `identify-swd.tickwave` with its `recording_id`, which the TOML
 files include. Where the converter is built, it writes `identify-swd.bundle.tickwave` and
 `roles.bundle.tickwave`, the recording with each sidecar bundled. It also writes, where the
-converter is built, `swd-long.tickwave`: 48 ms of synthetic SWD converted from a VCD in blocks of
-4 KiB, 381 KB, so that its blocks lie past an open's first read. From another VCD it writes
+converter is built, `swd-long.tickwave`: 48 ms of synthetic SWD converted from a VCD in blocks of 4
+KiB, 381 KB, so that its blocks lie past an open's first read. From another VCD it writes
 `uart.tickwave`, a UART's two directions at 115,200 baud: two lines of text on TX, and an answer on
-RX with one framing error in it. And it writes decode records into recordings with
+RX with one framing error in it. From a third it writes `i2c.tickwave`, a synthetic I2C bus at 400
+kHz: a memory's text read back, a sensor that holds the clock, an address nobody answers and a byte
+refused. And it writes decode records into recordings with
 `tickwave decode --record`: `decoding.record.tickwave` with `decoding.bundle.tickwave`'s own table,
 `swd-long.record.tickwave` with SWD, and `jtag-dap.record.tickwave` and `cjtag.record.tickwave` with
 the recipes above. `swd-longer.record.tickwave` is 384 ms of the same SWD, 2.9 MB, which a find in
@@ -453,6 +456,7 @@ tell a match from a view whose footer never came.
 | `series` | a series name, such as `verge`: the traces take `--series-verge`. Lower-case letters, digits, `_` and `-`, starting with a letter. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
 | `download` | a Download control in the summary: a link to the recording, or, with `annotations`, a button that lists the recording and its sidecar's files to download (below) |
 | `values` | `fit`: each analog row's scale fits the values in view, and follows them as the window moves or data arrives. The scales take no wheel, pinch, drag, double click or key, and aren't Tab stops; a drag on a trace moves along the capture only, and Fit the whole capture fits time only. Without it, or with any other value, the scales take the gestures below. Set or removed at any time; removed, each scale keeps the range it shows |
+| `wheel` | `zoom`: the plain wheel over the plot zooms at once, with no press first, for a page whose reader came for the view. Over an analog channel's value scale it zooms the values, and over the other names at the left it still scrolls the page. Without it, or with any other value, the plain wheel zooms once the reader has pressed in the plot (below) |
 | `shaping` | the reader can move, trim and reorder the channels, as on the Open page ([Shaping a recording](#shaping-a-recording)). Without it, there are no grips or bars, and no room kept for them |
 | `persistence` | the id of one of the sidecar's persistence views, to show in place of the timeline (below). Set, changed or removed at any time; removed, the timeline is back as it was |
 
@@ -693,10 +697,11 @@ width, to the nearest stretch where the row's counts say items start, and on pas
 none of the kind. Within counts coarser than the view, as a small recording's decode record keeps
 them, and past where the pass has come, each window is twice as wide as the last. Where the
 decode's counts say none lies that way, the step is disabled, and where it finds none, the plot
-says so and the window goes back. The decode counts a row's items, and a row may hold other kinds,
-so a decoded kind shows a dash for its count. Choosing an annotation kind steps through annotations
-again. The dropdown is as wide as the widest kind it can show, so the stepper holds its width as the
-selection moves.
+says so and the window goes back. A drag, a zoom or Escape on the plot meanwhile ends the look, and
+the window stays where the reader has it. The decode counts a row's items, and a row may hold other
+kinds, so a decoded kind shows a dash for its count. Choosing an annotation kind steps through
+annotations again. The dropdown is as wide as the widest kind it can show, so the stepper holds its
+width as the selection moves.
 
 Where the sidecar has `[[decode]]` tables (ANNOTATIONS.md, "Decoding"), the view decodes the
 recording in a worker of its own (Loading, above), and draws a track for each analysis under the
@@ -826,15 +831,16 @@ zoom in to list them.
 Text shows the lines an analysis's text kind declares, where one does, the analysis chosen from a
 dropdown where several do. MEM-AP's reads give theirs, each read's bytes in memory order, so a
 string or a log read from the target reads as it is. So do a UART's bytes, in the order its line
-sent them. A line ends at a newline, shown as `\n` with a carriage return before it left out. Any
+sent them, and the data bytes on an I2C bus, those written among those read. A line ends at a newline, shown as `\n` with a carriage return before it left out. Any
 other byte that doesn't print shows as an escape: `\r`, `\t` or its hex, as `\x1b`. A line longer
 than the panel is wide goes on in the rows under it, which give no time. Where the tracks count the
-window's items, the decode decodes the window for the Text alone, once it has stood still for 250 ms,
-as it does a span for the List and within the same bound. It decodes for one of the two at a time:
-the List's span is decoded again when its tab comes back. Text's ⋯ menu copies the
-text whole, a line a line, its start's time then its text, tab-separated, or downloads the same as
-`mem.txt`, named after the analysis's id. What the tabs say of the items comes from the decode, as
-the native renderer's panel has it.
+window's items, the decode decodes the window for the Text alone, once it has stood still for 250
+ms, as it does a span for the List and within the same bound. It decodes for one of the two at a
+time: the List's span is decoded again when its tab comes back. After a change in the decoder
+dialog, or of a channel's place in time, both are read again, and keep their rows until the new ones
+are in. Text's ⋯ menu copies the text whole, a line a line, its start's time then its text,
+tab-separated, or downloads the same as `mem.txt`, named after the analysis's id. What the tabs say
+of the items comes from the decode, as the native renderer's panel has it.
 
 The decoders are set in the decoder dialog, which opens over the page. The toolbar's ⋯ menu holds
 Add decoder…, after Fit and the zoom steps, and a decoded track's name opens its analysis's dialog.
@@ -860,12 +866,12 @@ recording's channels, each named with its edges in all. Each setting is one cont
 as "Turnaround cycles", with the key a recipe names it by on hover: a flag is a checkbox, a choice a
 dropdown, and a whole number, a decimal, a time and each of a list's rows a field, each with its
 default and what it does beside it. A preset's form has a section for each decoder. A form starts
-each port on the channel of its name. A decoder's clock (SWCLK, TCK, TCKC or clock) that no channel
-is named for starts on the channel with clearly the most edges, at least twice any other's. Save
-adds it, and so does Enter in a field, but Save waits for every port that needs a channel. Cancel or
-Escape closes the dialog, and Reset puts every setting at its default. One added that's there
-already, the same decoder on the same inputs, is refused, saying so. A preset adds those of its
-analyses that aren't there yet, and in a stack they read the ones that are.
+each port on the channel of its name. A decoder's clock (SWCLK, TCK, TCKC, SCL or clock) that no
+channel is named for starts on the channel with clearly the most edges, at least twice any other's.
+Save adds it, and so does Enter in a field, but Save waits for every port that needs a channel.
+Cancel or Escape closes the dialog, and Reset puts every setting at its default. One added that's
+there already, the same decoder on the same inputs, is refused, saying so. A preset adds those of
+its analyses that aren't there yet, and in a stack they read the ones that are.
 
 A track's name opens the dialog on its analysis's form. The form also says the decoder and what it
 reads, and what the analysis takes from the decode record, in plain words with the worker's on
@@ -1023,7 +1029,7 @@ and again as it ends, not each count between, and the keys.
 | `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its panel, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
-| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed |
+| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record. It waits for a `src`, `annotations` or `annotationsText` just set, and while a read that failed waits to go out again. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed |
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
 | `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to |
@@ -1185,7 +1191,7 @@ as a window decoded ahead of the pass gives it, pale and dashed, and that become
 same span once the pass resolves it. Where no window holds the item yet, or the decode holds none at
 the anchor, a note over the track says why, in the decode's words. The inset keeps one height
 through all of them. Where the decode fails to load, the inset lays out its rows, empty, and its
-notice says why.
+notice says why. While the decode's first reads fail, it waits for them, and its notice says why.
 
 With `persistence`, the inset shows that persistence view in place of its annotation, as a view
 shows it (above), and the annotation comes back once the attribute goes. The table's label, or its
@@ -1353,6 +1359,11 @@ change it can't place yet, the row draws it in the trace's colour, faded. A read
 not load" there, with the cause, and the stretch stays faded. The row asks again when the view next
 redraws, 3 s or more later, and the notice goes once the read lands. The notice says "Still loading"
 of a recording that takes as long to open, too.
+
+A decode's read from a server that fails puts its cause in the notice too. It goes out again every 3
+s until it lands, and the decode goes on from where it was, so the tracks, the pass and a
+persistence view's fold need nothing of the reader. Where the reads that open the decode fail, the
+rows draw without their tracks, which join them once those land.
 
 Each field of a role's look comes from the page's property where it sets one, then from the role's
 declaration. A colour neither gives comes from the role's place in the order of declarations: the

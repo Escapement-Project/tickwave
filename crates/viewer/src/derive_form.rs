@@ -47,6 +47,8 @@ pub struct Form {
     reading: String,
     zero: String,
     name: String,
+    /// Its output takes the focus as the form is next drawn.
+    fresh: bool,
     /// Why the last Add added nothing.
     pub problem: Option<String>,
 }
@@ -56,6 +58,15 @@ const FIGURE_WIDTH: f32 = 88.0;
 const NAME_WIDTH: f32 = 96.0;
 
 impl Form {
+    /// Opens it for a sensor's reading from the channel `key`.
+    pub fn sensor(&mut self, key: String) {
+        self.open = true;
+        self.what = What::Sensor;
+        self.from[0] = key;
+        self.fresh = true;
+        self.problem = None;
+    }
+
     /// The button that opens and shuts the form, and the form while it is open, its controls
     /// `height` tall. What Add asked for, each channel by its key.
     pub fn show(&mut self, ui: &mut egui::Ui, choices: &[Choice], height: f32) -> Option<Derive> {
@@ -106,10 +117,15 @@ impl Form {
                     add |= ui.input(|i| i.key_pressed(egui::Key::Enter));
                     shut |= ui.input(|i| i.key_pressed(egui::Key::Escape));
                 }
+                edit
             };
             if self.what == What::Sensor {
                 ui.label("Its output");
-                field(ui, &mut self.output, FIGURE_WIDTH, "Its output", "100 mV");
+                let output = field(ui, &mut self.output, FIGURE_WIDTH, "Its output", "100 mV");
+                if std::mem::take(&mut self.fresh) {
+                    output.request_focus();
+                    output.scroll_to_me(None);
+                }
                 ui.label("is a reading of");
                 field(ui, &mut self.reading, FIGURE_WIDTH, "a reading of", "1 mA");
                 ui.label("Output at 0");

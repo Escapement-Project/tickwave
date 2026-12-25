@@ -428,8 +428,10 @@ fn a_moved_channel_has_its_pairs_moved() {
 #[test]
 fn the_buttons_fit_a_narrow_window() {
     let dir = tempfile::tempdir().unwrap();
-    for width in [480.0, 720.0, 950.0, 1000.0] {
-        let mut scene = placed(&dir, [1000, 1010], egui::vec2(width, 600.0));
+    let mut scene = placed(&dir, [1000, 1010], egui::vec2(480.0, 600.0));
+    // Past the width at which the two lines become one, whichever that is in this face.
+    for width in (480..1200).step_by(7).map(|w| w as f32) {
+        scene.size = egui::vec2(width, 600.0);
         let nodes = scene.whole(vec![]);
         for label in ["Clear", "Copy", "Measurements", BUTTON] {
             let rect = at(&nodes, label);

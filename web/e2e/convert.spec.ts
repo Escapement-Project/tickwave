@@ -215,6 +215,41 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   await expect(problem).toHaveText("Each metadata line is key = value; this one isn't: no equals sign");
 });
 
+test("leaving a converted capture asks only once something in its table has changed, and not after Save", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.type());
+    void d.dismiss();
+  });
+  const name = page.getByLabel("Name for libsigrok.D1", { exact: true });
+  const guide = page.locator('header a[href="docs/index.html"]').first();
+  await name.click();
+  await guide.click();
+  await expect(page).toHaveURL(/docs/);
+  expect(asked, "nothing changed").toEqual([]);
+
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  await name.click();
+  await name.fill("SCL");
+  await guide.click();
+  await expect.poll(() => asked).toEqual(["beforeunload"]);
+  await expect(name).toHaveValue("SCL");
+  // Another recording asks too, in words.
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
+  await expect.poll(() => asked).toEqual(["beforeunload", "confirm"]);
+  await expect(name).toHaveValue("SCL");
+
+  await save(page);
+  await guide.click();
+  await expect(page).toHaveURL(/docs/);
+  expect(asked, "saved").toEqual(["beforeunload", "confirm"]);
+});
+
 test("a sidecar chosen alone over a converted capture is refused in words, and the capture stays as it was, its notes and moves with it, nothing asking first", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
@@ -471,7 +506,7 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
   await expect(page.locator("#notes li")).toHaveCount(3);
   await expect(page.locator("#edit-state")).toHaveText("");
   const contentId = await page.locator("#facts dd").last().textContent();
-  const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
+  const [d] = await Promise.all([page.waitForEvent("download"), fromPageMenu(page, "stage", "Download the sidecar")]);
   expect(d.suggestedFilename()).toBe("demo-logic.annotations.toml");
   // Everything 1 µs later where the recording now starts; D1's note moved back with D1; the clock
   // on D1 by its new name, in a file of the version that holds decoders. The view stood on D1's note.
@@ -500,13 +535,13 @@ function cliBundle(recording: Buffer, name: string, text: string): Buffer {
   writeFileSync(join(dir, name), recording);
   writeFileSync(hand, text);
   const out = join(dir, "out.tickwave");
-  execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "bundle", join(dir, name), hand, "-o", out], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
+  execFileSync("cargo", ["run", "-q", "--release", "-p", "escapement-tickwave-cli", "--", "bundle", join(dir, name), "--sidecar", hand, "-o", out], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"] });
   return readFileSync(out);
 }
 
-/** The sidecar as the open editor's Download the sidecar gives it. */
+/** The sidecar alone, as the menu beside Save gives it. */
 async function downloadedSidecar(page: Page): Promise<string> {
-  const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
+  const [d] = await Promise.all([page.waitForEvent("download"), fromPageMenu(page, "stage", "Download the sidecar")]);
   return readFileSync((await d.path())!, "utf8");
 }
 
@@ -522,6 +557,16 @@ async function noteAtA(page: Page, label: string): Promise<void> {
   // label: typing into another field before then lands in the label.
   await expect(page.locator("#note-apply")).toHaveAccessibleName("Apply");
   await expect(page.locator("#note-problem")).toBeHidden();
+}
+
+/** What each question the page asks says; `answer` is given to it. */
+function asked(page: Page, answer: { yes: boolean }): string[] {
+  const said: string[] = [];
+  page.on("dialog", (d) => {
+    said.push(d.message());
+    void (answer.yes ? d.accept() : d.dismiss());
+  });
+  return said;
 }
 
 /** A Logic MSO export of ten edges on digital_0, 1 µs apart from 100 µs on, and of analog_0, which
@@ -590,7 +635,7 @@ test("the Open page's split controls: Choose files offers a folder in its menu, 
   await converted(page);
   await menuButton(body, "stage").focus();
   await page.keyboard.press("ArrowDown");
-  await expect(menuItems(body, "stage")).toHaveText(["Shape again", "Trim every channel to the selection", "Use the setup of a recording…"]);
+  await expect(menuItems(body, "stage")).toHaveText(["Shape again", "Trim every channel to the selection", "Use the setup of a recording…", "Download the sidecar"]);
   // Shaping: Shape again doesn't apply, and the arrows skip it.
   await expect(menuItems(body, "stage").first()).toHaveAttribute("aria-disabled", "true");
   await expect(menuItems(body, "stage").nth(1)).toBeFocused();
@@ -743,7 +788,67 @@ test("Save gives one file with the notes in it, as tickwave bundle writes it, on
   await expect(page.locator("#notes .pick .what")).toHaveText([/^kept · Kept$/]);
 });
 
-test("a recording from this computer with a sidecar beside it, as it came: the editor's own button saves the sidecar, and its ▾ puts it in the recording", async ({ page }) => {
+test("Shape again asks before it puts away a note on the recording saved", async ({ page }) => {
+  const answer = { yes: false };
+  const said = asked(page, answer);
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await saveConverted(page);
+  const view = page.locator("#stage tickwave-view");
+  await noteAtA(page, "Since");
+  await fromPageMenu(page, "stage", "Shape again");
+  await expect.poll(() => said).toEqual(["The annotations have changes that aren't saved. Shape again and lose them?"]);
+  await expect(view).not.toHaveAttribute("shaping");
+  await expect(page.locator("#notes .pick .what")).toHaveText([/Since$/]);
+  answer.yes = true;
+  await fromPageMenu(page, "stage", "Shape again");
+  await expect(view).toHaveAttribute("shaping", "");
+  // Nothing is left to lose: saved, it shapes again with no question.
+  await save(page);
+  await expect(view).not.toHaveAttribute("shaping");
+  await fromPageMenu(page, "stage", "Shape again");
+  await expect(view).toHaveAttribute("shaping", "");
+  expect(said).toHaveLength(2);
+});
+
+test("a decoder alone on a capture is asked about before another is opened or added, and stays through Save and Shape again", async ({ page }) => {
+  const said = asked(page, { yes: false });
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const view = page.locator("#stage tickwave-view");
+  const decoders = () => view.evaluate((v) => ((v as unknown as { decoders?: { decoder: string }[] }).decoders ?? []).map((d) => d.decoder));
+  // The worker that writes the decoder into the notes loads for the first one, and comes only once
+  // the page has asked and Save is pressed.
+  let come = () => {};
+  const held = new Promise<void>((resolve) => (come = resolve));
+  await page.route("**/tickwave-convert-worker.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const d = await addFrom(view, "clock", /^Clock$/);
+  await d.locator("select").first().selectOption({ index: 1 });
+  await d.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(decoders).toEqual(["clock"]);
+  await page.getByText("Open another recording").click();
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
+  await page.locator("#add-files").setInputFiles(join(REPO, "web/fixtures/energy.tickwave"));
+  await expect.poll(() => said).toEqual([
+    "The annotations have changes that aren't saved. Open another recording and lose them?",
+    "The annotations have changes that aren't saved. Add another recording and lose them?",
+  ]);
+  expect(await decoders()).toEqual(["clock"]);
+  const saved = page.waitForEvent("download", { timeout: 30_000 });
+  await page.locator("#save").click();
+  come();
+  await saved;
+  await expect(view).not.toHaveAttribute("shaping");
+  await fromPageMenu(page, "stage", "Shape again");
+  await expect(view).toHaveAttribute("shaping", "");
+  await expect.poll(decoders).toEqual(["clock"]);
+});
+
+test("a recording from this computer with a sidecar beside it, as it came: Save puts the sidecar in the recording, and its ▾ downloads the sidecar alone", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
   const recording = await saveConverted(page);
@@ -756,15 +861,17 @@ test("a recording from this computer with a sidecar beside it, as it came: the e
   await page.locator("#files").setInputFiles([join(dir, "plain.tickwave"), join(dir, "plain.annotations.toml")]);
   await expect(page.locator("#saving")).toBeHidden();
   await page.locator("#edit").click();
-  await expect(page.getByRole("button", { name: "Download the sidecar", exact: true })).toBeVisible();
-  const [bundled] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), fromPageMenu(page, "sidecar", "Save with its sidecar")]);
+  const [alone] = await Promise.all([page.waitForEvent("download"), fromPageMenu(page, "sidecar", "Download the sidecar")]);
+  expect(alone.suggestedFilename()).toBe("plain.annotations.toml");
+  expect(readFileSync((await alone.path())!, "utf8")).toBe(text);
+  const [bundled] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), page.getByRole("button", { name: "Save plain.tickwave", exact: true }).click()]);
   expect(bundled.suggestedFilename()).toBe("plain.tickwave");
   const one = readFileSync((await bundled.path())!);
   expect(one.equals(cliBundle(recording, "plain.tickwave", text)), "the page's bundle is the CLI's").toBe(true);
   await expect(page.locator("#edit-state")).toHaveText("Saved in plain.tickwave");
 });
 
-test("Save with its sidecar, for a recorder's file, its annotation parts among its data, writes the copy again as tickwave bundle does", async ({ page }) => {
+test("Save, for a recorder's file, its annotation parts among its data, writes the copy again as tickwave bundle does", async ({ page }) => {
   // fixtures/energy.tickwave is written through the writer a live recorder uses (crates/format/examples/energy.rs):
   // its annotation part lies before its data's last index pages, so bundling can't keep its bytes and append.
   const recording = readFileSync(join(REPO, "web/fixtures/energy.tickwave"));
@@ -777,7 +884,7 @@ test("Save with its sidecar, for a recorder's file, its annotation parts among i
   await page.locator("#files").setInputFiles([join(dir, "energy.tickwave"), join(dir, "energy.annotations.toml")]);
   await page.locator("#edit").click();
   await expect(page.locator("#notes .pick .what")).toHaveText([/^kept · Kept$/]);
-  const [bundled] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), fromPageMenu(page, "sidecar", "Save with its sidecar")]);
+  const [bundled] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), page.getByRole("button", { name: "Save energy.tickwave", exact: true }).click()]);
   expect(bundled.suggestedFilename()).toBe("energy.tickwave");
   const bytes = readFileSync((await bundled.path())!);
   expect(bytes.equals(cliBundle(recording, "energy.tickwave", text)), "the page's bundle is the CLI's").toBe(true);

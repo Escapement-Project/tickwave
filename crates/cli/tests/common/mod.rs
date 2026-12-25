@@ -31,3 +31,40 @@ pub fn output(command: &mut Command) -> Output {
         }
     }
 }
+
+/// A VCD file in ns, each channel by its name, its level at 0 and the times it changes at.
+pub fn vcd(channels: &[(&str, bool, Vec<u64>)], end: u64) -> String {
+    let code = |k: usize| char::from(b'!' + k as u8);
+    let mut text = "$timescale 1ns $end\n$scope module top $end\n".to_owned();
+    for (k, (name, ..)) in channels.iter().enumerate() {
+        text += &format!("$var wire 1 {} {name} $end\n", code(k));
+    }
+    text += "$upscope $end\n$enddefinitions $end\n#0\n";
+    let mut changes = vec![];
+    for (k, (_, starts, edges)) in channels.iter().enumerate() {
+        text += &format!("{}{}\n", u8::from(*starts), code(k));
+        let level = |n: usize| starts ^ n.is_multiple_of(2);
+        changes.extend(edges.iter().enumerate().map(|(n, t)| (*t, k, level(n))));
+    }
+    changes.sort();
+    for (t, k, level) in changes {
+        text += &format!("#{t}\n{}{}\n", u8::from(level), code(k));
+    }
+    text + &format!("#{end}\n")
+}
+
+/// The edges of a UART line, idle high, that sends `bytes` from `at`, 8N1 at `bit` ns a bit.
+pub fn uart(bytes: &[u8], at: u64, bit: u64) -> Vec<u64> {
+    let (mut edges, mut level, mut t) = (vec![], true, at);
+    for byte in bytes {
+        let bits = (0..8).map(|k| byte >> k & 1 == 1);
+        for next in [false].into_iter().chain(bits).chain([true]) {
+            if next != level {
+                edges.push(t);
+                level = next;
+            }
+            t += bit;
+        }
+    }
+    edges
+}

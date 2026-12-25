@@ -79,6 +79,9 @@ impl fmt::Display for Span {
 /// own source time, before its offset. None is an open end.
 pub type Keep = (String, Option<String>, Option<String>);
 
+/// A part to keep of every channel no `Keep` names, from and to as a `Keep` has them.
+pub type KeepAll = (Option<String>, Option<String>);
+
 /// Checks a time's syntax: a whole tick count, or a decimal with a unit (ANNOTATIONS.md, "Times"),
 /// either with a leading `-`.
 pub fn check_time(text: &str) -> Result<(), String> {
@@ -161,13 +164,14 @@ struct ChannelPlan {
 }
 
 impl Plan {
-    /// Resolves `offsets` and `keeps` against `recording`: its channels' names and the sample
-    /// rate its timebase gives the times. `keeps_begin_s` is where the keeps' times count from, as
-    /// `convert::Settings` has it.
+    /// Resolves `offsets`, `keeps` and `keep_all` against `recording`: its channels' names and the
+    /// sample rate its timebase gives the times. `keeps_begin_s` is where the keeps' times count
+    /// from, as `convert::Settings` has it.
     pub fn new(
         recording: &Recording,
         offsets: &[(String, String)],
         keeps: &[Keep],
+        keep_all: &KeepAll,
         keeps_begin_s: Option<f64>,
     ) -> Result<Self, Error> {
         let timebase = recording.timebase;
@@ -234,15 +238,8 @@ impl Plan {
             plans[c].offset = ticks;
         }
 
-        let mut seen = vec![false; plans.len()];
-        for (name, from, to) in keeps {
-            let c = find("a keep", name)?;
-            if std::mem::replace(&mut seen[c], true) {
-                return Err(Error::Twice {
-                    what: "a keep",
-                    name: name.clone(),
-                });
-            }
+        let mut cut = |c: usize, from: &Option<String>, to: &Option<String>| {
+            let name = &recording.channels[c].name;
             let tick = |time: &Option<String>| {
                 let ticks = |t: &str| {
                     let e = exact(t, timebase)?;
@@ -294,6 +291,24 @@ impl Plan {
                 plan.from = cut.from;
                 plan.samples = Some((cut.skip, cut.keep));
             }
+            Ok(())
+        };
+        let mut seen = vec![false; recording.channels.len()];
+        for (name, from, to) in keeps {
+            let c = find("a keep", name)?;
+            if std::mem::replace(&mut seen[c], true) {
+                return Err(Error::Twice {
+                    what: "a keep",
+                    name: name.clone(),
+                });
+            }
+            cut(c, from, to)?;
+        }
+        let (from, to) = keep_all;
+        if from.is_some() || to.is_some() {
+            for c in (0..seen.len()).filter(|&c| !seen[c]) {
+                cut(c, from, to)?;
+            }
         }
 
         // Each channel's data starts at its cut, or the source's start, and ends at its cut, or
@@ -341,7 +356,7 @@ impl Plan {
                 ));
             }
         }
-        let plan = Self::new(source, &offsets, &keeps, None)?;
+        let plan = Self::new(source, &offsets, &keeps, &KeepAll::default(), None)?;
         if plan.base != -origin {
             return Err(Error::Origin {
                 origin,

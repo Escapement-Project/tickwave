@@ -72,6 +72,15 @@ fn check_id(id: &str) -> Option<&'static str> {
     }
 }
 
+fn holds_null(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::Array(a) => a.iter().any(holds_null),
+        Value::Object(o) => o.values().any(holds_null),
+        _ => false,
+    }
+}
+
 /// One table, held to its own fields; every problem, each naming the table by its id, or by its
 /// place among the tables, from 1, where it has none.
 fn table(v: &Value, place: usize) -> Result<Analysis, Vec<String>> {
@@ -165,7 +174,13 @@ fn table(v: &Value, place: usize) -> Result<Analysis, Vec<String>> {
     }
     let settings = match fields.get("settings") {
         None => serde_json::Map::new(),
-        Some(Value::Object(s)) => s.clone(),
+        Some(Value::Object(s)) => {
+            // TOML's nan and inf, which JSON writes as null: a table written again would lose them.
+            for (name, _) in s.iter().filter(|(_, v)| holds_null(v)) {
+                problem(format!("setting {name:?} holds a number that isn't finite"));
+            }
+            s.clone()
+        }
         Some(_) => {
             problem("settings is a table".into());
             serde_json::Map::new()

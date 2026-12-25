@@ -1,9 +1,9 @@
 # Protocol decoding
 
-tickwave decodes the protocols in a recording, such as SWD, JTAG, cJTAG and UART, and draws what
-they carried under the graph. This document is for you if you're writing a decoder, or a program
-that runs them. The API itself is documented in the crates: `crates/decode` holds the contract and
-the host, and `crates/decoders` the reference decoders.
+tickwave decodes the protocols in a recording, such as SWD, JTAG, cJTAG, UART and I2C, and draws
+what they carried under the graph. This document is for you if you're writing a decoder, or a
+program that runs them. The API itself is documented in the crates: `crates/decode` holds the
+contract and the host, and `crates/decoders` the reference decoders.
 
 ## The parts
 
@@ -171,9 +171,12 @@ A decoder's settings are each a flag, a whole number in a range, a choice of nam
 numbers, a time, or a decimal.
 
 A recipe gives a time with its unit, as "20 ms", "5 us" or "50 ns". Binding converts it to the
-nearest whole number of the analysis's ticks, and that's what the decoder reads. The wire source
-says how long a tick is, and a stacked analysis takes its chain's. Where the source doesn't say, a
-time of zero binds and any other is refused.
+analysis's ticks, which the decoder reads (`Bound::time`): the nearest whole number of them. A
+setting declared `SettingDecl::at_least` binds to the fewest that last as long, for a decoder that
+asks whether something lasted the setting: anything of fewer ticks is shorter. At 24 MHz, 50 ns is
+1.2 ticks, so the one gives 1 and the other 2. The wire source says how long a tick is, and a
+stacked analysis takes its chain's. Where the source doesn't say, a time of zero binds and any other
+is refused.
 
 A decimal (`SettingDecl::decimal`) declares its places, at most 18, and gives its range and default
 in units of its last place. The clock's `share`, for example, has 2 places, a range of 0 to 10,000
@@ -769,6 +772,8 @@ A decoder that views read well also does this:
 - It declares everything it emits, with a sentence for each port, setting and input.
 - It says what it can't know, with the schema's reasons, rather than guess.
 - It declares a measure on a kind whose figure a reader wants, rather than compute it.
+- It anchors an item at the clock edge that reads its first bit (`Out::anchored`), which is what a
+  citation names ([ANNOTATIONS.md, "Decoded items"](ANNOTATIONS.md#decoded-items)).
 - It closes what it has open at a cut (`Draft::cut`), with what cut it.
 - It marks as summary kinds those whose items are few, come of the whole pass, and are wanted at
   once.

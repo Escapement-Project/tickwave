@@ -95,6 +95,7 @@ impl Chosen {
             units: self.units.clone(),
             offsets: self.offsets.clone(),
             keeps: self.keeps.clone(),
+            keep_all: Default::default(),
             keeps_begin_s: self.keeps_begin_s,
             derived: self.derived.clone(),
         }
@@ -227,6 +228,7 @@ fn with_files(
     Staged::replacing(destination)
         .map_err(Into::into)
         .and_then(|out| annotation_bundle::bundled(written, out, header.content_id, files))
+        .map(|(out, _)| out)
         .map_err(|e| {
             let name = crate::source::filename(destination);
             format!("{name} couldn't be saved with what's on it: {e}")

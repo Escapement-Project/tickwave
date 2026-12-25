@@ -105,6 +105,34 @@ test("a cursor is dragged by its rule to an edge of the row under the pointer, a
   expect(await cursors(view)).toEqual(before);
 });
 
+test("each end of a dragged span goes to an edge near it, of the row it's on or on the axis of any, or to a cursor", async ({ page }, info) => {
+  const { view } = await open(page, info, [900, 1900]);
+  const readout = view.locator(".readout");
+  const near = async (tick: number, on: "CLK" | "DAT" | "axis", px: number): Promise<[number, number]> => {
+    const [x, y] = await at(view, tick, on);
+    return [x + px, y];
+  };
+  await drag(page, await near(1010, "axis", -2), await near(1200, "axis", 4));
+  await expect(readout).toContainText(/Selection 1\.010\sms to 1\.200\sms/);
+  // A period from its first edge to its last is whole.
+  await page.keyboard.down("Shift");
+  await drag(page, await near(1000, "CLK", -3), await near(1020, "CLK", 3));
+  await expect(readout).toContainText(/Selection 1\.000\sms to 1\.020\sms/);
+  await expect(readout).toContainText(/Periods of.*count 1 /);
+  // DAT's edge is no edge of CLK's row, and an edge at the start makes no span of a short drag.
+  await drag(page, await near(1200, "CLK", 0), await near(1196, "CLK", 0));
+  await expect(readout).toContainText(/Selection 1\.19[56]\sms to 1\.200\sms/);
+  await drag(page, await near(1200, "DAT", 0), await near(1200, "DAT", 5));
+  await expect(readout).toContainText(/Selection 1\.200\sms to 1\.20[456]\sms/);
+  await page.keyboard.up("Shift");
+  await page.mouse.click(...(await at(view, 1500, "CLK")));
+  const a = (await cursors(view)).a!;
+  await drag(page, await near(1200, "axis", 0), await near(a, "axis", -20));
+  await drag(page, await near(1200, "axis", 0), await near(a, "axis", -5));
+  await expect(readout).toContainText(new RegExp(`Selection 1\\.200\\sms to ${(a / 1000).toFixed(3).replace(".", "\\.")}\\sms`));
+  expect((await cursors(view)).a).toBe(a);
+});
+
 test("Escape puts a cursor being dragged back, and a drag beside a cursor pans as before", async ({ page }, info) => {
   const { view } = await open(page, info);
   await page.mouse.click(...(await at(view, 1010, "CLK")));

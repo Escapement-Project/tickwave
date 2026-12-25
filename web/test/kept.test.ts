@@ -60,7 +60,7 @@ const at = (i: number) => ({ start: i * 10, end: i * 10 + 100 });
 
 /** A view's decode, bound; and the key its requests carry. */
 async function bound(): Promise<{ d: Decode; key: string }> {
-  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)) });
+  const d = new ViewDecode({ file: new File([], "r.tickwave") }, [], [], { changed: () => {}, failed: (e) => assert.fail(String(e)), recovered: () => {} });
   await settle();
   const { key } = await reply("bind", { analyses, aliases: { markers: [], lines: [], annotations: [] }, progress: [], line: null });
   await d.ready;
@@ -95,7 +95,7 @@ async function answered(d: Decode, w: { start: number; end: number }): Promise<M
 
 /** A change of a setting, answered. */
 async function changed(d: Decode): Promise<void> {
-  void d.change({ settings: { analysis: 0, values: { turnaround: 2 } } });
+  void d.change({ settings: { analysis: "wire", values: { turnaround: 2 } } });
   await settle();
   await reply("change", analyses);
 }
@@ -151,7 +151,7 @@ test("an answer asked for before a change is never kept, whether it comes before
     const { d } = await bound();
     await answered(d, at(0));
     ask(d, at(1));
-    void d.change({ settings: { analysis: 0, values: { turnaround: 2 } } });
+    void d.change({ settings: { analysis: "wire", values: { turnaround: 2 } } });
     await settle();
     if (order === "change first") {
       await reply("change", analyses);

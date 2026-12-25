@@ -99,6 +99,52 @@ fn uart_text(setting: u8) -> Vec<u8> {
     out
 }
 
+/// An I2C bus at 8 ticks a clock, read as `setting` says: a `Case` as its `Arbitrary` reads one.
+/// Noise holds no byte.
+fn i2c_bus(setting: u8) -> Vec<u8> {
+    // A clock for each bit, START (S) and STOP (P), and one held (_). A register's number written
+    // and two bytes read back, an address nobody answers, a 10-bit address written and read, and a
+    // byte that a STOP cuts.
+    let script = "S101000000000100100S101000010_001101000010101101P\
+                  S010110001PS111101000101001010000001110S111101010100000011PS101P";
+    let (mut edges, mut levels, mut at) = ([vec![], vec![]], [true; 2], 20u16);
+    let mut put = |line: usize, high: bool, at: u16| {
+        if std::mem::replace(&mut levels[line], high) != high {
+            edges[line].push(at);
+        }
+    };
+    for c in script.chars() {
+        if c == '_' {
+            at += 60;
+            continue;
+        }
+        put(1, matches!(c, '1' | 'S'), at + 1);
+        put(0, true, at + 4);
+        if matches!(c, 'S' | 'P') {
+            put(1, c == 'P', at + 6);
+        }
+        put(0, false, at + 8);
+        at += 8;
+    }
+    let mut out = vec![];
+    for line in edges {
+        // High at first, and each step between its edges after a 1; no more steps and no gaps.
+        out.extend([1, 1]);
+        let mut last = 0;
+        for edge in line {
+            out.extend([1, u8::try_from(edge - last - 1).unwrap()]);
+            last = edge;
+        }
+        out.extend([0, 0]);
+    }
+    // No more lines; its end, windows of 100 ticks, from the start.
+    out.push(0);
+    out.extend((at + 100).to_le_bytes());
+    out.extend(100u16.to_le_bytes());
+    out.extend([0, 0, setting]);
+    out
+}
+
 /// The lengths of the structured targets' seeds.
 const NOISE: [usize; 4] = [64, 512, 4096, 16384];
 
@@ -461,6 +507,7 @@ fn main() {
         "decode_jtag",
         "decode_cjtag",
         "decode_uart",
+        "decode_i2c",
     ] {
         for (name, bytes) in &noise {
             c.put(target, name, bytes);
@@ -471,15 +518,26 @@ fn main() {
     for (name, bytes) in &text {
         c.put("decode_uart", name, bytes);
     }
+    // Every edge counting, and with pulses under 3 ticks passed over.
+    let bus = [("bus", 0x30), ("bus-filtered", 0x33)].map(|(n, s)| (n.to_owned(), i2c_bus(s)));
+    for (name, bytes) in &bus {
+        c.put("decode_i2c", name, bytes);
+    }
     // The restore target's, from no fixture: states the decoders wrote on their targets' seeds,
     // and on a sample of their local corpora, where those are there.
-    for (stack, target) in ["decode_swd", "decode_jtag", "decode_cjtag", "decode_uart"]
-        .iter()
-        .enumerate()
-    {
+    let stacks = [
+        "decode_swd",
+        "decode_jtag",
+        "decode_cjtag",
+        "decode_uart",
+        "decode_i2c",
+    ];
+    for (stack, target) in stacks.iter().enumerate() {
         let mut cases = noise.clone();
-        if *target == "decode_uart" {
-            cases.extend(text.clone());
+        match *target {
+            "decode_uart" => cases.extend(text.clone()),
+            "decode_i2c" => cases.extend(bus.clone()),
+            _ => {}
         }
         if let Ok(d) = fs::read_dir(repo.join("fuzz/corpus").join(target)) {
             let mut local: Vec<PathBuf> = d.flatten().map(|e| e.path()).collect();

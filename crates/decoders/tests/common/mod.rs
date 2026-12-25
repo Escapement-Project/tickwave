@@ -7,6 +7,7 @@
 mod rows;
 
 pub mod cjtag_wire;
+pub mod i2c_wire;
 pub mod jtag_wire;
 pub mod uart_wire;
 
@@ -213,6 +214,59 @@ impl Source for Without {
     }
     fn tick(&self) -> Option<escapement_tickwave_decode::TickLength> {
         Some(NS)
+    }
+}
+
+/// Wires on a timeline of other ticks than a nanosecond, or of ticks nobody knows the length of.
+#[derive(Clone, Debug)]
+pub struct Ticked(
+    pub Wires,
+    pub Option<escapement_tickwave_decode::TickLength>,
+);
+
+impl Source for Ticked {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        self.0.window(from, upto, most, w)
+    }
+    fn binding(&self) -> escapement_tickwave_decode::Binding {
+        self.0.binding()
+    }
+    fn ports(&self) -> Vec<bool> {
+        self.0.ports()
+    }
+    fn tick(&self) -> Option<escapement_tickwave_decode::TickLength> {
+        self.1
+    }
+}
+
+/// A source that gives no more than 1,000 ticks a read, though nothing happens in them.
+#[derive(Clone, Debug)]
+pub struct Slow(pub Wires);
+
+impl Source for Slow {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        self.0.window(from, upto.min(from + 1_000), most, w)
+    }
+    fn binding(&self) -> escapement_tickwave_decode::Binding {
+        self.0.binding()
+    }
+    fn ports(&self) -> Vec<bool> {
+        self.0.ports()
+    }
+    fn tick(&self) -> Option<escapement_tickwave_decode::TickLength> {
+        self.0.tick()
     }
 }
 

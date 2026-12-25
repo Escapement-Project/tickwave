@@ -1,7 +1,7 @@
 //! This crate's decoders as a registry that binds recipes (`escapement_tickwave_decode::recipe`),
 //! with recipes in `recipes/` as its presets.
 
-use crate::{adiv5, cjtag, clock, jtag, jtagdp, sessions, swd, uart};
+use crate::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
 use escapement_tickwave_decode::recipe::{Entry, Preset, Recipe, Registry};
 
 /// The presets: each `recipes/` file a whole stack, or a UART's two directions side by side, by the
@@ -34,6 +34,7 @@ pub fn registry() -> Registry {
             Entry::new("MEM-AP", adiv5::mem_factory()),
             Entry::new("SWD sessions", sessions::factory()),
             Entry::new("UART", uart::factory()),
+            Entry::new("I2C", i2c::factory()),
             Entry::new("Clock", clock::factory()),
         ],
         presets: (PRESETS.iter())

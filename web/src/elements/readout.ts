@@ -156,7 +156,11 @@ function statisticsItems(t: Track, atMost: number, s: SpanStatistics | null): (s
   ];
 }
 
-/** A selection's analog channels being measured, or measured. */
+/** What a readout names an integral over time that is a quantity of its own: a line between the
+ * cursors gives it, where volt-seconds would say nothing. */
+const TOTALS: ReadonlySet<string> = new Set(["charge", "energy"]);
+
+/** A span's analog channels being measured, or measured. */
 interface Measured {
   readonly info: RecordingInfo;
   /** The span and the channels, in words, to tell it from another. */
@@ -169,6 +173,43 @@ interface Measured {
   readonly stop: AbortController;
 }
 
+/** The analog channels' statistics over one span at a time. */
+class Measuring {
+  #measured: Measured | null = null;
+
+  /** The statistics of `analog`, each channel's as it comes, over `span`: read once for as long as
+   * it stays the span, whatever else the readout is asked for. The reads for the one before stop, so
+   * a span dragged to and fro has one span's reads under way. */
+  of(l: Loaded, span: { start: number; end: number }, analog: readonly Track[]): Measured {
+    const of = [span.start, span.end, ...analog.map((t) => t.index)].join(" ");
+    if (this.#measured?.info === l.info && this.#measured.of === of) return this.#measured;
+    this.stop();
+    const stop = new AbortController();
+    const atMost = Math.floor(SAMPLES_AT_MOST / Math.max(1, analog.length));
+    const figures = analog.map((t) => l.source.statistics!(t.index, span.start, span.end, atMost, stop.signal));
+    const all = Promise.all(figures).then(
+      (s) => Object.fromEntries(analog.map((t, i) => [t.channel.name, s[i]])),
+      () => {
+        // The next readout asks again.
+        if (this.#measured === measured) this.#measured = null;
+        return null;
+      },
+    );
+    const measured: Measured = { info: l.info, of, atMost, figures, all, stop };
+    return (this.#measured = measured);
+  }
+
+  /** What was read last, or is being read. */
+  get last(): Measured | null {
+    return this.#measured;
+  }
+
+  stop(): void {
+    this.#measured?.stop.abort();
+    this.#measured = null;
+  }
+}
+
 export class Readout {
   readonly el: HTMLElement;
   readonly #host: ReadoutHost;
@@ -178,7 +219,8 @@ export class Readout {
   #seq = 0;
   /** Cursor A was placed by a tap: its line says the next tap places B, until B is placed. */
   tapped = false;
-  #measured: Measured | null = null;
+  readonly #selected = new Measuring();
+  readonly #between = new Measuring();
   /** The height it keeps once laid out, in CSS pixels: a cursor's line at first, and as tall as it
    * has been since, so a cursor moves nothing under the view, and after a selection's first
    * readout, nothing else does. Zero until it is laid out. */
@@ -219,7 +261,8 @@ export class Readout {
   clear(): void {
     this.#seq++;
     this.#typing = false;
-    this.#stopMeasuring();
+    this.#selected.stop();
+    this.#between.stop();
     this.pairs.close();
     this.#head = null;
     this.#set([]);
@@ -325,7 +368,8 @@ export class Readout {
     const head = lines[at] ?? null;
     if (this.pairs.open || (b !== null && this.#host.plot.drawn.some((t) => t.channel.kind === "digital"))) head.append(" ", this.#everyPair());
     const sel = this.#host.plot.selection;
-    if (!sel) this.#stopMeasuring();
+    if (!sel) this.#selected.stop();
+    if (b === null) this.#between.stop();
     let detail: Record<string, unknown> | null = null;
     if (sel) {
       const read = await this.#selectionLines(seq, l, sel, line, () => this.#set(lines, head), failed);
@@ -346,7 +390,7 @@ export class Readout {
     }
     this.#set(lines, head);
     if (!announce || !detail || !sel) return;
-    const statistics = await this.#measured?.all;
+    const statistics = await this.#selected.last?.all;
     if (statistics) this.#host.emit("tickwave-select", { ...detail, statistics });
   }
 
@@ -371,6 +415,7 @@ export class Readout {
       parts.push(item("Δt", formatInterval(dt, tb, free) + (rate ? ` (${rate})` : "")));
     } else if (this.tapped) parts.push(TAP_AGAIN);
     line(...parts);
+    const totals = b === null ? null : this.#totals(l, Math.min(a, b), Math.max(a, b), failed);
     // Each analog channel's value at the cursors, to the digit of one code step.
     for (const t of this.#host.plot.drawn) {
       const c = t.channel;
@@ -392,6 +437,8 @@ export class Readout {
         parts.push(item("B", figure(values[1])));
         const [x, y] = values;
         if (x !== null && y !== null) parts.push(item("Δ", Number.isFinite(x) && Number.isFinite(y) ? formatDifference(x, y, c.resolution, c.unit, c.significant) : "–"));
+        const total = totals?.places.get(t);
+        if (total) parts.push(total);
       }
       // Where the recording gives its values no unit, its line says so rather than leave it out.
       if (c.unit === "") parts.push(NO_UNIT);
@@ -437,7 +484,34 @@ export class Readout {
       const s = stats[i];
       line(`${this.#host.plot.shownName(t.channel)} from A to B`, ...(s ? periodItems(s, tb, channelM(t.channel)) : ["fewer than two rising edges"]), ...gapNote(gaps[i]));
     });
+    totals?.read();
     return true;
+  }
+
+  /** Where the charge or the energy between the cursors goes, for each current or power drawn: a "…"
+   * until `read`, which goes through every sample, so it is asked for after the line's other figures,
+   * and not while a cursor is dragged. */
+  #totals(l: Loaded, start: number, end: number, failed: (e: unknown) => void): { places: Map<Track, Node>; read: () => void } {
+    const summed = this.#host.plot.drawn.filter((t) => t.channel.kind === "analog" && TOTALS.has(t.channel.statistics?.names[4] ?? "") && l.source.statistics);
+    const show = (t: Track, s: SpanStatistics | null) => {
+      const c = t.channel as AnalogChannel;
+      const { names, unit } = c.statistics!;
+      const text = s === null ? "…" : s.integral === null ? "too many samples" : s.samples === 0 ? "–" : formatValue(s.integral, null, unit, c.significant);
+      return item(names[4], held(text, [widestValue(c, t.wholeRange(), null, unit)]));
+    };
+    const places = new Map(
+      summed.map((t) => {
+        const place = document.createElement("span");
+        place.append(show(t, null));
+        return [t, place];
+      }),
+    );
+    const read = () => {
+      if (this.el.hasAttribute("aria-busy")) return;
+      const { figures } = this.#between.of(l, { start, end }, summed);
+      summed.forEach((t, i) => void figures[i].then((s) => places.get(t)!.replaceChildren(show(t, s)), failed));
+    };
+    return { places, read };
   }
 
   /** Cursor `which`'s time, `shown`: a button that turns into a box to type another in, which moves
@@ -520,7 +594,7 @@ export class Readout {
     const waiting = fig("…");
     const periods = digital.length > 0 ? line(label, waiting) : null;
     const analog = this.#host.plot.drawn.filter((t) => t.channel.kind === "analog" && t.channel.statistics && l.source.statistics);
-    const measured = this.#measure(l, sel, analog);
+    const measured = this.#selected.of(l, sel, analog);
     analog.forEach((t, i) => {
       const items = (s: SpanStatistics | null) => [this.#host.plot.shownName(t.channel), ...statisticsItems(t, measured.atMost, s)];
       const div = line(...items(null));
@@ -534,7 +608,7 @@ export class Readout {
     try {
       // Each channel's count from the source's index where it keeps one, and the periods of
       // the channel the readout measures worked out where its edges are read, where the source
-      // can: no edge comes to the page then.
+      // can: no edge comes to the page then. A period that ends as the span does is in it.
       const measured = digital[chosen]?.index;
       const [ns, gaps, stats] = await Promise.all([
         Promise.all(
@@ -543,7 +617,7 @@ export class Readout {
           ),
         ),
         Promise.all(digital.map((t) => gapsIn(l, t.index, sel.start, sel.end))),
-        measured === undefined ? Promise.resolve(null) : periodsOf(l, measured, sel.start, sel.end),
+        measured === undefined ? Promise.resolve(null) : periodsOf(l, measured, sel.start, sel.end + 1),
       ]);
       if (seq !== this.#seq) return false;
       const edgeCounts: Record<string, number> = {};
@@ -570,33 +644,6 @@ export class Readout {
       failed(e);
       return false;
     }
-  }
-
-  /** The statistics of `analog`, each channel's as it comes, over the selection: read once for as
-   * long as it stays the selection, whatever else the readout is asked for. The reads for the one
-   * before stop, so a selection dragged to and fro has one selection's reads under way. */
-  #measure(l: Loaded, sel: { start: number; end: number }, analog: readonly Track[]): Measured {
-    const of = [sel.start, sel.end, ...analog.map((t) => t.index)].join(" ");
-    if (this.#measured?.info === l.info && this.#measured.of === of) return this.#measured;
-    this.#stopMeasuring();
-    const stop = new AbortController();
-    const atMost = Math.floor(SAMPLES_AT_MOST / Math.max(1, analog.length));
-    const figures = analog.map((t) => l.source.statistics!(t.index, sel.start, sel.end, atMost, stop.signal));
-    const all = Promise.all(figures).then(
-      (s) => Object.fromEntries(analog.map((t, i) => [t.channel.name, s[i]])),
-      () => {
-        // The next readout asks again.
-        if (this.#measured === measured) this.#measured = null;
-        return null;
-      },
-    );
-    const measured: Measured = { info: l.info, of, atMost, figures, all, stop };
-    return (this.#measured = measured);
-  }
-
-  #stopMeasuring(): void {
-    this.#measured?.stop.abort();
-    this.#measured = null;
   }
 
   /** Puts `lines` in place of those there, with the pairs' answer after `head` while it is open: that

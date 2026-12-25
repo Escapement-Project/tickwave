@@ -114,6 +114,7 @@ fn cases() -> Vec<Case> {
             &[
                 "bundle",
                 &swd,
+                "--sidecar",
                 &from("web/fixtures/persistence.annotations.toml"),
                 "-o",
                 out,
@@ -313,7 +314,12 @@ fn a_command_refuses_to_write_over_a_file_it_reads() {
         ("a.tickwave", &["recut", "DIR/a.tickwave"]),
         (
             "a.annotations.toml",
-            &["bundle", "DIR/a.tickwave", "DIR/a.annotations.toml"],
+            &[
+                "bundle",
+                "DIR/a.tickwave",
+                "--sidecar",
+                "DIR/a.annotations.toml",
+            ],
         ),
         (
             "r.toml",
@@ -436,8 +442,8 @@ fn a_recording_is_bundled_in_place() {
         symlink("identify-swd.tickwave", dir.path().join("link")).unwrap();
         let [rec, output] = [&rec, &output].map(|p| p.to_str().unwrap());
         for args in [
-            &["bundle", rec, &sidecar, "-o", output][..],
-            &["bundle", rec, &sidecar, "--check"],
+            &["bundle", rec, "--sidecar", &sidecar, "-o", output][..],
+            &["bundle", rec, "--sidecar", &sidecar, "--check"],
         ] {
             let (ok, _, err) = tickwave(args);
             assert!(ok, "{args:?}: {err}");

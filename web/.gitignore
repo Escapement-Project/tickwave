@@ -9,5 +9,6 @@
 /fixtures/*.record.tickwave
 /fixtures/swd-long.tickwave
 /fixtures/uart.tickwave
+/fixtures/i2c.tickwave
 /fixtures/render-*.svg
 /fixtures/render-*.png

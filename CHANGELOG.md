@@ -17,10 +17,34 @@ cursor's flag moves the cursor, where it selected a span. For Rust hosts, `Graph
 the drags and the keys, `Cursors` has `place_a_at`, `place_b_at`, `bring_into_view` and `moving`,
 and `Graph::say` shows a line over the plot.
 
+A span you drag starts and ends on the edges near where you press and let go, or on a cursor there. A
+period that ends just as the span does is counted, so a span from one rising edge to the tenth after
+it gives ten periods, as two cursors do.
+
+With both cursors placed, a channel in amps gives the charge between them, and one in watts the
+energy. For Rust hosts, the view crate's `total_name` says which units have such a total.
+
+In the native viewer, a right click on a row opens a menu for its channel: Rename…, Add a sensor's
+reading from it…, Fit its values and Hide. For Rust hosts, `Shown::menu_row` says which row was
+clicked.
+
 A note's text shows to whoever opens the recording. In both viewers it's there when you point at the
 note, and on a page a click also opens the panel on it. New annotation covers the span between
 cursors A and B where nothing is selected, and in the native viewer it writes times, not ticks. A
 page that shows notes itself can cancel `tickwave-annotation`, and the panel stays closed.
+
+The Open page asks before you leave a capture whose names, moves or other settings aren't saved. It
+used to ask only about notes.
+
+Save puts your notes in the recording, in both viewers, so the file you send has them. The page's
+button beside "Edit annotations" used to give the sidecar alone, and the native viewer wrote it
+beside the recording. The sidecar on its own is in the menu beside Save. In the native viewer, notes
+you opened from a sidecar's file still go back to that file.
+
+On the Open page, the wheel over the plot zooms without a click first, and over a channel's value
+scale it zooms the values. Over a digital channel's name it scrolls the page. For page authors,
+`wheel="zoom"` on a view does the same. Without it, a view in an article leaves the wheel to the
+page until the reader clicks in the plot, as before.
 
 Both viewers measure from one channel's edge to another's over a whole recording. Put cursor A on
 one edge and B on the other, and press "Every pair like this". You get how many such pairs there are,
@@ -47,8 +71,19 @@ Both viewers save a picture of the plot as it stands, cursors and selection incl
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
 
-In a window under 960 points wide, the native viewer puts the buttons below the plot on a line of
-their own, where the window's edge cut Measurements off.
+Where the plot is narrow, the native viewer puts the buttons below it on a line of
+their own, where the window's edge cut Measurements off. Measurements itself leaves every channel in
+sight, and scrolls what doesn't fit.
+
+Once you trim a capture, the line beside Save says how much of it Save writes. Recording details say
+where in its capture a trimmed recording starts, as its own times start at 0.
+
+In both viewers, Enter in the panel's List takes its first row where none is marked. In the native
+viewer, a menu closes when you pick something in it with the keyboard. For Rust hosts,
+`panel::menu_item` does the same in a menu of theirs.
+
+On the Open page, a click on a note while you edit leaves the page where it is, where it scrolled
+down to the form.
 
 A selection on a page gives each analog channel's least, mean and greatest value, and its charge,
 energy or integral, as the native viewer does. A span that needs more than 4,000,000 samples read
@@ -67,6 +102,47 @@ that spell it. A click on a row goes there, and zooms in where the view only cou
 you click in a find or a span stays where it is, where the native viewer moved it to the middle of
 the List. For Rust hosts, `present::find` has the rule, and `Running::find_matches` looks through a
 decode with it.
+
+`tickwave info`, `decode` and `render` take a capture without converting it first: a sigrok session, a
+VCD file or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps
+the recording. For Rust hosts, `Capture::at` in the import crate tells what a file or folder holds.
+
+`tickwave decode` and `render` take a decoder on the command line, with no recipe file:
+`tickwave decode x.sr -d uart:line=D5,baud=115200`. Give `-d` once for each decoder; one that reads
+another's output reads the one before it. `tickwave decoders` lists them, and `tickwave decoders
+uart` says what one takes and gives a line to copy. For Rust hosts, `Recording::with_analyses` puts
+analyses in place of the bundled sidecar's.
+
+`tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, and for
+the others an item a line, with its start, its kind and its label. Several decoders share one list,
+in the order of time. For Rust hosts, `present::Lines` joins items' text into lines without a store.
+
+`--keep` without a channel's name keeps that part of the whole capture, on `tickwave convert` and
+`merge`: `--keep ..2.6s`. A channel you also name keeps its own part. `tickwave info` says in seconds
+which part of the original a cut recording holds. For Rust hosts, both `Settings` have a `keep_all`,
+and `Plan::new` takes it.
+
+`tickwave bundle`, `annotations check` and `open` take the sidecar as `--sidecar FILE`, as `decode`
+and `render` do, and so does `tickwave-viewer`. The first two took it as a second path, and the
+others as `--annotations`. `tickwave` refuses the old way with the option to type. Without
+`--sidecar`, `bundle` and `annotations check` take `<name>.annotations.toml` beside the recording, as
+`open` does.
+
+`tickwave decode` says when its channel or settings look wrong: where a decoder finds nothing on a
+line with edges, and where a quarter or more of a UART's bytes have framing errors. It names the
+settings it read the line with. Its exit status stays 0.
+
+tickwave decodes I2C, in both viewers and in `tickwave decode`. It gives each transfer with its
+address, of 7 or 10 bits, its direction and its bytes, each with its acknowledge. Notes mark an
+address nobody answers, a written byte the device refuses and a clock held low for 50 µs. Pulses
+under 50 ns don't count, and a note says where they were. Two settings change those times. The Text
+tab shows the data bytes as text.
+
+In a decoder's form, a time left at its default reads as that default. It could read as the ticks it
+rounds to, such as "52083 ps" for 50 ns.
+
+For Rust hosts, a decoder's time setting declared with `SettingDecl::at_least` binds to the fewest
+ticks that last as long as the time.
 
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
@@ -98,6 +174,23 @@ bundled sidecar that no `ref` names too. The view is no longer called a problem.
 
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.
+
+A decode goes on by itself after a read fails, in both viewers. It tries again every three seconds
+and says why until then. Before, one failed read stopped it until you changed something. In the
+native viewer, a slow server no longer holds up the window while it decodes.
+
+Pressing Remove twice in a row removes that decoder alone. It could remove the next one too, or stop
+decoding on the page. A stretch ahead of the decode fills in once the decode reaches it, and the List
+and the Text follow a changed decoder or a moved channel. A panel opened before the decode is ready
+stays open. While › looks for the next item, a drag, a zoom or Escape ends the look where it is.
+
+The List's limit of 150,000 items counts the parts of items too, and a persistence view over a long
+span starts sooner and takes less memory.
+
+For page authors, `settled()` waits for the `src`, `annotations` or `annotationsText` you just set,
+and a sidecar's text set during a load, or together with a shape, takes effect whole. For Rust hosts,
+dropping a `Decode` or a `Viewer` waits for no read, and `release` does. `Host::next_read` and
+`Host::take` split a step around its read.
 
 The Open page's editor changes only the fields you change. Applying a change to an annotation could
 delete or rewrite its other fields. An annotation that names a generated one lost its own channels
@@ -435,6 +528,7 @@ The native viewer's Channels menu lists a capture's channels under the names you
 open as you tick, and shows as many as the window has room for. Measurements over a capture takes its
 room from the list under the view, so the rows stay where they are. A menu over the plot keeps the
 pointer from reading the row under it.
+Measurements calls a capture's channels by the names you've typed, before Save writes them too.
 
 While the Open page previews a merge, "Add decoder…" and the panel say to save the merge first. The
 menu's entry did nothing.
@@ -555,6 +649,32 @@ serving them from a site of your own.
 
 `tickwave verify`, `repair` and `recut` read a recording whose overview blocks don't state their
 decoded size, and one written on a machine that stores a NaN sum with other bits.
+
+A decoder that tickwave lacks, or can't run, no longer stops the others. The page, the native
+viewer, `tickwave render`, `chart` and `decode` name its `[[decode]]` table, leave it out with every
+table that reads it, and decode the rest. A change you make in the decoder dialog keeps the table in
+the sidecar as it was. `annotations check --decode` still fails for it.
+
+A sidecar beside a recording with something wrong in it shows the rest, on the page and in the
+native viewer, as one bundled in the recording did already. Each problem is named. A sidecar that
+doesn't parse, is of a format the viewer can't read, or is for another recording still shows
+nothing.
+
+A persistence view of a bundled sidecar counts an alias of a generated annotation, takes its
+`paint`, and finds a `span` that names it. `tickwave render` used to draw such a view with no
+occurrence.
+
+`tickwave annotations check` finds two included files of one generator, which `bundle` wrote into a
+recording that `info`, `verify` and `merge` then refused. It also finds an `end` of null in a
+generator's line, which `bundle` refused and `merge` dropped, and a `[[decode]]` setting that isn't
+finite. The page refuses an `end` of `inf`, as the check does.
+
+A change in the decoder dialog keeps a setting such as `0.250` as you wrote it.
+
+For Rust hosts, `Recipe::bind_rest` binds what it can and says what it left out, and
+`Recording::with_sidecar` leaves out what breaks a rule rather than refusing the sidecar.
+`annotations::Resolved::refused` says when none of it is the recording's to show. For a page,
+`resolveSidecar` and `readSidecar` still reject a sidecar with any problem.
 
 ## v0.3.0
 

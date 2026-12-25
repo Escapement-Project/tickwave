@@ -19,6 +19,9 @@ That's the repository's synthetic recording of three supply rails and a load,
 `web/fixtures/overlaid.tickwave`, drawn with the sidecar beside it. The figures on this page are
 `tickwave render`'s own PNGs, taken at the page's width by day and by night.
 
+It draws a capture too, such as a sigrok session, converted in memory for the figure
+([Describing a recording](converter.md#describing-a-recording)).
+
 It draws by the viewer's own rules, so a figure shows what a reader sees when they open the
 recording at that window. The rest of the viewer stays out: there's no pointer,
 toolbar or panel in a figure. A figure is also shorter than a view, which holds room so that nothing
@@ -51,8 +54,9 @@ render draws the channels the stored view shows, else every channel. That holds 
 `--annotation` too: as with an inset, the annotation's own channels don't choose them.
 
 `--sidecar` draws the recording with a sidecar's hand-written file in place of the one it bundles,
-as the viewer takes one: its annotations, roles, overlays, decoders and stored view all apply, and
-`--annotation` looks in it. Its includes are read from beside it. It's checked against the
+as the viewer takes one: its annotations, overlays, decoders and stored view all apply, and
+`--annotation` looks in it. Render draws no `paint`: a line that an annotation paints in a role's
+look on a page draws in its own. Its includes are read from beside it. It's checked against the
 recording first, and a sidecar with problems stops the render, listing them. A bundled sidecar that
 doesn't read doesn't stop the render, which draws every channel in a row of its own.
 
@@ -142,7 +146,9 @@ render runs them and draws each analysis as a track under the rows, as the viewe
 ([Reading the tracks](viewer.md#reading-the-tracks)). A track is shaded from where its decoder
 stopped, if it broke a rule, and render says on stderr when and why. Here is one SWD transfer of the
 decoders' synthetic fixture, `testdata/decoders/swd-wait-runs.tickwave`, drawn by its citation, with
-a sidecar holding one SWD `[[decode]]` table:
+a sidecar holding one SWD `[[decode]]` table. `-d swd:swclk=SWCLK,swdio=SWDIO` would do in the
+sidecar's place: it gives a decoder as [`tickwave decode`](converter.md#decoding-a-recording) takes
+one, once for each, and render draws those instead of the bundled sidecar's:
 
 ```sh
 tickwave render swd-wait-runs.tickwave --sidecar swd.annotations.toml \

@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::thread::JoinHandle;
 
 use escapement_tickwave_view::format::annotations::{Colour, Included, Role};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -38,8 +37,9 @@ pub(crate) use fold::{FoldAsk, FoldState, Folding};
 /// `around` decodes about 80 MB.
 const CACHE_BYTES: usize = 256 << 20;
 /// Seconds of egui's input time after a frame first draws a failed query before the graph asks
-/// it again, as the web's tracks wait `RETRY_MS`.
-const RETRY: f64 = 3.0;
+/// it again, as the web's tracks wait `RETRY_MS`; a decode makes a failed read again as long after
+/// it.
+pub(crate) const RETRY: f64 = 3.0;
 
 /// How a viewer reads its recording. A host builds one with `default` and sets its fields:
 ///
@@ -338,10 +338,12 @@ struct Slot {
     fold: fold::FoldSlot,
 }
 
-/// Whether a read failed because another file has taken the place of the one it was opened on,
-/// which `Bytes` says by this kind: asking the same again brings nothing.
-fn replaced_under(e: &Error) -> bool {
-    matches!(e, Error::Io(e) if e.kind() == io::ErrorKind::StaleNetworkFileHandle)
+/// How `Bytes` says that another file has taken the place of the one it was opened on.
+pub(crate) const REPLACED: io::ErrorKind = io::ErrorKind::StaleNetworkFileHandle;
+
+/// Whether a read failed because the file was replaced: asking the same again brings nothing.
+pub(crate) fn replaced_under(e: &Error) -> bool {
+    matches!(e, Error::Io(e) if e.kind() == REPLACED)
 }
 
 type Answered = std::thread::Result<Result<(Answer, Query, Arc<[Mapping]>), Error>>;
@@ -467,7 +469,6 @@ impl Bytes for Releasable {
 
 struct Shared {
     ctx: egui::Context,
-    open: Opener,
     /// What the recording reads through, the latest opened. Set and taken only under `slot`'s
     /// lock, so a `release` and a `reopen` on two threads agree on which file is let go of.
     bytes: Mutex<Arc<Releasable>>,
@@ -503,10 +504,13 @@ impl Shared {
 /// A recording a graph shows, and the one thread that answers its queries off the UI thread. A
 /// newer query replaces one not yet started and cancels one running; only the newest one's answer
 /// is kept, and its arrival asks egui for a frame. It is `Send`, so a host may open it off the UI
-/// thread and hand it over.
+/// thread and hand it over. Dropping it waits for nothing: the file closes once a read under way
+/// returns. `release` waits.
 pub struct Viewer {
     shared: Arc<Shared>,
-    thread: Option<JoinHandle<()>>,
+    /// Not `shared`'s, which the query thread may hold a while longer: what the opener keeps goes
+    /// with the viewer.
+    open: Opener,
     /// Told apart from every other viewer in the process: a graph's id may be handed another.
     id: u64,
 }
@@ -628,7 +632,6 @@ impl Viewer {
     ) -> Self {
         let shared = Arc::new(Shared {
             ctx: ctx.clone(),
-            open,
             bytes: Mutex::new(bytes),
             cache_bytes,
             cache: Mutex::new(cache),
@@ -691,13 +694,13 @@ impl Viewer {
             replaced: Condvar::new(),
         });
         let work = Arc::clone(&shared);
-        let thread = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name("tickwave-query".into())
             .spawn(move || answer(&work))
             .expect("a thread for the queries");
         Self {
             shared,
-            thread: Some(thread),
+            open,
             id: VIEWERS.fetch_add(1, Ordering::Relaxed),
         }
     }
@@ -725,7 +728,7 @@ impl Viewer {
     /// where `release` let go of it.
     pub fn reopen(&self) -> Result<(), Error> {
         let _turn = self.shared.turn.lock().unwrap_or_else(|e| e.into_inner());
-        let opened = (self.shared.open)()?;
+        let opened = (self.open)()?;
         let bytes = Releasable::new(Arc::clone(&opened));
         let cache = Cache::new(self.shared.cache_bytes);
         let recording = match Recording::open(bytes.clone(), cache.clone()) {
@@ -1190,9 +1193,6 @@ impl Drop for Viewer {
         slot.fold.cancel();
         drop(slot);
         self.shared.wake.notify_all();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
     }
 }
 

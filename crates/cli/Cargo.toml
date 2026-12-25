@@ -34,6 +34,7 @@ escapement-tickwave-decoders = { version = "0.3.0", path = "../decoders", featur
 escapement-tickwave-view = { version = "0.3.0", path = "../view" }
 escapement-tickwave-render = { version = "0.3.0", path = "../render" }
 tempfile = "3.27.0"
+escapement-tickwave-present = { version = "0.3.0", path = "../present" }
 
 [[bin]]
 name = "tickwave"

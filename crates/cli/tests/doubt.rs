@@ -1,0 +1,94 @@
+//! What `tickwave decode` says where its channels or settings look wrong.
+
+use std::fs;
+
+mod common;
+
+use common::{tickwave, uart, vcd};
+
+const BIT: u64 = 8681;
+
+/// `decode` of a capture of a console line `TX`, a clock `CLK`, a line `SLOW` that is low for 3 ms
+/// at a time and a line `QUIET` that never moves, with `args`: its output, and what it says from
+/// "WARN" on. It ends well either way.
+fn decode(args: &[&str]) -> (String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = dir.path().join("lines.vcd");
+    let text: Vec<u8> = b"boot: spi flash ok, adc ready\r\n".repeat(8);
+    let clock = (0..2000).map(|k| 100 + 500 * k).collect();
+    let slow = (1..10).map(|k| 3_000_000 * k).collect();
+    let lines = [
+        ("TX", true, uart(&text, 40_000, BIT)),
+        ("CLK", false, clock),
+        ("SLOW", true, slow),
+        ("QUIET", true, vec![]),
+    ];
+    fs::write(&capture, vcd(&lines, 40_000_000)).unwrap();
+    let path = capture.to_str().unwrap();
+    let (ok, out, err) = tickwave(&[&["decode", path], args].concat());
+    assert!(ok, "{args:?}: {err}");
+    let warned = err.lines().filter(|l| l.contains("WARN"));
+    let warned = warned.map(|l| l.split(&format!("{path}: ")).last().unwrap());
+    (out, warned.collect::<Vec<_>>().join("\n"))
+}
+
+/// The settings of a `uart` given only `baud`, as the line says them.
+fn settings(baud: &str) -> String {
+    format!("baud={baud}, measure=off, data=8, parity=none, stop=1, msb_first=off, inverted=off")
+}
+
+/// Breaks alone are no bytes, and a UART is run for its bytes. Every form of the output says it.
+#[test]
+fn nothing_found_on_a_line_with_edges_names_the_channel_and_the_settings() {
+    let uart = "uart:line=top.SLOW,baud=115200";
+    let nothing = format!(
+        "uart: found nothing in the 9 edges it read of top.SLOW. Check the channel and the \
+         settings: {}",
+        settings("115200")
+    );
+    for form in [&[][..], &["--json"], &["--list"]] {
+        let (out, said) = decode(&[&["-d", uart], form].concat());
+        assert_eq!(said, nothing, "{form:?}");
+        assert!(!out.contains("found nothing"), "{form:?}: {out}");
+    }
+    let (_, said) = decode(&["-d", "swd:SWCLK=top.SLOW,SWDIO=top.QUIET", "-d", "adiv5"]);
+    let swd = "swd: found nothing in the 9 edges it read of top.SLOW and top.QUIET. Check the \
+               channels and the settings: turnaround=1, orundetect=off";
+    assert_eq!(said, swd);
+}
+
+/// The line counts what the output counts, and names the rate that was given.
+#[test]
+fn many_framing_errors_name_the_settings() {
+    for baud in ["57600", "100000", "230400"] {
+        let uart = format!("uart:line=top.TX,baud={baud}");
+        let (out, said) = decode(&["-d", &uart]);
+        let count = |kind: &str| {
+            let line = out.lines().find_map(|l| l.strip_prefix(kind));
+            line.unwrap().to_owned()
+        };
+        let (bytes, wrong) = (count("uart/byte: "), count("uart/framing: "));
+        let want = format!(
+            "uart: {wrong} of the {bytes} bytes it found have a framing error. Check the channel \
+             and the settings: {}",
+            settings(baud)
+        );
+        assert_eq!(said, want, "{out}");
+    }
+}
+
+/// A decode that finds what is there says nothing, nor does one of a line without edges, of kinds
+/// that aren't there beside others that are, or of a span with nothing in it.
+#[test]
+fn a_decode_that_reads_its_line_says_nothing_of_the_settings() {
+    let tx = "uart:line=top.TX,baud=115200";
+    for args in [
+        &["-d", tx][..],
+        &["-d", tx, "--list"],
+        &["-d", tx, "--kinds", "framing"],
+        &["-d", tx, "--from", "39ms", "--to", "40ms"],
+        &["-d", "uart:line=top.QUIET"],
+    ] {
+        assert_eq!(decode(args).1, "", "{args:?}");
+    }
+}
