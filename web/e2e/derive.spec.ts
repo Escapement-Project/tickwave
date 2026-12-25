@@ -180,6 +180,8 @@ for (const how of ["another capture is opened", "the converter stops"]) {
       await expect(page.locator("#problem")).toContainText("The converter stopped");
     } else {
       source = "libsigrok.D0";
+      // The page asks before it leaves the capture.
+      page.once("dialog", (d) => void d.accept());
       await page.locator("#files").setInputFiles(join(REPO, "testdata/import/demo-logic.vcd"));
       await expect(row(page, source)).toBeVisible({ timeout: 30_000 });
       await expect(page.locator("#save")).toBeFocused({ timeout: 30_000 });

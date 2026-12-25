@@ -215,6 +215,41 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   await expect(problem).toHaveText("Each metadata line is key = value; this one isn't: no equals sign");
 });
 
+test("leaving a converted capture asks only once something in its table has changed, and not after Save", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.type());
+    void d.dismiss();
+  });
+  const name = page.getByLabel("Name for libsigrok.D1", { exact: true });
+  const guide = page.locator('header a[href="docs/index.html"]').first();
+  await name.click();
+  await guide.click();
+  await expect(page).toHaveURL(/docs/);
+  expect(asked, "nothing changed").toEqual([]);
+
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  await name.click();
+  await name.fill("SCL");
+  await guide.click();
+  await expect.poll(() => asked).toEqual(["beforeunload"]);
+  await expect(name).toHaveValue("SCL");
+  // Another recording asks too, in words.
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
+  await expect.poll(() => asked).toEqual(["beforeunload", "confirm"]);
+  await expect(name).toHaveValue("SCL");
+
+  await save(page);
+  await guide.click();
+  await expect(page).toHaveURL(/docs/);
+  expect(asked, "saved").toEqual(["beforeunload", "confirm"]);
+});
+
 test("a sidecar chosen alone over a converted capture is refused in words, and the capture stays as it was, its notes and moves with it, nothing asking first", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));

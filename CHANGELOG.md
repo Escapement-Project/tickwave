@@ -22,6 +22,9 @@ note, and on a page a click also opens the panel on it. New annotation covers th
 cursors A and B where nothing is selected, and in the native viewer it writes times, not ticks. A
 page that shows notes itself can cancel `tickwave-annotation`, and the panel stays closed.
 
+The Open page asks before you leave a capture whose names, moves or other settings aren't saved. It
+used to ask only about notes.
+
 On the Open page, the wheel over the plot zooms without a click first, and over a channel's value
 scale it zooms the values. Over a digital channel's name it scrolls the page. For page authors,
 `wheel="zoom"` on a view does the same. Without it, a view in an article leaves the wheel to the

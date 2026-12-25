@@ -357,8 +357,20 @@ function openPage(): void {
     }
   }
 
-  /** Whether to go on where `what` puts away annotations or decoders that aren't saved. */
-  const leaveEdits = (what = "Open another recording") => !editor?.unsaved || confirm(`The annotations have changes that aren't saved. ${what} and lose them?`);
+  /** The table's settings, moves and trims as the capture came, or as Save last took them. */
+  let settled = "";
+  const setNow = () => JSON.stringify(inputs.length >= 2 ? mergeSettings() : shapedSettings());
+  /** Whether a capture or a merge has names, moves or other settings no saved recording holds. */
+  const unsavedSettings = () => making() && setNow() !== settled;
+  /** Whether to go on where `what` puts away annotations or decoders that aren't saved, and with no
+   * `what`, for another recording, a capture's settings too. */
+  const leaveEdits = (what?: string) => {
+    const lost = editor?.unsaved ? "The annotations have" : what === undefined && unsavedSettings() ? "This capture has" : null;
+    return lost === null || confirm(`${lost} changes that aren't saved. ${what ?? "Open another recording"} and lose them?`);
+  };
+  window.addEventListener("beforeunload", (e) => {
+    if (unsavedSettings()) e.preventDefault();
+  });
   function shapeAgain(): void {
     if (!leaveEdits("Shape again")) return;
     if (inputs.length >= 2) void showMerge();
@@ -558,6 +570,7 @@ function openPage(): void {
     skippedBox.hidden = skipped.length === 0;
     rateRow.hidden = !described.rateMissing;
     rateField.value = "";
+    settled = JSON.stringify(settings());
     return true;
   }
 
@@ -1082,6 +1095,7 @@ function openPage(): void {
       }
     }
     download(file);
+    settled = setNow();
     [result, resultHand] = [file, hand];
     onStage = { name: file.name, file, sidecar: [], from: null };
     await open(registerFile(file, []), null, file.name, false, () => {
