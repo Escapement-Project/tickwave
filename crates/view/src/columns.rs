@@ -223,6 +223,52 @@ pub struct SampleRuns<'a> {
 /// Samples a run of `SampleRuns` covers.
 pub const SAMPLES_PER_RUN: usize = 64;
 
+/// The least and greatest of `values`, a NaN left out, and of a -0 and a +0 that tie the one that
+/// comes first: what widening by each in turn gives. +∞ and −∞ for none.
+#[inline]
+fn extremes<T: Copy + Into<f64>>(values: &[T]) -> (f64, f64) {
+    const LANES: usize = 4;
+    // Fewer than these are as fast one by one, and so are any in WebAssembly, whose lanes the
+    // compiler leaves apart.
+    const FEW: usize = if cfg!(target_arch = "wasm32") {
+        usize::MAX
+    } else {
+        16
+    };
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    if values.len() < FEW {
+        for &v in values {
+            widen(&mut lo, &mut hi, v.into(), v.into());
+        }
+        return (lo, hi);
+    }
+    let (chunks, rest) = values.as_chunks::<LANES>();
+    // The lanes' own extremes, which the compiler finds side by side.
+    let (mut least, mut most) = ([lo; LANES], [hi; LANES]);
+    for chunk in chunks {
+        for i in 0..LANES {
+            let v: f64 = chunk[i].into();
+            least[i] = if v < least[i] { v } else { least[i] };
+            most[i] = if v > most[i] { v } else { most[i] };
+        }
+    }
+    for i in 0..LANES {
+        widen(&mut lo, &mut hi, least[i], most[i]);
+    }
+    for &v in rest {
+        widen(&mut lo, &mut hi, v.into(), v.into());
+    }
+    // The lanes lose which zero came first.
+    let zero = || values.iter().map(|&v| v.into()).find(|&v| v == 0.0);
+    if lo == 0.0 {
+        lo = zero().unwrap_or(lo);
+    }
+    if hi == 0.0 {
+        hi = zero().unwrap_or(hi);
+    }
+    (lo, hi)
+}
+
 /// Sets runs `r0..r1` of `min` and `max` from `values`.
 pub fn fill_runs<T: Copy + Into<f64>>(
     values: &[T],
@@ -232,18 +278,7 @@ pub fn fill_runs<T: Copy + Into<f64>>(
     r1: usize,
 ) {
     for r in r0..r1 {
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for &v in &values[r * SAMPLES_PER_RUN..(r + 1) * SAMPLES_PER_RUN] {
-            let v = v.into();
-            if v < lo {
-                lo = v;
-            }
-            if v > hi {
-                hi = v;
-            }
-        }
-        min[r] = lo;
-        max[r] = hi;
+        (min[r], max[r]) = extremes(&values[r * SAMPLES_PER_RUN..(r + 1) * SAMPLES_PER_RUN]);
     }
 }
 
@@ -556,9 +591,7 @@ pub(crate) fn widen_from_samples<T: Copy + Into<f64>>(
         if let Some(runs) = s.runs
             && r0 < r1
         {
-            for &x in &v[k..r0 * SAMPLES_PER_RUN] {
-                widen(&mut lo, &mut hi, x.into(), x.into());
-            }
+            (lo, hi) = extremes(&v[k..r0 * SAMPLES_PER_RUN]);
             for r in r0..r1 {
                 // A run the tile's runs don't hold counts for nothing, as the web's read of one
                 // past the end does.
@@ -568,9 +601,8 @@ pub(crate) fn widen_from_samples<T: Copy + Into<f64>>(
             }
             k = r1 * SAMPLES_PER_RUN;
         }
-        for &x in &v[k..j] {
-            widen(&mut lo, &mut hi, x.into(), x.into());
-        }
+        let (least, most) = extremes(&v[k..j]);
+        widen(&mut lo, &mut hi, least, most);
         widen(&mut cols.min[c], &mut cols.max[c], lo, hi);
         i = j;
     }
@@ -806,6 +838,53 @@ mod tests {
                 "{g:?} over {from}..{to}, {ticks:?}, height {height}"
             );
             assert!(runs.iter().all(|&r| r == 0));
+        }
+    }
+
+    /// Of values with NaN, infinities and zeroes of both signs among them, in f32 and f64: the
+    /// least and greatest that widening by each in turn finds, to the bit.
+    #[test]
+    fn extremes_are_those_found_one_by_one() {
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut below = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for round in 0..30_000 {
+            let len = below([12, 100, 700][round % 3]) as usize;
+            // All of one sign in two rounds of three, so that a zero is often an extreme.
+            let sign = round / 3 % 3;
+            let mut values: Vec<f64> = (0..len)
+                .map(|_| {
+                    let v = match below(12) {
+                        0 => f64::NAN,
+                        1 => f64::INFINITY,
+                        2..=4 => 0.0,
+                        _ => below(1000) as f64 / 7.0,
+                    };
+                    let turned = [below(2) == 0, false, true][sign];
+                    // A zero of either sign, whatever the rest are.
+                    let turned = if v == 0.0 { below(2) == 0 } else { turned };
+                    if turned { -v } else { v }
+                })
+                .collect();
+            if below(50) == 0 {
+                values.fill(f64::NAN);
+            }
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &v in &values {
+                widen(&mut lo, &mut hi, v, v);
+            }
+            let bits = |(lo, hi): (f64, f64)| (lo.to_bits(), hi.to_bits());
+            assert_eq!(bits(extremes(&values)), bits((lo, hi)), "{values:?}");
+            let narrow: Vec<f32> = values.iter().map(|&v| v as f32).collect();
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &v in &narrow {
+                widen(&mut lo, &mut hi, v.into(), v.into());
+            }
+            assert_eq!(bits(extremes(&narrow)), bits((lo, hi)), "{narrow:?}");
         }
     }
 }
