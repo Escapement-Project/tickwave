@@ -34,8 +34,9 @@ pub(crate) enum Ask {
 /// A seek from the window `from` for the item after, or before, the one selected, which starts at
 /// `selected`, in a recording `length` ticks long. The view jumps, at its own width, to the nearest
 /// stretch past it where the row's counts say items start, and lists them, halving the width where
-/// the track counts its items there rather than drawing them. Where none is of the kind, it goes
-/// on past. Within a stretch wider than the window, as counts a bucket coarser than the view give,
+/// the track counts its items there rather than drawing them. From a window without the selected
+/// item, the first stretch is the nearest past that item. Where none is of the kind, it goes on
+/// past. Within a stretch wider than the window, as counts a bucket coarser than the view give,
 /// and past where the pass has come, which its tally can't say, each window is twice as wide as the
 /// last. `SEEK_MOVES` moves at most. The one found is centred at the view's width; where none turns
 /// up, the view goes back.
@@ -61,13 +62,18 @@ impl Planner {
     pub(crate) fn new(step: Step, from: (f64, f64), length: f64, selected: f64) -> Self {
         let next = step == Step::Next;
         let width = from.1 - from.0;
+        let shown = from.0 <= selected && selected < from.1;
         Self {
             next,
             from,
             width,
             length,
             selected,
-            at: if next { from.1 } else { from.0 },
+            at: match (shown, next) {
+                (true, true) => from.1,
+                (true, false) => from.0,
+                (false, _) => selected,
+            },
             last: None,
             wide: width,
             moves: 0,
@@ -139,7 +145,11 @@ impl Planner {
     }
 
     fn onward(&mut self) -> Ask {
-        if self.moves < SEEK_MOVES && self.at > 0.0 && self.at < self.length {
+        let more = match self.next {
+            true => self.at < self.length,
+            false => self.at > 0.0,
+        };
+        if self.moves < SEEK_MOVES && more {
             return Ask::Stretch(self.at);
         }
         self.none()

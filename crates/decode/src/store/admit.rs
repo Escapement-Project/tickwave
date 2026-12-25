@@ -294,7 +294,7 @@ pub(crate) fn holds(s: &Schema, to: &Resolved, item: &Item) -> Result<(), ItemFa
     let (mut b, mut ids) = (Batch::default(), Default::default());
     let _ = Giving::new(&mut b, &mut ids).frame(item.start, Tick::MIN, |out| {
         out.again(item.id);
-        None
+        Tick::MAX
     });
     let fields = (item.fields.iter()).map(|f| (f.field, Val::from(&f.value), f.span, f.driver));
     b.put_back(0, fields, &item.links);
@@ -330,7 +330,7 @@ impl Store {
         let (mut b, mut ids, mut seen) = <(Batch, _, Seen)>::default();
         let given = Giving::new(&mut b, &mut ids).frame(0, Tick::MIN, |out| {
             f(out);
-            None
+            Tick::MAX
         });
         given.map_err(|e| e.why.to_string())?;
         if let Some(r) = (b.items.iter()).find(|r| r.opens && self.items.contains_key(&r.id)) {
@@ -669,7 +669,7 @@ impl Store {
                 }
                 out.again(id).cut(end, Status::Complete, cut.by);
             }
-            None
+            Tick::MAX
         });
     }
 }

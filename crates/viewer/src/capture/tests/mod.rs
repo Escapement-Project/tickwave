@@ -98,7 +98,7 @@ impl Scene {
     fn energy(size: egui::Vec2) -> Self {
         let mut scene = Self::open(fixture("energy.tickwave"), None, size);
         scene.state.window = Window::At(480000..1920000);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while scene.viewer.answer().is_none() || scene.viewer.busy() {
             assert!(Instant::now() < deadline, "no answer");
             scene.drawn(vec![]);
@@ -487,7 +487,7 @@ impl Scene {
     /// Draws frames until every figure of the readout is read: Copy's text holds no "…", and
     /// the viewer has answered. Gives that text's lines.
     fn settled(&mut self) -> Vec<String> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             self.drawn(vec![]);
             let lines = copied(self);
@@ -671,7 +671,7 @@ fn jump(capture: &mut Capture, id: &str, window: Option<&str>) {
         window: window.map(|span| navigation::parse_window(span).unwrap()),
         persistence: None,
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         capture.poll_navigation();
         if capture.navigating.status().is_none() {

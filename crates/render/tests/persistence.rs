@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 
 use base64::Engine;
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_render::{Ask, Colours, Error, Scene, render};
+use escapement_tickwave_render::{Ask, Background, Colours, Error, Scene, render};
 use escapement_tickwave_view::format::annotations::Included;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::persistence::anchor_rule;
@@ -291,6 +291,36 @@ fn a_digital_trace_takes_the_first_places_look_in_its_own_row() {
         (0..3).all(|c| (swclk[c] - swdio[c]).abs() <= 4.0),
         "{swclk:?} and {swdio:?}"
     );
+}
+
+#[test]
+fn a_fold_takes_a_size_on_paper_and_a_background_as_a_window_does() {
+    let rec = swd();
+    let table = (rec.persistences().unwrap().into_iter())
+        .find(|t| t.id() == "times")
+        .unwrap();
+    let on = |background: Background| {
+        let ask = (Ask::fold(table.clone()).paper(25.4, 192.0)).background(background);
+        render(&rec, &ask, &NEVER, &|_, _, _| {}).unwrap()
+    };
+    assert!(!(on(Background::Transparent).svg().unwrap()).contains("f-surface"));
+    let scene = on(Background::Colour([11, 37, 69]));
+    let svg = scene.svg().unwrap();
+    assert!(svg.contains(" width=\"25.4mm\""), "{svg}");
+    assert!(
+        svg.contains(".f-surface{fill:#0b2545}") && !svg.contains("var("),
+        "{svg}"
+    );
+    // One face, night's, the ink that reads on it, whichever is asked for.
+    let png = scene.png(Colours::Day).unwrap();
+    assert!(png == scene.png(Colours::Night).unwrap());
+    let mut reader = png::Decoder::new(Cursor::new(png)).read_info().unwrap();
+    let mut rgb = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut rgb).unwrap();
+    assert_eq!((info.width, &rgb[..3]), (192, &[11, 37, 69][..]));
+    let a_metre = reader.info().pixel_dims.map(|d| (d.xppu, d.unit));
+    assert_eq!(a_metre, Some((7559, png::Unit::Meter)));
+    assert!(rgb.iter().any(|&c| c > 200), "night's ink, lighter than it");
 }
 
 #[test]

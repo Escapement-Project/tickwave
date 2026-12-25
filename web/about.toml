@@ -1,0 +1,17 @@
+# cargo-about's settings for the notices in a release's tickwave-web-vX.Y.Z.zip, as the root's
+# about.toml is for `tickwave`: of the crates `tickwave.wasm`, `tickwave-convert.wasm` and
+# `tickwave-decode.wasm` are built from.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+]
+targets = ["wasm32-unknown-unknown"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# tickwave's own crates, whose licences ship beside the files already.
+private = { ignore = true }

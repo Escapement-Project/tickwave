@@ -31,9 +31,9 @@ struct Args {
     /// Where the forward pass stops, in seconds of input.
     #[arg(default_value_t = 28.0)]
     pause_s: f64,
-    /// Spaces the checkpoints by this many observations too.
+    /// Spaces the checkpoints by this many edges too.
     #[arg(default_value_t = 50_000)]
-    events: u64,
+    edges: u64,
     /// 1 sets RUNNING; 2 instead asks for a window at 25 s while the forward pass is at 5 s, ahead
     /// of it.
     #[arg(default_value_t = 0)]
@@ -50,7 +50,7 @@ fn win(h: &Host, w: WindowId, a: AnalysisId) -> RunView<'_> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
-    let (pause_s, events) = (args.pause_s, args.events);
+    let (pause_s, edges) = (args.pause_s, args.edges);
     let (running, ahead) = (args.running == 1, args.running == 2);
     let mut options = HostOptions::default();
     options.window_steps = args.window_steps;
@@ -81,7 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &[],
         vec![],
     )?;
-    h.keep_checkpoints(c, Keeping::new(ticks(1.0), 64 << 20).with_events(events))?;
+    h.keep_checkpoints(c, Keeping::new(ticks(1.0), 64 << 20).with_edges(edges))?;
     let pause = ticks(pause_s);
     let start = Instant::now();
     if ahead {

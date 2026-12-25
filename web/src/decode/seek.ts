@@ -37,7 +37,8 @@ export type SeekStep =
  * A seek from the window `from` for the item after, or before, the one selected, which starts at
  * `selected`, in a recording `length` ticks long. The view jumps, at its own width, to the nearest
  * stretch past it where the row's counts say items start, and lists them, halving the width where
- * the track counts its items there rather than drawing them. Where none is of the kind, it goes on
+ * the track counts its items there rather than drawing them. From a window without the selected
+ * item, the first stretch is the nearest past that item. Where none is of the kind, it goes on
  * past. Within a stretch wider than the window, as counts a bucket coarser than the view give, and
  * past where the pass has come, which its tally can't say, each window is twice as wide as the
  * last. `SEEK_MOVES` moves at most. The one found is centred at the view's width; where none turns
@@ -64,7 +65,8 @@ export class Seek {
     this.#width = from.end - from.start;
     this.#length = length;
     this.#selected = selected;
-    this.#at = this.#next ? from.end : from.start;
+    const shown = from.start <= selected && selected < from.end;
+    this.#at = !shown ? selected : this.#next ? from.end : from.start;
     this.#wide = this.#width;
   }
 
@@ -121,7 +123,8 @@ export class Seek {
   }
 
   #onward(): SeekStep {
-    if (this.#moves < SEEK_MOVES && this.#at > 0 && this.#at < this.#length) return { ask: "stretch", at: this.#at };
+    const more = this.#next ? this.#at < this.#length : this.#at > 0;
+    if (this.#moves < SEEK_MOVES && more) return { ask: "stretch", at: this.#at };
     return this.#none();
   }
 
