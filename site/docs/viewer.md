@@ -132,7 +132,7 @@ the page, as it does on a phone, the toolbar stays in its place in the page.
 
 Point at a row to read it there. Here the pointer is on a pulse of SWCLK:
 
-![12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the row reads "high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz"](img/viewer/pulse-day.webp)
+![12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the rows reads "high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz"](img/viewer/pulse-day.webp)
 
 - **A digital channel** marks the pulse under the pointer with two spans: its width, between its
   edges, and its period, to the next edge the same way. A label gives the pulse's duty, its
@@ -175,9 +175,10 @@ inside, beside the pointer, clear of the trace and the pulse's marks. If the tra
 inside the row on either side of the pointer, the label sits next to the row, as it does for a
 short one.
 
-When there's no room for its lines, the label goes on one line, or over the time axis. It always
-stays on the part of the view you can see. It hides when the page scrolls, or a box the view sits
-in, until you move the pointer again.
+When there's no room for its lines, the label goes on one line over the time axis, clear of the
+other rows. With the axis off screen, it goes next to the row. It always stays on the part of the
+view you can see. It hides when the page scrolls, or a box the view sits in, until you move the
+pointer again.
 
 ## Where edges crowd
 
@@ -300,7 +301,8 @@ The readout under the view gives both cursors' times and the interval between th
 analog channel's value at each cursor, with "no unit" where the recording gives it none. Where
 samples were lost or the instrument paused, it gives a dash. It gives each digital channel's pulse
 at cursor A. With both cursors placed, it gives each digital channel's periods between them, the way
-a selection gives them for one channel.
+a selection gives them for one channel. A period that ends on the later cursor counts, so two
+cursors on rising edges ten periods apart give ten.
 
 For a span, the readout gives its length and counts each channel's edges in it. For one channel it
 measures the clock: how many periods there are, their least, median and greatest, and the running
@@ -735,8 +737,8 @@ window, cursors and selection are as you left them.
 
 On the Open page, Edit annotations opens the sidecar's hand-written file for editing: the file
 beside the recording, or the one the recording carries in it. A recording without a sidecar starts
-one. On a capture you've just converted, the notes go into the sidecar of the recording that Save
-writes ([Converting in a browser](converter.md#converting-in-a-browser)).
+one. On a capture you've just converted, the notes go into the recording that Save writes
+([Converting in a browser](converter.md#converting-in-a-browser)).
 
 To add an annotation, drag along the time axis to select a span, or click to place cursor A, and
 press New annotation. It covers the selection, or it's a point at cursor A. Give it a label, and
@@ -771,7 +773,7 @@ On this site, Download the sidecar saves the file to your downloads. When
 it back beside the recording instead. Either one says it's done beside Edit annotations, as "Saved"
 and the file's name, until the next change. For a recording you opened from this computer, the menu
 beside Download the sidecar has Save with its sidecar, which saves one file holding the recording
-and its sidecar. For a capture you converted here, both are in Save's menu.
+and its sidecar. For a capture you converted here, Save does that.
 
 ## Keys
 
@@ -825,7 +827,9 @@ Home shows that whole window, with each analog trace's whole range, and Enter on
   39.3 %". A stretch with edges and almost no time high reads "high under 3.6 %", because the edges
   show the channel did go high. Beside lost edges, or where the channel's data starts or ends, the
   label gives the edge count alone, as the overview can't say how long the channel was high there.
-  Closer in, the view reads the edges themselves, and the figures are exact.
+  On a stretched or merged recording the range of time high is a little wider, because an edge can
+  lie between two of the recording's ticks and the overview has it at the first. Closer in, the view
+  reads the edges themselves, and the figures are exact.
 - **A clock measure** over a span, the running clock, is the mean of the periods with the pauses
   left out. Past 2,097,152 different periods it takes every period, pauses included, and the
   readout says so.
@@ -867,15 +871,20 @@ Each case gives what you see, why it happens, and what to do.
 - **"… changed on the server while it was read: reload the page."** Another recording took its place
   on the server after the page opened it. Reload the page to read the new one.
 - **"There's nothing here to open or convert."** The files are neither a recording nor a capture
-  the page reads. Logic 2's own `.sal` files are one of these, so export the capture from Logic 2
-  as binary raw data first ([Converting a capture](converter.md#converting-a-capture)).
+  the page reads.
+- **"tickwave doesn't read Logic 2's own .sal files."** Export the capture from Logic 2 as binary
+  raw data, as the message says ([Converting a capture](converter.md#converting-a-capture)).
+- **"Left out: …: a sidecar opens only with the recording it names."** You opened a sidecar with a
+  capture. The capture converts without it, as a sidecar gives the id of the recording it's for. Add
+  its notes and decoders in the viewer, and Save puts them in the recording.
 - **"… couldn't be unzipped"** The zip holds two files with the same name, a file that's encrypted,
   or one compressed some other way than stored or deflated, and the page says which. Zip the files
   again with no password and no two files of one name, as common zip tools write them.
 - **"… holds nothing to open or convert"** The zip holds no recording and no capture.
 - **"The sidecar has problems, so the recording shows without its annotations:"** and a list. Mend
   each problem the list names. [`tickwave annotations check`](converter.md#checking-a-sidecar)
-  lists the same problems.
+  lists the same problems. A sidecar you write by hand needs the recording's id as `recording_id`,
+  which Recording details and `tickwave info` give.
 - **A row that says it's unavailable.** The recording holds a channel this viewer can't read, such
   as one a newer tool wrote in a way this version doesn't know. Its row keeps its place, but
   nothing of it is drawn. Annotations that name it are left out, and a note under the view says

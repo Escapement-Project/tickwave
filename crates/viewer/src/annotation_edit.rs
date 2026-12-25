@@ -13,7 +13,7 @@ use eframe::egui;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{Pending, Role, Stopped, picker, text};
 use escapement_tickwave_egui::panel::pick::{self, Choice, Pick};
-use escapement_tickwave_egui::view::readouts::format_interval;
+use escapement_tickwave_egui::view::readouts::{finest_step, format_interval};
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error};
 use escapement_tickwave_egui::{Palette, Viewer};
@@ -45,7 +45,7 @@ const NOTHING_TO_TAKE: &str = "There's no selection or cursor A to take: drag al
 pub const ASK: &str = "The form has changes that aren't applied.";
 
 /// The editor's head on a capture shaped, in place of the sidecar's path: the page's words.
-pub const HELD: &str = "The notes go into the sidecar of the recording Save writes.";
+pub const HELD: &str = "Save puts the notes in the recording it writes.";
 
 /// The Channels picker's words for an annotation on every channel.
 const EVERY: &str = "Every channel";
@@ -77,9 +77,6 @@ pub struct Mode {
     pub placed: bool,
     /// The capture is shaped (`Document::held`).
     pub held: bool,
-    /// A sidecar carried from the capture a recording was saved from, saved nowhere yet: the
-    /// document's text, over a new sidecar's.
-    pub carried: Option<String>,
 }
 
 /// What the capture takes in when a change to the document lands.
@@ -127,8 +124,8 @@ pub struct Document {
     placed: bool,
     /// A sidecar started here, saved nowhere yet.
     fresh: bool,
-    /// The capture is shaped: its notes go into the sidecar of the recording Save writes, so the
-    /// editor saves no file of its own, and the form and the list show each note where it is
+    /// The capture is shaped: its notes go into the recording Save writes, so the editor saves no
+    /// file of its own, and the form and the list show each note where it is
     /// drawn, moved with its one channel, while the file holds it unmoved.
     held: bool,
     /// Each moved channel's move, by its name, while the capture is shaped.
@@ -348,11 +345,7 @@ impl Document {
         selected_id: Option<String>,
         mode: Mode,
     ) -> Result<Self, String> {
-        let Mode {
-            placed,
-            held,
-            carried,
-        } = mode;
+        let Mode { placed, held } = mode;
         let capture = capture.into();
         let bytes = capture.bytes().map_err(message)?;
         let header = Arc::new(
@@ -388,7 +381,7 @@ impl Document {
                 })
             })?),
         };
-        let hand = carried.unwrap_or_else(|| baseline.hand.clone());
+        let hand = baseline.hand.clone();
         let entries = edit::fields(&hand).map_err(message)?;
         let included = baseline.included();
         let list = List::read(&entries, &hand, &included, &header);
@@ -837,11 +830,9 @@ impl Document {
             Of::Hand(i) => {
                 let fields = self.entries[i].clone();
                 let named = (fields.target.as_deref()).and_then(|t| self.list.generated(t));
-                let on = match named {
-                    Some(a) => &a.channels,
-                    None => fields.channels.as_deref().unwrap_or_default(),
-                };
-                let moved = self.moved(on);
+                // An alias of a generated annotation may be on channels of its own.
+                let on = (fields.channels.as_deref()).or(named.map(|a| a.channels.as_slice()));
+                let moved = self.moved(on.unwrap_or_default());
                 Draft::new(Shows::Own(i), fields, named, self.header.timebase, moved)
             }
             Of::Generated(k) => {
@@ -1010,16 +1001,23 @@ impl Document {
         self.draft = Some(draft);
     }
 
-    /// The form's change as an edit: a new annotation added, or the one it shows replaced.
+    /// The form's change as an edit: a new annotation added, or what changed of the one it shows.
     fn submit(&self) -> Option<Op> {
         let draft = self.draft.as_ref()?;
-        let fields = draft.fields(self.header.timebase);
+        let tb = self.header.timebase;
         match draft.shows {
             Shows::New => Some(Op::Insert {
                 index: self.entries.len(),
-                fields,
+                fields: draft.fields(tb),
             }),
-            Shows::Own(index) => Some(Op::Replace { index, fields }),
+            Shows::Own(index) => {
+                let (fields, remove) = draft.changes(tb);
+                Some(Op::Change {
+                    index,
+                    fields,
+                    remove,
+                })
+            }
             Shows::Generated(_) => None,
         }
     }
@@ -1471,8 +1469,9 @@ struct Row {
 #[derive(Default)]
 struct List {
     rows: Vec<Row>,
-    /// The timebase its spans' times are worded in; none for a list with no rows.
-    timebase: Option<Ratio>,
+    /// The timebase its spans' times are worded in, and the finest source's tick, their last digit;
+    /// none for a list with no rows.
+    tick: Option<(Ratio, Ratio)>,
     /// The generated annotations, in the rows' order: what the form shows of one, read-only, and
     /// what an alias of one takes as hints.
     generated: Vec<Annotation>,
@@ -1591,7 +1590,7 @@ impl List {
         }
         Self {
             rows,
-            timebase: Some(tb),
+            tick: Some((tb, finest_step(tb, &header.sources))),
             generated,
             kinds,
         }
@@ -1601,13 +1600,13 @@ impl List {
     /// row, so a change on a long list words only the rows shown. A span `moved` ticks later, as
     /// its note is drawn on a channel moved, is worded each time.
     fn when<'r>(&self, r: &'r Row, moved: i64) -> std::borrow::Cow<'r, str> {
-        match (r.span, self.timebase) {
-            (Some((start, end)), Some(tb)) if moved != 0 => {
+        match (r.span, self.tick) {
+            (Some((start, end)), Some(tick)) if moved != 0 => {
                 let later = |t: i64| t.saturating_add(moved);
-                std::borrow::Cow::Owned(span_words(later(start), end.map(later), tb))
+                std::borrow::Cow::Owned(span_words(later(start), end.map(later), tick))
             }
-            _ => std::borrow::Cow::Borrowed(r.when.get_or_init(|| match (r.span, self.timebase) {
-                (Some((start, end)), Some(tb)) => span_words(start, end, tb),
+            _ => std::borrow::Cow::Borrowed(r.when.get_or_init(|| match (r.span, self.tick) {
+                (Some((start, end)), Some(tick)) => span_words(start, end, tick),
                 _ => String::new(),
             })),
         }
@@ -1635,9 +1634,10 @@ fn what_words(id: &str, kind: Option<&str>, label: Option<&str>) -> String {
         .join(" · ")
 }
 
-/// A span's times, "a to b", or a point's.
-fn span_words(start: i64, end: Option<i64>, tb: Ratio) -> String {
-    let time = |t| format_interval(t, tb, Ratio::ONE);
+/// A span's times, "a to b", or a point's, at timebase `tb` to one tick of the finest source's,
+/// `step`.
+fn span_words(start: i64, end: Option<i64>, (tb, step): (Ratio, Ratio)) -> String {
+    let time = |t| format_interval(t, tb, step);
     match end {
         Some(end) => format!("{} to {}", time(start), time(end)),
         None => time(start),
@@ -1719,8 +1719,8 @@ struct Draft {
     edited: Fields,
     start: String,
     end: String,
-    /// The times as the form showed them when it opened.
-    times: (String, String),
+    /// The times as the form showed them when it opened, and the ticks they were moved by.
+    times: (String, String, i64),
     /// The ticks the times are shown moved by: the move of the channels ticked.
     moved: i64,
     id_typed: bool,
@@ -1755,7 +1755,7 @@ impl Draft {
         };
         Self {
             shows,
-            times: (start.clone(), end.clone()),
+            times: (start.clone(), end.clone(), moved),
             start,
             end,
             moved,
@@ -1766,11 +1766,12 @@ impl Draft {
         }
     }
 
-    /// The channels the form has ticked: an alias's, those of the annotation it names.
+    /// The channels the form has ticked: an alias's own, else those of the annotation it names.
     fn ticked(&self) -> Vec<String> {
-        match &self.edited.target {
-            Some(_) => self.named.channels.clone(),
-            None => self.edited.channels.clone().unwrap_or_default(),
+        match (&self.edited.channels, &self.edited.target) {
+            (Some(on), _) => on.clone(),
+            (None, Some(_)) => self.named.channels.clone(),
+            (None, None) => Vec::new(),
         }
     }
 
@@ -1789,13 +1790,14 @@ impl Draft {
             *time = shifted(time, by, tb);
         }
         self.moved += by;
+        self.times.2 += by;
     }
 
     /// The form as it stands is what it differs from from now on: a new annotation's span and id
     /// once taken.
     fn opened(&mut self) {
         self.original = self.edited.clone();
-        self.times = (self.start.clone(), self.end.clone());
+        self.times = (self.start.clone(), self.end.clone(), self.moved);
     }
 
     fn set_span(&mut self, span: &Range<i64>) {
@@ -1819,7 +1821,8 @@ impl Draft {
 
     /// The form differs from the annotation it shows, or from a new one as it opened.
     fn differs(&self) -> bool {
-        self.edited != self.original || (&self.start, &self.end) != (&self.times.0, &self.times.1)
+        self.edited.changes_from(&self.original) != Default::default()
+            || (&self.start, &self.end) != (&self.times.0, &self.times.1)
     }
 
     fn is_timed(&self) -> bool {
@@ -1839,6 +1842,24 @@ impl Draft {
             fields.end = None;
         }
         fields
+    }
+
+    /// What the reader changed of the annotation the form opened on (`Fields::changes_from`). A time
+    /// that stands as it did then is as the file has it, however a move words it.
+    fn changes(&self, tb: Ratio) -> (Fields, Vec<String>) {
+        let was = &self.original;
+        let mut now = self.fields(tb);
+        // An alias has no times, so one that gains or loses its reference gives them up or takes
+        // those shown.
+        if was.target.is_some() == now.target.is_some() && self.moved == self.times.2 {
+            if self.start == self.times.0 {
+                now.start = was.start.clone();
+            }
+            if self.end == self.times.1 {
+                now.end = was.end.clone();
+            }
+        }
+        now.changes_from(was)
     }
 
     /// An id from the label, else the label an alias takes, else the kind, unlike every other.
@@ -1877,8 +1898,13 @@ impl Draft {
         egui::Grid::new("annotation fields")
             .num_columns(2)
             .show(ui, |ui| {
-                let hint = self.named.label.as_deref().unwrap_or("");
-                if optional_text(ui, "Label", &mut self.edited.label, hint, editable)
+                // An empty field the file gives is empty; one left out is the named annotation's.
+                fn hint<'a>(own: &Option<String>, named: &'a Option<String>) -> &'a str {
+                    let named = named.as_deref().filter(|_| own.as_deref() != Some(""));
+                    named.unwrap_or("")
+                }
+                let hinted = hint(&self.edited.label, &self.named.label);
+                if optional_text(ui, "Label", &mut self.edited.label, hinted, editable)
                     && !self.id_typed
                 {
                     self.suggest_id(entries);
@@ -1910,13 +1936,8 @@ impl Draft {
                 ui.end_row();
                 ui.label("Kind");
                 ui.add_enabled_ui(editable, |ui| {
-                    kind_field(
-                        ui,
-                        palette,
-                        &mut self.edited.kind,
-                        kinds,
-                        self.named.kind.as_deref().unwrap_or(""),
-                    )
+                    let hinted = hint(&self.edited.kind, &self.named.kind);
+                    kind_field(ui, palette, &mut self.edited.kind, kinds, hinted)
                 });
                 ui.end_row();
                 // Paint and Measure share a row, so the list under the form keeps more of the
@@ -1941,7 +1962,7 @@ impl Draft {
                     ui.label("Measure");
                     let title = self.edited.measure.as_ref().map_or_else(
                         || "None".to_owned(),
-                        |m| format!("{} {}", m.channel, m.what),
+                        |m| format!("{} {}", m.channel, m.what).trim_start().to_owned(),
                     );
                     egui::ComboBox::from_id_salt("annotation measure")
                         .selected_text(title)
@@ -1966,7 +1987,7 @@ impl Draft {
                 ui.label("Text");
                 ui.add_enabled_ui(editable, |ui| {
                     let mut text = self.edited.text.clone().unwrap_or_default();
-                    let hint = self.named.text.as_deref().unwrap_or("");
+                    let hint = hint(&self.edited.text, &self.named.text);
                     if ui
                         .add(
                             egui::TextEdit::multiline(&mut text)
@@ -1984,13 +2005,10 @@ impl Draft {
 
     /// The Channels picker: the recording's channels filtered as the reader types, the ones the
     /// annotation is on ticked. It says "Every channel", the one, or how many; an alias's says
-    /// the channels of the annotation it names.
+    /// its own channels, else those of the annotation it names.
     fn channels(&mut self, ui: &mut egui::Ui, palette: &Palette, channels: &[ChannelInfo]) {
         let names: Vec<&str> = channels.iter().map(|c| c.name.as_str()).collect();
-        let on: Vec<String> = match &self.edited.target {
-            Some(_) => self.named.channels.clone(),
-            None => self.edited.channels.clone().unwrap_or_default(),
-        };
+        let on = self.ticked();
         let choices: Vec<Choice<'_>> = (names.iter())
             .map(|n| Choice::new(n).ticked(on.iter().any(|o| o == n)))
             .collect();
@@ -2144,9 +2162,8 @@ fn kind_field(
         o.open = false;
     }
     ui.data_mut(|d| d.insert_temp(id, o));
-    let new = (!text.is_empty()).then_some(text);
-    if *value != new {
-        *value = new;
+    if text != value.as_deref().unwrap_or("") {
+        *value = (!text.is_empty()).then_some(text);
     }
 }
 
@@ -2197,8 +2214,8 @@ fn optional_text(
     changed
 }
 
-/// A time a form shows but can't change, as the list words it (`span_words`), its no-break
-/// space a space, as the web's form writes one.
+/// A time a form shows but can't change, to the recording's own tick, its no-break space a space, as
+/// the web's form writes one.
 fn read_only_time(tick: i64, tb: Ratio) -> String {
     format_interval(tick, tb, Ratio::ONE).replace('\u{a0}', " ")
 }
@@ -2846,6 +2863,38 @@ end = 376700000
         assert_eq!(document.notice, None, "the notice cleared");
     }
 
+    /// The form offers a derived channel among the recording's, and a note on one is taken and
+    /// saved.
+    #[test]
+    fn a_note_on_a_derived_channel_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("energy.tickwave");
+        fs::write(
+            &capture,
+            include_bytes!("../../../web/fixtures/energy.tickwave"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let mut document =
+            Document::open(capture, viewer, None, Vec::new(), None, placed(true)).unwrap();
+        let fields = Fields {
+            id: Some("peak".into()),
+            start: Some(Time::Ticks(1000)),
+            channels: Some(vec!["P".into()]),
+            ..Fields::default()
+        };
+        document.apply(&ctx, Op::Insert { index: 0, fields });
+        settle(&mut document);
+        assert_eq!(document.problem(), None);
+        let path = dir.path().join("energy.annotations.toml");
+        document.write(&ctx, path.clone(), Output::Save, false);
+        settle(&mut document);
+        assert_eq!(document.problem(), None);
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("channels = [\"P\"]"), "{saved}");
+    }
+
     /// Discarding puts the baseline back in the document and in the viewer.
     #[test]
     fn discarding_puts_the_baseline_back_in_the_viewer() {
@@ -2896,6 +2945,32 @@ end = 376700000
         assert_eq!(ids(&viewer), baseline);
     }
 
+    /// A merged recording ticks finer than its sources: the list's times read to the finest
+    /// source's tick, 1 ns of a recording at 12 GHz.
+    #[test]
+    fn the_lists_times_read_to_the_finest_sources_tick() {
+        let file = include_bytes!("../../../web/fixtures/identify-swd.tickwave");
+        let footer = escapement_tickwave_format::decode::Footer::parse_file(file);
+        let mut header = footer.unwrap().header;
+        header.timebase = Ratio::integer(12_000_000_000).unwrap();
+        let hand = format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{}\"\n\n\
+             [[annotation]]\nid = \"one\"\nstart = 120007\nend = 360011\n",
+            header.content_id
+        );
+        let one = Fields {
+            id: Some("one".into()),
+            start: Some(Time::Ticks(120_007)),
+            end: Some(Time::Ticks(360_011)),
+            ..Fields::default()
+        };
+        let list = List::read(&[one], &hand, &[], &header);
+        // 10.00058 and 30.00092 µs, on ticks of 1/12 ns.
+        let when = |moved| list.when(&list.rows[0], moved).replace('\u{a0}', " ");
+        assert_eq!(when(0), "10.001 µs to 30.001 µs");
+        assert_eq!(when(12_000), "11.001 µs to 31.001 µs");
+    }
+
     pub(crate) fn finish(document: &mut Document) -> Option<Landed> {
         let landed = settle(document);
         assert!(document.problem.is_none(), "{:?}", document.problem);
@@ -2924,12 +2999,17 @@ end = 376700000
              [[annotation]]\nid = \"clk\"\nstart = 2000\nend = 3000\nchannels = [\"SWCLK\"]\n\n\
              [[annotation]]\nid = \"all\"\nstart = 2000\nend = 3000\n"
         );
+        let sidecar = Arc::new(Sidecar {
+            path: Sidecar::adjacent(&capture),
+            hand,
+            files: Vec::new(),
+        });
         let mode = Mode {
             placed: true,
             held: true,
-            carried: Some(hand),
         };
-        let mut document = Document::open(capture, viewer, None, Vec::new(), None, mode).unwrap();
+        let mut document =
+            Document::open(capture, viewer, Some(sidecar), Vec::new(), None, mode).unwrap();
         assert_eq!(document.state(), "", "no save state");
         assert_eq!(document.notes(), 2);
         let tb = document.header.timebase;
@@ -2939,7 +3019,8 @@ end = 376700000
                 .map(|r| r[1].clone())
                 .collect::<Vec<_>>()
         };
-        let words = |a: i64, b: i64| span_words(a, Some(b), tb).replace('\u{a0}', " ");
+        let words =
+            |a: i64, b: i64| span_words(a, Some(b), (tb, Ratio::ONE)).replace('\u{a0}', " ");
         assert_eq!(when(&document), [words(2000, 3000), words(2000, 3000)]);
         document.shaped(vec![("SWCLK".into(), 500)]);
         assert_eq!(
@@ -2984,6 +3065,90 @@ end = 376700000
             ("2000".to_owned(), "3000".to_owned()),
             "every channel's"
         );
+        // With only its label changed, its times stay as the file has them, though it moved with
+        // the form on it.
+        document.pick_id("clk");
+        document.shaped(vec![("SWCLK".into(), 900)]);
+        let apply = |document: &mut Document, change: &dyn Fn(&mut Draft)| {
+            change(document.draft.as_mut().unwrap());
+            let op = document.submit().unwrap();
+            document.apply(&ctx, op);
+            finish(document);
+            document.hand.clone()
+        };
+        let text = apply(&mut document, &|d| d.edited.label = Some("Clock".into()));
+        assert!(
+            text.contains("start = 2000\nend = 3000\nchannels = [\"SWCLK\"]\nlabel = \"Clock\"\n"),
+            "{text}"
+        );
+        // On both channels it has no move, as the form gives it once they're ticked: it stays
+        // where it was drawn.
+        let text = apply(&mut document, &|d| {
+            d.edited.channels = Some(vec!["SWCLK".into(), "SWDIO".into()]);
+            d.moved = 0;
+        });
+        let (start, end) = (shown(2900), shown(3900));
+        assert!(
+            text.contains(&format!(
+                "start = \"{start}\"\nend = \"{end}\"\nchannels = [\"SWCLK\", \"SWDIO\"]\n"
+            )),
+            "{text}"
+        );
+    }
+
+    /// A reference typed into the form of an annotation with times takes them out, and one taken
+    /// out of an alias's leaves it the times the form showed. An alias on channels of its own is
+    /// shown moved with those, not with the annotation's it names.
+    #[test]
+    fn a_reference_given_or_taken_out_changes_the_times_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("capture.tickwave");
+        let bytes = include_bytes!("../../../web/fixtures/identify-swd.tickwave");
+        fs::write(&capture, bytes).unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let id = viewer.recording(|r| r.content_id()).unwrap();
+        let head = format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\
+             include = [\"capture.gen.jsonl\"]\n"
+        );
+        let own = "\n[[annotation]]\nid = \"own\"\nstart = 2000\nend = 3000\n";
+        let alias =
+            "\n[[annotation]]\nid = \"alias\"\nref = \"gen/read\"\nchannels = [\"SWDIO\"]\n";
+        let generated = format!(
+            "{{\"format\":\"tickwave-annotations/1\",\"source\":\"gen\",\"recording_id\":\"{id}\"}}\n\
+             {{\"id\":\"read\",\"start\":5000,\"end\":6000,\"channels\":[\"SWCLK\"]}}\n"
+        );
+        fs::write(Sidecar::adjacent(&capture), [&head, own, alias].concat()).unwrap();
+        fs::write(dir.path().join("capture.gen.jsonl"), generated).unwrap();
+        let sidecar = Sidecar::load(Sidecar::adjacent(&capture), true).unwrap();
+        let mut document = Document::open(
+            capture,
+            viewer,
+            sidecar.map(Arc::new),
+            Vec::new(),
+            None,
+            placed(true),
+        )
+        .unwrap();
+        let refer = |document: &mut Document, id: &str, to: Option<&str>| {
+            document.pick_id(id);
+            document.draft.as_mut().unwrap().edited.target = to.map(str::to_owned);
+            let op = document.submit().unwrap();
+            document.apply(&ctx, op);
+            finish(document);
+        };
+        refer(&mut document, "own", Some("gen/read"));
+        let named = "\n[[annotation]]\nid = \"own\"\nref = \"gen/read\"\n";
+        assert_eq!(document.hand, [&head, named, alias].concat());
+        document.shaped(vec![("SWCLK".into(), 100), ("SWDIO".into(), 500)]);
+        document.pick_id("alias");
+        assert_eq!(document.draft_times(), Some(("5.500 µs", "6.500 µs")));
+        document.shaped(Vec::new());
+        refer(&mut document, "alias", None);
+        let timed = "\n[[annotation]]\nid = \"alias\"\nstart = \"5.000 µs\"\nend = \"6.000 µs\"\n\
+                     channels = [\"SWDIO\"]\n";
+        assert_eq!(document.hand, [&head, named, timed].concat());
     }
 
     fn settle(document: &mut Document) -> Option<Landed> {

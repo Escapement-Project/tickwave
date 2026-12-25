@@ -755,8 +755,8 @@ pub(crate) fn tallest(
 /// there, inside the part of the row on screen; where a tall row has no place clear of it on
 /// either side of the pointer, and in every other row, beside the row, on the side toward the
 /// rows' middle, never over the row. Where no side of the row holds it inside `visible`, it goes
-/// on one line beside the row, or else over the time axis, clear of the Live toggle, as it does in
-/// a graph of one row with no room above or below it. Across, a marked pulse's reading is centred
+/// on one line over the time axis, clear of the Live toggle, so it covers no row it could be
+/// compared with; or beside the row where the axis is off screen. Across, a marked pulse's reading is centred
 /// under the pulse; any other sits beside the pointer's x, `CURSOR` and `GAP` from it, to its left,
 /// or to its right where the left has no room on screen. Always inside `visible`, its left and top
 /// edges on `visible`'s where it is wider or taller. Whether it is on one line.
@@ -826,6 +826,7 @@ pub(crate) fn place(
             return (keep(Rect::from_min_size(pos2(x, y), size)), false);
         }
     }
+    let axis = layout.axis;
     let rows = || layout.traces.iter().chain(&layout.lanes);
     let top = rows().map(|r| r.top()).fold(row.top(), f32::min);
     let bottom = rows().map(|r| r.bottom()).fold(row.bottom(), f32::max);
@@ -860,11 +861,11 @@ pub(crate) fn place(
         if let Some(r) = beside(size) {
             return (keep(r), false);
         }
-        if let Some(r) = beside(one) {
+        let axis_shown = axis.top() >= visible.top() && axis.bottom() <= visible.bottom();
+        if let Some(r) = beside(one).filter(|_| !axis_shown) {
             return (keep(r), true);
         }
     }
-    let axis = layout.axis;
     let x = across(one.x, live.map_or(plot.right(), |l| l.left() - GAP));
     let r = Rect::from_min_size(pos2(x, axis.center().y - one.y / 2.0), one);
     (keep(r), true)

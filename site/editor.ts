@@ -9,7 +9,9 @@
 import { bundledSidecar, readSidecar, type Annotation, type RecordingInfo, type Role, type TickwaveView } from "tickwave";
 import type { Analysis } from "../web/src/annotations.ts";
 import type { Edit, Fields, FromWorker, HandAnnotation, ToWorker } from "../web/src/convert/protocol.ts";
+import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
+import { readingStep } from "../web/src/source.ts";
 import { Menu, Picker, type Choice } from "../web/src/elements/menu.ts";
 import type { Note } from "./carry.ts";
 import { idFrom, shifted, timeText } from "./editor-fields.ts";
@@ -29,18 +31,15 @@ export interface Sidecar {
   /** While the view shapes: the ticks a note on `channels` is drawn moved by, its channel's move
    * where it is on one. The form shows a note where it is drawn; the file holds it unmoved. */
   moved?: (channels: readonly string[]) => number;
-  /** The notes go into the sidecar of the recording Save writes, not into a file of their own. */
+  /** The notes go into the recording Save writes, not into a file of their own. */
   held?: boolean;
-  /** `file` was written here and is saved nowhere yet: the editor reads it at once. */
+  /** `file` was written here and is saved nowhere: the editor reads it at once. */
   written?: boolean;
-  /** The page's Save control saves the file, alone or in the recording it writes (Save with its
-   * sidecar). Otherwise the editor's own button saves it. */
+  /** The page's Save puts the file in the recording it saves. */
   pageSaves?: boolean;
   /** Where the page holds the recording as it came: Save with its sidecar, which the editor's own
    * button offers in its menu. */
   bundle?: () => void;
-  /** The file's text or its saved state changed: the page's Save control follows it. */
-  changed?: () => void;
 }
 
 export interface Editor {
@@ -54,14 +53,10 @@ export interface Editor {
   tables(): readonly Analysis[];
   /** The view's shape changed: the list and the form show the notes where they are now drawn. */
   shaped(): void;
-  /** What the page's Save control names the file's save, "Save the sidecar" where `tickwave open`
-   * takes it back, else "Download the sidecar"; null while the notes go into the recording Save
-   * writes. */
-  readonly saveSays: string | null;
   /** The file's name. */
   readonly name: string;
-  /** Saves the file, as `saveSays` names it, reading it first where the editor hasn't. */
-  save(): Promise<void>;
+  /** The page saved `text`, the file as `read` gave it, in the recording it names `recording`. */
+  bundled(text: string, recording: string): void;
   /** The hand-written file's text, reading it first where the editor hasn't; null where it can't. */
   read(): Promise<string | null>;
   /** Puts the editor away for another recording. */
@@ -185,8 +180,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
    * the view is handed the file, so the view never sees the tables it no longer has. */
   let recipe: string | null = null;
 
-  const fileName = sidecar.file?.name ?? (sidecar.save ?? sidecar.annotations)?.split("/").pop()?.split("?")[0] ?? null;
-  const ownName = fileName ? decodeURIComponent(fileName) : `${sidecar.recording.replace(/\.tickwave$/i, "")}.annotations.toml`;
+  const at = sidecar.save ?? sidecar.annotations;
+  const ownName = sidecar.file?.name ?? ((at && fileNameOf(new URL(at, location.href))) || `${sidecar.recording.replace(/\.tickwave$/i, "")}.annotations.toml`);
   const swap = (button: HTMLElement, second: boolean) => {
     const [a, b] = button.querySelectorAll(".swap > span");
     a.classList.toggle("off", second);
@@ -211,11 +206,13 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   let done: string | null = null;
   // A new file reads as one not saved yet until its first save, not as one with changes.
   const showState = () => {
-    const fresh = sidecar.pageSaves || sidecar.bundle ? "New sidecar, not saved yet: Save with its sidecar puts it in the recording" : "New sidecar, not saved yet";
-    state.textContent = text === null || sidecar.held ? "" : saved === null ? fresh : text === saved ? (done ?? "") : "Changes not saved";
-    sidecar.changed?.();
+    const fresh = sidecar.bundle ? "New sidecar, not saved yet: Save with its sidecar puts it in the recording" : "New sidecar, not saved yet";
+    const changed = sidecar.pageSaves ? "Changes not saved: Save puts them in the recording" : "Changes not saved";
+    state.textContent = text === null || sidecar.held ? "" : !unsaved() ? (done ?? "") : saved === null && !sidecar.pageSaves ? fresh : changed;
   };
-  const unsaved = () => text !== null && (sidecar.held ? hand.length > 0 : text !== saved);
+  /** A new file that holds nothing yet. */
+  const blank = () => saved === null && hand.length === 0 && decodeTables.length === 0;
+  const unsaved = () => text !== null && (sidecar.held ? hand.length > 0 : text !== saved && !(sidecar.pageSaves && blank()));
   const warnOnLeave = (e: BeforeUnloadEvent) => {
     if (unsaved()) e.preventDefault();
   };
@@ -227,16 +224,16 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   on(window, "beforeunload" as keyof HTMLElementEventMap, warnOnLeave as (e: Event) => void);
 
   saveButton.textContent = sidecar.save ? "Save the sidecar" : "Download the sidecar";
-  saveButton.hidden = sidecar.held === true || sidecar.pageSaves === true;
+  saveButton.hidden = sidecar.held === true;
   // The recording as it came, with its sidecar in it: the button's other choice.
   const bundling = sidecar.bundle;
-  const others = bundling && !saveButton.hidden ? new Menu("sidecar", "More ways to save the sidecar", () => [{ label: "Save with its sidecar", run: bundling }], () => null) : null;
+  const others = bundling ? new Menu("sidecar", "More ways to save the sidecar", () => [{ label: "Save with its sidecar", run: bundling }], () => null) : null;
   if (others) {
     others.button.textContent = "▾";
     others.button.classList.add("button");
   }
   byId("sidecar-more").replaceChildren(...(others ? [others.button, others.list] : []));
-  nameLine.textContent = sidecar.held ? "The notes go into the sidecar of the recording Save writes." : sidecar.save ? `to ${ownName}, beside the recording` : `as ${ownName}`;
+  nameLine.textContent = sidecar.held ? "Save puts the notes in the recording it writes." : sidecar.save ? `to ${ownName}, beside the recording` : `as ${ownName}`;
 
   /** Reads the file to edit, or starts one. */
   async function start(): Promise<boolean> {
@@ -362,7 +359,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       const isCurrent = (current?.kind === "hand" && current.index === index && index >= 0) || (current?.kind === "generated" && current.id === a.id);
       pick.setAttribute("aria-current", String(isCurrent));
       const d = moved(a.channels);
-      const when = a.end === null ? formatInterval(a.start + d, tb) : `${formatInterval(a.start + d, tb)} to ${formatInterval(a.end + d, tb)}`;
+      const at = (tick: number) => formatInterval(tick + d, tb, readingStep(info));
+      const when = a.end === null ? at(a.start) : `${at(a.start)} to ${at(a.end)}`;
       pick.append(
         Object.assign(document.createElement("span"), { className: "what", textContent: [a.id, a.kind, a.label].filter(Boolean).join(" · ") }),
         Object.assign(document.createElement("span"), { className: "when", textContent: when }),
@@ -730,13 +728,14 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     get text() {
       return text;
     },
-    get saveSays() {
-      return sidecar.held ? null : sidecar.save ? "Save the sidecar" : "Download the sidecar";
-    },
     get name() {
       return ownName;
     },
-    save,
+    bundled(kept, recording) {
+      saved = kept;
+      done = text === kept ? `Saved in ${recording}` : null;
+      showState();
+    },
     async read() {
       if (text === null) {
         starting ??= start();

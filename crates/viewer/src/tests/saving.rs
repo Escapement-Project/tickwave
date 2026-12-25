@@ -14,7 +14,6 @@ use escapement_tickwave_import::convert::{Pass, Progress, Settings, Step};
 use serde_json::Value;
 
 use super::converting::{data, settled};
-use super::shaping::key;
 use super::*;
 use crate::capture_words::{stored, ticks_of};
 use crate::source::Source;
@@ -111,21 +110,6 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
     };
     let before = quiet(&mut app, &ctx);
     let save = place(&before, "Save swd50-cut.tickwave");
-    // Save's ▾, beside it: Save with its sidecar, with nothing carried to bundle.
-    let more = (before.iter())
-        .filter(|(l, _)| l == "▾")
-        .map(|(_, r)| *r)
-        .max_by(|a, b| a.top().total_cmp(&b.top()))
-        .unwrap();
-    assert!(more.left() > save.right() && (more.center().y - save.center().y).abs() < 1.0);
-    click(&mut app, &ctx, more.center());
-    let out = frame(&mut app, &ctx, vec![], false, None);
-    let item = (crate::testing::nodes_of(&out).into_iter())
-        .find(|n| n.label == "Save with its sidecar")
-        .map(|n| n.off);
-    out.drop_without_applying_deltas();
-    assert_eq!(item, Some(true), "offered, off");
-    frame(&mut app, &ctx, vec![key(egui::Key::Escape)], false, None).drop_without_applying_deltas();
     // A conversion would write the same bytes: a pass run would stop here.
     let gate = Gate::shut();
     crate::testing::hold_passes(&ctx, Some(Arc::clone(&gate)));

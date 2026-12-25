@@ -588,11 +588,12 @@ impl<'a> Graph<'a> {
     /// each end of the kept span trims it: a drag moves that end, landing on the channel's own
     /// edge shown within 6 points. With a grip's focus, ← → move the channel about a point's
     /// worth, ten with Shift, and ↑ ↓ its row; with a bar's, ← → move its end, and Home a start
-    /// bar and End an end bar to the data's own. A derived channel's row, an overlaid row and the
-    /// row of a channel this version can't read have neither. The graph changes `shape` itself and
-    /// says what it changed (`Shown::shape_change`). The rows stay in the host's `order`: a row
-    /// moves among them once the host puts it where `ShapeChange::Reordered` says, and its grip
-    /// stays under the pointer meanwhile.
+    /// bar and End an end bar to the data's own. Escape, there or on the plot, takes back the trim
+    /// just made (`Shown::last_trim`). A derived channel's row, an overlaid row and the row of a
+    /// channel this version can't read have neither. The graph changes `shape` itself and says what
+    /// it changed (`Shown::shape_change`). The rows stay in the host's `order`: a row moves among
+    /// them once the host puts it where `ShapeChange::Reordered` says, and its grip stays under the
+    /// pointer meanwhile.
     ///
     /// With the channels in groups (`ShapeState::set_groups`), a band with a group's name heads
     /// each run of its rows in the host's order, every row of a group draws at its group's
@@ -675,7 +676,8 @@ impl<'a> Graph<'a> {
     /// A key the host presses for the reader this frame, taken as the focused plot takes it,
     /// with no modifier: Home, the arrows, + −, Enter. For a menu item that does what its key
     /// does; any other key does nothing. While a persistence view shows (`persistence`), Escape
-    /// too, which clears the view's own cursors and selection.
+    /// too, which clears the view's own cursors and selection; and after a trim
+    /// (`Shown::last_trim`), which it takes back.
     pub fn press(mut self, key: Option<Key>) -> Self {
         self.press = key;
         self
@@ -967,6 +969,9 @@ pub struct Shown {
     /// What a grip, a bar or a key changed in that frame, with `Graph::shaping`: a frame that
     /// both moves a row's channel and its row says it reordered it.
     pub shape_change: Option<ShapeChange>,
+    /// The channel whose trim Escape takes back, on the plot or pressed by the host
+    /// (`Graph::press`): the one a bar trimmed last, until a channel moves or a mark changes.
+    pub last_trim: Option<usize>,
     /// Enter on the plot this frame, with `Graph::items_on_enter`: the tick a decode view selects
     /// the item under.
     #[cfg_attr(
@@ -999,6 +1004,7 @@ impl Shown {
             scales: Vec::new(),
             clicked_note: None,
             shape_change: None,
+            last_trim: None,
             entered: None,
             persistence: None,
             #[cfg(test)]
@@ -1189,12 +1195,15 @@ struct Memory {
     holding: bool,
     /// The grip's or the bar's drag under way.
     shape_drag: Option<shaping::ShapeDrag>,
+    /// The trim a bar made last, which Escape takes back, until a channel moves or a mark changes.
+    last_trim: Option<shaping::LastTrim>,
     /// The last frame showed a persistence table: a frame without one drops its fold.
     folding: bool,
 }
 
 /// A pulse the pointer rests in, as the probe read it first, with the window the reader had then;
-/// the tick read last frame, its measurement's ask once asked, and whether that failed.
+/// the tick read last frame, its measurement's ask once asked, whether that failed, and whether for
+/// a tick outside the channel's data, which says nothing of another tick.
 #[derive(Clone, Debug)]
 struct Rest {
     channel: usize,
@@ -1204,6 +1213,7 @@ struct Rest {
     window: Window,
     ask: Option<u64>,
     failed: bool,
+    outside: bool,
 }
 
 /// Ranges with low below high: a fixed range with none gets one.
@@ -1535,11 +1545,10 @@ impl<'a> Graph<'a> {
             };
             gutter = gutter.max(left + MARKS_GAP + right);
         }
-        // With `shaping`, room for the grips at the left.
-        let grip = if self.shape.is_some() {
-            shaping::GRIP
-        } else {
-            0.0
+        // With `shaping`, room for the grips at the left, and for the bars past the plot's end.
+        let (grip, bar) = match self.shape {
+            Some(_) => (shaping::GRIP, shaping::BAR),
+            None => (0.0, 0.0),
         };
         let gutter = ((gutter + 12.0).ceil().max(40.0) + grip).max(self.gutter);
         let height = match self.fixed() {
@@ -1552,7 +1561,7 @@ impl<'a> Graph<'a> {
         let bottom = rect.bottom() - plan.key - AXIS_HEIGHT;
         let plot = Rect::from_min_max(
             pos2(rect.left() + gutter, rect.top()),
-            pos2(rect.right(), bottom),
+            pos2(rect.right() - bar, bottom),
         );
         let banded = HEAD * plan.heads.len() as f32;
         let room = self
@@ -1595,7 +1604,7 @@ impl<'a> Graph<'a> {
             gutter: Rect::from_min_max(rect.left_top(), pos2(plot.left(), bottom)),
             axis: Rect::from_min_max(
                 pos2(plot.left(), bottom),
-                pos2(rect.right(), bottom + AXIS_HEIGHT),
+                pos2(plot.right(), bottom + AXIS_HEIGHT),
             ),
             key: (plan.key > 0.0).then(|| {
                 Rect::from_min_max(
@@ -2829,6 +2838,7 @@ impl Widget for Graph<'_> {
             false => Vec::new(),
         };
         let before = (self.state.window.clone(), self.state.selection.clone());
+        let marks = self.cursors.as_ref().map(|c| c.ticks());
         let extent = held.as_ref().and_then(|h| h.answer.extent.clone());
         let time = ui.input(|i| i.time);
         // The host set a window other than the one the ease is going to: it jumps there.
@@ -2845,7 +2855,7 @@ impl Widget for Graph<'_> {
         // moves are given, so a drag let go of gives them this frame.
         let (shape_change, controls) = self.shape_controls(
             ui,
-            id,
+            &response,
             &layout,
             &facts,
             held.as_ref(),
@@ -2942,6 +2952,9 @@ impl Widget for Graph<'_> {
         }
         let on_note = clicked_note.is_some();
         let entered = self.cursor_input(ui, &mut response, &layout, &view, enter, on_note);
+        if self.cursors.as_ref().map(|c| c.ticks()) != marks || self.state.selection != before.1 {
+            memory.last_trim = None;
+        }
         self.hint_and_name(ui, &response, &layout, &mut memory, time);
         // Each trace's range, a shared overlaid row's once for all its traces.
         for i in 0..traces.len() {
@@ -2964,9 +2977,10 @@ impl Widget for Graph<'_> {
         if let Some(rect) = live {
             self.live_toggle(ui, id, rect, &view);
         }
+        // Not where a menu or a window lies over the graph.
         let hover = ui
             .input(|i| i.pointer.hover_pos())
-            .filter(|p| layout.rect.intersect(ui.clip_rect()).contains(*p));
+            .filter(|_| ui.rect_contains_pointer(layout.rect));
         // The note under the pointer, while no drag holds the graph: washed, and its words shown.
         let lit = (notes.as_ref().zip(hover))
             .filter(|_| !drag.dragged())
@@ -2987,7 +3001,10 @@ impl Widget for Graph<'_> {
                 memory.measured = Some(found);
                 memory.rest = None;
             }
-            Some(Landed::Failed) => memory.rest.iter_mut().for_each(|r| r.failed = true),
+            Some(landed) => {
+                let outside = landed == Landed::Outside;
+                (memory.rest.iter_mut()).for_each(|r| (r.failed, r.outside) = (true, outside));
+            }
             None => {}
         }
         let mut probed = (pointer.zip(held.as_ref())).and_then(|(p, h)| {
@@ -3131,7 +3148,7 @@ impl Widget for Graph<'_> {
         }
         if let Some(lane) = &notes {
             if let Some(i) = lit {
-                lane.hover(ui, id, i, facts.timebase);
+                lane.hover(ui, id, i, (facts.timebase, facts.step));
             }
             lane.count(ui, id, layout.gutter, self.palette);
         }
@@ -3191,6 +3208,7 @@ impl Widget for Graph<'_> {
                 .collect(),
             clicked_note,
             shape_change,
+            last_trim: memory.last_trim.as_ref().map(|t| t.channel),
             entered,
             persistence: None,
             y: traces.first().map_or_else(
@@ -3509,6 +3527,7 @@ impl Graph<'_> {
             r.channel == m.channel
                 && r.level == m.pulse.level
                 && r.window == self.state.window
+                && (!r.outside || r.tick == m.tick)
                 && memory.ease.is_none()
                 && held.is_some_and(|h| probe::one_pulse(h, m.channel, r.tick, m.tick))
         });
@@ -3524,6 +3543,7 @@ impl Graph<'_> {
                 window: self.state.window.clone(),
                 ask: None,
                 failed: false,
+                outside: false,
             });
         }
         let Some(r) = memory.rest.as_mut() else {

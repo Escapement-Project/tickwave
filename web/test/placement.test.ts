@@ -1,5 +1,6 @@
 // Where the reading at the pointer goes (src/placement.ts): beside its row toward the rows' middle,
-// on one line where its lines don't fit, over the time axis in a plot of one short row, and inside
+// on one line over the time axis where its lines don't fit, or beside the row with the axis off
+// screen, and inside
 // a tall row beside the pointer, clear of what it draws, or beside it where nothing is clear;
 // always inside what is on screen. A plot 0 to 1,000 across, its rows from 20 down, each case's
 // numbers worked by hand.
@@ -63,6 +64,16 @@ test("held to the plot's width, the reading's middle under the pulse where it ca
 test("held to what is on screen across, where the plot runs past the screen's edge", () => {
   // The plot on screen to 520 only: under the pulse at 500 the reading would end at 550.
   assert.deepEqual(place(where(1, { visible: { left: 0, top: 0, right: 520, bottom: 166 } })), { x: 420, y: 86, one: false });
+});
+
+test("a reading with no room beside its row, in a plot of a few, goes over the time axis on one line and covers no row", () => {
+  // Two rows, 20 to 50 and 50 to 80, the axis from 82 to 106, all on screen: under the first,
+  // 56 + 50 is over the plot's 104, and over it is off the top. On one line under it, it would
+  // cover the second.
+  const two = { rows: { top: 20, bottom: 80, count: 2 }, plot: { left: 40, right: 1000, height: 104 }, axis: { top: 82, bottom: 104 }, visible: { left: 0, top: 0, right: 1000, bottom: 104 } };
+  for (const row of [0, 1]) assert.deepEqual(place(where(row, two)), { x: 350, y: 83, one: true });
+  // The axis cut by the foot of the screen: beside the row.
+  assert.deepEqual(place(where(0, { ...two, visible: { left: 0, top: 0, right: 1000, bottom: 100 } })), { x: 350, y: 56, one: true });
 });
 
 test("a plot of one short row reads over the time axis, on one line", () => {
