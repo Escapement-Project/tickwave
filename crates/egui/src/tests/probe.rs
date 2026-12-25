@@ -15,7 +15,7 @@ use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, Kept, Shaping, SourceFormat, SourceHeader,
 };
-use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::model::{Gap, Ratio};
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
 
 use super::*;
@@ -190,7 +190,8 @@ fn a_crowded_pixel_of_a_stretched_channel_reads_its_edges_at_their_own_times() {
         assert!(own && answer.grid.per == per as f64);
         let read = lines(&at(&mut h, window.start + 100 * per + per / 2, 0));
         let edges = format!("{} edges in {per} ns", per * 2 / 3);
-        assert_eq!(read, [edges.as_str(), "high 50.0 %", "zoom in to measure"]);
+        // Of 2 or 20 of the source's ticks: no tenth of a percent.
+        assert_eq!(read, [edges.as_str(), "high 50 %", "zoom in to measure"]);
     }
 }
 
@@ -218,20 +219,38 @@ fn until_read(
     }
 }
 
+/// Under a menu over the graph, the pointer reads nothing of the row there; past the menu's edge it
+/// reads again.
 #[test]
-fn the_reading_sits_beside_the_row_on_the_side_toward_the_rows_middle() {
-    // SWCLK, the upper of two lanes in a graph only as tall as they and the time axis: its low
-    // pulse from 376,719,436 to 376,720,063, read under it, on one line where its five don't fit.
+fn a_menu_over_the_graph_keeps_the_pointer_from_reading_it() {
+    let (mut h, _gate) = lanes("identify-swd.tickwave", 376_719_200..376_721_000);
+    let p = Pos2::new(x_of(&h, 376_719_700), lane_y(&h, 0));
+    assert!(point(&mut h, p).is_some());
+    h.state_mut().covered = Some(Rect::from_center_size(p, egui::vec2(60.0, 60.0)));
+    // The menu is known to lie there from the frame after its first.
+    h.step();
+    assert!(point(&mut h, p).is_none());
+    assert!(point(&mut h, p + egui::vec2(80.0, 0.0)).is_some());
+}
+
+/// A graph only as tall as its two lanes and the time axis has no room beside either for a
+/// reading's lines: on one line, it goes over the axis and covers neither lane.
+#[test]
+fn a_reading_with_no_room_beside_its_lane_goes_over_the_axis_and_covers_no_lane() {
+    // SWCLK, the upper lane: its low pulse from 376,719,436 to 376,720,063.
     let (mut h, _gate) = lanes("identify-swd.tickwave", 376_719_200..376_721_000);
     let layout = drawn(&h).layout;
     let (lanes, field) = (layout.lanes.clone(), layout.rect);
+    let over_axis = |r: Rect| {
+        assert!(
+            r.top() >= lanes[1].bottom() && field.contains_rect(r),
+            "{r:?} over the axis {:?}",
+            layout.axis
+        );
+    };
     at(&mut h, 376_719_700, 0);
     let r = reading_rect(&h, "SWCLK");
-    assert!(
-        (r.top() - (lanes[0].bottom() + 4.0)).abs() < 1.0 && field.contains_rect(r),
-        "{r:?} just under {:?}",
-        lanes[0]
-    );
+    over_axis(r);
     // Centred under the pulse, from its start to the edge closing its period, within the plot.
     let middle = (x_of(&h, 376_719_436) + x_of(&h, 376_720_710)) / 2.0;
     let plot = layout.traced();
@@ -244,19 +263,13 @@ fn the_reading_sits_beside_the_row_on_the_side_toward_the_rows_middle() {
         "{} against {want}",
         r.center().x
     );
-    // SWDIO, the lower lane, its high pulse from 376,846,682 to 376,851,176: no room above it in
-    // the graph, so over the time axis.
+    // SWDIO, the lower lane, its high pulse from 376,846,682 to 376,851,176.
     let window = 376_845_000..376_853_000;
     h.state_mut().state.window = Window::At(window.clone());
     answered(&mut h, window);
     let l = lines(&at(&mut h, 376_848_000, 1));
     assert!(l[0].starts_with("high 4.494 µs"), "{l:?}");
-    let r = reading_rect(&h, "SWDIO");
-    assert!(
-        r.top() >= lanes[1].bottom() && field.contains_rect(r),
-        "{r:?} over the axis {:?}",
-        layout.axis
-    );
+    over_axis(reading_rect(&h, "SWDIO"));
 }
 
 #[test]
@@ -503,6 +516,59 @@ fn a_pulse_measured_to_a_gap_of_lost_edges_doesnt_read_past_the_gap() {
     answered(&mut h, window);
     let r = at(&mut h, 4_023_050, 3).expect("a reading");
     assert!(r.measuring, "not the pulse past the gap: {:?}", r.lines);
+}
+
+#[test]
+fn a_pointer_outside_the_data_its_column_holds_measures_nothing() {
+    // D is known from 1,004,000 ns, high, to a loss from 1,100,000 to 9,000,000, and high again to
+    // 9,500,000. A column of the whole is about 10,000 ns.
+    const LENGTH: i64 = 10_000_000;
+    let timebase = Ratio::integer(1_000_000_000).unwrap();
+    let channel = |name: &str, from, to, high| {
+        let kept = Shaping::default().with_kept(Some(Kept { from, to }));
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(high)).with_shaping(kept)
+    };
+    let channels = vec![
+        channel("D", 1_004_000, 9_500_000, true),
+        channel("E", 0, LENGTH, false),
+    ];
+    let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+    let d = Declaration::new(timebase, channels, vec![source]).with_overview_shift(10);
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    let gap = Gap {
+        from: 1_100_000,
+        to: 9_000_000,
+        level: true,
+    };
+    w.gap(0, gap).unwrap();
+    let mut file = w.take_output();
+    let ends = [9_500_000, LENGTH];
+    file.extend(w.finish(LENGTH, &ends, Finish::default()).unwrap().tail);
+    let (mut h, _gate) = lanes_of(file, 0..LENGTH, true);
+    let per = LENGTH / drawn(&h).layout.traced().width() as i64;
+    let outside = 1_004_000 / per * per + per / 4;
+    assert!((outside - per / 4..1_004_000).contains(&outside), "{per}");
+    let r = at(&mut h, outside, 0).expect("the column holds data");
+    assert!(r.measuring && r.tick < 1_004_000, "{r:?}");
+    let l = until_read(&mut h, "failed", |l| l.len() == 1);
+    assert_eq!(l, ["high"]);
+    // Each span its own pulse, before the loss and after it.
+    for (tick, want) in [
+        (
+            1_050_000,
+            ["high all it records, 96.000 µs", "edges lost after"],
+        ),
+        (
+            9_300_000,
+            ["high all it records, 500.000 µs", "edges lost before"],
+        ),
+    ] {
+        assert!(at(&mut h, tick, 0).is_some_and(|r| r.measuring), "{tick}");
+        let l = until_read(&mut h, "measured", |l| {
+            l.first().is_some_and(|l| l != "high")
+        });
+        assert_eq!(l, want);
+    }
 }
 
 /// The line segments of `colour` a frame painted inside `clip`.
@@ -978,8 +1044,40 @@ fn label_of(h: &Harness<'_, Host>, words: &str) -> Rect {
 fn note_said(h: &Harness<'_, Host>) -> Vec<String> {
     (texts(h).into_iter())
         .map(|(t, _)| t)
-        .filter(|t| t.contains("\u{a0}s · "))
+        .filter(|t| t.contains("\u{a0}s · ") || t.contains("\u{a0}µs · "))
         .collect()
+}
+
+#[test]
+fn a_notes_tooltip_reads_to_the_finest_sources_tick() {
+    // Sources at 1 GHz and 96 MHz on an axis of 12 GHz, and a marker at 10.00058 µs.
+    let source = |hz| {
+        let hz = Ratio::integer(hz).unwrap();
+        SourceHeader::new(SourceFormat::Other("test".into()), hz)
+    };
+    let channel = |name: &str, source, to| {
+        let kept = Shaping::default().with_kept(Some(Kept { from: 0, to }));
+        DeclaredChannel::new(name.into(), DeclaredKind::digital(false))
+            .with_source(source)
+            .with_shaping(kept)
+    };
+    let d = Declaration::new(
+        Ratio::integer(12_000_000_000).unwrap(),
+        vec![channel("D", 0, 40_000), channel("E", 1, 3_840)],
+        vec![source(1_000_000_000), source(96_000_000)],
+    );
+    let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+    marker(&mut w, &(120_007, 1, "one".into()));
+    let mut file = w.take_output();
+    let finish = Finish::default().with_bundle(Some(Bundle::generated("test".into())));
+    file.extend(w.finish(480_000, &[40_000, 3_840], finish).unwrap().tail);
+    let (mut h, _gate) = lanes_of(file, 0..480_000, true);
+    let on = label_of(&h, "1 one").center();
+    h.event(egui::Event::PointerMoved(on));
+    for _ in 0..60 {
+        h.step();
+    }
+    assert_eq!(note_said(&h), ["10.001\u{a0}µs · 1 one"]);
 }
 
 #[test]
@@ -2323,6 +2421,33 @@ fn placed_in(
         trace.to_vec()
     })
     .0
+}
+
+/// Beside a row that isn't tall, a reading goes on the side toward the rows' middle, 4 points off.
+#[test]
+fn a_reading_sits_beside_its_row_on_the_side_toward_the_rows_middle() {
+    use crate::probe::Row;
+    let layout = placing();
+    let (plot, lane) = (layout.traced(), layout.lanes[0]);
+    let p = |rect: Rect| Pos2::new(500.0, rect.center().y);
+    let r = placed_in(
+        &probed_in(Row::Trace(0), plot, 500.0),
+        false,
+        p(plot),
+        &layout,
+        layout.rect,
+        &[],
+    );
+    assert_eq!(r.top(), plot.bottom() + 4.0, "under the first of three");
+    let r = placed_in(
+        &probed_in(Row::Lane(0), lane, 500.0),
+        false,
+        p(lane),
+        &layout,
+        layout.rect,
+        &[],
+    );
+    assert_eq!(r.bottom(), lane.top() - 4.0, "over the second");
 }
 
 /// A reading beside the pointer keeps 16 points from it, its cursor's 12 and the gap's 4, whichever

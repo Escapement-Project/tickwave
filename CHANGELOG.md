@@ -78,8 +78,28 @@ ends, since the time lost was counted in it. On a page, a cursor where samples w
 instrument paused shows a dash, as in the native viewer, where it gave the last sample before. The
 label at the pointer gives no value in a pause either.
 
-For Rust hosts, `probe::dense_from_overview` takes the channel's known span around the pixel, and
-`runs::sample_holding` gives the sample whose time holds a tick.
+Between two cursors, a period that ends on the later one counts. Where a channel starts on an edge,
+a cursor in its first pulse gives the pulse's width and period, not "at least" its width. A decoded
+item's measure keeps its last edge on a source that a merge's stretch shortens.
+
+Several figures give fewer digits, or a digit more, so that each says what its source supports. The
+difference between two cursors' values stops at the coarser reading's last digit. A value just under
+a power of ten reads to four figures, as 1.000 V. The time high of a pixel with few ticks reads as a
+duty does. A recording's details give one tick of 400 MHz as 2.5 ns. The times in `tickwave info`,
+in an editor's list and in a note's tooltip stop at the finest source's tick.
+
+On a page, a label reads "unmeasured" over the samples lost before a channel's first and after its
+last, and a cursor on a tick that two samples share reads the last of them. In the native viewer, a
+charge, an energy or an integral over a span where nothing was measured is a dash, and a pointer in
+a column where a channel's data starts no longer reads a pulse across a later gap.
+
+On a page, a channel moved while a capture is shaped takes its lost spans with it, where a long list
+of them stayed behind, and a pulse of a stretched channel keeps its width.
+
+For Rust hosts, `probe::dense_from_overview` takes the channel's known span around the pixel and its
+`m`, and `runs::sample_holding` gives the sample whose time holds a tick. `readouts` has
+`format_difference`, `format_tick` and `finest_step`, and `Recording::source_edges_along` reads the
+edges of a span of a source's own timeline.
 
 In the native viewer, a decoder's changed setting could clear the selected item and say "The change
 leaves no such item here" where the item was still there.
@@ -230,6 +250,15 @@ A click on a chart's point opens the page's view even before the view's script h
 closed the popover and opened nothing. A drag that begins on an inset's plot no longer selects the
 text around it.
 
+A page lets go of a recording 10 s after the last element showing it is gone, so the browser can take
+back the memory it took. A recording that the decoder stops on no longer keeps the page's others from
+reading, and can be read again.
+
+On a page, the views, insets and references of a recording share one list of the annotations it
+bundles, where each kept a copy of its own. Many references to a large recording could use up a
+browser tab's memory. A bundled hand-written sidecar is worked through once at the first read, not
+twice.
+
 `tickwave convert` names a capture that is missing, and `tickwave merge` says that a missing file is
 missing, where it called it no recording.
 
@@ -283,10 +312,59 @@ trimmed as it's converted reads as finely as the whole one, where a few kept sam
 coarser or as 0 V. The values stored were right, and content ids don't change. Convert the capture
 again to correct its recording.
 
+Save on a capture, in both viewers, writes one file with everything you made on it: the notes and
+decoders are in the recording. Save left them in a sidecar you had to save too. On the Open page,
+Save on a recording you've just saved takes in what you've added since. Save with its sidecar is
+gone from Save's menu, as Save does it.
+
+A drag that starts at the very end of a row no longer trims the channel, and a click there places a
+cursor. The bars that trim lie just outside the data, and Escape or Clear takes back the trim you
+just made.
+
+Dragging a recording's grip left, in a merge, moves it by the distance you drag. Both viewers
+scrolled the window for as long as you held the grip there, and the recording went with it.
+
+On the Open page, a row dragged by its grip goes as far as you drag it. It stopped after one place.
+
+In a view of a few rows, the label at the pointer goes over the time axis when its lines don't fit
+beside the row. It went on one line over the next row, where the edge you want next can be.
+
+Three refusals say what to do. A Logic 2 `.sal` file gets the steps to export one tickwave reads. A
+sidecar opened with a capture is listed as left out, where it was ignored. And a sidecar's TOML that
+doesn't read gives the reason on one line: the native viewer's list ended before it.
+
+The native viewer's Channels menu lists a capture's channels under the names you gave them, stays
+open as you tick, and shows as many as the window has room for. Measurements over a capture takes its
+room from the list under the view, so the rows stay where they are. A menu over the plot keeps the
+pointer from reading the row under it.
+
+While the Open page previews a merge, "Add decoder…" and the panel say to save the merge first. The
+menu's entry did nothing.
+
 Save in the native viewer and on the Open page cuts a capture, and places its notes, where the view
 shows them. Where you left out the channel that began first, as an analog channel of a Saleae export
 can, both landed later than shown by the time between the starts, and a trim could lose the edges it
 held.
+
+The native viewer's editor opens a sidecar from a later version whose `measure` holds a key it
+doesn't know, and keeps the key when you save. It changes only the fields you change too. An
+annotation that names a generated one used to lose an empty `kind` when you changed another field.
+Where such an annotation has channels of its own, the form shows those.
+
+A page reads a sidecar's included files whatever their names hold. One with `#`, `?`, `%` or `:` in
+its name was looked for elsewhere, and the page showed no annotations. A name with a folder in it is
+refused, as `tickwave annotations check` refuses it, and nothing is fetched for it.
+
+A page shows channels whose names hold a space, such as those of a recording called
+`capture (1).tickwave` in a merge. On your own pages, `channels` takes a JSON list for them:
+`channels='["CLK", "I (verge)"]'`.
+
+A `window` or an inset's `pad` that doesn't read is said in the element's notice, and so is a window
+that starts past the recording's end.
+
+A series name takes lower-case letters, digits, `_` and `-` everywhere: in a page's `series`, a
+chart's `colour` and a sidecar's `series`. In a sidecar, tickwave 0.3.0 calls a `-` there a problem.
+`tickwave chart` doesn't write a chart file that a page would refuse.
 
 `tickwave info --drift` and `tickwave verify` name each recording by its file, and give the
 `--stretch` to merge again with where it's certain which recording that is. They counted instruments
@@ -323,6 +401,20 @@ A merge, and Save on one, takes more of what it's given:
 
 A merge of a merge leaves its title and metadata off the recordings in it that had none.
 
+A merge leaves out a sidecar made for another recording, and says so with both ids. If you converted
+a capture again and left its old sidecar beside it, a merge carried the annotations at their old
+times, and the merged recording passed its check. Check the annotations of a merge you made that
+way.
+
+A merge carries the roles that a hand-written sidecar declares where a generated annotation paints
+with one, and keeps the order the sidecar includes its files in. It leaves out a generated
+annotation that breaks a rule in its own recording, and names it with the reason, where it dropped a
+channel that doesn't exist or carried an annotation from past the recording's end. Two recordings
+whose sidecars declare such a role differently stop a merge, which names the role and both files.
+
+For Rust hosts, the import crate's `merge::Note` gains `LinesLeftOut` and `OtherRecording`, which a
+full match has to take, and `recording::Opened` has a `left_out` field.
+
 An edit you save in a text editor while the native viewer, or the page that `tickwave open` serves,
 is saving the same sidecar is much less likely to be lost. The native viewer saves a sidecar that is
 a link.
@@ -330,6 +422,28 @@ a link.
 The commands that read a sidecar name what they leave out of one written for a later version of the
 format: `annotations check`, `bundle`, `render`, `chart`, `decode`, `merge` and `open`. The lines go
 to standard error. Exit statuses and what `--json` prints stay as they were.
+
+A sidecar's annotation may name a derived channel, such as a power computed from a voltage and a
+current. It shows where that channel does. An earlier version refuses a sidecar file that has one.
+Of a recording that bundles one, its views leave the annotation out, and its `render` and `decode`
+stop with an error. `tickwave merge` keeps such an annotation, under the channel's name in the
+merged recording.
+
+`tickwave info` says how many gaps each digital channel has and for how long its level is unknown,
+and how many samples each analog channel lost and where. `--json` gives them under `losses`.
+
+`tickwave bundle` names the annotations the recording held that the new sidecar doesn't. `tickwave
+repair` and `tickwave recut` name what they leave out of the hand-written file that a cut-off
+recording had bundled.
+
+`tickwave bundle` refuses a sidecar larger than a recording can carry, where it used to write a file
+that nothing opens. For Rust hosts, `Writer` refuses a declaration, header, footer, sidecar or
+number of generators past FORMAT.md's limits, and `WriteError::FooterTooLarge` holds a
+`record::FooterTooLarge` rather than a size. `Repaired::hand_written` and `Recutter::hand_written`
+give what a cut-off recording's hand-written file held.
+
+`tickwave verify`, `repair` and `recut` read a recording whose overview blocks don't state their
+decoded size, and one written on a machine that stores a NaN sum with other bits.
 
 ## v0.3.0
 

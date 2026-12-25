@@ -3,8 +3,9 @@
 // its sidecar has `[[decode]]` tables, a track an analysis under the rows.
 
 import { around, citesItem, indexAnnotations, ofKind, stepCount, stepFrom, stepKinds, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
-import { parseChannels, parseWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
+import { parseChannels, parseWindow, unreadWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
+import { fileNameOf } from "../names.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
 import { formatInterval, formatMarksSaid } from "../readouts.ts";
 import { Prober } from "../prober.ts";
@@ -118,10 +119,13 @@ ${DECODING_CSS}/* A recording's alignment beside the pointer while its grip is d
 .align-says { position: absolute; z-index: 3; pointer-events: none; white-space: nowrap; padding: 2px 6px; border-radius: 4px;
   font: 12px/16px var(--font-figures, inherit); font-variant-numeric: tabular-nums; color: var(--ink, CanvasText);
   background: var(--raised, Canvas); border: 1px solid var(--hair, GrayText); }
-.trim { position: absolute; width: 8px; margin-left: -4px; cursor: ew-resize; touch-action: none; }
-@media (pointer: coarse) { .trim { width: 24px; margin-left: -12px; } }
-.trim::after { content: ""; position: absolute; left: 50%; top: 2px; bottom: 2px; width: 2px; margin-left: -1px;
+/* A trim handle lies outside what its channel keeps, so a press on the data is the plot's. */
+.trim { position: absolute; width: 8px; cursor: ew-resize; touch-action: none; }
+.trim.start { transform: translateX(-100%); }
+@media (pointer: coarse) { .trim { width: 24px; } }
+.trim::after { content: ""; position: absolute; left: 0; top: 2px; bottom: 2px; width: 2px;
   border-radius: 1px; background: var(--ink, CanvasText); opacity: .55; }
+.trim.start::after { left: auto; right: 0; }
 .trim:hover::after, .trim:focus-visible::after, .trim.dragging::after { opacity: 1; }
 .trim:focus-visible { outline: none; }
 /* The Annotations button's list, over the page under the button, so it moves nothing. */
@@ -405,6 +409,7 @@ export class TickwaveView extends TickwaveElement {
       finding: () => this.#decoding.decode?.finding ?? null,
       rank: (typed, choices) => rank(typed, choices),
       decodes: () => (this.#decoding.decode?.analyses?.analyses.length ?? 0) > 0,
+      cannotDecode: () => this.#decoding.cannot?.panel ?? null,
     });
     this.root.querySelector(".readout")!.before(this.#panel.el);
     this.#dialog = new DecoderDialog({
@@ -510,6 +515,7 @@ export class TickwaveView extends TickwaveElement {
       shapeSettled: () => {
         this.#decoding.shapeSettled();
         this.#persistence.shapeSettled();
+        void this.#readout.render();
       },
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
@@ -518,6 +524,7 @@ export class TickwaveView extends TickwaveElement {
       plot: this.#plot,
       loaded: () => this.#loaded,
       clearMarks: () => this.#clearMarks(),
+      trimmed: () => this.#editor.trimmed,
       back: () => this.#plotBox.focus(),
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
@@ -566,6 +573,7 @@ export class TickwaveView extends TickwaveElement {
       "More for the view",
       () => {
         const a = this.#decoding.decode?.analyses ?? null;
+        const cannot = this.#decoding.cannot;
         return [
           // A persistence view showing takes them, as it takes the keys.
           {
@@ -575,7 +583,7 @@ export class TickwaveView extends TickwaveElement {
           },
           { label: "Zoom in", keys: "ArrowUp", shows: "↑", run: () => this.#persistence.zoom(1 / 1.6) || this.#zoomBy(1 / 1.6, null) },
           { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#persistence.zoom(1.6) || this.#zoomBy(1.6, null) },
-          { label: "Add decoder…", disabled: !this.#loaded, run: () => void this.#decoding.addDecoder(() => more.button) },
+          { label: "Add decoder…", disabled: !this.#loaded || cannot !== null, why: cannot?.menu, run: () => void this.#decoding.addDecoder(() => more.button) },
           {
             label: a?.mine ? "Use my settings" : "Use the recording's settings",
             // A recording without tables has no settings of its own to go back to.
@@ -839,6 +847,7 @@ export class TickwaveView extends TickwaveElement {
     if (open && !this.#wasOpen) this.emit("tickwave-open", { src: this.getAttribute("src") });
     this.#wasOpen = open;
     const src = this.getAttribute("src");
+    this.showsRecording(open ? src : null);
     const annotations = this.getAttribute("annotations");
     const key = src ? `${src}\n${annotations ?? ""}` : "";
     // Another recording or sidecar starts without the last one's notice, collapsed or not. The
@@ -1011,7 +1020,7 @@ export class TickwaveView extends TickwaveElement {
     }
     // Collapsed, the view shows what is here; the head arrives once the view scrolls into sight.
     const info = peekInfo(src);
-    const whole = info?.title ?? decodeURIComponent(src.pathname.split("/").pop() ?? "");
+    const whole = info?.title ?? fileNameOf(src);
     const title = shownTitle(whole);
     // The facts count the channels the view opens with, so they wait for a stored view still being
     // read, as they wait for the head: no fact shown, compared or sent before them.
@@ -1063,12 +1072,11 @@ export class TickwaveView extends TickwaveElement {
   #renderDownloads(src: URL, title: string): void {
     const file = this.root.querySelector<HTMLAnchorElement>(".summary a.download")!;
     const on = this.hasAttribute("download") && (src.protocol === "blob:" ? isRegistered(src) : true) && !isMergePreview(src);
-    const name = (u: URL) => decodeURIComponent(u.pathname.split("/").pop() ?? "");
     const show = (a: HTMLAnchorElement, url: URL | null, label: string) => {
       a.hidden = url === null;
       if (url === null) return;
       if (a.href !== url.href) a.href = url.href;
-      a.download = url.protocol === "blob:" ? (registeredName(url) ?? "") : name(url);
+      a.download = url.protocol === "blob:" ? (registeredName(url) ?? "") : fileNameOf(url);
       a.setAttribute("aria-label", label);
     };
     const annotations = this.getAttribute("annotations");
@@ -1078,7 +1086,7 @@ export class TickwaveView extends TickwaveElement {
     else if (on && local.filter((f) => f.name.endsWith(".toml")).length === 1) files = { kind: "local", files: local };
     // One control for the job: the recording's link alone, or a menu of it and its sidecar's files.
     show(file, on && !files ? src : null, `Download ${title}`);
-    const recording = on ? { name: src.protocol === "blob:" ? (registeredName(src) ?? title) : name(src), href: src.href } : null;
+    const recording = on ? { name: src.protocol === "blob:" ? (registeredName(src) ?? title) : fileNameOf(src), href: src.href } : null;
     this.#files.set(files, title, recording);
   }
 
@@ -1130,8 +1138,16 @@ export class TickwaveView extends TickwaveElement {
     if (w !== this.#windowAttr) {
       this.#windowAttr = w;
       const spec = parseWindow(w);
+      let problem = spec === null && w?.trim() ? unreadWindow(w) : null;
       if (spec?.kind === "annotation") void this.show(spec.id);
-      else if (spec) this.setWindow(toTicks(spec.start, l.info.timebase), toTicks(spec.end, l.info.timebase));
+      else if (spec) {
+        const [a, b] = [spec.start, spec.end].map((t) => toTicks(t, l.info.timebase));
+        // The view slides such a window back to its end. A channel moved later may reach past the
+        // recording's.
+        if (Math.min(a, b) >= Math.max(l.info.length, this.#extent())) problem = `window="${w}" starts past the recording's end, ${formatInterval(l.info.length, l.info.timebase)}`;
+        this.setWindow(a, b);
+      }
+      this.attributeProblem("window", problem);
     }
     // The stored view's span, where the page gives no window: once a recording, as it opens.
     const stored = l.annotations.declared.view;
@@ -2158,8 +2174,9 @@ export class TickwaveView extends TickwaveElement {
     return tick;
   }
 
-  /** Removes both cursors and the selection. */
+  /** Takes back the trim just made, where one was, else removes both cursors and the selection. */
   #clearMarks(): void {
+    if (this.#editor.takeBack()) return;
     this.#setCursors(null, null);
     this.#plot.selection = null;
     this.#nextCursor = "a";
@@ -2189,6 +2206,7 @@ export class TickwaveView extends TickwaveElement {
     const was = this.#plot.cursors;
     this.#plot.cursors = { a, b };
     if (was.a === a && was.b === b) return;
+    this.#editor.forgetTrim();
     this.#panel.marksChanged();
     const info = this.#loaded?.info;
     // A cursor is tied to no channel: it reads at the finest source's tick.
@@ -2201,6 +2219,7 @@ export class TickwaveView extends TickwaveElement {
     if (!s) return;
     const start = Math.round(Math.min(s.start, s.end));
     const end = Math.round(Math.max(s.start, s.end));
+    this.#editor.forgetTrim();
     this.#plot.selection = end > start ? { start, end } : null;
     this.#plot.invalidate();
     void this.#readout.render(true);

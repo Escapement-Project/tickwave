@@ -126,6 +126,8 @@ export interface PanelHost {
   boundary(): Element | null;
   /** Whether the view decodes anything: with nothing decoded, the panel says where to add a decoder. */
   decodes(): boolean;
+  /** Why it can't decode what it shows, which the panel says in place of that. */
+  cannotDecode(): string | null;
   /** The analyses as bound. */
   analyses(): readonly AnalysisInfo[];
   /** Rows of an analysis's List, over the span `listSpan` decoded where `span`, else the window. */
@@ -692,7 +694,9 @@ export class DecodePanel {
     if (!s) {
       this.#sections = [];
       this.#selectedMenu.close(false);
-      const none = this.#host.decodes() ? "Select an item on a track to see it here." : "Nothing decoded yet: add a decoder with Add decoder… in the ⋯ menu beside Panel.";
+      const none = this.#host.decodes()
+        ? "Select an item on a track to see it here."
+        : (this.#host.cannotDecode() ?? "Nothing decoded yet: add a decoder with Add decoder… in the ⋯ menu beside Panel.");
       const scroll = el("div", "scroll");
       scroll.append(el("p", "note", this.#why ?? none));
       this.#body.replaceChildren(scroll);

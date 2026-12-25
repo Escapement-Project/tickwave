@@ -3,7 +3,7 @@
 // group, and handles at a channel's data's ends trim it. It holds the shape, the alignments and
 // the controls; the view gives it the plot and the recording.
 
-import { parseChannels } from "../attributes.ts";
+import { channelsText, parseChannels } from "../attributes.ts";
 import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
@@ -34,6 +34,14 @@ export interface ChannelGroup {
   readonly name: string;
   /** By channel name. */
   readonly channels: readonly string[];
+}
+
+/** A trim just made: its channel, and what that keeps, as the view draws it. */
+export interface Trimmed {
+  readonly channel: number;
+  readonly name: string;
+  readonly from: number;
+  readonly to: number;
 }
 
 /** What the editor needs of the view it shapes. */
@@ -74,6 +82,9 @@ export class ShapingEditor {
   #shaped: ShapedSource | null = null;
   /** Each channel's kept span, by channel index, in its own ticks; absent: all of it. */
   #keep = new Map<number, { from: number; to: number }>();
+  /** The trim a handle made last, with what the channel kept before; null once a channel has moved,
+   * the shape was set or a mark placed since. */
+  #last: { channel: number; side: "start" | "end"; was: { from: number; to: number } | null } | null = null;
   /** A shape asked for before the recording arrived, applied once it has. */
   #pendingShape: Record<string, ChannelShape> | null = null;
   #groups: readonly ChannelGroup[] = [];
@@ -116,6 +127,33 @@ export class ShapingEditor {
     });
   }
 
+  /** The trim just made, which `takeBack` takes back. */
+  get trimmed(): Trimmed | null {
+    const c = this.#last && this.#asLoaded?.info.channels[this.#last.channel];
+    if (!this.#on || !this.#last || !c) return null;
+    const { channel } = this.#last;
+    const d = this.#shaped?.offsets[channel] ?? 0;
+    const k = this.#keep.get(channel) ?? { from: channelStart(c), to: c.end };
+    return { channel, name: this.#host.plot.shownName(c), from: k.from + d, to: k.to + d };
+  }
+
+  /** Puts back what the channel trimmed last kept before. False where no trim was just made. */
+  takeBack(): boolean {
+    const last = this.#last;
+    if (!last) return false;
+    this.#last = null;
+    this.#setKeep(last.channel, last.was);
+    this.placeTrims();
+    this.#shapeChanged("trim", last.channel);
+    this.#host.shapeSettled();
+    return true;
+  }
+
+  /** The marks changed: what comes next to clear is theirs. */
+  forgetTrim(): void {
+    this.#last = null;
+  }
+
   /** The view's `shape`. */
   get shape(): Record<string, ChannelShape> {
     const l = this.#asLoaded;
@@ -129,6 +167,7 @@ export class ShapingEditor {
       this.#pendingShape = { ...this.#pendingShape, ...v };
       return;
     }
+    this.#last = null;
     for (const [name, s] of Object.entries(v)) {
       const i = l.info.channels.findIndex((c) => c.name === name);
       if (i < 0) throw new RangeError(`no channel ${name}`);
@@ -212,6 +251,7 @@ export class ShapingEditor {
   wrap(l: Loaded): Loaded {
     const fresh = this.#asLoaded?.source !== l.source;
     if (fresh) {
+      this.#last = null;
       this.#shaped = null;
       this.#keep.clear();
       this.#aligns.clear();
@@ -347,7 +387,7 @@ export class ShapingEditor {
       [lo, hi] = mates.length > 0 ? [mates[0], mates[mates.length - 1] + 1] : [at, at];
     }
     order.splice(Math.max(lo, Math.min(hi, to)), 0, channel);
-    this.#host.setChannels(order.map((i) => l.info.channels[i].name).join(" "));
+    this.#host.setChannels(channelsText(order.map((i) => l.info.channels[i].name)));
   }
 
   /** Says the reader moved, trimmed or reordered channel `i`, or aligned group `group`: the whole
@@ -357,6 +397,7 @@ export class ShapingEditor {
   #shapeChanged(change: "move" | "trim" | "order" | "align", which: number | string): void {
     const l = this.#asLoaded;
     if (!l) return;
+    if (change === "move" || change === "align") this.#last = null;
     // A move up or down has rewritten `channels`, which the rows take up at the next update.
     const order = parseChannels(this.#host.channels()) ?? this.#host.plot.tracks.map((t) => l.info.channels[t.index].name);
     const what = typeof which === "string" ? { group: which } : { channel: l.info.channels[which].name };
@@ -478,7 +519,14 @@ export class ShapingEditor {
     const placed = [...this.#host.plotBox.querySelectorAll(".grip, .trim")];
     if (order.some((el, k) => placed[k] !== el)) {
       const focused = this.#host.root.activeElement as HTMLElement | null;
-      this.#host.plotBox.append(...order);
+      // The browser lets go of the pointer where the grip that holds it leaves the page, if only to
+      // come back elsewhere in it: the others go round it.
+      const held = order.findIndex((el) => el.classList.contains("dragging"));
+      if (held < 0) this.#host.plotBox.append(...order);
+      else {
+        order[held].before(...order.slice(0, held));
+        order[held].after(...order.slice(held + 1));
+      }
       focused?.focus({ preventScroll: true });
     }
     this.placeTrims();
@@ -575,16 +623,18 @@ export class ShapingEditor {
   /** Group `name`'s grip, on its head band: a drag sideways moves every channel in the group in
    * time, snapping an edge of it onto another group's within a few pixels, and on release within
    * `RELEASE_SNAP_PX`. Alt places it freely. Beside the pointer it says the alignment, and held at
-   * the plot's edge or past it, it scrolls the window that way at a plot's width a second. */
+   * the plot's edge or past it, it scrolls the window that way at a plot's width a second; at the
+   * left one only once the pointer has been in the plot, as the grip itself lies past it. */
   #headGrip(name: string): HTMLElement {
     const g = Object.assign(document.createElement("div"), { className: "grip head", tabIndex: 0 });
     g.setAttribute("part", "grip head-grip");
     g.setAttribute("role", "group");
     g.setAttribute("aria-roledescription", "move grip");
     const plot = this.#host.plot;
-    /** Where the drag took hold, in the plot's box and as the tick under the pointer, and the
-     * alignment then; where the pointer is now; and the edge it is held at, -1 left, 1 right. */
-    let drag: { id: number; from: number; tick: number; align: number; x: number; y: number; alt: boolean; edge: number; frame: number; last: number } | null = null;
+    /** The tick under the pointer where the drag took hold, and the alignment then; where the
+     * pointer is now, and whether it has been in the plot; and the edge it is held at, -1 left,
+     * 1 right. */
+    let drag: { id: number; tick: number; align: number; x: number; y: number; been: boolean; alt: boolean; edge: number; frame: number; last: number } | null = null;
     const says = Object.assign(document.createElement("div"), { className: "align-says" });
     says.setAttribute("aria-hidden", "true");
     /** The alignment under the pointer, snapped unless Alt is held, on the group, and said. */
@@ -613,7 +663,7 @@ export class ShapingEditor {
       e.stopPropagation();
       if (e.button !== 0 || !this.#shaped) return;
       const { x, y } = this.#host.local(e);
-      drag = { id: e.pointerId, from: x, tick: plot.tickAt(x), align: this.#aligns.get(name) ?? 0, x, y, alt: e.altKey, edge: 0, frame: 0, last: 0 };
+      drag = { id: e.pointerId, tick: plot.tickAt(x), align: this.#aligns.get(name) ?? 0, x, y, been: false, alt: e.altKey, edge: 0, frame: 0, last: 0 };
       g.setPointerCapture(e.pointerId);
       g.classList.add("dragging");
       this.#host.hideProbe();
@@ -624,9 +674,9 @@ export class ShapingEditor {
       if (drag?.id !== e.pointerId) return;
       ({ x: drag.x, y: drag.y } = this.#host.local(e));
       drag.alt = e.altKey;
-      // Toward an edge it is at or past: the grip itself sits past the left one, where a drag starts.
       const l = plot.layout;
-      const edge = !l ? 0 : drag.x <= l.plotLeft + EDGE_PX && drag.x < drag.from ? -1 : drag.x >= l.plotRight - EDGE_PX && drag.x > drag.from ? 1 : 0;
+      drag.been ||= !!l && drag.x > l.plotLeft + EDGE_PX;
+      const edge = !l || !drag.been ? 0 : drag.x <= l.plotLeft + EDGE_PX ? -1 : drag.x >= l.plotRight - EDGE_PX ? 1 : 0;
       if (edge !== drag.edge) {
         cancelAnimationFrame(drag.frame);
         drag.edge = edge;
@@ -681,18 +731,21 @@ export class ShapingEditor {
     says.style.top = `${Math.max(0, y - 28)}px`;
   }
 
-  /** Where channel `i`'s kept span starts or ends: a drag trims it, snapping to its own edges. */
+  /** Where channel `i`'s kept span starts or ends: a drag trims it, snapping to its own edges.
+   * Escape or Clear takes back a drag, under way or let go, or a run of its keys. */
   #trim(i: number, side: "start" | "end"): HTMLElement {
-    const h = Object.assign(document.createElement("div"), { className: "trim", tabIndex: 0 });
+    const h = Object.assign(document.createElement("div"), { className: `trim ${side}`, tabIndex: 0 });
     h.setAttribute("part", "trim");
     h.setAttribute("role", "slider");
     h.setAttribute("aria-orientation", "horizontal");
-    /** Sets this end at `tick`, in the channel's own ticks. */
-    const set = (tick: number) => {
+    /** Sets this end at `tick`, in the channel's own ticks, taken back to where `was` was. */
+    const set = (tick: number, was: { from: number; to: number } | null) => {
       const c = this.#asLoaded?.info.channels[i];
       if (!c) return;
       const k = this.#keep.get(i) ?? { from: channelStart(c), to: c.end };
       this.#setKeep(i, side === "start" ? { from: tick, to: k.to } : { from: k.from, to: tick });
+      const now = this.#keep.get(i);
+      this.#last = now?.from === was?.from && now?.to === was?.to ? null : { channel: i, side, was };
       this.placeTrims();
       this.#shapeChanged("trim", i);
     };
@@ -701,24 +754,24 @@ export class ShapingEditor {
       const k = this.#keep.get(i);
       return side === "start" ? (k?.from ?? channelStart(c)) : (k?.to ?? c.end);
     };
-    let drag: number | null = null;
+    let drag: { id: number; was: { from: number; to: number } | null } | null = null;
     h.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       if (e.button !== 0) return;
-      drag = e.pointerId;
+      drag = { id: e.pointerId, was: this.#keep.get(i) ?? null };
       h.setPointerCapture(e.pointerId);
       h.classList.add("dragging");
       this.#host.hideProbe();
     });
     h.addEventListener("pointermove", (e) => {
       e.stopPropagation();
-      if (drag !== e.pointerId) return;
+      if (drag?.id !== e.pointerId) return;
       const row = this.#host.plot.tracks.findIndex((t) => t.index === i);
-      set(this.#host.snapped(this.#host.local(e).x, row) - (this.#shaped?.offsets[i] ?? 0));
+      set(this.#host.snapped(this.#host.local(e).x, row) - (this.#shaped?.offsets[i] ?? 0), drag.was);
     });
     const end = (e: PointerEvent) => {
       e.stopPropagation();
-      if (drag !== e.pointerId) return;
+      if (drag?.id !== e.pointerId) return;
       drag = null;
       h.classList.remove("dragging");
       this.#host.shapeSettled();
@@ -728,10 +781,17 @@ export class ShapingEditor {
     h.addEventListener("keydown", (e) => {
       const c = this.#asLoaded?.info.channels[i];
       if (!c || browserKey(e)) return;
-      if (e.key === "ArrowLeft") set(ownEnd() - this.#keyStep(e.shiftKey));
-      else if (e.key === "ArrowRight") set(ownEnd() + this.#keyStep(e.shiftKey));
-      else if (e.key === "Home" && side === "start") set(channelStart(c));
-      else if (e.key === "End" && side === "end") set(c.end);
+      // The plot's Escape takes the trim back; the drag that made it is over.
+      if (e.key === "Escape" && drag) {
+        h.releasePointerCapture(drag.id);
+        h.classList.remove("dragging");
+        drag = null;
+      }
+      const run = this.#last?.channel === i && this.#last.side === side ? this.#last.was : (this.#keep.get(i) ?? null);
+      if (e.key === "ArrowLeft") set(ownEnd() - this.#keyStep(e.shiftKey), run);
+      else if (e.key === "ArrowRight") set(ownEnd() + this.#keyStep(e.shiftKey), run);
+      else if (e.key === "Home" && side === "start") set(channelStart(c), run);
+      else if (e.key === "End" && side === "end") set(c.end, run);
       else return;
       this.#settleAtRelease(e.key);
       e.preventDefault();

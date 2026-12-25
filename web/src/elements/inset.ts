@@ -17,7 +17,7 @@ import { citationAlias, citesItem, covers, fromCore, insetWindow, type Annotatio
 import type { AliasAnnotation, Columns } from "../decode/protocol.ts";
 import { decodeTarget, specOf, ViewDecode, type Shown } from "../decode/tracks.ts";
 import type { Resolved } from "../annotations.ts";
-import { INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep } from "../attributes.ts";
+import { DEFAULT_PAD, INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, parseSweep, unreadPad } from "../attributes.ts";
 import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
 import { Prober, ZOOM_IN, type Probed } from "../prober.ts";
@@ -389,6 +389,7 @@ export class TickwaveInset extends TickwaveElement {
   #becameHidden(): void {
     if (this.#visible) this.#hiddenAt = performance.now();
     this.#visible = false;
+    this.showsRecording(null);
     cancelAnimationFrame(this.#sweepFrame);
     this.#sweepFrame = 0;
   }
@@ -402,6 +403,7 @@ export class TickwaveInset extends TickwaveElement {
     let fresh = false;
     if (!this.#visible) {
       this.#visible = true;
+      this.showsRecording(this.getAttribute("src"));
       // A tap can close and reopen an inset as the finger lifts; that is not a new appearance.
       this.#sweepWanted = performance.now() - this.#hiddenAt >= REAPPEAR_MS;
       if (this.#sweepWanted) this.#plot.reveal = this.#plot.layout?.plotLeft ?? 0;
@@ -442,6 +444,8 @@ export class TickwaveInset extends TickwaveElement {
 
   protected update(): void {
     const src = this.getAttribute("src");
+    // A closed popover's inset shows nothing.
+    if (this.#visible) this.showsRecording(src);
     if (!src) return;
     const annotations = this.getAttribute("annotations");
     const key = `${src}\n${annotations ?? ""}`;
@@ -684,6 +688,8 @@ export class TickwaveInset extends TickwaveElement {
     const stored = l.annotations.declared.view?.channels;
     const { indices, missing } = channelIndices(l.info, parseChannels(this.getAttribute("channels")) ?? (stored ? [...stored] : null));
     for (const m of missing) this.fail(new Error(`no channel ${m}`));
+    const pad = this.getAttribute("pad");
+    this.attributeProblem("pad", pad !== null && parsePad(pad) === null ? unreadPad(pad) : null);
     const recordingKey = `${l.src.href}\n${indices.join(" ")}`;
     if (recordingKey !== this.#recordingKey) {
       this.#recordingKey = recordingKey;
@@ -984,7 +990,7 @@ export class TickwaveInset extends TickwaveElement {
     const layout = this.#plot.layout;
     if (!a || !layout) return null;
     const end = a.end ?? (a.id === this.#alias?.id ? this.#itemSpan?.frameEnd : null) ?? a.start;
-    const pad = parsePad(this.getAttribute("pad"));
+    const pad = parsePad(this.getAttribute("pad")) ?? DEFAULT_PAD;
     const padded = insetWindow(a.start, end, info.length, "fraction" in pad ? { share: pad.fraction } : { ticks: toTicks(pad.time, info.timebase) });
     const scale = parseScale(this.getAttribute("scale"));
     if (scale) {
@@ -1390,7 +1396,7 @@ export class TickwaveInset extends TickwaveElement {
     const start = r.pulse.start;
     if (a && start) {
       const d = start.axis - a.start;
-      items.push([["", "starts "], ["figures", formatInterval(Math.abs(d), l.info.timebase, readingStep(l.info))], ["", d < 0 ? " before" : " in"]]);
+      items.push([["", "starts "], ["figures", formatInterval(Math.abs(d), l.info.timebase, readingStep(l.info, [track.index]))], ["", d < 0 ? " before" : " in"]]);
     }
     if (f.period) items.push([["", "period "], ["figures", f.period]]);
     if (f.frequency) items.push([["figures", f.frequency]]);

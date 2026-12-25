@@ -731,11 +731,7 @@ pub fn reading(
     what: Measure,
     cancel: &AtomicBool,
 ) -> Result<Option<Reading>, Error> {
-    let (from, to) = (
-        map.axis_saturating(span.start),
-        map.axis_saturating(span.end),
-    );
-    let edges = recording.source_edges(channel, from..to, cancel)?;
+    let edges = recording.source_edges_along(channel, map, span.start..span.end, cancel)?;
     let what = match what {
         Measure::Rate => readouts::Measure::Rate,
         Measure::Period => readouts::Measure::Period,

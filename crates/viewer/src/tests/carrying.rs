@@ -1,6 +1,5 @@
 //! Notes and decoders on a shaped capture: the editor holds them for the recording Save writes,
-//! Save carries them into that recording's sidecar, not saved yet, or bundles them in it for Save
-//! with its sidecar, and Shape again asks before it drops notes the saved recording hasn't saved.
+//! Save puts them in it, and Shape again asks before it drops notes made on it since.
 
 use std::path::Path;
 
@@ -68,28 +67,16 @@ fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
     quiet(app, ctx).iter().any(|(l, _)| l == said)
 }
 
-/// The capture bar's ▾ opened: whether Save with its sidecar in it is on.
-fn save_with_its_sidecar(app: &mut App, ctx: &Context) -> Option<bool> {
-    let nodes = quiet(app, ctx);
-    let more = (nodes.iter())
-        .filter(|(l, _)| l == "▾")
-        .map(|(_, r)| *r)
-        .max_by(|a, b| a.top().total_cmp(&b.top()))
-        .unwrap();
-    crate::testing::click(more.center())
-        .into_iter()
-        .for_each(|events| frame(app, ctx, events, false, None).drop_without_applying_deltas());
-    let out = frame(app, ctx, vec![], false, None);
-    let item = (crate::testing::nodes_of(&out).into_iter())
-        .find(|n| n.label == "Save with its sidecar")
-        .map(|n| !n.off);
-    out.drop_without_applying_deltas();
-    item
+/// The files of the sidecar in the recording shown, by name.
+fn bundled(app: &mut App) -> std::collections::BTreeMap<String, String> {
+    (capture(app).viewer())
+        .recording(|r| r.bundled_sidecar(1 << 20).unwrap().map(|b| b.files))
+        .expect("a sidecar in the recording")
 }
 
 /// The editor on a shaped capture holds its notes for the recording Save writes: it says so in
 /// place of the sidecar's path, and has no save, copy or discard of its own. A note on the capture
-/// is a change to lose, and turns Save with its sidecar on.
+/// is a change to lose.
 #[test]
 fn the_editor_on_a_shaped_capture_holds_its_notes() {
     let dir = tempfile::tempdir().unwrap();
@@ -97,19 +84,6 @@ fn the_editor_on_a_shaped_capture_holds_its_notes() {
         &data().join("saleae/swd50-cut"),
         &dir.path().join("held.tickwave"),
     );
-    assert_eq!(
-        save_with_its_sidecar(&mut app, &ctx),
-        Some(false),
-        "nothing to carry"
-    );
-    frame(
-        &mut app,
-        &ctx,
-        vec![super::shaping::key(egui::Key::Escape)],
-        false,
-        None,
-    )
-    .drop_without_applying_deltas();
     press(&mut app, &ctx, "Edit");
     run_until(&mut app, &ctx, SIZE, "the document", |app| {
         app.capture.as_ref().unwrap().document().is_some()
@@ -148,21 +122,15 @@ fn the_editor_on_a_shaped_capture_holds_its_notes() {
     let row = (drawn.iter()).find(|(l, _)| l.starts_with("a-note, "));
     let row = row.map(|(l, _)| l.replace('\u{a0}', " "));
     assert_eq!(row, Some(format!("a-note, {after}")), "the list as drawn");
-    assert_eq!(
-        save_with_its_sidecar(&mut app, &ctx),
-        Some(true),
-        "a sidecar to carry"
-    );
 }
 
-/// Save carries the capture's notes and decoders into the saved recording's new sidecar, not
-/// saved yet: a note on one moved channel lies over the same data it lay over in the capture, one
-/// on every channel keeps its time, one on a channel left out goes, and a decoder reads its
-/// channel's new name. The bar says what was carried, and the leave ask asks for the new sidecar.
-/// Shape again asks first; Keep editing stays, and Shape again without saving goes back to the
-/// capture with its notes.
+/// Save puts the capture's notes and decoders in the recording it writes: a note on one moved
+/// channel lies over the same data it lay over in the capture, one on every channel keeps its time,
+/// one on a channel left out goes, and a decoder reads its channel's new name. The bar says what
+/// was carried. After another note on the saved recording Shape again asks first; Keep editing
+/// stays, and Shape again without saving goes back to the capture with its notes.
 #[test]
-fn save_carries_the_notes_into_the_recordings_sidecar() {
+fn save_carries_the_notes_into_the_recording() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("carried.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
@@ -191,11 +159,10 @@ fn save_carries_the_notes_into_the_recordings_sidecar() {
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
 
-    let said = "The new sidecar holds 2 notes and 1 decoder from the capture, 1 outside what was \
+    let said = "The recording holds 2 notes and 1 decoder from the capture, 1 outside what was \
                 kept. Left out: 1 note on channels not kept.";
     assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
     let shown = capture(&mut app);
-    assert!(shown.unsaved(), "the new sidecar isn't saved");
     let (marked, vtref, clk) = shown.viewer().recording(|r| {
         let page = r.markers(i64::MIN..i64::MAX, None, 100);
         let marked: Vec<(String, i64, Vec<String>)> = (page.entries.iter())
@@ -221,15 +188,11 @@ fn save_carries_the_notes_into_the_recordings_sidecar() {
     let (_, every, _) = at("every").expect("carried");
     assert_eq!(every - clk, 5000 - clk_span.start, "its time kept");
     assert!(at("on-i").is_none(), "left out");
-    let doc = shown.document().expect("read at once");
-    assert_eq!(doc.state(), "New sidecar, not saved yet");
-    let text = doc.previewed().hand.clone();
+    let text = &bundled(&mut app)["carried.annotations.toml"];
     assert!(text.contains("clock = \"CLK\""), "{text}");
-    assert!(
-        !to.with_file_name("carried.annotations.toml").exists(),
-        "nowhere yet"
-    );
 
+    edit(&mut app, &ctx, note(0, "since", (5000, 6000), &[]));
+    assert!(capture(&mut app).unsaved());
     press(&mut app, &ctx, "Shape again");
     assert!(says(&mut app, &ctx, LOSE_ON_SHAPE_AGAIN));
     press(&mut app, &ctx, "Keep editing");
@@ -325,19 +288,16 @@ fn save_without_the_channel_that_began_first_cuts_where_the_view_shows() {
     assert_eq!(marked, [at("on-d"), at("every")]);
 }
 
-/// Save over a file through a link, once as the conversion wrote the recording and once with its
-/// sidecar bundled: the file the link leads to is replaced and keeps its permissions, the link
-/// stays, and a file named as the destination with `.partial` after it is left alone.
+/// Save over a file through a link, once as the conversion wrote the recording and once with a note
+/// in it: the file the link leads to is replaced and keeps its permissions, the link stays, and a
+/// file named as the destination with `.partial` after it is left alone.
 #[cfg(unix)]
 #[test]
 fn a_save_over_a_file_keeps_its_link_and_its_permissions() {
     use std::os::unix::fs::PermissionsExt;
 
     use super::saving::{names, saved};
-    for (bundle, save) in [
-        (false, "Save swd50-cut.tickwave"),
-        (true, "Save with its sidecar"),
-    ] {
+    for noted in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("folder");
         std::fs::create_dir(&folder).unwrap();
@@ -348,56 +308,50 @@ fn a_save_over_a_file_keeps_its_link_and_its_permissions() {
         let to = dir.path().join("link.tickwave");
         std::os::unix::fs::symlink("folder/real.tickwave", &to).unwrap();
         let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
-        if bundle {
+        if noted {
             edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
-            save_with_its_sidecar(&mut app, &ctx);
         }
-        press(&mut app, &ctx, save);
+        press(&mut app, &ctx, "Save swd50-cut.tickwave");
         saved(&mut app, &ctx);
-        assert_eq!(names(dir.path()), ["folder", "link.tickwave"], "{save}");
-        assert!(to.is_symlink(), "{save}");
+        assert_eq!(names(dir.path()), ["folder", "link.tickwave"], "{noted}");
+        assert!(to.is_symlink(), "{noted}");
         assert_eq!(
             names(&folder),
             ["real.tickwave", "real.tickwave.partial"],
-            "{save}"
+            "{noted}"
         );
-        assert_ne!(std::fs::read(&real).unwrap(), b"old", "{save}");
-        assert_eq!(file_mode(&real), 0o640, "{save}");
+        assert_ne!(std::fs::read(&real).unwrap(), b"old", "{noted}");
+        assert_eq!(file_mode(&real), 0o640, "{noted}");
         let other = std::fs::read(folder.join("real.tickwave.partial")).unwrap();
-        assert_eq!(other, b"other", "{save}");
+        assert_eq!(other, b"other", "{noted}");
     }
 }
 
-/// Save with its sidecar, on once there are notes on the capture, writes the recording with the
-/// carried sidecar bundled in it, under the sidecar's own name and with a new file's mode; the
-/// recording opens with it as its own, saved, so the bar says so, the toolbar says nothing of a new
-/// sidecar, and Shape again asks nothing.
+/// Save writes one file, the notes in it under a sidecar's own name, with a new file's mode. It
+/// opens with nothing left to save, so the bar says what it holds, the toolbar says nothing, and
+/// Shape again asks nothing.
 #[test]
-fn save_with_its_sidecar_bundles_the_notes() {
+fn save_writes_one_file_with_the_notes_in_it() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("bundled.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
     edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
-    assert_eq!(save_with_its_sidecar(&mut app, &ctx), Some(true));
-    press(&mut app, &ctx, "Save with its sidecar");
+    press(&mut app, &ctx, "Save swd50-cut.tickwave");
     run_until(&mut app, &ctx, SIZE, "the save", |app| {
         app.capture.as_ref().unwrap().stage.saved().is_some()
     });
     assert!(
         !capture(&mut app).unsaved(),
-        "its own sidecar, from the first frame"
+        "nothing to save, from the first frame"
     );
     saved(&mut app, &ctx);
-    let shown = capture(&mut app);
-    let files = (shown.viewer())
-        .recording(|r| r.bundled_sidecar(1 << 20).unwrap().map(|b| b.files))
-        .expect("a bundle");
+    let files = bundled(&mut app);
     let names: Vec<&str> = files.keys().map(String::as_str).collect();
     assert_eq!(names, ["bundled.annotations.toml"]);
     assert!(files["bundled.annotations.toml"].contains("id = \"every\""));
-    assert!(!shown.unsaved(), "the bundle is its own");
+    assert!(!capture(&mut app).unsaved());
     assert_eq!(super::saving::names(dir.path()), ["bundled.tickwave"]);
-    let said = "The sidecar saved in the recording holds 1 note from the capture.";
+    let said = "The recording holds 1 note from the capture.";
     assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
     assert_eq!(capture(&mut app).status_line(), None, "nothing new to save");
     #[cfg(unix)]
@@ -410,10 +364,10 @@ fn save_with_its_sidecar_bundles_the_notes() {
     assert!(capture(&mut app).stage.shaping().is_some(), "no ask");
 }
 
-/// In a window narrow enough that the toolbar takes two rows, the line it says once Save has
-/// written the recording ("New sidecar, not saved yet") comes on its last row and leaves it as
-/// tall as it was: Shape again stands where Save did. The editor is open on the capture, so the
-/// toolbar says nothing of it before.
+/// In a window narrow enough that the toolbar takes two rows, the line it says once a note is made
+/// on the recording Save wrote ("Changes not saved") comes on its last row and leaves it as tall as
+/// it was: Shape again stands where Save did. The editor is open on the capture, so the toolbar
+/// says nothing of it before.
 #[test]
 fn shape_again_stands_where_save_did_in_a_narrow_window() {
     let dir = tempfile::tempdir().unwrap();
@@ -438,8 +392,8 @@ fn shape_again_stands_where_save_did_in_a_narrow_window() {
     assert!(face.top() > 40.0, "on the toolbar's second row: {face:?}");
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
-    assert!(capture(&mut app).unsaved(), "a line to say");
-    let said = at(&mut app, "New sidecar, not saved yet");
+    edit(&mut app, &ctx, note(1, "since", (5000, 6000), &[]));
+    let said = at(&mut app, "Changes not saved");
     assert!(said.top() > 40.0, "said on the second row: {said:?}");
     assert_eq!(at(&mut app, "Shape again"), save);
 }
@@ -453,7 +407,7 @@ fn until_drawn(app: &mut App, ctx: &Context, label: &str) {
     }
 }
 
-/// A file where the editor's Save writes the carried sidecar, other than the sidecar it read,
+/// A file where the editor's Save writes the saved recording's sidecar, other than the one it read,
 /// is replaced only once the reader says to, in the portal's words: Cancel leaves it as it was,
 /// and Replace writes the sidecar over it.
 #[test]
@@ -464,9 +418,9 @@ fn the_editors_save_asks_before_it_replaces_a_file_there() {
     let old = "format = \"tickwave-annotations/1\"\n# another recording's\n";
     std::fs::write(&stale, old).unwrap();
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
-    edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
+    edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
     press(&mut app, &ctx, "Edit");
     let ask = "A file named “stale.annotations.toml” already exists. Do you want to replace it?";
     press(&mut app, &ctx, "Save sidecar");

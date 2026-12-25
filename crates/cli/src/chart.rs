@@ -22,6 +22,8 @@ use tracing::info;
 
 use crate::{Exit, check, record};
 
+mod refused;
+
 const FORMAT: &str = "tickwave-chart-recipe/1";
 const CHART_FORMAT: &str = "tickwave-chart/1";
 
@@ -230,7 +232,7 @@ pub fn run(registry: &Registry, recipe: &Path, check: bool) -> Result<()> {
     Err(Exit(record::STALE_EXIT).into())
 }
 
-/// Each chart file `recipe_path` describes, and its text.
+/// Each chart file `recipe_path` describes, and its text, none of which a page refuses.
 fn charts(registry: &Registry, recipe_path: &Path) -> Result<Vec<(PathBuf, String)>> {
     let (recipe, series) = read(recipe_path)?;
     let dir = recipe_path.parent().unwrap_or(Path::new(""));
@@ -294,6 +296,21 @@ fn charts(registry: &Registry, recipe_path: &Path) -> Result<Vec<(PathBuf, Strin
             reference: recipe.reference.as_deref(),
         };
         out.push((dir.join(&c.file), chart_text(&head, &texts, &limits)?));
+    }
+    if problems.is_empty() {
+        let refused = (out.iter())
+            .map(|(_, text)| Ok(refused::refused(&serde_json::from_str(text)?)))
+            .collect::<Result<Vec<_>>>()?;
+        // What every chart has wrong is the recipe's, said once; the rest names its chart.
+        for (n, mine) in refused.iter().enumerate() {
+            for problem in mine {
+                if !refused.iter().all(|r| r.contains(problem)) {
+                    problems.push(format!("chart[{n}]: {problem}"));
+                } else if n == 0 {
+                    problems.push(problem.clone());
+                }
+            }
+        }
     }
     reported(recipe_path, problems, picked.iter().map(|p| p.broken).sum())?;
     Ok(out)

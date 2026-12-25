@@ -164,16 +164,17 @@ Open Measurements below the plot to read the visible channels at the cursors. An
 traces show the recorded values at A and B and the difference, B − A. Digital lanes show the pulse
 at A. A dash means there is no value at that position. With B placed too, each digital lane gets a
 line of its periods from A to B: how many, the shortest, the median and the longest, and the clock
-they make.
+they make. A period that ends on the later cursor counts.
 
 Select a span and Measurements gives its start, end and length, each digital lane's edges in it,
 and the periods of the lane chosen beside Periods of, the first lane until you choose another. Each
 analog or derived trace gets its samples in the span, their least, mean and greatest value, and
-their integral over time: charge from a current, energy from a power. A lane whose level isn't known
+their integral over time: charge from a current, energy from a power. Where the span holds no
+measured time, in a pause or over lost samples, those are dashes. A lane whose level isn't known
 somewhere in the span, in a gap, says how many gaps the span holds, since its counts and periods
-leave them out. A figure still being read shows "…". The panel stays as tall as its lines have
-made it until you close the recording, up to almost half the window, and scrolls past that. Copy,
-beside Clear, copies every line the readout shows.
+leave them out. A figure still being read shows "…". The panel stays as tall as its lines have made
+it until you close the recording, up to almost half the window, and scrolls past that. Copy, beside
+Clear, copies every line the readout shows.
 
 ### Day and night
 
@@ -231,12 +232,13 @@ another annotation, the editor asks whether to apply them, discard them or keep 
 New annotation takes the span you selected on the waveform, or a point at cursor A, so select a span
 or place A first. ⋯ → Take the selection does the same for the annotation in the form. Use Reference
 to name a generated annotation or a decoded citation. An alias takes its span and channels from what
-it names, so those fields are off. Channels lists the recording's channels, filtered as you type,
-and says "Every channel", the channel's name or how many. Kind offers the kinds the sidecar already
-uses that match what you type. Each edit you apply shows at once in the plot, the stepper and the
-Annotations panel, before any save. While the editor is open the lane stays over the first row, and
-where no annotation lies on the channels shown anywhere in the recording it says "No annotations on
-the channels shown".
+it names, so those fields are off. If the file gives an alias channels of its own, the form shows
+those. Channels lists the recording's channels, filtered as you type, and says "Every channel", the
+channel's name or how many. Kind offers the kinds the sidecar already uses that match what you type.
+An edit changes only the fields you change, and the rest stay as the file has them. Each edit you
+apply shows at once in the plot, the stepper and the Annotations panel, before any save. While the
+editor is open the lane stays over the first row, and where no annotation lies on the channels shown
+anywhere in the recording it says "No annotations on the channels shown".
 
 ### Saving the sidecar
 
@@ -299,16 +301,17 @@ before you save it as a recording.
 
 The plot and the list shape the capture together. Drag the grip at the left of a row's name sideways
 to move its channel in time, or up and down to move its row. Zoomed in far enough to show edges, an
-edge of it lands on another row's edge within a few pixels, unless you hold Alt. Drag the bar at
-either end of a channel's data to trim it, and the part left out fades. A focused grip takes ← and →
-to move its channel, Shift for ten times as far, and ↑ and ↓ to move its row. A focused bar takes ←
-and →, and Home on the start bar or End on the end bar keeps the channel's data from its start or to
-its end again. Time, at the end of a row, opens the channel's move and the span it keeps as fields,
-in ticks or as times such as `-40 ns`. They follow the grips and bars, and a time typed into one
-moves or trims the channel. Trim to the selection, on the bar under the toolbar, trims every channel
-to the span selected. A name typed for a channel shows in the plot, in the decoder dialog's channel
-choosers and in its words as you type it, and a channel you don't take leaves the plot. Take none,
-over the list, unticks every channel, and Take all ticks them again.
+edge of it lands on another row's edge within a few pixels, unless you hold Alt. Drag the bar
+outside either end of a channel's data to trim it, and the part left out fades. Escape, or Clear
+under the plot, takes back the trim you just made. A focused grip takes ← and → to move its channel,
+Shift for ten times as far, and ↑ and ↓ to move its row. A focused bar takes ← and →, and Home on
+the start bar or End on the end bar keeps the channel's data from its start or to its end again.
+Time, at the end of a row, opens the channel's move and the span it keeps as fields, in ticks or as
+times such as `-40 ns`. They follow the grips and bars, and a time typed into one moves or trims the
+channel. Trim to the selection, on the bar under the toolbar, trims every channel to the span
+selected. A name typed for a channel shows in the plot, in the decoder dialog's channel choosers and
+in its words as you type it, and a channel you don't take leaves the plot. Take none, over the list,
+unticks every channel, and Take all ticks them again.
 
 ### Saving it
 
@@ -328,15 +331,12 @@ Notes and decoders you add to a shaped capture go into the recording Save writes
 where it would name its sidecar file, and has no save of its own. A capture takes no sidecar: Open
 annotations… is off while it is shaped, and a sidecar dropped on it is refused. A note on one
 channel moves with that channel, in the plot and in the editor's list and form, while the capture
-keeps it where it was written. Save carries the notes and decoders into a new sidecar for the saved
-recording, each channel under its new name, and the bar says what it carried and what it left out:
-notes outside the recording or on channels you didn't take, names of decoded items, and decoders
-reading a channel you didn't take. The new sidecar opens with the recording, not saved yet, and the
-editor's Save writes it beside the recording, asking first where a file is already there. Save with
-its sidecar, in Save's ▾ once there are notes or decoders to carry, writes the recording with the
-sidecar bundled in it instead, the recording opens with it as its own, and the bar says the sidecar
-saved in it holds what it carried. Shape again asks before it drops notes on the saved recording
-that aren't saved.
+keeps it where it was written. Save puts the notes and decoders in the recording it writes, each
+channel under its new name, so one file opens with them anywhere. The bar says what the recording
+holds and what was left out: notes outside it or on channels you didn't take, names of decoded
+items, and decoders reading a channel you didn't take. On the recording saved, the editor's Save
+writes a sidecar beside it, asking first where a file is already there. Shape again asks before it
+drops notes made on the saved recording since.
 
 Decoders on a shaped capture read its channels moved, as they do [in a
 browser](converter.md#converting-in-a-browser).
@@ -372,8 +372,7 @@ channels, names, units, title, metadata and encoding, and the plot's moves, trim
 Each recording's generated annotations go into the merged recording, and those written by hand stay
 out, as their times are their own recording's. While it merges, Cancel stands in Save's place. The
 merged recording then opens, and the bar says its size, how long the merge took, and what the merge
-carried, left out or renamed. Save with its sidecar is off on a merge. Shape again goes back to the
-merge as you left it.
+carried, left out or renamed. Shape again goes back to the merge as you left it.
 
 ## The command line
 

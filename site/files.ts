@@ -13,6 +13,10 @@ export const ZIP = /\.zip$/i;
 
 export const NOTHING_HERE =
   "There's nothing here to open or convert. Open a .tickwave recording, or convert a capture: a Saleae export's folder, or a sigrok .sr or .vcd file.";
+/** Logic 2's own capture, which it alone reads. */
+const LOGIC2 = /\.sal$/i;
+export const LOGIC2_OWN =
+  "tickwave doesn't read Logic 2's own .sal files. In Logic 2, click Options at the bottom right, then Export Raw Data, choose the binary format, and open the folder it writes.";
 export const SIDECAR_ALONE = "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
 
 /** A recording of the set, by its place in it, with its own sidecar's hand-written file. */
@@ -55,7 +59,7 @@ export function taken(names: readonly string[]): Taken {
     return { take: "pick", members: ordered.map((recording) => ({ recording, hand: handOf(recording) })), jsonl };
   }
   if (names.some((n) => CAPTURE.test(n))) return { take: "convert" };
-  return { take: "refuse", say: NOTHING_HERE };
+  return { take: "refuse", say: names.some((n) => LOGIC2.test(n)) ? LOGIC2_OWN : NOTHING_HERE };
 }
 
 /** Recording `r`'s hand-written sidecar, of the `.toml` files `tomls` among the files named
@@ -79,6 +83,11 @@ export type CaptureFiles =
 export function capture(names: readonly string[], folder: string | null): CaptureFiles {
   return captureOf(names, folder, ONE_CAPTURE);
 }
+
+/** Of the files named `names` that a capture came with, a sidecar's, which it leaves out, each with
+ * why, as the list under it says of a channel it can't take. */
+export const besideCapture = (names: readonly string[]): (readonly [string, string])[] =>
+  names.filter((n) => SIDECAR.test(n)).map((n) => [n, "a sidecar opens only with the recording it names"]);
 
 /** `capture`, saying `refuse` where the files hold more than one. */
 function captureOf(names: readonly string[], folder: string | null, refuse: string): CaptureFiles {
@@ -119,7 +128,7 @@ export function added(names: readonly string[], folder: string | null): Added {
   if (zips.length > 0) return { add: "unzip", zips, rest: at((n) => !ZIP.test(n)) };
   const recordings = at((n) => RECORDING.test(n));
   const captures = at((n) => CAPTURE.test(n));
-  if (recordings.length === 0 && captures.length === 0) return { add: "refuse", say: NOTHING_TO_ADD };
+  if (recordings.length === 0 && captures.length === 0) return { add: "refuse", say: names.some((n) => LOGIC2.test(n)) ? LOGIC2_OWN : NOTHING_TO_ADD };
   const tomls = at((n) => /\.toml$/i.test(n));
   const jsonl = at((n) => /\.jsonl$/i.test(n));
   return {

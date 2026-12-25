@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fromPageMenu, openTimes } from "./menus.ts";
+import { fromPageMenu, menuItems, openTimes } from "./menus.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
 const FIXTURES = join(REPO, "web/fixtures");
@@ -119,6 +119,26 @@ test("Save takes an alignment and a move that are no round time: 7 merged ticks,
   const flags = [...["SWCLK", "SWDIO"].flatMap((c) => ["--channel", `1:${c}=${c}`]), ...["V", "I", "range", "under_range", "DIO0"].flatMap((c) => ["--channel", `2:${c}=${c}`]), "--align", "2=7", "--offset", "I=1"];
   tickwave(["merge", join(FIXTURES, "identify-swd.tickwave"), join(FIXTURES, "energy.tickwave"), ...flags, "-o", out]);
   expect(saved.equals(readFileSync(out)), `the saved recording is tickwave merge's with ${flags.join(" ")}`).toBe(true);
+});
+
+test("a merge says that it decodes once saved, and the recording saved takes a decoder", async ({ page }) => {
+  const view = await merging(page);
+  const more = view.locator(".toolbar button.menu-button");
+  const add = menuItems(view, "toolbar").filter({ hasText: "Add decoder…" });
+  await more.click();
+  await expect(add).toHaveAttribute("aria-disabled", "true");
+  await expect(add).toContainText("save the merge first");
+  await page.keyboard.press("Escape");
+  await view.locator(".toolbar button.panel-open").click();
+  await expect(view.locator(".panel .body")).toContainText("A merge decodes once it's saved. Save it, then add a decoder.");
+  await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
+  await expect(view).not.toHaveAttribute("shaping", "");
+  await drawn(view);
+  // Room under the button for the menu.
+  await more.evaluate((b) => b.scrollIntoView({ block: "center" }));
+  await more.click();
+  await add.click();
+  await expect(view.locator("dialog.decoder-dialog")).toBeVisible();
 });
 
 test("an alignment that doesn't read marks its field aria-invalid=\"true\"; put right, \"false\"", async ({ page }) => {
@@ -306,6 +326,17 @@ test("a recording's grip snaps it onto the other's edges when let go within 24 p
   await drag(40);
   const perPx = moving / 15;
   expect(Math.abs((await aligned()) - 40 * perPx)).toBeLessThan(2 * perPx);
+  // The grip lies past the plot's left edge: dragged left of there and held, it moves the recording
+  // by the pixels dragged and no further, and the window stays.
+  const start = () => view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start);
+  await view.evaluate((v) => void ((v as unknown as Grouped).aligns = { "copy.tickwave": 0 }));
+  const held = await start();
+  await drag(-46, true, false);
+  await page.waitForTimeout(500);
+  expect(await start()).toBe(held);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  expect(Math.abs((await aligned()) + 46 * perPx)).toBeLessThan(2 * perPx);
   // Held at the plot's right edge, the window scrolls that way, and the recording with it.
   const plot = (await view.locator(".plot").boundingBox())!;
   const before = await view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start);
