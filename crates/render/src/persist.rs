@@ -117,7 +117,7 @@ pub(crate) fn scene(
             }
         })
         .collect();
-    let l = layout(width, gutter, lines as f64 * KEY_LINE + 2.0, &sizes, &[]);
+    let l = layout(width, gutter, lines as f64 * KEY_LINE + 4.0, &sizes, &[]);
     let columns = ((l.right - l.left) * s).round().max(1.0) as u32;
     let grids: Vec<RowGrid> = (laid.iter().zip(&l.rows))
         .map(|(row, &(top, height))| match row {
@@ -477,7 +477,7 @@ fn span_of(
     };
     d.run(cancel)?;
     match d.item(id) {
-        Ok((start, end, _)) => Ok(point(start, end)),
+        Ok((start, end)) => Ok(point(start, end)),
         Err(why) => Err(Error::Persistence(format!("span names {id:?}: {why}"))),
     }
 }

@@ -87,15 +87,13 @@ fn axis_time(t: &str, timebase: escapement_tickwave_format::model::Ratio) -> Res
     time::to_ticks(&at, timebase).with_context(|| format!("--window: {t:?}: out of range"))
 }
 
-/// An annotation's span, a point where it has no end, and its id and the one it refers to, which
-/// an inset's lane leaves out.
+/// An annotation's span, a point where it has no end.
 struct Span {
     start: i64,
     end: Option<i64>,
-    own: Vec<String>,
 }
 
-/// Where a render's window comes from: given, with the annotation an inset shows where it is one's;
+/// Where a render's window comes from: given, with the annotation it is over where it is one's;
 /// or a decoded item's span, which the render's decode finds, `id` an alias of it or its citation,
 /// looked for in `sidecar`.
 enum Window {
@@ -130,10 +128,6 @@ fn annotation_of(
     let span = (checked.annotations.iter().find(|a| a.id == id)).map(|a| Span {
         start: a.start,
         end: a.end,
-        own: [Some(id.to_owned()), a.target.clone()]
-            .into_iter()
-            .flatten()
-            .collect(),
     });
     Ok((name, span))
 }
@@ -146,7 +140,7 @@ fn decoded_span(decode: Option<&Decode>, sidecar: &Path, id: &str) -> Result<Spa
         None => Err("the sidecar binds no decoder".into()),
     };
     match found {
-        Ok((start, end, own)) => Ok(Span { start, end, own }),
+        Ok((start, end)) => Ok(Span { start, end }),
         Err(why) => bail!(
             "{}: no annotation or decoded item {id}: {why}",
             sidecar.display()
@@ -442,8 +436,8 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
         }
         d.run(&cancel)?;
     }
-    let (window, inset) = match window {
-        Window::Given(window, inset) => (window, inset),
+    let (window, over) = match window {
+        Window::Given(window, over) => (window, over),
         Window::Decoded { sidecar, id } => {
             let s = decoded_span(decode.as_ref(), &sidecar, &id)?;
             let window = inset_window(s.start, s.end, rec.length(), Pad::default());
@@ -463,10 +457,9 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
             Values::Whole => escapement_tickwave_render::Values::Whole,
             Values::Fit => escapement_tickwave_render::Values::Fit,
         });
-    // An inset's lane: the annotations inside this one.
-    let ask = match inset {
-        Some(s) => ask.inset(s.start, s.end, s.own),
-        None => ask,
+    let ask = match (over, &asked.annotation) {
+        (Some(s), Some(id)) => ask.annotation(id, s.start, s.end),
+        _ => ask,
     };
     let bars = Bars::default();
     let scene = render_with(&rec, &ask, decode, &cancel, &|row, done, total| {

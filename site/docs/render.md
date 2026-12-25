@@ -8,7 +8,7 @@ still figure says all the reader needs. Where the reader should move along the c
 it, put the capture in the page instead
 ([Publishing a recording](converter.md#publishing-a-recording)).
 
-![tickwave render's drawing of overlaid.tickwave, the whole 40 ms: the annotation "The load is on" over the rows from 10 ms to 25 ms; the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the I / P row, its key I and P, each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a lane of its own; and the time axis from 5 ms to 35 ms](img/render/rails-day.webp)
+![tickwave render's drawing of overlaid.tickwave, the whole 40 ms: the Rails row, its key V5 solid and V3 and V1 dashed, on one scale from 1 V to 6 V; the annotation "The load is on" from 10 ms to 25 ms, over the row it's about; that row, I / P, its key I and P, each trace's own marks stacked beside its line, 150 mA and 400 mW over 0 mW and 0 mA; EN in a lane of its own; and the time axis from 5 ms to 35 ms](img/render/rails-day.webp)
 
 ```sh
 tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml --width 720 -o rails.svg
@@ -20,7 +20,9 @@ That's the repository's synthetic recording of three supply rails and a load,
 
 It draws by the viewer's own rules, so a figure shows what a reader sees when they open the
 recording at that window. The rest of the viewer stays out: there's no pointer,
-toolbar or panel in a figure.
+toolbar or panel in a figure. A figure is also shorter than a view, which holds room so that nothing
+moves as you pan. In a figure, an annotation sits right over the first row it's about, and a decoded
+row with nothing in the window takes only the height of its name.
 
 ## The window and the channels
 
@@ -34,10 +36,10 @@ tickwave render overlaid.tickwave --sidecar overlaid.annotations.toml --window 8
 `--annotation` gives an annotation's id, or a decoded item's citation, and draws the window an
 inset shows it over: its span with 6 % of the span either side, or for a point, the larger of 1,000
 ticks and a two-thousandth of the recording either side. That's tighter than the window the
-viewer's `--at` opens at, which leaves a quarter of the span either side. The lane of
-notes is the inset's too: one row, of the annotations that lie inside this one's span, and no lane
-where none does. A citation is found through the recording's decode record where it's current, and
-by decoding the recording where it isn't.
+viewer's `--at` opens at, which leaves a quarter of the span either side. Over the rows it draws the
+annotations that lie inside this one's span, and no others. A citation is
+found through the recording's decode record where it's current, and by decoding the recording where
+it isn't.
 
 With neither, the window is the span the recording's stored view opens at (its sidecar's
 [`[view]`](../../ANNOTATIONS.md#the-stored-view)), else the whole recording.
@@ -80,9 +82,9 @@ shows on that face.
 and how crowded a channel reads are all decided at it, so give the width the figure will show at.
 The figures here are 720 px wide, this page's column.
 
-A trace is read and drawn a column for each device pixel, `--scale` of them a CSS px. Where a
-digital channel's edges come closer together than a device pixel, its lane shades the band between
-its levels instead, as the viewer's does ([Where edges crowd](viewer.md#where-edges-crowd)).
+A trace is read and drawn a column for each device pixel, `--scale` of them a CSS px. Where a digital channel's edges come closer together than a device pixel, its lane
+shades the band between its levels instead, as the viewer's does
+([Where edges crowd](viewer.md#where-edges-crowd)).
 
 `--oversample` sets how finely a channel is read for those shades: the larger the number, the
 finer, and 64 unless you give one. `--oversample 1` reads as the viewer reads, the quickest.

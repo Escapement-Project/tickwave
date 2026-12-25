@@ -320,9 +320,8 @@ struct RenderArgs {
     /// side, or for a point, the larger of 1,000 ticks and a two-thousandth of the recording
     /// either side. Give an annotation's ID, or a decoded item's citation, such as
     /// swd/transfer/377095057, which the recording's decode record finds where it is current
-    /// and a decode from the start finds where it isn't. The lane of notes is the inset's: one
-    /// row, of the annotations that lie inside this one's span, and none for a point or where
-    /// none does.
+    /// and a decode from the start finds where it isn't. The figure draws the annotations
+    /// that lie inside this one's span, and no others.
     #[arg(long, value_name = "ID")]
     annotation: Option<String>,
     /// A sidecar's hand-written TOML file to draw the recording with, in place of the one it

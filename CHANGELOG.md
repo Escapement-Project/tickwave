@@ -21,6 +21,11 @@ smaller.
 
 Inkscape draws the SVG of `tickwave render` in its colours. It drew all of it black.
 
+A figure from `tickwave render` is shorter. An annotation sits right over the first row it's about,
+and a decoded row with nothing in the window takes only the height of its name.
+For Rust hosts,
+`Ask::annotation` takes the place of `Ask::inset`.
+
 A page said that a persistence view's `span` names no annotation where it named a generated one of a
 bundled sidecar that no `ref` names too. The view is no longer called a problem.
 

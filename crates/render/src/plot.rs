@@ -21,6 +21,8 @@ pub(crate) const ROW: f64 = 28.0;
 pub(crate) const LEVEL_INSET: f64 = 6.0;
 const AXIS_HEIGHT: f64 = 24.0;
 const RIGHT_PAD: f64 = 10.0;
+/// Between a lane of notes and the row it lies over.
+pub(crate) const LANE_GAP: f64 = 2.0;
 /// Between axis labels, as the web's `timeAxis` keeps them.
 const AXIS_GAP: f64 = 16.0;
 /// The traces' line where the page sets no `--tickwave-line-weight`, in CSS px.
@@ -45,13 +47,14 @@ pub(crate) struct Layout {
     pub height: f64,
 }
 
-/// The layout at `width` of a lane of notes `lane` high over rows each `(above, height)`, the room
-/// above it and its own, and under them decoded tracks `tracks` high, their names column `gutter`
-/// wide at most: plot.ts's `resize` with no heads. The lane is two px under the top.
+/// The layout at `width` of rows each `(above, height)`, the room above it and its own, `head` px
+/// kept over the first, and under them decoded tracks `tracks` high, their names column `gutter`
+/// wide at most: plot.ts's `resize` with no heads. What draws over the first row is two px under
+/// the top.
 pub(crate) fn layout(
     width: f64,
     gutter: f64,
-    lane: f64,
+    head: f64,
     rows: &[(f64, f64)],
     tracks: &[f64],
 ) -> Layout {
@@ -59,8 +62,7 @@ pub(crate) fn layout(
         .max(40.0)
         .min((width * 0.3).max(40.0))
         .ceil();
-    // Two px above the lane, and two under it; four where it takes no room.
-    let mut top = 2.0 + lane + if lane > 0.0 { 2.0 } else { 4.0 };
+    let mut top = 2.0 + if head > 0.0 { head } else { 4.0 };
     let rows = (rows.iter())
         .map(|&(above, height)| {
             top += above;
@@ -555,9 +557,10 @@ mod tests {
     }
 
     #[test]
-    fn the_lane_of_notes_sits_two_px_under_the_top_and_two_over_the_rows() {
-        // Three sub-lanes of 18 px and 4 px about them: 58 px, from 2 to 60, the row from 62.
-        let l = layout(960.0, 40.0, 58.0, &[(0.0, 28.0)], &[]);
+    fn what_draws_over_the_first_row_sits_two_px_under_the_top() {
+        // A lane of three sub-lanes of 18 px and 4 px about them, and the gap under it: 60 px,
+        // from 2, the row from 62.
+        let l = layout(960.0, 40.0, 58.0 + LANE_GAP, &[(0.0, 28.0)], &[]);
         assert_eq!(l.rows, vec![(62.0, 28.0)]);
         assert_eq!((l.axis_top, l.height), (92.0, 116.0));
     }
