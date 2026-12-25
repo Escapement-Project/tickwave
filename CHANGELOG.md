@@ -253,6 +253,19 @@ bundled sidecar that no `ref` names too. The view is no longer called a problem.
 On a phone, a note's name in the Open page's list of notes keeps room for its words, and its times go
 under it. The names ran one letter to a line.
 
+Pages built with React, Vue or Solid can write every attribute the documentation lists. In React, a
+page with an inset came out blank. A script can set a view's properties before `tickwave.js` has
+loaded, and they hold.
+
+A view stays where the page or the reader has put it. It went back to the sidecar's span as a slow
+sidecar arrived, and to the whole recording when the page showed other channels. A view that shows
+another recording and comes back opens at the sidecar's span again.
+
+A reference, an inset and a chart work in a shadow root. A chart on a page that the server rendered
+draws again if the page's framework takes the drawing out, and an inset's `settled()` waits for the
+recording just set. A persistence view that had waited for its decoder no longer keeps an empty line
+in the toolbar.
+
 A page with a view on it starts a little sooner. A chart whose file can't be read names the file, as a
 view does, and on a page that sets no `--font-text` its axes take the page's font.
 
