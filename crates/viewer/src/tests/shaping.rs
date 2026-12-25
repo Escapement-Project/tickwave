@@ -541,30 +541,33 @@ fn swd() -> escapement_tickwave_decode::recipe::Recipe {
     escapement_tickwave_decode::recipe::Recipe::parse(swd).unwrap()
 }
 
-/// The process ends with the app, so a capture's spool file goes before it does, whatever the
-/// viewer's queries and the decoders are reading of it then: a converted capture's, with decoders
-/// and with none, that of the one a Save was made from, and an address's file sent whole.
+/// The process ends with the app, so a capture's spool file goes before it does, though a thread
+/// still holds what it reads: a converted capture's, a merge's and its recordings', that of the
+/// capture a Save was made from, and an address's file sent whole.
 #[test]
 fn closing_the_app_leaves_no_spool() {
     use crate::http::tests::{Reply, head, serve};
     let ctx = desktop_context();
-    let spool = |of: &Capture| match &of.source {
-        source::Source::Converted(c) => c.spool.path().to_owned(),
-        other => panic!("{} has no spool", other.name()),
-    };
-    let gone = |app: App, spool: PathBuf, what: &str| {
+    let gone = |app: App, held: source::Source, what: &str| {
+        let spool = held.spool().expect(what);
         assert!(spool.exists(), "{what}");
         drop(app);
         assert!(!spool.exists(), "{what}");
     };
     let mut app = decoding_swd(&ctx);
     quiet(&mut app, &ctx);
-    let kept = spool(app.capture.as_ref().unwrap());
-    gone(app, kept, "with decoders");
+    let held = app.capture.as_ref().unwrap().source.clone();
+    gone(app, held, "converted");
 
-    let (_, app) = shaped();
-    let kept = spool(app.capture.as_ref().unwrap());
-    gone(app, kept, "with none");
+    let mut app = decoding_swd(&ctx);
+    let other = crate::testing::fixtures().join("energy.tickwave");
+    app.add(&ctx, vec![other], None);
+    settled(&mut app, &ctx, "the merge");
+    let capture = app.capture.as_ref().unwrap();
+    let held = capture.source.clone();
+    let input = capture.merged_so_far().remove(0).source;
+    gone(app, held, "a merge");
+    assert!(!input.spool().unwrap().exists(), "its first recording's");
 
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("saved.tickwave");
@@ -572,12 +575,11 @@ fn closing_the_app_leaves_no_spool() {
     crate::testing::set_save_to(&ctx, to.clone());
     press(&mut app, &ctx, "Save identify-swd.tickwave");
     super::saving::saved(&mut app, &ctx);
-    let Stage::Saved(saved) = &mut app.capture.as_mut().unwrap().stage else {
+    let Stage::Saved(saved) = &app.capture.as_ref().unwrap().stage else {
         panic!("saved");
     };
-    saved.again.decode_with(&ctx, swd());
-    let kept = spool(&saved.again);
-    gone(app, kept, "saved");
+    let held = saved.again.source.clone();
+    gone(app, held, "saved");
     assert!(to.exists(), "what Save wrote stays");
 
     let file = crate::testing::fixture_bytes("energy.tickwave");
@@ -591,8 +593,8 @@ fn closing_the_app_leaves_no_spool() {
     let url = server.url("/f/energy.tickwave");
     app.open_address(&ctx, url, None, OpenAt::default());
     settled(&mut app, &ctx, "the address");
-    let kept = std::fs::read_dir(&spools).unwrap().next().unwrap().unwrap();
-    gone(app, kept.path(), "an address's");
+    let held = app.capture.as_ref().unwrap().source.clone();
+    gone(app, held, "an address's");
 }
 
 /// Where the span starts that the decode gives the item `citation` names, selected, once it

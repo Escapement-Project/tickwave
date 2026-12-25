@@ -1854,7 +1854,7 @@ impl Drop for App {
     fn drop(&mut self) {
         if let Some(capture) = &mut self.capture {
             capture.stop_save();
-            capture.let_go();
+            capture.remove_spools();
         }
     }
 }

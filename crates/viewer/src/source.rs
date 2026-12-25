@@ -113,13 +113,16 @@ impl Source {
         }
     }
 
-    /// Whether it keeps a spool file, which goes with the last that holds this source or its bytes.
-    pub fn spooled(&self) -> bool {
+    /// The spool file it keeps, which goes with the last that holds this source.
+    pub fn spool(&self) -> Option<&Path> {
         match self {
-            Source::File(_) => false,
-            Source::Zipped(z) => matches!(z.data, Entry::Spooled(_)),
-            Source::Url(http) => http.spooled(),
-            Source::Converted(_) => true,
+            Source::File(_) => None,
+            Source::Zipped(z) => match &z.data {
+                Entry::Stored { .. } => None,
+                Entry::Spooled(spool) => Some(spool.path()),
+            },
+            Source::Url(http) => http.whole(),
+            Source::Converted(c) => Some(c.spool.path()),
         }
     }
 
