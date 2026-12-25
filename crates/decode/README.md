@@ -89,6 +89,10 @@ what the pass would.
   same with closed items from elsewhere, such as those a forward pass hands over. Both drop an item
   open from past the window's end. The format crate's `decode_record` holds the record's encoding
   and its bounds.
+- `external`: decoders loaded at run time from WASM modules, through a runtime that the program
+  gives, as `crates/external` does. `external` documents what goes over the boundary.
+- `guest`: `export_decoders!`, by which a decoder's own crate becomes such a module (DECODING.md,
+  "Decoders from WASM modules").
 
 With no default features, the crate is the contract and the host alone, and builds for wasm32. The
 types a decoder may keep in its state (`Id`, `Span`, `Value`, `Raw` and the rest) have serde's

@@ -27,10 +27,6 @@
 
 mod contract;
 #[cfg(feature = "external")]
-#[cfg_attr(
-    feature = "guest",
-    expect(dead_code, reason = "a module's own side comes in the next change")
-)]
 pub mod external;
 mod host;
 mod output;

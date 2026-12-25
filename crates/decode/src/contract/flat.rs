@@ -548,6 +548,12 @@ pub(crate) fn starts_from(b: &Batch, floor: Tick) -> bool {
     })
 }
 
+/// Sets how many records a call may give before it ends.
+#[cfg(feature = "guest")]
+pub(crate) fn set_room(b: &mut Batch, room: usize) {
+    b.room = room;
+}
+
 pub(crate) fn room_of(b: &Batch) -> usize {
     b.room
 }

@@ -19,7 +19,8 @@
 //! | `tickwave_call(op: i32, len: i32) -> i64` | answers call `op` of the `len` bytes written there: where its answer is, in the low 32 bits, and how long, in the high |
 //!
 //! [`Op`] lists the calls. An instance serves one run, so one [`Op::Bind`]. Every number is
-//! little-endian. The records are in `contract/flat.rs`.
+//! little-endian. The records are in `contract/flat.rs`, and a Rust decoder never sees them:
+//! `export_decoders!` answers every call for it.
 
 use crate::{
     Tick,
@@ -32,6 +33,10 @@ use crate::{
     schema::{CONTRACT, Definition, SchemaError},
 };
 use std::{cell::RefCell, collections::HashSet, sync::Arc};
+
+#[cfg(feature = "guest")]
+#[doc(hidden)]
+pub mod guest;
 
 /// The version of the boundary: of the exports, the calls and their bytes. What a decoder may do
 /// through them is the contract's ([`CONTRACT`]).

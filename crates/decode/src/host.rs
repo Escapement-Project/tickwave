@@ -19,10 +19,6 @@ mod carried;
 #[cfg(feature = "record")]
 mod data;
 #[cfg(feature = "external")]
-#[cfg_attr(
-    feature = "guest",
-    expect(dead_code, reason = "a module's own side comes in the next change")
-)]
 mod flat;
 mod lines;
 mod steady;

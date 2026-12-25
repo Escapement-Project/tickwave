@@ -10,10 +10,6 @@ use std::sync::Arc;
 mod decoder;
 mod feed;
 #[cfg(feature = "external")]
-#[cfg_attr(
-    feature = "guest",
-    expect(dead_code, reason = "a module's own side comes in the next change")
-)]
 pub(crate) mod flat;
 mod out;
 pub mod run;
