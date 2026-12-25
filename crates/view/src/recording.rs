@@ -23,6 +23,7 @@ use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Break, Gap, Grid, Kept, Ratio, Sample};
 use escapement_tickwave_format::overview::{self as format_overview, Level};
 use escapement_tickwave_format::samples::{self, Product};
+use once_cell::sync::OnceCell;
 
 use crate::bytes::{Bytes, read};
 use crate::cache::{Cache, Entry, Key, Reading, list_size};
@@ -1070,10 +1071,10 @@ pub struct Recording {
     pub(crate) levels: Vec<Vec<LevelAt>>,
     /// A finished file's are read from its bundle when first asked for; what went wrong, where
     /// that failed.
-    pub(crate) markers: OnceLock<Result<Markers, String>>,
+    pub(crate) markers: ReadOnce<Markers>,
     /// A finished file's bundle as markers read a range of it need it, read when first asked
     /// for.
-    pub(crate) bundle: OnceLock<Result<crate::markers::FileAnnotations, String>>,
+    pub(crate) bundle: ReadOnce<crate::markers::FileAnnotations>,
     /// Whether a finished file's footer places an annotation bundle; None once its markers come
     /// from elsewhere, a sidecar or a writer.
     pub(crate) bundled: Option<bool>,
@@ -1118,7 +1119,7 @@ struct Shaped {
     gaps: Vec<OnceLock<Vec<Gap>>>,
     /// Every marker, each on one moved channel moved with it, read the first time it is asked
     /// for.
-    markers: OnceLock<Result<Markers, String>>,
+    markers: ReadOnce<Markers>,
     /// Each trimmed channel's cut, in channel order. A derived channel has none of its own.
     cuts: Vec<(usize, Cut)>,
     /// The derived channels with a trimmed operand.
@@ -1661,9 +1662,26 @@ fn markers_of(annotations: Vec<Annotation>) -> Vec<Marker> {
     markers
 }
 
-/// What a cache of an annotations read keeps of `e`, which every read of the cache wraps in
-/// `Error::Annotations` again: an annotations error's own text, so that the prefix shows once.
-pub(crate) fn annotations_cause(e: Error) -> String {
+/// What a read of a file's annotations gave, or why they don't hold, which reading them again
+/// doesn't change.
+pub(crate) type ReadOnce<T> = OnceCell<Result<T, String>>;
+
+/// What `cell` keeps, read with `read` the first time, once for threads that ask at once. A read
+/// whose bytes didn't come is not kept: the next call makes it again.
+pub(crate) fn read_once<T>(
+    cell: &ReadOnce<T>,
+    read: impl FnOnce() -> Result<T, Error>,
+) -> Result<&T, Error> {
+    let kept = cell.get_or_try_init(|| match read() {
+        Err(e @ Error::Io(_)) => Err(e),
+        read => Ok(read.map_err(annotations_cause)),
+    })?;
+    (kept.as_ref()).map_err(|e| Error::Annotations(e.clone()))
+}
+
+/// What `read_once` keeps of `e`, which every read of it wraps in `Error::Annotations` again: an
+/// annotations error's own text, so that the prefix shows once.
+fn annotations_cause(e: Error) -> String {
     match e {
         Error::Annotations(cause) => cause,
         e => e.to_string(),
@@ -1774,8 +1792,8 @@ impl Recording {
             #[cfg(feature = "live")]
             blocks: vec![Vec::new(); stored],
             levels,
-            markers: OnceLock::new(),
-            bundle: OnceLock::new(),
+            markers: ReadOnce::new(),
+            bundle: ReadOnce::new(),
             bundled: Some(footer.bundle.is_some()),
             declared: OnceLock::new(),
             given_persistences: None,
@@ -1839,9 +1857,9 @@ impl Recording {
         let mut markers = Markers::of(list);
         markers.left_out = left_out;
         markers.decoded = resolved.pending;
-        self.markers = OnceLock::from(Ok(markers));
+        self.markers = ReadOnce::from(Ok(markers));
         if let Some(shaped) = &mut self.shaped {
-            shaped.markers = OnceLock::new();
+            shaped.markers = ReadOnce::new();
         }
         self.bundled = None;
         Ok(self)
@@ -1971,8 +1989,8 @@ impl Recording {
             places: built.places,
             blocks: vec![Vec::new(); n],
             levels: vec![Vec::new(); overviews],
-            markers: OnceLock::from(Ok(Markers::default())),
-            bundle: OnceLock::new(),
+            markers: ReadOnce::from(Ok(Markers::default())),
+            bundle: ReadOnce::new(),
             bundled: None,
             declared: OnceLock::from(crate::markers::Declared::default()),
             given_persistences: None,
@@ -2192,7 +2210,7 @@ impl Recording {
         self.sketch_extent = OnceLock::new();
         if let Some(shaped) = &mut self.shaped {
             shaped.gaps.iter_mut().for_each(|g| *g = OnceLock::new());
-            shaped.markers = OnceLock::new();
+            shaped.markers = ReadOnce::new();
         }
         self.shaped_length = self.length_shaped();
     }
@@ -2467,34 +2485,22 @@ impl Recording {
         }
     }
 
-    /// Every marker, a finished file's read from its bundle and parts the first time; moved,
-    /// each on one moved channel moved with it.
-    pub(crate) fn read_markers(&self) -> Result<&Markers, Error> {
-        self.markers_read()
-            .as_ref()
-            .map_err(|e| Error::Annotations(e.clone()))
-    }
-
     /// The markers where they are read whole: a finished file's once every one is read, or a
     /// sidecar's or a writer's. Moved, they are read whole the first time, so that one whose
     /// channel moved reads at its moved tick wherever it lies in the file.
-    pub(crate) fn markers_held(&self) -> Option<&Result<Markers, String>> {
-        match self.shaped {
-            None => self.markers.get(),
-            Some(_) => Some(self.markers_read()),
-        }
+    pub(crate) fn markers_held(&self) -> Option<Result<&Markers, Error>> {
+        (self.shaped.is_some() || self.markers.get().is_some()).then(|| self.read_markers())
     }
 
-    fn markers_read(&self) -> &Result<Markers, String> {
-        let unmoved = || {
-            self.markers
-                .get_or_init(|| self.bundled_markers().map_err(annotations_cause))
-        };
+    /// Every marker, a finished file's read from its bundle and parts the first time; moved,
+    /// each on one moved channel moved with it.
+    pub(crate) fn read_markers(&self) -> Result<&Markers, Error> {
+        let unmoved = || read_once(&self.markers, || self.bundled_markers());
         let Some(shaped) = &self.shaped else {
             return unmoved();
         };
-        shaped.markers.get_or_init(|| {
-            let m = unmoved().as_ref().map_err(Clone::clone)?;
+        read_once(&shaped.markers, || {
+            let m = unmoved()?;
             let index: HashMap<&str, usize> = (self.channels.iter().enumerate())
                 .map(|(c, info)| (info.name.as_str(), c))
                 .collect();
@@ -2825,7 +2831,7 @@ impl Recording {
                     gaps: by.iter().map(|_| OnceLock::new()).collect(),
                     along: parts_by_origin(self, &by),
                     moves: by,
-                    markers: OnceLock::new(),
+                    markers: ReadOnce::new(),
                     cuts,
                     over_cut,
                 })
