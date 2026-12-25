@@ -456,13 +456,139 @@ fn refuses_analog_beginning_past_what_a_tick_holds() {
     }
 }
 
+/// A downsampled file's samples lie that many of its rate's periods apart.
 #[test]
-fn refuses_a_downsampled_analog_file() {
+fn a_downsampled_analog_file_has_a_longer_period() {
     let dir = broken_from(SWD50, "downsample", "analog_1.bin", |b| {
-        b[48..56].copy_from_slice(&2i64.to_le_bytes())
+        b[48..56].copy_from_slice(&40i64.to_le_bytes())
     });
-    let err = saleae::read(&dir, &swd50_names(), None).unwrap_err();
-    assert!(matches!(err, Error::Unsupported { .. }), "{err}");
+    let whole = saleae::read(Path::new(SWD50), &swd50_names(), None).unwrap();
+    let rec = saleae::read(&dir, &swd50_names(), None).unwrap();
+    let period = |rec: &escapement_tickwave_format::model::Recording| {
+        let ChannelData::Analog(a) = &rec.channels.last().unwrap().data else {
+            panic!("the last channel is analog")
+        };
+        (a.first, a.period, a.count)
+    };
+    let (first, one, count) = period(&whole);
+    assert_eq!(
+        period(&rec),
+        (first, Ratio::integer(one.num() * 40).unwrap(), count)
+    );
+    for downsample in [0, -1, i64::MAX] {
+        let dir = broken_from(SWD50, "downsample_bad", "analog_1.bin", |b| {
+            b[48..56].copy_from_slice(&downsample.to_le_bytes())
+        });
+        let err = saleae::read(&dir, &swd50_names(), None).unwrap_err();
+        assert!(matches!(err, Error::Unsupported { .. }), "{err}");
+    }
+}
+
+/// A version 1 digital file of `chunks`, each its initial level, its begin and end in ticks of
+/// `CHUNK_RATE`, and its edges' ticks.
+fn write_chunks(path: &Path, chunks: &[(u32, f64, f64, &[i64])]) {
+    let mut b = b"<SALEAE>".to_vec();
+    b.extend(1i32.to_le_bytes());
+    b.extend(0i32.to_le_bytes());
+    b.extend((chunks.len() as i64).to_le_bytes());
+    let time = |tick: f64| (-0.5 + tick / CHUNK_RATE).to_le_bytes();
+    for (initial, begin, end, ticks) in chunks {
+        b.extend(initial.to_le_bytes());
+        b.extend(CHUNK_RATE.to_le_bytes());
+        b.extend(time(*begin));
+        b.extend(time(*end));
+        b.extend((ticks.len() as i64).to_le_bytes());
+        for &t in *ticks {
+            b.extend(time(t as f64));
+        }
+    }
+    std::fs::write(path, b).unwrap();
+}
+
+const CHUNK_RATE: f64 = 1e6;
+
+/// What lies between two chunks of a digital file is a gap, and where one starts as the other
+/// ends, the channel goes on, with an edge there where the level differs.
+#[test]
+fn a_digital_files_chunks_have_gaps_between_them() {
+    let dir = fresh("chunks");
+    write_chunks(
+        &dir.join("digital_0.bin"),
+        &[
+            (1, 0.0, 10.0, &[3, 5, 9]),
+            (1, 14.0, 20.0, &[15]),
+            // It goes on low, then from 30 low where it ended high.
+            (0, 20.0, 30.0, &[25]),
+            (0, 30.0, 40.0, &[31, 39]),
+            // One that covers nothing says nothing.
+            (1, 44.0, 44.0, &[]),
+            (1, 50.0, 60.0, &[]),
+        ],
+    );
+    let names = named(&[("digital_0", "D")]);
+    let rec = saleae::read(&dir, &names, None).unwrap();
+    assert_eq!(rec.length, 60);
+    let ChannelData::Digital(d) = rec.channels.into_iter().next().unwrap().data else {
+        panic!("D is digital")
+    };
+    assert!(d.initial);
+    assert_eq!((d.end, d.count), (60, 8));
+    assert_eq!(d.edges.collect::<Vec<_>>(), [3, 5, 9, 15, 25, 30, 31, 39]);
+    let gaps: Vec<(i64, i64, bool)> = d.gaps.into_iter().map(Into::into).collect();
+    assert_eq!(gaps, [(10, 14, true), (40, 50, true)]);
+
+    // Through a conversion and its check, moved later by an analog file that begins before it.
+    write_v1_analog(&dir.join("analog_0.bin"), 1e6, -0.5 - 4e-6, &[1.0, 2.0]);
+    let names = named(&[("digital_0", "D"), ("analog_0", "A")]);
+    let rec = saleae::read(&dir, &names, None).unwrap();
+    let ChannelData::Digital(d) = rec.channels.into_iter().next().unwrap().data else {
+        panic!("D is digital")
+    };
+    assert_eq!(d.edges.collect::<Vec<_>>(), [7, 9, 13, 19, 29, 34, 35, 43]);
+    let gaps: Vec<(i64, i64, bool)> = d.gaps.into_iter().map(Into::into).collect();
+    assert_eq!(gaps, [(0, 4, true), (14, 18, true), (44, 54, true)]);
+    let file = converted(&dir, &names);
+    let source = saleae::read(&dir, &names, None).unwrap();
+    escapement_tickwave_format::verify::verify(&file[..], source).unwrap();
+}
+
+#[test]
+fn refuses_chunks_that_do_not_follow_one_another() {
+    let dir = fresh("chunks_bad");
+    let path = dir.join("digital_0.bin");
+    let names = named(&[("digital_0", "D")]);
+    let refused = |chunks: &[(u32, f64, f64, &[i64])], why: &str| {
+        write_chunks(&path, chunks);
+        let err = saleae::read(&dir, &names, None).unwrap_err().to_string();
+        assert!(err.contains(why), "{why:?}: {err}");
+    };
+    refused(
+        &[(0, 0.0, 10.0, &[]), (0, 9.0, 20.0, &[])],
+        "before the end of the one before it",
+    );
+    refused(
+        &[(0, 0.0, 10.0, &[]), (0, 12.5, 20.0, &[])],
+        "off the sample grid",
+    );
+    refused(
+        &[(0, 0.0, 10.0, &[]), (0, 12.0, 20.0, &[12])],
+        "outside the capture, ticks 13..20",
+    );
+    refused(
+        &[(0, 0.0, 10.0, &[]), (0, 12.0, 11.0, &[])],
+        "an end before its begin",
+    );
+    refused(&[], "0 chunks");
+    // Cut off anywhere, or with a byte more.
+    write_chunks(&path, &[(0, 0.0, 10.0, &[3]), (0, 12.0, 20.0, &[15])]);
+    let whole = std::fs::read(&path).unwrap();
+    for n in (24..whole.len()).chain([whole.len() + 1]) {
+        let mut cut = whole.clone();
+        cut.resize(n, 0);
+        std::fs::write(&path, cut).unwrap();
+        let err = saleae::read(&dir, &names, None).unwrap_err();
+        assert!(matches!(err, Error::Length { .. }), "{n} bytes: {err}");
+    }
 }
 
 #[test]
