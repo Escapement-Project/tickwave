@@ -358,8 +358,8 @@ the one you have, use Add… and line them up by hand.
 
 ## Sending a recording to somebody
 
-If you opened it from an address, Share gives you a link to it. The link doesn't follow you as you
-move, so add [the stretch you mean](#the-open-pages-address) by hand.
+If you opened it from an address, Share gives you a link to it that opens at the stretch you have on
+screen.
 
 If it's on your computer, [save it](#keeping-your-notes) with your notes in it, and send them the
 `.tickwave` file. They drop it on the Open page.

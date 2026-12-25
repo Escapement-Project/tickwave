@@ -434,15 +434,18 @@ If the element has a message, it's one of these:
 - **"no annotation the-frist-read"** The sidecar has no note with that id, so check the spelling. If
   the sidecar is missing, the message gives its address with a 404. A closed view says nothing of
   that until it's opened.
-- **"the TOML file names "old.tickwave", not "new.tickwave""** The sidecar was made for another
-  recording. It holds that one's id, and the two have to match.
+- **"the TOML file names "old.tickwave", not "new.tickwave""** The sidecar's `recording`
+  line has another file's name. If you've renamed the recording, everything still works, and the new
+  name in that line stops the message. If the sidecar was made for another recording, its notes don't
+  fit this one.
 - **"tickwave's decoder failed to start"**, or a message about WebAssembly. Your site sends a
   Content-Security-Policy, which has to [allow a few things](#with-a-content-security-policy). If the
   view is a line of text with no box around it, that's the policy too.
 
 Two more give no message:
 
-- **Pointing at a phrase does nothing.** Its `for` has to be the `id` of a view on the same page.
+- **Pointing at a phrase does nothing.** Its `for` has to be the `id` of a view on the same page. If
+  the phrase is in a shadow root, the view can be in it too, or anywhere around it.
 - **Everything after the view is gone.** Close it with `</tickwave-view>`. HTML doesn't take
   `<tickwave-view … />` as closed, so the rest of the page ends up inside it. The same goes for the
   other elements.
@@ -499,8 +502,9 @@ one, name the file `.png`. [Rendering a figure](../site/docs/render.md) has the 
 ### Loading
 
 `tickwave.js` defines the view, the inset and the reference, and loads the rest from beside itself
-when a page first needs it. `tickwave.css` keeps the view's room until then, so nothing on the page
-jumps.
+when a page first needs it. `tickwave.css` keeps the view's room until then. A closed view still grows
+by a line or two as its title and facts come in, unless [your page writes
+them](#the-title-and-the-facts).
 
 A recording is read a piece at a time: the end of the file first, which says what's in it, and then
 only the channels and the stretch a view shows. So a long recording costs a reader what they look at.
@@ -644,8 +648,11 @@ under the name that server gives, or opens it in the tab.
 #### Its size
 
 A view is as wide as the text around it. Open, it's as tall as its rows need, and the reader can drag
-a row's edge to make it taller. It keeps room for what it's about to say, so the page under it stays
-put. It draws some 800 analog rows or 2,300 digital ones at most. With more than that it says how many
+a row's edge to make it taller. A view with `open` grows to that height as it loads. If the page under
+it mustn't move, give it a `min-height` in your CSS. Don't give it a `height`: rows that need more are
+drawn over what follows.
+
+A view draws some 800 analog rows or 2,300 digital ones at most. With more than that it says how many
 it shows, and `channels` picks others.
 
 A view's toolbar sticks to the top of the window while its plot is on screen. If your page has a
@@ -687,7 +694,8 @@ An inset of a decoded item decodes the recording itself, with the sidecar's own 
 the decoder's track under the channels.
 
 It gets its height once the recording's end and the sidecar are in, and keeps it from then on. If your
-page mustn't move even before that, give the inset a height in your CSS.
+page mustn't move even before that, give the inset a `min-height` in your CSS. It takes more room on a
+phone, where its text wraps.
 
 ### `<tickwave-ref>`
 
@@ -937,6 +945,15 @@ give it.
 You don't need any of this to show a recording. It's for a page that moves a view, or answers what a
 reader does in one.
 
+You can set a property at any time, even before `tickwave.js` has loaded. A method has to wait for it:
+
+```js
+await customElements.whenDefined("tickwave-view");
+document.getElementById("swd").setWindow("317.8 ms", "318.0 ms");
+```
+
+React, Vue and the like can write the attributes as they stand in the tables above.
+
 Times here are in ticks, the recording's own unit of time, counted from its start. A few other words
 in these tables:
 
@@ -958,7 +975,7 @@ in these tables:
 | `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, no alias's item is still being derived from the decode record, and each `<tickwave-ref>` on the view has been told where the item it cites stands. It waits for a `src`, `annotations` or `annotationsText` just set, and while a read that failed waits to go out again. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed |
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
-| `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to |
+| `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to. Setting it, to such a span or to what the attribute takes, sets the attribute |
 | `cursors` | cursors A and B, `{a, b}` in ticks; null where one is not placed |
 | `selection` | the selected span, `{start, end}` in ticks, or null |
 | `shaping` | the attribute, as a boolean |
