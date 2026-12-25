@@ -324,9 +324,17 @@ impl Laid<'_> {
             pos2(gutter.left(), self.rect.top()),
             pos2(gutter.right(), self.rect.bottom()),
         );
-        let words = format!("{} more", format_count(self.left_out as i64));
         let painter = ui.painter().with_clip_rect(beside);
-        let galley = painter.layout_no_wrap(words, palette.labels.clone(), palette.ink_2);
+        let laid = |words| painter.layout_no_wrap(words, palette.labels.clone(), palette.ink_2);
+        // The first that fits: cut off, a count would read as another.
+        let count = format_count(self.left_out as i64);
+        let shorter = [format!("+{count}"), format!("+{}k", self.left_out / 1000)];
+        let mut galley = laid(format!("{count} more"));
+        for words in shorter {
+            if galley.size().x > beside.width() - 6.0 {
+                galley = laid(words);
+            }
+        }
         let at = pos2(beside.right() - 6.0 - galley.size().x, self.top(0));
         let rect = Rect::from_min_size(at, galley.size());
         painter.galley(at, galley, palette.ink_2);
