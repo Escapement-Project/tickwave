@@ -78,6 +78,8 @@ export interface PersistenceHost {
    * then. */
   shaped(): boolean;
   shownName(channel: string): string;
+  /** The table's key says something of another width: the host fits it to its place. */
+  fitKey(): void;
   /** The timeline's key, back in its place. */
   timelineKey(): void;
   /** What the plot is, for its accessible name; null gives it back to the timeline. */
@@ -163,6 +165,8 @@ export class PersistenceView {
   #before: string | null = null;
   /** The key's lines as the plot's name says them: as a fold starts, and again as it ends. */
   #named: string[] | null = null;
+  /** What sets the key's width, as the host last fitted it; null while the timeline's key shows. */
+  #keyWidth: string | null = null;
   /** The traces' looks the fold shades in, as sent: fonts that load send none again. */
   #sent = "";
   /** Whether the host has a readout, and so cursors and a selection. */
@@ -472,6 +476,7 @@ export class PersistenceView {
     this.#host.viewer.classList.remove("persisting");
     this.#readout.replaceChildren();
     this.#readout.style.minHeight = "";
+    this.#keyWidth = null;
     this.#host.timelineKey();
     this.#host.label(null);
     this.#release();
@@ -777,6 +782,8 @@ export class PersistenceView {
     const state = this.#shown?.state ?? null;
     const spanned = table.span !== null;
     const lines: string[] = [];
+    // What sets the key's width: every form of every line, whatever its digits.
+    const wide: string[] = [];
     // A channel this version can't read: an anchor on it has no occurrence, and a trace on it
     // draws nothing and has a line of its own.
     const channels = this.#host.loaded()?.info.channels ?? [];
@@ -802,6 +809,7 @@ export class PersistenceView {
       const top = Number(most(Math.max(folded, total ?? 0)));
       const forms = [said, keyWords(top, top, false, spanned), keyWords(top, top, true, spanned), keyWords(top, null, false, spanned)];
       item.append(held(said, forms, "counted"));
+      wide.push(...forms.map((f) => f.replace(/\d/g, "9")));
       lines.push(said);
       return item;
     });
@@ -809,9 +817,16 @@ export class PersistenceView {
       if (!unavailable(t.channel)) continue;
       const said = unavailableWords(this.#host.shownName(t.channel));
       items.push(Object.assign(document.createElement("span"), { textContent: said }));
+      wide.push(said);
       lines.push(said);
     }
+    // A count that goes on moves nothing: each line keeps its place, shown or left off.
+    const width = JSON.stringify(wide);
+    const kept = width === this.#keyWidth ? [...this.#host.key.children].map((c) => (c as HTMLElement).hidden) : null;
+    items.forEach((item, i) => (item.hidden = kept?.[i] ?? false));
     this.#host.key.replaceChildren(...items);
+    this.#keyWidth = width;
+    if (!kept) this.#host.fitKey();
     // The name says where the fold stands as it starts and as it ends, not each count between,
     // which a screen reader would read out at every image.
     const counting = state !== null && !state.complete && state.refused === null && !state.failed;

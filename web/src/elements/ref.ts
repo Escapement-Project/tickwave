@@ -14,6 +14,7 @@ import { REF_ATTRIBUTES } from "../attributes.ts";
 import { CITE, pointTokens, type Cited, type CitedPoint, type CitedSetting, type Citing } from "../chart/cite.ts";
 import { escapeHtml } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
+import { byId } from "../host.ts";
 import { browserKey } from "../keys.ts";
 import { absolute, annotationsFor, BUNDLE_ONLY, bundledIn, prefetch } from "../registry.ts";
 import { TickwaveElement } from "./base.ts";
@@ -184,6 +185,7 @@ export class TickwaveRef extends TickwaveElement {
   override connectedCallback(): void {
     super.connectedCallback();
     if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
+    this.#patched.observe(this, { attributeFilter: ["role", "tabindex", "aria-description"] });
     this.#intersect.observe(this);
     document.addEventListener("keydown", this.#escape);
     document.addEventListener("pointerdown", this.#pressed);
@@ -192,6 +194,7 @@ export class TickwaveRef extends TickwaveElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.#patched.disconnect();
     this.#intersect.disconnect();
     document.removeEventListener("keydown", this.#escape);
     document.removeEventListener("pointerdown", this.#pressed);
@@ -201,6 +204,14 @@ export class TickwaveRef extends TickwaveElement {
     this.#unfollow?.();
     this.#unfollow = null;
   }
+
+  /** A page patched in place removes what its HTML doesn't have: how the keyboard and assistive tech
+   * reach the reference comes back. */
+  readonly #patched = new MutationObserver(() => {
+    if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
+    if (this.hasAttribute("for") && !this.hasAttribute("role")) this.setAttribute("role", "button");
+    if (!this.hasAttribute("aria-description")) this.#describe();
+  });
 
   #escape = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
@@ -231,8 +242,7 @@ export class TickwaveRef extends TickwaveElement {
   /** The chart this reference cites, and the chart's table. */
   #chartParts(): Element[] {
     const chart = this.#chart;
-    const id = chart?.getAttribute("table");
-    const table = id ? document.getElementById(id) : null;
+    const table = chart && byId(chart, chart.getAttribute("table"));
     return [chart, table].filter((p): p is HTMLElement => p !== null);
   }
 
@@ -247,16 +257,12 @@ export class TickwaveRef extends TickwaveElement {
 
   /** The view named by `for`, if any. */
   get #view(): TickwaveView | null {
-    const id = this.getAttribute("for");
-    const el = id ? document.getElementById(id) : null;
-    return el?.localName === "tickwave-view" ? (el as TickwaveView) : null;
+    return byId(this, this.getAttribute("for"), "tickwave-view") as TickwaveView | null;
   }
 
   /** The chart named by `for`, if any, defined or not. */
   get #chart(): (HTMLElement & Cited) | null {
-    const id = this.getAttribute("for");
-    const el = id ? document.getElementById(id) : null;
-    return el?.localName === "tickwave-chart" ? el : null;
+    return byId(this, this.getAttribute("for"), "tickwave-chart");
   }
 
   /** src, annotations, channels and series: the ref's own, else its view's. */
@@ -264,7 +270,7 @@ export class TickwaveRef extends TickwaveElement {
     return this.getAttribute(name) ?? this.#view?.getAttribute(name) ?? null;
   }
 
-  protected override get series(): string | null {
+  protected override get seriesNamed(): string | null {
     return this.#borrowed("series");
   }
 
@@ -433,6 +439,8 @@ export class TickwaveRef extends TickwaveElement {
       return;
     }
     if (!this.#borrowed("src") || this.#pop.matches(":popover-open")) return;
+    // Its view may have come since the reference was last in sight.
+    this.#prefetch();
     this.#readRest();
     if (!this.#inset) {
       this.#inset = document.createElement("tickwave-inset") as TickwaveInset;

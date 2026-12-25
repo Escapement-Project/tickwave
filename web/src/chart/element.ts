@@ -5,6 +5,7 @@ import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/d
 import { escapeHtml } from "../escape.ts";
 import { browserKey } from "../keys.ts";
 import { onFaceChange, onFontsLoaded, reducedMotion } from "../face.ts";
+import { around, byId, takeEarly } from "../host.ts";
 import { normalise } from "../palette.ts";
 import { CITE, pointTokens, type CitedPoint, type CitedSetting, type Citing } from "./cite.ts";
 import { parseChart, type ChartData, type Evidence, type Pattern, type Series } from "./data.ts";
@@ -86,14 +87,19 @@ interface Pointed {
   readonly evidence: Evidence;
 }
 
-let styled = false;
-function addStyle(): void {
-  if (styled) return;
-  styled = true;
+let pageStyle: HTMLStyleElement | null = null;
+/** The rules for a chart in `tree`: in the page's head, once, for one in the page itself. In any other
+ * tree, a shadow root's or another window's page, they are to stand among the chart's own children, as
+ * whoever owns that tree may set its sheets again. */
+function styleFor(tree: Node): HTMLStyleElement[] {
+  if (tree === document && pageStyle?.isConnected) return [];
   const style = document.createElement("style");
   style.dataset.tickwaveChart = "";
   style.textContent = CSS;
+  if (tree !== document) return [style];
+  pageStyle = style;
   document.head.prepend(style);
+  return [];
 }
 
 /** What `reserved` and the `tickwave-reserved` event give. */
@@ -214,21 +220,29 @@ export class TickwaveChart extends HTMLElement {
 
   connectedCallback(): void {
     this.#connected = true;
-    addStyle();
-    if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
-    this.setAttribute("role", "group");
-    this.setAttribute("aria-roledescription", "chart");
-    this.#name();
+    this.#say();
     this.#build();
-    // `data` set on the element before this class defined it is an own property that hides the
-    // setter: take it through the setter.
-    if (Object.hasOwn(this, "data")) {
-      const value = (this as { data?: unknown }).data;
-      delete (this as { data?: unknown }).data;
-      this.data = value;
-    }
+    takeEarly(this, (e) => this.#fail(e));
     const resize = new ResizeObserver(() => this.#draw());
     resize.observe(this);
+    // A framework that takes over a page the server rendered, or patches one in place, removes what it
+    // didn't put there. The drawing comes back once a frame at most: a page that takes it out each time
+    // would otherwise get no other turn.
+    let frame = 0;
+    const rebuild = () => {
+      if (frame !== 0 || this.#svg?.parentNode === this) return;
+      this.#build();
+      this.#draw();
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        rebuild();
+      });
+    };
+    const patched = new MutationObserver(() => {
+      this.#say();
+      rebuild();
+    });
+    patched.observe(this, { childList: true, attributeFilter: ["role", "tabindex", "aria-roledescription", "aria-labelledby", "aria-describedby"] });
     // Shown once 60 % of it is, or, for a chart taller than the window, once it fills 60 % of the
     // window. isIntersecting alone is true at any share, the first report included.
     const seen = new IntersectionObserver(
@@ -257,6 +271,8 @@ export class TickwaveChart extends HTMLElement {
     addEventListener("beforeprint", print);
     this.#cleanups.push(
       () => resize.disconnect(),
+      () => patched.disconnect(),
+      () => cancelAnimationFrame(frame),
       () => seen.disconnect(),
       () => document.removeEventListener("pointerdown", outside),
       () => document.removeEventListener("keydown", escape),
@@ -293,8 +309,13 @@ export class TickwaveChart extends HTMLElement {
   }
 
   attributeChangedCallback(name: string, old: string | null, value: string | null): void {
-    // Before connectedCallback, an upgrade's attributes included: it reads them all.
-    if (!this.#connected || old === value) return;
+    if (old === value) return;
+    // Before connectedCallback, an upgrade's attributes included: it reads them all, but for the
+    // setting selected, which is taken with the data.
+    if (!this.#connected) {
+      if (name === "selected") this.#x = this.#indexOf(value);
+      return;
+    }
     if (name === "src") void this.#load();
     else if (name === "group") this.#join(value);
     else if (name === "selected") {
@@ -432,11 +453,20 @@ export class TickwaveChart extends HTMLElement {
     return i < 0 ? null : i;
   }
 
+  /** What the chart is, to the keyboard and to assistive tech. It writes only what differs, as the
+   * chart watches these attributes. */
+  #say(): void {
+    if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
+    if (this.getAttribute("role") !== "group") this.setAttribute("role", "group");
+    if (this.getAttribute("aria-roledescription") !== "chart") this.setAttribute("aria-roledescription", "chart");
+    this.#name();
+  }
+
   #name(): void {
     const caption = this.closest("figure")?.querySelector(":scope > figcaption");
     if (caption && !this.hasAttribute("aria-label")) {
       caption.id ||= `tw-caption-${Math.random().toString(36).slice(2, 9)}`;
-      this.setAttribute("aria-labelledby", caption.id);
+      if (this.getAttribute("aria-labelledby") !== caption.id) this.setAttribute("aria-labelledby", caption.id);
     }
     const evidence = this.#targets().length > 0;
     const ids = [this.getAttribute("table"), evidence ? this.#hint?.id : null].filter(Boolean).join(" ");
@@ -493,7 +523,7 @@ export class TickwaveChart extends HTMLElement {
       if (this.#pointed) void this.#goToEvidence(this.#pointed);
     });
     this.#inset = null;
-    this.replaceChildren(...[this.#legend, this.#svg, this.#readout, this.#notice, this.#probe, this.#hint, this.#pop].filter((e) => e !== null));
+    this.replaceChildren(...styleFor(this.getRootNode()), ...[this.#legend, this.#svg, this.#readout, this.#notice, this.#probe, this.#hint, this.#pop].filter((e) => e !== null));
     this.#sizePlot();
     this.#listen();
   }
@@ -1136,7 +1166,7 @@ export class TickwaveChart extends HTMLElement {
       annotation: evidence.annotation,
     };
     const go = this.dispatchEvent(new CustomEvent("tickwave-evidence", { bubbles: true, composed: true, cancelable: true, detail }));
-    const view = [...document.querySelectorAll("tickwave-view")].find((v) => {
+    const view = around(this, "tickwave-view").find((v) => {
       const src = v.getAttribute("src");
       return src !== null && new URL(src, document.baseURI).href === recording;
     }) as (HTMLElement & { reveal(id: string): Promise<void> }) | undefined;
@@ -1203,8 +1233,7 @@ export class TickwaveChart extends HTMLElement {
    * `data-ref`, or the focus on one, picks what it names. A mouse leaving the table, or the focus,
    * lets the pick go; a finger lifting doesn't. The table's cells stay out of the tab order. */
   #bindTable(): void {
-    const id = this.getAttribute("table");
-    const table = this.#connected && id ? document.getElementById(id) : null;
+    const table = this.#connected ? byId(this, this.getAttribute("table")) : null;
     if (table === this.#table) return;
     this.#unbindTable();
     if (!table) return;

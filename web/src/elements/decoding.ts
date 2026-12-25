@@ -87,6 +87,8 @@ export interface DecodingHost {
   readonly panel: DecodePanel;
   readonly dialog: DecoderDialog;
   loaded(): Loaded | null;
+  /** The same, while it is the recording the attributes name. */
+  current(): Loaded | null;
   /** The channels the view shows moved or trimmed, which the decode reads so too. */
   shape(): Shape;
   open(): boolean;
@@ -520,9 +522,15 @@ export class Decoding {
   set recipe(text: string) {
     this.#pendingRecipe = String(text);
     // Over a recording with no tables and nothing decoded yet, a decode of none to take it.
-    const l = this.#host.loaded();
+    const l = this.#host.current();
     if (l && !this.#decode) this.#bareDecode(l);
     void this.#applyRecipe();
+  }
+
+  /** Another recording is asked for: the recipe and the item that waited were for the last one. */
+  otherRecording(): void {
+    this.#pendingRecipe = null;
+    this.#pendingCite = null;
   }
 
   /** Binds a decode of no tables over `l`, a recording with none, where none is bound, as a recipe
@@ -537,7 +545,7 @@ export class Decoding {
   async #applyRecipe(): Promise<boolean> {
     const text = this.#pendingRecipe;
     const decode = this.#decode;
-    if (text === null || !decode?.bound) return false;
+    if (text === null || !decode?.bound || !this.#host.current()) return false;
     this.#pendingRecipe = null;
     try {
       await decode.setRecipe(text);
@@ -674,14 +682,10 @@ export class Decoding {
     return this.#selectedItem;
   }
 
-  set selectedItem(item: string | { readonly citation: string } | null) {
-    this.#pendingCite = null;
-    if (item === null) {
-      this.selectItem(null);
-      return;
-    }
-    this.#pendingCite = typeof item === "object" ? String(item.citation) : String(item);
-    void this.#applyCite();
+  set selectedItem(citation: string | null) {
+    this.#pendingCite = citation;
+    if (citation === null) this.selectItem(null);
+    else void this.#applyCite();
   }
 
   /** The selection kept across a change of the analyses, read again once the change has decoded
@@ -978,7 +982,7 @@ export class Decoding {
   async #applyCite(): Promise<void> {
     const citation = this.#pendingCite;
     const decode = this.#decode;
-    if (citation === null || !decode?.bound) return;
+    if (citation === null || !decode?.bound || !this.#host.current()) return;
     this.#pendingCite = null;
     const seq = ++this.#selectSeq;
     this.#panel.open();
