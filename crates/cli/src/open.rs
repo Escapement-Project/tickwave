@@ -756,8 +756,8 @@ fn sidecar_for(header: &Header, recording: &Path, given: Option<&Path>) -> Resul
         Err(e) => {
             warn!(
                 target: TARGET,
-                "{}: {e}, so the viewer shows the recording without its annotations and the \
-                 page can't save over them",
+                "{}: {e}, so the viewer shows the recording without what breaks a rule, and the \
+                 page can't save over the file",
                 path.display()
             );
             false

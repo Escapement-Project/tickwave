@@ -293,7 +293,7 @@ function openPage(): void {
         saying = true;
         queueMicrotask(() => {
           saying = false;
-          if (token === opened) say("The sidecar has problems, so the recording shows without its annotations:", sidecar);
+          if (token === opened) say("The sidecar has problems, so the recording shows without what breaks a rule:", sidecar);
         });
       } else say(explain(error, src, name));
     });

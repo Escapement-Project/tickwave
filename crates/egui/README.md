@@ -718,8 +718,10 @@ density a zoomed-out track draws, and the analyses a `Decode` runs on its worker
 
 `Decode::start` takes a recipe, the registry to bind it through, and a function that opens the
 recording. It returns at once, and a worker opens the recording, binds the recipe and runs the
-forward pass. `Decode::progress` says where that stands, or why the recipe didn't bind. Wait for a
-pass to end by `Reached::over`: one whose decoder was stopped never finishes.
+forward pass. `Decode::progress` says where that stands, or why the recording didn't open. Wait for a
+pass to end by `Reached::over`: one whose decoder was stopped never finishes. An analysis that doesn't
+bind is left out with those that read it, `Decode::left_out` says why, and the others decode.
+`Decode::recipe` keeps its table, so a sidecar written from it loses none.
 
 The pass keeps no items. It tallies each analysis's items as they close, each in its kind's row, and a track
 draws that tally zoomed out as a crowded lane draws its edges. In each row, a column where its items

@@ -228,12 +228,13 @@ files it includes, each by its name beside that file, while the recording's foot
 resolves them with the Rust core once both are in. Without the attribute, a recording with a bundled
 sidecar uses that, read from the file when a view first asks for it. A view draws before its
 annotations come, with room kept for their lane, and once they've come, a lane with none on the
-channels shown says so. A sidecar's problems go to the console and to a short notice in the element,
-and the recording still draws. Past 100 of them, the console gets the rest in one message. A sidecar
-of a later minor version than this reader knows (ANNOTATIONS.md, "Versions") reads as far as this
-reader can, and what it leaves out goes to the console and to the notice too, without a
-`tickwave-error`. A notice shows a problem before a note. A notice goes with its cause, so a new
-recording or sidecar starts without the last one's.
+channels shown says so. A sidecar's problems go to the console and to a short notice in the element.
+Past 100 of them, the console gets the rest in one message. The recording still draws, with what
+holds to the rules (ANNOTATIONS.md, "What a reader leaves out"). A `[[decode]]` table that can't run
+here is named there too, and the others decode. A sidecar of a later minor version than this reader
+knows (ANNOTATIONS.md, "Versions") reads as far as this reader can, and what it leaves out goes to
+the console and to the notice too, without a `tickwave-error`. A notice shows a problem before a
+note. A notice goes with its cause, so a new recording or sidecar starts without the last one's.
 
 Resolved annotations keep the sidecar's order: the hand-written file's, then each included file's.
 That order says which kind a view steps through first, while the lane and the stepping sort by time

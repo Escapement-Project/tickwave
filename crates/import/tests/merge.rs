@@ -4366,17 +4366,21 @@ fn a_line_that_breaks_a_rule_in_its_input_is_left_out_and_named() {
     );
 }
 
-/// A point whose `end` is null, as `annotations check --json` prints one, checks, so a merge carries
-/// it. No part holds such a line, so it comes in a sidecar beside its recording.
+/// A line whose `end` is null breaks a rule, as no part holds one: a merge leaves it out and names
+/// it. It comes in a sidecar beside its recording.
 #[test]
-fn a_point_with_a_null_end_comes_over() {
+fn a_line_with_a_null_end_is_left_out_and_named() {
     let a = file(analyser());
     let line: &[&str] = &[r#"{"id":"1","start":10,"end":null}"#];
     let sidecar = sidecar_with(&id_of(&a), "", "", &[("gen", serde_json::json!({}), line)]);
     let files = [(a, "a", Some(sidecar)), (file(probe()), "b", None)];
-    let (out, merged) = run(&files, &settings(vec![])).unwrap();
-    let (annotations, _) = checked(&out, &merged);
-    assert_eq!((annotations[0].start, annotations[0].end), (240, None));
+    let (_, merged) = run(&files, &settings(vec![])).unwrap();
+    let notes = said(&merged);
+    assert!(
+        notes[0].starts_with("input 1 (a): 1 generated annotation left out")
+            && notes[0].contains("gen/1: "),
+        "{notes:?}"
+    );
 }
 
 /// A note names the first eight lines left out, and counts the rest.

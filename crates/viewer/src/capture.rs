@@ -219,21 +219,30 @@ impl Capture {
         };
         let (viewer, sidecar, sidecar_problems) = match loaded {
             Ok(Some(sidecar)) => {
+                // One problem a line, where opening joins them.
+                let check = |viewer: &Viewer| -> Vec<String> {
+                    let checked =
+                        viewer.recording(|r| r.check_sidecar(&sidecar.hand, &sidecar.included()));
+                    match checked {
+                        Err(Error::Annotations(list)) => list.lines().map(str::to_owned).collect(),
+                        _ => Vec::new(),
+                    }
+                };
                 match open(Some(&sidecar)) {
-                    Ok(viewer) => (Ok(viewer), Some(Arc::new(sidecar)), None),
+                    Ok(viewer) => {
+                        let whole = viewer.recording(|r| r.markers_left_out().is_empty());
+                        let lines = if whole { Vec::new() } else { check(&viewer) };
+                        let said = (!lines.is_empty())
+                            .then(|| problems(sidecar.path.clone(), lines))
+                            .flatten();
+                        (Ok(viewer), Some(Arc::new(sidecar)), said)
+                    }
                     Err(Error::Annotations(problem)) => {
                         let viewer = open(None);
-                        // `open_annotated` joins the problems on one line; `check_sidecar` gives
-                        // one a line.
-                        let check = (viewer.as_ref().ok()).map(|v| {
-                            v.recording(|r| r.check_sidecar(&sidecar.hand, &sidecar.included()))
-                        });
-                        let lines = match check {
-                            Some(Err(Error::Annotations(list))) => {
-                                list.lines().map(str::to_owned).collect()
-                            }
-                            _ => vec![problem],
-                        };
+                        let mut lines = viewer.as_ref().map_or(Vec::new(), check);
+                        if lines.is_empty() {
+                            lines.push(problem);
+                        }
                         (viewer, None, problems(sidecar.path.clone(), lines))
                     }
                     Err(error) => (Err(error), None, None),
@@ -1408,8 +1417,7 @@ impl Capture {
             })
             .or_else(|| {
                 let (decode, _) = self.decoding.decode.as_ref()?;
-                decode
-                    .failure()
+                (decode.failure().or_else(|| decode.left_out()))
                     .map(|problem| format!("Decoders: {problem}"))
             })
     }

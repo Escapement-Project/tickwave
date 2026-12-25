@@ -1188,6 +1188,14 @@ impl Document {
         let hand = self.hand.clone();
         let decoders = matches!(after, After::Decoders);
         self.run(ctx, "apply annotations", after, move || {
+            // The decoders' tables take the place of the file's, and one the viewer left out isn't
+            // among them: it would be gone, and the file then check.
+            if decoders {
+                let (_, problems) = annotations::analyses(&hand, &baseline.included(), &header);
+                if !problems.is_empty() {
+                    return Err(problems.join("; "));
+                }
+            }
             let edited = edit::edit(&hand, &op).map_err(message)?;
             // The decoders' own tables coming back, or an Apply that changes nothing.
             if edited == hand {

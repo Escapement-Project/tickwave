@@ -30,11 +30,19 @@ async function fetchText(url: string, signal: AbortSignal): Promise<string> {
   return r.text();
 }
 
-/** The files `include` names, read from beside the hand-written one at `base`. A name with a folder
- * in it is read from nowhere: the resolver, which isn't given it, says why it's refused. */
+/** The files `include` names, read from beside the hand-written one at `base`: each that is there. A
+ * name with a folder in it is read from nowhere. The resolver, which isn't given these, says why. */
 async function included(include: readonly string[], base: string, signal: AbortSignal): Promise<{ names: string[]; texts: string[] }> {
-  const names = include.filter(isFileName);
-  return { names, texts: await Promise.all(names.map((n) => fetchText(beside(n, base).href, signal))) };
+  const read = await Promise.all(
+    include.filter(isFileName).map(async (name) => {
+      const r = await fetch(beside(name, base).href, { signal });
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
+      return { name, text: await r.text() };
+    }),
+  );
+  const there = read.filter((f) => f !== null);
+  return { names: there.map((f) => f.name), texts: there.map((f) => f.text) };
 }
 
 /** The sidecar's hand-written file as JSON, and the files it includes. */

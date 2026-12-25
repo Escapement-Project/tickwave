@@ -1179,3 +1179,138 @@ fn a_hand_written_file_reads_as_the_toml_crate_reads_it() {
     }
     assert!(refused > 8 && read > 8, "{refused} refused, {read} read");
 }
+
+/// ANNOTATIONS.md, "A generator's file": a sidecar includes one file of each generator. A second
+/// is a problem, and a reader keeps the first's lines.
+#[test]
+fn two_files_of_one_generator_are_a_problem_and_a_reader_keeps_the_first() {
+    use escapement_tickwave_format::annotations::resolve_lenient;
+    let hand = HAND.replace(
+        "\"rec.wire_swd.jsonl\"",
+        "\"rec.wire_swd.jsonl\", \"rec.again.jsonl\"",
+    );
+    let head = GENERATED.lines().next().unwrap();
+    let again = format!("{head}\n{{\"id\": \"other/1\", \"start\": 5}}\n");
+    // In `include`'s order, not the order given.
+    let files = [
+        Included {
+            name: "rec.again.jsonl",
+            text: &again,
+        },
+        Included {
+            name: "rec.wire_swd.jsonl",
+            text: GENERATED,
+        },
+    ];
+    let why = "rec.again.jsonl: generator \"wire_swd\" has a file in the sidecar already, \
+               rec.wire_swd.jsonl";
+    let found = resolve(&hand, &files, &header(), None).unwrap_err();
+    assert_eq!(found, [why]);
+    let read = resolve_lenient(&hand, &files, &header(), None);
+    assert_eq!((read.problems, read.refused), (vec![why.to_owned()], false));
+    let ids: Vec<&str> = read.annotations.iter().map(|a| a.id.as_str()).collect();
+    assert!(ids.contains(&"wire_swd/misread/412000"), "{ids:?}");
+    assert!(!ids.contains(&"wire_swd/other/1"), "{ids:?}");
+}
+
+/// A null `end` is no point's: a recording's annotation record can't hold one (FORMAT.md,
+/// "Annotations"), so the check refuses it as a bundle does. A page's JSON holds one for a TOML
+/// float that isn't finite, which the TOML's own reader refuses.
+#[test]
+fn an_end_that_is_null_or_not_finite_is_a_problem() {
+    use escapement_tickwave_format::annotations::resolve_lenient_json;
+    let says = "expected a whole tick count or a decimal with a unit";
+    let line = r#"{"id": "open/1", "start": 5, "end": null}"#;
+    let generated = format!("{GENERATED}{line}\n");
+    assert_problem(&problems(HAND, &generated), says);
+    let alone = resolve_line("wire_swd", line, &header(), false).unwrap_err();
+    assert_problem(&alone, says);
+    let without = line.replace(", \"end\": null", "");
+    let point = resolve_line("wire_swd", &without, &header(), false).unwrap();
+    assert_eq!(point.0.end, None);
+    // In a file of this version and of a later one, whose TOML is read as the page reads it.
+    for minor in ["", ".9"] {
+        let head = format!("format = \"tickwave-annotations/1{minor}\"\nrecording_id = \"{ID}\"\n");
+        let hand = format!("{head}[[annotation]]\nid = \"a\"\nstart = 5\nend = inf\n");
+        let found = resolve(&hand, &[], &header(), None).unwrap_err();
+        assert_problem(&found, says);
+    }
+    let hand = serde_json::json!({
+        "format": "tickwave-annotations/1",
+        "recording_id": ID,
+        "annotation": [{"id": "a", "start": 5, "end": null}],
+    });
+    let read = resolve_lenient_json(&hand.to_string(), &[], &header(), None);
+    assert!(read.refused);
+    assert_problem(&read.problems, says);
+}
+
+/// ANNOTATIONS.md, "What a reader leaves out": of a sidecar with something wrong in it a reader
+/// shows the rest, whatever is wrong, but for a hand-written file that doesn't parse, of another
+/// format, or for another recording. From the TOML and from a page's JSON alike.
+#[test]
+fn a_reader_shows_the_rest_of_a_sidecar_but_one_that_isnt_this_recordings() {
+    use escapement_tickwave_format::annotations::{resolve_lenient, resolve_lenient_json};
+    let head = |format: &str, id: &str| format!("format = \"{format}\"\nrecording_id = \"{id}\"\n");
+    let note = "[[annotation]]\nid = \"note\"\nstart = 5\n";
+    let ours = head("tickwave-annotations/1.3", ID);
+    let bad = [
+        (
+            "[[overlay]]\nscale = \"shared\"\ntraces = []\n",
+            "overlay 1",
+        ),
+        ("[[role]]\nname = \"\"\n", "role \"\""),
+        ("[view]\nchannels = [\"NOPE\"]\n", "NOPE"),
+        ("[[decode]]\nid = \"x\"\n", "decode \"x\""),
+        ("[[persistence]]\nid = \"x\"\n", "persistence 1"),
+        (
+            "[[annotation]]\nid = \"late\"\nstart = 1000000\n",
+            "fall outside",
+        ),
+        (
+            "[[annotation]]\nid = \"odd\"\nstart = 5\npaint = \"who\"\n",
+            "names no role",
+        ),
+    ];
+    let of = |hand: &str, included: &[Included<'_>], file: Option<&str>| {
+        let read = resolve_lenient(hand, included, &header(), file);
+        let json = toml::from_str::<toml::Value>(hand);
+        if let Ok(json) = json {
+            let json = serde_json::to_string(&json).unwrap();
+            let theirs = resolve_lenient_json(&json, included, &header(), file);
+            assert_eq!(theirs.refused, read.refused, "{hand}");
+            assert_eq!(theirs.annotations, read.annotations, "{hand}");
+        }
+        read
+    };
+    for (table, says) in bad {
+        let read = of(&format!("{ours}{table}{note}"), &[], None);
+        assert!(!read.refused, "{table}");
+        assert_problem(&read.problems, says);
+        assert!(read.annotations.iter().any(|a| a.id == "note"), "{table}");
+    }
+    // An include that isn't there, and a name that isn't the recording's.
+    let hand = format!("include = [\"gone.jsonl\"]\nrecording = \"other.tickwave\"\n{ours}{note}");
+    let read = of(&hand, &[], Some("rec.tickwave"));
+    assert!(!read.refused);
+    assert_problem(&read.problems, "gone.jsonl: included but not provided");
+    assert_problem(&read.problems, "names \"other.tickwave\"");
+    assert_eq!(read.annotations.len(), 1);
+    // Another recording's, a format this version can't read, and TOML that doesn't parse.
+    let other = ID.replace("00ff", "aaaa");
+    for (hand, says) in [
+        (
+            head("tickwave-annotations/1", &other) + note,
+            "the recording is",
+        ),
+        (
+            head("tickwave-annotations/2", ID) + note,
+            "the TOML file's format is",
+        ),
+        (format!("{ours}{note}label = "), "the TOML file: "),
+    ] {
+        let read = of(&hand, &[], None);
+        assert!(read.refused, "{hand}");
+        assert_problem(&read.problems, says);
+    }
+}

@@ -48,8 +48,9 @@ render draws the channels the stored view shows, else every channel. That holds 
 `--annotation` too: as with an inset, the annotation's own channels don't choose them.
 
 `--sidecar` draws the recording with a sidecar's hand-written file in place of the one it bundles,
-as the viewer takes one: its annotations, roles, overlays, decoders and stored view all apply, and
-`--annotation` looks in it. Its includes are read from beside it. It's checked against the
+as the viewer takes one: its annotations, overlays, decoders and stored view all apply, and
+`--annotation` looks in it. Render draws no `paint`: a line that an annotation paints in a role's
+look on a page draws in its own. Its includes are read from beside it. It's checked against the
 recording first, and a sidecar with problems stops the render, listing them. A bundled sidecar that
 doesn't read doesn't stop the render, which draws every channel in a row of its own.
 

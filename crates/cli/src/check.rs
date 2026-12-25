@@ -73,6 +73,8 @@ pub struct Decoded {
     pub annotations: Vec<serde_json::Value>,
     pub cited: Vec<Cited>,
     pub problems: Vec<String>,
+    /// Those of `problems` that say an analysis doesn't bind, or reads one that doesn't.
+    pub unbound_lines: Vec<String>,
     /// Each decoder that broke a rule, as far as the pass went: a problem that the caller words, as
     /// `--full` says it of the pass from the start.
     pub stops: Vec<Stop>,
@@ -304,46 +306,18 @@ fn needed_by(recipe: &Recipe, names: &[&str]) -> Recipe {
     }
 }
 
-/// Binds `recipe`, leaving out each analysis that won't bind and each that reads one left out:
-/// each a problem.
+/// Binds `recipe`, each analysis left out a problem; None where none is left.
 fn bind(
     recipe: &Recipe,
     registry: &Registry,
     rec: &Arc<Recording>,
     problems: &mut Vec<String>,
 ) -> (Recipe, Option<recipe::Binding>) {
-    let mut recipe = recipe.clone();
-    // Each refusal leaves one analysis out, so at most as many tries as analyses.
-    for _ in 0..=recipe.analyses.len() {
-        if recipe.analyses.is_empty() {
-            return (recipe, None);
-        }
-        match recipe.bind(registry, rec, &[], HostOptions::default()) {
-            Ok(b) => return (recipe, Some(b)),
-            Err(e) => {
-                let Some(id) = e.analysis().map(str::to_owned) else {
-                    problems.push(format!("decode: {e}"));
-                    return (recipe, None);
-                };
-                problems.push(format!("decode {id:?} does not bind: {e}"));
-                let without = recipe.without(&id);
-                for gone in recipe
-                    .analyses
-                    .iter()
-                    .filter(|a| !without.analyses.contains(a))
-                {
-                    if gone.id != id {
-                        problems.push(format!(
-                            "decode {:?}: reads {id:?}, which is left out",
-                            gone.id
-                        ));
-                    }
-                }
-                recipe = without;
-            }
-        }
-    }
-    (recipe, None)
+    let options = HostOptions::default();
+    let r = recipe.bind_rest(registry, rec, &[], options);
+    problems.extend(r.left_out.into_iter().map(|(_, why)| why));
+    let bound = (!r.recipe.analyses.is_empty()).then_some(r.binding);
+    (r.recipe, bound)
 }
 
 /// Each `[[persistence]]` table of the sidecar `hand` with `included` held to the decoders its
@@ -964,10 +938,7 @@ impl<'a> Pass<'a> {
     /// The item `n` names, and its run; or why there is none.
     fn item_of(&self, n: &Named<'_>) -> Result<(usize, &Item), String> {
         let Some(k) = self.run_of(n.citation.analysis) else {
-            return Err(format!(
-                "its analysis {:?} is left out",
-                n.citation.analysis
-            ));
+            return Err(left_out_words(n.citation.analysis));
         };
         let run = &self.runs[k];
         let Some(kind) = run.schema.kind_id(n.citation.kind) else {
@@ -1091,6 +1062,16 @@ impl<'a> Pass<'a> {
     }
 }
 
+/// The problem of alias `id`, whose `citation` doesn't resolve.
+fn alias_problem(id: &str, citation: &str, why: &str) -> String {
+    format!("annotation {id:?}: ref {citation}: {why}")
+}
+
+/// Why no item of `analysis`, which didn't bind, resolves.
+fn left_out_words(analysis: &str) -> String {
+    format!("its analysis {analysis:?} is left out")
+}
+
 /// `alias` put back among the annotations `resolved` unresolved, at `at`, with no source.
 fn left_out(
     alias: &annotations::Pending,
@@ -1118,19 +1099,17 @@ fn unbound(
         .collect::<serde_json::Result<_>>()?;
     for (at, alias) in &checked.pending {
         let why = match Citation::parse(&alias.citation) {
-            Ok(c) => format!("its analysis {:?} is left out", c.analysis),
+            Ok(c) => left_out_words(c.analysis),
             Err(_) => "not a decoded item's citation".to_owned(),
         };
-        problems.push(format!(
-            "annotation {:?}: ref {}: {why}",
-            alias.id, alias.citation
-        ));
+        problems.push(alias_problem(&alias.id, &alias.citation, &why));
         left_out(alias, *at, &mut resolved)?;
     }
     for n in named.iter().filter(|n| cite.iter().any(|c| c == n.text)) {
         problems.push(format!(
-            "--cite {}: its analysis {:?} is left out",
-            n.text, n.citation.analysis
+            "--cite {}: {}",
+            n.text,
+            left_out_words(n.citation.analysis)
         ));
     }
     problems.extend(problem);
@@ -1138,6 +1117,7 @@ fn unbound(
         annotations: resolved,
         cited: vec![],
         problems,
+        unbound_lines: vec![],
         stops: vec![],
         held: 0,
         steps: 0,
@@ -1170,7 +1150,9 @@ pub fn decode(
     let (recipe, named) = recipe_and_named(&tables, checked, cite, &mut problems);
     let file = std::fs::File::open(recording)?;
     let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(CACHE))?);
+    let given = problems.len();
     let (recipe, binding) = bind(&recipe, registry, &rec, &mut problems);
+    let unbound_lines = problems[given..].to_vec();
     // The record, current for every analysis bound, or the problem it is.
     let (mut record, mut problem) = (None, None);
     if !tables.is_empty() && how.record {
@@ -1182,7 +1164,8 @@ pub fn decode(
     // Every analysis bound is checked; the pass runs only those a named item needs.
     let (pruned, binding) = pruned(registry, &rec, &recipe, binding, &named, record.is_some())?;
     let Some(mut bound) = binding else {
-        return unbound(checked, cite, &named, problems, problem, record.is_some());
+        let d = unbound(checked, cite, &named, problems, problem, record.is_some())?;
+        return Ok(Decoded { unbound_lines, ..d });
     };
     let host = &mut bound.host;
     let reading = (record.as_mut()).and_then(|h| h.opened.take()).map(|o| {
@@ -1201,6 +1184,7 @@ pub fn decode(
         annotations,
         cited,
         problems,
+        unbound_lines,
         stops: bound.stops(rec.timebase(), |_| true),
         held: pass.found.len() + pass.kept.iter().map(HashMap::len).sum::<usize>(),
         steps,
@@ -1214,8 +1198,9 @@ pub fn decode(
 
 /// The annotations a sidecar's `files` resolve, as `annotations check --decode` resolves them, for
 /// a command that reads them, `sidecar` naming them: a missing or stale decode record is decoded
-/// around, with one line. Any other problem is printed and fails. A broken record is printed and
-/// counted, for the caller to fail on.
+/// around, with one line, and so is an analysis that doesn't bind, whose aliases are left out. Any
+/// other problem is printed and fails. A broken record is printed and counted, for the caller to
+/// fail on.
 pub fn resolved(
     registry: &Registry,
     recording: &Path,
@@ -1241,13 +1226,32 @@ pub fn resolved(
     )?;
     d.problems.extend(d.stops.iter().map(Stop::to_string));
     let mut broken = 0;
-    if d.problems.iter().any(|p| record_exit(p).is_none()) {
+    // An alias left unresolved has no start.
+    let (annotations, unresolved): (Vec<_>, Vec<_>) =
+        (d.annotations.into_iter()).partition(|a| !a["start"].is_null());
+    let of_unbound: HashSet<String> = (unresolved.iter())
+        .filter_map(|a| {
+            let (id, citation) = (a["id"].as_str()?, a["ref"].as_str()?);
+            let why = left_out_words(Citation::parse(citation).ok()?.analysis);
+            Some(alias_problem(id, citation, &why))
+        })
+        .collect();
+    let costs_only = |p: &String| {
+        record_exit(p) == Some(NO_RECORD_EXIT)
+            || d.unbound_lines.contains(p)
+            || of_unbound.contains(p)
+    };
+    if d.problems
+        .iter()
+        .any(|p| record_exit(p).is_none() && !costs_only(p))
+    {
         crate::sidecar::reported(sidecar, Err(d.problems))?;
     } else {
         for problem in &d.problems {
-            // A missing or stale record only costs the decode. A broken one is a problem, as it
-            // is for `annotations check --decode`.
-            if record_exit(problem) == Some(NO_RECORD_EXIT) {
+            // A missing or stale record only costs the decode, and an analysis that doesn't bind
+            // its own items. A broken record is a problem, as it is for `annotations check
+            // --decode`.
+            if costs_only(problem) {
                 warn!("{}: {problem}", sidecar.display());
             } else {
                 eprintln!("{}: {problem}", sidecar.display());
@@ -1255,7 +1259,7 @@ pub fn resolved(
             }
         }
     }
-    Ok((d.annotations, broken))
+    Ok((annotations, broken))
 }
 
 #[cfg(test)]

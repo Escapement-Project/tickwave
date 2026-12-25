@@ -339,6 +339,9 @@ pub struct Running {
     /// measure come from.
     recipe: Recipe,
     registry: Registry,
+    /// The analyses `Recipe::bind_rest` left out, and why. The host's recipe keeps them, so its
+    /// tables written back lose none.
+    left_out: Vec<(Planned, String)>,
     /// The names of the sidecar's generators, which the sidecar's tables may not take: an analysis
     /// the decoder dialog adds is renamed apart from them (`tab_added`), and a recipe that takes
     /// one is refused (`recipe_changes`).
@@ -477,8 +480,9 @@ impl Chain {
 }
 
 impl Running {
-    /// Opens the recording, reads its decode record's head, and binds `recipe` over it, with the
-    /// sidecar's aliases of decoded items and its generators' names as the recording has them.
+    /// Opens the recording, reads its decode record's head, and binds `recipe` over it, but for the
+    /// analyses that don't bind (`left_out`), with the sidecar's aliases of decoded items and its
+    /// generators' names as the recording has them.
     pub fn bind(
         open: &Open,
         registry: &Registry,
@@ -511,7 +515,11 @@ impl Running {
         if let Ok(Some(_)) = &head {
             host.window_steps = usize::MAX;
         }
-        let b = (recipe.bind(registry, &recording, &[], host)).map_err(|e| e.to_string())?;
+        let recipe::Rest {
+            binding: b,
+            recipe,
+            left_out,
+        } = recipe.bind_rest(registry, &recording, &[], host);
         let channels = (recording.channels().iter())
             .filter(|c| matches!(c.kind, ChannelKind::Digital))
             .map(|c| c.name.clone())
@@ -536,6 +544,7 @@ impl Running {
             finding: None,
             recipe: recipe.clone(),
             registry: registry.clone(),
+            left_out,
             generators,
         };
         for a in b.analyses {
@@ -547,7 +556,7 @@ impl Running {
             Ok(Some((place, head, opened))) => Record::Read {
                 place,
                 head,
-                reading: Box::new(Reading::new(opened, &r.host, recipe)),
+                reading: Box::new(Reading::new(opened, &r.host, &r.recipe)),
             },
         };
         let roots: Vec<usize> = (0..r.lanes.len())
@@ -569,6 +578,7 @@ impl Running {
     /// Reads the record again for the analyses `recipe` gives, as the host binds them, after a
     /// reader's change.
     pub fn reread(&mut self, recipe: &Recipe, fresh: &[usize]) {
+        let recipe = &self.without_left_out(recipe);
         self.record = match std::mem::replace(&mut self.record, Record::None) {
             Record::Read {
                 place,
@@ -733,6 +743,26 @@ impl Running {
             .any(|j| self.settings_in(j, from) != self.settings_in(j, to))
     }
 
+    /// Why each analysis of the recipe that isn't bound was left out, as a check names it.
+    pub fn left_out(&self) -> impl Iterator<Item = &str> {
+        self.left_out.iter().map(|(_, why)| why.as_str())
+    }
+
+    /// Whether table `a` was left out as it is.
+    fn is_left_out(&self, a: &Planned) -> bool {
+        self.left_out.iter().any(|(b, _)| a == b)
+    }
+
+    /// `recipe` without the tables that were left out as they are in it.
+    fn without_left_out(&self, recipe: &Recipe) -> Recipe {
+        Recipe {
+            analyses: (recipe.analyses.iter())
+                .filter(|a| !self.is_left_out(a))
+                .cloned()
+                .collect(),
+        }
+    }
+
     /// The names of the sidecar's generators, which an analysis the decoder dialog adds doesn't
     /// take (`tab_added`).
     pub fn generators(&self) -> &[String] {
@@ -757,11 +787,17 @@ impl Running {
     /// Why recipe `to` doesn't bind over this recording, if it doesn't: every table bound as the
     /// decode binds one (its decoder and version in the registry, each port's channel in the
     /// recording, the analysis it reads and the kinds it reads of it, its settings), in a host
-    /// of its own that decodes nothing. The decode as it runs is left as it is. Else the ids in
-    /// an order each comes after the one it reads.
+    /// of its own that decodes nothing. A table left out as the recipe bound stays left out, and
+    /// refuses nothing. The decode as it runs is left as it is. Else the ids in an order each comes
+    /// after the one it reads.
     pub fn check(&self, to: &Recipe) -> Result<Vec<String>, String> {
-        let b = (to.bind(&self.registry, &self.recording, &[], HostOptions::default()))
-            .map_err(|e| e.to_string())?;
+        let b = (self.without_left_out(to).bind(
+            &self.registry,
+            &self.recording,
+            &[],
+            HostOptions::default(),
+        ))
+        .map_err(|e| e.to_string())?;
         Ok((b.analyses.iter())
             .map(|a| b.host.name(a.id).to_owned())
             .collect())
@@ -2831,7 +2867,14 @@ impl Running {
                     }
                 }
             }
-            Change::Remove(k) => return Some(recipe.without(self.host.name(self.lanes[k].id))),
+            Change::Remove(k) => {
+                let rest = recipe.without(self.host.name(self.lanes[k].id));
+                // One left out that reads it has no track, so the reader isn't shown it go: it
+                // stays, and the sidecar's check refuses the tables, naming it.
+                let stays = |a: &&Planned| rest.analyses.contains(a) || self.is_left_out(a);
+                let analyses = recipe.analyses.iter().filter(stays).cloned().collect();
+                return Some(Recipe { analyses });
+            }
             Change::Input(k, port, channel) => {
                 return self.apply(
                     Change::Edit(k, vec![(port, channel)], vec![]),

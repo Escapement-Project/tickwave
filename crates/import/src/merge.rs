@@ -2572,15 +2572,9 @@ fn carried(
                 }
                 a.insert("channels".into(), channels.into());
                 a.insert("start".into(), (start as i64).into());
-                match end {
-                    Some(e) => {
-                        let e = e.min(i128::from(layout.length));
-                        a.insert("end".into(), (e as i64).into());
-                    }
-                    // A point's may be null.
-                    None => {
-                        a.remove("end");
-                    }
+                if let Some(e) = end {
+                    let e = e.min(i128::from(layout.length));
+                    a.insert("end".into(), (e as i64).into());
                 }
                 if let Some(Value::Object(m)) = a.get_mut("measure") {
                     match m

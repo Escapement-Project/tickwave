@@ -110,8 +110,8 @@ test("a reference's inset of a bundled recording draws the stored channels; its 
 });
 
 test("a stored channel the recording lacks is reported by an inset as a view reports it", async ({ page }) => {
-  // The sidecar's check finds it, so neither element has a stored view naming it: each reports
-  // the sidecar's problem.
+  // The sidecar's check finds it, so neither element has a stored view: each reports the problem,
+  // and shows the rest of the sidecar.
   const annotations = await storing(page, ["SWDIO", "NOPE"]);
   await page.goto(`/e2e/pages/view.html?open&annotations=fixtures/stored.annotations.toml`);
   const view = page.locator("#v");
@@ -129,6 +129,5 @@ test("a stored channel the recording lacks is reported by an inset as a view rep
     i.style.width = "440px";
     document.body.prepend(i);
   }, annotations);
-  // Its first problem is the view's; a sidecar that doesn't check holds no annotation to show.
-  await expect(page.locator("#made .notice")).toHaveText(`${said} (and 1 more problem; see the console)`, { timeout: 20_000 });
+  await expect(page.locator("#made .notice")).toHaveText(said, { timeout: 20_000 });
 });

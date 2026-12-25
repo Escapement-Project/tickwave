@@ -254,7 +254,7 @@ async function readBundle(recording: URL, span: readonly [number, number] | null
   const loader = await loaderFor(recording);
   if (loader.bundledIn) return loader.bundledIn(recording, await sourceFor(recording), span);
   const whole = await bundledFor(recording);
-  return whole && { annotations: whole.annotations, problems: [], notes: whole.notes, complete: true, declared: whole, analyses: whole.analyses, pending: whole.pending, generators: whole.generators };
+  return whole && { annotations: whole.annotations, problems: whole.problems ?? [], notes: whole.notes, complete: true, declared: whole, analyses: whole.analyses, pending: whole.pending, generators: whole.generators };
 }
 
 /** A span no annotation part meets: a read of a bundled sidecar's annotations for it reads the

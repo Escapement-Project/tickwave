@@ -414,6 +414,8 @@ export interface Analyses {
   readonly painted: readonly (readonly [string, number])[];
   /** The decode record: read, ignored and why, or none. */
   readonly record: "read" | { readonly ignored: string } | null;
+  /** Why each analysis of `tables` that doesn't bind was left out, as `annotations check` names it. */
+  readonly leftOut: readonly string[];
   /** Why the last change was refused. */
   readonly refused: string | null;
   /** Where it refused a value a form gave a setting, which: the table's place among those the

@@ -1831,18 +1831,30 @@ fn lost_input_a_citation_keeps_is_washed_across_its_decodes_track() {
     assert!(all.iter().any(|&t| near(t, want)), "{all:?}, want {want:?}");
 }
 
+/// A table its registry can't bind draws no track, and the rest of the render is as it is without
+/// the table; the decode names it, for the caller to say.
 #[test]
-fn a_decode_its_registry_cant_bind_fails_the_render() {
+fn a_table_its_registry_cant_bind_is_left_out_of_the_render() {
     let rec = clock_over_the_gap("");
     let none = escapement_tickwave_decode::recipe::Registry {
         decoders: vec![],
         presets: vec![],
     };
-    let ask = Ask::new(0..rec.length(), channels(&rec, &["A"])).decoders(none);
-    match render(&rec, &ask, &NEVER, &|_, _, _| {}) {
-        Err(Error::Decode(why)) => assert!(why.contains("clock"), "{why}"),
-        other => panic!("{:?}", other.map(|_| ())),
-    }
+    let decode = Decode::bind(&rec, &none, None, None).unwrap().unwrap();
+    let why: Vec<&str> = decode.left_out().collect();
+    assert_eq!(why.len(), 1);
+    assert!(
+        why[0].contains("does not bind") && why[0].contains("clock"),
+        "{why:?}"
+    );
+    let ask = Ask::new(0..rec.length(), channels(&rec, &["A"]));
+    let svg = |ask: &Ask| {
+        render(&rec, ask, &NEVER, &|_, _, _| {})
+            .unwrap()
+            .svg()
+            .unwrap()
+    };
+    assert_eq!(svg(&ask.clone().decoders(none)), svg(&ask));
 }
 
 #[test]

@@ -1075,9 +1075,9 @@ impl Fold {
 }
 
 /// For a host whose recording holds its sidecar: the occurrences of each `#<kind>` anchor of `p`
-/// that start in `span`, and the annotation paint over `span` on the paint filter's channel, read
-/// as `Recording::try_markers` and `Recording::paints` read them, with `span` as the table's
-/// where `@<id>` names it, given through `span`'s end and done. A host that also gives decoded
+/// that start in `span`, and the annotation paint over `span` on the paint filter's channel, with
+/// `span` as the table's where `@<id>` names it, given through `span`'s end and done. Every marker
+/// is read first, as an alias is none until its target is. A host that also gives decoded
 /// occurrences or paint sets `done` false and `through` to its decode's progress.
 pub fn annotation_given(
     rec: &Recording,
@@ -1087,6 +1087,9 @@ pub fn annotation_given(
     let mut given = Given::default();
     if let Some(SpanOf::Annotation { .. }) = p.span() {
         given.span = Some(span.clone());
+    }
+    if p.paint().is_some() || p.anchors().iter().any(|a| matches!(a, Anchor::Kind(_))) {
+        rec.load_markers()?;
     }
     for (a, anchor) in p.anchors().iter().enumerate() {
         let Anchor::Kind(kind) = anchor else {
@@ -1126,8 +1129,10 @@ pub fn annotation_given(
 
 /// The extent of the annotation `id` names in `rec`'s sidecar, a point's its tick alone, as a
 /// table's `span = "@<id>"` takes it; None where no annotation has that id, as for an alias of a
-/// decoded item, which only a decode resolves. Read a page of markers at a time.
+/// decoded item, which only a decode resolves. Every marker is read first, an alias of a generated
+/// annotation among them.
 pub fn named_span(rec: &Recording, id: &str) -> Result<Option<Range<i64>>, Error> {
+    rec.load_markers()?;
     let mut after = None;
     loop {
         let page = rec.try_markers(0..rec.length(), after, MARKERS_A_PAGE)?;

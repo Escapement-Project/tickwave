@@ -18,8 +18,10 @@ export async function resolveSidecar(src: string, text: string, annotations: str
 }
 
 /** As `resolveSidecar`, with the roles and the stored view the sidecar declares. */
-export function readSidecar(src: string, text: string, annotations: string | null): Promise<Sidecar> {
-  return annotationsFromText(text, annotations ? absolute(annotations) : null, absolute(src));
+export async function readSidecar(src: string, text: string, annotations: string | null): Promise<Sidecar> {
+  const read = await annotationsFromText(text, annotations ? absolute(annotations) : null, absolute(src));
+  if (read.problems?.length) throw new Error(read.problems.join("\n"));
+  return read;
 }
 
 /**

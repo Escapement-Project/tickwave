@@ -17,6 +17,8 @@ A generator rewrites its file whole on each run. It may start the hand-written f
 none, but it never writes it after that. From then on only tickwave's editor edits it, and the
 editor keeps the file's comments, order and layout, so a rerun can't touch a hand edit. A script
 that re-pins a sidecar to a reconverted recording may rewrite `recording_id`, and nothing else.
+A sidecar includes one file of each generator: a bundle's annotation parts name a line's generator,
+not its file (FORMAT.md, "Annotations").
 
 A generator runs after the recording is converted, and reads the recording's id from
 `tickwave info --json` (`header.content_id`).
@@ -73,7 +75,7 @@ roles the generator's lines paint with, each a table as the hand-written file's 
 | Field | Meaning |
 | --- | --- |
 | `id` | Hand-written: any name without whitespace or `/`. Generated: the full id is `<source>/<id>`. |
-| `start`, `end` | Times. `end` is absent for a point. |
+| `start`, `end` | Times. `end` is absent for a point, never null. |
 | `channels` | Names of the recording's channels, derived ones included. Absent or empty means every channel. |
 | `label` | Short text shown with the annotation. |
 | `kind` | A free word (`transfer`, `misread`, `stall`). Styling and filtering key on it. |
@@ -271,6 +273,10 @@ tracks. A table that doesn't change keeps its text, and one that does keeps the 
 and how each field that doesn't change is written. A new table is laid out as above, with the
 others, before the first annotation where the file had none. A file of format 1.0 that's given a
 table names 1.1, and one left with none keeps its format.
+
+The view's tables include each one it left out because it can't run it, so a change keeps that
+table as the file has it. Where a change would leave the table reading an analysis that's gone, or
+the file holds a table that breaks a rule, the editor refuses the change and names the table.
 
 ## Decoded items
 
@@ -504,7 +510,7 @@ the prose cites breaks the build instead of the page. It checks that:
 - `recording`, if given, names the recording's file;
 - every included file is named without a directory, is provided, and every provided file is
   included;
-- each generator's name is one the rule above allows;
+- each generator's name is one the rule above allows, and no two files are of one generator;
 - ids are unique, hand-written ids hold no `/`, and every `ref` names a generated annotation, or,
   in a file of version 1.1 or later, has a decoded item's shape and names a declared analysis;
 - an alias of a decoded item gives no span, channels or measure, and names no value the item has
@@ -559,6 +565,21 @@ wrote, not by its text, which two values can share. An item's parts are the item
 is, not their parts in turn. Where the two differ, it names the citation and the first difference.
 Where differences and a broken record are the only problems, it exits with status 4, as for a broken
 record alone. Without a current record there's nothing to compare, and it exits as `--decode` does.
+
+## What a reader leaves out
+
+A viewer shows what it can of a sidecar, beside the recording or bundled in it. It leaves out what
+breaks a rule above, names it, and shows the rest. That can be one annotation, one table, the
+`[view]`, or a generator's lines where its first line breaks a rule.
+
+Beside a recording, an included file that isn't there, or a second file of one generator, costs its
+own lines alone. A sidecar shows nothing where its hand-written file doesn't parse as TOML, names a
+format the viewer can't read, or is for another recording, and the viewer says which.
+
+A command that reads a sidecar given to it, such as `bundle`, `render --sidecar` or `chart`, checks
+it first and stops at any problem. A `[[decode]]` table whose decoder it lacks isn't one, as the
+check without `--decode` knows no decoder: `render`, `decode`, `chart` and a merge's `--anchor` name
+the table and go on without it.
 
 ## Versions
 
