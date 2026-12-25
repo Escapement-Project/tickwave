@@ -50,25 +50,48 @@ const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
 /// whichever file logs it.
 const TARGET: &str = "tickwave";
 
+/// An example of each command, in the order the first page of help lists them.
+const EXAMPLES: &str = "\
+Examples:
+  tickwave convert sigrok capture.sr -o capture.tickwave
+  tickwave convert vcd dump.vcd -o dump.tickwave
+  tickwave convert saleae export --channel digital_0=CLK -o export.tickwave
+  tickwave info capture.sr
+  tickwave verify capture.tickwave --against capture.sr
+  tickwave merge capture.tickwave dump.tickwave -o both.tickwave
+  tickwave bundle capture.tickwave --sidecar notes.toml -o shared.tickwave
+  tickwave annotations check capture.tickwave --sidecar notes.toml
+  tickwave decode capture.sr -d uart:line=TX --list
+  tickwave decoders uart
+  tickwave render capture.tickwave --window 1ms..2ms -o capture.svg
+  tickwave chart clock.chart.toml
+  tickwave repair cut.tickwave -o whole.tickwave
+  tickwave recut live.tickwave -o compact.tickwave
+  tickwave open capture.tickwave
+
+`tickwave <COMMAND> --help` says all a command does, and its options.";
+
 #[derive(Parser)]
 #[command(
     name = "tickwave",
     version,
-    about = "Convert, describe, verify, repair, re-cut, decode, render and open tickwave recordings"
+    about = "Make tickwave recordings from captures, and check, decode, draw and open them",
+    after_help = EXAMPLES
 )]
 struct Cli {
     #[command(subcommand)]
     command: Command,
     /// The most to decode from one block, overview block or strip, in MiB. A recording that needs
-    /// more is refused, as a page's reader refuses it unless configured.
+    /// more is refused.
     #[arg(long, global = true, default_value_t = 64, value_name = "MIB")]
     max_decoded_mib: u16,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Convert a capture into a tickwave recording. `tickwave verify` checks it against the
-    /// capture.
+    /// Convert a capture into a tickwave recording.
+    ///
+    /// `tickwave verify` checks it against the capture.
     Convert {
         #[command(subcommand)]
         from: Source,
@@ -86,29 +109,37 @@ enum Command {
         #[arg(long)]
         drift: bool,
     },
-    /// Check a recording against the source it was converted from, edge by edge and sample by
-    /// sample. A moved or trimmed channel is checked through its offset and kept span, and a
-    /// merged recording through each source's origin and alignment. Without --against, the
-    /// recording is checked on its own, as a recorder's file has no other source: every record's
-    /// check, every block decoded and held to the blocks its index places, the overview blocks
-    /// and strips against the content, and the content id.
+    /// Check a recording against its source, or on its own.
+    ///
+    /// It compares the recording with the source it was converted from, edge by edge and sample by
+    /// sample. A moved or trimmed channel is checked through its offset and kept span, and a merged
+    /// recording through each source's origin and alignment. Without --against, the recording is
+    /// checked on its own, as a recorder's file has no other source: every record's check, every
+    /// block decoded and held to the blocks its index places, the overview blocks and strips
+    /// against the content, and the content id.
     Verify {
+        /// The recording.
         file: PathBuf,
         /// The source: a capture (for a Saleae export, its directory) or a .tickwave recording.
         /// A merged recording takes one for each recording merged into it, in the merge's order.
         #[arg(long)]
         against: Vec<PathBuf>,
     },
-    /// Merge recordings onto one time axis, at the least common multiple of their tick rates, or
-    /// at the fastest of them where the multiple has a term past 2^53. A capture goes through
-    /// `tickwave convert` first. `tickwave verify` checks the merge against its inputs. A channel
-    /// keeps its recording's blocks as they are, unless it is cut, stretched, moved by part of a
-    /// tick of its recording, or holds a gap or a break, or its recording's ticks aren't a whole
-    /// number of the merge's: such a channel is encoded again.
+    /// Merge recordings onto one time axis.
+    ///
+    /// It ticks at the least common multiple of their tick rates, or at the fastest of them where
+    /// the multiple has a term past 2^53. A capture goes through `tickwave convert` first.
+    /// `tickwave verify` checks the merge against its inputs. A channel keeps its recording's
+    /// blocks as they are, unless it is cut, stretched, moved by part of a tick of its recording,
+    /// or holds a gap or a break, or its recording's ticks aren't a whole number of the merge's:
+    /// such a channel is encoded again.
     Merge(MergeArgs),
-    /// Write a copy of a recording with its sidecar's files inside, for a single-file share. The
-    /// sidecar is checked first. The copy holds no decode record.
+    /// Write a copy of a recording with its sidecar inside.
+    ///
+    /// The copy holds the sidecar's files, for a single-file share. The sidecar is checked first.
+    /// The copy holds no decode record.
     Bundle {
+        /// The recording.
         recording: PathBuf,
         /// The sidecar's hand-written TOML file. Its includes are read from beside it. Defaults to
         /// `<name>.annotations.toml` beside the recording.
@@ -116,6 +147,7 @@ enum Command {
         sidecar: Option<PathBuf>,
         #[arg(hide = true, value_name = "SIDECAR", value_parser = moved_to_sidecar)]
         _sidecar: Option<Infallible>,
+        /// The copy to write, which can be the recording itself.
         #[arg(
             short,
             long,
@@ -135,32 +167,40 @@ enum Command {
         #[command(subcommand)]
         command: AnnotationsCommand,
     },
-    /// Run protocol decoders over a recording, from its start, and count the items of each kind
-    /// they decode, or with --json write each item out. With --record, write what they decode into
-    /// the recording as its decode record; with --check, say whether the one it holds is current.
-    /// Where a decoder breaks a rule of its contract, it's stopped there: what came before is
-    /// written, and the command says where and why and exits with status 1.
+    /// Run protocol decoders over a recording.
+    ///
+    /// They run from its start, and the command counts the items of each kind they decode, or with
+    /// --json writes each item out. With --record, it writes what they decode into the recording as
+    /// its decode record; with --check, it says whether the one it holds is current. Where a
+    /// decoder breaks a rule of its contract, it's stopped there: what came before is written, and
+    /// the command says where and why and exits with status 1.
     Decode(DecodeArgs),
-    /// List the decoders `tickwave decode` and `render` run, each with what it reads. Given one,
-    /// say what it takes: its channels, its inputs and its settings, and a `-d` line to copy.
+    /// List the decoders, or say what one takes.
+    ///
+    /// They are those `tickwave decode` and `render` run, each with what it reads. Given one, it
+    /// says its channels, its inputs and its settings, and gives a `-d` line to copy.
     Decoders {
         /// The decoder to say more of, by its name or the start of it.
         name: Option<String>,
     },
-    /// Draw a window of a recording as an SVG or a PNG, as the web view draws it: its channels in
-    /// rows on one time axis, overlaid where its sidecar overlays them, its annotations in a lane
-    /// over the rows, and under them the tracks of any decode its sidecar's [[decode]] tables give.
-    /// The decode runs to the recording's end first, from its decode record where that is current.
-    /// An SVG follows its reader's day or night, and keeps its text as text.
+    /// Draw a window of a recording as an SVG or a PNG.
+    ///
+    /// It's drawn as the web view draws it: its channels in rows on one time axis, overlaid where
+    /// its sidecar overlays them, its annotations in a lane over the rows, and under them the
+    /// tracks of any decode its sidecar's [[decode]] tables give. The decode runs to the
+    /// recording's end first, from its decode record where that is current. An SVG follows its
+    /// reader's day or night, and keeps its text as text.
     Render(RenderArgs),
-    /// Write the `tickwave-chart/1` files a chart recipe describes, beside the recipe. Each point
-    /// is a sidecar annotation of a recording the recipe names, resolved as `annotations check
-    /// --decode` resolves it, and its figures are the annotation's values or its measure as an
-    /// inset reads it. A recording whose decode record is missing or stale is decoded instead,
-    /// with a line saying so. A problem with the recipe, a sidecar or a figure writes nothing and
-    /// exits with status 1, listing every problem found. A broken decode record, its stamps
-    /// matching and a part of it not reading, is a problem too, and where it's the only one, the
-    /// status is 4, as `annotations check --decode` gives.
+    /// Write the chart files a chart recipe describes.
+    ///
+    /// They are `tickwave-chart/1` files, written beside the recipe. Each point is a sidecar
+    /// annotation of a recording the recipe names, resolved as `annotations check --decode`
+    /// resolves it, and its figures are the annotation's values or its measure as an inset reads
+    /// it. A recording whose decode record is missing or stale is decoded instead, with a line
+    /// saying so. A problem with the recipe, a sidecar or a figure writes nothing and exits with
+    /// status 1, listing every problem found. A broken decode record, its stamps matching and a
+    /// part of it not reading, is a problem too, and where it's the only one, the status is 4, as
+    /// `annotations check --decode` gives.
     Chart {
         /// The recipe: a TOML file of format `tickwave-chart-recipe/1`. The recordings and
         /// sidecars it names are found relative to it.
@@ -170,24 +210,32 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
-    /// Finish a recording cut off before its footer, by a crash, a power cut or a full disk: a
-    /// copy with every whole record and a footer for them. Each annotation generator's file goes
-    /// beside the copy, as `<name>.<source>.jsonl`. Where those records can't be finished as they
-    /// lie, the recording is re-cut instead, as `recut` does, and a line says why.
+    /// Finish a recording cut off before its end.
+    ///
+    /// A crash, a power cut or a full disk leaves one without its footer. This writes a copy with
+    /// every whole record and a footer for them. Each annotation generator's file goes beside the
+    /// copy, as `<name>.<source>.jsonl`. Where those records can't be finished as they lie, the
+    /// recording is re-cut instead, as `recut` does, and a line says why.
     Repair {
+        /// The recording cut off.
         file: PathBuf,
+        /// The finished copy to write.
         #[arg(short, long)]
         output: PathBuf,
         /// The zstd level for the overview repair writes.
         #[arg(long, default_value_t = 19)]
         level: i32,
     },
-    /// Write a recording again with blocks of the usual size, as one a recorder flushed often
-    /// needs. The copy holds the same content, with the same id, and is checked before it is
-    /// written. A recording cut off before its end is finished as `repair` would finish it, but the
-    /// copy alone holds its annotations: `repair` also writes each generator's file beside it.
+    /// Write a recording again with blocks of the usual size.
+    ///
+    /// One that a recorder flushed often needs it. The copy holds the same content, with the same
+    /// id, and is checked before it is written. A recording cut off before its end is finished as
+    /// `repair` would finish it, but the copy alone holds its annotations: `repair` also writes
+    /// each generator's file beside it.
     Recut {
+        /// The recording.
         input: PathBuf,
+        /// The copy to write.
         #[arg(short, long)]
         output: PathBuf,
         /// The decoded size each block aims for, in KiB: at most 2048, half the most a block
@@ -198,8 +246,10 @@ enum Command {
         #[arg(long, default_value_t = 19)]
         level: i32,
     },
-    /// Open a recording in the browser or the native viewer. In the browser, the viewer and the
-    /// files are served on 127.0.0.1 until Ctrl-C. The page can save annotations to the sidecar.
+    /// Open a recording in the browser or the native viewer.
+    ///
+    /// In the browser, the viewer and the files are served on 127.0.0.1 until Ctrl-C. The page can
+    /// save annotations to the sidecar.
     Open(OpenArgs),
 }
 
@@ -208,6 +258,7 @@ struct MergeArgs {
     /// Two or more .tickwave recordings, in order.
     #[arg(required = true, num_args = 2..)]
     inputs: Vec<PathBuf>,
+    /// The merged recording to write.
     #[arg(short, long)]
     output: PathBuf,
     /// A channel to take, as `<input>:<name>` or `<input>:<name>=<new name>`, inputs counted
@@ -257,6 +308,7 @@ struct MergeArgs {
     /// merge bundles its sidecar as it does without --overlay.
     #[arg(long)]
     overlay: bool,
+    /// The recording's title, which a view shows. Without one, a view shows the file's name.
     #[arg(long)]
     title: Option<String>,
     /// Free metadata, as `<key>=<value>`.
@@ -347,6 +399,7 @@ struct DecodeArgs {
 
 #[derive(Args)]
 struct RenderArgs {
+    /// The recording.
     recording: PathBuf,
     /// A decoder to draw the track of, in place of those the sidecar's [[decode]] tables give, as
     /// `tickwave decode` takes one, such as `uart:line=D0,baud=115200`. Give it once for each.
@@ -524,9 +577,12 @@ impl AndOpen {
 
 #[derive(Subcommand)]
 enum AnnotationsCommand {
-    /// Check a sidecar against its recording: ids, refs, includes, channels, times and the
-    /// recording id. Exits non-zero, listing every problem, if any is found.
+    /// Check a sidecar against its recording.
+    ///
+    /// It checks ids, refs, includes, channels, times and the recording id. Exits non-zero,
+    /// listing every problem, if any is found.
     Check {
+        /// The recording.
         recording: PathBuf,
         /// The sidecar's hand-written TOML file. Its includes are read from beside it. Defaults to
         /// `<name>.annotations.toml` beside the recording.
@@ -573,7 +629,9 @@ enum AnnotationsCommand {
 enum Source {
     /// Saleae Logic 2's binary export: a directory with one file a channel.
     Saleae {
+        /// The export's directory.
         dir: PathBuf,
+        /// The recording to write.
         #[arg(short, long)]
         output: PathBuf,
         /// A channel to take, as `<file stem>=<name>`, such as `digital_3_0=SWCLK`. Channels not
@@ -592,7 +650,9 @@ enum Source {
     },
     /// A sigrok session file (`.sr`), as PulseView, sigrok-cli and verge write them.
     Sigrok {
+        /// The session file.
         file: PathBuf,
+        /// The recording to write.
         #[arg(short, long)]
         output: PathBuf,
         /// A channel to take, as `<probe name>=<name>`. Without any, every enabled channel goes
@@ -604,10 +664,14 @@ enum Source {
         #[command(flatten)]
         and_open: AndOpen,
     },
-    /// A value change dump (`.vcd`). A bus goes in as a channel for each bit, and a level that
-    /// is neither 0 nor 1 as unknown. Real signals are listed as skipped.
+    /// A value change dump (`.vcd`), as simulators and others write them.
+    ///
+    /// A bus goes in as a channel for each bit, and a level that is neither 0 nor 1 as unknown.
+    /// Real signals are listed as skipped.
     Vcd {
+        /// The dump.
         file: PathBuf,
+        /// The recording to write.
         #[arg(short, long)]
         output: PathBuf,
         /// A signal to take, as `<scope path>=<name>`, such as `top.dut.clk=CLK`, or
@@ -624,6 +688,7 @@ enum Source {
 
 #[derive(Args)]
 struct Common {
+    /// The recording's title, which a view shows. Without one, a view shows the file's name.
     #[arg(long)]
     title: Option<String>,
     /// Free metadata, as `<key>=<value>`, such as `firmware=verge`.
@@ -1023,7 +1088,58 @@ fn parse_window(text: &str) -> std::result::Result<(String, String), String> {
 mod tests {
     use std::fs;
 
+    use clap::CommandFactory;
+
     use super::*;
+
+    /// The first page of help fits a terminal's 80 columns and a screen's height or so, and has an
+    /// example of each command that the command takes.
+    #[test]
+    fn the_first_page_of_help_is_short_with_an_example_of_each_command() {
+        let page = (Cli::command().term_width(80))
+            .try_get_matches_from(["tickwave", "--help"])
+            .unwrap_err()
+            .to_string();
+        let long: Vec<&str> = page.lines().filter(|l| l.chars().count() > 80).collect();
+        assert!(long.is_empty(), "{long:#?}");
+        assert!(page.lines().count() <= 48, "{page}");
+        let mut shown: Vec<String> = Vec::new();
+        for line in page.lines().filter_map(|l| l.strip_prefix("  tickwave ")) {
+            let args = std::iter::once("tickwave").chain(line.split_whitespace());
+            if let Err(e) = Cli::try_parse_from(args) {
+                panic!("{line}: {e}");
+            }
+            let command = line.split_whitespace().next().unwrap().to_owned();
+            if shown.last() != Some(&command) {
+                shown.push(command);
+            }
+        }
+        let commands: Vec<String> = (Cli::command().get_subcommands())
+            .map(|c| c.get_name().to_owned())
+            .collect();
+        assert_eq!(shown, commands);
+    }
+
+    /// Every command, argument and option that help shows says what it is.
+    #[test]
+    fn help_leaves_nothing_unsaid() {
+        fn unsaid(command: &clap::Command, path: &str, out: &mut Vec<String>) {
+            let path = format!("{path} {}", command.get_name());
+            if command.get_about().is_none() {
+                out.push(path.clone());
+            }
+            let shown = command.get_arguments().filter(|a| !a.is_hide_set());
+            for arg in shown.filter(|a| a.get_help().is_none()) {
+                out.push(format!("{path}: {}", arg.get_id()));
+            }
+            for command in command.get_subcommands() {
+                unsaid(command, &path, out);
+            }
+        }
+        let mut out = Vec::new();
+        unsaid(&Cli::command(), "", &mut out);
+        assert!(out.is_empty(), "{out:#?}");
+    }
 
     /// `--anchor`'s values read as testdata/view/persistence.json's `anchor` rows say. Its
     /// `edge_anchor` rows hold format's split of a persistence anchor's edge to the same cases.

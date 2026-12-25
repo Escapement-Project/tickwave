@@ -692,6 +692,10 @@ generator's file it writes beside its output too.
 Ctrl-C, or closing the terminal, during a conversion or any other command that writes a file no
 longer leaves a `tickwave-….partial` beside its output.
 
+`tickwave --help` is one short page: a line on each command, and an example of each. `tickwave
+<command> --help` has the rest, wrapped to the terminal, and no longer leaves options such as `-o`
+and `--title` unexplained. `-h` after a command gives a summary.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a
