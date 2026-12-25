@@ -6,6 +6,7 @@
 //! stacks and of a UART's two directions.
 
 pub mod adiv5;
+pub mod can;
 pub mod cjtag;
 pub mod clock;
 pub mod i2c;
@@ -105,6 +106,7 @@ mod tests {
     #[test]
     fn every_port_setting_and_input_says_what_it_is() {
         let defs = [
+            can::factory(),
             swd::factory(),
             jtag::factory(),
             cjtag::factory(),

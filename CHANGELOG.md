@@ -168,6 +168,10 @@ The docs have a new page, [How tickwave works](site/docs/how-it-works.md). Four 
 drawn from real recordings, show how a view stays quick to draw at any zoom, which bytes of the file
 it asks for, how stacked decoders build a memory read, and how decoding starts from the middle.
 
+tickwave decodes CAN and CAN FD, from one line as a transceiver gives it to its controller. You give
+it the bus's bit rate, and the data rate for CAN FD. It gives each frame with its identifier, length,
+data, CRC and acknowledge, and the errors, error flags and overload flags between them.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 

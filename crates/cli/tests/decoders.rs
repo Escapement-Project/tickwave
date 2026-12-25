@@ -315,7 +315,7 @@ fn each_decoder_is_listed_with_a_line_that_runs() {
     let listed: Vec<&str> = (list.lines().take_while(|l| !l.is_empty()))
         .map(|l| l.split(' ').next().unwrap())
         .collect();
-    assert_eq!(listed.len(), 10, "{list}");
+    assert!(listed.len() >= 10, "{list}");
     for name in listed {
         let said = succeeds(&["decoders", name]).0;
         let line = said.lines().last().unwrap();

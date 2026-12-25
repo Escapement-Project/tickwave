@@ -9,6 +9,7 @@
 mod common;
 mod sent;
 
+use common::can_wire;
 use common::i2c_wire::{Bus, SCL, SDA};
 use common::uart_wire::{N81, Sender};
 use common::*;
@@ -18,7 +19,9 @@ use escapement_tickwave_decode::{
     Keeping, Out, Setting, Span, Status, Stop, Tick, Time, Wire, WireDecoder, record,
 };
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
+use escapement_tickwave_decoders::{
+    adiv5, can, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart,
+};
 use escapement_tickwave_format::decode_record;
 use escapement_tickwave_view::{Cache, Recording};
 use std::sync::Arc;
@@ -322,6 +325,32 @@ fn uart_wire(r: &mut fastrand::Rng) -> Wires {
     }
 }
 
+/// Frames of both formats, broken ones and flags among them, at a few ticks a bit or many.
+fn can_bus(r: &mut fastrand::Rng) -> Wires {
+    let bit = [[2000.0, 500.0], [400.0, 57.0], [100.0, 50.0]][r.usize(..3)];
+    let mut bus = can_wire::Bus::new(bit, 12.0);
+    for _ in 0..r.usize(2..25) {
+        let f = can_wire::random(r, true);
+        match r.u8(0..10) {
+            0 => bus.broken(&f, r.usize(1..40), r.f64() * 13.0),
+            1 => {
+                bus.send(&f);
+                bus.at -= r.f64() * 3.0 * bit[0];
+                bus.hold(false, 6.0);
+                bus.idle(r.f64() * 14.0);
+            }
+            2 => bus.bits(&f.bits(false).0),
+            _ => bus.send(&f),
+        }
+        bus.idle([0.0, 0.0, r.f64() * 20.0][r.usize(..3)]);
+    }
+    let w = bus.wires(2.0);
+    match r.bool() {
+        true => w,
+        false => perturb(r, w),
+    }
+}
+
 /// A debugger's transfers as they come, few of them alike: SELECT over a few APs and banks, CSW of
 /// each size and increment, TAR about a 1 KiB boundary, data accesses, IDRs, and transfers that the
 /// target doesn't take.
@@ -397,6 +426,17 @@ fn layer(factory: Factory, settings: Vec<(&'static str, Setting)>, on: Option<us
 
 fn ns(n: u64) -> Setting {
     Setting::Time(Time::ns(n))
+}
+
+fn can_layers(r: &mut fastrand::Rng) -> Stack {
+    let bit = [[2000.0, 500.0], [400.0, 57.0], [100.0, 50.0]][r.usize(..3)];
+    vec![layer(can::factory(), can_wire::rates(bit), None)]
+}
+
+#[test]
+fn cans_windows_and_checkpoints_give_what_its_pass_does() {
+    let n = holds("CAN", 60, can_bus, can_layers);
+    assert!(n[0] > 500, "{n:?}");
 }
 
 #[test]
@@ -557,6 +597,7 @@ fn an_input_cut_short_gives_nothing_as_whole_that_the_longer_one_lacks() {
         )]
     });
     cut_short("SWD", 60, swd_wire, swd_layers);
+    cut_short("CAN", 60, can_bus, can_layers);
     let wire = |r: &mut fastrand::Rng| {
         let w = sent::jtag(r);
         spoilt(r, w)

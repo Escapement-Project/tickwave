@@ -5,12 +5,13 @@ mod common;
 #[path = "contract/sent.rs"]
 mod sent;
 
+use common::can_wire;
 use common::i2c_wire::Bus;
 use common::uart_wire::{N81, Sender};
 use common::*;
 use escapement_tickwave_decode::testing::{Checks, Failed};
 use escapement_tickwave_decode::{Factory, Setting, Span, Tick};
-use escapement_tickwave_decoders::{cjtag, clock, i2c, jtag, swd, uart};
+use escapement_tickwave_decoders::{can, cjtag, clock, i2c, jtag, swd, uart};
 
 /// Runs `check` on twelve sound wires of `wire`, given up to 24 ticks at which one of its lines
 /// changes, or the tick after.
@@ -55,11 +56,24 @@ fn sound_i2c(r: &mut fastrand::Rng) -> Wires {
     b.wires(1_000)
 }
 
+/// Frames of both formats, some with no pause between them.
+fn sound_can(r: &mut fastrand::Rng) -> Wires {
+    let mut bus = can_wire::Bus::new(CAN_BITS, 12.0);
+    for _ in 0..r.usize(2..8) {
+        bus.send(&can_wire::random(r, true));
+        bus.idle([0.0, 20.0 * r.f64()][r.usize(..2)]);
+    }
+    bus.wires(12.0)
+}
+
+/// Its bits' lengths in ticks, at either rate.
+const CAN_BITS: [f64; 2] = [400.0, 57.0];
+
 /// A random wire.
 type Sent = fn(&mut fastrand::Rng) -> Wires;
 
 /// Each decoder with a wire of its own.
-fn each() -> [(Checks, Sent); 6] {
+fn each() -> [(Checks, Sent); 7] {
     let of =
         |factory: Factory, settings: &[(&'static str, Setting)]| Checks::new(factory, settings);
     let baud = ("baud", Setting::Int(115_207_373));
@@ -72,6 +86,7 @@ fn each() -> [(Checks, Sent); 6] {
         (of(cjtag::factory(), &[]), sent::cjtag),
         (of(clock::factory(), &[]), sent::clock),
         (of(i2c::factory(), &[]), sound_i2c),
+        (of(can::factory(), &can_wire::rates(CAN_BITS)), sound_can),
     ]
 }
 
@@ -93,7 +108,7 @@ fn decoders_give_the_same_restored_in_windows_and_beside_other_lines() {
 /// TDO is the one port that a binding may leave out.
 #[test]
 fn jtag_holds_to_the_same_without_tdo() {
-    let [_, _, (jtag, wire), _, _, _] = each();
+    let [_, _, (jtag, wire), _, _, _, _] = each();
     let checks = jtag.without([jtag::TDO]);
     each_at(wire, |w, at| {
         checks.restored(w, 7)?;
@@ -109,8 +124,8 @@ fn jtag_holds_to_the_same_without_tdo() {
 /// JTAG isn't among them, as it gives a scan as whole as far as the input went.
 #[test]
 fn decoders_claim_nothing_whole_that_an_early_end_hides() {
-    let [uart, swd, _, cjtag, clock, i2c] = each();
-    for (checks, wire) in [uart, swd, cjtag, clock, i2c] {
+    let [uart, swd, _, cjtag, clock, i2c, can] = each();
+    for (checks, wire) in [uart, swd, cjtag, clock, i2c, can] {
         each_at(wire, |w, at| checks.ended_early(w, at));
     }
 }
@@ -118,8 +133,8 @@ fn decoders_claim_nothing_whole_that_an_early_end_hides() {
 /// cJTAG isn't among them: it keeps what CNFG0 said of its controller.
 #[test]
 fn decoders_give_after_a_gap_what_they_would_beginning_there() {
-    let [uart, swd, jtag, _, clock, i2c] = each();
-    for (checks, wire) in [uart, swd, jtag, clock, i2c] {
+    let [uart, swd, jtag, _, clock, i2c, can] = each();
+    for (checks, wire) in [uart, swd, jtag, clock, i2c, can] {
         each_at(wire, |w, at| {
             let gap = |&start: &Tick| Span {
                 start,

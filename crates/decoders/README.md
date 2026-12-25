@@ -14,13 +14,14 @@ contract alone, as a decoder loaded at run time would be.
 | `swd-sessions` | SWD's transfers | SWD's sessions: their transfers by acknowledge and their clocks; groups of transfers by kind and typical data period; stretched data periods; each error numbered among its session's |
 | `uart` | one direction of a UART's line | each byte with its start, data, parity and stop bits; framing errors, wrong parity, breaks and glitches; the rate the line is read at, as given or measured from its bytes, and the rate it runs at where that differs |
 | `i2c` | SCL and SDA | I2C transfers: the address, of 7 or 10 bits, the direction and each byte with its acknowledge, and their bits; who should drive SDA; addresses nobody answers and written bytes refused; where SCL is held low; pulses too short to count |
+| `can` | a CAN bus on one line, as a transceiver gives it | classic CAN and CAN FD frames: identifier, format, length, data, CRC and acknowledge, their bits with the stuffed ones marked, and each data byte; stuff and form errors, a wrong CRC and a missing acknowledge; error and overload flags |
 | `clock` | any clock line | a clock's sessions, its bursts grouped by median period with each group's share, and an example run of each group |
 
 So the stacks are SWD, ADIv5 and MEM-AP; JTAG, JTAG-DP, ADIv5 and MEM-AP; and cJTAG with the same
 stack on its JTAG. SWD's sessions stack on SWD beside ADIv5. The clock reads any channel, I2C a
-bus's two, and a UART one line, so a port's two directions are two analyses side by side. Nothing
-here stacks on any of these three. Each module's doc says what its decoder follows and what it
-leaves unknown, with the reason.
+bus's two, CAN one line, and a UART one line, so a port's two directions are two analyses side by
+side. Nothing here stacks on any of these four. Each module's doc says what its decoder follows and
+what it leaves unknown, with the reason.
 
 ## SWD's parts, paint, errors and runs of WAITs
 
@@ -359,17 +360,21 @@ its label, "Turnaround cycles" for `turnaround`:
   the line idles low.
 - `i2c`: `pulse`, a time, the shortest a level lasts to count, 50 ns by default, and `held`, a time,
   how long SCL stays low before a note says so, 50 us by default.
+- `can`: `bitrate`, the bits a second, and `data_bitrate`, those of a CAN FD frame's data where it
+  switches its rate, each from 1,000 to 20,000,000: 500,000 and 2,000,000 by default. `sample_point`
+  and `data_sample_point`, how far into a bit the nodes sample it at each rate, from 50 to 90 percent,
+  75 by default. `inverted`, whether the line idles low.
 - `swd-sessions` and `clock`: their times and `share`, as Summaries says.
 
 A time is given with its unit, as `"50 ns"` or `"5 us"`, and binds to the nearest whole number of
 the recording's ticks. I2C's two bind to the fewest ticks that last as long. The clock's `share` and
 the UART's `baud` are each a whole number or a number with up to 2 decimal places, as `2` or
-`45.45`.
+`45.45`, and CAN's sample points one with up to 1.
 
 ## State as data
 
-SWD has output version 5 and state version 5, the clock 3 and 3, JTAG-DP and MEM-AP 2 and 2, the UART
-and I2C 1 and 1, and every other decoder here 3 and 2.
+SWD has output version 5 and state version 5, the clock 3 and 3, JTAG-DP and MEM-AP 2 and 2, the UART,
+I2C and CAN 1 and 1, and every other decoder here 3 and 2.
 
 The host writes the type each decoder names as its `State`, in postcard's encoding, with maps in key
 order. It holds each tick to 2^60 from 0 and each count to 2^62. A decoder's `restore` refuses only
@@ -395,6 +400,7 @@ holds and how to write it again). The fixtures and what they exercise:
 | `testdata/decoders/swd-wait-runs.tickwave` | `swd`'s runs of WAITs |
 | `testdata/decoders/uart.tickwave` | `uart` on TX, at a rate given and measured, and on RX, an inverted 7O2 line |
 | `testdata/decoders/i2c.tickwave` | `i2c`, as it comes and with every edge counting |
+| `testdata/decoders/can.tickwave` | `can` |
 
 The clock's state isn't held, since the decode record takes no checkpoints of its chain.
 
@@ -431,6 +437,7 @@ cargo run --release -p escapement-tickwave-decoders --example cjtag_check -- cap
   view's forward pass on a worker, a seek through checkpoints, and a window decoded beside the
   pass.
 
-The tests run every stack, the UART and I2C on seeded random wires and through the host, and `fuzz/`
-has a target for each stack, one for the UART and one for I2C. I2C's wires are all synthetic: its
-tests hold it to what a controller and devices were told to send.
+The tests run every stack, the UART, I2C and CAN on seeded random wires and through the host, and
+`fuzz/` has a target for each stack, one for the UART and one for I2C. CAN has none yet. I2C's and
+CAN's wires are all synthetic: their tests hold them to what the nodes were told to send. CAN rests
+on ISO 11898-1 alone, and has read no real bus.

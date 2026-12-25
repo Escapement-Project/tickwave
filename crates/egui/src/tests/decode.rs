@@ -4888,12 +4888,13 @@ fn the_dialog_lies_inside_the_screen_and_scrolls_inside_itself() {
     use egui_kittest::kittest::by;
     let (width, height) = (320.0, 300.0);
     let mut h = configuring(SWD, 0..1_000_000);
-    h.set_size(egui::vec2(width, height));
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
     });
     h.run_steps(2);
     super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP, a stack");
+    h.set_size(egui::vec2(width, height));
+    h.run_steps(2);
     let title = h.get_by_label("Add SWD, ADIv5, MEM-AP").rect();
     assert!(title.left() >= 16.0 && title.top() >= 16.0, "{title:?}");
     let field = (h.get_all_by_role(Role::TextInput)).map(|n| n.rect().right());

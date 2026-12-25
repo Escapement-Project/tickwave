@@ -5,6 +5,7 @@
 #[path = "../../examples/check/rows.rs"]
 mod rows;
 
+pub mod can_wire;
 pub mod cjtag_wire;
 pub mod i2c_wire;
 pub mod jtag_wire;

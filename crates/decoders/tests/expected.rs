@@ -14,6 +14,7 @@
 mod canon;
 mod common;
 
+use common::can_wire::{self, classic, fd};
 use common::i2c_wire::{self, Bus, SCL, SDA};
 use common::uart_wire::{Format, N81, Sender, from_tick};
 use common::{
@@ -182,6 +183,18 @@ decoder = "uart"
 version = 1
 inputs = { line = "RX" }
 settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true }
+"#,
+        spacing: 1 << 6,
+    },
+    Case {
+        name: "can",
+        fixture: "testdata/decoders/can.tickwave",
+        recipe: r#"
+[[decode]]
+id = "can"
+decoder = "can"
+version = 1
+inputs = { RX = "CAN" }
 "#,
         spacing: 1 << 6,
     },
@@ -623,8 +636,9 @@ fn each_decoders_output_is_its_expected_output_at_its_versions() {
 /// Writes the synthetic fixtures where `TICKWAVE_FIXTURES=write`, from the tests' encoders: a JTAG
 /// wire of a DAP's accesses through JTAG-DP at a 1 µs period, two cJTAG OScan1 sessions at a
 /// third of the encoder's rate, SWD's runs of WAITs at a 1 µs period, two UART lines at 115,200 and
-/// 57,600 baud, and an I2C bus at 400 kHz. Each is long enough for a decode record's pass to read it
-/// in several steps, so the record takes checkpoints between them.
+/// 57,600 baud, an I2C bus at 400 kHz, and a CAN bus at 500 kbit/s and 2 Mbit/s. Each is long enough
+/// for a decode record's pass to read it in several steps, so the record takes checkpoints between
+/// them.
 #[test]
 fn the_synthetic_fixtures_are_written_on_request() {
     if std::env::var("TICKWAVE_FIXTURES").as_deref() != Ok("write") {
@@ -656,6 +670,58 @@ fn the_synthetic_fixtures_are_written_on_request() {
     std::fs::write(dir.join("uart.tickwave"), uart).unwrap();
     let i2c = tickwave_file(&i2c_bus(), &["SCL", "SDA"]);
     std::fs::write(dir.join("i2c.tickwave"), i2c).unwrap();
+    let can = tickwave_file(&can_bus(), &["CAN"]);
+    std::fs::write(dir.join("can.tickwave"), can).unwrap();
+}
+
+/// A CAN bus: a frame the recording starts in, classic and FD frames of either identifier and a
+/// remote one, one an error flag ends, an overload flag, one no node acknowledges, one a gap cuts,
+/// frames of many lengths, and one the recording ends in.
+fn can_bus() -> Wires {
+    let mut bus = can_wire::Bus::new([2000.0, 500.0], 1.0);
+    let extended = |f| can_wire::Sent {
+        extended: true,
+        id: 0x18DA_F110,
+        ..f
+    };
+    let hello = classic(0x123, b"hello");
+    bus.send(&hello);
+    bus.send(&extended(classic(0, &[0x3E, 0x00])));
+    bus.send(&can_wire::Sent {
+        remote: true,
+        dlc: 4,
+        ..classic(0x7FF, &[])
+    });
+    bus.send(&fd(0x0F0, &[0; 24]));
+    bus.send(&extended(fd(
+        0,
+        b"sixty-four bytes of text, sent at the data rate in one FD frame.",
+    )));
+    bus.broken(&hello, 31, 8.0);
+    // An overload flag comes at a pause's first bit or its second.
+    bus.send(&hello);
+    bus.at -= 2.0 * bus.bit[0];
+    bus.hold(false, 6.0);
+    bus.idle(11.0);
+    bus.bits(&hello.bits(false).0);
+    bus.idle(20.0);
+    let gap = bus.now() + 60_000;
+    bus.send(&hello);
+    bus.idle(12.0);
+    for (k, n) in can_wire::FD_LENGTHS.into_iter().enumerate() {
+        let data: Vec<u8> = (0..n).map(|i| (i * 37 + k) as u8).collect();
+        bus.send(&fd(0x200 + k as u32, &data));
+        bus.send(&classic(0x300 + k as u32, &data[..n.min(8)]));
+    }
+    bus.send(&hello);
+    // From inside the first frame to inside the last.
+    let mut wires = from_tick(&bus.wires(-40.0), 9_000);
+    let start = gap - 9_000;
+    wires.lines[0].gaps.push(Span {
+        start,
+        end: start + 5_000,
+    });
+    wires
 }
 
 /// SWD's runs of WAITs: one the recording starts in, one of three retried OK, one ended by a FAULT,
