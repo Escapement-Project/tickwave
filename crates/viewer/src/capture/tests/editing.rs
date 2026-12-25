@@ -745,7 +745,10 @@ fn new_annotation_takes_the_selection_else_cursor_a_else_says_so() {
     assert_eq!(times(&capture), None, "no form");
     capture.cursors.place_at(377_050_000);
     capture.press("New annotation");
-    assert_eq!(times(&capture), Some(("377050000".into(), String::new())));
+    assert_eq!(
+        times(&capture),
+        Some(("377.050000 ms".into(), String::new()))
+    );
     // The new one untouched, New annotation takes the selection in its place: the button,
     // over the form's title that says the same.
     capture.state.selection = Some(377_000_000..377_100_000);
@@ -758,7 +761,7 @@ fn new_annotation_takes_the_selection_else_cursor_a_else_says_so() {
     capture.click(button.center());
     assert_eq!(
         times(&capture),
-        Some(("377000000".into(), "377100000".into()))
+        Some(("377.000000 ms".into(), "377.100000 ms".into()))
     );
 }
 
