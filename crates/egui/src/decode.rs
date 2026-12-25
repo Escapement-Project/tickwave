@@ -85,7 +85,7 @@ pub struct RecordLine {
 pub struct Decode {
     shared: Arc<Shared>,
     open: Arc<Open>,
-    registry: Arc<Registry>,
+    registry: Mutex<Arc<Registry>>,
     ctx: egui::Context,
     options: DecodeOptions,
     /// The worker whose turn it is, last, and those before it that may not have ended.
@@ -200,7 +200,7 @@ impl Decode {
                 feeds: AtomicU64::new(0),
             }),
             open: Arc::new(open),
-            registry: Arc::new(registry),
+            registry: Mutex::new(Arc::new(registry)),
             ctx: ctx.clone(),
             options,
             workers: Mutex::new(vec![]),
@@ -215,7 +215,7 @@ impl Decode {
         (g.phase, g.unread) = (Phase::Binding, None);
         let turn = self.shared.pass_on();
         let shared = Arc::clone(&self.shared);
-        let (open, registry) = (Arc::clone(&self.open), Arc::clone(&self.registry));
+        let (open, registry) = (Arc::clone(&self.open), self.registry());
         let (ctx, options) = (self.ctx.clone(), self.options.clone());
         let handle = std::thread::Builder::new()
             .name("tickwave decode".into())
@@ -267,7 +267,7 @@ impl Decode {
         self.wake();
         loop {
             let recipe = self.recipe();
-            let bound = Running::bind(&*self.open, &self.registry, &recipe, &self.options);
+            let bound = Running::bind(&*self.open, &self.registry(), &recipe, &self.options);
             let mut g = self.lock();
             if g.opens != opens {
                 return bound.map(drop);
@@ -303,6 +303,30 @@ impl Decode {
             state.reselect = Some(carried);
         }
         self.rebuild(self.recipe());
+    }
+
+    fn registry(&self) -> Arc<Registry> {
+        Arc::clone(&self.registry.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Has the analyses name the decoders of `registry` in place of those they could, such as those a
+    /// module gives beside them. Where that changes what they bind, one left out for want of its
+    /// decoder say, they bind again as `restart` binds them.
+    pub fn set_registry(&self, state: &mut DecodeState, registry: Registry) {
+        let registry = Arc::new(registry);
+        let afresh = {
+            let mut g = self.lock();
+            *self.registry.lock().unwrap_or_else(|e| e.into_inner()) = Arc::clone(&registry);
+            let Inner { phase, recipe, .. } = &mut *g;
+            match phase {
+                Phase::Running(r) => r.take_registry(&registry, recipe),
+                Phase::Binding | Phase::Refused(_) => true,
+                Phase::Released => false,
+            }
+        };
+        if afresh {
+            self.restart(state);
+        }
     }
 
     /// The recipe as the reader has it: the one started with, as the reader changed it.
@@ -1144,6 +1168,24 @@ impl DecodeState {
         let opener = self.opener(ui);
         self.dialog.add(opener);
         ui.ctx().request_repaint();
+    }
+
+    /// With `on`, the decoder dialog's list of what can be added offers "Load a module…", for a
+    /// host that loads modules of decoders: it reads `take_module_asked`.
+    pub fn enable_modules(&mut self, on: bool) {
+        self.dialog.modules = on;
+    }
+
+    /// Whether the reader pressed "Load a module…" since the last call. The host asks for the file,
+    /// gives its decoders to `Decode::set_registry`, and says what came of it with `module_loaded`.
+    pub fn take_module_asked(&mut self) -> bool {
+        std::mem::take(&mut self.dialog.module_asked)
+    }
+
+    /// Says in the dialog, while its list is open, what came of the module named `file`: its
+    /// decoders' names, whose offers then lead the list, or why it gives none.
+    pub fn module_loaded(&mut self, file: &str, gave: Result<Vec<String>, String>) {
+        self.dialog.module_loaded(file, gave);
     }
 
     /// What had the focus outside the menu `ui` is in: what `Decode::menu` noted as the menu
@@ -2356,7 +2398,7 @@ fn dialog(
     let Phase::Running(r) = phase else {
         return;
     };
-    let registry = &decode.registry;
+    let registry = &*decode.registry();
     let mut change = None;
     state.dialog.refocus(ui.ctx());
     if state.dialog.is_open() {

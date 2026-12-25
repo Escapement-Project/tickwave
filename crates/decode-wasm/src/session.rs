@@ -16,7 +16,7 @@ use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, NO_SUCH_ANALYSIS,
     Origin, Record, Running, SpanFor, cite, held, list_empty, not_bound, on_channels, preset_says,
-    settings, tab_added, text_empty,
+    settings, tab_added, table_of, text_empty,
 };
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
@@ -301,16 +301,8 @@ impl Session {
             .filter(|(_, e)| e.definition().wire_input().is_some())
             .map(|(k, e)| {
                 let d = e.definition();
-                let one = recipe::Analysis {
-                    id: d.name.to_string(),
-                    decoder: d.name.to_string(),
-                    version: d.version,
-                    label: None,
-                    inputs: vec![],
-                    settings: vec![],
-                };
                 let tables = started(&Recipe {
-                    analyses: vec![one],
+                    analyses: vec![table_of(d, vec![])],
                 });
                 json!({
                     "decoder": k,
@@ -335,18 +327,11 @@ impl Session {
             .collect();
         let fits: Vec<Json> = (r.fits(&self.with.registry, &self.recipe).into_iter())
             .map(|(k, e, port)| {
-                let d = self.with.registry.decoders[e].definition();
-                let one = recipe::Analysis {
-                    id: d.name.to_string(),
-                    decoder: d.name.to_string(),
-                    version: d.version,
-                    label: None,
-                    inputs: vec![(
-                        port,
-                        recipe::Input::Analysis(r.host.name(r.lanes[k].id).to_owned()),
-                    )],
-                    settings: vec![],
-                };
+                let on = recipe::Input::Analysis(r.host.name(r.lanes[k].id).to_owned());
+                let one = table_of(
+                    self.with.registry.decoders[e].definition(),
+                    vec![(port, on)],
+                );
                 let settings = self.forms(std::slice::from_ref(&one)).pop();
                 json!({"analysis": k, "decoder": e, "table": table_json(&one), "settings": settings})
             })
@@ -656,6 +641,21 @@ impl Session {
         let was = std::mem::replace(&mut self.with.shape, shape);
         let recipe = self.recipe.clone();
         self.afresh(recipe).inspect_err(|_| self.with.shape = was)
+    }
+
+    /// Has the tables name the decoders of `registry` in place of those they could: where it changes
+    /// what the analyses bind, such as one left out for want of its decoder, they are bound afresh
+    /// as the reader has them. Or why they don't bind, which leaves the decode as it was.
+    pub fn set_registry(&mut self, registry: Registry) -> Result<(), String> {
+        let was = std::mem::replace(&mut self.with.registry, registry);
+        if !(self.running).take_registry(&self.with.registry, &self.recipe) {
+            return Ok(());
+        }
+        let recipe = self.recipe.clone();
+        self.afresh(recipe).inspect_err(|_| {
+            self.running.take_registry(&was, &self.recipe);
+            self.with.registry = was;
+        })
     }
 
     /// The page shows each channel `names` holds under the name it gives there, by which a form

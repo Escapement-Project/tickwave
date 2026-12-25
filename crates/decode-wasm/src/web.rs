@@ -8,6 +8,7 @@ use crate::persist::Persist;
 use crate::session::{BindWith, Key, Session, Shaped, Window};
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_external::put;
 use escapement_tickwave_present::decoding::SpanFor;
 use escapement_tickwave_view::Cache;
 use escapement_tickwave_view::format::annotations::Pending;
@@ -162,10 +163,16 @@ impl Decoders {
         }
     }
 
-    /// Adds the decoders of the WASM module that `bytes` hold, or none where it isn't one that
-    /// decoders come in.
-    pub fn add(&mut self, bytes: &[u8]) -> Result<(), JsError> {
-        crate::external::add(&mut self.registry, bytes).map_err(err)
+    /// Adds the decoders of the WASM module that `bytes` hold, each in place of one of its name
+    /// from an earlier module, or none where it isn't a module that decoders come in. Their names,
+    /// as a JSON array.
+    pub fn load(&mut self, bytes: &[u8]) -> Result<String, JsError> {
+        let decoders = crate::external::load(bytes).map_err(err)?;
+        let names: Vec<_> = (decoders.iter())
+            .map(|e| e.definition().name.to_string())
+            .collect();
+        put(&mut self.registry, decoders);
+        Ok(serde_json::json!(names).to_string())
     }
 }
 
@@ -222,6 +229,13 @@ impl DecodeSession {
     #[wasm_bindgen(js_name = setShape)]
     pub fn set_shape(&mut self, shape: &str) -> Result<(), JsError> {
         self.s.set_shape(read_shape(shape)?).map_err(err)
+    }
+
+    /// Has the tables name any of `decoders`, in place of those they could
+    /// (`Session::set_registry`).
+    #[wasm_bindgen(js_name = setDecoders)]
+    pub fn set_decoders(&mut self, decoders: &Decoders) -> Result<(), JsError> {
+        self.s.set_registry(decoders.registry.clone()).map_err(err)
     }
 
     /// The name the page shows each channel under, a JSON object by recorded name

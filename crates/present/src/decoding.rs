@@ -793,6 +793,20 @@ impl Running {
             .map(|(a, why)| (a.id.as_str(), why.as_str()))
     }
 
+    /// Has the analyses that join from now on, or bind otherwise, bound through `registry`.
+    /// Whether it has a decoder that `recipe` names otherwise than the registry before did, or has
+    /// it where that one didn't: the analyses as bound don't show it then, and are to be bound
+    /// afresh.
+    pub fn take_registry(&mut self, registry: &Registry, recipe: &Recipe) -> bool {
+        let find = |r: &Registry, a: &Planned| {
+            (r.find(&a.decoder, a.version)).map(|e| Arc::as_ptr(e.definition()))
+        };
+        let other = |a: &Planned| find(&self.registry, a) != find(registry, a);
+        let afresh = recipe.analyses.iter().any(other);
+        self.registry = registry.clone();
+        afresh
+    }
+
     /// Whether table `a` was left out as it is.
     fn is_left_out(&self, a: &Planned) -> bool {
         self.left_out.iter().any(|(b, _)| a == b)
@@ -2742,6 +2756,19 @@ pub fn not_bound(now: &Recipe, added: &Recipe, registry: &Registry) -> Result<Re
         })
         .collect();
     Err(format!("{label} on {} is here already", on.join(" and ")))
+}
+
+/// The table a form starts decoder `d` from, reading `inputs`. Its id is the decoder's name, without
+/// whose it is for one from a module: a citation's parts end at a slash.
+pub fn table_of(d: &Definition, inputs: Vec<(String, recipe::Input)>) -> Planned {
+    Planned {
+        id: d.name.rsplit('/').next().unwrap_or_default().to_owned(),
+        decoder: d.name.to_string(),
+        version: d.version,
+        label: None,
+        inputs,
+        settings: vec![],
+    }
 }
 
 /// What the decoder dialog adds of `added`, beside `recipe`, the analyses as the reader has them:

@@ -307,6 +307,9 @@ editor closed, and the change stays in the view only. Where the recording's deco
 give an analysis, a line above the plot says which one decodes from the start, how far it has come
 and why; point at it for the record's own words.
 
+Load a module… under the list takes a WASM module of decoders, as it does [in the
+browser](viewer.md#adding-a-decoder), and the window keeps them until you close it.
+
 The list, the forms and the tracks work as they do in the browser, so [the viewer's
 page](viewer.md#decoding) covers them. [Reading a UART](viewer.md#reading-a-uart) takes you through a
 serial line, [Reading an I2C bus](viewer.md#reading-an-i2c-bus) through a bus,

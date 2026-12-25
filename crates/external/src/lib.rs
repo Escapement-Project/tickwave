@@ -54,28 +54,50 @@ pub enum Error {
 /// natively. `hear` is told what one that fails said last. Where any can't be added, none is.
 #[cfg(feature = "native")]
 pub fn add(registry: &mut Registry, bytes: &[u8], hear: Hear) -> Result<(), Error> {
-    add_through(registry, bytes, hear, |metered| {
-        Ok(Arc::new(Compiled::new(metered)?))
-    })
-}
-
-/// As `add`, to run in the runtime that `compile` readies the metered module for.
-pub fn add_through(
-    registry: &mut Registry,
-    bytes: &[u8],
-    hear: Hear,
-    compile: impl FnOnce(&[u8]) -> Result<Arc<dyn Module>, Error>,
-) -> Result<(), Error> {
-    let module = compile(&meter(bytes)?)?;
-    let decoders = external::decoders(module, &build(bytes), hear)?;
-    for d in decoders.iter().map(Factory::definition) {
+    let decoders = load(bytes, hear)?;
+    for d in decoders.iter().map(Entry::definition) {
         if registry.find(&d.name, d.version).is_some() {
             return Err(Error::There(d.name.to_string(), d.version));
         }
     }
-    let entry = |f: Factory| Entry::new(f.definition().name.clone(), f);
-    registry.decoders.extend(decoders.into_iter().map(entry));
+    registry.decoders.extend(decoders);
     Ok(())
+}
+
+/// The decoders of the module `bytes` hold, to run natively, for `put` to add.
+#[cfg(feature = "native")]
+pub fn load(bytes: &[u8], hear: Hear) -> Result<Vec<Entry>, Error> {
+    load_through(bytes, hear, |metered| Ok(Arc::new(Compiled::new(metered)?)))
+}
+
+/// As `load`, to run in the runtime that `compile` readies the metered module for.
+pub fn load_through(
+    bytes: &[u8],
+    hear: Hear,
+    compile: impl FnOnce(&[u8]) -> Result<Arc<dyn Module>, Error>,
+) -> Result<Vec<Entry>, Error> {
+    let module = compile(&meter(bytes)?)?;
+    let decoders = external::decoders(module, &build(bytes), hear)?;
+    let entry = |f: Factory| Entry::new(f.definition().name.clone(), f);
+    Ok(decoders.into_iter().map(entry).collect())
+}
+
+/// Adds `decoders`, a module's, to `registry`, each in place of the one of its name and major
+/// version that an earlier module gave: a reader who builds a module again loads it again. One of
+/// the same build stays as it is.
+pub fn put(registry: &mut Registry, decoders: Vec<Entry>) {
+    for new in decoders {
+        let d = Arc::clone(new.definition());
+        let same = |e: &&mut Entry| {
+            let was = e.definition();
+            was.name == d.name && was.version == d.version
+        };
+        match registry.decoders.iter_mut().find(same) {
+            Some(was) if was.definition().build == d.build => {}
+            Some(was) => *was = new,
+            None => registry.decoders.push(new),
+        }
+    }
 }
 
 /// What tells a module from any other in a decode record: 64 bits of its digest.

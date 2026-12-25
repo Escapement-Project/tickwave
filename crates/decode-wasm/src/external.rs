@@ -3,8 +3,8 @@
 //! comes back, as neither module sees the other's memory.
 
 use escapement_tickwave_decode::external::{Fault, Instance, Module, Op};
-use escapement_tickwave_decode::recipe::Registry;
-use escapement_tickwave_external::{Error, FUEL, FUEL_GLOBAL, add_through};
+use escapement_tickwave_decode::recipe::Entry;
+use escapement_tickwave_external::{Error, FUEL, FUEL_GLOBAL, load_through};
 use js_sys::Uint8Array;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
@@ -35,10 +35,10 @@ fn words(e: JsValue) -> String {
     js_sys::Error::from(e).message().into()
 }
 
-/// Adds the decoders of the module `bytes` hold to `registry`, or none of them.
-pub fn add(registry: &mut Registry, bytes: &[u8]) -> Result<(), Error> {
+/// The decoders of the module `bytes` hold.
+pub fn load(bytes: &[u8]) -> Result<Vec<Entry>, Error> {
     let hear = |decoder: &str, words: &str| warn(&format!("tickwave: {decoder} failed: {words}"));
-    add_through(registry, bytes, Arc::new(hear), |metered| {
+    load_through(bytes, Arc::new(hear), |metered| {
         let module = compile(metered, FUEL_GLOBAL, FUEL).map_err(|e| Error::Compile(words(e)))?;
         Ok(Arc::new(Compiled(module)))
     })

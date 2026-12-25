@@ -18,6 +18,7 @@ escapement-tickwave-decode = { version = "0.3.0", path = "../decode", default-fe
 escapement-tickwave-decoders = { version = "0.3.0", path = "../decoders", features = ["recipe"] }
 escapement-tickwave-desktop = { version = "0.3.0", path = "../desktop" }
 escapement-tickwave-egui = { path = "../egui", default-features = false, version = "0.3.0", features = ["decode", "face"] }
+escapement-tickwave-external = { version = "0.3.0", path = "../external" }
 escapement-tickwave-files = { version = "0.3.0", path = "../files" }
 escapement-tickwave-format = { version = "0.3.0", path = "../format", default-features = false, features = ["edit", "encode"] }
 escapement-tickwave-import = { version = "0.3.0", path = "../import" }

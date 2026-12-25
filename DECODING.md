@@ -821,8 +821,10 @@ modules"). Give it again for another. A record they made needs the same modules 
 
 A program can load decoders it wasn't built with, from a WASM module (`crates/external`). They're
 written against the same traits as those built in, and checked as they are, in a pass, in a window
-and in a decode record. `tickwave decode` takes a module with `--module`, and a page gives the
-decode worker one's bytes when it binds (`BindOptions.decoders`).
+and in a decode record. `tickwave decode` takes a module with `--module`. In both viewers, Load a
+module… in the list of decoders to add takes one, and a page can call `loadDecoders`. A viewer keeps
+the decoders for every recording it shows until it closes, and saves none of them. A module built
+again and loaded again takes the place of the one before.
 
 A module is a crate of its own, a `cdylib` that depends on `escapement-tickwave-kit` with its `module`
 feature ("A decoder as one function"), or on `escapement-tickwave-decode` with its `guest` feature

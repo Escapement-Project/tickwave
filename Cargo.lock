@@ -2052,6 +2052,7 @@ dependencies = [
  "escapement-tickwave-decoders",
  "escapement-tickwave-desktop",
  "escapement-tickwave-egui",
+ "escapement-tickwave-external",
  "escapement-tickwave-files",
  "escapement-tickwave-format",
  "escapement-tickwave-import",

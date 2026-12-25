@@ -3,7 +3,7 @@
 // every push kept.
 
 import type { Analysis, Waiting } from "../src/annotations.ts";
-import { Decoding, type BindOptions } from "../src/decode/client.ts";
+import { Decoding, loadDecoders, type BindOptions } from "../src/decode/client.ts";
 import type { DecodePush } from "../src/decode/protocol.ts";
 
 const bound = new Map<string, Decoding>();
@@ -14,9 +14,9 @@ const hold = {
    * the decoders of the modules at `modules`. */
   async bind(name: string, src: string, tables: Analysis[], aliases: Waiting[], options: BindOptions = {}, asFile = false, modules: string[] = []) {
     const url = new URL(src, location.href).href;
-    const decoders = await Promise.all(modules.map(async (m) => new Uint8Array(await (await fetch(m)).arrayBuffer())));
+    for (const m of modules) await loadDecoders(await (await fetch(m)).blob());
     const target = asFile ? { file: new File([await (await fetch(url)).arrayBuffer()], "local.tickwave") } : { url };
-    const d = await Decoding.bind(target, tables, aliases, (p) => pushes.push(p), { ...options, decoders });
+    const d = await Decoding.bind(target, tables, aliases, (p) => pushes.push(p), options);
     bound.set(name, d);
     return d.bound;
   },

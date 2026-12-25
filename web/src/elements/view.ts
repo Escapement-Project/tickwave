@@ -25,7 +25,7 @@ import { isRegistered, registeredName, registeredSidecar } from "../wasm/client.
 import { sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import type { AliasState } from "../decode/protocol.ts";
-import { rank } from "../decode/client.ts";
+import { loadDecoders, rank } from "../decode/client.ts";
 import { CHANGING } from "./changing.ts";
 import { DecodePanel, PANEL_CSS, type NoteShown } from "./panel.ts";
 import { DecoderDialog, DIALOG_CSS } from "./decoders.ts";
@@ -466,6 +466,7 @@ export class TickwaveView extends TickwaveElement {
       decoding: () => ({ analyses: this.#decoding.decode?.analyses ?? null, aliases: this.#decoding.decode?.aliases ?? null, progress: this.#decoding.decode?.progress ?? [] }),
       change: (c) => this.#decoding.readerChange((d) => d.change(c)),
       rank: (typed, choices) => rank(typed, choices),
+      load: (module) => loadDecoders(module),
       names: () => this.#plot.shownNames,
     });
     this.root.append(this.#dialog.el);

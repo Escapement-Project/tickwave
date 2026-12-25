@@ -134,8 +134,7 @@ export type DecodeRequest =
    * its finest level alone, without the ladder of coarser levels: for a view that shows a few
    * items, as an inset does. `generators`, the sidecar's generators' names, are names an analysis
    * a reader adds doesn't take. `shape` reads the recording with channels moved and trimmed, as
-   * the `shape` request sets them. `decoders`, the bytes of WASM modules, hold decoders the tables
-   * may name beside those built in. Answers `Bound`. */
+   * the `shape` request sets them. Answers `Bound`. */
   | {
       id: number;
       op: "bind";
@@ -150,7 +149,6 @@ export type DecodeRequest =
       ladders?: boolean;
       generators?: readonly string[];
       shape?: Shape;
-      decoders?: readonly Uint8Array[];
     }
   /** The window a view shows, numbered `gen`: a higher one replaces it. Answers `LaneAnswer[]`
    * once its chains have derived it, or an AbortError where a higher one came first. */
@@ -223,6 +221,14 @@ export type DecodeRequest =
    * and binds the analyses as the reader has them afresh over it: `Analyses`, or an error saying why
    * not, such as a name the recording hasn't, the decode left as it was. */
   | { id: number; op: "shape"; key: string; shape: Shape }
+  /** Loads the decoders of the WASM module `bytes`, each in place of one of its name from a module
+   * before, for every recording bound from then on, and for one bound already once it takes them:
+   * their names, or an error saying why it has none. */
+  | { id: number; op: "module"; bytes: Uint8Array }
+  /** Has the tables name the decoders loaded so far, and binds the analyses as the reader has them
+   * afresh where that changes what they bind, such as one left out for want of its decoder:
+   * `Analyses`. */
+  | { id: number; op: "takeDecoders"; key: string }
   /** The name the page shows each channel under, by its recorded name: `Analyses`, whose `add` starts
    * each port on the channel shown under its name. */
   | { id: number; op: "names"; key: string; names: Readonly<Record<string, string>> }

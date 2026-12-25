@@ -103,8 +103,6 @@ export interface BindOptions {
   readonly generators?: readonly string[];
   /** The channels the recording is read moved or trimmed: none unless given. */
   readonly shape?: Shape;
-  /** WASM modules whose decoders the tables may name, beside those built in: none unless given. */
-  readonly decoders?: readonly Uint8Array[];
   readonly signal?: AbortSignal;
 }
 
@@ -113,6 +111,32 @@ export interface BindOptions {
 export function rank(typed: string, choices: readonly string[], signal?: AbortSignal): Promise<Ranked> {
   return call({ op: "rank", typed, choices }, signal);
 }
+
+/** How many modules the page has loaded, and who takes the decoders of each as it is. */
+let modules = 0;
+const takers = new Set<() => Promise<unknown>>();
+
+/** Loads the decoders of a WASM module for every recording the page decodes, until it closes: a
+ * sidecar's tables may name them, and the decoder dialog offers them. Each takes the place of one
+ * of its name from a module loaded before. Their names, once every recording that shows has them;
+ * rejects with why the module gives none. */
+export async function loadDecoders(module: Blob | BufferSource): Promise<readonly string[]> {
+  const bytes = new Uint8Array(await new Response(module as BodyInit).arrayBuffer());
+  const names = await call<string[]>({ op: "module", bytes });
+  modules++;
+  await Promise.allSettled([...takers].map((take) => take()));
+  return names;
+}
+
+/** Has `take` called whenever a module is loaded, and at once where one has been since `seen`,
+ * `loadedModules` as it was, until what this returns is called. */
+export function takeModules(seen: number, take: () => Promise<unknown>): () => void {
+  takers.add(take);
+  if (seen !== modules) void take().catch(() => {});
+  return () => void takers.delete(take);
+}
+
+export const loadedModules = (): number => modules;
 
 /** A recording's analyses, bound in the decode worker. */
 export class Decoding {
@@ -229,6 +253,11 @@ export class Decoding {
 
   setRecipe(text: string): Promise<Analyses> {
     return call({ op: "setRecipe", key: this.key, text });
+  }
+
+  /** The decoders the page has loaded since, for the tables to name. */
+  takeDecoders(): Promise<Analyses> {
+    return call({ op: "takeDecoders", key: this.key });
   }
 
   useRecording(alias: string, on: boolean): Promise<Analyses> {

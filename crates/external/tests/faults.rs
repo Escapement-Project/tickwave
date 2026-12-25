@@ -11,7 +11,7 @@ use escapement_tickwave_decode::{
     recipe::Registry,
 };
 use escapement_tickwave_decoders::{adiv5, swd};
-use escapement_tickwave_external::{Compiled, Error, add, meter};
+use escapement_tickwave_external::{Compiled, Error, add, load, meter, put};
 use modules::module;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
@@ -398,4 +398,22 @@ impl Instance for Garbled {
             answer(&bytes);
         })
     }
+}
+
+/// A module built again takes the place of the one before it, for `put`; the same build again
+/// leaves the decoders as they are.
+#[test]
+fn a_module_built_again_replaces_its_decoders() {
+    let bytes = module("one-wire", "one_wire.wasm");
+    let find = |r: &Registry| Arc::clone(r.find("example/one-wire", 1).unwrap().definition());
+    let mut registry = Registry::default();
+    add(&mut registry, &bytes, silent()).unwrap();
+    let (first, n) = (find(&registry), registry.decoders.len());
+    put(&mut registry, load(&bytes, silent()).unwrap());
+    assert!(Arc::ptr_eq(&find(&registry), &first), "the same build");
+    // A custom section, which changes its bytes alone.
+    let again = [&bytes[..], &[0, 2, 1, b'x']].concat();
+    put(&mut registry, load(&again, silent()).unwrap());
+    assert_ne!(find(&registry).build, first.build);
+    assert_eq!(registry.decoders.len(), n);
 }

@@ -461,6 +461,14 @@ so. If some of a preset's analyses are in the view already, it adds the rest, an
 read the ones already there. Under the list, the dialog names the sidecar's aliases of items that no
 analysis in the view decodes, and where each stands.
 
+A decoder somebody else built comes in a [WASM
+module](../../DECODING.md#decoders-from-wasm-modules). Press Load a module… under the list and choose
+its `.wasm` file. Its decoders then lead the list, each under a name that says whose it is, such as
+`example/one-wire`. The page keeps them for every recording it shows, until you close or reload it.
+If a module can't be loaded, the dialog says why. A recording whose sidecar names a decoder you don't
+have decodes with the rest, and a line under the plot says which it lacks. Load the module that has
+it, and that decodes too.
+
 If a decoder finds nothing, its dialog says why, where the channels tell: two of its inputs are on
 one channel, or an input's channel has no edges in the recording.
 

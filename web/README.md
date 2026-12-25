@@ -874,6 +874,11 @@ first. A decoder on an analysis is offered while it doesn't read that analysis a
 while not all of it is there. Under the list are the sidecar's aliases of items whose analysis the
 view doesn't decode, with where each stands.
 
+Load a module… beside Cancel picks a WASM module of decoders, which then lead the list (DECODING.md,
+"Decoders from WASM modules"). A line under the buttons says what came of it. The page keeps them, for
+each recording it shows, until it closes. A view whose sidecar names a decoder that nothing loaded
+has decodes the rest, says so in its notice, and binds that analysis once a module gives it.
+
 Picking one shows its form in the same dialog, as "Add SWD". Each port is a dropdown of the
 recording's channels, each named with its edges in all. Each setting is one control under its label,
 as "Turnaround cycles", with the key a recipe names it by on hover: a flag is a checkbox, a choice a
@@ -1458,6 +1463,7 @@ way.
 | Function | Does |
 |---|---|
 | `registerFile(file, sidecar)` | makes a local `File` a `src`. The sidecar's `.toml` and `.jsonl` files can come with it |
+| `loadDecoders(module)` | loads the decoders of a WASM module, a `Blob` or its bytes, for every recording the page decodes until it closes: a sidecar's tables may name them, and Add decoder… offers them. Resolves to their names, once each recording shown has them. One of a name loaded before takes its place. Rejects with why the module gives none |
 | `registerLoader(loader)` | reads recordings at the URLs `loader.accepts`, asked before the loaders registered earlier |
 | `recordingInfo(src)` | what a recording holds, from its footer: title, length, channels, size, content id |
 | `previewMerge(inputs)` | several recordings on one time axis, as `tickwave merge` would put them: `inputs` is `[{src, stem}]`, each with its file's name without the extension. Resolves to `{src, merged}`: a `src` a view draws, and the preview, whose `mergedInfo` gives each channel's name (a later recording's clashing name takes its stem, as `stem/name`), `origin(channel)` the recording it comes from, and `ratios` the merged ticks in one of each recording's, as `{num, den}`. The preview ticks at the least common multiple of the recordings' rates, or at the fastest of them where the multiple has a term past 2^53, as `tickwave merge` does. Every recording starts at tick 0; a view moves them with `aligns` |
