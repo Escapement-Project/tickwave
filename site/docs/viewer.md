@@ -416,6 +416,12 @@ A track outlines an item in the attention ink where decoding cut it short, or wh
 value the decoder couldn't know. Input that isn't decoded yet is hatched, and input the instrument
 lost is shaded, as it is on the channels.
 
+A track is also shaded from where its decoder stopped, if it broke a rule of how decoders work.
+Nothing more is decoded there. Point at the shading to see when it stopped and why. The line above
+the plot says so too, and so does the decoder's dialog. The decoders that come with tickwave
+shouldn't stop, so if one does,
+[report it](https://github.com/Escapement-Project/tickwave/issues) with the recording.
+
 ### Selecting an item
 
 Point at a box to see its label and its time. Click or tap it to select its item: the box is

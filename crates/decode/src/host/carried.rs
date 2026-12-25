@@ -11,7 +11,7 @@ use crate::{
         run::{Batch, ItemRun, OnEdges, OnFrames, OnItems, Reads, WireRun},
     },
     output::{Id, KindId, Span, Tick},
-    schema::{Definition, InputId, Time},
+    schema::{Definition, InputId, Schema, Time},
     store::ItemFault,
 };
 use std::sync::Arc;
@@ -135,8 +135,10 @@ impl Factory {
     }
 }
 
-/// Where the host stopped a decoder, and why. What it gave before then stands. What is stacked on it
-/// stops too, and the rest of its chain goes on.
+/// Where the host stopped a decoder, and why: the tick at which the frame or edge that broke a rule
+/// begins. For a stacked decoder that's the one that gave it the item, however long before the item
+/// began. What it gave before then stands. What is stacked on it stops too, and the rest of its
+/// chain goes on.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("at tick {at}, {why}")]
 #[non_exhaustive]
@@ -153,8 +155,8 @@ pub enum StopReason {
     /// An item it gave isn't one the host takes.
     #[error("item {}:{}: {why}", id.kind.0, id.anchor)]
     Item { id: Id, why: ItemFault },
-    /// It gives items on and on without its start frontier moving. Where this stops it depends on
-    /// how the host cut its input into reads.
+    /// It gives items on and on without its start frontier moving. This stops it at the last frame
+    /// it took, and which one that is depends on how the host cut its input into reads.
     #[error("{held} ids held ahead of its start frontier, past the host's {at_most}")]
     TooManyIds { held: usize, at_most: usize },
     /// It holds back what it loses, on and on: its start frontier stays behind each gap.
@@ -162,6 +164,28 @@ pub enum StopReason {
     TooManyLosses { held: usize, at_most: usize },
     #[error("the analysis it's stacked on stopped")]
     Upstream,
+}
+
+impl StopReason {
+    /// Why, for a person, by the names `schema` declares, its decoder's. It leaves out which item
+    /// that was (`item`).
+    pub fn says(&self, schema: &Schema) -> String {
+        match self {
+            Self::Item { why, .. } => match why {
+                ItemFault::Schema(why) => why.says(schema),
+                why => why.to_string(),
+            },
+            why => why.to_string(),
+        }
+    }
+
+    /// The item refused, where it was one.
+    pub fn item(&self) -> Option<&Id> {
+        match self {
+            Self::Item { id, .. } => Some(id),
+            _ => None,
+        }
+    }
 }
 
 impl From<Broke> for StoppedAt {
@@ -194,6 +218,15 @@ impl Host {
     /// or is stacked on one that did.
     pub fn stopped(&self, a: AnalysisId) -> Option<&StoppedAt> {
         self.analyses[a.index()].run.stopped.as_ref()
+    }
+
+    /// The analysis whose decoder broke the rule that stopped analysis `a`'s forward run: `a`, or
+    /// one down its chain. None where nothing stopped it.
+    pub fn stopped_by(&self, mut a: AnalysisId) -> Option<AnalysisId> {
+        while self.stopped(a)?.why == StopReason::Upstream {
+            a = self.bound(a)?.analysis;
+        }
+        Some(a)
     }
 
     /// The items analysis `a`'s decoder left open where its input ended, which the host closed
@@ -382,8 +415,8 @@ impl Host {
         r.store.pass(to);
         if !batch.items.is_empty() {
             let (schema, whole) = (&slot.def.schema, !below.is_empty());
-            let n;
-            (n, refused) = (r.store).admit(schema, &slot.resolved, batch, &mut r.seen, whole);
+            let (n, fault) = (r.store).admit(schema, &slot.resolved, batch, &mut r.seen, whole);
+            refused = fault.map(|(k, why)| (batch.items[k], why));
             batch.items.truncate(n);
             self.stats.peak_batch = self.stats.peak_batch.max(n);
         }
@@ -393,17 +426,16 @@ impl Host {
         }
         r.settle();
         let (held, frontier) = (r.seen.len(), r.frontier);
+        let last = batch.items.last().map_or(frontier, |i| i.given);
         for d in below {
             self.hand_items(id, d, batch);
         }
         if let Some((item, why)) = refused {
-            let at = item.anchor;
-            let why = StopReason::Item { id: item, why };
+            let (at, why) = (item.given, StopReason::Item { id: item.id, why });
             self.stop(id, StoppedAt { at, why });
         } else if held > at_most {
-            let at = frontier;
             let why = StopReason::TooManyIds { held, at_most };
-            self.stop(id, StoppedAt { at, why });
+            self.stop(id, StoppedAt { at: last, why });
         }
     }
 
@@ -430,7 +462,7 @@ impl Host {
                 match took {
                     Ok(to) if to > from || last => from = to,
                     Ok(_) => {
-                        let (at, why) = (items.items[from].start, Breach::Lied);
+                        let (at, why) = (items.items[from].given, Breach::Lied);
                         self.stop(id, Broke { at, why }.into());
                     }
                     Err(broke) => self.stop(id, broke.into()),

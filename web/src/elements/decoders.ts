@@ -12,6 +12,7 @@
 import type { Analysis } from "../annotations.ts";
 import type { Aliases, Analyses, AnalysisInfo, Change, Progress, Ranked, SettingInfo } from "../decode/protocol.ts";
 import { el } from "./dom.ts";
+import { passLine } from "./pass-line.ts";
 import { whyNone } from "./why-none.ts";
 
 /** What the dialog asks of the view it opens over. */
@@ -39,6 +40,7 @@ export const DIALOG_CSS = `
 .decoder-dialog .title { font-weight: 600; margin-bottom: 4px; }
 .decoder-dialog .quiet { color: var(--ink-2, GrayText); }
 .decoder-dialog .line { overflow-wrap: anywhere; }
+.decoder-dialog .line.cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .decoder-dialog .section { font-weight: 600; padding-top: 6px; }
 .decoder-dialog .grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; align-items: baseline;
   margin: 6px 0; }
@@ -76,9 +78,18 @@ const button = (word: string, key: string, click: (e: MouseEvent) => void): HTML
   return b;
 };
 
-/** What an analysis has decoded, as the decode says its pass, or why it may decode nothing while it
- * has none. */
-const said = (p: Progress | undefined, whyNone: string | null): string => ((p?.items ?? 0) === 0 && whyNone ? whyNone : (p?.pass ?? ""));
+/** Puts what an analysis has decoded in `e`, as the decode says its pass, or why it may decode
+ * nothing while it has none. Where its decoder stopped, that line says why too: it stays as high as
+ * it was, and the whole of it is its title, so it moves nothing in a form that is open. */
+function showPass(e: HTMLElement, p: Progress | undefined, whyNone: string | null): void {
+  const { text, stopped } = passLine(p, whyNone);
+  if (stopped !== e.classList.contains("cut")) {
+    e.style.minHeight = stopped && e.offsetHeight > 0 ? `${e.offsetHeight}px` : "";
+    e.classList.toggle("cut", stopped);
+  }
+  if (e.textContent !== text) e.textContent = text;
+  e.title = stopped ? text : "";
+}
 
 /** A port's choices: each channel by the name it shows under, its value its recorded name, with its
  * edges in all where they are known. */
@@ -254,8 +265,7 @@ export class DecoderDialog {
     this.#render();
     const progress = this.#host.decoding().progress;
     for (const e of this.el.querySelectorAll<HTMLElement>("[data-pass]")) {
-      const now = said(progress[Number(e.dataset.pass)], e.dataset.whyNone ?? null);
-      if (e.textContent !== now) e.textContent = now;
+      showPass(e, progress[Number(e.dataset.pass)], e.dataset.whyNone ?? null);
     }
   }
 
@@ -479,7 +489,8 @@ export class DecoderDialog {
       record.title = `${info.recordSaid}\n${info.record}`;
       const progress = this.#host.decoding().progress[form.analysis];
       const why = whyNone(info.inputs, a.channels, a.edges, this.#host.names());
-      const decoded = el("div", "quiet line figures", said(progress, why));
+      const decoded = el("div", "quiet line figures");
+      showPass(decoded, progress, why);
       decoded.dataset.pass = String(form.analysis);
       if (why !== null) decoded.dataset.whyNone = why;
       out.push(what, record, decoded);

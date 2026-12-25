@@ -544,7 +544,7 @@ fn no_record_is_written_of_a_decoder_that_stops() {
     let mut registry = registry();
     registry.decoders[0] = Entry::new("SWD", Factory::frames::<Stops>());
     let e = record::write(&rec, &Recipe::parse(RECIPE).unwrap(), &registry);
-    let Err(record::WriteError::Stopped { analysis, stopped }) = e else {
+    let Err(record::WriteError::Stopped(stop)) = e else {
         panic!("{:?}", e.map(|w| w.stats));
     };
     let third = {
@@ -553,6 +553,8 @@ fn no_record_is_written_of_a_decoder_that_stops() {
         edges.dedup();
         edges[2]
     };
-    assert_eq!((&*analysis, stopped.at), ("swd", third));
-    assert_eq!(stopped.why, Breach::Astray.into());
+    assert_eq!((&*stop.analysis, stop.at), ("swd", third));
+    assert_eq!(stop.reason, Breach::Astray.into());
+    let says = stop.to_string();
+    assert!(says.starts_with(&format!("swd stopped at tick {third}, ")));
 }
