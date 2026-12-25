@@ -24,7 +24,7 @@ use carried::Hand;
 #[cfg(feature = "record")]
 pub(crate) use data::item_data;
 
-pub use carried::{Factory, LeftOpen, StopReason, StoppedAt};
+pub use carried::{Factory, LeftOpen, StopReason, StoppedAt, WireRead};
 pub use window::Window;
 
 /// An analysis of a host, as `Host::add` or `Host::index` gives it. A host's methods panic on one
@@ -70,7 +70,7 @@ pub trait Source: Send {
     fn ports(&self) -> Vec<bool>;
 
     /// A second source over the same input, reading on its own, for a window re-derived beside
-    /// the forward pass. None where it cannot be had.
+    /// the forward pass, which forks again as this one does. None where it cannot be had.
     fn fork(&self) -> Option<Box<dyn Source>> {
         None
     }
@@ -597,12 +597,14 @@ pub enum InputSpec {
 }
 
 enum Input {
-    Wire(Box<dyn Source>),
-    /// The analysis it's stacked on, and what it reads of its items.
-    Upstream {
-        index: usize,
-        reads: Arc<[Reads]>,
+    Wire {
+        /// The forward runs'. None while a read has it (`Host::next_read`).
+        source: Option<Box<dyn Source>>,
+        /// What window chains fork theirs from, wherever that is.
+        spare: Option<Box<dyn Source>>,
     },
+    /// The analysis it's stacked on, and what it reads of its items.
+    Upstream { index: usize, reads: Arc<[Reads]> },
 }
 
 /// Holds the port that each kind of `def` measures to one of `ports`, `bound` to a channel.
@@ -754,7 +756,8 @@ struct Slot {
 /// A live window chain's fork of its wire analysis's source.
 struct Chain {
     id: WindowId,
-    source: Box<dyn Source>,
+    /// None while a read has it.
+    source: Option<Box<dyn Source>>,
     window: Span,
     /// The analyses it runs, by slot.
     slots: Vec<usize>,
@@ -928,16 +931,11 @@ impl Host {
                 measures(&def, &def.ports, &ports)?;
                 let binding = source.binding();
                 let tick = source.tick();
-                (
-                    Input::Wire(source),
-                    local,
-                    None,
-                    r,
-                    binding,
-                    ports,
-                    picked,
-                    tick,
-                )
+                let input = Input::Wire {
+                    spare: source.fork(),
+                    source: Some(source),
+                };
+                (input, local, None, r, binding, ports, picked, tick)
             }
             InputSpec::Upstream(upstream) => {
                 let up = upstream.index();
@@ -975,10 +973,10 @@ impl Host {
         let with = Bound::new(&def, settings, ports, picked, tick)?;
         let decoder = factory.run(&with, local);
         match (&decoder, &input) {
-            (Hand::Wire(_), Input::Wire(_)) if def.ports.len() > contract::LINES_AT_MOST => {
+            (Hand::Wire(_), Input::Wire { .. }) if def.ports.len() > contract::LINES_AT_MOST => {
                 return Err(BindError::TooManyLines(def.ports.len()));
             }
-            (Hand::Wire(_), Input::Wire(_)) | (Hand::Items(_), Input::Upstream { .. }) => {}
+            (Hand::Wire(_), Input::Wire { .. }) | (Hand::Items(_), Input::Upstream { .. }) => {}
             _ => return Err(BindError::WrongInput),
         }
         // Only once nothing can refuse it, so that a refused binding leaves its upstream as it was.
@@ -1106,14 +1104,26 @@ impl Host {
     /// One scheduling step: reads on for one wire analysis, and has its decoder and everything
     /// stacked on it take what that gives. Returns whether anything ran.
     pub fn step(&mut self) -> Result<bool, ReadError> {
+        let Some(mut read) = self.next_read() else {
+            return Ok(false);
+        };
+        read.read();
+        self.take(read)
+    }
+
+    /// The read a step makes next, for a host that is shared to make while others use it: `take`
+    /// takes it back. Until then its run takes no step, and everything else may change. None where
+    /// nothing can run.
+    pub fn next_read(&mut self) -> Option<WireRead> {
         // The newest window chain's before older ones'. A chain whose window has settled is done.
         let window = (self.analyses.iter())
             .flat_map(|a| a.windows.iter().map(move |r| (a, r)))
             .filter(|&(a, r)| a.reads_on(r) && !self.window_done(r.id))
+            .filter(|(_, r)| self.chain_of(r.id).is_some_and(|c| c.source.is_some()))
             .map(|(_, r)| r.id)
             .max_by_key(|id| id.generation);
         let forward = (self.analyses.iter().rev())
-            .find(|a| a.reads_on(&a.run))
+            .find(|a| a.reads_on(&a.run) && a.has_source())
             .map(|a| a.run.id);
         let next = match (window, forward) {
             (Some(w), Some(_)) if self.window_streak < self.options.window_steps => {
@@ -1127,12 +1137,7 @@ impl Host {
             }
             (None, None) => None,
         };
-        let Some(id) = next else {
-            return Ok(false);
-        };
-        self.read_on(id)?;
-        self.take_due();
-        Ok(true)
+        self.lend(next?)
     }
 
     /// Steps until `stop` holds or nothing can run.
@@ -1162,7 +1167,7 @@ impl Host {
     fn root(&self, a: AnalysisId) -> Result<usize, CheckpointError> {
         let an = self.slot(a);
         match an.input {
-            Input::Wire(_) => Ok(a.index()),
+            Input::Wire { .. } => Ok(a.index()),
             Input::Upstream { .. } => Err(CheckpointError::NotARoot(an.name.clone())),
         }
     }
@@ -1551,10 +1556,11 @@ impl Host {
     ) -> Result<Derived, CheckpointError> {
         let root = a.index();
         let name = self.analyses[root].name.clone();
-        let Input::Wire(source) = &self.analyses[root].input else {
+        let Input::Wire { spare, .. } = &self.analyses[root].input else {
             return Err(CheckpointError::NotARoot(name));
         };
-        let source = source.fork().ok_or(CheckpointError::CannotFork(name))?;
+        let source = spare.as_ref().and_then(|s| s.fork());
+        let source = Some(source.ok_or(CheckpointError::CannotFork(name))?);
         let order = self.below(root);
         let local = provisional.then_some(window.start);
         if kept.is_some_and(|cut| cut.chain != self.chain(root)) {
@@ -1610,11 +1616,16 @@ impl Host {
     /// open in the chain, rather than the chain decoding on until it closes, which for a cJTAG scan
     /// stretch is seconds of input.
     fn window_done(&self, run: RunId) -> bool {
-        let Some(c) = (self.chains.iter()).find(|c| c.id.generation == run.generation) else {
+        let Some(c) = self.chain_of(run) else {
             return false;
         };
         let mut runs = (c.slots.iter()).filter_map(|&x| self.analyses[x].window(run.generation));
         runs.all(|r| r.over() || r.frontier >= c.window.end)
+    }
+
+    /// The window chain `run` is in; None for a forward run, and one of a chain retired.
+    fn chain_of(&self, run: RunId) -> Option<&Chain> {
+        (self.chains.iter()).find(|c| c.id.generation == run.generation)
     }
 
     /// Whether window chain `w` reads no more: none of its runs will emit an item starting
@@ -1717,7 +1728,7 @@ impl Slot {
     fn upstream(&self) -> Option<usize> {
         match &self.input {
             Input::Upstream { index, .. } => Some(*index),
-            Input::Wire(_) => None,
+            Input::Wire { .. } => None,
         }
     }
 
@@ -1738,8 +1749,19 @@ impl Slot {
 
     /// Whether `run`, of this analysis, has input to read on for.
     fn reads_on(&self, run: &Run) -> bool {
-        let wire = matches!(self.input, Input::Wire(_));
+        let wire = matches!(self.input, Input::Wire { .. });
         wire && !run.over() && !run.held
+    }
+
+    /// Whether its forward run's source is here, rather than out with a read.
+    fn has_source(&self) -> bool {
+        matches!(
+            self.input,
+            Input::Wire {
+                source: Some(_),
+                ..
+            }
+        )
     }
 
     /// Its forward run's decoder's state as bytes.

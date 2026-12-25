@@ -2,7 +2,7 @@
 //! to those stacked on it as it comes, so a chain has nothing waiting between two steps.
 
 use super::{
-    AnalysisId, Bound, Host, Input, ReadError, Run, RunId, Slot,
+    AnalysisId, Bound, Host, Input, ReadError, Run, RunId, Slot, Source, SourceError, Window,
     lines::{Fed, Lines},
 };
 use crate::{
@@ -212,6 +212,33 @@ const NAMED_AT_MOST: usize = 1024;
 const PAST: Tick = 1 << 16;
 const PAST_TIME: Time = Time::us(100);
 
+/// A read of a wire run's input, on its own (`Host::next_read`): its source and the window that
+/// fills are here, so making it needs nothing of the host.
+pub struct WireRead {
+    run: RunId,
+    /// Whether the source is a window chain's, which goes with it.
+    windowed: bool,
+    source: Box<dyn Source>,
+    from: Tick,
+    upto: Tick,
+    most: usize,
+    window: Window,
+    made: Option<Result<(), SourceError>>,
+}
+
+impl WireRead {
+    /// The run it's for.
+    pub fn run(&self) -> RunId {
+        self.run
+    }
+
+    /// Makes it: all of a step that waits for the recording.
+    pub fn read(&mut self) {
+        let w = &mut self.window;
+        self.made = Some(self.source.window(self.from, self.upto, self.most, w));
+    }
+}
+
 impl Host {
     /// Where the host stopped analysis `a`'s forward run, and why, where its decoder broke a rule
     /// or is stacked on one that did.
@@ -244,44 +271,86 @@ impl Host {
             .map_or(PAST, |t| t.max(1))
     }
 
-    /// Reads on for wire run `id`, and has it and every run stacked on it take what that gives.
-    pub(super) fn read_on(&mut self, id: RunId) -> Result<(), ReadError> {
-        let Some(r) = self.run_of_mut(id) else {
-            return Ok(());
+    /// The next read of wire run `id`'s input, its source and its window's buffer moved into it.
+    pub(super) fn lend(&mut self, id: RunId) -> Option<WireRead> {
+        let k = (self.chains.iter()).position(|c| c.id.generation == id.generation);
+        let far = k.map(|k| (self.chains[k].window.end, self.reads_past(id.analysis)));
+        let r = self.run_of_mut(id)?;
+        let Some(Hand::Wire(lines)) = &mut r.decoder else {
+            return None;
         };
         r.started = true;
-        let Some(mut hand) = r.decoder.take() else {
-            return Ok(());
-        };
-        let read = match &mut hand {
-            Hand::Wire(lines) => self.read_window(id, lines).map(|()| self.feed(id, lines)),
-            Hand::Items(_) => Ok(()),
-        };
-        if let Some(r) = self.run_of_mut(id) {
-            r.decoder = Some(hand);
-        }
-        read
-    }
-
-    /// Reads the next window of run `id`'s input into `lines`.
-    fn read_window(&mut self, id: RunId, lines: &mut Lines) -> Result<(), ReadError> {
-        let a = id.analysis.index();
         let (from, most) = lines.wants();
-        let chain = (self.chains.iter()).position(|c| c.id.generation == id.generation);
-        let far = chain.map_or(Tick::MAX, |k| {
-            // Twice as far past the window's end each time, for an item that ends far beyond it.
-            let end = self.chains[k].window.end;
-            let past = from.saturating_sub(end).max(self.reads_past(id.analysis));
+        let window = lines.lend();
+        // Twice as far past the window's end each time, for an item that ends far beyond it.
+        let upto = far.map_or(Tick::MAX, |(end, past)| {
+            let past = from.saturating_sub(end).max(past);
             from.max(end).saturating_add(past)
         });
-        let source = match (chain, &mut self.analyses[a].input) {
-            (Some(k), _) => &mut self.chains[k].source,
-            (None, Input::Wire(source)) => source,
-            (None, Input::Upstream { .. }) => return Ok(()),
+        let source = match (k, &mut self.analyses[id.analysis.index()].input) {
+            (Some(k), _) => self.chains[k].source.take(),
+            (None, Input::Wire { source, .. }) => source.take(),
+            (None, Input::Upstream { .. }) => None,
         };
-        lines
-            .read(|w| source.window(from, far, most, w))
-            .map_err(|why| ReadError { run: id, why })
+        Some(WireRead {
+            run: id,
+            windowed: k.is_some(),
+            source: source?,
+            from,
+            upto,
+            most,
+            window,
+            made: None,
+        })
+    }
+
+    /// Takes back a read of this host's, and has its run and every run stacked on it take what it
+    /// gave. Returns whether they did: not where the run was replaced or retired meanwhile, or is
+    /// held, as its id says, for what was read is then of no run. An error is the read's, and the
+    /// next one makes it again.
+    pub fn take(&mut self, read: WireRead) -> Result<bool, ReadError> {
+        let WireRead {
+            run: id,
+            windowed,
+            source,
+            window,
+            made,
+            ..
+        } = read;
+        if windowed {
+            let chain = (self.chains.iter_mut()).find(|c| c.id.generation == id.generation);
+            if let Some(c) = chain {
+                c.source = Some(source);
+            }
+        } else if let Input::Wire { source: slot, .. } =
+            &mut self.analyses[id.analysis.index()].input
+        {
+            *slot = Some(source);
+        }
+        let Some(r) = self.run_of_mut(id) else {
+            return Ok(false);
+        };
+        let held = r.held;
+        let Some(Hand::Wire(mut lines)) = r.decoder.take() else {
+            return Ok(false);
+        };
+        let read = match made {
+            Some(Ok(())) if !held => Ok(true),
+            Some(Err(why)) if !held => Err(ReadError { run: id, why }),
+            _ => Ok(false),
+        };
+        let fed = matches!(read, Ok(true));
+        lines.take(window, fed);
+        if fed {
+            self.feed(id, &mut lines);
+        }
+        if let Some(r) = self.run_of_mut(id) {
+            r.decoder = Some(Hand::Wire(lines));
+        }
+        if fed {
+            self.take_due();
+        }
+        read
     }
 
     /// Has run `id` take what `lines` was given.
