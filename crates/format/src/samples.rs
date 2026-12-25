@@ -135,12 +135,12 @@ pub fn to_planes(section: &[u8], width: usize, out: &mut Vec<u8>) {
     }
 }
 
-/// An empty list with room for `n` items, or an error starting with `decode::CANT_HOLD` where
+/// An empty list with room for `n` items, or an error starting with `error::CANT_HOLD` where
 /// the reader can't allocate it.
 fn room<T>(n: usize) -> Result<Vec<T>, String> {
     let mut v = Vec::new();
     v.try_reserve_exact(n)
-        .map_err(|_| format!("{} {n} samples", crate::decode::CANT_HOLD))?;
+        .map_err(|_| format!("{} {n} samples", crate::error::CANT_HOLD))?;
     Ok(v)
 }
 
@@ -191,7 +191,7 @@ fn from_planes(
 
 /// An analog section's `count` samples in `coding`. A code outside its coding's range is
 /// refused. Where the reader can't allocate the samples, the error starts with
-/// `decode::CANT_HOLD`.
+/// `error::CANT_HOLD`.
 pub fn decode(section: &[u8], count: usize, coding: AnalogCoding) -> Result<Values, String> {
     decode_from(section, count, coding, 0)
 }

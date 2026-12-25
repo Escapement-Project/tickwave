@@ -246,7 +246,7 @@ fn once(line: &str) -> serde_json::Result<()> {
 /// The first key an object in `line` names twice; None for none, or for a line that isn't JSON,
 /// whose parse says so.
 pub fn key_named_twice(line: &str) -> Option<String> {
-    crate::parts::line_object(line).ok().flatten()
+    crate::json::line_object(line).ok().flatten()
 }
 
 fn known_json<T: serde::de::DeserializeOwned>(text: &str, keys: &[&str]) -> serde_json::Result<T> {

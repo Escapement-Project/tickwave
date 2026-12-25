@@ -7,14 +7,16 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::decode::{
-    BlockChannel, DecodeError, Footer, MAX_DECODED, Section, check_break, check_declaration,
-    corrupt, decode_section, edge_in_gap, inflate_limited, level_after, lost_before_start, placed,
+    BlockChannel, Footer, Section, check_break, check_declaration, decode_section, edge_in_gap,
+    level_after, lost_before_start, placed,
 };
+use crate::error::{DecodeError, corrupt};
 use crate::header::{
     BlockRow, ChannelKind, Declaration, DeclaredKind, INLINE_LIST, JSON_SAFE, MAJOR, OverviewRow,
     PREAMBLE_LEN, Preamble, TRAILER_LEN, Trailer,
 };
 use crate::index::{Due, PageHead, Row, Table, TableWriter};
+use crate::inflate::{MAX_DECODED, inflate_limited};
 use crate::mapping::Mapping;
 use crate::model::{Break, Gap, Grid};
 use crate::overview;
@@ -722,7 +724,7 @@ impl Reader {
         };
         Ok(Some(match kind {
             Kind::Declaration => {
-                let scan = crate::parts::key_twice(payload);
+                let scan = crate::json::key_twice(payload);
                 if let Ok(Some(key)) = &scan {
                     return Err(corrupt(format!("the declaration names key {key:?} twice")));
                 }
@@ -1600,7 +1602,7 @@ impl Reader {
         })?;
         let bundled: std::collections::BTreeSet<String> = files
             .values()
-            .filter_map(|text| crate::parts::head_source(text))
+            .filter_map(|text| crate::json::head_source(text))
             .collect();
         if let Some(missing) = self.part_sources.iter().find(|s| !bundled.contains(*s)) {
             return Err(corrupt(format!(
