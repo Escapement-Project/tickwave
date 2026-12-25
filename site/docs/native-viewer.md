@@ -206,7 +206,7 @@ folder…, for a Logic 2 export. You line them up [as on the
 page](converter.md#adding-another-capture), and Save asks where the merged recording should go.
 [What comes along](converter.md#what-comes-along) says what happens to each one's notes.
 
-- **Add a decoder after you've saved.** It works before that too, but it isn't saved with the merge.
+- **A decoder you add before you save** goes into the merged recording. On the page you'd save first.
 - **Edit is off** until you've saved.
 - **Add… is off** for a recording you opened by its address. Download it first.
 
