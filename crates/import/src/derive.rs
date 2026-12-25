@@ -117,6 +117,29 @@ impl Derive {
         }
     }
 
+    /// The channels it's worked out from.
+    pub fn operands(&self) -> &[String] {
+        match &self.rule {
+            Rule::Sensor { from, .. } => std::slice::from_ref(from),
+            Rule::Power { from } | Rule::Difference { from } => from,
+        }
+    }
+
+    /// The same channel named `name`, each it's worked out from by the name `of` gives it.
+    pub fn renamed(&self, name: &str, of: impl Fn(&str) -> String) -> Self {
+        let mut rule = self.rule.clone();
+        match &mut rule {
+            Rule::Sensor { from, .. } => *from = of(from),
+            Rule::Power { from } | Rule::Difference { from } => {
+                *from = from.each_ref().map(|c| of(c));
+            }
+        }
+        Self {
+            name: name.to_owned(),
+            rule,
+        }
+    }
+
     fn refused(&self, why: impl Into<String>) -> Error {
         Error {
             name: self.name.clone(),

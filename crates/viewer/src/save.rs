@@ -18,6 +18,7 @@ use escapement_tickwave_format::edit::{self, Op};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::{Capture as Captured, Described};
 use escapement_tickwave_import::convert::{Error, Keep, Settings};
+use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::merge;
 use escapement_tickwave_import::saleae::SampleRate;
 
@@ -59,12 +60,14 @@ pub struct Chosen {
     /// Where there are keeps, the `begin_s` of the first conversion, whose axis the view shows and
     /// their times are on.
     pub keeps_begin_s: Option<f64>,
+    /// The channels to work out from the others, each by its name as typed.
+    pub derived: Vec<Derive>,
 }
 
 impl Chosen {
-    /// As the first conversion took the capture `described` offered: every channel under its own
-    /// name, the converter's defaults.
-    pub fn first(described: &Described) -> Self {
+    /// The capture `described` offered as it is: every channel under its own name, the converter's
+    /// defaults.
+    pub fn plain(described: &Described) -> Self {
         let defaults = Settings::default();
         Self {
             channels: (described.channels.iter())
@@ -79,6 +82,7 @@ impl Chosen {
             offsets: Vec::new(),
             keeps: Vec::new(),
             keeps_begin_s: None,
+            derived: Vec::new(),
         }
     }
 
@@ -92,7 +96,7 @@ impl Chosen {
             offsets: self.offsets.clone(),
             keeps: self.keeps.clone(),
             keeps_begin_s: self.keeps_begin_s,
-            derived: Vec::new(),
+            derived: self.derived.clone(),
         }
     }
 }
