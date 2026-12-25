@@ -788,6 +788,9 @@ long, and the file's size. No command's lines have the time, `INFO` and the prog
 and a line that warns starts with "Warning:". `-v` or `--verbose` puts them back, and adds the
 blocks, the content id and how long it took. Standard output is as it was.
 
+Long digital channels read faster. A clock's edges take about a quarter less time in the native
+viewer and on the command line, and about a third less on a page.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a
