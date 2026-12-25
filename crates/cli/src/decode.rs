@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use tracing::{info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use crate::recording::read_footer;
+use crate::input::Data;
 use crate::{DecodeArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
@@ -67,14 +67,17 @@ pub fn run(args: DecodeArgs) -> Result<()> {
     let registry = escapement_tickwave_decoders::recipe::registry();
     let options = escapement_tickwave_decode::record::Options::default();
     if record {
+        let why = "a decode record is written into a recording";
+        crate::input::needs_recording(&recording, why)?;
         return record::write(&registry, &recording, output.as_deref(), tables, options);
     }
     if check {
+        let why = "--check checks the decode record a recording holds";
+        crate::input::needs_recording(&recording, why)?;
         return record::check(&registry, &recording, tables, full, options);
     }
-    let (mut file, _, footer) = read_footer(&recording)?;
+    let (mut file, _, footer) = crate::input::open(&recording)?;
     let recipe = record::recipe_of(&recording, &mut file, &footer, tables)?;
-    drop(file);
     let asked = Asked {
         kinds,
         from,
@@ -86,10 +89,10 @@ pub fn run(args: DecodeArgs) -> Result<()> {
         && let Some(w) = tracing_indicatif::writer::get_indicatif_stdout_writer()
     {
         let mut out = std::io::BufWriter::with_capacity(1 << 16, w);
-        decode(&registry, &recording, recipe, &asked, &mut out)
+        decode(&registry, &recording, file, recipe, &asked, &mut out)
     } else {
         let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
-        decode(&registry, &recording, recipe, &asked, &mut out)
+        decode(&registry, &recording, file, recipe, &asked, &mut out)
     }
 }
 
@@ -241,19 +244,19 @@ struct Asking<'a> {
     wanted: &'a BTreeMap<String, Vec<String>>,
 }
 
-/// Runs `recipe`'s analyses over the recording at `path` through `registry`, writing the items
-/// `asked` names to `out`. Where a label written out reads a field of an item it links to,
-/// a first pass keeps the items labels read, so the second writes every line whole in the order
-/// the items close. Where a decoder broke a rule and left some of them out, it writes what there
-/// is, then says so and fails.
+/// Runs `recipe`'s analyses over the recording at `path`, open as `file`, through `registry`,
+/// writing the items `asked` names to `out`. Where a label written out reads a field of an item it
+/// links to, a first pass keeps the items labels read, so the second writes every line whole in the
+/// order the items close. Where a decoder broke a rule and left some of them out, it writes what
+/// there is, then says so and fails.
 pub fn decode(
     registry: &Registry,
     path: &Path,
+    file: Data,
     mut recipe: Recipe,
     asked: &Asked,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
     let rec = Arc::new(
         Recording::open(Arc::new(file), Cache::new(CACHE))
             .with_context(|| format!("reading {}", path.display()))?,
@@ -909,7 +912,8 @@ inputs = { line = "line" }
                     ..Asked::default()
                 };
                 let mut out = vec![];
-                decode(&registry(), &path, recipe(RECIPE), &a, &mut out).unwrap();
+                let (file, ..) = crate::input::open(&path).unwrap();
+                decode(&registry(), &path, file, recipe(RECIPE), &a, &mut out).unwrap();
                 String::from_utf8(out).unwrap()
             };
             let (start, end) = (origin + 1010, origin + 3000);
@@ -1012,7 +1016,16 @@ inputs = { line = "line" }
                 ..Asked::default()
             };
             let mut out = vec![];
-            decode(&groups_registry(), &path, recipe(GROUPS), &a, &mut out).unwrap();
+            let (file, ..) = crate::input::open(&path).unwrap();
+            decode(
+                &groups_registry(),
+                &path,
+                file,
+                recipe(GROUPS),
+                &a,
+                &mut out,
+            )
+            .unwrap();
             (String::from_utf8(out).unwrap().lines())
                 .map(|l| {
                     let v: serde_json::Value = serde_json::from_str(l).unwrap();

@@ -9,6 +9,7 @@ mod check;
 mod convert;
 mod decode;
 mod info;
+mod input;
 mod merge;
 mod open;
 mod output;
@@ -69,8 +70,10 @@ enum Command {
         #[command(subcommand)]
         from: Source,
     },
-    /// Describe a recording.
+    /// Describe a recording, or a capture as the recording it converts to.
     Info {
+        /// The recording, or a capture: a sigrok session, a VCD file or the folder of a Saleae
+        /// export. A capture is converted in memory, and nothing is written.
         file: PathBuf,
         /// Print the header and the block statistics as JSON.
         #[arg(long)]
@@ -258,6 +261,8 @@ struct MergeArgs {
 
 #[derive(Args)]
 struct DecodeArgs {
+    /// The recording, or a capture: a sigrok session, a VCD file or the folder of a Saleae
+    /// export. A capture is converted in memory, and nothing is written.
     recording: PathBuf,
     /// A recipe: a TOML file of `[[decode]]` tables, each naming a decoder and the channels or
     /// the analysis it reads. Without it or --sidecar, the tables of the sidecar bundled in the

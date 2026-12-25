@@ -10,20 +10,18 @@ use escapement_tickwave_format::header::{AnalogCoding, ChannelKind, Derived, Exa
 use escapement_tickwave_format::model::{Break, Gap};
 use escapement_tickwave_format::samples::coding_name;
 use escapement_tickwave_import::drift;
-use escapement_tickwave_import::input::map;
 
-use crate::recording::read_footer;
 use crate::words::{describe_drift, origins, seconds};
 
 /// Describes the recording at `file` on standard output.
 pub fn run(file: &Path, json: bool, drift: bool) -> Result<()> {
-    let (_, len, head) = read_footer(file)?;
+    let (data, len, head) = crate::input::open(file)?;
     write_info(
         &mut std::io::stdout().lock(),
         head,
         len,
         json,
-        &*map(file)?,
+        &*data.input(file)?,
         drift,
     )
 }

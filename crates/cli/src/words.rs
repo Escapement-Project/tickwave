@@ -7,6 +7,16 @@ use tracing::{info, warn};
 
 use crate::TARGET;
 
+/// `word` as a line to copy holds it: in quotes where a shell would split or change it.
+pub fn quoted(word: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "_-./:=,+@%".contains(c);
+    match word {
+        w if !w.is_empty() && w.chars().all(plain) => w.to_owned(),
+        w if cfg!(windows) => format!("\"{}\"", w.replace('"', "\"\"")),
+        w => format!("'{}'", w.replace('\'', r"'\''")),
+    }
+}
+
 /// Every channel's blocks.
 pub fn blocks(h: &Header) -> u64 {
     h.channels.iter().map(|c| c.blocks).sum()

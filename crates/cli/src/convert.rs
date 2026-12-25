@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result};
+use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::model::RateOrigin;
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{self, Settings};
@@ -70,9 +71,20 @@ pub fn run(from: Source) -> Result<()> {
     }
 }
 
-fn report_skipped(skipped: &[Skipped]) {
+pub fn report_skipped(skipped: &[Skipped]) {
     for s in skipped {
         warn!(target: TARGET, "left out {}: {}", s.name, s.reason);
+    }
+}
+
+/// Says the sample rate a conversion inferred, where the source records none.
+pub fn report_rate(header: &Header) {
+    if header.sources[0].rate == Some(RateOrigin::Inferred) {
+        info!(
+            target: TARGET,
+            "sample rate {} Hz, inferred from the edges",
+            header.timebase.num()
+        );
     }
 }
 
@@ -125,13 +137,7 @@ pub fn convert(
             e => e.into(),
         })
     })?;
-    if converted.header.sources[0].rate == Some(RateOrigin::Inferred) {
-        info!(
-            target: TARGET,
-            "sample rate {} Hz, inferred from the edges",
-            converted.header.timebase.num()
-        );
-    }
+    report_rate(&converted.header);
     for (name, bits) in &converted.codes {
         match bits {
             Some(bits) => info!(target: TARGET, "{name}: {bits}-bit codes"),

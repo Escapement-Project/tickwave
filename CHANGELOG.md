@@ -103,6 +103,10 @@ you click in a find or a span stays where it is, where the native viewer moved i
 the List. For Rust hosts, `present::find` has the rule, and `Running::find_matches` looks through a
 decode with it.
 
+`tickwave info`, `decode` and `render` take a capture without converting it first: a sigrok session, a
+VCD file or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps
+the recording. For Rust hosts, `Capture::at` in the import crate tells what a file or folder holds.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 

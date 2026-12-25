@@ -19,6 +19,9 @@ That's the repository's synthetic recording of three supply rails and a load,
 `web/fixtures/overlaid.tickwave`, drawn with the sidecar beside it. The figures on this page are
 `tickwave render`'s own PNGs, taken at the page's width by day and by night.
 
+It draws a capture too, such as a sigrok session, converted in memory for the figure
+([Describing a recording](converter.md#describing-a-recording)).
+
 It draws by the viewer's own rules, so a figure shows what a reader sees when they open the
 recording at that window. The rest of the viewer stays out: there's no pointer,
 toolbar or panel in a figure. A figure is also shorter than a view, which holds room so that nothing

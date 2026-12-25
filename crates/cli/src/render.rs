@@ -233,7 +233,7 @@ enum Window {
 /// has none, as `id` is an alias of a decoded item or a citation, which the render's decode finds.
 fn annotation_of(
     path: &Path,
-    file: &mut std::fs::File,
+    file: &mut crate::input::Data,
     footer: &Footer,
     sidecar: Option<(&Path, &SidecarFiles)>,
     id: &str,
@@ -338,7 +338,7 @@ impl Folds {
 /// one; where it is left out, its problems, printed, fail.
 fn table_of(
     path: &Path,
-    file: &mut std::fs::File,
+    file: &mut crate::input::Data,
     footer: &Footer,
     sidecar: Option<(&Path, &SidecarFiles)>,
     rec: &Recording,
@@ -462,7 +462,7 @@ pub fn run(registry: &Registry, asked: RenderArgs) -> Result<()> {
     if let Some(output) = &asked.output {
         check_output(output, [Some(path), asked.sidecar.as_ref()])?;
     }
-    let (mut file, _, footer) = crate::recording::read_footer(path)?;
+    let (mut file, _, footer) = crate::input::open(path)?;
     let sidecar = match &asked.sidecar {
         Some(s) => {
             let files = crate::sidecar::read_sidecar(s)?;

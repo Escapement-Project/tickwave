@@ -45,7 +45,7 @@ pub enum Tables<'a> {
 }
 
 /// Reads `len` bytes of `file` from `at`.
-pub fn fetch(file: &mut fs::File) -> impl FnMut(u64, u32) -> Result<Vec<u8>> + '_ {
+pub fn fetch(file: &mut (impl Read + Seek)) -> impl FnMut(u64, u32) -> Result<Vec<u8>> + '_ {
     |at, len| {
         let mut bytes = vec![0; len as usize];
         file.seek(SeekFrom::Start(at))?;
@@ -60,7 +60,7 @@ pub fn fetch(file: &mut fs::File) -> impl FnMut(u64, u32) -> Result<Vec<u8>> + '
 /// the file the sidecar was bundled from.
 pub fn recipe_of(
     path: &Path,
-    file: &mut fs::File,
+    file: &mut (impl Read + Seek),
     footer: &Footer,
     tables: Tables<'_>,
 ) -> Result<Recipe> {
@@ -97,7 +97,7 @@ pub fn recipe_of(
 /// first, and the name its problems are reported under; None where it bundles none.
 pub fn bundled(
     path: &Path,
-    file: &mut fs::File,
+    file: &mut (impl Read + Seek),
     footer: &Footer,
 ) -> Result<Option<(PathBuf, SidecarFiles)>> {
     let sidecar = footer.read_sidecar(fetch(file))?;
@@ -126,7 +126,7 @@ pub fn bundled_name(path: &Path, hand: &str) -> PathBuf {
 /// `sidecar::say_later` of the sidecar bundled in the recording at `path`, for a command that reads
 /// of it only what it shows. A generator's lines are read only where its first line names a later
 /// version. A bundle that doesn't read is for what reads it to report.
-pub fn say_later(path: &Path, file: &mut fs::File, footer: &Footer) {
+pub fn say_later(path: &Path, file: &mut (impl Read + Seek), footer: &Footer) {
     let Ok(Some(heads)) = footer.read_bundle(fetch(file)) else {
         return;
     };

@@ -90,6 +90,12 @@ fn read_with(data: Arc<[u8]>, file_name: &str, scan: fn(usize) -> Scan) -> Resul
     })
 }
 
+/// Whether `zip` holds what every session does.
+pub(crate) fn is_session(zip: &rc_zip::parse::Archive) -> bool {
+    let holds = |name| zip.entries().any(|e| e.name == name);
+    holds("version") && holds("metadata")
+}
+
 /// A session file read through and checked once. It holds the archive, which every channel of
 /// every recording it gives decompresses again.
 pub struct Session {

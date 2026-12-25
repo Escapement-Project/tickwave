@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_format::annotations::{self, Included};
 use escapement_tickwave_format::header::Header;
+use escapement_tickwave_import::capture::Capture;
 use tracing::warn;
 
 use crate::{TARGET, record};
@@ -122,9 +123,12 @@ pub fn resolve_files(
     files: &SidecarFiles,
 ) -> Result<annotations::Checked, Vec<String>> {
     let included = included(files);
-    let file_name = recording
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned());
+    // A capture's sidecar names the recording it converts to.
+    let kept = match Capture::at(recording) {
+        Ok(_) => crate::input::kept_as(recording),
+        Err(_) => recording.to_owned(),
+    };
+    let file_name = kept.file_name().map(|n| n.to_string_lossy().into_owned());
     annotations::resolve(&files[0].1, &included, header, file_name.as_deref())
 }
 

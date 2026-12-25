@@ -142,7 +142,8 @@ fn recording(origin: i64) -> (tempfile::TempDir, PathBuf) {
 fn decoded(path: &Path, tables: &str, asked: &Asked) -> (Vec<String>, Result<()>) {
     let mut out = vec![];
     let recipe = Recipe::parse(tables).unwrap();
-    let ended = decode(&registry::<true>(), path, recipe, asked, &mut out);
+    let (file, ..) = crate::input::open(path).unwrap();
+    let ended = decode(&registry::<true>(), path, file, recipe, asked, &mut out);
     let out = String::from_utf8(out).unwrap();
     (out.lines().map(str::to_owned).collect(), ended)
 }
