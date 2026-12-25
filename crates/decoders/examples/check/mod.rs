@@ -535,7 +535,6 @@ pub fn report(
         capture / seconds,
         peak_rss_kb() / 1024
     );
-    println!("largest batch: {} items", h.stats().peak_batch);
 }
 
 /// Items counted by a key made of each and how it closed.

@@ -4,7 +4,7 @@
 
 use crate::{
     Binding, TickLength,
-    host::{Observed, Source, SourceError, Window},
+    host::{Source, SourceError, Window},
     output::Tick,
 };
 use escapement_tickwave_view::{
@@ -214,7 +214,13 @@ impl Source for WireSource {
         })
     }
 
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         let rec = &*self.recording;
         let keep = self.keep;
         let merge = match &mut self.merge {
@@ -234,13 +240,12 @@ impl Source for WireSource {
         };
         // Nothing after the first channel's end: the analysis's input ends there.
         let limit = self.end.map_or(upto, |e| upto.min(e.saturating_add(1)));
-        let mut w = Window::new(from, upto);
-        for (p, &port) in self.numbers.iter().enumerate().take(merge.ports()) {
-            let level = merge.level(p);
-            w.events.push(Observed::Start { port, level });
-        }
+        // The merge has only the ports with a channel, in their order.
+        let mut merged = 0..;
+        let level = |c: &Option<usize>| c.and_then(|_| merge.level(merged.next()?));
+        w.begin(upto, self.ports.iter().map(level));
         self.groups.clear();
-        // A group is a tick's observations.
+        // A group is what happens at a tick.
         let budget = Budget {
             items: most.max(1),
             block_bytes: u32::MAX,
@@ -257,16 +262,12 @@ impl Source for WireSource {
                 let Some(&port) = self.numbers.get(p) else {
                     continue;
                 };
-                w.events.push(match seen {
-                    Seen::Edge(e) => Observed::Edge {
-                        at,
-                        port,
-                        level: e.level,
-                    },
-                    Seen::Known { level, .. } => Observed::Known { at, port, level },
-                    Seen::Unknown { .. } => Observed::Unknown { at, port },
-                    _ => continue,
-                });
+                match seen {
+                    Seen::Edge(e) => w.change(at, port, e.level),
+                    Seen::Known { level, .. } => w.found(at, port, level),
+                    Seen::Unknown { .. } => w.lost(at, port),
+                    _ => {}
+                }
             }
         }
         // Past the budget, or a live recording settled short of the window: the window ends
@@ -276,6 +277,6 @@ impl Source for WireSource {
         }
         self.at = w.upto;
         w.end = self.end.filter(|&e| e < w.upto);
-        Ok(w)
+        Ok(())
     }
 }

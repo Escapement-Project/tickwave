@@ -17,6 +17,12 @@ channels by index in the order they draw, then set the rest:
   a channel reads are decided at it.
 - `scale`: device pixels a CSS px, 2 unless set, at least a quarter. A trace is read and drawn a
   column a device pixel, and a PNG has a pixel for each.
+- `paper`: a width in mm and device pixels an inch, in place of `width` and `scale`. A CSS px is
+  then 1/96 inch, so a name is set at 9 pt and an axis label at 8.25 pt whatever the width. The SVG
+  gives its size in mm, and the PNG its pixels an inch.
+- `background`: what to draw on, `Background::Surface`, the page's, unless set. On a
+  `Background::Colour` the figure has one face, the one whose ink stands out more on it, and on
+  `Background::Transparent` what it lies on shows through.
 - `oversample`: how finely each channel is read, as `Recording::render_columns` reads it,
   `Oversample::default()` unless set.
 - `series`: a page's series the trace takes its colour from, as a view's `series` attribute names
@@ -28,28 +34,35 @@ channels by index in the order they draw, then set the rest:
 - `decoders`: the registry the recording's `[[decode]]` tables bind through. The decode then runs
   to the recording's end, from its decode record where that's current, and its tracks draw under
   the rows with nothing provisional in them. Without it, no track draws.
-- `inset`: an annotation's span and ids, which draws the lane of notes an inset draws in place of
-  a view's: one sub-lane, of the annotations that lie inside the span.
+- `annotation`: the annotation the figure is of, by its id and span. The notes drawn are its own and
+  those of the annotations that lie inside it, in place of all a view would show.
 
 The channels take rows in the ask's order, but each overlay drawn takes one row, at the place of
 the earliest of its channels the ask shows (`overlay::rows`). An analog row's marks never carry a
-digit finer than its channel's resolution, as the view crate's `scale` gives them. The lane of
-notes shows over the rows where the recording has annotations or a decode's aliases of decoded
-items, and a channel this version can't read keeps its row and says so.
+digit finer than its channel's resolution, as the view crate's `scale` gives them. A channel this
+version can't read keeps its row and says so.
+
+A view holds room so that nothing moves as its reader pans, and a figure, being still, doesn't. A
+note, an annotation or a decode's alias of a decoded item, lies over the first row that shows a
+channel it's about, in as few sub-lanes as give each note there the label a view's three would. A
+decoded row takes the lanes its items use, and one with nothing in the window the height of its
+name. The names column takes what its rows need, up to two fifths of the width, where a view's stops
+at 30 %. An overlaid row without room for its key's names beside its marks draws no line samples
+beside the marks.
 
 `progress` is told, for each channel by its place in the ask, the edges or samples read so far and
 how many its window holds, while the channel is read from them. Setting the cancel flag stops the
 read, and `render` gives `Error::View` with the view crate's `Cancelled`.
 
 `Ask::fold` asks for a persistence view in place of a window and its channels (ANNOTATIONS.md,
-"Persistence"): a table `Recording::persistences` gives, its whole `around` over the width, its
-rows laid out as a view lays them out, with a line of the key over them for each anchor. Of the
-rest, `width`, `scale`, `series` and `decoders` apply. The fold runs to its end before anything is
-drawn, a decode's walk feeding it where the table needs decoded items, and `progress` is told each
-anchor's occurrences folded and how many there are, 0 until that's known. Each trace's shade is an
-item of its own, a raster of opacities in the trace's colour. `Scene::svg` writes it as a rect
-under a mask, an embedded PNG, so an SVG of a fold needs the `png` feature, and without it is
-refused with `Error::Persistence`.
+"Persistence"): a table `Recording::persistences` gives, its whole `around` over the width, its rows
+laid out as a view lays them out, with a line of the key over them for each anchor. Of the rest,
+`width`, `scale`, `paper`, `background`, `series` and `decoders` apply. The fold runs to its end
+before anything is drawn, a decode's walk feeding it where the table needs decoded items, and
+`progress` is told each anchor's occurrences folded and how many there are, 0 until that's known.
+Each trace's shade is an item of its own, a raster of opacities in the trace's colour. `Scene::svg`
+writes it as a rect under a mask, an embedded PNG, so an SVG of a fold needs the `png` feature, and
+without it is refused with `Error::Persistence`.
 
 `render_with` draws from a `Decode` the caller binds instead of the one `decoders` binds, for a
 caller that needs the decode before it asks, as `tickwave render --annotation` finds a decoded
@@ -65,19 +78,21 @@ bound over another recording, even one of the same file, is refused with `Error:
 A `Scene` is a list of rects, stroked paths and text in device pixels, each in a colour and an
 opacity, some under a clip. Both writers take the same list, so a PNG shows what its SVG shows.
 
-`Scene::svg` writes an SVG that stands alone, shown at the scene's size in CSS px, its coordinates
-device pixels. Each colour is one of the design system's roles, written as the page's token with
-the role's value from `site/tokens.css` after it: `var(--ink-2, …)`. Those values are the day's,
-and the night's under `prefers-color-scheme: dark`. So the image follows its reader's day or night,
-and set inline in a page of the project it takes that page's tokens. A trace's series colour falls
-back the same way, on the series' value in `site/tokens.css`, and on the trace's own colour where
-that names no such series. None of the roles it draws with is one the reader's contrast setting
-changes.
+`Scene::svg` writes an SVG that stands alone, shown at the scene's size in CSS px, or in mm for one
+on paper, its coordinates device pixels. Each colour is one of the design system's roles, written as
+the page's token with the role's value from `site/tokens.css` after it: `var(--ink-2, …)`. Those
+values are the day's, and the night's under `prefers-color-scheme: dark`. So the image follows its
+reader's day or night, and set inline in a page of the project it takes that page's tokens. A
+trace's series colour falls back the same way, on the series' value in `site/tokens.css`, and on the
+trace's own colour where that names no such series. None of the roles it draws with is one the
+reader's contrast setting changes. A program that reads no `var()`, such as Inkscape, draws it in
+the day's values, which come first, without tokens. On a `Background::Colour`, a scene's colours are
+one face's, with no tokens and nothing for the night.
 
 `Scene::png`, with the `png` feature, on by default, writes a PNG of one face, `Colours::Day` or
-`Colours::Night`: a pixel for each device pixel, in the colours the SVG falls back on for that
-face, as a page that sets none of the tokens shows it. tiny-skia draws it and the png crate writes
-it, three bytes a pixel where every pixel is opaque.
+`Colours::Night`, or the one a `Background::Colour` takes: a pixel for each device pixel, in the
+colours the SVG falls back on for that face, as a page that sets none of the tokens shows it.
+tiny-skia draws it and the png crate writes it, three bytes a pixel where every pixel is opaque.
 
 ## Text and fonts
 

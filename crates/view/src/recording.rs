@@ -2436,6 +2436,21 @@ impl Recording {
         }
     }
 
+    /// Whether there is an annotation to show, an alias of a decoded item among them: what a view
+    /// takes room for its notes by. Unlike `has_markers`, it is false for a bundle with none in it,
+    /// as a recorder leaves that writes its notes' file before it has any. It reads the bundle
+    /// where the file has no annotation parts, and one that doesn't resolve counts as annotated.
+    pub fn annotated(&self) -> bool {
+        let parts = (self.finished()).and_then(|f| f.footer().header.annotation_parts);
+        if self.bundled == Some(true) && parts.is_some_and(|n| n > 0) {
+            return true;
+        }
+        match self.read_markers() {
+            Ok(m) => !m.list.is_empty() || !m.decoded.is_empty(),
+            Err(_) => self.has_markers(),
+        }
+    }
+
     /// Every marker, a finished file's read from its bundle and parts the first time; moved,
     /// each on one moved channel moved with it.
     pub(crate) fn read_markers(&self) -> Result<&Markers, Error> {

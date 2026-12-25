@@ -321,9 +321,8 @@ struct RenderArgs {
     /// side, or for a point, the larger of 1,000 ticks and a two-thousandth of the recording
     /// either side. Give an annotation's ID, or a decoded item's citation, such as
     /// swd/transfer/377095057, which the recording's decode record finds where it is current
-    /// and a decode from the start finds where it isn't. The lane of notes is the inset's: one
-    /// row, of the annotations that lie inside this one's span, and none for a point or where
-    /// none does.
+    /// and a decode from the start finds where it isn't. The figure draws the annotation's own
+    /// label over its span, and the annotations that lie inside that span, and no others.
     #[arg(long, value_name = "ID")]
     annotation: Option<String>,
     /// A sidecar's hand-written TOML file to draw the recording with, in place of the one it
@@ -337,10 +336,11 @@ struct RenderArgs {
     /// channels don't choose them, as they don't choose an inset's.
     #[arg(long = "channel", value_name = "NAME")]
     channels: Vec<String>,
-    /// The width the image is shown at, in CSS px. Names, axis labels and how crowded a channel
-    /// reads are decided at it.
-    #[arg(long, default_value_t = 960.0)]
-    width: f64,
+    /// The width the image is shown at: in CSS px, such as 720, or on paper in millimetres, such
+    /// as 85mm. Names, axis labels and how crowded a channel reads are decided at it. On paper a
+    /// name is set at 9 pt and an axis label at 8.25 pt, whatever the width.
+    #[arg(long, value_name = "PX|MMmm", default_value = "960", value_parser = render::parse_width)]
+    width: render::Width,
     /// Draw each channel in a row of its own, though the recording's sidecar overlays some of
     /// them in one.
     #[arg(long)]
@@ -351,10 +351,16 @@ struct RenderArgs {
     /// takes.
     #[arg(long, value_enum, default_value = "whole")]
     values: render::Values,
-    /// Device pixels a CSS px, at least 0.25. A trace is read and drawn a column a device
-    /// pixel, and a PNG has a pixel for each.
-    #[arg(long, default_value_t = 2.0)]
-    scale: f64,
+    /// Device pixels a CSS px, at least 0.25, 2 unless given: how finely a --width in CSS px
+    /// is drawn. A trace is read and drawn a column a device pixel, and a PNG has a pixel for
+    /// each.
+    #[arg(long)]
+    scale: Option<f64>,
+    /// Device pixels an inch, at least 24, 300 unless given: how finely a --width in
+    /// millimetres is drawn, as --scale says it of one in CSS px. The PNG carries it, so a
+    /// program that places the image takes its size, and an SVG gives its size in mm.
+    #[arg(long)]
+    dpi: Option<f64>,
     /// How finely a channel is read. One whose window holds at most 64 × K edges or samples a
     /// device pixel is read from every one of them, and a busier one from the coarsest
     /// overview level with at least K buckets a device pixel. A K of 1 reads as a viewer does.
@@ -370,6 +376,14 @@ struct RenderArgs {
     /// takes no --face: it carries both, and follows its reader's.
     #[arg(long, value_enum)]
     face: Option<render::Face>,
+    /// What to draw on, for paper or a slide: white, a colour as '#rrggbb', in quotes, as a
+    /// shell takes a bare # for a comment, or none, so that what the figure lies on shows
+    /// through. On a colour the ink is day's or night's, the one that reads on it, so a colour
+    /// takes no --face, and an SVG looks the same to every reader. With none, a PNG takes the ink
+    /// of --face, and an SVG follows its reader's. Without this, the colour of the design system's
+    /// pages.
+    #[arg(long, value_name = "COLOUR|none", value_parser = render::parse_background)]
+    background: Option<escapement_tickwave_render::Background>,
     /// The file to write, whole once the image is drawn; standard output without it.
     #[arg(short, long)]
     output: Option<PathBuf>,
@@ -538,13 +552,15 @@ enum Source {
         #[command(flatten)]
         and_open: AndOpen,
     },
-    /// A value change dump (`.vcd`). One-bit signals only; the rest are listed as skipped.
+    /// A value change dump (`.vcd`). A bus goes in as a channel for each bit, and a level that
+    /// is neither 0 nor 1 as unknown. Real signals are listed as skipped.
     Vcd {
         file: PathBuf,
         #[arg(short, long)]
         output: PathBuf,
-        /// A signal to take, as `<scope path>=<name>`, such as `top.dut.clk=CLK`. Without any,
-        /// every one-bit signal goes in under its scope path.
+        /// A signal to take, as `<scope path>=<name>`, such as `top.dut.clk=CLK`, or
+        /// `top.dut.data[3]=D3` for a bit of a bus. Without any, every signal goes in under its
+        /// scope path.
         #[arg(long = "channel", value_name = "PATH=NAME", value_parser = named)]
         channels: Vec<(String, String)>,
         #[command(flatten)]

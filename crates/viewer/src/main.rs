@@ -24,6 +24,7 @@ mod pairs;
 mod picture;
 mod save;
 mod settings;
+mod setup;
 mod sidecar;
 mod source;
 mod spool;
@@ -64,6 +65,10 @@ const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
 /// The most the empty window's words and errors take across.
 const EMPTY_WIDTH: f32 = 560.0;
+/// What Use the setup of a recording… does, and when it does nothing.
+const SETUP: &str =
+    "Take the channels' names and order, and the decoders, of a recording you saved";
+const NO_SETUP: &str = "A capture you've just opened takes one, before you save it";
 /// What the empty window says opens: the Open page's words.
 const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
                     .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
@@ -230,6 +235,8 @@ enum Dialog {
     },
     /// Where Save writes the shaped capture.
     Save(Pending<Option<PathBuf>>),
+    /// A recording whose setup the capture shaped takes.
+    Setup(Pending<Option<PathBuf>>),
     /// Files to add to merge with the recording shown.
     Add(Pending<Option<Vec<PathBuf>>>),
     /// A folder whose own files to add.
@@ -309,6 +316,7 @@ impl Dialog {
             | Dialog::Annotations { picked, .. }
             | Dialog::Export { picked, .. }
             | Dialog::Repair { picked, .. }
+            | Dialog::Setup(picked)
             | Dialog::Save(picked) => one(picked),
         }
     }
@@ -961,6 +969,16 @@ impl App {
         self.open_source(ctx, member.source, member.hand, OpenAt::default());
     }
 
+    /// A recording whose channels' names and order and decoders the capture shaped takes.
+    fn pick_setup(&mut self, ctx: &Context, frame: &eframe::Frame) {
+        let dialog = AsyncFileDialog::new()
+            .set_parent(frame)
+            .set_title("Use the setup of a recording for this capture")
+            .add_filter("tickwave recording", &["tickwave"]);
+        let picked = picker::pick_file(ctx, self.folder(dialog));
+        self.ask(picked.map(Dialog::Setup));
+    }
+
     fn pick_annotations(&mut self, ctx: &Context, frame: &eframe::Frame) {
         let Some(capture) = self.capture.as_ref().map(|capture| capture.source.clone()) else {
             return;
@@ -1043,6 +1061,11 @@ impl App {
             Dialog::Export { contents, .. } => self.export(ctx, path, contents),
             Dialog::Repair { from, .. } => self.repair(ctx, from, path),
             Dialog::Save(_) => self.start_save(ctx, path),
+            Dialog::Setup(_) => {
+                if let Some(capture) = &mut self.capture {
+                    capture.read_setup(ctx, path);
+                }
+            }
         }
     }
 
@@ -1401,6 +1424,14 @@ impl App {
                                 let address =
                                     egui::Button::new("Open an address…").shortcut_text(key);
                                 pressed.address = menu_item(ui, true, address);
+                                ui.separator();
+                                let shaped = matches!(self.shown(), Shown::Capture);
+                                let setup = |ui: &mut egui::Ui| {
+                                    ui.button("Use the setup of a recording…")
+                                        .on_hover_text(SETUP)
+                                        .on_disabled_hover_text(NO_SETUP)
+                                };
+                                pressed.setup = menu_item(ui, shaped, setup);
                             })
                             .response
                             .on_hover_text("More ways to open");
@@ -1632,6 +1663,8 @@ struct Pressed {
     /// Open an address…, or its key.
     address: bool,
     annotations: bool,
+    /// Use the setup of a recording….
+    setup: bool,
     /// Add…, and its ▾'s Add an export's folder….
     add: bool,
     add_folder: bool,
@@ -1851,6 +1884,9 @@ impl eframe::App for App {
         self.poll_repair(ctx);
         self.poll_unzip(ctx);
         self.poll_save(ctx);
+        if let Some(capture) = &mut self.capture {
+            capture.poll_setup(ctx);
+        }
         // One that opens while an ask waits keeps until it is answered: the ask is about the
         // capture shown.
         let landed = match self.leaving {
@@ -1938,6 +1974,9 @@ impl eframe::App for App {
         }
         if pressed.address && idle {
             self.address = Some(AddressForm::default());
+        }
+        if pressed.setup && idle {
+            self.pick_setup(&ctx, frame);
         }
         match bar {
             Some(BarPressed::Save) if self.dialog.is_none() => self.save_capture(&ctx, frame),
@@ -4042,5 +4081,6 @@ mod tests {
     mod deriving;
     mod merging;
     mod saving;
+    mod setup;
     mod shaping;
 }

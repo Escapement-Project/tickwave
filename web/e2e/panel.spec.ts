@@ -439,21 +439,23 @@ test("the tabs are a tablist the arrows move along; Tab reaches it after the plo
   await expect(view.locator(".panel .note")).toHaveText("No analysis here reads as text.");
 });
 
-test("in List, up and down move along the rows and Enter selects one, the plot moving to it, keeping its span, where it is off screen", async ({ page }) => {
-  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
+test("in List, up and down move along the rows and Enter selects one, the plot moving to it, keeping its span, where the window cuts it", async ({ page }) => {
+  // It ends inside the second transfer.
+  const cut = { start: READ.start, end: 377_250_000 };
+  const view = await open(page, `src=${RECORD}&window=${cut.start}%20${cut.end}`);
   await clickTrack(page, view, 377_120_000);
   await view.locator("[role=tab]", { hasText: "List" }).click();
   const rows = view.locator(".panel .rows");
   await expect(rows.locator("[role=option][aria-selected=true]")).toHaveAttribute("aria-label", new RegExp(READ_LABEL.replace(/[()]/g, "\\$&")));
   await rows.focus();
-  // The selection's row, then down to the first row past the window: a row's time is its start.
+  // The selection's row, then down to the next transfer's: a row's time is its start.
   const startOf = async () => {
     const id = await rows.getAttribute("aria-activedescendant");
     const label = await rows.locator(`#${id}`).getAttribute("aria-label");
     return { label: label!, ms: parseFloat(label!) };
   };
   let row = await startOf();
-  while (row.ms * 1e6 < READ.end) {
+  while (!(row.ms * 1e6 > READ.end && row.label.includes("  transfer  "))) {
     await page.keyboard.press("ArrowDown");
     row = await startOf();
   }
@@ -464,8 +466,9 @@ test("in List, up and down move along the rows and Enter selects one, the plot m
   await expect.poll(async () => (await item(view))?.start).toBe(Math.round(row.ms * 1e6));
   const w = await win(view);
   const it = await closedItem(view);
-  expect(w.end - w.start).toBeCloseTo(READ.end - READ.start, 0);
+  expect(w.end - w.start).toBeCloseTo(cut.end - cut.start, 0);
   expect(it.start).toBeGreaterThanOrEqual(w.start);
+  expect(it.end).toBeGreaterThan(cut.end);
   expect(it.end).toBeLessThanOrEqual(w.end);
   expect(row.label).toContain(it.label);
 });
@@ -545,6 +548,33 @@ test("a reader and a link select the item they name: a transfer's ADIv5 access, 
   await expect(link).toHaveText(/^the SWD transfer (Read|Write) (AP|DP) 0x[0-9A-F]{2}: OK/);
   await link.click();
   await expect.poll(async () => (await item(view))?.citation).toBe(transfer.citation);
+  // A link to an item 48 ms back, which the window's decode doesn't hold: selected, and in view.
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(48_000_000, 48_060_000));
+  await settled(view);
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "adi/ap-read/48015758"));
+  await expect.poll(async () => (await item(view))?.citation).toBe("adi/ap-read/48015758");
+  await view.locator(".panel .links button.link").filter({ has: page.locator('[title="adi/dp-write/2152"]') }).click();
+  await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000 }).toBe("adi/dp-write/2152");
+  const w = await win(view);
+  expect(w.start).toBeLessThanOrEqual(2152);
+  expect(w.end).toBeGreaterThan(2152);
+});
+
+test("an item panned off screen stays in Selected, and previous and next go on from it, not from the window", async ({ page }) => {
+  // The WAITs before and after one, whose window's decode holds neither.
+  for (const [button, to] of [["prev", "wire/wait/380384379"], ["next", "wire/wait/380861972"]]) {
+    await page.goto("about:blank");
+    const view = await open(page, `src=${RECORD}&window=380561000%20380576000`);
+    await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "wire/wait/380563955"));
+    await expect.poll(async () => (await item(view))?.citation).toBe("wire/wait/380563955");
+    const heading = await view.locator(".panel .heading").textContent();
+    await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(388_000_000, 388_015_000));
+    await settled(view);
+    await expect(view.locator(".panel .heading")).toHaveText(heading!);
+    await view.locator(`.steps .${button}`).click();
+    await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000 }).not.toBe("wire/wait/380563955");
+    expect((await item(view))?.citation).toBe(to);
+  }
 });
 
 test("selectedItem set to a citation selects it, moving the plot there; one naming nothing, or nothing at its anchor, leaves it null, tells the page, and the panel says why", async ({ page }) => {
@@ -1141,7 +1171,7 @@ test("Zoom to it, in the Selected menu, fits the window to the selected item, a 
 });
 
 test("the List follows a pan, its kinds' column one width whatever the kind, and PageDown, PageUp, Home and End move along it", async ({ page }) => {
-  const view = await open(page, `src=fixtures/swd-long.record.tickwave&window=20000000%2020060000`);
+  const view = await open(page, `src=fixtures/swd-long.record.tickwave&window=20000000%2020150000`);
   await clickTrack(page, view, 20_030_000);
   await picked(view);
   await view.locator("[role=tab]", { hasText: "List" }).click();
@@ -1481,9 +1511,9 @@ test("the List lists the selection's items, decoded for it whatever the window; 
   await expect(span.locator("option")).toHaveText(["the window", "the selection"]);
   const rowTimes = () => body.locator(".rows .row .time").allTextContents();
   await expect.poll(async () => (await rowTimes()).length).toBeGreaterThan(0);
-  // The window's: its chain's, a window's width either side of it.
-  const windowRows = await rowTimes();
-  expect(windowRows.every((t) => parseFloat(t) >= 384)).toBe(true);
+  // The window's: the items that meet it, though its decode reaches past both its ends.
+  const windowRows = (await rowTimes()).map(parseFloat);
+  expect(windowRows.every((t) => t >= 384.9 && t <= 386)).toBe(true);
   await span.selectOption("selection");
   await expect.poll(async () => { const t = await rowTimes(); return t.length > 0 && t.every((x) => parseFloat(x) < 379); }, { timeout: 20_000 }).toBe(true);
   await expect(body.locator(".tab-note")).toHaveText("");
@@ -1500,7 +1530,7 @@ test("the List lists the selection's items, decoded for it whatever the window; 
   expect(it.end).toBeLessThanOrEqual(w.end);
   // Back on the window.
   await span.selectOption("window");
-  await expect.poll(async () => (await rowTimes()).every((t) => parseFloat(t) >= w.start / 1e6 - (w.end - w.start) / 1e6 - 0.01)).toBe(true);
+  await expect.poll(async () => { const t = (await rowTimes()).map(parseFloat); return t.length > 0 && t.every((x) => x >= w.start / 1e6 - 0.1 && x <= w.end / 1e6); }).toBe(true);
 });
 
 test("the List's span is decoded again for the analysis it lists once the selection moves to another, not left reading", async ({ page }) => {

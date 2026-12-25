@@ -617,7 +617,7 @@ fn window_steps() {
         let root = b.analyses[0].id;
         let map = b.analyses[0].map;
         b.host.set_keep(root, vec![]);
-        let keeping = Keeping::new(Tick::MAX, 64 << 20).with_events(100_000);
+        let keeping = Keeping::new(Tick::MAX, 64 << 20).with_edges(100_000);
         b.host.keep_checkpoints(root, keeping).unwrap();
         let to = map.first_at(t.length / 10 * 4);
         while b.host.consumed(root) < to && b.host.step().unwrap() {}

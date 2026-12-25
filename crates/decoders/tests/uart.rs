@@ -213,8 +213,14 @@ fn a_rate_off_by_less_than_the_frames_tolerance_reads_every_byte() {
 struct Ticked(Wires, Option<TickLength>);
 
 impl Source for Ticked {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
-        self.0.window(from, upto, most)
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        self.0.window(from, upto, most, w)
     }
     fn binding(&self) -> Binding {
         self.0.binding()
@@ -1415,8 +1421,14 @@ fn a_rate_item_says_what_its_bytes_are_read_at_or_why_none_are() {
 struct Slow(Wires);
 
 impl Source for Slow {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
-        self.0.window(from, upto.min(from + 1_000), most)
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        self.0.window(from, upto.min(from + 1_000), most, w)
     }
     fn binding(&self) -> Binding {
         self.0.binding()
@@ -1838,7 +1850,7 @@ fn a_state_of_more_tries_than_it_makes_gives_up() {
         ..N81
     };
     let (mut h, a) = host(console(odd, 86.8, 300).wires(20.0), &measuring(N81), 30);
-    let (at, observed, mut state) = loop {
+    let (at, edges, mut state) = loop {
         h.step().unwrap();
         if let Ok(state) = h.checkpoint_data(a) {
             break state;
@@ -1849,7 +1861,7 @@ fn a_state_of_more_tries_than_it_makes_gives_up() {
     let n = bytes.len();
     assert_eq!(bytes[n - 4..], [0, 1, 0, 0]);
     bytes[n - 2] = u8::MAX;
-    let cut = h.checkpoint_from_data(a, at, observed, &state).unwrap();
+    let cut = h.checkpoint_from_data(a, at, edges, &state).unwrap();
     h.restore(&cut).unwrap();
     h.run_until(|_| false).unwrap();
     assert_eq!(h.stopped(a), None);

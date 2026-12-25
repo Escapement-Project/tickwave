@@ -685,7 +685,7 @@ fn a_save_cancelled_at_its_end_places_nothing() {
             String::new(),
             String::new(),
         )),
-        carry: None,
+        carry: crate::save::Carry::default(),
         destination: to.clone(),
     };
     let progress = crate::convert::Progress::new(&ctx);

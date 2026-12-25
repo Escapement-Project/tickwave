@@ -43,7 +43,7 @@ tickwave-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz: OK
 
 - `saleae`: Saleae Logic 2's binary export, version 0 or 1, which is a directory with one file for each channel.
 - `sigrok`: a sigrok session file (`.sr`), as PulseView, sigrok-cli and verge write them.
-- `vcd`: a value change dump (`.vcd`). The converter takes its one-bit signals and lists the rest as skipped.
+- `vcd`: a value change dump (`.vcd`), as simulators and others write them.
 
 The converter doesn't read Logic 2's own `.sal` files, because Saleae doesn't document that format and may change it. So export the capture from Logic 2 first: click Options at the bottom right, then Export Raw Data, and choose the binary format.
 
@@ -86,7 +86,13 @@ Without `--channel`, every enabled channel goes in under its own name. With it, 
 tickwave convert vcd dump.vcd -o dump.tickwave --channel top.dut.clk=CLK
 ```
 
-Without `--channel`, every one-bit signal goes in, named by its scope path. With it, name each signal by its scope path.
+Without `--channel`, every signal goes in, named by its scope path. With it, name each signal by its scope path.
+
+A bus goes in as a channel for each of its bits, named by the bit's index: `top.dut.data[7]` for bit 7 of `data[7:0]`. A recording holds at most 4,096 channels, so name the ones you want from a large dump. Real signals, strings and events are skipped, and the converter says so.
+
+A level that's neither 0 nor 1, such as the `x` a simulator starts with or a `z`, is unknown, and the channel has a gap there. VHDL's weak `L` and `H` count as 0 and 1. A signal that's never 0 or 1 is skipped.
+
+To convert an FST file, write it as a VCD first, with GTKWave's `fst2vcd`.
 
 ### Analog channels
 
@@ -156,7 +162,9 @@ In the view, a grip at the left of each row's name moves its channel. Drag it si
 
 A channel's Time in the list shows its move and trim, and takes them typed too, as times such as `-40 ns`. A move takes the channel's trim with it, so you can move and trim in either order. The view always shows all of the capture, so a trim can be undone, and the line beside Save says how much of it Save writes.
 
-Save keeps the recording. With nothing changed, that's the capture as converted; otherwise Save first converts the capture again with the list's settings. The recording saved then opens, and you can edit its annotations. Save keeps those too: press it again, and the file it gives holds what you've added since. Shape again, in the menu beside Save, goes back to the capture, with the settings as they were.
+Save keeps the recording. With nothing changed, that's the capture as converted; otherwise Save first converts the capture again with the list's settings. The recording saved then opens, and you can edit its annotations. Save keeps those too: press it again, and the file it gives holds what you've added since. The file opens on the stretch of time the view showed when you pressed Save, in any viewer and in [`tickwave render`](render.md). Shape again, in the menu beside Save, goes back to the capture, with the settings as they were.
+
+To set up the next capture the way you set up the last one, choose Use the setup of a recording… from the menu beside Save, and pick the recording you saved. The capture takes the names, units and order of its channels, and its decoders in place of any it has. It goes by the instrument's own name for each channel, such as `digital_3`, and the page says how many it knew. A channel that recording opens without is hidden in the one Save writes too. Moves, trims and notes stay behind, since they belong to one capture.
 
 Edit annotations works on the capture too, before you save it. A note on one channel moves with that channel, in the view and when saved, and a note on no channel, or on several, stays where it is. Save puts the notes in the recording it writes, and the decoders you added on the capture too, reading the channels by their new names. You get one file, which opens with its notes and decoders anywhere, as [`tickwave bundle`](#bundling-a-sidecar-into-its-recording) writes it. For a page that keeps the sidecar beside the recording, Download the sidecar, in the menu beside Save, gives it alone once the recording is saved. A note outside what its channel keeps still goes in, and the page says how many do. Notes that would land outside the recording, notes on channels you didn't take, names of decoded items, and decoders reading a channel you didn't take are left out, and the page says how many. Shape again brings the notes back with the capture.
 
@@ -663,7 +671,7 @@ A command that fails says why on its last line, after `Error:`, and exits with a
 - **"records a sample rate of … Hz, which does not divide the … Hz given"** The file records its rate, and `--rate` isn't a multiple of it. Leave out `--rate` for a version 1 export, and for a version 0 one give the rate the capture ran at.
 - **"records a sample rate of … Hz, which does not divide …'s … Hz"** Two of the export's files record rates, and the faster isn't a multiple of the slower. Convert them separately and join the recordings with `tickwave merge --align` ([Merging recordings](#merging-recordings)).
 - **A Logic 2 `.sal` file.** The converter doesn't read Logic 2's own files, as Saleae doesn't document them. Export the capture from Logic 2 as binary raw data first ([Converting a capture](#converting-a-capture)).
-- **A VCD's signals listed as skipped.** The converter only takes one-bit signals.
+- **A VCD's signals listed as skipped.** A recording can't hold a real signal, whose changes don't come at a steady rate, or a signal that's never 0 or 1.
 - **`annotations check` lists problems.** Mend each one, in the sidecar's hand-written file or in the program that wrote a generator's file ([Checking a sidecar](#checking-a-sidecar)).
 - **"this tickwave was built without the browser viewer: run …"** The program was built without the `viewer` feature, which `tickwave open` and `--open` need. A release's program has it, and if you build it yourself, the message says how.
 

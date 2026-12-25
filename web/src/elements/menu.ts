@@ -243,6 +243,8 @@ export class Picker extends Popover {
   #shown: readonly Choice[] = [];
   #lit = 0;
   #asked = 0;
+  /** Settles once the choices shown are those for what is typed. */
+  #filtering: Promise<void> = Promise.resolve();
 
   constructor(
     place: string,
@@ -276,7 +278,7 @@ export class Picker extends Popover {
     this.#field.setAttribute("aria-controls", this.#options.id);
     list.append(this.#field, this.#options);
     button.addEventListener("keydown", (e) => this.buttonKeys(e));
-    this.#field.addEventListener("input", () => void this.#filter());
+    this.#field.addEventListener("input", () => this.#filter());
     this.#field.addEventListener("keydown", (e) => this.#keys(e));
   }
 
@@ -293,20 +295,23 @@ export class Picker extends Popover {
 
   /** The choices shown again, as after a choice taken with `multi`. */
   refresh(): void {
-    if (this.shown) void this.#filter();
+    if (this.shown) this.#filter();
   }
 
   protected fill(): void {
     this.#field.value = "";
-    void this.#filter();
+    this.#filter();
   }
 
   protected focusIn(): void {
     this.#field.focus();
   }
 
-  async #filter(): Promise<void> {
-    const asked = ++this.#asked;
+  #filter(): void {
+    this.#filtering = this.#ask(++this.#asked);
+  }
+
+  async #ask(asked: number): Promise<void> {
     const got = await this.#choices(this.#field.value);
     if (asked !== this.#asked) return;
     this.#shown = got;
@@ -363,11 +368,19 @@ export class Picker extends Popover {
     if (this.#multi) this.refresh();
   }
 
+  /** Takes the choice lit for what is typed, once the filter has answered for it, though the list
+   * closed meanwhile. */
+  async #enter(): Promise<void> {
+    const asked = this.#asked;
+    await this.#filtering;
+    if (asked === this.#asked) this.#pick(this.#lit);
+  }
+
   #keys(e: KeyboardEvent): void {
     const n = this.#shown.length;
     if (e.key === "ArrowDown" && n > 0) this.#light((this.#lit + 1) % n);
     else if (e.key === "ArrowUp" && n > 0) this.#light((this.#lit + n - 1) % n);
-    else if (e.key === "Enter") this.#pick(this.#lit);
+    else if (e.key === "Enter") void this.#enter();
     else if (e.key === "Escape") this.close(true);
     else if (e.key === "Tab") return this.close(false);
     else return;

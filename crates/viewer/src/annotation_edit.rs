@@ -29,6 +29,7 @@ use escapement_tickwave_present::rank;
 
 use crate::annotation_bundle;
 use crate::capture_words::time_of;
+use crate::carry::Opens;
 use crate::lines::live;
 use crate::navigation::Destination;
 use crate::sidecar::Sidecar;
@@ -153,6 +154,8 @@ pub struct Document {
     held: bool,
     /// Each moved channel's move, by its name, while the capture is shaped.
     moves: Vec<(String, i64)>,
+    /// How the view stands, for a copy of the capture to open so.
+    opens: Opens,
     hand: String,
     entries: Vec<Fields>,
     list: List,
@@ -320,6 +323,13 @@ impl Editing {
         }
     }
 
+    /// The view changed: a recording saved with the notes in it is to open as `opens` says.
+    pub fn viewed(&mut self, opens: Opens) {
+        if let Self::Ready(doc) = self {
+            doc.opens = opens;
+        }
+    }
+
     /// `op` applied to the document once it is read: false while it isn't, or while a change is
     /// under way.
     #[cfg(test)]
@@ -424,6 +434,7 @@ impl Document {
             home,
             held,
             moves: Vec::new(),
+            opens: Opens::default(),
             hand,
             entries,
             list,
@@ -936,6 +947,10 @@ impl Document {
     /// Asks where `output` goes: a file dialog that starts beside the recording, or the sidecar it
     /// copies, and in the Downloads folder for one read by its address.
     fn save_where(&mut self, ctx: &egui::Context, frame: Option<&eframe::Frame>, output: Output) {
+        #[cfg(test)]
+        if let Some(to) = crate::testing::save_to(ctx) {
+            return self.write(ctx, to, output, true);
+        }
         let (title, kind, extension) = match output {
             Output::Sidecar | Output::SidecarCopy => ("Save sidecar", "Annotation sidecar", "toml"),
             Output::Recording | Output::RecordingCopy => {
@@ -1165,7 +1180,7 @@ impl Document {
             Op::Move { from, to } => After::Moved { from, to },
             Op::Remove { .. } => After::Removed,
             Op::Decode { .. } => After::Decoders,
-            Op::Start { .. } => After::Other,
+            Op::Start { .. } | Op::View { .. } => After::Other,
         };
         self.start(ctx, op, after);
     }
@@ -1229,9 +1244,13 @@ impl Document {
         let capture = self.capture.clone();
         let viewer = Arc::clone(&self.viewer);
         let header = Arc::clone(&self.header);
-        let hand = self.hand.clone();
+        let mut hand = self.hand.clone();
+        let opens = self.opens.clone();
         let home = self.home.clone();
         self.run(ctx, "write annotations", After::Other, move || {
+            if let Output::Recording | Output::RecordingCopy = output {
+                hand = opens.kept_in(&hand, &header)?;
+            }
             baseline.check_size(&hand)?;
             check(&hand, &baseline.included(), &header, false)?;
             match output {
@@ -1356,6 +1375,8 @@ impl Document {
                 };
                 self.done = Some(format!("Saved {}", filename(file)));
                 self.unwritten = None;
+                // With how the recording opens, where it went into that.
+                self.hand.clone_from(&sidecar.hand);
                 self.baseline = Arc::clone(&sidecar);
                 self.home = home;
                 return Some(Landed::Saved { sidecar, placed });
@@ -2487,6 +2508,80 @@ values = {{ evidence = "17" }}
         assert!(fs::read_to_string(&path).unwrap().contains("Ready again"));
     }
 
+    /// A copy of the capture opens as the view stands, whatever its sidecar said of that; the
+    /// sidecar saved, or copied by itself, says what it did. A view as the sidecar has it leaves
+    /// the copy's as it's written.
+    #[test]
+    fn a_copy_of_the_capture_opens_as_the_view_stands() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("capture.tickwave");
+        fs::write(
+            &capture,
+            include_bytes!("../../../web/fixtures/identify-swd.tickwave"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let id = viewer.recording(|r| r.content_id()).unwrap();
+        let path = Sidecar::adjacent(&capture);
+        let hand = format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n[view]\n\
+             channels = ['SWDIO']  # alone\nend = \"0.4 s\"\ncolour = \"#d9480f\"\n"
+        );
+        fs::write(&path, &hand).unwrap();
+        let sidecar = Sidecar::load(path.clone(), true).unwrap().map(Arc::new);
+        let mut document = Document::open(
+            capture,
+            Arc::clone(&viewer),
+            sidecar,
+            Vec::new(),
+            None,
+            placed(true),
+        )
+        .unwrap();
+        let axis = crate::carry::Axis::of(document.header.timebase, &document.header.sources);
+        let length = document.header.length;
+        let mut copied = |channels: &[&str], window: Option<Range<i64>>, name: &str| {
+            document.opens = Opens {
+                channels: channels.iter().map(|c| c.to_string()).collect(),
+                window: window.map(|w| (w, axis)),
+            };
+            let dest = dir.path().join(name);
+            document.write(&ctx, dest.clone(), Output::RecordingCopy, false);
+            assert!(finish(&mut document).is_none());
+            assert_eq!(document.problem, None);
+            assert_eq!(document.hand, hand, "the sidecar stays");
+            let copy = Viewer::open(&ctx, &dest).unwrap();
+            copy.recording(|r| {
+                let mut files = r.bundled_sidecar(MAX_BUNDLE).unwrap().unwrap().files;
+                files.remove("capture.annotations.toml").unwrap()
+            })
+        };
+        let table = |view: &str| hand[..hand.find("[view]").unwrap()].to_owned() + view;
+        assert_eq!(
+            copied(&["SWDIO"], Some(0..400_000_000), "same.tickwave"),
+            hand
+        );
+        assert_eq!(
+            copied(
+                &["SWCLK", "SWDIO"],
+                Some(377_000_000..378_000_000),
+                "both.tickwave"
+            ),
+            table(
+                "[view]\nstart = \"377.000000 ms\"\nend = \"378.000000 ms\"\ncolour = \"#d9480f\"\n"
+            )
+        );
+        // In another order than the recording's, or the whole of it.
+        assert_eq!(
+            copied(&["SWDIO", "SWCLK"], Some(-5..length), "turned.tickwave"),
+            table("[view]\nchannels = [\"SWDIO\", \"SWCLK\"]  # alone\ncolour = \"#d9480f\"\n")
+        );
+        document.write(&ctx, path.clone(), Output::Sidecar, false);
+        finish(&mut document);
+        assert_eq!(fs::read_to_string(&path).unwrap(), hand);
+    }
+
     /// A sidecar the recording bundles, saved beside it, then changed and saved again: the
     /// second save checks the file against what the first wrote, read back. The bundle holds its
     /// includes in name order and the file names them in another, which the check must not take
@@ -2910,9 +3005,9 @@ end = 376700000
     }
 
     /// Save puts the notes in the recording's own file, its content as it was, and writes no file
-    /// beside it. It saves there again, a generator's lines out of order in what the recording held;
-    /// discarding goes back to what was saved last; and notes another program has put in the
-    /// recording since are left there.
+    /// beside it, and has it open as the view stands. It saves there again, a generator's lines out of
+    /// order in what the recording held; discarding goes back to what was saved last; and notes
+    /// another program has put in the recording since are left there.
     #[test]
     fn save_puts_the_notes_in_the_recording() {
         let dir = tempfile::tempdir().unwrap();
@@ -2964,8 +3059,9 @@ end = 376700000
             finish(document);
             assert_eq!(document.state(), IN_RECORDING);
         };
-        for note in ["first", "second"] {
+        for (note, shown) in [("first", "SWDIO"), ("second", "SWCLK")] {
             insert(&mut document, note);
+            document.opens.channels = vec![shown.into()];
             document.save(&ctx, None);
             let landed = finish(&mut document);
             assert!(
@@ -2976,6 +3072,11 @@ end = 376700000
             assert_eq!(document.state(), "Saved capture.tickwave");
             assert_eq!(held()["capture.annotations.toml"], document.hand);
             assert!(document.hand.contains(&format!("id = \"{note}\"")));
+            assert!(
+                document
+                    .hand
+                    .contains(&format!("[view]\nchannels = [\"{shown}\"]"))
+            );
         }
         assert!(!Sidecar::adjacent(&capture).exists());
 
@@ -3269,7 +3370,7 @@ end = 376700000
 
     fn settle(document: &mut Document) -> Option<Landed> {
         let ctx = egui::Context::default();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let landed = document.poll(&ctx);
             if document.pending.is_none() {

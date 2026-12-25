@@ -156,6 +156,14 @@ fn chunks(
     Ok(())
 }
 
+/// The files bundled in the recording `bytes` hold, of `footer`, by name.
+pub fn files(
+    bytes: &dyn Bytes,
+    footer: &Footer,
+) -> Result<Option<BTreeMap<String, String>>, Error> {
+    footer.read_bundle(|offset, len| read(bytes, offset, len))
+}
+
 /// The footer of the recording `bytes` hold, read from its end.
 pub fn footer(bytes: &dyn Bytes) -> Result<Footer, Error> {
     let size = bytes.size()?;

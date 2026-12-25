@@ -6,7 +6,6 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use escapement_tickwave_egui::Window;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::edit::{Fields, Op};
 use escapement_tickwave_format::times::Time;
@@ -156,7 +155,7 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
     added(&mut app, &ctx);
     assert_eq!(rows(&app), ["VDD", "VI", "I", "digital_4_0"]);
     let capture = app.capture.as_ref().unwrap();
-    assert_eq!(capture.window(), &Window::At(window), "the window");
+    assert_eq!(capture.window(), Some(window), "the window");
     assert!(capture.carried().is_some(), "the note, read or not");
     let shape = &list(&mut app).shape;
     assert_eq!((shape.offset(vi), shape.keep(vi)), (1000, Some(keep)));

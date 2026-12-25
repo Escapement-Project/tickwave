@@ -491,27 +491,27 @@ fn kept_checkpoints_spread_within_their_budget_and_a_seek_replays_from_the_neare
 }
 
 #[test]
-fn kept_checkpoints_can_be_spaced_by_the_observations_taken() {
+fn kept_checkpoints_can_be_spaced_by_the_edges_taken() {
     let kept = |keeping: Keeping| {
         let (mut h, [p, _]) = pulses_host(Few(line(60, 3, 20, vec![]), 1), HostOptions::default());
         h.keep_checkpoints(p, keeping).unwrap();
         run_all(&mut h);
-        (h.kept(p).unwrap().count as u64, h.observed(p))
+        (h.kept(p).unwrap().count as u64, h.edges_taken(p))
     };
-    let (by_ticks, observed) = kept(Keeping::new(Tick::MAX, usize::MAX));
+    let (by_ticks, taken) = kept(Keeping::new(Tick::MAX, usize::MAX));
     assert_eq!(by_ticks, 1, "only the first, ticks alone never due again");
-    assert!(observed >= 100, "{observed}");
-    let (by_events, _) = kept(Keeping::new(Tick::MAX, usize::MAX).with_events(10));
+    assert!(taken >= 100, "{taken}");
+    let (by_edges, _) = kept(Keeping::new(Tick::MAX, usize::MAX).with_edges(10));
     assert!(
-        by_events + 2 >= observed / 10 && by_events <= observed / 10 + 1,
-        "{by_events} for {observed} observations"
+        by_edges + 2 >= taken / 10 && by_edges <= taken / 10 + 1,
+        "{by_edges} for {taken} edges"
     );
 }
 
 #[test]
-fn checkpoints_spaced_by_observations_are_evicted_by_observations() {
-    // Sparse pulses, then ten times the edges in under half the ticks: checkpoints spaced by
-    // observations crowd together in ticks where the edges do.
+fn checkpoints_spaced_by_edges_are_evicted_by_edges() {
+    // Sparse pulses, then ten times the edges in under half the ticks: checkpoints spaced by edges
+    // crowd together in ticks where those do.
     let (mut edges, mut at) = (vec![], 10);
     for period in [100; 50].into_iter().chain([4; 500]) {
         edges.extend([at, at + 2]);
@@ -527,14 +527,14 @@ fn checkpoints_spaced_by_observations_are_evicted_by_observations() {
         let (mut h, [p, _]) = pulses_host(Few(line, 1), HostOptions::default());
         h.keep_checkpoints(p, keeping).unwrap();
         run_all(&mut h);
-        (h.kept(p).unwrap(), h.observed(p))
+        (h.kept(p).unwrap(), h.edges_taken(p))
     };
-    let keeping = |budget| Keeping::new(Tick::MAX, budget).with_events(20);
-    let (all, observed) = host(keeping(usize::MAX));
+    let keeping = |budget| Keeping::new(Tick::MAX, budget).with_edges(20);
+    let (all, taken) = host(keeping(usize::MAX));
     assert!(all.count > 40, "{all:?}");
 
-    // Room for about ten, as checkpoints differ in size: no gap holds twice the observations of
-    // an even spread.
+    // Room for about ten, as checkpoints differ in size: no gap holds twice the edges of an even
+    // spread.
     let one = all.bytes / all.count;
     let budget = one * 10 + one / 2;
     let (few, _) = host(keeping(budget));
@@ -543,8 +543,8 @@ fn checkpoints_spaced_by_observations_are_evicted_by_observations() {
         "{few:?}"
     );
     assert_eq!((few.first, few.latest), (all.first, all.latest));
-    let even = observed / (few.count as u64 - 1);
-    assert!(few.widest_observed < 2 * even, "{few:?} against {even}");
+    let even = taken / (few.count as u64 - 1);
+    assert!(few.widest_edges < 2 * even, "{few:?} against {even}");
 }
 
 /// A pass that keeps nothing still says what it decoded: tallied, each item comes once as it
@@ -852,9 +852,15 @@ fn quiet_line() -> Line {
 struct Noted(Line, Arc<Mutex<Vec<(Tick, Tick)>>>, Option<TickLength>);
 
 impl Source for Noted {
-    fn window(&mut self, from: Tick, upto: Tick, most: usize) -> Result<Window, SourceError> {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
         self.1.lock().unwrap().push((from, upto));
-        self.0.window(from, upto, most)
+        self.0.window(from, upto, most, w)
     }
 
     fn binding(&self) -> escapement_tickwave_decode::Binding {
@@ -1943,6 +1949,22 @@ fn a_kind_reads_as_text_from_a_field_of_bytes_it_declares() {
     }
 }
 
+#[test]
+fn what_a_field_calls_wrong_is_a_name_it_takes() {
+    let add = |ty: FieldType, wrong: u16| {
+        let kind = KindDecl::new("a").with_fields(vec![field("p", ty).with_wrong(wrong)]);
+        alone((*definition("a", Schema::new(vec![kind]))).clone())
+    };
+    let names = || FieldType::Name(vec![name("ok"), name("bad")]);
+    assert!(add(names(), 1).is_ok());
+    for (ty, wrong) in [(names(), 2), (FieldType::Bool, 1)] {
+        assert!(matches!(
+            add(ty, wrong),
+            Err(BindError::Schema(SchemaError::Wrong { kind, field })) if kind == "a" && field == "p"
+        ));
+    }
+}
+
 /// A stacked run takes its upstream's output as it comes, so only a wire analysis's chain is
 /// sought or replaced; with no checkpoint, it starts again where its forward run did.
 #[test]
@@ -2328,6 +2350,10 @@ fn a_forward_run_hands_each_item_over_whole_as_it_closes() {
     assert_eq!(h.seek(p, Tick::MIN).unwrap(), Seek::FromStart);
     run_all(&mut h);
     assert_eq!(h.handed(q).len(), want_q.len(), "from the start, all again");
+    h.hand_over_summaries(q);
+    h.seek(p, Tick::MIN).unwrap();
+    run_all(&mut h);
+    assert!(h.handed(q).is_empty(), "no kind of its is a summary kind");
     let (mut off, [o, _]) = host();
     run_all(&mut off);
     assert!(off.handed(o).is_empty(), "nothing where it is not asked");
