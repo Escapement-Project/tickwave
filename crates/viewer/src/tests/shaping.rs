@@ -403,6 +403,13 @@ fn trim_to_the_selection_trims_every_channel() {
     let seen = nodes(&mut app, &ctx);
     assert_eq!(node(&seen, "Keep analog_1 from").value, "10.040 µs");
     assert_eq!(node(&seen, "Keep analog_1 to").value, "20.040 µs");
+    // Beside Save, how much of the capture that leaves, in the place of its size.
+    let beside = |seen: &[crate::testing::Node]| {
+        let mut said = seen.iter().map(|n| n.value.clone());
+        said.find(|v| v.starts_with("Save writes "))
+    };
+    let of = beside(&seen).expect("how much Save writes");
+    assert!(of.starts_with("Save writes 10.000 µs of "), "{of}");
 
     // Past the analog channels' 50,000 samples: their last tick.
     app.capture

@@ -495,6 +495,8 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   expect(s.digital_3_0.keep).toEqual({ from: sel.start, to: sel.end });
   expect(s.digital_3_1.keep).toEqual({ from: sel.start + 40, to: sel.end + 40 });
   await expect(page.getByLabel("Keep digital_3_1 from")).toHaveValue(`${((sel.start + 40) / 1e6).toFixed(6)} ms`);
+  // Beside Save, how much of the capture that leaves, in the place of its size.
+  await expect(page.locator("#took")).toHaveText(new RegExp(`^Save writes ${((sel.end - sel.start) / 1e3).toFixed(3)} µs of 523\\.\\d+ ms$`));
   // Save converts with the moves, the trims and the order, as the CLI does with the same times.
   const order = ["digital_3_1", "digital_3_0", "digital_3_2"];
   const flags = order.flatMap((c) => ["--channel", `${c}=${c}`]);

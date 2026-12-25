@@ -8,7 +8,7 @@ import { fileNameOf } from "../web/src/names.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, unread, unreadToAdd } from "./capture.ts";
+import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
 import { NOTHING_HERE, RECORDING, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
@@ -743,6 +743,7 @@ function openPage(): void {
     const every = allTaken();
     none.classList.toggle("off", !every);
     all.classList.toggle("off", every);
+    showTook();
     const v = shapedView;
     if (!v) return;
     const names = rowsOf()
@@ -800,6 +801,7 @@ function openPage(): void {
       if (heads.length === 0) rows.append(...all.flatMap(withTimes));
       else for (const h of heads) rows.append(h, ...all.filter((tr) => tr.dataset.input === h.dataset.input).flatMap(withTimes));
     }
+    showTook();
   }
 
   /** The metadata field's lines, or what is wrong with one. */
@@ -983,9 +985,24 @@ function openPage(): void {
     return null;
   }
 
+  /** The size of what was converted or merged, and how long that took; empty for a merge not made. */
+  let tookSaid = "";
+
+  /** That, beside Save, or how much of it Save writes where a channel taken is trimmed. */
+  function showTook(): void {
+    const v = shapedView;
+    const channels = (merged?.mergedInfo ?? captureInfo)?.channels ?? [];
+    const kept = rowsOf().flatMap((tr) => {
+      const c = input(tr, "take")!.checked && !derivedOf.has(tr) ? channels.find((c) => c.name === shownNames.get(tr.dataset.source!)) : undefined;
+      return c ? [{ start: channelStart(c), end: c.end, moved: moveOf(c.name), keep: v?.shape[c.name]?.keep ?? null }] : [];
+    });
+    byId("took").textContent = (v && recordingTimebase && trimmed(kept, recordingTimebase)) || tookSaid;
+  }
+
   /** What the conversion found, beside Save: how each analog channel is stored, in words. */
   function conversionFacts(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null): void {
-    byId("took").textContent = took(file.size, seconds, report !== null);
+    tookSaid = took(file.size, seconds, report !== null);
+    showTook();
     found.textContent = report ? mergeReport(report) : stored(codes);
   }
 
@@ -1324,7 +1341,8 @@ function openPage(): void {
       });
       byId("edit").parentElement!.hidden = true;
       save.textContent = `Save ${mergedStem()}.tickwave`;
-      byId("took").textContent = "";
+      tookSaid = "";
+      showTook();
       found.textContent = "";
       save.focus();
     });

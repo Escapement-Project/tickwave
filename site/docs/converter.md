@@ -154,7 +154,7 @@ In the view, a grip at the left of each row's name moves its channel. Drag it si
 
 [![The view of the export's SWCLK and SWDIO: SWDIO's grip, at the left of its name, dragged sideways to move SWDIO later, then the bar at the start of SWCLK's data dragged in, and the part of SWCLK left out fading](img/converter/shape-day.webp)](img/converter/shape-day.mp4)
 
-A channel's Time in the list shows its move and trim, and takes them typed too, as times such as `-40 ns`. A move takes the channel's trim with it, so you can move and trim in either order. The view always shows all of the capture, so a trim can be undone.
+A channel's Time in the list shows its move and trim, and takes them typed too, as times such as `-40 ns`. A move takes the channel's trim with it, so you can move and trim in either order. The view always shows all of the capture, so a trim can be undone, and the line beside Save says how much of it Save writes.
 
 Save keeps the recording. With nothing changed, that's the capture as converted; otherwise Save first converts the capture again with the list's settings. The recording saved then opens, and you can edit its annotations. Save keeps those too: press it again, and the file it gives holds what you've added since. Shape again, in the menu beside Save, goes back to the capture, with the settings as they were.
 

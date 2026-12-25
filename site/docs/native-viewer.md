@@ -330,7 +330,7 @@ the start bar or End on the end bar keeps the channel's data from its start or t
 Time, at the end of a row, opens the channel's move and the span it keeps as fields, in ticks or as
 times such as `-40 ns`. They follow the grips and bars, and a time typed into one moves or trims the
 channel. Trim to the selection, on the bar under the toolbar, trims every channel to the span
-selected. A name typed for a channel shows in the plot, in the decoder dialog's channel choosers and
+selected, and the bar says how much of the capture that leaves. A name typed for a channel shows in the plot, in the decoder dialog's channel choosers and
 in its words as you type it, and a channel you don't take leaves the plot. Take none, over the list,
 unticks every channel, and Take all ticks them again.
 

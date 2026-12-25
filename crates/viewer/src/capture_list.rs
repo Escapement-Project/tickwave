@@ -27,9 +27,9 @@ use escapement_tickwave_import::merge;
 
 use crate::capture::Capture;
 use crate::capture_words::{
-    SELECT_FIRST, Unreadable, align_label, bad_time, capture_facts, channel_about, left_out,
-    merging_facts, merging_heading, meta_of, not_merged, recording_about, remove_label,
-    setting_time, stored, taken_problem, ticks_of, time_of, took,
+    SELECT_FIRST, Trimmed, Unreadable, align_label, bad_time, capture_facts, channel_about,
+    left_out, merging_facts, merging_heading, meta_of, not_merged, recording_about, remove_label,
+    setting_time, stored, taken_problem, ticks_of, time_of, took, trimmed,
 };
 use crate::carry::Kept;
 use crate::convert::{Converting, Progress};
@@ -1127,18 +1127,35 @@ impl Shaping {
         self.write_times();
     }
 
+    /// How much of the capture Save writes, where a channel taken is trimmed.
+    fn trimmed(&self) -> Option<String> {
+        let shapes = self.shape.shaped();
+        let channels: Vec<Trimmed> = (self.rows.iter().filter(|r| r.take))
+            .filter_map(|r| {
+                let shape = shapes.iter().find(|s| s.channel == r.channel);
+                Some(Trimmed {
+                    data: self.spans.get(r.channel)?.clone()?,
+                    moved: shape.map_or(0, |s| s.by),
+                    keep: self.shape.keep(r.channel),
+                })
+            })
+            .collect();
+        trimmed(&channels, self.timebase)
+    }
+
     /// The bar under the toolbar: Save, Cancel in its place while it runs; Trim to the selection,
     /// which trims to the view's `selection`; then what the conversion found, the recording's size
-    /// and how long it took, and how each analog channel is stored, or while Save runs, how far it
-    /// has got. What was pressed.
+    /// and how long it took, or how much of it Save writes once a channel is trimmed, and how each
+    /// analog channel is stored, or while Save runs, how far it has got. What was pressed.
     pub fn bar(&mut self, ui: &mut egui::Ui, selection: Option<Range<i64>>) -> Option<Pressed> {
         let idle = self.saving.is_none();
         let place = match idle {
             true => Place::Save(&self.recording),
             false => Place::Cancel,
         };
+        let trimmed = self.trimmed();
         let line = match &self.saving {
-            None => Line::Facts(&self.took, &self.stored, None),
+            None => Line::Facts(trimmed.as_ref().unwrap_or(&self.took), &self.stored, None),
             Some(saving) if saving.copying => {
                 Line::Saving(format!("Saving {}", filename(&saving.destination)))
             }
