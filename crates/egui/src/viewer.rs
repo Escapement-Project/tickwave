@@ -36,8 +36,9 @@ pub(crate) use fold::{FoldAsk, FoldState, Folding};
 /// `around` decodes about 80 MB.
 const CACHE_BYTES: usize = 256 << 20;
 /// Seconds of egui's input time after a frame first draws a failed query before the graph asks
-/// it again, as the web's tracks wait `RETRY_MS`.
-const RETRY: f64 = 3.0;
+/// it again, as the web's tracks wait `RETRY_MS`; a decode makes a failed read again as long after
+/// it.
+pub(crate) const RETRY: f64 = 3.0;
 
 /// How a viewer reads its recording. A host builds one with `default` and sets its fields:
 ///
@@ -331,10 +332,12 @@ struct Slot {
     fold: fold::FoldSlot,
 }
 
-/// Whether a read failed because another file has taken the place of the one it was opened on,
-/// which `Bytes` says by this kind: asking the same again brings nothing.
-fn replaced_under(e: &Error) -> bool {
-    matches!(e, Error::Io(e) if e.kind() == io::ErrorKind::StaleNetworkFileHandle)
+/// How `Bytes` says that another file has taken the place of the one it was opened on.
+pub(crate) const REPLACED: io::ErrorKind = io::ErrorKind::StaleNetworkFileHandle;
+
+/// Whether a read failed because the file was replaced: asking the same again brings nothing.
+pub(crate) fn replaced_under(e: &Error) -> bool {
+    matches!(e, Error::Io(e) if e.kind() == REPLACED)
 }
 
 type Answered = std::thread::Result<Result<(Answer, Query, Arc<[Mapping]>), Error>>;

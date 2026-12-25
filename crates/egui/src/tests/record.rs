@@ -100,7 +100,7 @@ settings = {{ turnaround = {turnaround} }}
 }
 
 /// JTAG on the fixture's TCK, TMS and TDI: it recorded no TDO.
-const JTAG: &str = r#"
+pub(super) const JTAG: &str = r#"
 [[decode]]
 id = "jtag"
 decoder = "jtag"
@@ -150,7 +150,7 @@ pub(super) fn open(file: Vec<u8>) -> Arc<Recording> {
 }
 
 /// Where `file`'s decode record lies, and its head opened.
-fn placed(file: &[u8]) -> (rec::Place, rec::Opened) {
+pub(super) fn placed(file: &[u8]) -> (rec::Place, rec::Opened) {
     let rec = open(file.to_vec());
     let place = rec.decode_place().unwrap().unwrap();
     let head = rec.stored(place.offset, place.head as usize).unwrap();
@@ -617,7 +617,7 @@ fn swd_long_of(bits: &[bool]) -> (Vec<u8>, i64) {
     swd_blocks(bits, usize::MAX)
 }
 
-fn swd_blocks(bits: &[bool], every: usize) -> (Vec<u8>, i64) {
+pub(super) fn swd_blocks(bits: &[bool], every: usize) -> (Vec<u8>, i64) {
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
     };
