@@ -620,9 +620,15 @@ fn an_interrupted_command_leaves_no_unfinished_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
         // An input that starts as a recording and never comes holds the command where it has begun to
-        // write its output.
+        // write its output. Held open here, it has no end for the command to read.
         let made = Command::new("mkfifo").arg(path("input")).status();
         assert!(made.unwrap().success());
+        let both = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(path("input"));
+        let mut input = both.unwrap();
+        std::io::Write::write_all(&mut input, &escapement_tickwave_format::header::MAGIC).unwrap();
         fs::write(path("out"), "the old file\n").unwrap();
         let names = || -> Vec<String> {
             let mut names: Vec<_> = (fs::read_dir(dir.path()).unwrap())
@@ -648,8 +654,6 @@ fn an_interrupted_command_leaves_no_unfinished_file() {
         // SAFETY: `signal` may be called between a fork and what it runs.
         unsafe { run.pre_exec(set) };
         let mut run = run.spawn().unwrap();
-        let input = path("input");
-        std::thread::spawn(move || fs::write(input, escapement_tickwave_format::header::MAGIC));
         // The check before the work makes a file and removes it: the one that stays is the output.
         let unfinished = || names().into_iter().find(|n| n.ends_with(".partial"));
         let mut last = None;
