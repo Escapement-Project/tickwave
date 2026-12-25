@@ -422,6 +422,72 @@ changed on your disk meanwhile, it won't write over it.
 | `--no-browser` | only prints the address, for a browser you start yourself |
 | `--port 8080` | serves on that port. Otherwise it's any that's free |
 
+## Reading what a viewer shows
+
+If you've selected something odd in a viewer, an agent on your computer can look at the same thing.
+It runs this:
+
+```sh
+tickwave viewing
+```
+
+```text
+uart.tickwave, in tickwave open (process 11021)
+  Asked       2026-12-25T04:49:41.246+00:00
+  Last used   2026-12-25T04:49:41.142+00:00
+  Path        /home/sam/captures/uart.tickwave
+  Content id  blake3:3c5eabd275573da6dcbef563a0bca6b27646466225b3f4127ee1a70193ae4c6c
+  Window      0 ns to 2.643751 ms, 2.643751 ms long (ticks 0 to 2643751)
+  Selection   623.272 µs to 1.208736 ms, 585.464 µs long (ticks 623272 to 1208736)
+  Cursors     A not placed, B not placed
+  Channels    TX, RX
+  Decoders    tx (uart), changed and not saved: settings.baud 57600, saved 115200
+  Notes       all saved
+
+  To decode what it shows:
+    tickwave viewing --recipe /home/sam/captures/uart.tickwave > shown.toml
+    tickwave decode --json --recipe shown.toml --from=623272 --to=1208736 /home/sam/captures/uart.tickwave
+```
+
+So you can say "decode what I selected", and it uses the baud rate you've just tried, even if you
+haven't saved it. The command asks [the app](native-viewer.md) and the pages of [`tickwave
+open`](#opening-a-recording). It can only look, and a page on a website tells it nothing.
+
+If you have more than one viewer open, name the recording: `tickwave viewing uart.tickwave`.
+`--json` prints it all for a program. `--recipe` prints only the decoders, as [a
+recipe](#keeping-the-settings-in-a-file).
+
+You can tell when it has happened. From the first time a program asks, an eye stays on the app's
+toolbar, or beside Edit annotations on a page, until you close it. The recording's details say when
+it was last read.
+
+The exit status says what the command found:
+
+| Status | What it means |
+|---|---|
+| 0 | one viewer answered, with something selected. With `--recipe` it doesn't matter if anything is |
+| 1 | something else is wrong, for example that there's no such recording |
+| 3 | no viewer is open, or none on that recording |
+| 4 | the command isn't allowed to look |
+| 5 | one viewer answered, with nothing selected |
+| 6 | several answered. The one you used last comes first, and `--recipe` only prints their names |
+| 7 | a viewer is open, but has nothing to say, for example because no recording is open in it |
+
+### If an agent can't look
+
+An agent often runs in a sandbox that refuses sockets, and that's how the viewers answer. The
+command then exits with status 4. Let the sandbox use Unix sockets, or run the command outside it.
+If it wants a folder, this is it:
+
+| System | Where the viewers listen |
+|---|---|
+| Linux | `/run/user/<your user id>/tickwave/viewing`, or `~/.local/state/tickwave/viewing` if there's no such folder |
+| macOS | `~/Library/Application Support/tickwave/viewing` |
+| Windows | a named pipe |
+
+Only you can ask your viewers, not another user of the same computer, and they don't listen on the
+network.
+
 ## Describing a recording
 
 `tickwave info` says what's in a recording, or in a capture:
@@ -729,7 +795,8 @@ Every edge and sample is the same, and so is its content id.
   id and how long it took.
 
 The exit status is 0 if it worked, 1 if there's a problem, which the last lines name, and 2 if the
-command line made no sense. The commands that check something for a build have two more:
+command line made no sense. [`tickwave viewing`](#reading-what-a-viewer-shows) has its own, and the
+commands that check something for a build have two more:
 
 | Status | From | What it means |
 |---|---|---|

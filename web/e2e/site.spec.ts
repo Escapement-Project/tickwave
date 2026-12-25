@@ -1304,6 +1304,25 @@ test.describe("the Open page as a viewer", () => {
     expect((await boxOf(page.locator("#view"))).width).toBe(1440);
   });
 
+  test("what the bar's buttons drop down stays on the screen, on a phone too", async ({ page }) => {
+    for (const width of [1280, 700, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const [local, count] of [["", 3], ["&local", 1]] as const) {
+        await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave${local}`);
+        await expect(page.locator("#shown-name")).toHaveText("identify-swd.tickwave");
+        const buttons = page.locator(".bar .drop-down > summary:visible");
+        await expect(buttons).toHaveCount(count);
+        for (let i = 0; i < count; i++) {
+          await buttons.nth(i).click();
+          const box = (await page.locator(".bar .drop-down[open] > .sheet").boundingBox())!;
+          expect(box.x, `${width} px, ${await buttons.nth(i).textContent()}`).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+          await buttons.nth(i).click();
+        }
+      }
+    }
+  });
+
   test("on a phone the lists come under the plot, and the page scrolls to them", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(SWD);

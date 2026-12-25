@@ -38,6 +38,8 @@ pub(super) struct Decoding {
     /// The decoders as last bound or written into the document: a change the reader makes in
     /// the decoder dialog differs from it, and goes into the document's `[[decode]]` tables.
     pub(super) recipe: Recipe,
+    /// The sidecar's `[[decode]]` tables as the capture opened with it, until the editor reads it.
+    pub(super) opened: Arc<Vec<Analysis>>,
     /// The shape the decode's opener reads the recording with each time it opens it, by channel
     /// index: the shaped capture's, once it settles (`take_shape`). A name typed in the list
     /// renames nothing in the recording, so a channel keeps its shape.
@@ -48,10 +50,11 @@ pub(super) struct Decoding {
 }
 
 impl Decoding {
-    /// No decode yet, `problem` why the sidecar's decoders weren't read.
-    pub(super) fn new(problem: Option<String>) -> Self {
+    /// No decode yet, `opened` the sidecar's tables and `problem` why others weren't read.
+    pub(super) fn new(opened: Vec<Analysis>, problem: Option<String>) -> Self {
         Self {
             problem,
+            opened: Arc::new(opened),
             ..Self::default()
         }
     }

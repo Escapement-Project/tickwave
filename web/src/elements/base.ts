@@ -3,7 +3,7 @@ import { parseSeries } from "../attributes.ts";
 import { onFaceChange, onFontsLoaded, onPixelRatioChange } from "../face.ts";
 import { resolvePalette, type Palette } from "../palette.ts";
 import type { Colour } from "../roles.ts";
-import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, keepOpen, sourceFor, type BundledRead } from "../registry.ts";
+import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, keepOpen, LINGER_MS, sourceFor, type BundledRead } from "../registry.ts";
 import { formatCount } from "../readouts.ts";
 import { named, type RecordingInfo, type Source } from "../source.ts";
 import { STALL_MS } from "../render/plot.ts";
@@ -182,6 +182,8 @@ export abstract class TickwaveElement extends HTMLElement {
   #reportedErrors = new Set<string>();
   #notes = new Set<string>();
   #waiting: string | null = null;
+  /** While the element is off the page, until `left`. */
+  #leaving: ReturnType<typeof setTimeout> | undefined;
 
   constructor(css: string, html: string) {
     super();
@@ -191,6 +193,7 @@ export abstract class TickwaveElement extends HTMLElement {
   }
 
   connectedCallback(): void {
+    clearTimeout(this.#leaving);
     if (this.drawsWithPalette) {
       this.#unsubscribe.push(
         onFaceChange(() => this.faceTurned()),
@@ -211,7 +214,12 @@ export abstract class TickwaveElement extends HTMLElement {
   disconnectedCallback(): void {
     for (const u of this.#unsubscribe.splice(0)) u();
     this.showsRecording(null);
+    this.#leaving = setTimeout(() => this.left(), LINGER_MS);
   }
+
+  /** The element has been off the page as long as a recording nothing shows stays open: what a
+   * worker keeps for it goes, and `update` asks for it again where it comes back. */
+  protected left(): void {}
 
   /** The recording the element keeps open, and what lets it go. */
   #kept: { readonly src: string; readonly letGo: () => void } | null = null;

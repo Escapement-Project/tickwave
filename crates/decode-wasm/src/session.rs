@@ -8,8 +8,8 @@
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
-    AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, Schema, SeqId, Setting,
-    SettingDecl, SettingType, Tick,
+    AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, ReadError, Schema, SeqId,
+    Setting, SettingDecl, SettingType, Tick,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
@@ -27,10 +27,11 @@ use escapement_tickwave_present::{
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::shape::ChannelShape;
-use escapement_tickwave_view::{Bytes, Cache, Recording};
+use escapement_tickwave_view::{Bytes, Cache, Error, Recording};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -110,8 +111,8 @@ pub struct Session {
     indexes: Vec<Index>,
     /// The window last asked for, and the columns to count it in.
     asked: Option<(Asked, Columns)>,
-    /// The analyses changed since, and the window is still to be asked of them, by the next step
-    /// where a read for it failed.
+    /// The window last asked for is still to be asked of the analyses, by the next step: they
+    /// changed since, or a read for it failed.
     owed: bool,
     /// A step drew something before it failed, which the next one's `changed` tells.
     changed: bool,
@@ -375,6 +376,7 @@ impl Session {
                 .map(|(table, name)| json!({"table": table, "name": name})),
             "differs": self.differs(),
             "leftOut": r.left_out().collect::<Vec<_>>(),
+            "leftOutIds": r.left_out_each().map(|(id, _)| id).collect::<Vec<_>>(),
             "recordingTables": !self.bound_recipe.analyses.is_empty(),
             "mine": self.mine.is_some(),
             "channels": r.channels,
@@ -796,8 +798,7 @@ impl Session {
                 count: asked.width.ceil() as usize,
             }
         });
-        self.running.ask(&asked)?;
-        self.owed = false;
+        self.owed = !self.running.take_in(&asked)?;
         self.asked = Some((asked, columns));
         self.drawn = w.drawn;
         self.bit = w.bit.filter(|b| b.is_finite() && *b > 0.0).unwrap_or(BIT);
@@ -857,7 +858,8 @@ impl Session {
     /// Steps the host while `more` says to and it has work, taking in what each step closed; then
     /// the panel's indexes read on. `ran` while the host had work; `changed` where a window chain
     /// was drawn in place of another or a cited marker changed. One that fails on a read can be
-    /// called again, and goes on from there.
+    /// called again, and goes on from there. One whose reads aren't here yet (`Fetch`) doesn't fail:
+    /// it has done what needs none of them.
     pub fn step(&mut self, more: &mut dyn FnMut() -> bool) -> Result<Json, String> {
         self.ask_owed()?;
         let mut ran = false;
@@ -869,6 +871,9 @@ impl Session {
                 // and where theirs fail too, or none is left, nothing goes on without it.
                 Err(e) => {
                     if std::mem::replace(&mut failed, true) || !self.deriving() {
+                        if not_here(&e) {
+                            break;
+                        }
                         return Err(e.to_string());
                     }
                     continue;
@@ -1491,11 +1496,9 @@ impl Session {
     }
 
     /// Whether the window last asked for, zoomed out, counts analysis `a`'s items rather than
-    /// holding them. False for an analysis not held, which a request that crosses a change of
-    /// recipe may name.
+    /// holding them.
     fn counted(&self, a: usize) -> bool {
-        let asked = self.asked.as_ref().filter(|_| a < self.running.lanes.len());
-        asked.is_some_and(|(asked, _)| {
+        self.asked.as_ref().is_some_and(|(asked, _)| {
             let w = &asked.window;
             self.running.source(a, w).counted(w, asked.width)
         })
@@ -1503,7 +1506,8 @@ impl Session {
 
     /// Rows `from..to` of analysis `a`'s List, its kinds `hidden` left out, or only the items
     /// holding a condition, the row of `item` where it lists it, and why it shows none where it
-    /// shows none (`says`): none while its store is still being read.
+    /// shows none (`says`): none while its store is still being read. An analysis no longer held
+    /// has none, and isn't being read: the page asks again while one is.
     /// With `span`, the rows of the span decoded for the List (`list_span`), while it is listed.
     pub fn list(
         &self,
@@ -1515,12 +1519,14 @@ impl Session {
         span: bool,
     ) -> Json {
         let r = &self.running;
-        let reading = json!({
-            "reading": true, "total": 0, "rows": [], "row": null, "header": null,
-            "says": list_empty(false, 0, span, false),
-        });
+        let none = |reading: bool| {
+            json!({
+                "reading": reading, "total": 0, "rows": [], "row": null, "header": null,
+                "says": list_empty(!reading, 0, span, false),
+            })
+        };
         let Some(lane) = r.lanes.get(a) else {
-            return reading;
+            return none(false);
         };
         let read = match span {
             true => {
@@ -1528,12 +1534,9 @@ impl Session {
             }
             false => (self.indexes.get(a)).map(|i| (i, r.source(a, &self.window_asked()).items)),
         };
-        let Some((index, items)) = read else {
-            return reading;
+        let Some((index, items)) = read.filter(|(index, _)| index.read()) else {
+            return none(true);
         };
-        if !index.read() {
-            return reading;
-        }
         let hidden: Vec<KindId> = hidden.iter().map(|&k| KindId(k)).collect();
         let mut shown = index.shown(&hidden, conditions);
         if !span {
@@ -1575,17 +1578,24 @@ impl Session {
 
     /// Lines `from..to` of the text of analysis `a`'s items of kind `kind`, each with its start on the axis and as a time,
     /// and the item each character came from, and why it shows none where it shows none
-    /// (`says`): none while its store is still being read. `counted` where the window counts its
+    /// (`says`): none while its store is still being read, and an analysis no longer held is
+    /// answered as `list` answers it. `counted` where the window counts its
     /// items: the lines are then those of the window last decoded for the Text (`list_span`), and
     /// until that is read, `says` how far it has come, none where it wasn't asked for.
     pub fn text(&self, a: usize, kind: u16, lines: Range<usize>, columns: usize) -> Json {
         let r = &self.running;
+        let Some(lane) = r.lanes.get(a) else {
+            return json!({
+                "reading": false, "counted": false, "total": 0, "lines": [],
+                "says": text_empty(true, 0),
+            });
+        };
         let counted = self.counted(a);
         let index = match counted {
             true => self.spanned(SpanFor::Text, a),
             false => self.indexes.get(a),
         };
-        let (Some(read), Some(lane)) = (index.filter(|i| i.read()), r.lanes.get(a)) else {
+        let Some(read) = index.filter(|i| i.read()) else {
             let (refused, says) = match (counted, index) {
                 (false, _) => (false, text_empty(false, 0).map(str::to_owned)),
                 (true, None) => (false, None),
@@ -1868,11 +1878,16 @@ impl Session {
 
     fn ask_owed(&mut self) -> Result<(), String> {
         if let (true, Some((asked, _))) = (self.owed, &self.asked) {
-            self.running.ask(asked)?;
+            self.owed = !self.running.take_in(asked)?;
         }
-        self.owed = false;
         Ok(())
     }
+}
+
+/// Whether a read failed for bytes that aren't here yet, which the host reads ahead (`Fetch`).
+fn not_here(e: &ReadError) -> bool {
+    let why = e.why.inner().downcast_ref();
+    matches!(why, Some(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock)
 }
 
 /// Why a change was refused, and where a value a form gave a setting was: the table's place among

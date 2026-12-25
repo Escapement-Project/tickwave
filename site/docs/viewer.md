@@ -397,6 +397,17 @@ You can write a link to the Open page by hand. Each part after the first is opti
 
 If an address in it has an `&`, a `+` or a `#` of its own, encode it (`%26`, `%2B`, `%23`).
 
+## Asking an agent about what you see
+
+Open the recording with [`tickwave open`](converter.md#opening-a-recording), or in [the native
+viewer](native-viewer.md). Then an agent on your computer can run `tickwave viewing` to see which
+recording you have open, the stretch you selected and what your decoders are set to. So you can
+select something and ask "what's happening here?".
+
+It can only look. From the first time a program asks, an eye stays beside Edit annotations until you
+close the page, and Details says when it was last read. A page on a website tells no program
+anything. [Reading what a viewer shows](converter.md#reading-what-a-viewer-shows) has the command.
+
 ## Persistence views
 
 An oscilloscope's persistence display draws each sweep over the ones before it, so what happens

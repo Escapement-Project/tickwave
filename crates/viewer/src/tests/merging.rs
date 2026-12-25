@@ -71,7 +71,7 @@ fn channel(app: &App, name: &str) -> usize {
 }
 
 /// Copies of identify-swd and the energy fixture, identify-swd shown and the energy fixture added.
-fn merging(ctx: &Context) -> (tempfile::TempDir, App) {
+pub(super) fn merging(ctx: &Context) -> (tempfile::TempDir, App) {
     let dir = copies(&[
         ("identify-swd.tickwave", "identify-swd.tickwave"),
         ("energy.tickwave", "energy.tickwave"),

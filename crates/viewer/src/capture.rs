@@ -4,6 +4,7 @@ mod decoding;
 mod folding;
 mod navigating;
 mod row_menu;
+mod showing;
 mod stage;
 
 use std::borrow::Cow;
@@ -31,8 +32,10 @@ use self::cursor_time::{Typed, Typing};
 use self::decoding::Decoding;
 use self::folding::Folding;
 use self::navigating::Navigating;
+pub use self::showing::Showing;
 pub use self::stage::Stage;
 use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
+use crate::asked::READ_BY;
 use crate::capture_list::{self, Adding, First, Listed, Pressed, Shaping, TableFields, TakenSetup};
 use crate::carry::{Axis, Opens};
 use crate::convert::{Again, Progress};
@@ -335,15 +338,16 @@ impl Capture {
             (state, channels, traces, lanes, order)
         });
 
-        let (recipe, decode_problem) = viewer.recording(|r| match r.analyses() {
+        let (tables, recipe, decode_problem) = viewer.recording(|r| match r.analyses() {
             Ok((tables, mut problems)) => {
                 let recipe = Recipe::from_tables(&tables).unwrap_or_else(|error| {
                     problems.push(error.to_string());
                     Recipe::default()
                 });
-                (recipe, (!problems.is_empty()).then(|| problems.join("; ")))
+                let problem = (!problems.is_empty()).then(|| problems.join("; "));
+                (tables, recipe, problem)
             }
-            Err(error) => (Recipe::default(), Some(error.to_string())),
+            Err(error) => (Vec::new(), Recipe::default(), Some(error.to_string())),
         });
         let details = viewer.recording(|r| facts::rows(&facts::describe(r, &name, Some(size))));
         let (length, timebase, cursor_step, steps) = viewer.recording(|r| {
@@ -376,7 +380,7 @@ impl Capture {
             lanes,
             order,
             annotating: Annotating::new(sidecar, placed, sidecar_problems),
-            decoding: Decoding::new(decode_problem),
+            decoding: Decoding::new(tables, decode_problem),
             navigating: Navigating::default(),
             folding: Folding::default(),
             length,
@@ -1481,8 +1485,9 @@ impl Capture {
     }
 
     /// The recording's details under the plot while View → Recording details is on: a label and
-    /// a value a row, the figures in the figures font.
-    pub fn details_panel(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+    /// a value a row, the figures in the figures font. The last says when a program `read` what the
+    /// viewer shows.
+    pub fn details_panel(&mut self, ui: &mut egui::Ui, palette: &Palette, read: &str) {
         if !self.details_open {
             return;
         }
@@ -1500,7 +1505,9 @@ impl Capture {
                             .num_columns(2)
                             .spacing([16.0, 4.0])
                             .show(ui, |ui| {
-                                for (label, value) in &self.details {
+                                let rows =
+                                    self.details.iter().map(|(l, v)| (l.as_str(), v.as_str()));
+                                for (label, value) in rows.chain([(READ_BY, read)]) {
                                     ui.label(egui::RichText::new(label).weak());
                                     ui.add(egui::Label::new(detail(label, value, palette)).wrap());
                                     ui.end_row();

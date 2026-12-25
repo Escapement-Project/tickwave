@@ -38,7 +38,7 @@ pub(crate) use fold::{FoldAsk, FoldState, Folding};
 const CACHE_BYTES: usize = 256 << 20;
 /// Seconds of egui's input time after a frame first draws a failed query before the graph asks
 /// it again, as the web's tracks wait `RETRY_MS`; a decode makes a failed read again as long after
-/// it.
+/// it, and a persistence view's fold starts again.
 pub(crate) const RETRY: f64 = 3.0;
 
 /// How a viewer reads its recording. A host builds one with `default` and sets its fields:
@@ -1258,7 +1258,13 @@ fn answer(shared: &Shared) {
                 {
                     slot.idle = true;
                 }
-                slot = shared.wake.wait(slot).unwrap_or_else(|e| e.into_inner());
+                slot = match slot.fold.due_in() {
+                    None => shared.wake.wait(slot).unwrap_or_else(|e| e.into_inner()),
+                    Some(wait) => {
+                        let woken = shared.wake.wait_timeout(slot, wait);
+                        woken.unwrap_or_else(|e| e.into_inner()).0
+                    }
+                };
                 #[cfg(test)]
                 {
                     slot.idle = false;

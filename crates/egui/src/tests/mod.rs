@@ -431,7 +431,6 @@ impl Gate {
     }
 
     /// Reads it has failed so far.
-    #[cfg(feature = "decode")]
     pub fn failed(&self) -> u64 {
         self.failed.load(Ordering::Relaxed)
     }

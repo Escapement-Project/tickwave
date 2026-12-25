@@ -12,6 +12,7 @@ import type { Edit, Fields, FromWorker, HandAnnotation, ToWorker } from "../web/
 import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
 import { readingStep } from "../web/src/source.ts";
+import { CHANGING } from "../web/src/elements/changing.ts";
 import { Menu, Picker, type Choice } from "../web/src/elements/menu.ts";
 import type { Note } from "./carry.ts";
 import { idFrom, shifted, timeText } from "./editor-fields.ts";
@@ -54,18 +55,22 @@ export interface Editor {
   /** Puts `tables` in place of the file's decoders, which the view then runs. Where they can't go
    * in, the line beside Edit annotations says why. */
   decode(tables: readonly Analysis[]): Promise<void>;
+  /** The file's notes, and its notes and `[[decode]]` tables as last saved, none of either where it
+   * never was; null until the editor has read it. */
+  readonly standing: { readonly notes: readonly HandAnnotation[]; readonly saved: { readonly notes: readonly HandAnnotation[]; readonly tables: readonly Analysis[] } } | null;
   /** The view's shape changed: the list and the form show the notes where they are now drawn. */
   shaped(): void;
   /** The file's name. */
   readonly name: string;
   /** The page saved `text`, the file as `read` gave it, in the recording it names `recording`. */
   bundled(text: string, recording: string): void;
-  /** Resolves once the view's decoders, as the reader last changed them, are in the file or are
-   * refused. The first change waits for the file to be read, and for the worker that edits it. */
+  /** Resolves once every change the reader has made, of the notes or of the view's decoders, is in
+   * the file or refused. The first waits for the file to be read, and for the worker that edits it. */
   settled(): Promise<void>;
   /** Downloads the hand-written file alone. */
   download(): void;
-  /** The hand-written file's text, reading it first where the editor hasn't; null where it can't. */
+  /** The hand-written file's text once `settled`, reading it first where the editor hasn't; null
+   * where it can't. */
   read(): Promise<string | null>;
   /** Puts the editor away for another recording. */
   close(): void;
@@ -143,7 +148,8 @@ export async function newSidecar(recording: string, id: string, notes: readonly 
   }
 }
 
-type Current = { kind: "new"; ref: string | null } | { kind: "hand"; index: number } | { kind: "generated"; id: string } | null;
+/** What the form is on: a note by its key, which a new one has before it is added. */
+type Current = { kind: "new"; ref: string | null; key: number } | { kind: "hand"; key: number } | { kind: "generated"; id: string } | null;
 
 /** The editor for the recording `info` shown in `view`: its Edit button opens it. */
 export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: Sidecar): Editor {
@@ -178,8 +184,18 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** The hand-written file as edited, and as last saved, downloaded or read. */
   let text: string | null = null;
   let saved: string | null = null;
+  /** What `saved` holds. */
+  const nothing = { notes: [] as readonly HandAnnotation[], tables: [] as readonly Analysis[] };
+  let savedHolds = nothing;
+  /** What the text `read` last gave holds, which the reader can have changed by the time it's saved. */
+  let readHolds = nothing;
+  const holds = () => ({ notes: hand, tables: decodeTables });
   let etag: string | null = null;
   let hand: HandAnnotation[] = [];
+  /** A key for each of `hand`, which the note keeps as others are added, moved and deleted: a change
+   * finds its note by it once those before it are made. */
+  let keys: number[] = [];
+  let lastKey = 0;
   let resolved: Annotation[] = [];
   /** The file's `[[decode]]` tables, as it was last read. */
   let decodeTables: readonly Analysis[] = [];
@@ -197,9 +213,20 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** The view's decoders as a reader changed them while the sidecar was read: written in before
    * the view is handed the file, so the view never sees the tables it no longer has. */
   let recipe: string | null = null;
-  /** The changes of the view's decoders on their way into the file. */
+  /** The reader's changes on their way into the file. */
   const taking = new Set<Promise<unknown>>();
-  const settled = async () => void (await Promise.all(taking));
+  function take<T>(change: Promise<T>): Promise<T> {
+    const taken = change.finally(() => taking.delete(taken));
+    taking.add(taken);
+    return taken;
+  }
+  const settled = async () => {
+    // A change of the view's decoders comes here once the view has made it.
+    await view[CHANGING]();
+    await Promise.all(taking);
+  };
+  /** Settles once the last edit asked for is made or refused. */
+  let edits: Promise<unknown> = Promise.resolve();
 
   const at = sidecar.save ?? sidecar.annotations;
   const ownName = sidecar.file?.name ?? ((at && fileNameOf(new URL(at, location.href))) || `${sidecar.recording.replace(/\.tickwave$/i, "")}.annotations.toml`);
@@ -289,6 +316,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       // A new file is a change until it is saved; one read from its place or the bundle is not.
       saved = (sidecar.annotations || sidecar.file || bundled) && !sidecar.written ? read.text : null;
       hand = read.hand;
+      keys = hand.map(() => ++lastKey);
+      savedHolds = saved === null ? nothing : holds();
     } catch (e) {
       // Said beside the button: the panel stays closed.
       state.textContent = `The sidecar can't be edited here: ${message(e)}`;
@@ -316,7 +345,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     const { top, bottom } = f.label.getBoundingClientRect();
     const seen = top >= 0 && bottom <= innerHeight;
     const a = resolved.find((x) => x.id === id);
-    if (a) edit(a.source === null ? { kind: "hand", index: hand.findIndex((h) => h.id === a.id) } : { kind: "generated", id: a.id }, seen);
+    if (a) edit(a.source === null ? { kind: "hand", key: keys[hand.findIndex((h) => h.id === a.id)] } : { kind: "generated", id: a.id }, seen);
     return seen;
   }
 
@@ -331,25 +360,37 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       if (!(await starting)) starting = null;
       return null;
     }
-    const refused = await attempt(text, { op: "decode", recipe: tables });
+    const refused = await attempt(() => ({ op: "decode", recipe: tables }));
     if (refused) state.textContent = unwritten(refused.why);
     return refused?.why ?? null;
   }
 
-  /** Applies `edit`, saying why not under the note's form where it can't. */
-  async function change(edit: Edit): Promise<boolean> {
+  /** Applies `edit`, as `attempt` does, saying why not under the note's form where it can't. */
+  async function change(edit: () => Edit | null, key?: number): Promise<boolean> {
     if (text === null) return false;
     say(noteProblem, null);
-    const refused = await attempt(text, edit);
+    const refused = await take(attempt(edit, key));
     if (refused?.checked) say(noteProblem, "The sidecar wouldn't check with that change:", [...refused.why]);
     else if (refused) say(noteProblem, `That change can't be made: ${refused.why.join("; ")}`);
     return refused === null;
   }
 
-  /** Applies `edit` to `from`, the file as it stands, keeping it only if the sidecar then checks:
-   * null, else why not, as the edit refused it, or as the check refused the file it made
-   * (`checked`). */
-  async function attempt(from: string, edit: Edit): Promise<{ checked: boolean; why: readonly string[] } | null> {
+  type Refused = { checked: boolean; why: readonly string[] };
+
+  /** Applies the edit `edit` gives, once those before it are made or refused, to the file they left;
+   * it gives null where they left it nothing to do. `key` is a note's that it adds. The file is kept
+   * only if the sidecar then checks: null, else why not, as the edit refused it, or as the check
+   * refused the file it made (`checked`). */
+  function attempt(edit: () => Edit | null, key?: number): Promise<Refused | null> {
+    const made = edits.then(() => {
+      const e = edit();
+      return e && text !== null ? make(text, e, key) : null;
+    });
+    edits = made.catch(() => undefined);
+    return made;
+  }
+
+  async function make(from: string, edit: Edit, key = ++lastKey): Promise<Refused | null> {
     let next: { text: string; hand: HandAnnotation[] };
     let list: Annotation[];
     let declared: readonly Role[];
@@ -367,6 +408,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     }
     text = next.text;
     hand = next.hand;
+    if (edit.op === "insert") keys.splice(edit.index, 0, key);
+    else if (edit.op === "remove") keys.splice(edit.index, 1);
+    else if (edit.op === "move") keys.splice(edit.to, 0, ...keys.splice(edit.from, 1));
     done = null;
     resolved = list;
     roles = declared;
@@ -383,8 +427,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     const items = resolved.map((a) => {
       const li = document.createElement("li");
       const index = a.source === null ? handIds.indexOf(a.id) : -1;
+      const key = keys[index];
       const pick = Object.assign(document.createElement("button"), { type: "button", className: "pick" });
-      const isCurrent = (current?.kind === "hand" && current.index === index && index >= 0) || (current?.kind === "generated" && current.id === a.id);
+      const isCurrent = (current?.kind === "hand" && current.key === key) || (current?.kind === "generated" && current.id === a.id);
       pick.setAttribute("aria-current", String(isCurrent));
       const d = moved(a.channels);
       const at = (tick: number) => formatInterval(tick + d, tb, readingStep(info));
@@ -398,7 +443,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       if (from) pick.append(Object.assign(document.createElement("span"), { className: "from", textContent: from }));
       pick.addEventListener("click", () => {
         void view.show(a.id);
-        if (a.source === null) edit({ kind: "hand", index });
+        if (a.source === null) edit({ kind: "hand", key });
         else edit({ kind: "generated", id: a.id });
       });
       li.append(pick);
@@ -411,11 +456,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
           b.setAttribute("aria-label", `${label}: ${a.id}`);
           b.disabled = index + by < 0 || index + by >= hand.length;
           b.addEventListener("click", async () => {
-            if (await change({ op: "move", from: index, to: index + by })) {
-              if (current?.kind === "hand" && current.index === index) current = { kind: "hand", index: index + by };
-              renderList();
-              list.querySelectorAll<HTMLButtonElement>(".move")[2 * (index + by) + (by < 0 ? 0 : 1)]?.focus();
-            }
+            const move = (): Edit | null => {
+              const from = keys.indexOf(key);
+              return from < 0 || keys[from + by] === undefined ? null : { op: "move", from, to: from + by };
+            };
+            if (await change(move)) list.querySelectorAll<HTMLButtonElement>(".move")[2 * keys.indexOf(key) + (by < 0 ? 0 : 1)]?.focus();
           });
           li.append(b);
         }
@@ -496,6 +541,9 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
    * so a field is the reader's change only where its control no longer says this. */
   let opened = controls();
 
+  /** Whether the form is on the note `key` still. */
+  const onNote = (key: number) => current !== null && current.kind !== "generated" && current.key === key;
+
   /** The form on `what`: a new annotation, one of the hand-written file's, a generator's (to read
    * and to name), or none. It keeps its height in every case, so nothing under it moves. Its label
    * takes the focus where `focus`. */
@@ -504,7 +552,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     say(noteProblem, null);
     idTyped = what?.kind !== "new";
     const generated = what?.kind === "generated" ? resolved.find((a) => a.id === what.id) : undefined;
-    const raw: HandAnnotation | undefined = what?.kind === "hand" ? hand[what.index] : undefined;
+    const raw: HandAnnotation | undefined = what?.kind === "hand" ? hand[keys.indexOf(what.key)] : undefined;
     const ref = what?.kind === "new" ? what.ref : (raw?.ref ?? null);
     /** What an alias takes from the annotation it names, or what a generator wrote. */
     const shown = generated ?? (ref ? resolved.find((a) => a.id === ref) : undefined);
@@ -588,7 +636,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** The form as the file's fields. */
   function fields(): Fields {
     const out: Fields = { id: f.id.value.trim() };
-    const ref = current?.kind === "new" ? current.ref : current?.kind === "hand" ? (hand[current.index]?.ref ?? null) : null;
+    const ref = current?.kind === "new" ? current.ref : current?.kind === "hand" ? (hand[keys.indexOf(current.key)]?.ref ?? null) : null;
     if (!ref) {
       const channels = ticked();
       // Where it is drawn, less the move the file doesn't hold.
@@ -637,13 +685,14 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
           if (!takeSpan()) say(noteProblem, "There's no selection or cursor A to take: drag along the time axis, or click to place cursor A.");
         },
       },
-      { label: "Name it", disabled: current?.kind !== "generated", run: () => current?.kind === "generated" && edit({ kind: "new", ref: current.id }) },
+      { label: "Name it", disabled: current?.kind !== "generated", run: () => current?.kind === "generated" && edit({ kind: "new", ref: current.id, key: ++lastKey }) },
       {
         label: "Delete",
         disabled: current?.kind !== "hand",
         run: async () => {
           if (current?.kind !== "hand") return;
-          if (await change({ op: "remove", index: current.index })) edit(null);
+          const { key } = current;
+          if ((await change(() => (keys.includes(key) ? { op: "remove", index: keys.indexOf(key) } : null))) && onNote(key)) edit(null);
         },
       },
     ],
@@ -661,15 +710,19 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       const here = document.activeElement;
       return here === null || here === document.body || form.contains(here);
     };
-    if (c.kind === "new") {
-      const index = hand.length;
-      if (await change({ op: "insert", index, fields: fields() })) edit({ kind: "hand", index }, stayed());
-    } else if (await change({ op: "change", index: c.index, ...changes() })) edit({ kind: "hand", index: c.index }, stayed());
+    const { key } = c;
+    const [all, changed] = [fields(), changes()];
+    const press = (): Edit | null => {
+      const index = keys.indexOf(key);
+      // Pressed again before the first press had added it, it changes the note added.
+      if (index >= 0) return { op: "change", index, ...changed };
+      return c.kind === "new" ? { op: "insert", index: hand.length, fields: all } : null;
+    };
+    if ((await change(press, key)) && onNote(key)) edit({ kind: "hand", key }, stayed());
   });
-  on(byId("note-new"), "click", () => edit({ kind: "new", ref: null }));
+  on(byId("note-new"), "click", () => edit({ kind: "new", ref: null, key: ++lastKey }));
   on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => {
-    const taken = takeRecipe(e.detail.recipe).finally(() => taking.delete(taken));
-    taking.add(taken);
+    void take(takeRecipe(e.detail.recipe));
   }) as (e: Event) => void);
   on(view, "tickwave-annotation" as keyof HTMLElementEventMap, ((e: CustomEvent<{ id: string }>) => {
     if (reading) named = e.detail.id;
@@ -691,11 +744,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (text === null) return;
     say(problem, null);
     const body = text;
+    const held = holds();
     if (!sidecar.save) {
       const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([body], { type: "application/toml" })), download: ownName });
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 0);
-      saved = body;
+      [saved, savedHolds] = [body, held];
       done = `Downloaded ${ownName}`;
       showState();
       return;
@@ -713,7 +767,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     }
     if (r.ok) {
       etag = r.headers.get("ETag");
-      saved = body;
+      [saved, savedHolds] = [body, held];
       done = `Saved ${ownName}`;
       showState();
       if (!sidecar.annotations) {
@@ -766,8 +820,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     get name() {
       return ownName;
     },
+    get standing() {
+      return text === null ? null : { notes: hand, saved: savedHolds };
+    },
     bundled(kept, recording) {
-      saved = kept;
+      [saved, savedHolds] = [kept, readHolds];
       done = text === kept ? `Saved in ${recording}` : null;
       showState();
     },
@@ -780,6 +837,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         starting ??= start();
         if (!(await starting)) starting = null;
       }
+      await settled();
+      readHolds = holds();
       return text;
     },
     async decode(tables) {
@@ -788,7 +847,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         if (!(await starting)) starting = null;
       }
       if (text === null) return;
-      const refused = await attempt(text, { op: "decode", tables });
+      const refused = await take(attempt(() => ({ op: "decode", tables })));
       if (refused) state.textContent = unwritten(refused.why);
     },
     shaped() {

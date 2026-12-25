@@ -31,6 +31,7 @@ import { browserKey } from "../keys.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { held, lineOf } from "./dom.ts";
 import { item, TAP_AGAIN } from "./readout.ts";
+import { wholeMarks, wholeTicks, type Showing } from "./showing.ts";
 import { valueScale } from "./value-scale.ts";
 
 export const PERSISTENCE_CSS = `
@@ -137,6 +138,8 @@ export class PersistenceView {
   #anchors: { anchors: PersistenceAnchor[]; of: number[] } = { anchors: [], of: [] };
   #fold: Fold | null = null;
   #seq = 0;
+  /** The fold went with the element, off the page: `sync` folds again. */
+  #letGo = false;
   /** The image shown: the fold it came from and the occurrences it shades; and where that fold
    * stood when it was sent, which the key gives until another image takes its place. */
   #shown: { seq: number; folded: number; state: PersistState } | null = null;
@@ -201,6 +204,14 @@ export class PersistenceView {
     return this.#id;
   }
 
+  /** What the table shown shows, its times in ticks from each occurrence; null while the timeline
+   * is. */
+  get showing(): Showing["persistence"] {
+    if (this.#id === null) return null;
+    const { view, selection, cursors } = this.#plot;
+    return { id: this.#id, label: this.#table?.label ?? null, window: wholeTicks(view), selection: selection && wholeTicks(selection), cursors: wholeMarks(cursors) };
+  }
+
   /** Shows the table `id` names, or with null the timeline as it was. An id the sidecar doesn't
    * have, or a table it leaves out, says so and leaves the timeline shown. */
   sync(id: string | null, annotated: boolean): void {
@@ -210,10 +221,14 @@ export class PersistenceView {
       return;
     }
     if (!l || !annotated) return;
-    if (id === this.#id && l.annotations === this.#of && l.src.href === this.#src) return;
+    if (id === this.#id && l.annotations === this.#of && l.src.href === this.#src) {
+      if (this.#letGo) void this.#start();
+      return;
+    }
     const table = l.annotations.declared.persistences.find((t) => t.id === id) ?? null;
     if (table && this.#table && id === this.#id && l.src.href === this.#src && JSON.stringify(table) === JSON.stringify(this.#table)) {
       this.#of = l.annotations;
+      if (this.#letGo) void this.#start();
       return;
     }
     this.#of = l.annotations;
@@ -258,6 +273,18 @@ export class PersistenceView {
     this.#before = null;
     this.#named = null;
     this.#renderKey();
+    this.#release();
+  }
+
+  /** The element has left the page: its fold goes. The image stays, and the window and the marks
+   * the reader set, for `sync` to fold again under them; before the first image, nothing does. */
+  letGo(): void {
+    if (this.#id === null) return;
+    if (!this.#shown) return this.reload();
+    this.#stopFold();
+    clearTimeout(this.#settle);
+    this.#settle = 0;
+    this.#letGo = true;
     this.#release();
   }
 
@@ -600,6 +627,7 @@ export class PersistenceView {
     const p = this.#host.palette();
     clearTimeout(this.#settle);
     this.#settle = 0;
+    this.#letGo = false;
     if (!table || !l || !p || !this.#plot.layout) {
       this.#release();
       return;
@@ -861,8 +889,10 @@ export class PersistenceView {
     } catch {
       return;
     }
-    if (seq !== this.#askSeq || got.length === 0) {
-      if (seq === this.#askSeq) this.#reading.hidden = true;
+    if (seq !== this.#askSeq) return;
+    // Another fold's traces may be another table's.
+    if (got.length === 0 || this.#fold !== fold) {
+      this.#reading.hidden = true;
       return;
     }
     const tick = Math.round(this.#plot.tickAt(x));

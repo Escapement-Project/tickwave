@@ -195,7 +195,8 @@ an instance of its own.
   pages, and the least recently used goes first. The last eighth holds the bytes it read, so what was
   let go of decodes again without another request while its bytes are still there.
 - An instance's memory only grows, and comes back when the instance is dropped. A recording that no
-  element has shown for 10 s drops its own. Where a page's instances take more than twice what the
+  element has shown for 10 s drops its own, and a view off the page as long lets its decode go, to
+  bind it again if it comes back. Where a page's instances take more than twice what the
   recordings may keep, or number more than 64, those used longest ago are dropped too. The worker
   keeps each recording's footer, so the next read makes a new instance without asking for it again.
 - A fault inside the decoder ends the read it happens in (`TickwaveFault`), and that recording's
@@ -1817,8 +1818,9 @@ of a recording that takes as long to open, too.
 
 A decode's read from a server that fails puts its cause in the notice too. It goes out again every 3
 s until it lands, and the decode goes on from where it was, so the tracks, the pass and a
-persistence view's fold need nothing of the reader. Where the reads that open the decode fail, the
-rows draw without their tracks, which join them once those land.
+persistence view's fold need nothing of the reader. Other views of the recording don't wait for it,
+nor do decoders that read other channels, once each channel's block index has come. Where the reads
+that open the decode fail, the rows draw without their tracks, which join them once those land.
 
 ### Nothing moves under the reader
 

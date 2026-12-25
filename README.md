@@ -105,6 +105,7 @@ the screen, and where to start for a change.
 | `crates/egui` | the native renderer, for any egui program |
 | `crates/desktop` | the project's look for its desktop apps |
 | `crates/viewer` | the app, `tickwave-viewer` |
+| `crates/viewing` | how an open viewer tells `tickwave viewing` what it shows |
 | `crates/cli` | the command, `tickwave` |
 | `crates/wasm`, `crates/convert-wasm`, `crates/decode-wasm` | the crates above, for the browser |
 | `crates/bench` | benchmarks, counted in instructions |

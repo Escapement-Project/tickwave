@@ -26,6 +26,7 @@ import { sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import type { AliasState } from "../decode/protocol.ts";
 import { rank } from "../decode/client.ts";
+import { CHANGING } from "./changing.ts";
 import { DecodePanel, PANEL_CSS, type NoteShown } from "./panel.ts";
 import { DecoderDialog, DIALOG_CSS } from "./decoders.ts";
 import { Decoding, DECODING_CSS } from "./decoding.ts";
@@ -33,6 +34,7 @@ import { deepActiveElement, download, scroller } from "./dom.ts";
 import { PointerLabel } from "./label.ts";
 import { PAIRS_CSS } from "./pair-readout.ts";
 import { Readout } from "./readout.ts";
+import { SHOWING, wholeMarks, wholeTicks, type Showing } from "./showing.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
 import { Menu, MENU_CSS } from "./menu.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
@@ -707,6 +709,12 @@ export class TickwaveView extends TickwaveElement {
     this.#files.close(false);
   }
 
+  protected override left(): void {
+    // The fold first, which the decode feeds.
+    this.#persistence.letGo();
+    this.#decoding.decode?.close();
+  }
+
   get #src(): URL | null {
     const s = this.getAttribute("src");
     return s ? absolute(s) : null;
@@ -1301,8 +1309,37 @@ export class TickwaveView extends TickwaveElement {
     return this.#decoding.useRecording(id, on);
   }
 
+  [CHANGING](): Promise<void> {
+    return this.#decoding.changing();
+  }
+
   [WATCH](f: () => void): () => void {
     return this.#decoding.watch(f);
+  }
+
+  /** What the view shows, for `tickwave viewing` (showing.ts). Not for pages. */
+  [SHOWING](): Showing | null {
+    const l = this.#loaded;
+    if (!l) return null;
+    const analyses = this.#decoding.decode?.analyses ?? null;
+    const [selection, item] = [this.selection, this.selectedItem];
+    const persistence = this.#persistence.showing;
+    const label = this.persistences.find((t) => t.id === persistence?.id)?.label ?? null;
+    return {
+      id: l.info.contentId ?? null,
+      timebase: l.info.timebase,
+      step: readingStep(l.info),
+      window: wholeTicks(this.window),
+      selection: selection && wholeTicks(selection),
+      item: item && { citation: item.citation, label: item.label, start: item.start, end: item.end },
+      cursors: wholeMarks(this.cursors),
+      channels: this.#plot.tracks.map((t) => t.channel.name),
+      // Until the decoders are bound, the tables they are to run.
+      tables: analyses?.tables ?? l.annotations.decode.analyses,
+      stopped: Object.fromEntries(analyses?.leftOut.map((why, k) => [analyses.leftOutIds[k], why]) ?? []),
+      sidecar: l.annotations.decode.analyses,
+      persistence: persistence && { ...persistence, label },
+    };
   }
 
   /** Each analysis, `{id, decoder, settings, from, why}`: where its result comes from, "record"
