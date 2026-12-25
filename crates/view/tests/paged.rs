@@ -17,7 +17,8 @@ use escapement_tickwave_format::index::Entry;
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::samples::Values;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_view::{Bytes, Cache, MarkerQuery, Query, Recording};
+use escapement_tickwave_view::shape::ChannelShape;
+use escapement_tickwave_view::{Bytes, Cache, Error, MarkerQuery, Query, Recording};
 
 mod common;
 
@@ -752,4 +753,74 @@ fn load_markers_says_why_on_every_call_and_threads_read_the_bundle_once() {
         }
     });
     assert_eq!(bytes.reads.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+/// Reads `bytes`, each read at `down` failing while `fails`.
+struct Down {
+    bytes: Vec<u8>,
+    down: u64,
+    fails: std::sync::atomic::AtomicBool,
+}
+
+impl Bytes for Down {
+    fn size(&self) -> std::io::Result<u64> {
+        Ok(self.bytes.len() as u64)
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        if offset == self.down && self.fails.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::Error::other("HTTP 503"));
+        }
+        let at = offset as usize;
+        buf.copy_from_slice(&self.bytes[at..at + buf.len()]);
+        Ok(())
+    }
+}
+
+/// A read of the bundle that fails says so as a failed read, not as a sidecar that doesn't read,
+/// and the next call makes it again: the markers', and what the sidecar declares, of a recording
+/// read moved too.
+#[test]
+fn a_bundle_whose_read_failed_is_read_again() {
+    use escapement_tickwave_format::writer::Bundle;
+    let file = marked(Bundle::generated("rec".into()));
+    let (down, _) = Footer::parse_file(&file).unwrap().bundle.unwrap();
+    let bytes = Arc::new(Down {
+        bytes: file,
+        down,
+        fails: true.into(),
+    });
+    let rec = Recording::open(bytes.clone(), Cache::new(1 << 20)).unwrap();
+    let moved = rec
+        .shaped(&[ChannelShape {
+            channel: 0,
+            by: 1,
+            keep: None,
+        }])
+        .unwrap();
+    type Call = fn(&Recording) -> Result<(), Error>;
+    let calls: [(&str, Call); 5] = [
+        ("load_markers", |r| r.load_markers()),
+        ("decoded_aliases", |r| r.decoded_aliases().map(drop)),
+        ("try_markers", |r| {
+            r.try_markers(0..i64::MAX, None, 10).map(drop)
+        }),
+        ("generators", |r| r.generators().map(drop)),
+        ("persistences", |r| r.persistences().map(drop)),
+    ];
+    for rec in [&rec, &moved] {
+        for (name, call) in calls {
+            let why = call(rec).unwrap_err();
+            assert!(matches!(why, Error::Io(_)), "{name}: {why:?}");
+        }
+    }
+    bytes
+        .fails
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    for rec in [&rec, &moved] {
+        for (name, call) in calls {
+            call(rec).unwrap_or_else(|why| panic!("{name}: {why}"));
+        }
+        assert_eq!(rec.marker_count(), 2);
+    }
 }

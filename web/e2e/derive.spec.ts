@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromPageMenu } from "./menus.ts";
+import { channelsBeside } from "./lists.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -126,6 +127,7 @@ test("the window, a trim, a note and a decoder stay as a channel is added", asyn
   await page.locator("#note-start").fill("20 µs");
   await page.locator("#note-apply").click();
   await expect(page.locator("#notes")).toContainText("here");
+  await channelsBeside(page);
   await amps(page);
   await added(page, "I");
   await expect.poll(() => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window)).toEqual({ start: 1000, end: 9000 });

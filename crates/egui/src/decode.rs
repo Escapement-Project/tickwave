@@ -32,7 +32,7 @@ use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, citation};
 use escapement_tickwave_present::Kept;
 use escapement_tickwave_present::decoding::cite::Marker;
 use escapement_tickwave_present::decoding::persist::Feed;
-use escapement_tickwave_present::decoding::{Open, Own, Read};
+use escapement_tickwave_present::decoding::{Open, Read, ReadOf};
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::{self as view, Recording};
@@ -210,8 +210,8 @@ impl Decode {
     }
 
     /// Runs a worker in place of the one whose turn it is, without waiting for that one to end;
-    /// with a host bound already, from it, else binding first.
-    fn spawn(&self, g: &mut Inner, bound: Option<Running>) {
+    /// from what a bind made already gave, else binding first.
+    fn spawn(&self, g: &mut Inner, bound: Option<Result<Running, Unbound>>) {
         (g.phase, g.unread) = (Phase::Binding, None);
         let turn = self.shared.pass_on();
         let shared = Arc::clone(&self.shared);
@@ -222,15 +222,8 @@ impl Decode {
             .spawn(move || {
                 let bind = || {
                     let recipe = lock(&shared).recipe.clone();
-                    let failed = Arc::new(AtomicBool::new(false));
-                    let (open, seen) = (Arc::clone(&open), Arc::clone(&failed));
-                    let open = move || {
-                        open().inspect_err(|why| seen.store(unread(why), Ordering::Relaxed))
-                    };
-                    Running::bind(&open, &registry, &recipe, &options).map_err(|why| Unbound {
-                        why,
-                        unread: failed.load(Ordering::Relaxed),
-                    })
+                    Running::bind(&*open, &registry, &recipe, &options)
+                        .map_err(|why| Unbound::of(&why))
                 };
                 work(&shared, turn, bound, bind, &ctx, &options);
             })
@@ -261,8 +254,9 @@ impl Decode {
     }
 
     /// Opens the recording and binds the recipe again, on the calling thread, and starts the
-    /// pass from the beginning. Of two calls on two threads, or one and a `restart`, the last to
-    /// begin is the one whose recording is decoded.
+    /// pass from the beginning. Where a read failed, the worker goes on trying. Of two calls on
+    /// two threads, or one and a `restart`, the last to begin is the one whose recording is
+    /// decoded.
     pub fn reopen(&self) -> Result<(), BindFailure> {
         let opens = {
             let mut g = self.lock();
@@ -276,7 +270,7 @@ impl Decode {
             let bound = Running::bind(&*self.open, &self.registry, &recipe, &self.options);
             let mut g = self.lock();
             if g.opens != opens {
-                return bound.map(drop).map_err(Into::into);
+                return bound.map(drop);
             }
             // The reader changed a setting meanwhile.
             if g.recipe != recipe {
@@ -284,12 +278,13 @@ impl Decode {
             }
             return match bound {
                 Ok(bound) => {
-                    self.spawn(&mut g, Some(bound));
+                    self.spawn(&mut g, Some(Ok(bound)));
                     Ok(())
                 }
                 Err(why) => {
-                    (g.phase, g.unread) = (Phase::Refused(why.clone()), None);
-                    Err(why.into())
+                    self.spawn(&mut g, Some(Err(Unbound::of(&why))));
+                    g.phase = Phase::Refused(why.to_string());
+                    Err(why)
                 }
             };
         }
@@ -549,8 +544,17 @@ struct Unbound {
     unread: bool,
 }
 
-/// Whether an opener failed for a read that may succeed later.
-fn unread(why: &BindFailure) -> bool {
+impl Unbound {
+    fn of(why: &BindFailure) -> Self {
+        Self {
+            why: why.to_string(),
+            unread: unread(why),
+        }
+    }
+}
+
+/// Whether a bind failed for a read that may succeed later.
+pub(crate) fn unread(why: &BindFailure) -> bool {
     let kind = match (why.downcast_ref(), why.downcast_ref()) {
         (Some(view::Error::Io(e)), _) | (_, Some(e)) => e.kind(),
         _ => return false,
@@ -560,8 +564,7 @@ fn unread(why: &BindFailure) -> bool {
 
 /// A read of the recording that failed, until it's made again and succeeds.
 struct Failed {
-    /// What it was of; None for the decode host's.
-    of: Option<Own>,
+    of: ReadOf,
     why: String,
     /// When it is made again by itself; never where another file has taken the recording's place.
     due: Option<Instant>,
@@ -584,14 +587,14 @@ impl Failed {
 fn work(
     shared: &Shared,
     turn: u64,
-    mut bound: Option<Running>,
+    mut bound: Option<Result<Running, Unbound>>,
     bind: impl Fn() -> Result<Running, Unbound>,
     ctx: &egui::Context,
     options: &DecodeOptions,
 ) {
     let retry = Duration::from_secs_f64(RETRY);
     let mut running = loop {
-        let Unbound { why, unread } = match bound.take().map_or_else(&bind, Ok) {
+        let Unbound { why, unread } = match bound.take().unwrap_or_else(&bind) {
             Ok(r) => break r,
             Err(unbound) => unbound,
         };
@@ -655,18 +658,28 @@ fn work(
         };
         let mut ran = false;
         if let Some(read) = made.take() {
-            let of = read.own().cloned();
-            failed.retain(|f| f.of != of);
+            let of = read.of();
+            let at = failed.iter().position(|f| f.of == of);
             match r.take_read(read) {
-                Ok(had) => ran = had,
+                Ok(had) => {
+                    ran = had;
+                    if let Some(k) = at {
+                        failed.remove(k);
+                    }
+                }
                 Err(e) => {
                     let gone = e.error.inner().downcast_ref().is_some_and(replaced_under);
-                    failed.push(Failed {
+                    let f = Failed {
                         of,
                         why: e.why,
                         due: (!gone).then(|| Instant::now() + retry),
                         needed: true,
-                    });
+                    };
+                    // In its place, so that of several the one said stays.
+                    match at {
+                        Some(k) => failed[k] = f,
+                        None => failed.push(f),
+                    }
                 }
             }
         }
@@ -692,16 +705,17 @@ fn work(
         let drawn = r.after_step();
         let fed = feed(shared, r, *run);
         let now = Instant::now();
-        failed.iter_mut().for_each(|f| f.needed = f.of.is_none());
+        failed.iter_mut().for_each(|f| f.needed = false);
         let next = r.next_read(|of| {
-            let Some(f) = failed.iter_mut().find(|f| f.of.as_ref() == of) else {
+            let Some(f) = failed.iter_mut().find(|f| f.of == *of) else {
                 return true;
             };
             f.needed = true;
             f.is_due(now)
         });
-        // One of the decode host's that was due and isn't made is needed no longer.
-        failed.retain(|f| f.needed && (f.of.is_some() || next.is_some() || !f.is_due(now)));
+        // The runs weren't asked of where the decode has a read of its own to make first.
+        let own = matches!(next.as_ref().map(Read::of), Some(ReadOf::Own(_)));
+        failed.retain(|f| f.needed || own && matches!(f.of, ReadOf::Run(_)));
         let said = refused
             .clone()
             .or_else(|| failed.first().map(|f| f.why.clone()));

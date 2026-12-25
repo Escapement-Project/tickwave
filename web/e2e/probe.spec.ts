@@ -333,7 +333,8 @@ test("in a tall view scrolled so its far edge is off screen, the label stays on 
   await page.goto(TALL);
   const view = page.locator("#v");
   await settle(view, 0, 2_880_000);
-  // DIO0's lower edge, and P's under it: P is 440 px tall, more than the screen shows under it.
+  await view.locator('[part="row-handle"]').nth(5).press("End");
+  // DIO0's lower edge, and P's under it: P is taller than what the screen shows under it.
   const end = async (i: number) => {
     const b = (await view.locator('[part="row-handle"]').nth(i).boundingBox())!;
     return b.y + b.height / 2;
@@ -412,6 +413,7 @@ test("in a tall view inside a box that scrolls, the label stays inside what the 
     box.append(document.querySelector("#v")!);
   });
   await settle(view);
+  await view.locator('[part="row-handle"]').nth(5).press("End");
   const box = (await page.locator("#box").boundingBox())!;
   const dio = async () => {
     const b = (await view.locator('[part="row-handle"]').nth(4).boundingBox())!;
@@ -489,6 +491,8 @@ test("a row tall enough for the label inside it isn't washed while it is read, i
   await page.goto(INKED("height: 1600px"));
   const view = page.locator("#v");
   await settle(view, 0, 2_880_000);
+  // DIO0 as low as it goes: left to itself it would share the view's height.
+  await view.locator('[part="row-handle"]').nth(4).press("Home");
   const [iTop, iEnd] = await rowSpan(view, 1);
   await scrollPage(page, (iTop + iEnd) / 2 - page.viewportSize()!.height / 2);
   const p = (await view.locator(".plot").boundingBox())!;
@@ -509,7 +513,8 @@ test("a row tall enough for the label inside it isn't washed while it is read, i
   await expect(probe(view)).toContainText("mA");
   expect((await edge(1)).alphas).toBe(iEdge.alphas);
   expect(await named(1)).toBeGreaterThan(0);
-  // DIO0, 28 px: washed while read, all across, not only where the pulse's marks draw.
+  // DIO0 is washed while read, all across, not only where the pulse's marks draw.
+  await scrollPage(page, (await rowSpan(view, 4))[0] - page.viewportSize()!.height / 2);
   const [dTop, dEnd] = await rowSpan(view, 4);
   await page.mouse.move(p.x + p.width / 3, (dTop + dEnd) / 2);
   await expect(probe(view)).toBeVisible();

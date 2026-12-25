@@ -544,7 +544,7 @@ fn folded(
                 if done {
                     break;
                 }
-                let did = (r.host.step()).map_err(|e| Error::Decode(e.to_string()))?;
+                let did = (r.host.step()).map_err(|e| Error::Decode(r.unread_says(&e)))?;
                 let moved = r.after_step();
                 idle = if did || moved || through > last {
                     0
