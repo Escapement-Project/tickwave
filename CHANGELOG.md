@@ -113,6 +113,10 @@ another's output reads the one before it. `tickwave decoders` lists them, and `t
 uart` says what one takes and gives a line to copy. For Rust hosts, `Recording::with_analyses` puts
 analyses in place of the bundled sidecar's.
 
+`tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, and for
+the others an item a line, with its start, its kind and its label. Several decoders share one list,
+in the order of time. For Rust hosts, `present::Lines` joins items' text into lines without a store.
+
 `settled()` waits for the tracks of a `recipe` you set on an open view. It could resolve before the
 decoder had started.
 

@@ -311,6 +311,11 @@ struct DecodeArgs {
     /// each decoder that broke a rule, and `left_open` for each that left items open.
     #[arg(long)]
     json: bool,
+    /// Write a line for each item, in the order they start in: its start, its kind and its label.
+    /// A decoder of text, such as UART, gives the lines of its text instead, unless --kinds asks
+    /// for its items. Where several decoders run, each line names its own. The counts go to stderr
+    #[arg(long, conflicts_with_all = ["json", "record", "check"])]
+    list: bool,
     /// Decode the whole recording and write its decode record into it, in place: its
     /// summaries, how many items start where, and checkpoints, from which a view decodes any
     /// stretch at once. Where the record it holds gives the same result already, the file is

@@ -19,7 +19,6 @@ use escapement_tickwave_view::readouts::format_count;
 use escapement_tickwave_view::{Cache, Recording};
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
-use std::collections::HashMap;
 use tracing::{info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
@@ -42,6 +41,8 @@ pub struct Asked {
     pub to: Option<String>,
     /// One JSON object a line for each item, rather than counts.
     pub json: bool,
+    /// A line for each item or line of text, in the order of time, rather than counts.
+    pub list: bool,
 }
 
 /// Decodes the recording `args` names, or writes or checks its decode record, as its flags say.
@@ -55,6 +56,7 @@ pub fn run(args: DecodeArgs) -> Result<()> {
         from,
         to,
         json,
+        list,
         record,
         output,
         check,
@@ -85,6 +87,7 @@ pub fn run(args: DecodeArgs) -> Result<()> {
         from,
         to,
         json,
+        list,
     };
     // Through the bars' writer only on a terminal, where they share the screen.
     if std::io::stdout().is_terminal()
@@ -114,7 +117,7 @@ struct Run {
     counts: Vec<u64>,
     /// The kinds a label reads a field of through a link, and their items once closed.
     targets: Vec<KindId>,
-    closed: HashMap<Id, Item>,
+    closed: BTreeMap<Id, Item>,
 }
 
 /// The kinds `schema`'s labels read a field of through a link.
@@ -229,13 +232,16 @@ impl Faults {
     }
 }
 
+/// The closed items that labels read, by analysis.
+type Closed = BTreeMap<String, BTreeMap<Id, Item>>;
+
 /// What a pass does with the items handed over.
 enum Pass {
     /// Keeps the closed items of the kinds labels read through links, and writes nothing.
     Linked,
     /// Writes or counts the items asked for, their labels reading the items of `closed`, by
     /// analysis.
-    Write(HashMap<String, HashMap<Id, Item>>),
+    Write(Closed),
 }
 
 /// The span, the times asked for and the items asked for, which every pass takes alike.
@@ -244,6 +250,18 @@ struct Asking<'a> {
     to: Option<i64>,
     json: bool,
     wanted: &'a BTreeMap<String, Vec<String>>,
+}
+
+impl Asking<'_> {
+    /// Whether `item` of `run` meets the span asked for.
+    fn meets(&self, run: &Run, item: &Item) -> bool {
+        let start = run.map.axis_saturating(item.start);
+        let end = run.map.axis_saturating(item.end.unwrap_or(item.start));
+        self.to.is_none_or(|t| start < t)
+            && self
+                .from
+                .is_none_or(|f| f < end.max(start.saturating_add(1)))
+    }
 }
 
 /// Runs `recipe`'s analyses over the recording at `path`, open as `file`, through `registry`,
@@ -309,12 +327,18 @@ pub fn decode(
         json: asked.json,
         wanted: &wanted,
     };
-    let closed = if asked.json && reads_links(registry, &recipe, &wanted) {
+    let closed = if (asked.json || asked.list) && reads_links(registry, &recipe, &wanted) {
         let (runs, _) = pass(registry, &rec, &recipe, &asking, Pass::Linked, out)?;
         runs.into_iter().map(|r| (r.name, r.closed)).collect()
     } else {
-        HashMap::new()
+        Closed::new()
     };
+    if asked.list {
+        let (runs, faults) = list::write(registry, &rec, &recipe, &asking, &closed, out)?;
+        out.flush()?;
+        write_counts(&runs, &mut std::io::stderr().lock())?;
+        return faults.said(path);
+    }
     let (runs, faults) = pass(registry, &rec, &recipe, &asking, Pass::Write(closed), out)?;
     if asked.json {
         for line in faults.lines() {
@@ -322,17 +346,23 @@ pub fn decode(
             out.write_all(b"\n")?;
         }
     } else {
-        for run in &runs {
-            for (k, kind) in run.schema.kinds.iter().enumerate() {
-                if run.written[k] {
-                    let n = format_count(run.counts[k] as i64);
-                    writeln!(out, "{}/{}: {n}", run.name, kind.name)?;
-                }
-            }
-        }
+        write_counts(&runs, out)?;
     }
     out.flush()?;
     faults.said(path)
+}
+
+/// How many items of each kind asked for `runs` had, a line each.
+fn write_counts(runs: &[Run], out: &mut dyn Write) -> std::io::Result<()> {
+    for run in runs {
+        for (k, kind) in run.schema.kinds.iter().enumerate() {
+            if run.written[k] {
+                let n = format_count(run.counts[k] as i64);
+                writeln!(out, "{}/{}: {n}", run.name, kind.name)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether a label of a kind `wanted` names reads a field of an item it links to.
@@ -354,23 +384,18 @@ fn reads_links(
     })
 }
 
-/// One pass of `recipe`'s analyses over `rec`, from its start until every item asked for that
-/// starts before `--to` has closed, doing with each item handed over what `mode` says; and what its
-/// decoders did that they shouldn't.
-fn pass(
+/// `recipe`'s analyses bound to `rec`, each with what to write of it: its items of the kinds asked
+/// for or, to `collect`, of those labels read. The items `closed` holds of an analysis go to it.
+fn bind(
     registry: &Registry,
     rec: &Arc<Recording>,
     recipe: &Recipe,
     asking: &Asking<'_>,
-    mode: Pass,
-    out: &mut dyn Write,
-) -> Result<(Vec<Run>, Faults)> {
+    collect: bool,
+    closed: &mut Closed,
+) -> Result<(recipe::Binding, Vec<Run>)> {
     let mut bound = recipe.bind(registry, rec, &[], HostOptions::default())?;
     let host = &mut bound.host;
-    let (collect, mut closed) = match mode {
-        Pass::Linked => (true, HashMap::new()),
-        Pass::Write(closed) => (false, closed),
-    };
     let mut runs: Vec<Run> = vec![];
     for b in &bound.analyses {
         let name = host.name(b.id).to_owned();
@@ -411,24 +436,35 @@ fn pass(
             written,
         });
     }
-    let span = if collect {
-        info_span!("linked items")
-    } else {
-        info_span!("decode")
+    Ok((bound, runs))
+}
+
+/// One pass of `recipe`'s analyses over `rec`, from its start until every item asked for that
+/// starts before `--to` has closed, doing with each item handed over what `mode` says; and what its
+/// decoders did that they shouldn't.
+fn pass(
+    registry: &Registry,
+    rec: &Arc<Recording>,
+    recipe: &Recipe,
+    asking: &Asking<'_>,
+    mode: Pass,
+    out: &mut dyn Write,
+) -> Result<(Vec<Run>, Faults)> {
+    let (collect, mut closed) = match mode {
+        Pass::Linked => (true, Closed::new()),
+        Pass::Write(closed) => (false, closed),
     };
-    span.pb_set_style(
-        &indicatif::ProgressStyle::with_template("{span_name} {wide_bar} {percent}% {eta}")
-            .expect("a fixed template"),
-    );
+    let (mut bound, mut runs) = bind(registry, rec, recipe, asking, collect, &mut closed)?;
+    let host = &mut bound.host;
+    let span = bar(if collect { "linked items" } else { "decode" }, rec);
     let length = rec.length().max(1);
-    span.pb_set_length(length as u64);
     let entered = span.enter();
     let roots: Vec<usize> = (0..runs.len())
         .filter(|&k| host.bound(runs[k].id).is_none())
         .collect();
     let never = AtomicBool::new(false);
     let (mut steps, mut text) = (0u64, vec![]);
-    let (from, to) = (asking.from, asking.to);
+    let to = asking.to;
     loop {
         let more = host.step()?;
         for run in &mut runs {
@@ -443,11 +479,7 @@ fn pass(
                 if !run.written.get(k).copied().unwrap_or(false) {
                     continue;
                 }
-                let start = run.map.axis_saturating(item.start);
-                let end = run.map.axis_saturating(item.end.unwrap_or(item.start));
-                let meets = to.is_none_or(|t| start < t)
-                    && from.is_none_or(|f| f < end.max(start.saturating_add(1)));
-                if !meets {
+                if !asking.meets(run, &item) {
                     continue;
                 }
                 run.counts[k] += 1;
@@ -475,6 +507,26 @@ fn pass(
         }
     }
     drop(entered);
+    let faults = faults_of(&bound, &runs, rec, to);
+    Ok((runs, faults))
+}
+
+/// The bar of a pass over `rec`, which says `what` it does.
+fn bar(what: &'static str, rec: &Recording) -> tracing::Span {
+    let span = info_span!("pass", what);
+    span.pb_set_style(
+        &indicatif::ProgressStyle::with_template(&format!(
+            "{what} {{wide_bar}} {{percent}}% {{eta}}"
+        ))
+        .expect("a fixed template"),
+    );
+    span.pb_set_length(rec.length().max(1) as u64);
+    span
+}
+
+/// What the decoders of `bound`, whose analyses are `runs`, did that they shouldn't, where items
+/// were asked for up to `to`.
+fn faults_of(bound: &recipe::Binding, runs: &[Run], rec: &Recording, to: Option<i64>) -> Faults {
     // A stop is no matter to an analysis that had given every item asked of it by then.
     let short = |a| {
         let run = runs.iter().find(|r| r.id == a);
@@ -483,13 +535,12 @@ fn pass(
         })
     };
     let host = &bound.host;
-    let faults = Faults {
+    Faults {
         stops: bound.stops(rec.timebase(), short),
         left: (runs.iter())
             .filter_map(|r| Left::of(host, r, rec.timebase()))
             .collect(),
-    };
-    Ok((runs, faults))
+    }
 }
 
 /// Whether analysis `r` has handed over every item that starts before axis tick `to`: it has
@@ -738,6 +789,7 @@ fn line<'a>(run: &'a Run, rec: &Recording, item: &Item, cancel: &AtomicBool) -> 
     })
 }
 
+mod list;
 #[cfg(test)]
 mod stops;
 
@@ -989,14 +1041,14 @@ inputs = { line = "line" }
         }
     }
 
-    fn groups_registry() -> Registry {
+    pub(crate) fn groups_registry() -> Registry {
         Registry {
             decoders: vec![entry::<Groups>("Groups")],
             presets: vec![],
         }
     }
 
-    const GROUPS: &str = r#"
+    pub(crate) const GROUPS: &str = r#"
 [[decode]]
 id = "groups"
 decoder = "groups"

@@ -580,6 +580,20 @@ It reads `[ID=]DECODER[:KEY=VALUE,...]`, where a key is one of the decoder's cha
 
 `decode` runs the decoders from the recording's start and counts the items of each kind. Without `--recipe` or `-d`, it takes the `[[decode]]` tables of a sidecar: the hand-written file `--sidecar` names, checked first, or the sidecar bundled in the recording. `--kinds` counts only the kinds it names, each as `dp-read` or `adi/dp-read`, and runs only the decoders they need. `--from` and `--to` keep the items that meet that stretch of the recording, in ticks or as times with a unit, and stop the decoders once every item that starts before `--to` has closed.
 
+`--list` writes a line for each item instead, in the order they start in: its start, its kind and its label, as the List tab of the viewer's [panel](viewer.md#the-panel) has them. A decoder of text gives its lines of text, as the [Text tab](viewer.md#reading-the-text) does, unless you name its kinds with `--kinds`:
+
+```sh
+tickwave decode boot.sr -d uart:line=TX --list
+```
+
+```text
+200.0000 ms  boot, reset by power\n
+2.0000000 s  tick 1, temp 20.1\n
+4.0000000 s  tick 2, temp 20.2\n
+```
+
+Where several decoders run, each line names its own after the start, as in `uart/byte`. The counts go to stderr. Nothing is kept but the lines waiting for an item that started before them, so a list can be of any length; an item that more than 65,536 others wait for comes after them, once it ends.
+
 `--json` writes each item as a line of JSON instead, each analysis's in the order they close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives the line, and the measure its kind takes:
 
 ```sh

@@ -12,7 +12,7 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_view::{Cache, Recording};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -214,6 +214,7 @@ fn a_stop_past_what_was_asked_for_says_nothing() {
             from: from.map(|t| t.to_string()),
             to: to.map(|t| t.to_string()),
             json: false,
+            list: false,
         };
         let (lines, ended) = decoded(&path, tables, &asked);
         (lines, failed(ended).is_some())
@@ -272,7 +273,7 @@ fn a_stop_and_what_was_left_open_are_each_a_line() {
             wanted: &every(ids),
         };
         let recipe = Recipe::parse(tables).unwrap();
-        let mode = Pass::Write(HashMap::new());
+        let mode = Pass::Write(BTreeMap::new());
         let (registry, out) = (registry::<true>(), &mut vec![]);
         let (_, faults) = pass(&registry, &rec, &recipe, &asking, mode, out).unwrap();
         let left = faults.left.iter().map(|l| l.to_string());
