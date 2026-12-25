@@ -13,6 +13,12 @@
 //! can't send. It names the file it replaces by the ETag its GET gave, or `If-None-Match: *` to
 //! create it, so an edit made meanwhile in a text editor isn't overwritten. The text must check
 //! as `annotations check` checks it, and include the files served and no others.
+//!
+//! While it serves, a program of the same user can ask what its pages show (`tickwave viewing`):
+//! this process answers for them (`pages`). A page says so over a WebSocket it opens at the token's
+//! own path, from the server's own origin, and only when it's asked.
+
+mod pages;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -28,16 +34,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result, anyhow, bail};
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{FromRequestParts, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use escapement_tickwave_files::Staged;
 use escapement_tickwave_format::header::Header;
+use escapement_tickwave_viewing::{Listener, Places};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use tower_http::services::ServeFile;
 use tracing::{info, warn};
 
+use self::pages::{MAX_REPORT, Pages};
 use crate::recording::read_footer;
 use crate::sidecar::{
     include_names, read_sidecar, resolve_files, resolve_sidecar, say_later, sidecar_beside,
@@ -265,6 +274,8 @@ struct Served {
     launched: AtomicBool,
     /// The viewer's path and query.
     page: String,
+    /// The pages open on it.
+    pages: Arc<Pages>,
 }
 
 impl Served {
@@ -289,6 +300,7 @@ impl Served {
             }
         }
         page += "&local";
+        let pages = Arc::new(Pages::new(&files.recording.path, &files.recording.name));
         let (hand, save, named) = match files.sidecar {
             Some(sidecar) => {
                 let save = sidecar.check.map(|check| {
@@ -326,6 +338,7 @@ impl Served {
             launch,
             launched: AtomicBool::new(false),
             page,
+            pages,
         })
     }
 }
@@ -431,6 +444,9 @@ async fn route(served: &Served, req: Request) -> Response {
         _ => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
     }
     let path = req.uri().path().to_owned();
+    if path == served.files_at {
+        return listen(served, req).await;
+    }
     if let Some(name) = path.strip_prefix(&served.files_at) {
         let Some((name, file)) = percent_decode_str(name)
             .decode_utf8()
@@ -475,6 +491,31 @@ async fn route(served: &Served, req: Request) -> Response {
         Some((data, mime)) => ([(header::CONTENT_TYPE, mime)], data).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// A page's WebSocket, over which it's asked what it shows. As with a save, only the page this
+/// server serves opens one: a browser lets a page of any origin try, and names its origin.
+async fn listen(served: &Served, req: Request) -> Response {
+    let headers = req.headers();
+    let host = header_text(headers, header::HOST).unwrap_or_default();
+    if !header_text(headers, header::ORIGIN).is_some_and(|o| same_origin(o, host, served.port)) {
+        return text(
+            StatusCode::FORBIDDEN,
+            "only the page this server serves says what it shows",
+        );
+    }
+    let (mut parts, _) = req.into_parts();
+    let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+        Ok(upgrade) => upgrade,
+        Err(why) => return why.into_response(),
+    };
+    let Some(page) = served.pages.join() else {
+        return text(StatusCode::SERVICE_UNAVAILABLE, "too many pages are open");
+    };
+    upgrade
+        .max_message_size(MAX_REPORT)
+        .max_frame_size(MAX_REPORT)
+        .on_upgrade(|socket| page.talk(socket))
 }
 
 /// The hand-written file, whole, with the ETag a save names it by.
@@ -651,6 +692,18 @@ pub fn serve(site: Box<dyn Site>, files: Files, at: &At, port: u16, browser: boo
     served.open_at(at);
     println!("{origin}{}", served.page);
     info!("serving the viewer until Ctrl-C");
+    // Until this process ends.
+    let pages = Arc::clone(&served.pages);
+    let _listener = match Listener::start(&Places::of_user(), move || pages.show()) {
+        Ok(listener) => {
+            info!("`tickwave viewing` reads what its pages show while they're open");
+            Some(listener)
+        }
+        Err(why) => {
+            warn!("`tickwave viewing` can't read what its pages show: {why}");
+            None
+        }
+    };
     if browser {
         let url = format!("{origin}{launch}");
         std::thread::spawn(move || {
@@ -828,7 +881,7 @@ mod tests {
         }
     }
 
-    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+    pub(super) const TOKEN: &str = "0123456789abcdef0123456789abcdef";
     const LAUNCH: &str = "/fedcba9876543210fedcba9876543210";
     const PORT: u16 = 4000;
 
@@ -844,6 +897,12 @@ mod tests {
     /// A recording of 0..=255 named `rec 1.tickwave`, a sidecar the page may not save, an
     /// included file, and a file beside them that nothing names.
     fn served() -> (tempfile::TempDir, Router) {
+        let (dir, served) = served_at(PORT);
+        (dir, router(served))
+    }
+
+    /// The same, on `port`.
+    pub(super) fn served_at(port: u16) -> (tempfile::TempDir, Served) {
         let dir = tempfile::tempdir().unwrap();
         let bytes: Vec<u8> = (0..=255).collect();
         let files = Files {
@@ -856,8 +915,8 @@ mod tests {
             }),
         };
         write(dir.path(), "secret.txt", b"secret");
-        let served = Served::new(Box::new(Fake), TOKEN, LAUNCH.into(), files, PORT).unwrap();
-        (dir, router(served))
+        let served = Served::new(Box::new(Fake), TOKEN, LAUNCH.into(), files, port).unwrap();
+        (dir, served)
     }
 
     const ID: &str = "blake3:00ff000000000000000000000000000000000000000000000000000000000000";
@@ -981,7 +1040,7 @@ mod tests {
         format!("\"{}\"", blake3::hash(text.as_bytes()).to_hex())
     }
 
-    fn run<F: std::future::Future>(f: F) -> F::Output {
+    pub(super) fn run<F: std::future::Future>(f: F) -> F::Output {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

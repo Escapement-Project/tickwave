@@ -71,6 +71,11 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 16px 10px; }
 .bar > span { display: inline-flex; }
 .bar [hidden], .bar > :empty { display: none; }
+/* Served by `tickwave open`: that a program read the page. Its room is kept, so nothing moves as it
+   comes. */
+.bar .read-mark { visibility: hidden; color: var(--ink-2); }
+.bar .read-mark.on { visibility: visible; }
+:root:not(.local) .read-mark { display: none; }
 .bar .shown { flex: 1 1 8em; min-width: 0; max-width: none; margin: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar .shown b { font-weight: 600; }
 .bar .button[aria-expanded="true"], .drop-down[open] > summary.button { background: var(--wash); border-color: var(--ink); }
