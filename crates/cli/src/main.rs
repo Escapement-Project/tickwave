@@ -106,7 +106,7 @@ enum Command {
         #[command(subcommand)]
         from: Source,
     },
-    /// Describe a recording, or a capture as the recording it converts to.
+    /// Describe a recording, or what a capture converts to.
     Info {
         /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder
         /// of a Saleae export. A capture is converted in memory, and nothing is written.
