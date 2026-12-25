@@ -10,6 +10,15 @@ html:not(.js) .explorer { display: none; }
 .explorer canvas[data-part="chart"] { cursor: ew-resize; }
 .explorer .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
 .explorer .controls button { min-width: 6.4em; min-height: 36px; text-align: center; }
+.explorer .controls label { font-size: 15px; color: var(--ink-2); }
+.explorer .controls select { font: inherit; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; min-height: 36px; max-width: 100%; }
+.explorer canvas[data-part="view"] { cursor: grab; }
+.explorer canvas[data-part="view"]:active { cursor: grabbing; }
+article.doc .explorer table.asked { display: table; width: 100%; table-layout: fixed; margin: 16px 0 0; font-size: 15px; border-collapse: collapse; }
+article.doc .explorer table.asked :is(th, td) { min-width: 0; max-width: none; padding: 5px 0; font-weight: 400; border-bottom: 1px solid var(--hair); }
+article.doc .explorer table.asked thead th { color: var(--ink-2); font-size: 14px; }
+article.doc .explorer table.asked :is(th, td):nth-child(n + 2) { width: 6.2em; text-align: right; }
+article.doc .explorer table.asked td { font: var(--figures-weight) 13px/1.7 var(--font-figures); font-stretch: 100%; font-variant-numeric: tabular-nums; }
 .explorer dl.readouts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 16px; margin: 18px 0; max-width: none; }
 .explorer dl.readouts div { min-width: 0; }
 .explorer dl.readouts dt { font-size: 14px; line-height: 1.35; color: var(--ink-2); }
@@ -27,5 +36,6 @@ html:not(.js) .explorer { display: none; }
 .explorer .hints [data-shown] { visibility: visible; }
 @media (max-width: 640px) {
   .explorer { padding: 12px; border-radius: 10px; }
+  article.doc .explorer table.asked :is(th, td):nth-child(n + 2) { width: 5em; }
   .explorer dl.readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 }

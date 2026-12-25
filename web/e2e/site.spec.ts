@@ -897,7 +897,7 @@ test("the page Elements opens with draws all four elements, from the release's f
   await expect(page.locator("tickwave-view")).toHaveAttribute("open", "");
 });
 
-const EXPLORERS = ["drawing"];
+const EXPLORERS = ["drawing", "fetching"];
 
 /** The page of the interactive figures, each of them started. */
 async function explorers(page: Page): Promise<(name: string) => Locator> {
@@ -951,6 +951,15 @@ test("How it works: each figure answers the reader, and a plain wheel scrolls th
   await page.mouse.wheel(0, -300);
   await page.keyboard.up("Control");
   await expect(part("drawing", "window")).not.toHaveText("29.5 s");
+
+  // Fetching: opening it is one request for the file's end, and a zoom asks for more.
+  await part("fetching", "open").click();
+  await expect(part("fetching", "open-n")).toHaveText("1");
+  await expect(part("fetching", "total")).toHaveText("36.2 KB");
+  await part("fetching", "view").focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press("+");
+  await expect(part("fetching", "total")).not.toHaveText("36.2 KB");
+  await expect(part("fetching", "open-n")).toHaveText("0");
 });
 
 test("How it works: nothing in a figure moves as its values change", async ({ page }) => {
@@ -975,9 +984,60 @@ test("How it works: nothing in a figure moves as its values change", async ({ pa
       expect(await places(name), `${name}, ${what}, at ${width} px`).toEqual(before);
     };
     const key = (name: string, canvas: string, k: string) => figure(name).locator(`[data-part="${canvas}"]`).press(k);
-    for (let i = 0; i < 9; i++) for (const name of ["drawing"]) await still(name, `zoom ${i}`, () => figure(name).getByRole("button", { name: "Zoom in" }).click());
-    for (const [name, canvas] of [["drawing", "trace"]]) for (const k of ["ArrowRight", "ArrowLeft", "-"]) await still(name, k, () => key(name, canvas, k));
+    for (let i = 0; i < 9; i++) for (const name of ["drawing", "fetching"]) await still(name, `zoom ${i}`, () => figure(name).getByRole("button", { name: "Zoom in" }).click());
+    for (const [name, canvas] of [["drawing", "trace"], ["fetching", "view"]]) for (const k of ["ArrowRight", "ArrowLeft", "-"]) await still(name, k, () => key(name, canvas, k));
+    await still("fetching", "opened again", () => figure("fetching").getByRole("button", { name: "Open it again" }).click());
   }
+});
+
+test("How it works: each wire of the fetching figure has its own colour", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("face", "day"));
+  const figure = await explorers(page);
+  const view = figure("fetching").locator('[data-part="view"]');
+  await expect(figure("fetching").locator('[data-part="total"]')).toHaveText("36.2 KB");
+  // The swatch beside each row's name.
+  const seen = () => view.evaluate((canvas: HTMLCanvasElement) => {
+    const scale = canvas.width / canvas.clientWidth;
+    const pen = canvas.getContext("2d")!;
+    const hex = (d: ArrayLike<number>) => `#${[d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    return [0, 1, 2].map((k) => hex(pen.getImageData(Math.round(6 * scale), Math.round((20 + k * 58 + 10) * scale), 1, 1).data));
+  });
+  await expect.poll(seen).toEqual(["#0f8a6c", "#2a78d6", "#47525c"]);
+});
+
+test("How it works: the fetching figure goes down to single edges at a flag, and says why it stops elsewhere", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const figure = await explorers(page);
+  const view = figure("fetching").locator('[data-part="view"]');
+  const note = figure("fetching").locator('[data-part="note"]');
+  /** How often the clock's row crosses its middle: its edges, once they stand apart. */
+  const edges = () => view.evaluate((canvas: HTMLCanvasElement) => {
+    const scale = canvas.width / canvas.clientWidth;
+    const { data } = canvas.getContext("2d")!.getImageData(0, Math.round((20 + 20 + 16) * scale), canvas.width, 1);
+    let [n, was] = [0, false];
+    for (let x = 0; x < canvas.width; x++) {
+      const at = 4 * x;
+      const line = Math.abs(data[at] - data[0]) + Math.abs(data[at + 1] - data[1]) + Math.abs(data[at + 2] - data[2]) > 120;
+      if (line && !was) n++;
+      was = line;
+    }
+    return n;
+  });
+  const dive = figure("fetching").getByRole("button", { name: "Zoom in" });
+  for (let i = 0; i < 4; i++) await dive.click();
+  await expect.poll(edges).toBeGreaterThan(20);
+  for (let i = 0; i < 2; i++) await dive.click();
+  await expect.poll(edges).toBeLessThan(5);
+  await expect(note).toBeHidden();
+
+  await figure("fetching").getByRole("button", { name: "Whole recording" }).click();
+  const box = (await view.boundingBox())!;
+  await page.mouse.move(box.x + 0.3 * box.width, box.y + 60);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 25; i++) await page.mouse.wheel(0, -500);
+  await page.keyboard.up("Control");
+  await expect(note).toBeVisible();
 });
 
 test("How it works: a still stands in for each figure without scripts, or where its data doesn't come", async ({ browser, page, baseURL }) => {
@@ -985,7 +1045,7 @@ test("How it works: a still stands in for each figure without scripts, or where 
   const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
   const plain = await context.newPage();
   await plain.goto(`${SITE}docs/how-it-works.html`);
-  await expect(plain.locator(stills)).toHaveCount(1);
+  await expect(plain.locator(stills)).toHaveCount(2);
   await expect(plain.locator(".explorer").first()).toBeHidden();
   await context.close();
   await page.route("**/how-it-works/*.gz", (r) => r.fulfill({ status: 404 }));

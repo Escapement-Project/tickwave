@@ -1290,6 +1290,13 @@ async function howItWorks(page: Page, face: Face): Promise<void> {
     await still(page, f, join(dir, `${name}-${face}.webp`));
   };
   await figure("drawing", async () => {}, ["29.5 s", "200,733,032"]);
+  await figure("fetching", async (f) => {
+    const view = f.locator("canvas");
+    await view.focus();
+    for (let i = 0; i < 6; i++) await view.press("+");
+    // Its requests land over the simulated link.
+    await page.waitForTimeout(2000);
+  }, ["The whole file would take 10.7 s"]);
 }
 
 /** Each page's figures, by its name under site/docs/img. Name pages after the script's arguments to

@@ -1,15 +1,32 @@
-// The figures of site/how-it-works/, from the data they carry: what each draws agrees with itself. They
-// are held to nothing in the text around them, which can change on its own.
+// The figures of site/how-it-works/, from the data they carry: the fetching figure asks for the bytes
+// the web reader asked for (fixtures/how-it-works-requests.json, which scripts/how-it-works.ts writes
+// from the recording itself), and what each draws agrees with itself. They are held to nothing in
+// the text around them, which can change on its own.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
+import { needs, reads, requests, type Part } from "../../site/how-it-works/reader.ts";
 import { Recording } from "../../site/how-it-works/trace.ts";
 
 const at = (path: string) => new URL(`../../${path}`, import.meta.url);
 const inflated = (name: string) => gunzipSync(readFileSync(at(`site/how-it-works/data/${name}`)));
 const recording = new Recording(new Uint8Array(inflated("oscan1.bin.gz")));
+const recorded = JSON.parse(readFileSync(at("web/fixtures/how-it-works-requests.json"), "utf8")) as { view: [number, number, number]; asked: [number, number][] }[];
+
+test("the figure asks for what the web reader asked for, view after view", () => {
+  const { length } = recording.head;
+  const held = new Set<number>();
+  for (const { view: [from, width, columns], asked } of recorded) {
+    const wants = recording.channels.map((trace, c) => needs(trace, c, ...reads(from, from + width, length), width / columns));
+    const lacking = (parts: Part[]) => parts.filter((p) => !held.has(p.from));
+    const rounds = [lacking(wants.flatMap((w) => w.pages)), lacking(wants.flatMap((w) => w.parts))];
+    for (const p of rounds.flat()) held.add(p.from);
+    assert.deepEqual(rounds.flatMap(requests).sort((a, b) => a[0] - b[0]), asked, `the view from ${from}, ${width} wide`);
+  }
+  assert.equal(recorded.length, 11);
+});
 
 test("the edges at the flags are the ones the overview counts there, on every wire", () => {
   let held = 0;

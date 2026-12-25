@@ -1,6 +1,7 @@
 // The "How it works" page's figures, each started as the reader comes to it.
 
 import { drawing } from "./drawing.ts";
+import { fetching } from "./fetching.ts";
 import { inflated, Recording } from "./trace.ts";
 
 const here = new URL(".", import.meta.url);
@@ -8,6 +9,7 @@ let recording: Promise<Recording> | null = null;
 const oscan1 = () => (recording ??= inflated(new URL("how-it-works/oscan1.bin.gz", here)).then((b) => new Recording(b)));
 
 const FIGURES: Record<string, (root: HTMLElement) => Promise<void>> = {
+  fetching: async (root) => fetching(root, await oscan1()),
   drawing: async (root) => drawing(root, (await oscan1()).spotted),
 };
 
