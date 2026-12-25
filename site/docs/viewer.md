@@ -528,8 +528,8 @@ exact than it looks, or comes with a condition:
   the two reads to the coarser one's tick.
 - **A Logic 2 export of version 0** doesn't say how fast its digital channels were sampled, so
   tickwave works it out from the edges. With few edges that can come out too slow. If you know the
-  rate, type it under Sample rate when you open the export ([From a Saleae
-  export](converter.md#from-a-saleae-export)).
+  rate, type it under Sample rate when you open the export ([The sample
+  rate](converter.md#the-sample-rate)).
 - **A decoded item that's pale and dashed** isn't final. The decoder started in the middle to show
   you something, and hasn't come this far from the start.
 - **A persistence view, zoomed out.** Once an occurrence has more than 64 edges or samples in a
