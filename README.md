@@ -1,141 +1,133 @@
 # tickwave
 
-tickwave is a web viewer for mixed-signal captures. It draws digital channels from their edges and
-analog channels from their samples, all on one time axis. A page cites a stretch of a capture the
-way it cites a figure: a phrase in the text opens an inset of that stretch, and the whole capture
-is a click away.
-
-[The Open page](https://escapement-project.github.io/tickwave/open.html) opens a recording or
-a capture in your browser. [Getting
-started](https://escapement-project.github.io/tickwave/docs/getting-started.html) goes from a first
-recording to a decoded item cited on a page. There's more on [tickwave's
-site](https://escapement-project.github.io/tickwave/).
-
-This README describes `main`, which can be ahead of the latest release. The docs [on the
-site](https://escapement-project.github.io/tickwave/docs/) are the released version's.
+tickwave is a web viewer for mixed-signal captures, the files a logic analyser saves. You can open
+one in the browser, send it to somebody who has nothing installed, or put it in the page you're
+writing, right beside the sentence it backs up.
 
 ![A page with the whole capture in a closed view, its Open button at the end, and under it the sentence "The probe's first read asks for the debug port's ID." with the pointer on "first read" and its inset open under the phrase: "Reading the debug port's ID register", SWCLK and SWDIO, and the clock's measure](site/docs/img/readme/cites-day.webp)
 
-It's built to sit inside a page, so its custom elements take the page's colours and fonts, size
-with its layout, and only fetch the part of a recording a view shows. Nothing runs on a server, so
-any static host can serve a page and its recordings, and the viewer also opens files from the
-reader's computer.
+It doesn't do the recording itself. Capture with Logic 2, PulseView or anything else that can save a
+VCD file, and drop the result on [the Open
+page](https://escapement-project.github.io/tickwave/open.html). It runs in your browser, so nothing
+is uploaded.
 
-## What is here
+- **It opens** a raw data export from Saleae's Logic 2, in the binary format, a sigrok `.sr` session,
+  and a VCD file, which holds digital channels only. Logic 2's own `.sal` files and CSV don't open.
+- **It decodes** SWD, JTAG and cJTAG, down to the memory accesses a debug probe makes over them, and
+  UART and I2C. It has no SPI or CAN yet.
+- **It's tested** in Firefox and in Chromium, which Chrome and Edge are built on. The same viewer
+  comes as an app, and there's a `tickwave` command for scripts. Both are for Linux and Windows on
+  x86-64, and for Macs with Apple silicon.
+- **Your own recorder** can write a VCD file, or tickwave's own files with the Rust crate
+  [`crates/format`](crates/format/README.md).
 
-| Path | What |
-| --- | --- |
-| `crates/format` | the `.tickwave` recording format: encoding, decoding, the block index, and the sidecar annotations' resolver |
-| `crates/import` | readers for Saleae Logic 2's binary export, sigrok session files and VCD, the conversion and the merge the CLI, the browser and the native viewer share, and the repair the CLI and the native viewer share |
-| `crates/files` | how the CLI and the native viewer write a file: whole or not at all, through a link, with the permissions of the file it replaces |
-| `crates/cli` | `tickwave`, the command-line converter: convert, merge, describe, open, verify, check, bundle, decode, render, chart, repair and re-cut |
-| `crates/wasm` | what a page asks of a recording, for the browser: `crates/view`'s reads of a span and the annotations a file bundles, compiled to WASM |
-| `crates/convert-wasm` | the converter compiled to WASM, for the site's Open page |
-| `crates/decode-wasm` | protocol decoding compiled to WASM, for the browser's decode worker: a recording's analyses as `crates/present` runs them, read by byte range, answering a view's windows and its side panel, and folding its persistence views |
-| `crates/view` | the viewer's logic apart from the drawing: a recording opened finished or read while it is written, a view's columns, samples, statistics and markers, the rows a sidecar overlays, the fold of a persistence view, and the web's readouts, times, value scale, time axis and point probes |
-| `crates/egui` | the native renderer: draws analog traces, in rows of their own or overlaid, and digital lanes through `crates/view`, with an overview strip, and a sidecar's persistence views in their place. The `decode` feature adds protocol tracks and a panel for inspecting decoded items. |
-| `crates/render` | `tickwave render`'s drawing: a window of a recording, or one of its persistence views, laid out as the web view lays it out, through `crates/view` and `crates/present`, its text shaped in the site's fonts, written as an SVG or a PNG |
-| `crates/viewer` | `tickwave-viewer`, the native desktop app for opening captures |
-| `crates/desktop` | the Escapement Project's face for its desktop apps, the native viewer and Verge: the design tokens, the fonts, egui's widgets set in them, following the desktop's day or night and reduced motion, and work and file dialogs that leave the window drawing |
-| `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |
-| `crates/decoders` | the reference protocol decoders, written against `crates/decode`'s contract alone: SWD, JTAG and cJTAG, with JTAG-DP, ADIv5 and MEM-AP stacked on them, SWD's sessions stacked on SWD, a UART's line, I2C, and a clock's sessions and bursts on any channel |
-| `crates/present` | what a view shows of decoded items, apart from the drawing: an item's labels and heading, its fields' values, conditions, the density a zoomed-out track draws, the side panel's List rows, text lines and the items that read an item, and a decode's analyses as a view runs them: the decode record, the window chains, the sidecar's cited items, a reader's changes and the spans a persistence view walks. `crates/egui` and `crates/render` draw from it, and it builds for wasm32 |
-| `crates/bench` | instruction-count benches, under Callgrind, for the writer, repair, the view, decoding, the native renderer's frames, `tickwave render`'s drawing, and reading zips and sigrok files |
-| `web` | the custom elements, the chart, the converter's worker, and the build of the site |
-| `site` | the site's pages: an overview, a viewer that also converts, and the docs |
-| `fuzz` | a fuzz target for each reader, for the writer, for each stack of reference protocol decoders, for the UART's and I2C's, for the decoder contract and its host, for the decode record and for a decoder made from its state, in a workspace of its own |
-
-## Documents
-
-- [`ARCHITECTURE.md`](ARCHITECTURE.md): the crates, what each owns and depends on, and how a
-  recording reaches the screen.
-- [`FORMAT.md`](FORMAT.md): the recording format, version 1: how a writer streams it, and how a
-  reader reads it from its end, in order, or repairs one cut off.
-- [`testdata/format/README.md`](testdata/format/README.md): the format's reference vectors, for
-  another implementation to check itself against.
-- [`ANNOTATIONS.md`](ANNOTATIONS.md): the sidecar annotations that sit beside a recording.
-- [`CHARTS.md`](CHARTS.md): `<tickwave-chart>`, its data, and the recipes `tickwave chart` writes it
-  from.
-- [`DECODING.md`](DECODING.md): protocol decoding: how a decoder runs in the host, what the host
-  checks, and how a view gets a window's items.
-- [`web/README.md`](web/README.md): the elements, how they read recordings, and how to run the web
-  build and tests.
-- [`crates/egui/README.md`](crates/egui/README.md): drawing a recording in an egui program.
-- [`testdata/view/README.md`](testdata/view/README.md): the cases the web's view modules and
-  `crates/view` share.
-- [`testdata/charts/README.md`](testdata/charts/README.md): the recipe fixture `tickwave chart`'s
-  tests and the chart's parser share.
-- [`site/docs/getting-started.md`](site/docs/getting-started.md): a first sitting, from a recording
-  in the browser to a decoded item cited, then a capture of your own on the command line.
-- [`site/docs/viewer.md`](site/docs/viewer.md): reading a recording in the viewer, decoding it, its
-  persistence views, and the viewer's keys.
-- [`site/docs/native-viewer.md`](site/docs/native-viewer.md): `tickwave-viewer`, the desktop app:
-  getting it, reading a recording in it, and shaping, saving and merging captures.
-- [`site/docs/converter.md`](site/docs/converter.md): every command of the converter.
-- [`site/docs/render.md`](site/docs/render.md): drawing a window of a recording as an SVG or a PNG,
-  with `tickwave render`.
-- [`site/docs/worked-example.md`](site/docs/worked-example.md): a published capture's citations,
-  checked from the command line and in the viewer.
+[Getting started](https://escapement-project.github.io/tickwave/docs/getting-started.html) goes from
+a capture on your disk to one in a page. [The rest of the
+docs](https://escapement-project.github.io/tickwave/docs/) are beside it.
 
 ## Using a release
 
-### The elements
+The docs on the site are for [the latest release](https://github.com/Escapement-Project/tickwave/releases).
+This README is for `main`, which can be ahead of it.
 
-Each release puts the elements' files on tickwave's site, in a directory named after its version,
-such as `https://escapement-project.github.io/tickwave/v0.3.0/`. A published directory never
-changes, and its `SHA256SUMS` lists each file's SHA-256 digest. A page on any site can load the
-elements from there:
+### In your page
+
+tickwave converts a capture into a recording, a `.tickwave` file, and a page shows that. Save one
+from the Open page, put it beside your page like a picture, and add:
 
 ```html
 <link rel="stylesheet" href="https://escapement-project.github.io/tickwave/v0.3.0/tickwave.css">
 <script type="module" src="https://escapement-project.github.io/tickwave/v0.3.0/tickwave.js"></script>
+
+<tickwave-view src="capture.tickwave"></tickwave-view>
 ```
 
-To serve them from the page's own host instead, unpack the release's `tickwave-web-vX.Y.Z.zip`
-there. Its README says which of its files a page loads, and when.
-[`web/README.md`](web/README.md#the-elements) covers the elements themselves, and what a page with a
-Content-Security-Policy has to allow.
+The files at that address never change, so your page won't change under you either. If you'd rather
+serve them yourself, unpack the release's `tickwave-web-vX.Y.Z.zip` on your site.
+[Elements](web/README.md#the-elements) has the rest: tying a phrase to a stretch of the recording,
+matching your page's colours, and what to look at when nothing shows.
 
-### The converter
+### The command
 
-Each release on GitHub comes with the `tickwave` command-line program for Linux on x86_64, macOS on
-Apple silicon and Windows on x86_64, each with the viewer that `tickwave open` shows a recording
-in. Each comes as `tickwave-vX.Y.Z-<target>.tar.gz`, or `.zip` for Windows, and the release's
-`SHA256SUMS` lists each archive's SHA-256 digest. The Linux program is linked statically, so it
-doesn't depend on the system's C library. [Building and testing](#building-and-testing), below,
-shows how to build it from source, and [The converter](site/docs/converter.md) has its commands.
+`tickwave` converts, merges, decodes and checks captures, draws them as pictures, and opens them in
+your browser. Get `tickwave-vX.Y.Z-<target>.tar.gz` from the release, or the `.zip` for Windows, and
+put the program in it on your `PATH`. The Linux one is static, so it doesn't depend on your system's
+C library.
 
-### The native viewer
+```sh
+tickwave convert sigrok capture.sr -o capture.tickwave
+tickwave open capture.tickwave
+```
 
-Each release also comes with `tickwave-viewer`, the desktop app, for the same three systems, as
-`tickwave-viewer-vX.Y.Z-<target>`. The Linux program needs glibc 2.35 or later, and the system warns
-before it first runs the macOS or the Windows one, as they aren't signed. [The native
-viewer](site/docs/native-viewer.md#getting-it) is its guide.
+[The converter](site/docs/converter.md) has every command. The release's `SHA256SUMS` lets you check
+what you downloaded.
 
-### The Rust crates
+### The app
 
-The crates aren't on crates.io, so depend on them by git, at a release's tag:
+`tickwave-viewer` opens captures without a browser. It's in the release as
+`tickwave-viewer-vX.Y.Z-<target>`. The Linux one needs glibc 2.35 or later. The macOS and Windows
+ones aren't signed, so the system warns you the first time. [The native
+viewer](site/docs/native-viewer.md#getting-it) says how to get past that.
+
+### In a Rust program
+
+The crates aren't on crates.io, so take them from git, at a release's tag:
 
 ```toml
 [dependencies]
 escapement-tickwave-format = { git = "https://github.com/Escapement-Project/tickwave", tag = "v0.3.0" }
 ```
 
-`escapement-tickwave-view` and `escapement-tickwave-egui` come the same way. Which one you want
-depends on what your program does with a recording:
+Which one you want depends on what your program does:
 
-- [`escapement-tickwave-view`](crates/view/README.md) opens a recording, and gives you what a window
-  of it shows: its channels' edges, samples, pixel columns and statistics.
-- [`escapement-tickwave-format`](crates/format/README.md) reads or writes the file itself, as a
-  recorder or another tool's exporter does.
+- [`escapement-tickwave-format`](crates/format/README.md) reads and writes the file itself, for a
+  recorder or another tool's exporter.
+- [`escapement-tickwave-view`](crates/view/README.md) answers what a stretch of a recording shows:
+  edges, samples, pixel columns and statistics.
 - [`escapement-tickwave-egui`](crates/egui/README.md) draws a recording in an egui program.
 
-Each one's README starts with an example.
+## Finding your way in the code
+
+[`ARCHITECTURE.md`](ARCHITECTURE.md) says what each part owns, how a recording gets from a file to
+the screen, and where to start for a change.
+
+| Path | What it's for |
+| --- | --- |
+| `crates/format` | the `.tickwave` file and its sidecar, the text file of notes and decoders beside it |
+| `crates/import` | reading captures from other tools, and converting and merging them |
+| `crates/files` | writing a file whole or not at all |
+| `crates/view` | what a window of a recording shows, without drawing it |
+| `crates/decode` | the rules a protocol decoder keeps, and the host that runs one |
+| `crates/decoders` | the decoders themselves |
+| `crates/present` | what a view says about decoded items |
+| `crates/render` | `tickwave render`'s pictures |
+| `crates/egui` | the native renderer, for any egui program |
+| `crates/desktop` | the project's look for its desktop apps |
+| `crates/viewer` | the app, `tickwave-viewer` |
+| `crates/cli` | the command, `tickwave` |
+| `crates/wasm`, `crates/convert-wasm`, `crates/decode-wasm` | the crates above, for the browser |
+| `crates/bench` | benchmarks, counted in instructions |
+| `web` | the elements, and the build of the site |
+| `site` | the site's pages and the guides |
+| `fuzz` | fuzz targets, in a workspace of their own |
+
+The guides are in `site/docs`, and the site publishes them. These are the documents to read before
+changing something:
+
+- [`FORMAT.md`](FORMAT.md): the recording format, version 1.
+  [`testdata/format`](testdata/format/README.md) has reference vectors for another implementation.
+- [`ANNOTATIONS.md`](ANNOTATIONS.md): the sidecar.
+- [`DECODING.md`](DECODING.md): how decoders run, and how to write one.
+- [`CHARTS.md`](CHARTS.md): `<tickwave-chart>` and its data. [`testdata/charts`](testdata/charts/README.md)
+  has the cases its tests share.
+- [`web/README.md`](web/README.md): the web build, its tests, and how the elements work inside.
+- [`testdata/view/README.md`](testdata/view/README.md): the cases that hold the web's viewer and the
+  native one to the same answers.
 
 ## Building and testing
 
-The Rust crates need a current Rust toolchain, and a C compiler for libzstd. The wasm32 builds take
-clang with the wasm32 target. This builds the converter, at `target/release/tickwave`:
+You need a current Rust toolchain and a C compiler, which builds libzstd. The WebAssembly builds need
+clang with the wasm32 target. This builds the command, at `target/release/tickwave`:
 
 ```sh
 cargo build --release -p escapement-tickwave-cli
@@ -143,30 +135,29 @@ cargo build --release -p escapement-tickwave-cli
 
 ### Native viewer
 
-`tickwave-viewer` is tickwave's desktop app, which opens recordings and captures without a browser.
-Build it from the repository's root, and give it a recording to open:
+This builds the app from the repository's root, and opens a recording in it:
 
 ```sh
 cargo build --locked --release -p escapement-tickwave-viewer
 target/release/tickwave-viewer web/fixtures/energy.tickwave
 ```
 
-[The native viewer](site/docs/native-viewer.md) is its guide, the Linux launcher's installation
-included.
+[Its guide](site/docs/native-viewer.md) says how to install the launcher on Linux.
 
 ### Renderer demo and web build
 
-The native renderer's demo opens a recording, or records a synthetic one live:
+The native renderer has a demo, which opens a recording or makes one up as it goes:
 
 ```sh
 cargo run --release -p escapement-tickwave-egui --features decode,face --example demo -- web/fixtures/energy.tickwave
 cargo run --release -p escapement-tickwave-egui --features decode,face --example demo -- --live 100000
 ```
 
-The browser's decoder, converter and protocol decoders also need `wasm-bindgen` and `wasm-opt`:
+The browser's side starts with three WebAssembly crates, which also need `wasm-bindgen` and
+`wasm-opt`:
 
 ```sh
-crates/wasm/build.sh                      # the decoder, into crates/wasm/pkg
+crates/wasm/build.sh                      # what reads a recording, into crates/wasm/pkg
 crates/convert-wasm/build.sh              # the converter, into crates/convert-wasm/pkg
 crates/decode-wasm/build.sh               # the protocol decoders, into crates/decode-wasm/pkg
 ```
@@ -179,27 +170,25 @@ npx playwright install chromium firefox   # once, for the browser tests
 npm run check                             # typecheck, lint, unit tests, build and browser tests
 ```
 
-The converter carries the viewer for `tickwave open` when it's built after the web build, with the
-`viewer` feature:
+`tickwave open` needs the viewer inside the command. Build it after the web build, with the `viewer`
+feature:
 
 ```sh
 cargo build --release -p escapement-tickwave-cli --features viewer
 ```
 
-The docs' screenshots and clips in `site/docs/img/` come from the viewer itself. After a change
-to what the viewer or the Open page shows, `npm run build` and then `npm run figures` takes them
-again, in both faces. It also checks what the docs quote about those screens, such as a
-transfer's heading and citation, and stops where one no longer holds. It needs ffmpeg. Name pages
-after it, as `npm run figures -- viewer`, to take only theirs. The worked example's figures need
-its published recording, as `--worked-example=<file>`, and are skipped without it. The render
-page's figures are `tickwave render`'s own PNGs, so they need the converter built first, at
-`target/release/tickwave`, and are skipped without it.
+The pictures and clips in `site/docs/img/` are taken from the viewer itself. If you change what the
+viewer or the Open page shows, take them again with `npm run build` and then `npm run figures`,
+which needs ffmpeg. It takes each by day and by night, and stops where the docs quote something the
+screen doesn't say. To take only one page's, name it: `npm run figures -- viewer`. Two pages are
+skipped unless you have what they need: the worked example its published recording, given as
+`--worked-example=<file>`, and the render page the command, at `target/release/tickwave`.
 
 ### Fuzz targets
 
-The fuzz targets build with cargo-fuzz on nightly, from `fuzz/`, and `seeds` writes each target's
-seed corpus from the fixtures and testdata. A reader target takes a structured input that it builds
-into a file with its checks right, so mutations get past the checksums:
+The fuzz targets build with cargo-fuzz on nightly, from `fuzz/`. `seeds` makes each target a corpus
+to start from, out of the fixtures and test data. A target for a reader builds its input into a file
+whose checksums are right, so a mutation gets past them:
 
 ```sh
 cargo install cargo-fuzz
@@ -215,10 +204,10 @@ Each file in `fuzz/fuzz_targets/` says what its target reads and what must hold.
 
 ### Checks for a change
 
-CI runs these on every push to main and every pull request, in
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml), and a release runs them again before it
-publishes. Each commit's checks on GitHub show the results. Run them in this order, as some use what
-earlier ones build. First the Rust workspace, from the repository's root:
+CI runs these on every pull request and every push to main
+([`ci.yml`](.github/workflows/ci.yml)), and a release runs them again before it publishes. Run them
+in this order, because some use what earlier ones build. First the Rust workspace, from the
+repository's root:
 
 ```sh
 cargo fmt --check
@@ -243,13 +232,13 @@ cargo build -p escapement-tickwave-decode --target wasm32-unknown-unknown --no-d
 cargo build -p escapement-tickwave-present --target wasm32-unknown-unknown
 ```
 
-The clippy runs on one crate build it without features that the whole workspace turns on.
-`webpki-check.sh` fails if the native viewer takes in a list of root certificates, as it trusts the
-system's. `cargo about`, from `cargo install cargo-about`, fails on a dependency of the converter or
-the native viewer whose licence its `about.toml` doesn't accept. The renderer's tests need a GPU, or
-a software Vulkan driver such as Mesa's lavapipe.
+The clippy runs on a single crate build it without the features that the whole workspace turns on.
+`webpki-check.sh` fails if the app takes in a list of root certificates, because it trusts the
+system's. `cargo about` (`cargo install cargo-about`) fails on a dependency whose licence isn't in
+the `about.toml` of what ships it. The renderer's tests need a GPU, or a software Vulkan driver such
+as Mesa's lavapipe.
 
-Then the web, whose tests use a converter that carries the viewer:
+Then the web, whose tests use a command with the viewer inside:
 
 ```sh
 crates/wasm/build.sh
@@ -275,33 +264,39 @@ for f in fuzz_targets/*.rs; do
 done
 ```
 
-Last, the copies of the project's design system, against its site's repository:
-[`web/README.md`](web/README.md#the-site) has the command for those in `site/`, and
-[`crates/desktop/README.md`](crates/desktop/README.md#taking-a-new-build) the one for the native
-viewer's. In CI, the tests that need the ignored `web/fixtures-local/` or `web/dev/vendor/` skip.
+Last, `site/` and `crates/desktop` have copies of the project's design system, which are checked
+against the repository they come from. [`web/README.md`](web/README.md#the-site) and
+[`crates/desktop/README.md`](crates/desktop/README.md#taking-a-new-build) have the commands. In CI,
+the tests that need `web/fixtures-local/` or `web/dev/vendor/`, which aren't committed, are skipped.
 
-CI can't check two more rules:
+CI can't check two more things:
 
-- A change to drawing or querying comes with its frame times and its latency, before and after, in
-  the pull request.
-- A change to the format that breaks published recordings comes with a reader for the old version.
+- If you change how something is drawn or read, give the frame times and the latency from before and
+  after in the pull request.
+- If you change the format so that published recordings don't open, add a reader for the old version.
 
 ## Licence
 
-MIT or Apache-2.0, at your choice: `LICENSE-MIT` and `LICENSE-APACHE`.
+MIT or Apache-2.0, whichever suits you: `LICENSE-MIT` and `LICENSE-APACHE`. A few files that come
+with tickwave have licences of their own:
 
-tickwave's icon and the project's dial in `site/` (`tickwave.svg`, `tickwave-mark.json`, `dial.svg`
-and `favicon-tickwave.ico`) are the Escapement Project's marks, under CC BY 4.0 in
-`site/CC-BY-4.0.txt`. Credit the Escapement Project. Use the marks to refer to the project or its
-tools. Don't use them, changed or not, as another project's mark, or to suggest that the project
-made or endorses something it didn't. The fonts in `site/fonts/` are under the SIL Open Font
-License, each beside its text. The `tickwave` binary built with the `viewer` feature carries the
-marks and those fonts, so its crate's licence is `(MIT OR Apache-2.0) AND CC-BY-4.0 AND OFL-1.1`.
-The native viewer carries the tickwave icon and fixed instances of the same fonts, and the fonts
-egui falls back to, one of them under the Ubuntu Font Licence. So its crate's licence is `(MIT OR
-Apache-2.0) AND CC-BY-4.0 AND OFL-1.1 AND Ubuntu-font-1.0`. The design's fonts are in
-`crates/desktop/fonts/` beside their texts, and that crate's licence is `(MIT OR Apache-2.0) AND
-OFL-1.1`. Every `tickwave` binary carries three of them, from Hanken Grotesk and Martian Mono, for
-`tickwave render`, which sets an SVG's text in subsets of them that keep each font's copyright and
-licence notice. So the render crate's licence is `(MIT OR Apache-2.0) AND OFL-1.1` too, and each
-release archive holds the fonts' licence texts.
+- **The marks.** tickwave's icon and the project's dial in `site/` (`tickwave.svg`,
+  `tickwave-mark.json`, `dial.svg` and `favicon-tickwave.ico`) are the Escapement Project's, under CC
+  BY 4.0 in `site/CC-BY-4.0.txt`. Credit the Escapement Project, and use them to refer to the project
+  or its tools. Don't use them, changed or not, as another project's mark, or to suggest that the
+  project made or endorses something it didn't.
+- **The fonts.** Those in `site/fonts/` and `crates/desktop/fonts/` are under the SIL Open Font
+  License, each beside its text. egui's own fallback fonts are in the app too, one of them under the
+  Ubuntu Font Licence.
+
+So a program that carries them has a longer licence:
+
+| Crate | Carries | Licence |
+| --- | --- | --- |
+| the command, with the `viewer` feature | the marks, and the site's fonts | `(MIT OR Apache-2.0) AND CC-BY-4.0 AND OFL-1.1` |
+| the app | the icon, the fonts, and egui's | `(MIT OR Apache-2.0) AND CC-BY-4.0 AND OFL-1.1 AND Ubuntu-font-1.0` |
+| `crates/render`, `crates/desktop` | the fonts | `(MIT OR Apache-2.0) AND OFL-1.1` |
+
+Every `tickwave` command carries three of the fonts, from Hanken Grotesk and Martian Mono, for the
+text in `tickwave render`'s pictures. An SVG holds subsets of them, with each font's copyright and
+licence notice. Each release archive holds the fonts' licences.
