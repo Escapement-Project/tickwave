@@ -20,7 +20,7 @@ fn a_reader_that_stops_early_ends_the_output_quietly() {
          [[annotation]]\nid = \"start\"\nkind = \"note\"\nstart = \"100 ms\"\nlabel = \"A note\"\n",
     )
     .unwrap();
-    let runs: [&[&std::ffi::OsStr]; 5] = [
+    let runs: [&[&std::ffi::OsStr]; 6] = [
         &["info".as_ref(), recording.as_ref()],
         &["info".as_ref(), recording.as_ref(), "--json".as_ref()],
         &[
@@ -39,6 +39,12 @@ fn a_reader_that_stops_early_ends_the_output_quietly() {
             "--list".as_ref(),
         ],
         &["export".as_ref(), recording.as_ref()],
+        &[
+            "export".as_ref(),
+            recording.as_ref(),
+            "--format".as_ref(),
+            "sr".as_ref(),
+        ],
     ];
     for args in runs {
         // The reading end closes before tickwave starts, so its first write finds the pipe closed.

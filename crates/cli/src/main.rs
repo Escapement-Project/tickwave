@@ -202,14 +202,20 @@ enum Command {
     /// recording's end first, from its decode record where that is current. An SVG follows its
     /// reader's day or night, and keeps its text as text.
     Render(RenderArgs),
-    /// Write a recording as a VCD, for a waveform viewer or a simulator.
+    /// Write a recording as a VCD, or as a sigrok session file.
     ///
-    /// Digital channels are wires and analog ones reals. Where a channel wasn't recorded or lost
-    /// samples, a wire is `x` and a real is `nan`. Times are the recording's own, on the coarsest
-    /// timescale that counts every tick exactly. Where there is none, they're rounded, and a line
-    /// says by how much. The dots in a name are scopes. Any other character that a VCD's names
-    /// can't hold is replaced, and a line gives the channel's new name. A derived channel is left
-    /// out.
+    /// In a VCD, digital channels are wires and analog ones reals. Where a channel wasn't recorded
+    /// or lost samples, a wire is `x` and a real is `nan`. Times are the recording's own, on the
+    /// coarsest timescale that counts every tick exactly. Where there is none, they're rounded, and
+    /// a line says by how much. The dots in a name are scopes. Any other character that a VCD's
+    /// names can't hold is replaced, and a line gives the channel's new name.
+    ///
+    /// A session file (.sr), for PulseView or sigrok-cli, is samples at one rate, and starts at 0.
+    /// The rate is the lowest that has a sample at every edge and every analog sample, or --rate.
+    /// Where a channel wasn't recorded or lost samples, a digital one keeps the level before, and
+    /// an analog one is NaN. A line says what else the file couldn't hold.
+    ///
+    /// A derived channel is left out.
     Export(ExportArgs),
     /// Write the chart files a chart recipe describes.
     ///
@@ -565,6 +571,10 @@ struct ExportArgs {
     /// VCD.
     #[arg(long, value_enum)]
     format: Option<export::Format>,
+    /// The sample rate of a session file, in hertz, with an optional k, M or G, such as 50M. An
+    /// edge between two samples is then at the later one, and a pulse between two is left out.
+    #[arg(long, value_name = "HZ")]
+    rate: Option<SampleRate>,
     /// The file to write, whole once the export is done; standard output without it, or with `-`.
     #[arg(short, long)]
     output: Option<PathBuf>,
