@@ -507,6 +507,50 @@ test.describe("a screen of five device pixels a CSS pixel", () => {
   });
 });
 
+test("a reading under the pointer that comes once the view shows another table is let go", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  // The answers to where the pointer is wait until the test lets them come.
+  await page.addInitScript(() => {
+    const w = window as unknown as { asked: number; release: () => void };
+    w.asked = 0;
+    const held = new Promise<void>((r) => (w.release = r));
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      #held = new Set<number>();
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.addEventListener("message", (e: MessageEvent<{ id?: number }>) => {
+          if (!this.#held.delete(e.data.id ?? -1)) return;
+          e.stopImmediatePropagation();
+          void held.then(() => this.dispatchEvent(new MessageEvent("message", { data: e.data })));
+        });
+      }
+      override postMessage(m: { id: number; op: string }, transfer?: StructuredSerializeOptions | Transferable[]): void {
+        if (m.op === "persistAt") {
+          this.#held.add(m.id);
+          w.asked++;
+        }
+        super.postMessage(m, transfer as Transferable[]);
+      }
+    };
+  });
+  await page.goto("/e2e/pages/view.html?open&annotations=fixtures/persistence.annotations.toml&persistence=times");
+  const view = page.locator("#v");
+  await expect.poll(() => view.evaluate((v) => (v as View).persistences.length), { timeout: 20_000 }).toBe(6);
+  await view.evaluate((v) => (v as View).settled());
+  // On the second trace, which "whole" doesn't have.
+  const box = (await view.locator(".persistence canvas").boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.6);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { asked: number }).asked)).toBeGreaterThan(0);
+  await view.evaluate((v) => {
+    v.setAttribute("persistence", "whole");
+    (window as unknown as { release: () => void }).release();
+  });
+  await view.evaluate((v) => (v as View).settled());
+  expect(errors).toEqual([]);
+});
+
 test("a persistence view folds again at its plot's new width, and not when the window's height changes", async ({ page }) => {
   await page.addInitScript(() => {
     const ops: string[] = [];

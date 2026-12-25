@@ -872,8 +872,10 @@ export class PersistenceView {
     } catch {
       return;
     }
-    if (seq !== this.#askSeq || got.length === 0) {
-      if (seq === this.#askSeq) this.#reading.hidden = true;
+    if (seq !== this.#askSeq) return;
+    // Another fold's traces may be another table's.
+    if (got.length === 0 || this.#fold !== fold) {
+      this.#reading.hidden = true;
       return;
     }
     const tick = Math.round(this.#plot.tickAt(x));
