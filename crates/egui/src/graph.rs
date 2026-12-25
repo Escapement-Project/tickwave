@@ -3795,7 +3795,7 @@ impl Graph<'_> {
     /// where the host gave it cursors, or Enter where it selects a decoded item; the arrows drawn
     /// as arrows where `arrows`, else in words.
     fn keys_said(&self, arrows: bool) -> String {
-        self.keys_said_with(arrows, "fits", ", . takes it to the next edge")
+        self.keys_said_with(arrows, "fits", ", . takes A to the next edge and > B")
     }
 
     /// `keys_said`, with what Home does in `home`'s words, and those of the keys that step a

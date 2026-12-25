@@ -187,7 +187,7 @@ const EMPTY_LANE = "No annotations on the channels shown";
 
 /** What the plot says as the keyboard brings the focus to it, until a key is pressed there: the
  * keys its label names. */
-const KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes it to the next edge, Esc clears";
+const KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes A to the next edge and > B, Esc clears";
 /** The most steps from edge to edge that wait their turn, so a key held down stops soon after it is
  * let go. */
 const STEPS_DUE = 8;
