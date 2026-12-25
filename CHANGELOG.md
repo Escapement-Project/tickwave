@@ -34,6 +34,12 @@ In the native viewer, digital rows share the height that's left over, up to 84 p
 wave grows with it, where it stayed small in a tall row. For Rust hosts, `Graph::lanes_fill` gives
 the lanes a height to grow into.
 
+`tickwave viewing` tells a program on your computer, such as a coding agent, what the viewer you
+have open shows, in the native viewer and on the pages of `tickwave open`. It gives the recording,
+the window, what you selected, the cursors, the channels, and the decoders with the settings they
+run with, saved or not, as tables that `tickwave decode --recipe` takes. It only reads. Once a
+program has asked, an eye on the viewer's toolbar says so.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,
