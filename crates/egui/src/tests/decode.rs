@@ -2461,6 +2461,8 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
     for end in [End::Reader, End::Host, End::Selects] {
         h.state_mut().state.window = Window::At(window.clone());
         select(&mut h, from.0);
+        // The decode of the window the last look went to would answer this one at once.
+        frames_until(&mut h, "the window's own decode is drawn", ready);
         h.get_by_label_contains("Plot.").focus();
         h.run_steps(2);
         step(&mut h, Step::Next);
