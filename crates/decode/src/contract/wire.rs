@@ -17,6 +17,59 @@ const fn level(levels: Levels, line: u8) -> bool {
     levels.unbounded_shr(line as u32) & 1 == 1
 }
 
+/// The first lines of a run its decoder declares ([`LinesDecl`](crate::LinesDecl)), as many as the
+/// binding gave ([`Bound::lines`](crate::Bound::lines)), read as one number: the first line's level
+/// in its lowest bit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LineSet {
+    first: u8,
+    count: u8,
+    /// Those with a channel, the first of them in the lowest bit.
+    given: Levels,
+}
+
+impl LineSet {
+    /// The `count` lines from `first` on, `given` those of them with a channel.
+    pub(crate) const fn new(first: u8, count: u8, given: Levels) -> Self {
+        let past = Levels::MAX.unbounded_shl(count as u32);
+        Self {
+            first,
+            count,
+            given: given & !past,
+        }
+    }
+
+    /// How many lines wide the bus is, one with no channel among them included.
+    pub const fn count(self) -> u8 {
+        self.count
+    }
+
+    /// The decoder's line that is line `k` of these. None past the last, and for one the binding left
+    /// out, as it may of the least count: its bit reads 0.
+    pub fn line(self, k: u8) -> Option<u8> {
+        (k < self.count && level(self.given, k)).then(|| self.first + k)
+    }
+
+    /// The first `n` of them, or all where they're fewer: a bus of four lines carries some words on
+    /// one.
+    pub const fn first(self, n: u8) -> Self {
+        let count = if n < self.count { n } else { self.count };
+        Self::new(self.first, count, self.given)
+    }
+
+    /// Those after the first `n`.
+    pub const fn past(self, n: u8) -> Self {
+        let n = if n < self.count { n } else { self.count };
+        let given = self.given.unbounded_shr(n as u32);
+        Self::new(self.first + n, self.count - n, given)
+    }
+
+    #[inline]
+    const fn of(self, levels: Levels) -> u64 {
+        levels.unbounded_shr(self.first as u32) & self.given
+    }
+}
+
 /// A tick at which lines changed. An edge takes a tick's changes line by line, the lowest first,
 /// until a line would change twice: the next edge, at the same tick, begins there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +106,24 @@ impl Edge {
     #[inline]
     pub const fn after(&self, line: u8) -> bool {
         level(self.levels, line)
+    }
+
+    /// What `lines` held just before this edge, which is what a clock's edge here samples.
+    #[inline]
+    pub const fn all_before(&self, lines: LineSet) -> u64 {
+        lines.of(self.levels ^ self.changed)
+    }
+
+    /// What `lines` hold from this edge on.
+    #[inline]
+    pub const fn all_after(&self, lines: LineSet) -> u64 {
+        lines.of(self.levels)
+    }
+
+    /// Whether any of `lines` changed.
+    #[inline]
+    pub const fn any_changed(&self, lines: LineSet) -> bool {
+        lines.of(self.changed) != 0
     }
 }
 

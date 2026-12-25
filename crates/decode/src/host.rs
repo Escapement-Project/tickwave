@@ -6,12 +6,12 @@ use crate::{
     contract,
     output::{FieldId, Id, SeqId, Span, Tick},
     schema::{
-        CONTRACT, Decimal, Definition, InputId, Name, PortDecl, Resolved, SchemaError, Setting,
-        SettingDecl, SettingId, SettingType, TickLength, Time, UpstreamDecl,
+        CONTRACT, Decimal, Definition, InputId, LinesId, Name, PortDecl, Resolved, SchemaError,
+        Setting, SettingDecl, SettingId, SettingType, TickLength, Time, UpstreamDecl, WrongLines,
     },
     store::{Closed, Item, Seen, Store},
 };
-use contract::{Breach, Refusal, run::Reads};
+use contract::{Breach, LineSet, Refusal, run::Reads};
 use std::sync::Arc;
 
 mod carried;
@@ -142,6 +142,8 @@ pub fn citation(analysis: &str, schema: &crate::Schema, id: &Id) -> String {
 pub struct Bound {
     settings: Vec<Held>,
     ports: Vec<bool>,
+    /// Each run of lines the definition declares, as many as have a channel.
+    lines: Vec<LineSet>,
     input: InputId,
     tick: Option<TickLength>,
 }
@@ -178,6 +180,18 @@ impl Bound {
             if given[..k].iter().any(|(m, _)| m == n) {
                 return Err(BindError::SettingTwice(Name::Owned((*n).to_owned())));
             }
+        }
+        let mut lines = Vec::with_capacity(def.lines.len());
+        // A stacked analysis has no ports.
+        for l in def.lines.iter().filter(|_| !ports.is_empty()) {
+            let ours = ports.get(l.places()).unwrap_or_default();
+            let count = l.count(|k| ours.get(k).copied().unwrap_or(false));
+            let count = count.map_err(BindError::Lines)?;
+            let first = u8::try_from(l.places().start);
+            let first = first.map_err(|_| BindError::TooManyLines(ports.len()))?;
+            let given = ours.iter().take(contract::LINES_AT_MOST).rev();
+            let given = given.fold(0, |g, &b| g << 1 | u64::from(b));
+            lines.push(LineSet::new(first, count, given));
         }
         let mut settings = Vec::with_capacity(def.settings.len());
         for d in &def.settings {
@@ -235,6 +249,7 @@ impl Bound {
         Ok(Self {
             settings,
             ports,
+            lines,
             input,
             tick,
         })
@@ -312,6 +327,12 @@ impl Bound {
     /// Whether port `p` has a channel. A stacked analysis has none.
     pub fn port(&self, p: u8) -> bool {
         self.ports.get(usize::from(p)).copied().unwrap_or(false)
+    }
+
+    /// The lines of run `l`, as many as the binding gives: one of the counts it declares. None for a
+    /// stacked analysis, or a run the definition doesn't declare.
+    pub fn lines(&self, l: LinesId) -> LineSet {
+        (self.lines.get(usize::from(l.0)).copied()).unwrap_or_default()
     }
 }
 
@@ -576,6 +597,8 @@ pub enum BindError {
     Ports { declared: usize, given: usize },
     #[error("port {0} needs a channel")]
     Unbound(Name),
+    #[error("{0}")]
+    Lines(WrongLines),
     /// An optional port a kind measures, left out.
     #[error("kind {kind} measures port {port}, which the binding gives no channel")]
     Unmeasured { kind: Name, port: Name },

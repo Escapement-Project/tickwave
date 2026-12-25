@@ -2928,8 +2928,21 @@ impl Running {
                         _ => {}
                     }
                 }
-                *refused = None;
+                // Every port as the change leaves it, as lines go from one count to another together.
                 let id = self.host.name(self.lanes[k].id);
+                let was = recipe.analyses.iter().find(|a| a.id == id);
+                let wrong = def.wrong_lines(|p| {
+                    let moved = inputs.iter().rev().find(|(n, _)| p.name == n.as_str());
+                    match moved {
+                        Some((_, channel)) => channel.is_some(),
+                        None => was.is_some_and(|a| a.channel(&p.name).is_some()),
+                    }
+                });
+                if let Some(wrong) = wrong {
+                    *refused = Some(wrong.to_string());
+                    return None;
+                }
+                *refused = None;
                 let tick = self.host.settings(self.lanes[k].id).tick();
                 let mut to = recipe.clone();
                 if let Some(a) = to.analyses.iter_mut().find(|a| a.id == id) {
@@ -3190,6 +3203,58 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
         assert_eq!(r.rebind(5, &turnaround), Err(NO_SUCH_ANALYSIS.into()));
         assert!(recipe.analyses[0].settings.is_empty());
         r.rebind(0, &turnaround).unwrap();
+    }
+
+    /// Lines go from one count to another in one change. A change that leaves no count of theirs is
+    /// refused, saying what it lacks, and changes nothing.
+    #[test]
+    fn a_run_of_lines_changes_its_count_in_one_change() {
+        use escapement_tickwave_decode::{
+            Cut, Edge, EdgeDecoder, Factory, KindDecl, LinesDecl, Out, Tick,
+            recipe::{Entry, Registry},
+        };
+        struct Bus;
+        impl EdgeDecoder for Bus {
+            type State = ();
+            fn definition() -> Definition {
+                Definition::new("bus", 1, Schema::new(vec![KindDecl::new("k")]))
+                    .with_lines(LinesDecl::numbered("D", [1, 2, 4]))
+            }
+            fn bind(
+                _: &escapement_tickwave_decode::Bound,
+            ) -> Result<Self, escapement_tickwave_decode::Refusal> {
+                Ok(Self)
+            }
+            fn start(&self, _: Option<Tick>) {}
+            fn edge(&self, (): &mut (), _: &Edge, _: &mut Out<'_>) {}
+            fn cut(&self, (): &mut (), _: Cut, _: &mut Out<'_>) -> Option<Tick> {
+                None
+            }
+            fn holds(&self, (): &()) -> Option<Tick> {
+                None
+            }
+        }
+        let registry = Registry {
+            decoders: vec![Entry::new("Bus", Factory::edges::<Bus>())],
+            presets: vec![],
+        };
+        let mut recipe = Recipe::parse(
+            "[[decode]]\nid = \"bus\"\ndecoder = \"bus\"\nversion = 1\ninputs = { D0 = \"SWCLK\" }\n",
+        )
+        .unwrap();
+        let options = DecodeOptions::default();
+        let mut r = Running::bind(&swd_open, &registry, &recipe, &options).unwrap();
+        let mut edit = |lines: &[&str]| {
+            let on = |n: &&str| ((*n).to_owned(), Some("SWDIO".to_owned()));
+            let change = Change::Edit(0, lines.iter().map(on).collect(), vec![]);
+            let mut refused = None;
+            let to = r.apply(change, &mut recipe, &mut refused, &registry);
+            (to.map(|to| to.analyses[0].inputs.len()), refused)
+        };
+        assert_eq!(edit(&["D1"]), (Some(2), None));
+        assert_eq!(edit(&["D1", "D2", "D3"]), (Some(4), None));
+        let why = "D takes 1, 2 or 4 lines: for 4, D2 needs a channel";
+        assert_eq!(edit(&["D1", "D3"]), (None, Some(why.to_owned())));
     }
 
     /// The settings as bound, as a host's form sends them saved with nothing changed, decode

@@ -19,7 +19,9 @@ use egui::{
     RichText, ScrollArea, TextEdit, Ui, vec2,
 };
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
-use escapement_tickwave_decode::{Bound, Definition, InputId, Setting, SettingDecl, SettingType};
+use escapement_tickwave_decode::{
+    Bound, Definition, InputId, PortDecl, Setting, SettingDecl, SettingType,
+};
 use escapement_tickwave_present::decoding::settings::{self, Given, Typed, default_of, typed};
 use escapement_tickwave_present::decoding::{
     Change, Running, held, not_bound, on_channels, preset_says,
@@ -742,6 +744,11 @@ impl<'a> Dialog<'a> {
                     ui.end_row();
                 }
             });
+        let given = |p: &PortDecl| table.inputs.iter().any(|(n, _)| p.name == n.as_str());
+        if let Some(wrong) = def.wrong_lines(given) {
+            ready = false;
+            ui.add(egui::Label::new(self.quiet(wrong.to_string())).wrap());
+        }
         ready
     }
 

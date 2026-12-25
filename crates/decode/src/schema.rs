@@ -38,6 +38,8 @@ pub struct Definition {
     /// The wire ports it reads through its wire input: a window's port numbers index this list,
     /// and a binding names a channel for each, or leaves out one declared optional.
     pub ports: Vec<PortDecl>,
+    /// The runs of its ports of which a binding gives as many as it has.
+    pub lines: Vec<LinesDecl>,
     /// What a binding may set, each with its default. The host hands a run's decoder the values
     /// it bound, and keys checkpoints on them.
     pub settings: Vec<SettingDecl>,
@@ -167,6 +169,12 @@ impl PortDecl {
         self
     }
 
+    /// A port a binding may leave out.
+    pub fn optional(mut self) -> Self {
+        self.optional = true;
+        self
+    }
+
     /// A port several drivers take turns on.
     pub fn shared(mut self) -> Self {
         self.shared = true;
@@ -177,6 +185,160 @@ impl PortDecl {
 impl From<&'static str> for PortDecl {
     fn from(name: &'static str) -> Self {
         Self::new(name)
+    }
+}
+
+/// A run of ports of which a binding gives the first few: the data lines of a bus that comes in
+/// several widths. A recipe names a channel for each as for any port. How many have one is the
+/// count, and no setting says it again.
+///
+/// The ports of the least count are each needed or optional as they're declared, so SPI's MOSI may
+/// be left out beside its MISO. A greater count needs all of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LinesDecl {
+    /// What they are, as a form and a refusal call them.
+    pub name: Name,
+    /// How many of them a binding may give, the fewest first. 0 where it may give none at all: a
+    /// binding of a run without it gives one at least.
+    pub counts: Vec<u8>,
+    /// Its ports as declared, as many as its last count.
+    pub ports: Vec<PortDecl>,
+    /// The place of its first port among the definition's.
+    first: usize,
+}
+
+impl LinesDecl {
+    /// `ports`, of which a binding gives one of `counts`.
+    pub fn new<P: Into<PortDecl>>(
+        name: impl Into<Name>,
+        counts: impl IntoIterator<Item = u8>,
+        ports: impl IntoIterator<Item = P>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            counts: counts.into_iter().collect(),
+            ports: ports.into_iter().map(Into::into).collect(),
+            first: 0,
+        }
+    }
+
+    /// Ports named after the run, each with its number: `DAT0`, `DAT1` and on.
+    pub fn numbered(name: impl Into<Name>, counts: impl IntoIterator<Item = u8>) -> Self {
+        let mut lines = Self::new(name, counts, [] as [PortDecl; 0]);
+        let most = lines.counts.last().copied().unwrap_or(0);
+        lines.ports = (0..most)
+            .map(|k| PortDecl::new(format!("{}{k}", lines.name)))
+            .collect();
+        lines
+    }
+
+    /// The places of its ports among the definition's.
+    pub fn places(&self) -> std::ops::Range<usize> {
+        self.first..self.first + self.ports.len()
+    }
+
+    /// The least count that gives any.
+    fn least(&self) -> usize {
+        let least = self.counts.iter().find(|&&n| n > 0);
+        least.map_or(0, |&n| usize::from(n))
+    }
+
+    /// The most of its counts that `has`, whether a port has a channel by its place among its own,
+    /// fills. The least where it fills none.
+    pub fn filled(&self, has: impl Fn(usize) -> bool) -> usize {
+        let fills = |&&n: &&u8| self.count(|k| k < n.into() && has(k)) == Ok(n);
+        let most = self.counts.iter().rev().find(fills);
+        most.map_or(self.least(), |&n| n.into())
+    }
+
+    /// The count of a binding that gives a channel to those of its ports that `has` says, as
+    /// `filled` takes it: the least that takes in every one given.
+    pub fn count(&self, has: impl Fn(usize) -> bool) -> Result<u8, WrongLines> {
+        let given = (0..self.ports.len()).rev().find(|&k| has(k));
+        let given = given.map_or(0, |k| k + 1);
+        if given == 0 && self.counts.first() == Some(&0) {
+            return Ok(0);
+        }
+        let least = self.least();
+        let wants = self
+            .counts
+            .iter()
+            .find(|&&n| usize::from(n) >= given.max(1));
+        let wants = wants.copied().unwrap_or(0);
+        let own = self.ports.iter().enumerate().take(wants.into());
+        let mut missing: Vec<Name> = (own
+            .filter(|&(k, p)| !has(k) && (usize::from(wants) > least || !p.optional)))
+        .map(|(_, p)| p.name.clone())
+        .collect();
+        let any = given == 0 && missing.is_empty();
+        if any {
+            missing = self.ports[..least.min(self.ports.len())]
+                .iter()
+                .map(|p| p.name.clone())
+                .collect();
+        }
+        match missing.is_empty() {
+            true => Ok(wants),
+            false => Err(WrongLines {
+                lines: self.name.clone(),
+                counts: self.counts.clone(),
+                wants,
+                missing,
+                any,
+            }),
+        }
+    }
+}
+
+/// The channels given a run of lines are no count that it takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WrongLines {
+    pub lines: Name,
+    /// The counts it takes.
+    pub counts: Vec<u8>,
+    /// The least of them that takes in every line given.
+    pub wants: u8,
+    /// The ports that count needs a channel for.
+    pub missing: Vec<Name>,
+    /// A channel for any one of those would do.
+    pub any: bool,
+}
+
+impl std::error::Error for WrongLines {}
+
+impl fmt::Display for WrongLines {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let list = |of: &[String], and: &str| match of {
+            [] => String::new(),
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} {and} {last}", rest.join(", ")),
+        };
+        let missing: Vec<String> = self.missing.iter().map(Name::to_string).collect();
+        if self.any {
+            return write!(
+                f,
+                "{} needs a channel for {}",
+                self.lines,
+                list(&missing, "or")
+            );
+        }
+        let counts: Vec<String> = self.counts.iter().map(u8::to_string).collect();
+        let each = match missing.len() {
+            1 => "needs a channel",
+            _ => "need a channel each",
+        };
+        let noun = match self.counts[..] {
+            [1] => "line",
+            _ => "lines",
+        };
+        let (lines, wants) = (&self.lines, self.wants);
+        let (counts, missing) = (list(&counts, "or"), list(&missing, "and"));
+        write!(
+            f,
+            "{lines} takes {counts} {noun}: for {wants}, {missing} {each}"
+        )
     }
 }
 
@@ -496,6 +658,10 @@ pub enum Setting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SettingId(pub u16);
 
+/// A run of lines, by its index in the definition's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LinesId(pub u16);
+
 /// An input, by its index in the definition's inputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct InputId(pub u16);
@@ -740,6 +906,7 @@ impl Definition {
             contract: CONTRACT,
             inputs: vec![InputDecl::Wire],
             ports: vec![],
+            lines: vec![],
             settings: vec![],
             schema,
         }
@@ -768,6 +935,30 @@ impl Definition {
         });
         self.ports.extend(optional);
         self
+    }
+
+    /// Adds a run of ports after those it has. Those that some count does without become optional
+    /// ones here, and the run's counts say when they're needed.
+    pub fn with_lines(mut self, mut lines: LinesDecl) -> Self {
+        lines.first = self.ports.len();
+        let always = match lines.counts.first() {
+            Some(&n) => usize::from(n),
+            None => 0,
+        };
+        self.ports
+            .extend(lines.ports.iter().enumerate().map(|(k, p)| PortDecl {
+                optional: p.optional || k >= always,
+                ..p.clone()
+            }));
+        self.lines.push(lines);
+        self
+    }
+
+    /// The first of its runs of lines whose channels are no count it takes, `has` saying whether a
+    /// port has one.
+    pub fn wrong_lines(&self, has: impl Fn(&PortDecl) -> bool) -> Option<WrongLines> {
+        let has = |k: usize| self.ports.get(k).is_some_and(&has);
+        (self.lines.iter()).find_map(|l| l.count(|k| has(l.first + k)).err())
     }
 
     pub fn with_settings(mut self, settings: Vec<SettingDecl>) -> Self {
@@ -864,6 +1055,19 @@ impl Definition {
             phrase(p.about.as_ref())?;
             if !seen.insert(&p.name) {
                 return Err(SchemaError::DuplicatePort(p.name.clone()));
+            }
+        }
+        at_most(self.lines.len(), MAX_LIST, "runs of lines")?;
+        for l in &self.lines {
+            named(&l.name)?;
+            let most = l.counts.last().map_or(0, |&n| usize::from(n));
+            let rising = l.counts.windows(2).all(|w| w[0] < w[1]);
+            // `with_ports` after `with_lines` would take them away.
+            let own =
+                |(at, p): (usize, &PortDecl)| self.ports.get(at).is_some_and(|q| q.name == p.name);
+            let all = l.places().zip(&l.ports).all(own);
+            if !rising || most == 0 || most != l.ports.len() || !all {
+                return Err(SchemaError::Lines(l.name.clone()));
             }
         }
         at_most(self.settings.len(), MAX_LIST, "settings")?;
@@ -1330,6 +1534,8 @@ pub enum SchemaError {
     DuplicateRole(Name),
     #[error("port {0} is declared twice")]
     DuplicatePort(Name),
+    #[error("lines {0}: its counts don't rise to as many as its ports, or its ports were replaced")]
+    Lines(Name),
     #[error("it declares no inputs")]
     NoInputs,
     #[error("two inputs take {0}")]

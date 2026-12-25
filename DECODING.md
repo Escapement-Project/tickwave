@@ -172,6 +172,32 @@ label gives its group's count: "one of 900 whose data periods are mostly 27 ns".
 applies once the item it reads has closed, so the transfer is headed without the count until its
 group closes.
 
+## A bus of several widths
+
+Some buses come in several widths: SPI on 2, 4 or 8 data lines, SD on 1 or 4, a display's on 8 or 16.
+A decoder declares such lines as a run, with the counts it takes (`Definition::with_lines`):
+
+```rust
+.with_lines(LinesDecl::new("data", [2, 4, 8], [
+    PortDecl::new("MOSI").optional(),
+    PortDecl::new("MISO").optional(),
+    PortDecl::new("IO2"),
+    // … IO7
+]))
+.with_lines(LinesDecl::numbered("DAT", [0, 1, 4])) // DAT0 to DAT3
+```
+
+Each is a port, and a recipe gives each a channel by its name. The count is the least that takes in
+every line given, and no setting says it. A count above the least needs all its lines. The least
+needs those not declared optional, and at least one, unless 0 is a count too. The host refuses any
+other binding, and says what it lacks: "data takes 2, 4 or 8 lines: for 4, IO3 needs a channel".
+
+`Bound::lines` gives the decoder its lines as a `LineSet`, and `Edge::all_before` reads them as one
+number, the first line in the lowest bit. `LineSet::first` narrows them, for a word that comes on one
+line of four. The count is how many lines are bound. How many of them a word uses is the protocol's
+to say. A line left out of the least count still counts, and reads 0: `LineSet::line` gives None for
+it.
+
 ## Settings
 
 A decoder's settings are each a flag, a whole number in a range, a choice of names, a list of whole
@@ -751,8 +777,8 @@ doesn't.
 
 The traits share most of what they ask:
 
-- `definition` gives the `Definition`: the name, the versions, the ports or inputs, the settings and
-  the schema.
+- `definition` gives the `Definition`: the name, the versions, the ports or inputs, the runs of lines
+  ("A bus of several widths"), the settings and the schema.
 - `bind` makes the decoder of its settings (`Bound`), which the host has checked, with `?` on each.
   The decoder never changes after that. Or it refuses (`Refusal`): a decoder that can't read its
   input as it's bound, such as at a rate that leaves too few ticks a bit, says so in a sentence.

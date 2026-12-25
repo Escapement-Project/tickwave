@@ -20,7 +20,7 @@ pub use decoder::{EdgeDecoder, Got, StackedDecoder, State, WireDecoder};
 pub use out::{Draft, Out, Val};
 pub use state::{Raw, writes_the_same};
 pub(crate) use wire::Levels;
-pub use wire::{Cut, Edge, LINES_AT_MOST, Stop, Wire};
+pub use wire::{Cut, Edge, LINES_AT_MOST, LineSet, Stop, Wire};
 
 /// Where a decoder broke a rule: the tick that the frame or edge which broke it begins at. For a
 /// stacked decoder that's the frame or edge its upstream gave the item at, however long before the

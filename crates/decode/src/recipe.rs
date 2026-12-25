@@ -453,17 +453,39 @@ impl Recipe {
                 continue;
             }
             let mut inputs = vec![];
+            // The ports on the channel that the recipe names for them.
+            let mut named: Vec<&str> = vec![];
             for p in &entry.definition().ports {
                 let names = a.inputs.iter().find_map(|(n, i)| match i {
                     Input::Channel(c) if p.name == n.as_str() => Some(c.as_str()),
                     _ => None,
                 });
-                let on = (names.and_then(|n| channels.iter().find(|c| *c == n)))
-                    .or_else(|| names.and_then(|n| called(channels, &shown, n)))
-                    .or_else(|| called(channels, &shown, &p.name));
+                let there = (names.and_then(|n| channels.iter().find(|c| *c == n)))
+                    .or_else(|| names.and_then(|n| called(channels, &shown, n)));
+                if there.is_some() {
+                    named.push(&p.name);
+                }
+                let on = there.or_else(|| called(channels, &shown, &p.name));
                 if let Some(c) = on {
                     inputs.push((p.name.to_string(), Input::Channel(c.clone())));
                 }
+            }
+            // Of a run of lines, as many as make one of its counts: a recording with the first six
+            // of eight starts at four. Where the recipe names channels for some that are here, they
+            // stay as they are and no other joins them.
+            for l in &entry.definition().lines {
+                let ports = &l.ports;
+                let given = |from: &[(String, Input)], k: usize| {
+                    from.iter().any(|(n, _)| ports[k].name == n.as_str())
+                };
+                if ports.iter().any(|p| named.contains(&p.name.as_ref())) {
+                    let ours = |n: &str| ports.iter().any(|p| p.name == n);
+                    inputs.retain(|(n, _)| named.contains(&n.as_str()) || !ours(n));
+                    continue;
+                }
+                let whole = l.filled(|k| given(&inputs, k));
+                let over = ports.get(whole..).unwrap_or_default();
+                inputs.retain(|(n, _)| !over.iter().any(|p| p.name == n.as_str()));
             }
             a.inputs = inputs;
         }
@@ -810,7 +832,7 @@ pub fn called<'a>(
 mod tests {
     use super::*;
     use crate::contract::{Cut, Edge, EdgeDecoder, Out};
-    use crate::{KindDecl, Mode, PortDecl, Tick, UpstreamDecl};
+    use crate::{KindDecl, LinesDecl, Mode, PortDecl, Tick, UpstreamDecl};
 
     /// One a registry holds and nothing here runs.
     struct Never;
@@ -1002,5 +1024,40 @@ inputs = { TCK = "TCK" }
         assert_eq!(find(&["top.SDA", "SDA"], "SDA"), some("SDA"), "whole first");
         assert_eq!(find(&["left/SDA", "right/SDA"], "SDA"), None, "either");
         assert_eq!(find(&["MSDA", "SDA.en"], "SDA"), None, "another's name");
+    }
+
+    #[test]
+    fn a_run_of_lines_starts_at_the_most_that_are_whole() {
+        let def = Definition::new("qspi", 1, Schema::new(vec![KindDecl::new("k")]))
+            .with_ports(["SCK"])
+            .with_lines(LinesDecl::numbered("IO", [1, 2, 4, 8]));
+        let registry = Registry {
+            decoders: vec![Entry::new(
+                "QSPI",
+                Factory::by_input(def, |_| Factory::edges::<Never>()),
+            )],
+            presets: vec![],
+        };
+        let start = |inputs: &str, channels: &[&str]| -> Vec<String> {
+            let text = format!(
+                "[[decode]]\nid = \"q\"\ndecoder = \"qspi\"\nversion = 1\ninputs = {{ {inputs} }}\n"
+            );
+            let channels: Vec<String> = channels.iter().map(|c| (*c).to_owned()).collect();
+            let r = Recipe::parse(&text).unwrap();
+            let r = r.on_channels(&registry, &channels, |c| c);
+            r.analyses[0]
+                .inputs
+                .iter()
+                .map(|(p, _)| p.clone())
+                .collect()
+        };
+        let six = ["SCK", "IO0", "IO1", "IO2", "IO3", "IO4", "IO5"];
+        let clock = r#"SCK = "SCK""#;
+        assert_eq!(start(clock, &six), ["SCK", "IO0", "IO1", "IO2", "IO3"]);
+        assert_eq!(start(clock, &six[..4]), ["SCK", "IO0", "IO1"]);
+        assert_eq!(start(clock, &["SCK", "IO1"]), ["SCK"]);
+        let named = r#"SCK = "SCK", IO0 = "IO0", IO2 = "IO5""#;
+        let kept = start(named, &["SCK", "IO0", "IO5"]);
+        assert_eq!(kept, ["SCK", "IO0", "IO2"], "what the recipe names stays");
     }
 }

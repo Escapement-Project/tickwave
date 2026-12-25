@@ -40,8 +40,8 @@ pub mod testing;
 pub mod wire;
 
 pub use contract::{
-    Breach, Cut, Draft, Edge, EdgeDecoder, Got, LINES_AT_MOST, Out, Raw, Refusal, StackedDecoder,
-    State, Stop, Val, Wire, WireDecoder, run, writes_the_same,
+    Breach, Cut, Draft, Edge, EdgeDecoder, Got, LINES_AT_MOST, LineSet, Out, Raw, Refusal,
+    StackedDecoder, State, Stop, Val, Wire, WireDecoder, run, writes_the_same,
 };
 pub use host::{
     AnalysisId, BindError, Binding, Bound, Checkpoint, CheckpointError, Derived, Factory, Host,
@@ -54,11 +54,11 @@ pub use output::{
 };
 pub use schema::{
     CONTRACT, Decimal, Definition, ElementType, FieldDecl, FieldType, Find, InputDecl, InputId,
-    KindDecl, Label, LabelPiece, LinkDecl, LinkTo, MAX_FIELD_NAMES, MAX_KINDS, MAX_LABEL_PIECES,
-    MAX_LABELS, MAX_LANES, MAX_LINK_ROLES, MAX_LINK_TARGETS, MAX_LIST, MAX_NAME, MAX_PHRASE,
-    MAX_ROLES, MAX_SEQUENCES, Measure, MeasureDecl, Mismatch, Name, Notation, PortDecl, Schema,
-    SchemaError, SeqDecl, Setting, SettingDecl, SettingId, SettingType, TickLength, Time,
-    UpstreamDecl, field, grouped, name, seq,
+    KindDecl, Label, LabelPiece, LinesDecl, LinesId, LinkDecl, LinkTo, MAX_FIELD_NAMES, MAX_KINDS,
+    MAX_LABEL_PIECES, MAX_LABELS, MAX_LANES, MAX_LINK_ROLES, MAX_LINK_TARGETS, MAX_LIST, MAX_NAME,
+    MAX_PHRASE, MAX_ROLES, MAX_SEQUENCES, Measure, MeasureDecl, Mismatch, Name, Notation, PortDecl,
+    Schema, SchemaError, SeqDecl, Setting, SettingDecl, SettingId, SettingType, TickLength, Time,
+    UpstreamDecl, WrongLines, field, grouped, name, seq,
 };
 pub use store::{
     CHANGES_AT_MOST, Closed, Counts, Field, Item, ItemFault, Refused, Revision, Store,

@@ -373,6 +373,12 @@ an `EdgeDecoder` or a `StackedDecoder`. It takes no turns, asks for no windows, 
 items however the host reads. DECODING.md, "Writing a decoder", says where to begin. The contract's
 version is one number, `CONTRACT`, and a host takes only decoders built for its own.
 
+For decoder authors, a decoder can read a bus that comes in several widths. `Definition::with_lines`
+declares its data lines with the counts it takes, such as 2, 4 or 8, and `Bound::lines` gives the
+lines that have a channel, which `Edge::all_before` and `Edge::all_after` read as one number. A
+recipe names a channel for each line, and how many it names is the width. Channels that make no
+width of the bus are refused with what they lack, in both viewers and in `tickwave decode`.
+
 For Rust hosts that run decoders:
 
 - `Host::add` takes a `Factory` in place of a definition and a factory, and `Entry::new` a label and
