@@ -346,6 +346,9 @@ export class TickwaveView extends TickwaveElement {
   #annotationsText: string | null = null;
   /** The stored view's span applied, by recording and span, so it sets the window once. */
   #storedSpanAt = "";
+  /** Where the view stood as the recording opened, by itself or at the stored span: null once the
+   * page has set a window. */
+  #opened: { start: number; end: number } | null = null;
   /** The stored view the facts count channels by, by recording and sidecar (`#storedKey`): what a
    * collapsed view read of it, or a load's sidecar declared. Settled once that read is done,
    * failed or not; the facts wait for it. */
@@ -939,7 +942,7 @@ export class TickwaveView extends TickwaveElement {
     const src = this.getAttribute("src");
     this.showsRecording(open ? src : null);
     const annotations = this.getAttribute("annotations");
-    const key = src ? `${src}\n${annotations ?? ""}` : "";
+    const key = this.#askedNow();
     // Another recording or sidecar starts without the last one's notice, collapsed or not. The
     // next Open loads it afresh, so a sidecar's problems come back with it.
     if (key !== this.#askedKey) {
@@ -1031,6 +1034,18 @@ export class TickwaveView extends TickwaveElement {
       return;
     }
     this.#apply();
+  }
+
+  /** Whether the view stands where it opened: neither the page nor the reader has moved it. */
+  get #unmoved(): boolean {
+    const { start, end } = this.#plot.target;
+    return this.#opened !== null && start === this.#opened.start && end === this.#opened.end;
+  }
+
+  /** The recording and the sidecar the attributes name; empty for no recording. */
+  #askedNow(): string {
+    const src = this.getAttribute("src");
+    return src ? `${src}\n${this.getAttribute("annotations") ?? ""}` : "";
   }
 
   /** A collapsed view on screen fetches its recording's head, and only that. */
@@ -1216,14 +1231,23 @@ export class TickwaveView extends TickwaveElement {
     const fresh = recordingKey !== this.#recordingKey;
     if (fresh) {
       this.#recordingKey = recordingKey;
+      const other = l.src.href !== this.#shownSrc;
+      const was = this.window;
+      const whole = other || (was.start <= this.#start() && was.end >= this.#extent());
+      const unmoved = other || this.#unmoved;
       const rows = `${l.src.href}\n${[...opened.indices].sort((a, b) => a - b).join(" ")}`;
       this.#plot.setRecording(l.source, l.info, indices);
-      // The same rows in another order, as a move up or down makes, or with the hidden ones under
-      // them: the view keeps its place.
-      if (rows !== this.#rowSet) this.#plot.view = { start: this.#start(), end: this.#extent() };
+      // Other rows keep the view's place, but for one of the whole recording, which follows how far
+      // they reach. The same rows in another order, as a move up or down makes, or with the hidden
+      // ones under them, change nothing.
+      if (rows !== this.#rowSet) {
+        this.#plot.view = whole ? { start: this.#start(), end: this.#extent() } : this.#clamped(was);
+        if (unmoved) this.#opened = this.window;
+      }
       this.#rowSet = rows;
       this.#readout.measureFirstDigital();
-      if (l.src.href !== this.#shownSrc) {
+      if (other) {
+        this.#storedSpanAt = "";
         // A panel opened while the first one loads stays.
         if (this.#shownSrc !== "") this.#panel.reset();
         this.#shownSrc = l.src.href;
@@ -1249,6 +1273,7 @@ export class TickwaveView extends TickwaveElement {
     const w = this.getAttribute("window");
     if (w !== this.#windowAttr) {
       this.#windowAttr = w;
+      if (w === null) this.#opened = this.window;
       const spec = parseWindow(w);
       let problem = spec === null && w?.trim() ? unreadWindow(w) : null;
       if (spec?.kind === "annotation") void this.show(spec.id);
@@ -1261,12 +1286,16 @@ export class TickwaveView extends TickwaveElement {
       }
       this.attributeProblem("window", problem);
     }
-    // The stored view's span, where the page gives no window: once a recording, as it opens.
+    // The stored view's span, where the page gives no window: as the recording opens, and not once
+    // the page or the reader has moved the view.
     const stored = l.annotations.declared.view;
     const storedKey = `${l.src.href}\n${stored?.start ?? ""} ${stored?.end ?? ""}`;
     if (w === null && stored && (stored.start !== null || stored.end !== null) && storedKey !== this.#storedSpanAt) {
       this.#storedSpanAt = storedKey;
-      this.setWindow(stored.start ?? 0, stored.end ?? l.info.length);
+      if (this.#unmoved) {
+        this.#showTicks(stored.start ?? 0, stored.end ?? l.info.length);
+        this.#opened = this.window;
+      }
     }
     const pending = this.#pendingWindow;
     if (pending) this.#showTicks(pending[0], pending[1]);
@@ -1737,7 +1766,9 @@ export class TickwaveView extends TickwaveElement {
   }
 
   #showTicks(start: number | TimeSpec, end: number | TimeSpec): void {
-    const info = this.#loaded?.info;
+    this.#opened = null;
+    // A recording just set is taken up in a microtask: until then the last one is loaded.
+    const info = this.#askedKey === this.#askedNow() ? this.#loaded?.info : undefined;
     if (!info) {
       this.#pendingWindow = [start, end];
       return;

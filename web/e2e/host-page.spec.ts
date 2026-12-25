@@ -8,7 +8,10 @@ type View = HTMLElement & { settled(): Promise<void>; setWindow(a: number | stri
 
 const PAGE = "/e2e/pages/host-page.html";
 const SWD = "/fixtures/identify-swd.tickwave";
+/** Its sidecar stores 377.09 ms to 377.25 ms, in ticks of 1 ns. */
 const ROLES = "/fixtures/roles.annotations.toml";
+const STORED = { start: 377_090_000, end: 377_250_000 };
+const WHOLE = { start: 0, end: 523_583_100 };
 
 /** Opens a page of `body`, whose module script loads the elements after it is parsed. */
 async function host(page: Page, body: string): Promise<void> {
@@ -23,6 +26,7 @@ async function host(page: Page, body: string): Promise<void> {
 }
 const settled = (view: Locator) => view.evaluate((v) => (v as View).settled());
 const span = (view: Locator) => view.evaluate((v) => (v as View).window);
+const zoom = (view: Locator, a: number, b: number) => view.evaluate((v, [a, b]) => (v as View).setWindow(a, b), [a, b]);
 
 test("a property named as an attribute sets it, and undefined removes it, as React does", async ({ page }) => {
   await host(page, "");
@@ -103,4 +107,104 @@ test("what a script sets before the elements are defined holds, and can change",
   await view.evaluate((v) => Object.assign(v, { names: {}, open: false }));
   await expect(view).not.toHaveAttribute("open");
   await expect(view.locator(".summary")).toContainText("SWCLK");
+});
+
+test.describe("where a view stands", () => {
+  const shown = (attributes = "") => `<tickwave-view id="v" src="${SWD}" open ${attributes}></tickwave-view>`;
+
+  test("a sidecar's span opens it, and gives way to a window the page set first", async ({ page }) => {
+    await host(page, shown(`annotations="${ROLES}"`));
+    const view = page.locator("#v");
+    await settled(view);
+    expect(await span(view)).toEqual(STORED);
+    await view.evaluate((v, src) => {
+      const next = document.createElement("tickwave-view") as View;
+      for (const [k, x] of Object.entries({ id: "w", open: "", src, annotations: v.getAttribute("annotations")! })) next.setAttribute(k, x);
+      v.replaceWith(next);
+      next.setWindow("380 ms", "381 ms");
+    }, SWD);
+    const next = page.locator("#w");
+    await settled(next);
+    expect(await span(next)).toEqual({ start: 380_000_000, end: 381_000_000 });
+  });
+
+  test("a reader who has zoomed stays there when a slow sidecar lands", async ({ page }) => {
+    let land = () => {};
+    const held = new Promise<void>((r) => (land = r));
+    await page.route(`**${ROLES}`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await host(page, shown(`annotations="${ROLES}"`));
+    const view = page.locator("#v");
+    await expect.poll(() => span(view)).toEqual(WHOLE);
+    await view.locator(".plot").focus();
+    await page.keyboard.press("ArrowUp");
+    await expect.poll(async () => (await span(view)).end - (await span(view)).start).toBeLessThan(WHOLE.end);
+    const there = await span(view);
+    land();
+    await settled(view);
+    expect(await span(view)).toEqual(there);
+  });
+
+  test("a sidecar's span opens it over channels of the sidecar's that end sooner", async ({ page }) => {
+    await host(page, `<tickwave-view id="v" src="/fixtures/swd50-cut.tickwave" open></tickwave-view>`);
+    const view = page.locator("#v");
+    await settled(view);
+    expect(await span(view)).toEqual({ start: 0, end: 11_031_886 });
+    const id = await page.evaluate(async () => {
+      const { recordingInfo } = (await import("/dist/tickwave.js" as string)) as { recordingInfo(src: string): Promise<{ contentId: string }> };
+      return (await recordingInfo("/fixtures/swd50-cut.tickwave")).contentId;
+    });
+    const sidecar = `format = "tickwave-annotations/1"\nrecording_id = "${id}"\n[view]\nchannels = ["SWCLK", "SWDIO"]\nstart = 10000\nend = 20000\n`;
+    await page.route("**/sooner.annotations.toml", (route) => route.fulfill({ contentType: "text/plain", body: sidecar }));
+    await view.evaluate((v) => v.setAttribute("annotations", "/fixtures/sooner.annotations.toml"));
+    await settled(view);
+    await expect(view.locator('[part="notice"]')).toBeHidden();
+    expect(await span(view)).toEqual({ start: 10_000, end: 20_000 });
+  });
+
+  test("other channels leave it where it is", async ({ page }) => {
+    await host(page, shown());
+    const view = page.locator("#v");
+    await settled(view);
+    await zoom(view, 377_000_000, 378_000_000);
+    await view.evaluate((v) => v.setAttribute("channels", "SWDIO"));
+    await settled(view);
+    expect(await span(view)).toEqual({ start: 377_000_000, end: 378_000_000 });
+  });
+
+  test("another recording and back opens at the sidecar's span again", async ({ page }) => {
+    await host(page, shown(`annotations="${ROLES}"`));
+    const view = page.locator("#v");
+    await settled(view);
+    await zoom(view, 0, 1000);
+    const go = (src: string, annotations: string | null) =>
+      view.evaluate(
+        (v, [src, annotations]) => {
+          v.setAttribute("src", src!);
+          if (annotations) v.setAttribute("annotations", annotations);
+          else v.removeAttribute("annotations");
+        },
+        [src, annotations],
+      );
+    await go("/fixtures/identify-jtag.tickwave", null);
+    await settled(view);
+    expect(await span(view)).toEqual({ start: 0, end: 626_263_880 });
+    await go(SWD, ROLES);
+    await settled(view);
+    expect(await span(view)).toEqual(STORED);
+  });
+
+  test("setWindow beside a new src is for the new recording", async ({ page }) => {
+    await host(page, shown());
+    const view = page.locator("#v");
+    await settled(view);
+    await view.evaluate((v) => {
+      v.setAttribute("src", "/fixtures/identify-jtag.tickwave");
+      (v as View).setWindow(1000, 9000);
+    });
+    await settled(view);
+    expect(await span(view)).toEqual({ start: 1000, end: 9000 });
+  });
 });
