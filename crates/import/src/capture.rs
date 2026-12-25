@@ -100,10 +100,18 @@ impl Capture {
                 }
             }
             Self::Vcd { name, input } => {
-                let import = vcd::read_from(in_order(&**input), name)?;
+                let dump = vcd::Dump::read(in_order(&**input), name, vcd::Take::Counts)?;
+                let channels = (dump.channels())
+                    .map(|(name, count)| Offered {
+                        name: name.to_owned(),
+                        analog: false,
+                        count: Some(count),
+                        unit: None,
+                    })
+                    .collect();
                 Described {
-                    channels: offered(&import.recording),
-                    skipped: import.skipped,
+                    channels,
+                    skipped: dump.skipped().to_vec(),
                     rate_missing: false,
                 }
             }
@@ -157,12 +165,15 @@ impl Capture {
                 let session = sigrok::Session::read(read_all(&**input), name)?;
                 Box::new(move || select(session.recording(), channels))
             }
-            Self::Vcd { name, input } => Box::new(move || {
-                select(
-                    vcd::read_from(in_order(&**input), name)?.recording,
-                    channels,
-                )
-            }),
+            Self::Vcd { name, input } => {
+                let wanted = channels.iter().map(|(from, _)| from.as_str()).collect();
+                let take = match channels {
+                    [] => vcd::Take::Every,
+                    _ => vcd::Take::Named(&wanted),
+                };
+                let dump = vcd::Dump::read(in_order(&**input), name, take)?;
+                Box::new(move || select(dump.recording(), channels))
+            }
         })
     }
 }
