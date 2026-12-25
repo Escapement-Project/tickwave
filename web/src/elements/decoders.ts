@@ -43,7 +43,8 @@ export const DIALOG_CSS = `
 .decoder-dialog .line { overflow-wrap: anywhere; }
 .decoder-dialog .line.cut { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .decoder-dialog .section { font-weight: 600; padding-top: 6px; }
-.decoder-dialog .grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; align-items: baseline;
+/* A long label wraps before it takes a dropdown's room. */
+.decoder-dialog .grid { display: grid; grid-template-columns: fit-content(max(9em, 36%)) minmax(0, 1fr); gap: 4px 12px; align-items: baseline;
   margin: 6px 0; }
 @container (width < 320px) { .decoder-dialog .grid { grid-template-columns: minmax(0, 1fr); } }
 .decoder-dialog select, .decoder-dialog input { font: inherit; max-width: 100%; box-sizing: border-box; }

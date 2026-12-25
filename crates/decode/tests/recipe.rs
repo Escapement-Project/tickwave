@@ -142,7 +142,7 @@ fn fixture_tables() -> Vec<(String, Vec<annotations::Analysis>)> {
 fn every_fixture_recipe_reads_back_as_its_tables() {
     let fixtures = fixture_tables();
     let presets = fixtures.iter().filter(|(p, _)| p.starts_with("crates/"));
-    assert_eq!(presets.count(), 6, "the decoders' recipes");
+    assert_eq!(presets.count(), 7, "the decoders' recipes");
     for (path, tables) in &fixtures {
         let recipe = Recipe::from_tables(tables).unwrap_or_else(|e| panic!("{path}: {e}"));
         assert_eq!(&recipe.to_tables(), tables, "{path}");

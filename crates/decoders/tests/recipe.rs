@@ -231,7 +231,7 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
         }
         files.push(r);
     }
-    assert_eq!(reg.presets.len(), 4);
+    assert_eq!(reg.presets.len(), 5);
     for p in &reg.presets {
         assert!(files.contains(&p.recipe), "{}", p.name);
         let analyses = &p.recipe.analyses;
@@ -256,6 +256,7 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
         (1, "web/fixtures/identify-jtag", "jtag"),
         (3, "testdata/decoders/uart", "uart-tx"),
         (3, "testdata/decoders/uart", "uart-rx"),
+        (4, "testdata/decoders/smbus", "smbus"),
     ] {
         let file = std::fs::File::open(root.join(format!("{file}.tickwave"))).unwrap();
         let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap());
@@ -369,7 +370,7 @@ fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
         let versions = match d.name.as_ref() {
             "swd" => (6, 6),
             "clock" => (3, 3),
-            "can" | "uart" | "i2c" | "spi" => (1, 1),
+            "can" | "uart" | "i2c" | "smbus" | "spi" => (1, 1),
             "jtag-dp" | "mem-ap" => (2, 2),
             _ => (3, 2),
         };

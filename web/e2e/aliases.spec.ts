@@ -253,6 +253,34 @@ test("settled waits for an alias the decode record is still deriving", async ({ 
   expect(await inset.evaluate((i) => i.shadowRoot!.querySelector(".decoded-note")!.textContent)).toMatch(/^missing, /);
 });
 
+test("settled waits for a reference to be told of the item it cites", async ({ page }) => {
+  // Each answer to where an alias stands comes 200 ms late, long after the view has drawn the rest.
+  await page.addInitScript(() => {
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      #asked = new Set<number>();
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.addEventListener("message", (e: MessageEvent<{ id?: number }>) => {
+          if (!this.#asked.delete(e.data.id ?? -1)) return;
+          e.stopImmediatePropagation();
+          setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: e.data })), 200);
+        });
+      }
+      override postMessage(m: { id: number; op: string }, transfer?: StructuredSerializeOptions | Transferable[]): void {
+        if (m.op === "aliasState") this.#asked.add(m.id);
+        super.postMessage(m, transfer as Transferable[]);
+      }
+    };
+  });
+  await open(page, `view&window=${AROUND}&ref=${CITED}`);
+  const described = await page.locator("#v").evaluate(async (v) => {
+    await (v as unknown as { settled(): Promise<void> }).settled();
+    return document.getElementById("r")!.getAttribute("aria-description");
+  });
+  expect(described).toBe(ITEM);
+});
+
 test.describe("an inset", () => {
   test("decodes its alias on the recording's own settings, whatever a view of it takes", async ({ page }) => {
     await open(page, `view&window=${AROUND}&style=${STYLE}&inset=late-read`);
