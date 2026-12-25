@@ -783,7 +783,14 @@ impl Running {
 
     /// Why each analysis of the recipe that isn't bound was left out, as a check names it.
     pub fn left_out(&self) -> impl Iterator<Item = &str> {
-        self.left_out.iter().map(|(_, why)| why.as_str())
+        self.left_out_each().map(|(_, why)| why)
+    }
+
+    /// As `left_out`, each with its analysis's id.
+    pub fn left_out_each(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.left_out
+            .iter()
+            .map(|(a, why)| (a.id.as_str(), why.as_str()))
     }
 
     /// Whether table `a` was left out as it is.

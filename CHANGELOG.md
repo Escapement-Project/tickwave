@@ -34,6 +34,12 @@ In the native viewer, digital rows share the height that's left over, up to 84 p
 wave grows with it, where it stayed small in a tall row. For Rust hosts, `Graph::lanes_fill` gives
 the lanes a height to grow into.
 
+`tickwave viewing` tells a program on your computer, such as a coding agent, what the viewer you
+have open shows, in the native viewer and on the pages of `tickwave open`. It gives the recording,
+the window, what you selected, the cursors, the channels, and the decoders with the settings they
+run with, saved or not, as tables that `tickwave decode --recipe` takes. It only reads. Once a
+program has asked, an eye on the viewer's toolbar says so.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,
@@ -257,6 +263,9 @@ recording a merge leaves out.
 picture. A channel name that a VCD or CSV file doesn't have is refused with the names it has. Give a
 command a Logic 2 `.sal` file, and it says how to export one that tickwave reads. `--level` takes 1
 to 22.
+
+In the native viewer, the decoders you add to a merge before you save it go into the recording Save
+writes. They were lost, and nothing said so.
 
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.
