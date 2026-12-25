@@ -190,13 +190,19 @@ function openPage(): void {
   /** Their preview, which the view shapes. */
   let merged: MergedSource | null = null;
 
+  /** Takes back what the job under way was started for, where it ends with nothing made. */
+  let undo: (() => void) | null = null;
   const end = () => {
     worker?.terminate();
     worker = null;
+    const taken = undo;
+    undo = null;
+    taken?.();
   };
   const idle = () => {
     running.hidden = true;
     settingsForm.inert = false;
+    save.removeAttribute("aria-disabled");
   };
   /** Puts away whatever the page was showing or doing, for what was just asked. */
   const reset = () => {
@@ -478,9 +484,11 @@ function openPage(): void {
     pickList.querySelector("input")?.focus();
   }
 
-  /** Starts one job in a worker of its own. */
-  const job = (message: ToWorker, on: (m: FromWorker) => void) => {
+  /** Starts one job in a worker of its own. `unmade` runs if it ends with nothing made, whatever
+   * ends it: a failure, Cancel, another job or another recording. */
+  const job = (message: ToWorker, on: (m: FromWorker) => void, unmade: (() => void) | null = null) => {
     end();
+    undo = unmade;
     const w = new Worker(new URL("./tickwave-convert-worker.js", import.meta.url), { type: "module", name: "tickwave converter" });
     worker = w;
     w.onmessage = (e: MessageEvent<FromWorker>) => {
@@ -812,17 +820,23 @@ function openPage(): void {
     };
   }
 
-  /** Converts the capture with `chosen`. */
-  function run(chosen: Settings): void {
-    work({ op: "convert", kind, files, settings: chosen }, (m) => {
-      if (m.op === "converted") converted(new File([m.file], `${stem}.tickwave`), m.codes, m.seconds, chosen);
-    });
+  /** Converts the capture with `chosen`, and hands `done` what it made. */
+  function run(chosen: Settings, done: (made: Conversion) => void = converted, unmade: (() => void) | null = null): void {
+    work(
+      { op: "convert", kind, files, settings: chosen },
+      (m) => {
+        if (m.op === "converted") done({ file: new File([m.file], `${stem}.tickwave`), codes: m.codes, seconds: m.seconds, settings: chosen });
+      },
+      unmade,
+    );
   }
 
-  /** Runs a conversion or a merge with its progress onStage, and hands `done` what it made. */
-  function work(message: ToWorker, done: (m: Extract<FromWorker, { op: "converted" | "merged" }>) => void): void {
+  /** Runs a conversion or a merge with its progress onStage, and hands `done` what it made, or runs
+   * `unmade` where it makes nothing. */
+  function work(message: ToWorker, done: (m: Extract<FromWorker, { op: "converted" | "merged" }>) => void, unmade: (() => void) | null = null): void {
     clear();
     settingsForm.inert = true;
+    save.setAttribute("aria-disabled", "true");
     running.hidden = false;
     byId("pass").textContent = "Starting";
     byId("count").textContent = "";
@@ -846,6 +860,7 @@ function openPage(): void {
           break;
         case "converted":
         case "merged":
+          undo = null;
           end();
           idle();
           done(m);
@@ -853,40 +868,37 @@ function openPage(): void {
         case "failed":
           end();
           idle();
-          undoAdded?.();
           say(failed(m.message, message.op === "merge"));
           break;
       }
-    });
+    }, unmade);
   }
 
   /** A conversion done: the capture's first is shaped next; a later one, made by Save, is saved. */
-  function converted(file: File, codes: [string, number | null][], seconds: number, chosen: Settings): void {
-    if (undoAdded && shapedView) {
-      const { recipe, window } = shapedView;
-      const notes = editor && editor.notes().length > 0 ? editor.text : null;
-      const was = captureInfo?.contentId;
-      undoAdded = null;
-      capture = { file, codes, seconds, settings: chosen };
-      const token = opened;
-      void recordingInfo(registerFile(file, [])).then((info) => {
-        if (token !== opened) return;
-        // The notes stay the same capture's, whose id the added channel changes.
-        captureNotes = notes === null ? null : new File([was && info.contentId ? notes.replaceAll(was, info.contentId) : notes], `${stem}.annotations.toml`);
-        shapeCapture((view) => {
-          view.setWindow(window.start, window.end);
-          if (recipe) view.recipe = recipe;
-        });
-      });
-    } else if (!capture) {
-      capture = { file, codes, seconds, settings: chosen };
-      for (const tr of rowsOf()) for (const cls of ["offset", "from", "to"]) if (input(tr, cls)) input(tr, cls)!.value = "";
-      shapeCapture();
-    } else void showSaved(file, codes, seconds, null, carrying);
+  function converted(made: Conversion): void {
+    if (capture) return void showSaved(made.file, made.codes, made.seconds, null, carrying);
+    capture = made;
+    for (const tr of rowsOf()) for (const cls of ["offset", "from", "to"]) if (input(tr, cls)) input(tr, cls)!.value = "";
+    shapeCapture();
   }
 
-  /** Takes back a channel being added, whose conversion didn't end. */
-  let undoAdded: (() => void) | null = null;
+  /** The capture converted again with a channel added, shown as it was. */
+  function convertedAgain(made: Conversion): void {
+    const { recipe, window } = shapedView!;
+    const notes = editor && editor.notes().length > 0 ? editor.text : null;
+    const was = captureInfo?.contentId;
+    capture = made;
+    const token = opened;
+    void recordingInfo(registerFile(made.file, [])).then((info) => {
+      if (token !== opened) return;
+      // The notes stay the same capture's, whose id the added channel changes.
+      captureNotes = notes === null ? null : new File([was && info.contentId ? notes.replaceAll(was, info.contentId) : notes], `${stem}.annotations.toml`);
+      shapeCapture((view) => {
+        view.setWindow(window.start, window.end);
+        if (recipe) view.recipe = recipe;
+      });
+    });
+  }
 
   const deriving = deriveForm(
     byId("derive"),
@@ -914,10 +926,11 @@ function openPage(): void {
           derived: [...added, d].map((e) => renamed(e, e === d ? d.name : nameOf(e.name), nameOf)),
         },
         (m) => {
-          end();
           if (m.op === "derived") done(m.units);
           else if (m.op === "failed") done(m.message);
+          end();
         },
+        () => done("Stopped before it was added."),
       ),
     );
     if (typeof answer === "string") return answer;
@@ -928,15 +941,11 @@ function openPage(): void {
     const tr = derivedRow({ ...d, name: key }, answer.at(-1)!);
     input(tr, "name")!.value = d.name;
     placeDerived(tr);
-    undoAdded = () => {
-      undoAdded = null;
-      tr.remove();
-    };
     const units = stored.flatMap((r): [string, string][] => {
       const typed = input(r, "unit")?.value.trim();
       return typed && typed !== (channels.find((c) => c.name === r.dataset.source)?.unit ?? "") ? [[r.dataset.source!, typed]] : [];
     });
-    run({ ...c.settings, units, derived: rowsOf().flatMap((r) => derivedOf.get(r) ?? []) });
+    run({ ...c.settings, units, derived: rowsOf().flatMap((r) => derivedOf.get(r) ?? []) }, convertedAgain, () => tr.remove());
     return null;
   }
 
@@ -1494,6 +1503,7 @@ function openPage(): void {
   /** Save: the recording saved before, with what has changed on it since, else a conversion or a
    * merge with the table's settings first, with the notes and decoders on the capture in it. */
   async function saveRecording(): Promise<void> {
+    if (save.ariaDisabled) return;
     if (result) {
       const shown = result;
       const hand = editor?.text ?? null;
@@ -1548,7 +1558,6 @@ function openPage(): void {
   byId("cancel").addEventListener("click", () => {
     end();
     idle();
-    undoAdded?.();
   });
   splitMenu("choose", "More ways to choose", () => [{ label: "Choose a folder", run: () => folderInput.click() }]);
   splitMenu("add", "More ways to add", () => [{ label: "Add an export's folder", run: () => addFolder.click() }]);
