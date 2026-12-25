@@ -6,6 +6,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { answered, holdable } from "./held-decode.ts";
 import { fromMenu, menuButton, menuItems, pick, pickerButton, pickerField, pickerOptions } from "./menus.ts";
 import type { LaneAnswer } from "../src/decode/protocol.ts";
 
@@ -1022,6 +1023,77 @@ async function seekMoves(page: Page, src: string, pass: boolean): Promise<Record
   counts.first = await moves();
   return counts;
 }
+
+/** Holds a step's look past the window at each window it shows, which it waits to see settled, until
+ * the function returned is called. */
+async function holdLooks(view: Locator): Promise<() => Promise<void>> {
+  await view.evaluate((v) => {
+    const w = v as unknown as { go(): void; settled(): Promise<void> };
+    const held = new Promise<void>((resolve) => (w.go = resolve));
+    const settled = Object.getPrototypeOf(w).settled as () => Promise<void>;
+    w.settled = () => held.then(() => settled.call(w));
+  });
+  return () => view.evaluate((v) => (v as unknown as { go(): void }).go());
+}
+
+/** A WAIT whose next is 3.25 ms on, past the window; › takes one move to it and one to centre it. */
+const WAITS = { window: "384291000%20384306000", citation: "wire/wait/384293088", next: "wire/wait/387544040" };
+
+/** `BUNDLE` over `window` with `citation` selected and its pass over, its looks held. */
+async function looking(page: Page, window: string, citation: string) {
+  await holdable(page);
+  const view = await open(page, `src=${BUNDLE}&window=${window}`);
+  await expect.poll(async () => (await seen(page, "decodes")).length, { timeout: 20_000 }).toBe(2);
+  await setItem(view, citation);
+  await settled(view);
+  const back = await win(view);
+  return { view, back, moves: await countMoves(view), go: await holdLooks(view) };
+}
+
+for (const act of ["a drag", "Escape"])
+  test(`${act} while › looks past the window ends the look: the view stays there with the same item selected, and › looks again from it`, async ({ page }) => {
+    const { view, moves, go } = await looking(page, WAITS.window, WAITS.citation);
+    await view.locator(".steps .next").click();
+    await expect.poll(moves).toBe(1);
+    if (act === "Escape") await view.locator(".plot").press("Escape");
+    else {
+      const box = (await view.locator("canvas").first().boundingBox())!;
+      await page.mouse.move(box.x + 600, box.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 400, box.y + 20, { steps: 4 });
+      await page.mouse.up();
+    }
+    const chosen = await win(view);
+    await go();
+    await settled(view);
+    await answered(page);
+    expect(await win(view)).toEqual(chosen);
+    expect((await item(view))?.citation).toBe(WAITS.citation);
+    await view.locator(".steps .next").click();
+    await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000 }).not.toBe(WAITS.citation);
+    expect((await item(view))?.citation).toBe(WAITS.next);
+  });
+
+test("‹ pressed while › looks past the window looks from the window › was pressed at, and goes back to it where it finds none", async ({ page }) => {
+  const { view, back, moves, go } = await looking(page, "377090000%20377100000", "wire/transfer/377095057");
+  await view.locator(".steps .next").click();
+  await expect.poll(moves).toBe(1);
+  expect(await win(view)).not.toEqual(back);
+  await view.locator(".steps .prev").click();
+  await expect(view.locator(".hint")).toHaveText("No previous transfer found past this one");
+  expect(await win(view)).toEqual(back);
+  await go();
+});
+
+test("› pressed again while it looks past the window leaves the look going", async ({ page }) => {
+  const { view, moves, go } = await looking(page, WAITS.window, WAITS.citation);
+  await view.locator(".steps .next").click();
+  await expect.poll(moves).toBe(1);
+  await view.locator(".steps .next").click();
+  await go();
+  await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000 }).toBe(WAITS.next);
+  expect(await moves()).toBe(2);
+});
 
 test("previous and next jump to the nearest stretch the pass's counts say holds items: a WAIT 180 µs on and one 3.25 ms on take a move to it and one to centre it, and none before the first transfer one move back", async ({ page }) => {
   const counts = await seekMoves(page, BUNDLE, true);

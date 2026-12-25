@@ -2066,6 +2066,7 @@ export class TickwaveView extends TickwaveElement {
           break;
         case "Escape":
           this.#clearMarks();
+          this.#decoding.stopLook();
           break;
         default:
           return;

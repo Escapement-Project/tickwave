@@ -130,6 +130,15 @@ function shownOf(s: Selected): string {
   return ordered({ ...s, frameEnd: 0 });
 }
 
+/** A look past the window for an item (`#seek`). */
+interface Look {
+  readonly which: "previous" | "next";
+  /** The window it began from. */
+  readonly from: { readonly start: number; readonly end: number };
+  /** Whether it goes on: the view stands where it last put it, with the same item selected. */
+  on(): boolean;
+}
+
 export class Decoding {
   readonly #host: DecodingHost;
   readonly #root: ShadowRoot;
@@ -171,6 +180,8 @@ export class Decoding {
   #selectedFull: Selected | null = null;
   /** The steps the stepper looked past the window for and found nothing, for the item selected. */
   #seekedNone = new Set<"previous" | "next">();
+  /** The look past the window under way (`#seek`). */
+  #look: Look | null = null;
   /** Whether the panel stands beside the plot; and the page's `--tickwave-panel-beside` as last
    * read, with the view's width it gives in pixels, null for never. */
   #beside = false;
@@ -756,7 +767,9 @@ export class Decoding {
    * is of the kind, it goes on past. Within a stretch wider than the window, as counts a bucket
    * coarser than the view give, and past where the pass has come, which its tally can't say, each
    * window is twice as wide as the last. `SEEK_MOVES` moves at most. The one found is selected,
-   * at the view's width; where none turns up, the view goes back and the plot says so.
+   * at the view's width; where none turns up, the view goes back and the plot says so. A window or
+   * an item the reader chooses meanwhile ends the look where it is. The same step pressed again
+   * leaves it going, and the other one looks from where it began.
    */
   async #seek(which: "previous" | "next"): Promise<boolean> {
     const sel = this.#selectedItem;
@@ -769,36 +782,57 @@ export class Decoding {
     const kind = kinds.indexOf(sel.kind);
     const hidden = kinds.flatMap((name, i) => (name === sel.kind ? [] : [i]));
     const next = which === "next";
-    const seek = new Seek(which, this.#plot.view, length, sel.start);
+    const going = this.#look;
+    if (going?.which === which && going.on()) return true;
+    let shown = this.#plot.target;
+    const from = going?.on() ? going.from : shown;
+    const look: Look = {
+      which,
+      from,
+      on: () => {
+        const at = this.#plot.target;
+        return this.#look === look && at.start === shown.start && at.end === shown.end && this.#selectedItem?.citation === sel.citation && this.#plot.selectedItem?.analysis === k;
+      },
+    };
+    this.#look = look;
+    const show = (to: { start: number; end: number }) => {
+      this.#host.setWindow(to.start, to.end);
+      shown = this.#plot.target;
+    };
+    const seek = new Seek(which, from, length, sel.start);
     let rows: ListPage["rows"] = [];
-    for (let step = seek.begin(); ; ) {
-      if ("none" in step) {
-        this.#host.setWindow(step.start, step.end);
-        this.#host.say(`No ${which} ${sel.kind} found past this one`);
-        return false;
+    try {
+      for (let step = seek.begin(); ; ) {
+        if ("none" in step) {
+          show(step);
+          this.#host.say(`No ${which} ${sel.kind} found past this one`);
+          return false;
+        }
+        if ("found" in step) {
+          const row = rows[step.found];
+          show(step);
+          await this.select({ analysis: k, key: row.key, start: row.start, end: row.end, frameEnd: row.frameEnd }, true);
+          return true;
+        }
+        if (step.ask === "stretch") {
+          const counted = kind < 0 ? null : await decode.stretch(k, kind, step.at, next);
+          if (!look.on()) return true;
+          step = seek.stretched(counted);
+        } else if (step.ask === "show") {
+          show(step);
+          await this.#host.settled();
+          if (!look.on()) return true;
+          step = seek.shown(!!this.#plot.decoded.answers[k]?.lane.density);
+        } else {
+          const first = await decode.list(k, hidden, false, [0, 1], null);
+          const page = first && first.total > 0 ? await decode.list(k, hidden, false, [0, first.total], null) : null;
+          if (!look.on()) return true;
+          rows = page?.rows ?? [];
+          step = seek.listed(rows.map((r) => ({ start: r.start, end: r.frameEnd })));
+        }
       }
-      if ("found" in step) {
-        const row = rows[step.found];
-        this.#host.setWindow(step.start, step.end);
-        await this.select({ analysis: k, key: row.key, start: row.start, end: row.end, frameEnd: row.frameEnd }, true);
-        return true;
-      }
-      if (step.ask === "stretch") {
-        const counted = kind < 0 ? null : await decode.stretch(k, kind, step.at, next);
-        if (this.#selectedItem?.citation !== sel.citation) return true;
-        step = seek.stretched(counted);
-      } else if (step.ask === "show") {
-        this.#host.setWindow(step.start, step.end);
-        await this.#host.settled();
-        // The reader chose another item meanwhile.
-        if (this.#selectedItem?.citation !== sel.citation) return true;
-        step = seek.shown(!!this.#plot.decoded.answers[k]?.lane.density);
-      } else {
-        const first = await decode.list(k, hidden, false, [0, 1], null);
-        const page = first && first.total > 0 ? await decode.list(k, hidden, false, [0, first.total], null) : null;
-        rows = page?.rows ?? [];
-        step = seek.listed(rows.map((r) => ({ start: r.start, end: r.frameEnd })));
-      }
+    } finally {
+      if (this.#look === look) this.#look = null;
     }
   }
 
@@ -955,6 +989,11 @@ export class Decoding {
     if (found || this.#selectedFull?.citation !== s.citation) return;
     this.#seekedNone.add(which);
     this.#host.renderSteps();
+  }
+
+  /** Ends the look past the window under way, where it is. */
+  stopLook(): void {
+    this.#look = null;
   }
 
   /** The place in `list` of the annotation that names the selected decoded item, else -1. */

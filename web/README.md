@@ -637,10 +637,11 @@ width, to the nearest stretch where the row's counts say items start, and on pas
 none of the kind. Within counts coarser than the view, as a small recording's decode record keeps
 them, and past where the pass has come, each window is twice as wide as the last. Where the
 decode's counts say none lies that way, the step is disabled, and where it finds none, the plot
-says so and the window goes back. The decode counts a row's items, and a row may hold other kinds,
-so a decoded kind shows a dash for its count. Choosing an annotation kind steps through annotations
-again. The dropdown is as wide as the widest kind it can show, so the stepper holds its width as the
-selection moves.
+says so and the window goes back. A drag, a zoom or Escape on the plot meanwhile ends the look, and
+the window stays where the reader has it. The decode counts a row's items, and a row may hold other
+kinds, so a decoded kind shows a dash for its count. Choosing an annotation kind steps through
+annotations again. The dropdown is as wide as the widest kind it can show, so the stepper holds its
+width as the selection moves.
 
 Where the sidecar has `[[decode]]` tables (ANNOTATIONS.md, "Decoding"), the view decodes the
 recording in a worker of its own (Loading, above), and draws a track for each analysis under the
