@@ -30,6 +30,9 @@
 //!   channels' edges merged as in a viewer: SWD, ADIv5 and MEM-AP over 2,000 transfers, JTAG, JTAG-DP,
 //!   ADIv5 and MEM-AP over 400 accesses, and a UART over 4,000 bytes. The sessions above take windows
 //!   already built, so this one alone shows what reading the edges costs.
+//! - `spi_session`: SPI over 400 reads of a flash, 4,800 bytes at 10 MHz on two data lines, with its
+//!   mode measured and given, and with no select; and 200 reads on four lines, 4,200 bytes, by the
+//!   line that moves and by the flash's command: per byte, its edges and its items.
 //! - `track_frame`: one egui frame, its shapes built and tessellated, of an SWD track over those
 //!   transfers, zoomed in on six of them with labels and parts, on half of one with its bits, and
 //!   zoomed out on all of them as density bins; and of the cJTAG track over its session, zoomed in
@@ -46,7 +49,7 @@ use std::sync::Arc;
 use egui::{Pos2, RawInput, Rect, vec2};
 use escapement_tickwave_bench::{
     SWD_WIRES_HZ, cjtag_wires, digital_declaration, digital_file, i2c_wires, jtag_wires, log_text,
-    swd_wires, uart_edges, uart_text,
+    spi_wires, swd_wires, uart_edges, uart_text,
 };
 use escapement_tickwave_decode::recipe::{Binding, Recipe};
 use escapement_tickwave_decode::{
@@ -54,7 +57,9 @@ use escapement_tickwave_decode::{
     Source, SourceError, Span, Status, Store, Tick, TickLength, Time, Window, name,
 };
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_decoders::{adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, swd, uart};
+use escapement_tickwave_decoders::{
+    adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, spi, swd, uart,
+};
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
 use escapement_tickwave_present as present;
@@ -113,6 +118,8 @@ struct Wires {
     events: Vec<(Tick, u8, bool)>,
     end: Tick,
     ports: u8,
+    /// Ports with no channel.
+    without: Vec<u8>,
 }
 
 impl Wires {
@@ -125,8 +132,12 @@ impl Wires {
             }
         }
         events.sort();
-        let ports = N as u8;
-        Self { events, end, ports }
+        Self {
+            events,
+            end,
+            ports: N as u8,
+            without: vec![],
+        }
     }
 
     fn new() -> Self {
@@ -142,8 +153,12 @@ impl Wires {
             events.push((at + PERIOD, 0, false));
         }
         let end = events.last().map_or(0, |e| e.0) + PERIOD;
-        let ports = 2;
-        Self { events, end, ports }
+        Self {
+            events,
+            end,
+            ports: 2,
+            without: vec![],
+        }
     }
 }
 
@@ -158,13 +173,15 @@ impl Source for Wires {
         let before = self.events.partition_point(|e| e.0 < from);
         let full = self.events.get(before.saturating_add(most));
         let upto = full.map_or(upto, |e| e.0.min(upto));
+        // Nothing of a port with no channel, whose changes it has none of to look back for.
+        let has = |port: u8| !self.without.contains(&port);
         let level = |port: u8| {
-            let last = self.events[..before].iter().rev().find(|e| e.1 == port);
-            (from > 0).then(|| last.is_some_and(|e| e.2))
+            let last = || self.events[..before].iter().rev().find(|e| e.1 == port);
+            (from > 0 && has(port)).then(|| last().is_some_and(|e| e.2))
         };
         w.begin(upto, (0..self.ports).map(level));
         if from <= 0 {
-            for port in 0..self.ports {
+            for port in (0..self.ports).filter(|&p| has(p)) {
                 w.found(0, port, false);
             }
         }
@@ -183,7 +200,9 @@ impl Source for Wires {
     }
 
     fn ports(&self) -> Vec<bool> {
-        vec![true; self.ports.into()]
+        (0..self.ports)
+            .map(|p| !self.without.contains(&p))
+            .collect()
     }
 
     /// Ticks of a nanosecond, so a decoder's time settings bind.
@@ -620,6 +639,44 @@ fn i2c_session(mut h: Host) -> Host {
     h
 }
 
+/// SPI over `reads` of a flash at 10 MHz, on four data lines or two, counting its items only.
+fn spi_host(reads: u64, quad: bool, select: bool, settings: &[(&str, &str)]) -> Host {
+    let (edges, end) = spi_wires(reads, 50, quad);
+    let mut source = Wires::of(edges, end);
+    source.ports = 10;
+    source.without = (if quad { 6 } else { 4 }..10).collect();
+    if !select {
+        source.without.push(spi::CS);
+    }
+    source.events.retain(|e| !source.without.contains(&e.1));
+    let settings: Vec<_> = (settings.iter())
+        .map(|&(name, v)| (name, Setting::Name(v.to_owned().into())))
+        .collect();
+    let mut h = Host::default();
+    let on = InputSpec::Wire {
+        source: Box::new(source),
+        local: None,
+    };
+    h.add(name("spi"), spi::factory(), on, &settings, vec![])
+        .unwrap();
+    h
+}
+
+#[library_benchmark]
+#[bench::measured(args = (400, false, true, &[]), setup = spi_host)]
+#[bench::given(args = (400, false, true, &[("mode", "0")]), setup = spi_host)]
+#[bench::no_select(args = (400, false, false, &[("mode", "0")]), setup = spi_host)]
+#[bench::quad(args = (200, true, true, &[("mode", "0")]), setup = spi_host)]
+#[bench::quad_by_command(
+    args = (200, true, true, &[("mode", "0"), ("together", "flash commands")]),
+    setup = spi_host
+)]
+fn spi_session(mut h: Host) -> Host {
+    h.run_until(|_| false).unwrap();
+    black_box(&h);
+    h
+}
+
 /// What a host keeps to draw a track.
 struct Drawn {
     name: &'static str,
@@ -885,6 +942,7 @@ library_benchmark_group!(
         uart_measured,
         uart_sparse,
         i2c_session,
+        spi_session,
         recording_session,
         track_frame,
         driver_paint,

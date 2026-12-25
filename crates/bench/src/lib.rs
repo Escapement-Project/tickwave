@@ -9,7 +9,7 @@
 //!
 //! The bench crate's layout here (`declaration`, `edges`, `codes`, `marker`) is also what view's
 //! `synth` example and egui's demo write. The `seek_budget` example's SWD and cJTAG wires, and the
-//! decode and contract benches' cJTAG, UART and I2C, come from here too.
+//! decode and contract benches' cJTAG, UART, I2C and SPI, come from here too.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -896,6 +896,53 @@ pub fn i2c_wires(reads: u64, quarter: i64) -> ([Vec<i64>; 2], i64) {
         t += 4 * quarter;
     }
     ([scl, sda], t)
+}
+
+/// An SPI bus's SCK, CS and four data lines in mode 0, on which a controller reads a flash `reads`
+/// times: a command and three bytes of address on MOSI, then on MISO 8 bytes, or `quad` a dummy byte
+/// and 16 on all four. SCK is low and high for `half` each, and the data changes as it falls. Their
+/// edges, each line low before its first, and the end.
+pub fn spi_wires(reads: u64, half: i64, quad: bool) -> ([Vec<i64>; 6], i64) {
+    let mut edges: [Vec<i64>; 6] = Default::default();
+    let mut put = |line: usize, to: bool, t: i64| {
+        if (edges[line].len() % 2 == 1) != to {
+            edges[line].push(t);
+        }
+    };
+    put(1, true, 500);
+    let mut t = 1_000;
+    for k in 0..reads {
+        let word = |k: u64| k.wrapping_mul(0x9E37_79B9_7F4A_7C15).to_be_bytes();
+        let address = word(k ^ 0x55);
+        let command = [if quad { 0x6B } else { 0x03 }, address[0], address[1], 0, 0];
+        put(1, false, t);
+        for byte in &command[..if quad { 5 } else { 4 }] {
+            for bit in (0..8).rev() {
+                put(2, byte >> bit & 1 == 1, t);
+                put(0, true, t + half);
+                put(0, false, t + 2 * half);
+                t += 2 * half;
+            }
+        }
+        for byte in [word(k), word(!k)]
+            .concat()
+            .iter()
+            .take(if quad { 16 } else { 8 })
+        {
+            for clock in (0..if quad { 2 } else { 8 }).rev() {
+                match quad {
+                    true => (0..4).for_each(|n| put(2 + n, byte >> (4 * clock + n) & 1 == 1, t)),
+                    false => put(3, byte >> clock & 1 == 1, t),
+                }
+                put(0, true, t + half);
+                put(0, false, t + 2 * half);
+                t += 2 * half;
+            }
+        }
+        put(1, true, t + half);
+        t += 20 * half;
+    }
+    (edges, t)
 }
 
 impl Capture {
