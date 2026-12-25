@@ -10,7 +10,7 @@ use escapement_tickwave_decode::{
     Keeping, KindDecl, LinkDecl, LinkId, LinkTo, MAX_PHRASE, Measure, Mode, Name, Notation,
     PortDecl, Ref, RunView, Schema, SchemaError, Seek, Setting, SettingDecl, SettingId, Source,
     SourceError, Span, Status, Store, Tick, TickLength, Time, UpstreamDecl, Value, Window,
-    WindowId, field, name, seq,
+    WindowId, WireRead, field, name, seq,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -848,8 +848,10 @@ fn quiet_line() -> Line {
     }
 }
 
+type Reads = Arc<Mutex<Vec<(Tick, Tick)>>>;
+
 /// A line that notes each read's `from..upto`, its ticks `.2` long where it says.
-struct Noted(Line, Arc<Mutex<Vec<(Tick, Tick)>>>, Option<TickLength>);
+struct Noted(Line, Reads, Option<TickLength>);
 
 impl Source for Noted {
     fn window(
@@ -877,6 +879,66 @@ impl Source for Noted {
 
     fn tick(&self) -> Option<TickLength> {
         self.2
+    }
+}
+
+/// `.0`, read a tick's edges at a time.
+struct Few1(Noted);
+
+impl Source for Few1 {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        self.0.window(from, upto, most.min(1), w)
+    }
+
+    fn binding(&self) -> escapement_tickwave_decode::Binding {
+        self.0.binding()
+    }
+
+    fn ports(&self) -> Vec<bool> {
+        self.0.ports()
+    }
+
+    fn fork(&self) -> Option<Box<dyn Source>> {
+        let Noted(line, reads, tick) = &self.0;
+        Some(Box::new(Self(Noted(
+            line.clone(),
+            Arc::clone(reads),
+            *tick,
+        ))))
+    }
+}
+
+/// `Few1` whose read after `.1` more fails, once.
+struct Fails(Noted, usize);
+
+impl Source for Fails {
+    fn window(
+        &mut self,
+        from: Tick,
+        upto: Tick,
+        most: usize,
+        w: &mut Window,
+    ) -> Result<(), SourceError> {
+        let left = self.1;
+        self.1 = left.wrapping_sub(1);
+        match left {
+            0 => Err(SourceError::new(std::io::Error::other("no bytes"))),
+            _ => self.0.window(from, upto, most.min(1), w),
+        }
+    }
+
+    fn binding(&self) -> escapement_tickwave_decode::Binding {
+        self.0.binding()
+    }
+
+    fn ports(&self) -> Vec<bool> {
+        self.0.ports()
     }
 }
 
@@ -1118,6 +1180,202 @@ fn a_window_ahead_of_the_forward_pass_is_provisional_until_the_pass_reaches_it()
         meeting(all.store(aq).items(), window),
         "exact once the pass is past"
     );
+}
+
+/// `line(80, 3, 20)`, read a tick's edges at a time, each read noted.
+fn noted() -> (Noted, Reads) {
+    let reads = Reads::default();
+    let source = Noted(line(80, 3, 20, vec![]), Arc::clone(&reads), None);
+    (source, reads)
+}
+
+/// The next read of `h`, out of it.
+fn lent(h: &mut Host) -> WireRead {
+    h.next_read().expect("there is input to read")
+}
+
+/// A read made out of its host gives what a step does, in as many reads, whatever is asked of the
+/// host while it's out: a checkpoint, or a window of its own.
+#[test]
+fn a_host_is_free_while_its_read_is_out() {
+    let window = Span {
+        start: 300,
+        end: 400,
+    };
+    let run = |apart: bool| {
+        let (source, reads) = noted();
+        let (mut h, [p, q]) = pulses_host(Few1(source), HostOptions::default());
+        h.keep_checkpoints(p, Keeping::new(50, usize::MAX)).unwrap();
+        while h.consumed(p) < 800 {
+            h.step().unwrap();
+        }
+        let read = apart.then(|| lent(&mut h));
+        let cut = h.checkpoint(p).unwrap();
+        let w = h.derive(p, window).unwrap();
+        assert!(w.restored.is_some());
+        if let Some(mut read) = read {
+            assert_eq!(read.run(), h.run_id(p));
+            let other = lent(&mut h);
+            assert_ne!(
+                other.run(),
+                h.run_id(p),
+                "the window's, as the pass's is out"
+            );
+            assert!(h.next_read().is_none(), "both are out");
+            assert!(!h.step().unwrap());
+            read.read();
+            assert!(h.take(read).unwrap());
+            let mut other = other;
+            other.read();
+            assert!(h.take(other).unwrap());
+        }
+        while let Some(mut read) = h.next_read() {
+            read.read();
+            assert!(h.take(read).unwrap());
+        }
+        let derived = meeting(win(&h, w.window, q).store().items(), window);
+        let all = widths(h.store(q));
+        h.restore(&cut).unwrap();
+        run_all(&mut h);
+        assert_eq!(
+            widths(h.store(q)).last(),
+            all.last(),
+            "the checkpoint holds"
+        );
+        let mut reads = reads.lock().unwrap().clone();
+        reads.sort_unstable();
+        (derived, all, reads)
+    };
+    let (derived, all, reads) = run(false);
+    assert!(!derived.is_empty() && all.len() > 30);
+    assert_eq!(run(true), (derived, all, reads));
+}
+
+/// While one analysis's read is out, the next is of another line's.
+#[test]
+fn another_line_is_read_while_a_read_is_out() {
+    let mut h = Host::default();
+    let mut add = |of: &'static str| {
+        let input = InputSpec::Wire {
+            source: Box::new(Few1(noted().0)),
+            local: None,
+        };
+        h.add(name(of), Factory::edges::<Pulses>(), input, &[], all())
+            .unwrap()
+    };
+    let lines = [add("one"), add("other")];
+    let (first, second) = (lent(&mut h), lent(&mut h));
+    let mut out = [first.run().analysis, second.run().analysis];
+    out.sort_unstable();
+    assert_eq!(out, lines);
+    assert!(h.next_read().is_none(), "both are out");
+}
+
+/// What a read gave is dropped where the run it was for is gone, and its source reads on for the
+/// run that took its place.
+#[test]
+fn a_read_of_a_run_replaced_while_it_was_out_is_dropped() {
+    let fresh = |settings: &[(&str, Setting)]| {
+        let (mut h, [_, q]) = pulses_host(Few1(noted().0), HostOptions::default());
+        h.rebind(q, settings).unwrap();
+        run_all(&mut h);
+        widths(h.store(q))
+    };
+    let add = [("add", Setting::Int(5))];
+    for (replaced, settings) in [("replaced", &[][..]), ("rebound", &add[..])] {
+        let (mut h, [p, q]) = pulses_host(Few1(noted().0), HostOptions::default());
+        while h.consumed(p) < 800 {
+            h.step().unwrap();
+        }
+        let mut read = lent(&mut h);
+        let old = h.run_id(p);
+        match replaced {
+            "replaced" => drop(h.replace(p, None).unwrap()),
+            _ => drop(h.rebind(q, settings).unwrap()),
+        }
+        assert!(h.next_read().is_none(), "its source is still out");
+        read.read();
+        assert_eq!(read.run(), old);
+        assert!(!h.take(read).unwrap(), "{replaced}");
+        assert_eq!(h.edges_taken(p), 0, "{replaced}");
+        run_all(&mut h);
+        assert_eq!(widths(h.store(q)), fresh(settings), "{replaced}");
+    }
+}
+
+/// A read that fails leaves its run where it stood, and the next step makes it again. For a run
+/// that's gone meanwhile, it's nobody's error.
+#[test]
+fn a_read_that_fails_is_made_again_where_its_run_still_is() {
+    let (mut h, [p, q]) = pulses_host(Fails(noted().0, 40), HostOptions::default());
+    let mut failed = vec![];
+    loop {
+        match h.step() {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(why) => failed.push(why.run),
+        }
+    }
+    assert_eq!(failed, [h.run_id(p)]);
+    let (mut all, [_, aq]) = pulses_host(Few1(noted().0), HostOptions::default());
+    run_all(&mut all);
+    assert_eq!(widths(h.store(q)), widths(all.store(aq)));
+
+    let (mut h, [p, _]) = pulses_host(Fails(noted().0, 0), HostOptions::default());
+    let mut read = lent(&mut h);
+    read.read();
+    h.replace(p, None).unwrap();
+    assert!(!h.take(read).unwrap());
+}
+
+/// A window chain retired while its read is out takes the source with it, and the pass goes on.
+#[test]
+fn a_read_of_a_window_retired_while_it_was_out_is_dropped() {
+    let (source, reads) = noted();
+    let (mut h, [p, q]) = pulses_host(Few1(source), HostOptions::default());
+    run_all(&mut h);
+    let all = widths(h.store(q));
+    h.replace(p, None).unwrap();
+    while h.consumed(p) < 800 {
+        h.step().unwrap();
+    }
+    let window = Span {
+        start: 300,
+        end: 400,
+    };
+    let w = h.derive(p, window).unwrap().window;
+    let mut read = lent(&mut h);
+    assert_ne!(read.run(), h.run_id(p));
+    h.retire(w);
+    read.read();
+    let (taken, next) = (h.edges_taken(p), h.consumed(p));
+    assert!(!h.take(read).unwrap());
+    assert_eq!((h.edges_taken(p), h.consumed(p)), (taken, next));
+    reads.lock().unwrap().clear();
+    run_all(&mut h);
+    assert_eq!(widths(h.store(q)), all);
+    let first = reads.lock().unwrap()[0].0;
+    assert!(first >= next, "the pass reads on from {next}, not {first}");
+}
+
+/// A run held while its read is out stands where it stood, and goes on from there once let go.
+#[test]
+fn a_read_of_a_run_held_while_it_was_out_is_dropped() {
+    let (mut h, [p, q]) = pulses_host(Few1(noted().0), HostOptions::default());
+    while h.consumed(p) < 800 {
+        h.step().unwrap();
+    }
+    let mut read = lent(&mut h);
+    h.hold(p, true).unwrap();
+    read.read();
+    let taken = h.edges_taken(p);
+    assert!(!h.take(read).unwrap());
+    assert_eq!(h.edges_taken(p), taken);
+    h.hold(p, false).unwrap();
+    run_all(&mut h);
+    let (mut all, [_, aq]) = pulses_host(Few1(noted().0), HostOptions::default());
+    run_all(&mut all);
+    assert_eq!(widths(h.store(q)), widths(all.store(aq)));
 }
 
 #[test]

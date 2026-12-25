@@ -9,7 +9,7 @@
 // view's decode session where it needs decoded items.
 
 import init, { DecodeFile, DecodeSession, PersistSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
-import { aborted, named } from "../source.ts";
+import { aborted, named, RETRY_MS } from "../source.ts";
 import { FileBytes, followed, HttpBytes, openFresh, pastEnd, type Bytes, type Fetch } from "../wasm/bytes.ts";
 import type { FileTail } from "../wasm/client.ts";
 import { FIRST_READ } from "../wasm/protocol.ts";
@@ -67,15 +67,26 @@ interface Counts {
   sync: { requests: number; bytes: number };
 }
 
-/** A recording's synchronous read, by its number. */
-const readers = new Map<number, (from: number, to: number) => Uint8Array>();
+/** Each open store, by its number, for the module's synchronous reads. */
+const reading = new Map<number, Store>();
 let nextFile = 1;
 
 const globals = globalThis as Record<string, unknown>;
 globals.tickwaveDecodeRead = (file: number, from: number, to: number): Uint8Array => {
-  const read = readers.get(file);
-  if (!read) throw new Error("the recording is closed");
-  return read(from, to);
+  const s = reading.get(file);
+  if (!s) throw new Error("the recording is closed");
+  const { why, until } = s.outage;
+  try {
+    // It holds the worker up: one that would fail as the last did isn't made.
+    if (why && performance.now() < until) throw why;
+    return s.sync(from, to);
+  } catch (e) {
+    if (readFailed(e)) {
+      if (e !== why) failedNow(s.outage, e);
+      s.lost = { from, to, why: e };
+    }
+    throw e;
+  }
 };
 globals.tickwaveDecodePanicked = (message: string) => {
   panic = message;
@@ -167,13 +178,17 @@ function syncFile(file: File, counts: Counts) {
 }
 
 /** A fetch for the reads ahead: past the browser's HTTP cache, which in Chromium makes concurrent
- * ranges of one URL wait for each other, with a timeout each, counted. */
+ * ranges of one URL wait for each other, with a timeout each, counted. One whose answer stops part
+ * way fails as one with no answer does. */
 function aheadFetch(timeout: number, counts: Counts): Fetch {
   return async (url, init) => {
     const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
     counts.ahead.requests++;
     return followed(await fetch(url, { cache: "no-store", ...init, signal }), async (chunk) => {
-      const got = await chunk;
+      const got = await chunk.catch((e: unknown) => {
+        if (init.signal?.aborted) throw aborted();
+        throw named("TickwaveNetworkError", `${decodeURIComponent(new URL(url).pathname.split("/").pop() ?? url)}: the answer stopped (${message(e)})`);
+      });
       counts.ahead.bytes += got.value?.byteLength ?? 0;
       return got;
     });
@@ -184,6 +199,20 @@ interface Waiter {
   test(): boolean;
   resolve(): void;
   reject(e: unknown): void;
+}
+
+/** A recording's last read that failed, and when its next may be made. */
+interface Outage {
+  why: Error | null;
+  until: number;
+}
+
+/** Who reads: the key the page hears of its failed reads under, how many of them wait to be made
+ * again, and whether the page has been told of any since it was last told they are over. */
+interface Reader {
+  readonly key: string;
+  waits: number;
+  told: boolean;
 }
 
 /** Where ranges are fetched ahead into: a recording's bytes, and the ranges being fetched, by
@@ -200,6 +229,10 @@ interface Store extends Fetching {
   readonly name: string;
   readonly number: number;
   readonly counts: Counts;
+  readonly sync: (from: number, to: number) => Uint8Array;
+  readonly outage: Outage;
+  /** The synchronous read that failed last, for the call into the module that made it. */
+  lost: { readonly from: number; readonly to: number; readonly why: Error } | null;
 }
 
 /** A store as its sessions share it: its place in `stores`, how many use it, and what stops its
@@ -214,14 +247,13 @@ interface Shared {
 /** Each recording's store, by its URL or its local file. */
 const stores = new Map<string | File, Shared>();
 
-interface Open extends Fetching {
-  readonly name: string;
-  readonly number: number;
+interface Open extends Reader {
+  readonly store: Store;
   readonly session: DecodeSession;
-  readonly counts: Counts;
-  readonly key: string;
   /** Its store, which it leaves when it closes. */
   readonly shared: Shared;
+  /** Stops its reads; aborted when it closes. */
+  readonly stop: AbortController;
   /** The highest window generation asked for, and what stops its request while it is out. */
   gen: number;
   window: AbortController | null;
@@ -237,26 +269,36 @@ interface Open extends Fetching {
   stepping: boolean;
   /** The panel's indexes are still reading their stores. */
   reading: boolean;
-  /** A step failed: nothing steps until the next request. */
-  failed: boolean;
+  /** Why a step failed, other than for a read: nothing steps until the next request. */
+  failed: Error | null;
+  /** The reads its steps couldn't make, by offset, while each is made again. */
+  readonly mending: Set<number>;
   closed: boolean;
   waiters: Set<Waiter>;
   pushedAt: number;
   pushed: { progress: string; line: string; listing: string; finding: string; analyses: string };
-  /** The List's spans asked for so far: a later one lets an earlier one's wait go. */
-  listed: number;
+  /** Stops the wait for the List's span asked for last: a later one lets it go. */
+  listed: AbortController | null;
   last: Fetched["lastWindow"];
 }
 
 const sessions = new Map<string, Promise<Open>>();
 
+interface Made {
+  readonly table: string;
+  readonly grid: string;
+  colours: string;
+  readonly given: string[];
+}
+
 /** A persistence view's fold: its recording's store, which it leaves when it stops, and the key of
  * the decode session that feeds it. */
-interface Folding {
-  readonly key: string;
+interface Folding extends Reader {
   readonly store: Store;
   readonly shared: Shared;
-  readonly p: PersistSession;
+  p: PersistSession;
+  /** What it was started with and given since, as JSON, for `folded` to start it over. */
+  readonly made: Made;
   /** Its image's width and height: the grid's columns, and the foot of its lowest row. */
   readonly size: readonly [number, number];
   readonly decode: string | null;
@@ -290,15 +332,92 @@ async function fetchAhead(at: Fetching, ranges: readonly (readonly [number, numb
   await Promise.all(ranges.map(([o, l]) => fetchRange(at, o, l, signal)));
 }
 
+/** `fetchAhead` for `r` into an open store, each range until it lands (`tried`). */
+async function readAhead(r: Reader, s: Store, ranges: readonly (readonly [number, number])[], signal: AbortSignal): Promise<void> {
+  await Promise.all(ranges.map(([o, l]) => tried(r, s.outage, () => fetchRange(s, o, l, signal), signal)));
+}
+
+/** Whether `e` is a read that another try may answer: no answer, or one without the bytes. Not a
+ * file changed on the server, nor one that can't be read as a recording. */
+function readFailed(e: unknown): e is Error {
+  return e instanceof Error && (e.name === "TickwaveNetworkError" || e.name === "TickwaveHttpError");
+}
+
+function failedNow(outage: Outage, why: Error): void {
+  outage.why = why;
+  outage.until = performance.now() + RETRY_MS;
+}
+
+/** What `read` gives `r`, made again `RETRY_MS` after it fails until it lands or `signal` aborts,
+ * the page told why meanwhile. No read under one `outage` is made sooner after a failure of any.
+ * `why`: it has failed already. */
+async function tried<T>(r: Reader, outage: Outage, read: () => T | Promise<T>, signal: AbortSignal, why: Error | null = null): Promise<T> {
+  let waits = false;
+  const tell = (e: Error) => {
+    if (!waits) r.waits++;
+    waits = r.told = true;
+    post({ push: "failed", key: r.key, name: e.name, message: e.message, again: true });
+  };
+  try {
+    if (why) tell(why);
+    for (;;) {
+      await wait(outage.until - performance.now(), signal);
+      try {
+        return await read();
+      } catch (e) {
+        if (signal.aborted || !readFailed(e)) throw e;
+        // One the wait stopped short of the server fails as the last did, and no later.
+        if (e !== outage.why) failedNow(outage, e);
+        tell(e);
+      }
+    }
+  } finally {
+    if (waits) r.waits--;
+    if (!signal.aborted) recovered(r);
+  }
+}
+
+/** Tells the page that `r`'s reads that failed have been answered, or are wanted no more, once none
+ * waits to be made again. */
+function recovered(r: Reader): void {
+  if (!r.told || r.waits > 0) return;
+  r.told = false;
+  post({ push: "recovered", key: r.key });
+}
+
+/** Resolves in `ms`, at once where none are left, and rejects once `signal` aborts. */
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 && !signal.aborted) return Promise.resolve();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
+  return unlessAborted(waited, signal).finally(() => clearTimeout(timer));
+}
+
+/** What `call`, into the module over `s`, gives; where a read it makes fails, that failure, whatever
+ * the module makes of it. */
+function calling<T>(s: Store, call: () => T): T {
+  const lost = () => s.lost?.why;
+  s.lost = null;
+  let got: T;
+  try {
+    got = call();
+  } catch (e) {
+    throw lost() ?? e;
+  }
+  const why = lost();
+  if (why) throw why;
+  return got;
+}
+
 /** Fetches `l` bytes from `o` into `at.file`, or waits for another session's fetch of them. Where
- * that one fails or is aborted, it fetches them itself. */
+ * that one is aborted, it fetches them itself. */
 async function fetchRange(at: Fetching, o: number, l: number, signal: AbortSignal): Promise<void> {
   const other = at.inFlight.get(o);
   if (other && other.len >= l) {
     try {
       return await unlessAborted(other.done, signal);
     } catch (e) {
-      if (signal.aborted) throw e;
+      if (signal.aborted || readFailed(e)) throw e;
     }
   }
   const mine = { len: l, done: at.bytes.read(o, o + l, signal).then((got) => hold(at.file, at.bytes, o, got)) };
@@ -358,16 +477,13 @@ async function openStore(m: Extract<DecodeRequest, { op: "bind" }>, signal: Abor
   const size = whole?.length ?? tail!.size;
   const number = nextFile++;
   const file = new DecodeFile(number, size, m.keepBytes ?? 0);
-  const inFlight: Fetching["inFlight"] = new Map();
+  const sync: Store["sync"] =
+    bytes instanceof HttpBytes ? syncHttp(m.url!, bytes, timeout, counts, (b) => queueMicrotask(() => reading.has(number) && file.whole(b))) : syncFile(m.file!, counts);
+  const store: Store = { name: bytes.name, number, bytes, file, inFlight: new Map(), counts, sync, outage: { why: null, until: 0 }, lost: null };
   // The channels its tables read, whose block index pages a window's plan reads first.
   const channels = [...new Set(m.tables.flatMap((t) => Object.values(t.inputs).filter((i) => typeof i === "string")))];
   try {
-    readers.set(
-      number,
-      bytes instanceof HttpBytes
-        ? syncHttp(m.url!, bytes, timeout, counts, (b) => queueMicrotask(() => readers.has(number) && file.whole(b)))
-        : syncFile(m.file!, counts),
-    );
+    reading.set(number, store);
     if (whole) file.whole(whole);
     else {
       file.add(size - tail!.bytes.length, tail!.bytes);
@@ -378,14 +494,14 @@ async function openStore(m: Extract<DecodeRequest, { op: "bind" }>, signal: Abor
       if (at.length === 0) break;
       const ranges: [number, number][] = [];
       for (let k = 0; k < at.length; k += 2) ranges.push([at[k], at[k + 1]]);
-      await fetchAhead({ file, bytes, inFlight }, ranges, signal);
+      await fetchAhead(store, ranges, signal);
     }
   } catch (e) {
-    readers.delete(number);
+    reading.delete(number);
     file.free();
     throw e;
   }
-  return { name: bytes.name, number, bytes, file, inFlight, counts };
+  return store;
 }
 
 /** The store `m`'s recording is read through, opened by the first session to bind it, with one
@@ -411,7 +527,7 @@ function release(shared: Shared): void {
   shared.stop.abort();
   shared.store.then(
     (s) => {
-      readers.delete(s.number);
+      reading.delete(s.number);
       s.file.free();
     },
     () => {},
@@ -437,42 +553,53 @@ function unlessAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/** What `make` makes for `r` over the store of the recording `m` binds. Where a read fails on the
+ * way it leaves the store, and opens it afresh when it tries again. */
+function over<T>(r: Reader, m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSignal, make: (store: Store, shared: Shared) => T | Promise<T>): Promise<T> {
+  const open = async () => {
+    const shared = share(m);
+    try {
+      return await make(await unlessAborted(shared.store, signal), shared);
+    } catch (e) {
+      release(shared);
+      throw e;
+    }
+  };
+  return tried(r, { why: null, until: 0 }, open, signal);
+}
+
 /** Binds `m` over its recording's store. */
 async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSignal): Promise<Open> {
-  const shared = share(m);
-  let store: Store;
-  try {
-    store = await unlessAborted(shared.store, signal);
-  } catch (e) {
-    release(shared);
-    throw e;
-  }
-  const { file, bytes } = store;
-  let session: DecodeSession | null = null;
-  try {
-    session = DecodeSession.bind(file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []));
-    // The aliases' derives start at the first step: their plan comes first, a round for each
-    // level of index pages, then their frames and blocks together.
-    for (let round = 0; round < ROUNDS; round++) {
-      const plan = JSON.parse(session.citePlan()) as { ready: boolean; ranges: [number, number][] };
-      await fetchAhead(store, plan.ranges, signal);
-      if (plan.ready) break;
+  const r: Reader = { key: m.key, waits: 0, told: false };
+  return over(r, m, signal, async (store, shared) => {
+    const session = calling(store, () =>
+      DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? [])),
+    );
+    try {
+      // The aliases' derives start at the first step: their plan comes first, a round for each
+      // level of index pages, then their frames and blocks together.
+      for (let round = 0; round < ROUNDS; round++) {
+        const plan = JSON.parse(session.citePlan()) as { ready: boolean; ranges: [number, number][] };
+        await readAhead(r, store, plan.ranges, signal);
+        if (plan.ready) break;
+      }
+    } catch (e) {
+      session.free();
+      throw e;
     }
-  } catch (e) {
-    session?.free();
-    release(shared);
-    throw e;
-  }
+    return openOver(m.key, store, shared, session);
+  });
+}
+
+function openOver(key: string, store: Store, shared: Shared, session: DecodeSession): Open {
   return {
-    name: store.name,
-    number: store.number,
-    bytes,
-    file,
-    inFlight: store.inFlight,
-    session,
-    counts: store.counts,
-    key: m.key,
+    key,
+    waits: 0,
+    told: false,
+    store,
     shared,
+    stop: new AbortController(),
+    session,
     gen: -Infinity,
     window: null,
     feeding: null,
@@ -482,12 +609,13 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
     sent: new Set(),
     stepping: false,
     reading: true,
-    failed: false,
+    failed: null,
+    mending: new Set(),
     closed: false,
     waiters: new Set(),
     pushedAt: -Infinity,
     pushed: { progress: "", line: "", listing: "null", finding: "null", analyses: "" },
-    listed: 0,
+    listed: null,
     last: null,
   };
 }
@@ -495,10 +623,11 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
 function close(o: Open): void {
   if (o.closed) return;
   o.closed = true;
+  for (const w of o.waiters) w.reject(named("TickwaveClosed", `${o.store.name} is closed`));
+  o.waiters.clear();
+  o.stop.abort();
   o.window?.abort();
   o.feeding?.abort();
-  for (const w of o.waiters) w.reject(named("TickwaveClosed", `${o.name} is closed`));
-  o.waiters.clear();
   o.session.free();
   release(o.shared);
 }
@@ -564,6 +693,22 @@ function pushProgress(o: Open): boolean {
   return moved;
 }
 
+/** Reads ahead, for `r`, what a synchronous read of its store couldn't, until it lands. */
+function regained(r: Reader & { readonly store: Store }, signal: AbortSignal, lost = r.store.lost!): Promise<void> {
+  const { store } = r;
+  return tried(r, store.outage, () => fetchRange(store, lost.from, lost.to - lost.from, signal), signal, lost.why);
+}
+
+/** Lets go of each of `o`'s waiters whose wait is over, or all of them where nothing is left to
+ * step. */
+function letGo(o: Open, all: boolean): void {
+  for (const w of o.waiters) {
+    if (!all && !w.test()) continue;
+    o.waiters.delete(w);
+    w.resolve();
+  }
+}
+
 /** Steps `o`'s host a slice at a time while it has work or the panel's indexes are reading,
  * turning to the worker's messages between slices. */
 function step(o: Open): void {
@@ -572,36 +717,52 @@ function step(o: Open): void {
   void (async () => {
     try {
       for (;;) {
+        o.store.lost = null;
         const stepped = JSON.parse(o.session.step(SLICE)) as { ran: boolean; changed: boolean; reading: boolean };
         o.reading = stepped.reading;
         const more = stepped.ran || stepped.reading;
         push(o, stepped.changed, !more);
-        for (const w of o.waiters) {
-          if (more && !w.test()) continue;
-          o.waiters.delete(w);
-          w.resolve();
-        }
+        letGo(o, !more);
         void feed(o);
         if (!more) break;
         await turn();
         if (o.closed || o.failed) break;
       }
     } catch (e) {
-      fail(o, e);
+      if (o.store.lost) void mend(o, o.store.lost);
+      else fail(o, e);
     } finally {
       o.stepping = false;
     }
   })();
 }
 
-/** A step of `o`, or a read for one, failed: nothing steps until the next request. */
+/** A step of `o` couldn't read `lost`: reads it ahead until it lands, then steps on. Meanwhile a
+ * request steps again at once, as it may need none of it. */
+async function mend(o: Open, lost: NonNullable<Store["lost"]>): Promise<void> {
+  // How far it came, which the page shows beside why.
+  push(o, false, true);
+  letGo(o, false);
+  if (o.mending.has(lost.from)) return;
+  o.mending.add(lost.from);
+  try {
+    await regained(o, o.stop.signal, lost);
+  } catch (e) {
+    fail(o, e);
+  } finally {
+    o.mending.delete(lost.from);
+  }
+  step(o);
+}
+
+/** A step of `o` failed, or a read for one that no other try answers: nothing steps until the next
+ * request. */
 function fail(o: Open, e: unknown): void {
   if (o.closed) return;
-  o.failed = true;
-  const err = failure(e);
+  const err = (o.failed = failure(e));
   for (const w of o.waiters) w.reject(err);
   o.waiters.clear();
-  post({ push: "failed", key: o.key, name: err.name, message: err.message });
+  post({ push: "failed", key: o.key, name: err.name, message: err.message, again: false });
 }
 
 /** Fetches what `o`'s find reads next, and has it read that. A window goes first: it stops this
@@ -613,7 +774,7 @@ async function feed(o: Open): Promise<void> {
     for (let round = 0; round < ROUNDS; round++) {
       const { n } = JSON.parse(o.session.finding()) as Finding;
       const plan = JSON.parse(o.session.findPlan()) as { ready: boolean; to: number | null; ranges: [number, number][] };
-      await fetchAhead(o, plan.ranges, stop.signal);
+      await readAhead(o, o.store, plan.ranges, stop.signal);
       if (o.closed || o.window) return;
       // Another find since, or this one started over: it reads elsewhere.
       if ((JSON.parse(o.session.finding()) as Finding | null)?.n !== n) return;
@@ -627,14 +788,16 @@ async function feed(o: Open): Promise<void> {
     if (!stop.signal.aborted) fail(o, e);
   } finally {
     o.feeding = null;
+    // A window that stopped it asks for its own reads, and says once it is answered.
+    if (!o.window) recovered(o);
     void feed(o);
   }
 }
 
 /** Waits until `test` holds or nothing is left to step, stepping `o` meanwhile. */
 function until(o: Open, test: () => boolean, signal: AbortSignal): Promise<void> {
-  if (o.closed) return Promise.reject(named("TickwaveClosed", `${o.name} is closed`));
-  o.failed = false;
+  if (o.closed) return Promise.reject(named("TickwaveClosed", `${o.store.name} is closed`));
+  o.failed = null;
   return new Promise<void>((resolve, reject) => {
     const w: Waiter = {
       test,
@@ -691,11 +854,39 @@ async function pushFold(f: Folding, state: PersistState): Promise<void> {
   scope.postMessage({ push: "persisted", key: f.key, bitmap, ...state }, bitmap ? [bitmap] : []);
 }
 
+/** A fold from its start, as `m` says. */
+function foldOf(file: DecodeFile, m: Made): PersistSession {
+  const p = new PersistSession(file, m.table, m.grid, m.colours);
+  try {
+    for (const g of m.given) p.give(g);
+  } catch (e) {
+    p.free();
+    throw e;
+  }
+  return p;
+}
+
+/** Fold `f` after `ms` more, or null where a read failed, `f.store.lost`. A step that fails can have
+ * counted part of an occurrence, so the fold then starts over, from the bytes held. */
+function foldOn(f: Folding, ms: number): PersistState | null {
+  f.store.lost = null;
+  try {
+    return JSON.parse(f.p.step(ms)) as PersistState;
+  } catch (e) {
+    if (!f.store.lost) throw e;
+    const p = foldOf(f.store.file, f.made);
+    f.p.free();
+    f.p = p;
+    return null;
+  }
+}
+
 /** Steps fold `f` a slice at a time, fetching each stretch's blocks ahead and taking what its decode
  * session walked, until it can go no further: complete, refused, or stopped. It pushes its image at
  * most every `PUSH_EVERY` ms, and once at the end. */
 async function runFold(f: Folding): Promise<void> {
   let pushedAt = -Infinity;
+  let most = 0;
   try {
     for (;;) {
       for (let round = 0; round < ROUNDS; round++) {
@@ -703,19 +894,28 @@ async function runFold(f: Folding): Promise<void> {
         if (at.length === 0) break;
         const ranges: [number, number][] = [];
         for (let k = 0; k < at.length; k += 2) ranges.push([at[k], at[k + 1]]);
-        await fetchAhead(f.store, ranges, f.stop.signal);
+        await readAhead(f, f.store, ranges, f.stop.signal);
       }
       if (f.stopped) return;
       const o = f.decode ? await sessions.get(f.decode)?.catch(() => null) : null;
       if (o && !o.closed) {
+        // What it hasn't walked never comes.
+        if (o.failed) throw o.failed;
         f.p.feed(o.session);
         // The walk derives in the session's own steps.
         step(o);
       }
-      const state = JSON.parse(f.p.step(SLICE)) as PersistState;
+      const state = foldOn(f, SLICE);
+      if (!state) {
+        await regained(f, f.stop.signal);
+        continue;
+      }
+      const folded = state.folded.reduce((a, b) => a + b, 0);
       const ended = state.complete || state.refused !== null;
       const t = performance.now();
-      if (ended || t - pushedAt >= PUSH_EVERY) {
+      // One started over counts to where it was before it shows again.
+      if (ended || (folded >= most && t - pushedAt >= PUSH_EVERY)) {
+        most = folded;
         pushedAt = t;
         await pushFold(f, state);
       }
@@ -727,37 +927,21 @@ async function runFold(f: Folding): Promise<void> {
   } catch (e) {
     if (f.stopped) return;
     const err = failure(e);
-    post({ push: "failed", key: f.key, name: err.name, message: err.message });
+    post({ push: "failed", key: f.key, name: err.name, message: err.message, again: false });
   }
 }
 
 /** Starts the fold `m` asks for, in place of `m.key`'s. */
 async function persist(m: Extract<DecodeRequest, { op: "persist" }>, signal: AbortSignal): Promise<null> {
   stopFold(m.key);
-  const shared = share({ id: m.id, op: "bind", key: m.key, url: m.url, tail: m.tail, file: m.file, timeout: m.timeout, keepBytes: m.keepBytes, tables: [], aliases: [] });
-  let store: Store;
-  try {
-    store = await unlessAborted(shared.store, signal);
-  } catch (e) {
-    release(shared);
-    throw e;
-  }
-  let p: PersistSession;
-  try {
-    p = new PersistSession(store.file, JSON.stringify(m.table), JSON.stringify(m.grid), JSON.stringify(m.colours));
-  } catch (e) {
-    release(shared);
-    throw e;
-  }
-  try {
-    p.give(JSON.stringify(m.given));
-  } catch (e) {
-    p.free();
-    release(shared);
-    throw e;
-  }
+  const at = { id: m.id, op: "bind", key: m.key, url: m.url, tail: m.tail, file: m.file, timeout: m.timeout, keepBytes: m.keepBytes, tables: [], aliases: [] } as const;
+  const made: Made = { table: JSON.stringify(m.table), grid: JSON.stringify(m.grid), colours: JSON.stringify(m.colours), given: [JSON.stringify(m.given)] };
   const size = [m.grid.columns, Math.max(0, ...m.grid.rows.map((r) => r.top + r.height))] as const;
-  const f: Folding = { key: m.key, store, shared, p, size, decode: m.decode ?? null, stop: new AbortController(), stopped: false };
+  const r: Reader = { key: m.key, waits: 0, told: false };
+  const f = await over(r, at, signal, (store, shared): Folding => {
+    const p = calling(store, () => foldOf(store.file, made));
+    return { key: m.key, waits: 0, told: false, store, shared, p, made, size, decode: m.decode ?? null, stop: new AbortController(), stopped: false };
+  });
   folds.set(m.key, f);
   void runFold(f);
   return null;
@@ -808,16 +992,16 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const both = AbortSignal.any([signal, stop.signal]);
       const window = JSON.stringify(m.window);
       const t0 = performance.now();
-      const [requests, bytes] = [o.counts.ahead.requests, o.counts.ahead.bytes];
+      const [requests, bytes] = [o.store.counts.ahead.requests, o.store.counts.ahead.bytes];
       let t1 = t0;
       try {
         for (let round = 0; round < ROUNDS; round++) {
           const plan = JSON.parse(o.session.plan(window)) as { ready: boolean; ranges: [number, number][] };
-          await fetchAhead(o, plan.ranges, both);
+          await readAhead(o, o.store, plan.ranges, both);
           if (plan.ready) break;
         }
         t1 = performance.now();
-        o.session.window(window);
+        await tried(o, o.store.outage, () => calling(o.store, () => o.session.window(window)), both);
         [o.asked, o.sent] = [m.gen, new Set()];
         await until(o, () => !o.session.deriving(), both);
       } catch (e) {
@@ -830,9 +1014,11 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       }
       o.refresh = false;
       o.answered = m.gen;
+      // It may have needed nothing of what a window before it couldn't read.
+      recovered(o);
       const answer = JSON.parse(o.session.answer()) as LaneAnswer[];
       const t2 = performance.now();
-      o.last = { fetchMs: t1 - t0, deriveMs: t2 - t1, ahead: { requests: o.counts.ahead.requests - requests, bytes: o.counts.ahead.bytes - bytes } };
+      o.last = { fetchMs: t1 - t0, deriveMs: t2 - t1, ahead: { requests: o.store.counts.ahead.requests - requests, bytes: o.store.counts.ahead.bytes - bytes } };
       return answer;
     }
     case "select": {
@@ -860,32 +1046,39 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     }
     case "listSpan": {
       const o = await opened(m.key);
-      const mine = ++o.listed;
       const dropped: SpanListed = { state: "dropped", done: null, items: null, atMost: null };
+      o.listed?.abort();
+      const stop = (o.listed = new AbortController());
       if (!m.span) {
         o.session.listSpan(m.text, m.analysis, undefined);
         return dropped;
       }
       const span = JSON.stringify(m.span);
-      // Fetched ahead as a window's derive is, where the pass has counted the span already; a
-      // derive that waits for the pass reads as it goes.
-      for (let round = 0; round < ROUNDS; round++) {
-        const plan = JSON.parse(o.session.listPlan(m.analysis, span)) as { ready: boolean; ranges: [number, number][] };
-        await fetchAhead(o, plan.ranges, signal);
-        if (plan.ready) break;
-      }
-      if (mine !== o.listed) return dropped;
-      o.session.listSpan(m.text, m.analysis, span);
+      const all = AbortSignal.any([signal, stop.signal, o.stop.signal]);
       const state = () => JSON.parse(o.session.listing()) as SpanListed | null;
-      const settled = (s: SpanListed | null) => !s || (s.state !== "decoding" && s.state !== "waiting");
-      await until(o, () => mine !== o.listed || settled(state()), signal);
-      return mine !== o.listed ? dropped : (state() ?? dropped);
+      try {
+        // Fetched ahead as a window's derive is, where the pass has counted the span already; a
+        // derive that waits for the pass reads as it goes.
+        for (let round = 0; round < ROUNDS; round++) {
+          const plan = JSON.parse(o.session.listPlan(m.analysis, span)) as { ready: boolean; ranges: [number, number][] };
+          await readAhead(o, o.store, plan.ranges, all);
+          if (plan.ready) break;
+        }
+        await tried(o, o.store.outage, () => calling(o.store, () => o.session.listSpan(m.text, m.analysis, span)), all);
+        const settled = (s: SpanListed | null) => !s || (s.state !== "decoding" && s.state !== "waiting");
+        await until(o, () => settled(state()), all);
+      } catch (e) {
+        if (!stop.signal.aborted) throw e;
+        if (!o.window) recovered(o);
+        return dropped;
+      }
+      return state() ?? dropped;
     }
     case "find": {
       const o = await opened(m.key);
       const looks = o.session.find(m.analysis, m.span ? JSON.stringify(m.span) : undefined, m.typed);
       if (!looks) o.feeding?.abort();
-      o.failed = false;
+      o.failed = null;
       step(o);
       return looks;
     }
@@ -912,7 +1105,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       // Its derive's reads ahead of the step that starts it, as a bind's aliases' are.
       for (let round = 0; round < ROUNDS; round++) {
         const plan = JSON.parse(o.session.citePlan()) as { ready: boolean; ranges: [number, number][] };
-        await fetchAhead(o, plan.ranges, signal);
+        await readAhead(o, o.store, plan.ranges, AbortSignal.any([signal, o.stop.signal]));
         if (plan.ready) break;
       }
       step(o);
@@ -930,7 +1123,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         else if (m.op === "useRecording") o.session.useRecording(m.alias, m.on);
         else if (m.op === "useRecordingAll") o.session.useRecordingAll(m.on);
         else if (m.op === "shape") o.session.setShape(JSON.stringify(m.shape));
-        else o.session.change(JSON.stringify(m.change));
+        else if (!o.session.change(JSON.stringify(m.change))) return null;
         analyses = o.pushed.analyses = o.session.analyses();
         // The line on the decode record as the change leaves it, before the answer: the view lays
         // it out with the change, not a push later, so nothing moves after the view settles.
@@ -943,7 +1136,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         // once it is derived again, and the analyses where the answer won't carry them. They
         // start after this answer goes, so the page has the analyses before a window of them.
         o.reading = true;
-        o.failed = false;
+        o.failed = null;
         setTimeout(() => step(o), 0);
       }
       return JSON.parse(analyses) as Analyses;
@@ -956,10 +1149,10 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     case "fetched": {
       const o = await opened(m.key);
       return {
-        ahead: { ...o.counts.ahead },
-        sync: { ...o.counts.sync },
-        whole: o.bytes instanceof HttpBytes && o.bytes.whole !== null,
-        decoded: o.file.decoded(),
+        ahead: { ...o.store.counts.ahead },
+        sync: { ...o.store.counts.sync },
+        whole: o.store.bytes instanceof HttpBytes && o.store.bytes.whole !== null,
+        decoded: o.store.file.decoded(),
         lastWindow: o.last,
       } satisfies Fetched;
     }
@@ -972,14 +1165,18 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     case "persist":
       return persist(m, signal);
     case "persistGiven": {
-      folding(m.key).p.give(JSON.stringify(m.given));
+      const f = folding(m.key);
+      const given = JSON.stringify(m.given);
+      f.p.give(given);
+      f.made.given.push(given);
       return null;
     }
     case "persistColours": {
       const f = folding(m.key);
-      f.p.setColours(JSON.stringify(m.colours));
+      f.p.setColours((f.made.colours = JSON.stringify(m.colours)));
       // Shaded again from the counts it holds: one slice of folding at most comes with it.
-      await pushFold(f, JSON.parse(f.p.step(0)) as PersistState);
+      const state = foldOn(f, 0);
+      if (state) await pushFold(f, state);
       return null;
     }
     case "persistAt":

@@ -556,8 +556,9 @@ While an item is selected, the stepper at the toolbar's end shows its kind, last
 selects the next item of that kind and ‹ the one before. If the window holds no other, they look
 past it: the view jumps to the nearest stretch where items of that kind start, and selects the one
 it finds there. If the decode's counts say there's none that way, the step is disabled, and if a
-step finds none, the plot says so and the view goes back. The stepper counts annotations but not
-decoded items, so for a decoded kind it shows a dash in place of the count.
+step finds none, the plot says so and the view goes back. Drag, zoom or press Escape on the plot
+while it looks, and the view stays where you have it. The stepper counts annotations but not decoded
+items, so for a decoded kind it shows a dash in place of the count.
 
 ### Changing a decoder's settings
 

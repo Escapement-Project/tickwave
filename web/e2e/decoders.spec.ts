@@ -7,6 +7,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { hold, holdable, letGo } from "./held-decode.ts";
 import { fromMenu, menuItems, pickerButton, pickerField, pickerOptions } from "./menus.ts";
 
 const VIEW = "/e2e/pages/view.html";
@@ -1187,6 +1188,26 @@ async function dragGrip(page: Page, view: Locator, label: string, y: number): Pr
   await page.mouse.down();
   await page.mouse.move(g.x + g.width / 2, y, { steps: 6 });
 }
+
+test("Remove pressed again before the first press is answered removes that decoder alone: one tickwave-recipe, and nothing said", async ({ page }) => {
+  // The sidecar with ADIv5 and the sessions on its SWD.
+  const on = (id: string, decoder: string) => `\n[[decode]]\nid = "${id}"\ndecoder = "${decoder}"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n`;
+  const three = `${OPEN_SIDECAR}${on("adi", "adiv5")}${on("sessions", "swd-sessions")}`;
+  await page.route("**/fixtures/three.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: three }));
+  await holdable(page);
+  const view = await open(page, `src=fixtures/identify-swd.tickwave&annotations=fixtures/three.annotations.toml&window=${READ.start}%20${READ.end}`);
+  const ids = () => decoders(view).then((d) => d.map(([id]) => id));
+  await expect.poll(ids).toEqual(["wire", "adi", "sessions"]);
+  await hold(page);
+  await fromTrackMenu(view, "ADIv5", "Remove");
+  await fromTrackMenu(view, "ADIv5", "Remove");
+  await letGo(page);
+  await expect.poll(ids).not.toContain("adi");
+  await settled(view);
+  expect(await ids()).toEqual(["wire", "sessions"]);
+  expect(await page.evaluate(() => (window as unknown as { recipes: string[] }).recipes.length)).toBe(1);
+  await expect(view.locator('[part="notice"]')).toBeHidden();
+});
 
 test("a track's grip with nothing to move among, as the only decoder reading what it reads, shows dimmed and says why; a drag of it moves nothing and fires no tickwave-recipe", async ({ page }) => {
   const view = await open(page, `src=${SESSIONS}&window=${READ.start}%20${READ.end}`);

@@ -694,10 +694,11 @@ width, to the nearest stretch where the row's counts say items start, and on pas
 none of the kind. Within counts coarser than the view, as a small recording's decode record keeps
 them, and past where the pass has come, each window is twice as wide as the last. Where the
 decode's counts say none lies that way, the step is disabled, and where it finds none, the plot
-says so and the window goes back. The decode counts a row's items, and a row may hold other kinds,
-so a decoded kind shows a dash for its count. Choosing an annotation kind steps through annotations
-again. The dropdown is as wide as the widest kind it can show, so the stepper holds its width as the
-selection moves.
+says so and the window goes back. A drag, a zoom or Escape on the plot meanwhile ends the look, and
+the window stays where the reader has it. The decode counts a row's items, and a row may hold other
+kinds, so a decoded kind shows a dash for its count. Choosing an annotation kind steps through
+annotations again. The dropdown is as wide as the widest kind it can show, so the stepper holds its
+width as the selection moves.
 
 Where the sidecar has `[[decode]]` tables (ANNOTATIONS.md, "Decoding"), the view decodes the
 recording in a worker of its own (Loading, above), and draws a track for each analysis under the
@@ -830,12 +831,13 @@ string or a log read from the target reads as it is. So do a UART's bytes, in th
 sent them, and the data bytes on an I2C bus, those written among those read. A line ends at a newline, shown as `\n` with a carriage return before it left out. Any
 other byte that doesn't print shows as an escape: `\r`, `\t` or its hex, as `\x1b`. A line longer
 than the panel is wide goes on in the rows under it, which give no time. Where the tracks count the
-window's items, the decode decodes the window for the Text alone, once it has stood still for 250 ms,
-as it does a span for the List and within the same bound. It decodes for one of the two at a time:
-the List's span is decoded again when its tab comes back. Text's ⋯ menu copies the
-text whole, a line a line, its start's time then its text, tab-separated, or downloads the same as
-`mem.txt`, named after the analysis's id. What the tabs say of the items comes from the decode, as
-the native renderer's panel has it.
+window's items, the decode decodes the window for the Text alone, once it has stood still for 250
+ms, as it does a span for the List and within the same bound. It decodes for one of the two at a
+time: the List's span is decoded again when its tab comes back. After a change in the decoder
+dialog, or of a channel's place in time, both are read again, and keep their rows until the new ones
+are in. Text's ⋯ menu copies the text whole, a line a line, its start's time then its text,
+tab-separated, or downloads the same as `mem.txt`, named after the analysis's id. What the tabs say
+of the items comes from the decode, as the native renderer's panel has it.
 
 The decoders are set in the decoder dialog, which opens over the page. The toolbar's ⋯ menu holds
 Add decoder…, after Fit and the zoom steps, and a decoded track's name opens its analysis's dialog.
@@ -1024,7 +1026,7 @@ and again as it ends, not each count between, and the keys.
 | `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its panel, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
-| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed |
+| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, and no alias's item is still being derived from the decode record. It waits for a `src`, `annotations` or `annotationsText` just set, and while a read that failed waits to go out again. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed |
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
 | `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to |
@@ -1186,7 +1188,7 @@ as a window decoded ahead of the pass gives it, pale and dashed, and that become
 same span once the pass resolves it. Where no window holds the item yet, or the decode holds none at
 the anchor, a note over the track says why, in the decode's words. The inset keeps one height
 through all of them. Where the decode fails to load, the inset lays out its rows, empty, and its
-notice says why.
+notice says why. While the decode's first reads fail, it waits for them, and its notice says why.
 
 With `persistence`, the inset shows that persistence view in place of its annotation, as a view
 shows it (above), and the annotation comes back once the attribute goes. The table's label, or its
@@ -1354,6 +1356,11 @@ change it can't place yet, the row draws it in the trace's colour, faded. A read
 not load" there, with the cause, and the stretch stays faded. The row asks again when the view next
 redraws, 3 s or more later, and the notice goes once the read lands. The notice says "Still loading"
 of a recording that takes as long to open, too.
+
+A decode's read from a server that fails puts its cause in the notice too. It goes out again every 3
+s until it lands, and the decode goes on from where it was, so the tracks, the pass and a
+persistence view's fold need nothing of the reader. Where the reads that open the decode fail, the
+rows draw without their tracks, which join them once those land.
 
 Each field of a role's look comes from the page's property where it sets one, then from the role's
 declaration. A colour neither gives comes from the role's place in the order of declarations: the
