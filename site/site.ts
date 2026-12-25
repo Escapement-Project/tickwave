@@ -176,6 +176,9 @@ function openPage(): void {
     files: File[];
     described: Described;
     converted: Conversion;
+    /** `[name, new name]`, null for one not taken: the channels worked out on it that a merge
+     * doesn't take under their own names, as the table had them. */
+    added: [string, string | null][];
   }
   /** A recording a merge takes: a capture's first conversion, or a recording from this computer. */
   interface Input {
@@ -700,6 +703,10 @@ function openPage(): void {
       const typed = input(tr, "name")?.value.trim() ?? "";
       if (recorded !== undefined && typed !== "") names[recorded] = typed;
     }
+    for (const [i, c] of (merged?.mergedInfo.channels ?? []).entries()) {
+      const typed = addedAs(i);
+      if (typed) names[c.name] = typed;
+    }
     v.names = names;
   }
 
@@ -710,6 +717,15 @@ function openPage(): void {
     for (const tr of rowsOf()) input(tr, "take")!.checked = to;
     showTaken();
   });
+
+  /** The name the merge's channel `i` had in the table of the capture it was worked out on: null
+   * where it wasn't taken there, undefined for any other channel and where it keeps its own. */
+  function addedAs(i: number): string | null | undefined {
+    const o = merged!.origin(i);
+    const from = inputs[o.input];
+    const own = from.info.channels[o.channel].name;
+    return from.from?.added.find(([name]) => name === own)?.[1];
+  }
 
   /** The view shows the taken channels, in the table's order. */
   function showTaken(): void {
@@ -724,8 +740,8 @@ function openPage(): void {
       .map((tr) => shownNames.get(tr.dataset.source!))
       .filter((n): n is string => n !== undefined);
     // A derived channel shows while its operands are taken, after its first.
-    for (const c of merged?.mergedInfo.channels ?? []) {
-      if (c.kind !== "analog" || !c.derived || !c.derived.operands.every((n) => names.includes(n))) continue;
+    for (const [i, c] of (merged?.mergedInfo.channels ?? []).entries()) {
+      if (c.kind !== "analog" || !c.derived || addedAs(i) === null || !c.derived.operands.every((n) => names.includes(n))) continue;
       names.splice(names.indexOf(c.derived.operands[0]) + 1, 0, c.name);
     }
     if (names.length > 0) v.setAttribute("channels", channelsText(names));
@@ -969,7 +985,7 @@ function openPage(): void {
     const c = capture!;
     result = null;
     merging(false);
-    onStage = { name: kind === "saleae" ? stem : files[0].name, file: c.file, sidecar: [], from: { kind, files, described: lastDescribed!, converted: c } };
+    onStage = { name: kind === "saleae" ? stem : files[0].name, file: c.file, sidecar: [], from: { kind, files, described: lastDescribed!, converted: c, added: [] } };
     const notes = captureNotes;
     // Notes on the capture go into the recording saved, each on one channel moved with it.
     const held = { held: true, written: notes !== null, moved: (cs: readonly string[]) => (cs.length === 1 ? moveOf(cs[0]) : 0) };
@@ -1318,7 +1334,12 @@ function openPage(): void {
     try {
       if (inputs.length === 0) {
         if (!onStage) return;
-        inputs = [await inputOf(onStage.name, onStage.file, onStage.sidecar, onStage.from)];
+        const added = rowsOf().flatMap((tr): FromCapture["added"] => {
+          const own = derivedOf.get(tr)?.name;
+          const name = own === undefined || !input(tr, "take")!.checked ? null : nameOf(own);
+          return own === undefined || name === own ? [] : [[own, name]];
+        });
+        inputs = [await inputOf(onStage.name, onStage.file, onStage.sidecar, onStage.from && { ...onStage.from, added })];
       }
       if (a.add === "refuse") {
         giveUp(a.say);
@@ -1363,7 +1384,7 @@ function openPage(): void {
         if (done.op !== "converted") return;
         const file = new File([done.file], `${c.stem}.tickwave`);
         const converted = { file, codes: done.codes, seconds: done.seconds, settings: chosen };
-        inputOf(name, file, [], { kind: k, files: fs, described, converted }).then(
+        inputOf(name, file, [], { kind: k, files: fs, described, converted, added: [] }).then(
           (i) => {
             inputs = [...inputs, i];
             return showMerge(saved, before);
@@ -1508,6 +1529,11 @@ function openPage(): void {
         placeDerived(derivedRow(d, c?.kind === "analog" ? c.unit : ""));
       }
       restoreFields(saved);
+      for (const [own, name] of last.from.added) {
+        const tr = rowsOf().find((r) => r.dataset.source === own)!;
+        if (name === null) input(tr, "take")!.checked = false;
+        else input(tr, "name")!.value = name;
+      }
       shapeCapture();
     } else {
       rows.replaceChildren();
@@ -1553,7 +1579,7 @@ function openPage(): void {
     if (typeof meta === "string") return meta;
     if (typeof blockKib === "string") return blockKib;
     const title = byId<HTMLInputElement>("title").value.trim() || null;
-    const out: MergeInput[] = inputs.map((i, k) => ({ file: i.file, stem: i.stem, ...chosen.inputs[k], sidecar: i.sidecar }));
+    const out: MergeInput[] = inputs.map((i, k) => ({ file: i.file, stem: i.stem, ...chosen.inputs[k], derived: i.from?.added ?? [], sidecar: i.sidecar }));
     const { units, offsets, keeps } = chosen;
     return { inputs: out, settings: { stem: mergedStem(), title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib, units, offsets, keeps } };
   }

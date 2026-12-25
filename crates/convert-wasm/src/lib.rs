@@ -388,6 +388,10 @@ struct MergeInput {
     /// `[name, new name or null]`, in the order to store them; none takes every channel.
     #[serde(default)]
     channels: Vec<(String, Option<String>)>,
+    /// `[name, new name or null]`: the derived channels that don't come along under their own names,
+    /// null for one left out.
+    #[serde(default)]
+    derived: Vec<(String, Option<String>)>,
     /// The sidecar beside the file, name to text, for a recording that bundles none.
     #[serde(default)]
     annotations: Option<std::collections::BTreeMap<String, String>>,
@@ -438,7 +442,7 @@ impl MergedFile {
 
 /// Merges .tickwave recordings as `tickwave merge` does, with the same defaults and checks. It
 /// decodes only the channels the merge takes.
-/// `request` is `{inputs: [{file, stem, align, stretch, channels, annotations}], offsets, keeps, units,
+/// `request` is `{inputs: [{file, stem, align, stretch, channels, derived, annotations}], offsets, keeps, units,
 /// title, meta, level, blockKib, stem}`, as JSON.
 #[wasm_bindgen]
 pub fn merge(request: &str) -> Result<MergedFile, JsError> {
@@ -453,6 +457,7 @@ pub fn merge(request: &str) -> Result<MergedFile, JsError> {
                 align: i.align.clone().filter(|a| !a.is_empty()),
                 stretch: i.stretch.clone().filter(|s| !s.is_empty()),
                 channels: i.channels.clone(),
+                derived: i.derived.clone(),
                 anchor: None,
             })
             .collect(),

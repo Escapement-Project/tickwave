@@ -938,7 +938,10 @@ impl Capture {
             (None, _) => None,
         };
         let mut input = Input::named(name, stem_of(&file), self.source.clone(), hand, &[]);
-        input.capture = self.stage.shaping().and_then(Shaping::first).cloned();
+        if let Some(shaping) = self.stage.shaping() {
+            input.capture = shaping.first().cloned();
+            input.added = shaping.added_as();
+        }
         vec![input]
     }
 
@@ -964,17 +967,7 @@ impl Capture {
             .collect();
         // Each recording's rows together, as the merged file lists every derived channel after
         // every stored one.
-        let grouped: Vec<usize> = groups.iter().flat_map(|(_, cs)| cs.clone()).collect();
-        let rest: Vec<usize> = (self.order.iter().copied())
-            .filter(|c| !grouped.contains(c))
-            .collect();
-        self.order = [grouped, rest].concat();
-        self.traces = (self.ordered(analog).into_iter())
-            .filter_map(|c| self.traces.iter().find(|t| t.channel == c).copied())
-            .collect();
-        self.lanes = (self.ordered(lane).into_iter())
-            .filter(|c| self.lanes.contains(c))
-            .collect();
+        self.order_first(groups.iter().flat_map(|(_, cs)| cs.clone()).collect());
         let mut shaping = Shaping::merging(
             &merging,
             self.source.name(),
@@ -991,6 +984,20 @@ impl Capture {
         }
     }
 
+    /// Puts the rows of `first` first, in that order, the rest after them as they were.
+    fn order_first(&mut self, first: Vec<usize>) {
+        let rest: Vec<usize> = (self.order.iter().copied())
+            .filter(|c| !first.contains(c))
+            .collect();
+        self.order = [first, rest].concat();
+        self.traces = (self.ordered(analog).into_iter())
+            .filter_map(|c| self.traces.iter().find(|t| t.channel == c).copied())
+            .collect();
+        self.lanes = (self.ordered(lane).into_iter())
+            .filter(|c| self.lanes.contains(c))
+            .collect();
+    }
+
     /// `fields`, kept from another list, on this one: each channel shown as its row is taken.
     pub fn restore_fields(&mut self, fields: TableFields) {
         let Some(shaping) = self.stage.shaping_mut() else {
@@ -1003,7 +1010,7 @@ impl Capture {
     }
 
     /// Each of a merge's derived channels shown while both its operands' rows are taken, as the
-    /// Open page shows it. One worked out from a capture's channels has a row of its own.
+    /// Open page shows it, but for one not taken on the capture it was worked out on. One worked out from a capture's channels has a row of its own.
     fn show_derived(&mut self) {
         for channel in 0..self.channels.len() {
             if matches!(self.channels[channel].kind, ChannelKind::Derived { .. }) {
@@ -1035,6 +1042,8 @@ impl Capture {
         let spans = self.spans();
         let begin_s = (self.viewer).recording(|r| r.sources().first().and_then(|s| s.begin_s));
         let shaping = Shaping::new(first, &self.channels, spans, self.timebase, begin_s);
+        // One worked out from others stands under the first of them, as in the list.
+        self.order_first(shaping.order());
         self.stage = Stage::Shaped(shaping);
     }
 
@@ -1168,10 +1177,11 @@ impl Capture {
     fn saves(&self, c: usize) -> bool {
         let row = |c| self.stage.shaping().and_then(|s| s.taken(c));
         match (row(c), &self.channels[c].kind, &self.stage) {
-            (Some(taken), ..) => taken,
-            (None, &ChannelKind::Derived { operands: (a, b) }, Stage::Merge { .. }) => {
+            (Some(false), ..) => false,
+            (_, &ChannelKind::Derived { operands: (a, b) }, Stage::Merge { .. }) => {
                 row(a).unwrap_or(true) && row(b).unwrap_or(true)
             }
+            (Some(true), ..) => true,
             (None, ChannelKind::Derived { .. }, _) => self.stage.shaping().is_none(),
             (None, ..) => true,
         }
