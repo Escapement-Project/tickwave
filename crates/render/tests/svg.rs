@@ -609,6 +609,17 @@ fn each_colour_is_the_pages_token_with_the_design_systems_value_after_it() {
             "{class}: night's value by day"
         );
     }
+    // A program that reads no `var()`, as Inkscape doesn't, takes the day's values alone.
+    let (plain, browsers) = light.split_once("@supports").unwrap();
+    assert!(!plain.contains("var("), "{plain}");
+    let bare = |css: &str| {
+        (css.lines())
+            .filter(|l| l.contains("fill:") || l.contains("stroke:"))
+            .count()
+    };
+    assert_eq!(bare(plain), bare(browsers), "a rule for each");
+    let surface = format!(".f-surface{{fill:{}}}", day["surface"]);
+    assert!(plain.contains(&surface), "{plain}");
     // The series under the page's token, then the design system's value of it.
     let trace = |v: &str| format!(".s-trace{{stroke:var(--series-verge,{v})}}");
     assert!(day["series-verge"] != night["series-verge"]);

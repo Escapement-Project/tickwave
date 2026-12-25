@@ -88,7 +88,8 @@ fn fallbacks(css: &str) -> String {
 }
 
 /// The SVG as usvg reads it on a face: its tokens' fallbacks, the night block's rules in place of
-/// the day's on the night face, and no `@font-face`, which usvg doesn't read.
+/// the day's on the night face, and neither `@font-face` nor the `@supports` around the day's, which
+/// usvg doesn't read.
 fn for_usvg(svg: &str, colours: Colours) -> String {
     let style = svg.find("<style>\n").unwrap() + "<style>\n".len();
     let end = svg.find("\n</style>").unwrap();
@@ -101,7 +102,7 @@ fn for_usvg(svg: &str, colours: Colours) -> String {
         .trim_start_matches("\n@media (prefers-color-scheme: dark) {\n")
         .trim_end_matches("\n}");
     let kept: Vec<&str> = (day.lines())
-        .filter(|l| !l.starts_with("@font-face"))
+        .filter(|l| !l.starts_with("@font-face") && !l.starts_with("@supports") && *l != "}")
         .collect();
     let mut rules = kept.join("\n");
     if colours == Colours::Night {
