@@ -201,6 +201,10 @@ it. A count above the least needs all its lines. The least needs those not decla
 least one, unless 0 is a count too. The host refuses any other binding, and says what it lacks:
 "data takes 2, 4 or 8 lines: for 4, IO3 needs a channel".
 
+A form shows the ports of the count its reader chose. `LinesDecl::covering` gives the one to start on
+from the channels a recording has, and `LinesDecl::check` says what a count still lacks, in the host's
+words. `PortDecl::called` is a port's two names together, "MOSI, IO0".
+
 `Bound::lines` gives the decoder its lines as a `LineSet`, and `Edge::all_before` reads them as one
 number, the first line in the lowest bit. `LineSet::first` narrows them, for a word that comes on one
 line of four. The count is how many lines are bound. How many of them a word uses is the protocol's

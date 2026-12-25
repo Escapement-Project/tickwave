@@ -3415,6 +3415,47 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
         assert_eq!(checked, 10);
     }
 
+    /// What a form's run of lines shows and lacks is testdata/view/lines.json's, which the web's
+    /// decoder dialog is held to too.
+    #[test]
+    fn what_a_forms_lines_lack_is_the_shared_table() {
+        use escapement_tickwave_decode::{LinesDecl, PortDecl};
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/view/lines.json");
+        let table: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut checked = 0;
+        for row in table["tests"][0]["rows"].as_array().unwrap() {
+            let args = &row["args"];
+            let name = |v: &serde_json::Value| v["name"].as_str().unwrap().to_owned();
+            let counts = args["run"]["counts"].as_array().unwrap();
+            let counts = counts.iter().map(|n| n.as_u64().unwrap() as u8);
+            let ports: Vec<PortDecl> = (args["ports"].as_array().unwrap().iter())
+                .map(|p| {
+                    let port = PortDecl::new(name(p));
+                    match p["optional"].as_bool().unwrap() {
+                        true => port.optional(),
+                        false => port,
+                    }
+                })
+                .collect();
+            let given = args["given"].as_array().unwrap();
+            let has = |k: usize| given.iter().any(|g| ports[k].name == g.as_str().unwrap());
+            let run = LinesDecl::new(name(&args["run"]), counts, ports.clone());
+            let said: serde_json::Value = match row["fn"].as_str().unwrap() {
+                "covering" => run.covering(has).into(),
+                _ => {
+                    let count = args["count"].as_u64().unwrap() as u8;
+                    let lacks = run.check(count, has).err();
+                    lacks.map(|wrong| wrong.to_string()).into()
+                }
+            };
+            assert_eq!(said, row["expect"], "{}", row["note"]);
+            checked += 1;
+        }
+        assert_eq!(checked, 16);
+    }
+
     /// The busiest channel has twice the edges of any other at least: none where two are close, or
     /// none has an edge. A channel whose edges aren't known takes no part.
     #[test]

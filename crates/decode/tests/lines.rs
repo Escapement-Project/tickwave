@@ -316,6 +316,13 @@ fn a_run_may_be_left_out_where_it_counts_none() {
 }
 
 #[test]
+fn a_form_calls_a_port_by_both_its_names() {
+    let mosi = PortDecl::new("MOSI").also("IO0");
+    assert_eq!(mosi.called(), "MOSI, IO0");
+    assert_eq!(PortDecl::new("IO2").called(), "IO2");
+}
+
+#[test]
 fn a_run_is_checked_when_its_decoder_is_added() {
     let kinds = || Schema::new(vec![KindDecl::new("k")]);
     let add = |def: Definition| {

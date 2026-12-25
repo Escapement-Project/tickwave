@@ -158,6 +158,9 @@ address nobody answers, a written byte the device refuses and a clock held low f
 under 50 ns don't count, and a note says where they were. Two settings change those times. The Text
 tab shows the data bytes as text.
 
+For Rust hosts, `LinesDecl::covering` and `check` say how many of a run of lines a form starts with
+and what the count chosen lacks, and `PortDecl::called` gives both of a port's names.
+
 In a decoder's form, a time left at its default reads as that default. It could read as the ticks it
 rounds to, such as "52083 ps" for 50 ns.
 

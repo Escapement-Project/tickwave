@@ -193,6 +193,14 @@ impl PortDecl {
         self.shared = true;
         self
     }
+
+    /// What a form calls it: both its names, as `MOSI, IO0`, where it has two.
+    pub fn called(&self) -> Name {
+        match &self.also {
+            Some(also) => format!("{}, {also}", self.name).into(),
+            None => self.name.clone(),
+        }
+    }
 }
 
 impl From<&'static str> for PortDecl {
@@ -268,23 +276,29 @@ impl LinesDecl {
     /// The count of a binding that gives a channel to those of its ports that `has` says, as
     /// `filled` takes it: the least that takes in every one given.
     pub fn count(&self, has: impl Fn(usize) -> bool) -> Result<u8, WrongLines> {
+        let wants = self.covering(&has);
+        self.check(wants, has).map(|()| wants)
+    }
+
+    /// The least of its counts that takes in every port that `has` says has a channel, and so the one
+    /// a form starts with. Whether each of its ports has one, `check` says.
+    pub fn covering(&self, has: impl Fn(usize) -> bool) -> u8 {
         let given = (0..self.ports.len()).rev().find(|&k| has(k));
         let given = given.map_or(0, |k| k + 1);
-        if given == 0 && self.counts.first() == Some(&0) {
-            return Ok(0);
-        }
+        let covers = |&&n: &&u8| usize::from(n) >= given;
+        self.counts.iter().find(covers).copied().unwrap_or(0)
+    }
+
+    /// Whether the first `wants` of its ports, one of its counts, have the channels that so many need,
+    /// as `has` says. A form asks this of the count its reader chose, while some have none yet.
+    pub fn check(&self, wants: u8, has: impl Fn(usize) -> bool) -> Result<(), WrongLines> {
         let least = self.least();
-        let wants = self
-            .counts
-            .iter()
-            .find(|&&n| usize::from(n) >= given.max(1));
-        let wants = wants.copied().unwrap_or(0);
         let own = self.ports.iter().enumerate().take(wants.into());
         let mut missing: Vec<Name> = (own
             .filter(|&(k, p)| !has(k) && (usize::from(wants) > least || !p.optional)))
         .map(|(_, p)| p.name.clone())
         .collect();
-        let any = given == 0 && missing.is_empty();
+        let any = wants > 0 && missing.is_empty() && !(0..wants.into()).any(&has);
         if any {
             missing = self.ports[..least.min(self.ports.len())]
                 .iter()
@@ -292,7 +306,7 @@ impl LinesDecl {
                 .collect();
         }
         match missing.is_empty() {
-            true => Ok(wants),
+            true => Ok(()),
             false => Err(WrongLines {
                 lines: self.name.clone(),
                 counts: self.counts.clone(),
