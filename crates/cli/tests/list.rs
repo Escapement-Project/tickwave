@@ -6,6 +6,7 @@ use std::path::Path;
 mod common;
 
 use common::{polls, tickwave, uart, vcd};
+use serde_json::Value;
 
 /// 115200 baud, in ns a bit.
 const BIT: u64 = 8681;
@@ -54,27 +55,31 @@ fn text_is_listed_by_its_lines_in_the_order_of_time() {
     assert_eq!(out, "1.000000 ms  AT\\n\n5.000000 ms  AT+GMR\\n\n");
 }
 
-/// An SPI bus, mode 0 at 1 MHz, that sends `out` on MOSI while `back` comes on MISO.
-fn spi(dir: &Path, out: &[u8], back: &[u8]) -> String {
-    let (start, half) = (1_000_000, 500);
-    let bits = out.len() as u64 * 8;
-    let sck = (0..2 * bits).map(|k| start + half * (k + 1)).collect();
-    let line = |bytes: &[u8]| {
-        let (mut level, mut edges) = (false, vec![]);
-        for k in 0..bits {
-            let next = bytes[k as usize / 8] >> (7 - k % 8) & 1 == 1;
-            if next != level {
-                edges.push(start + half * 2 * k);
-                level = next;
+/// An SPI bus, mode 0 at 1 MHz, with a transaction each millisecond that sends the first of a pair on MOSI
+/// while the second comes on MISO.
+fn spi(dir: &Path, transactions: &[[&[u8]; 2]]) -> String {
+    let (mut sck, mut cs) = (vec![], vec![]);
+    let mut lines = [(false, vec![]), (false, vec![])];
+    for (sent, start) in transactions.iter().zip((1..).map(|k| k * 1_000_000)) {
+        let bits = sent[0].len() as u64 * 8;
+        sck.extend((0..2 * bits).map(|k| start + 500 * (k + 1)));
+        cs.extend([start - 500, start + 1000 * bits + 500]);
+        for ((level, edges), bytes) in lines.iter_mut().zip(sent) {
+            for k in 0..bits {
+                let next = bytes[k as usize / 8] >> (7 - k % 8) & 1 == 1;
+                if next != *level {
+                    edges.push(start + 1000 * k);
+                    *level = next;
+                }
             }
         }
-        edges
-    };
+    }
+    let [(_, mosi), (_, miso)] = lines;
     let channels = [
         ("SCK", false, sck),
-        ("CS", true, vec![start - 500, start + 2 * half * bits + 500]),
-        ("MOSI", false, line(out)),
-        ("MISO", false, line(back)),
+        ("CS", true, cs),
+        ("MOSI", false, mosi),
+        ("MISO", false, miso),
     ];
     let path = dir.join("spi.vcd");
     fs::write(&path, vcd(&channels, 9_000_000)).unwrap();
@@ -82,20 +87,134 @@ fn spi(dir: &Path, out: &[u8], back: &[u8]) -> String {
 }
 
 /// The bytes of a bus are parts of its transfers, whatever they say as text: its list has the
-/// transfers, and what went wrong in them. The kinds asked for by name have their items, as ever.
+/// transfers, each with its bytes, those of two directions by their names, and what went wrong. The
+/// kinds asked for by name have their items, as ever.
 #[test]
 fn a_bus_is_listed_by_its_transfers() {
     let dir = tempfile::tempdir().unwrap();
-    let capture = spi(dir.path(), b"AT+GMR\nAT\n", b"ok\nv1.2.3\n");
+    let capture = spi(dir.path(), &[[b"AT+GMR\nAT\n", b"ok\nv1.2.3\n"]]);
     let (out, err) = decode(&capture, &["-d", "spi", "--list"]);
     assert_eq!(
         out,
-        "999.500 µs  transaction  0x41, 10 bytes\n\
+        "999.500 µs  transaction  0x41, 10 bytes: mosi 41 54 2B 47 4D 52 0A 41 54 0A, \
+         miso 6F 6B 0A 76 31 2E 32 2E 33 0A\n\
          999.500 µs  mode  Mode 0, measured\n"
     );
     assert!(err.contains("spi/mosi: 10\nspi/miso: 10\n"), "{err}");
     let (out, _) = decode(&capture, &["-d", "spi", "--list", "--kinds", "miso"]);
     assert!(out.starts_with("1.000000 ms  miso  0x6F\n"), "{out}");
+    let (out, _) = decode(&capture, &["-d", "spi", "--list", "--kinds", "transaction"]);
+    assert_eq!(out, "999.500 µs  transaction  0x41, 10 bytes\n");
+}
+
+/// Every transfer's row has the bytes that `--json` gives as its parts, sixteen of a kind at most, and
+/// then how many more there are: as many as its label counts, so none that was cut short. A CAN frame's
+/// label says them already.
+#[test]
+fn each_transfer_s_row_has_its_bytes() {
+    for (name, decoder, of, kinds) in [
+        ("i2c", "i2c", "transfer", &["byte"][..]),
+        ("spi", "spi", "transaction", &["mosi", "miso", "wide"]),
+        ("can", "can:RX=CAN", "frame", &["byte"]),
+    ] {
+        let path = format!("../../testdata/decoders/{name}.tickwave");
+        let (json, _) = decode(&path, &["-d", decoder, "--json"]);
+        let items: Vec<Value> = json
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let (list, _) = decode(&path, &["-d", decoder, "--list"]);
+        let mark = format!("  {of}  ");
+        let field = if of == "frame" { "value" } else { "data" };
+        let mut rows = list.lines().filter_map(|l| Some(l.split_once(&mark)?.1));
+        for item in items.iter().filter(|i| i["kind"] == of) {
+            let label = item["label"].as_str().unwrap().replace('\u{a0}', " ");
+            let bytes = |kind: &&str| -> Vec<&str> {
+                let parts = items
+                    .iter()
+                    .filter(|i| i["parent"] == item["citation"] && i["kind"] == *kind);
+                let values = parts.filter_map(|i| i["fields"][field]["value"].as_str());
+                values.map(|v| v.strip_prefix("0x").unwrap()).collect()
+            };
+            let each: Vec<Vec<&str>> = kinds.iter().map(bytes).collect();
+            if let Some((count, _)) = label.rsplit_once(" byte") {
+                let sent = each[0].len() + each.get(2).map_or(0, Vec::len);
+                assert!(count.ends_with(&format!(" {sent}")), "{label}: {each:?}");
+            }
+            let said = kinds.iter().zip(&each).filter(|(_, b)| !b.is_empty());
+            let said = said.map(|(kind, bytes)| {
+                let (first, more) = bytes.split_at(bytes.len().min(16));
+                let kind = if kinds.len() > 1 {
+                    format!("{kind} ")
+                } else {
+                    String::new()
+                };
+                let more = if more.is_empty() {
+                    String::new()
+                } else {
+                    format!(" and {} more", more.len())
+                };
+                format!("{kind}{}{more}", first.join(" "))
+            });
+            let said = said.collect::<Vec<_>>().join(", ");
+            let want = match said.is_empty() || label.ends_with(&format!(" {}", each[0].join(" ")))
+            {
+                true => label,
+                false => format!("{label}: {said}"),
+            };
+            // Rows that repeat are written once, and none here do.
+            assert_eq!(rows.next(), Some(&*want), "{}", item["citation"]);
+        }
+        assert_eq!(rows.next(), None);
+    }
+}
+
+/// A message's block, whose bytes are one item, two where it's written and read.
+#[test]
+fn a_message_s_row_has_the_bytes_of_its_blocks() {
+    let path = "../../testdata/decoders/smbus.tickwave";
+    let (out, _) = decode(path, &["-d", "i2c", "-d", "smbus", "--list"]);
+    for row in [
+        "i2c/transfer  Write 0x0B, 1 byte: 20\n",
+        "smbus/message  Block Read 0x0B, command 0x20: 8 bytes: 74 69 63 6B 77 61 76 65\n",
+        "command 0x0A: 2 bytes written, 1 byte read: 41 42 E9\n",
+        // Its label has the value.
+        "smbus/message  Read Word 0x0B, command 0x0D: 0x005F\n",
+    ] {
+        assert!(out.contains(row), "{row}: {out}");
+    }
+}
+
+/// A row has all of its transfer's bytes, though the span asked for begins in the midst of them.
+#[test]
+fn a_span_doesn_t_cut_a_transfer_s_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = spi(dir.path(), &[[b"AT+GMR\nAT\n", b"ok\nv1.2.3\n"]]);
+    let span = ["-d", "spi", "--list", "--from", "1.03ms", "--to", "1.04ms"];
+    let (out, _) = decode(&capture, &span);
+    assert!(
+        out.contains(": mosi 41 54 2B 47 4D 52 0A 41 54 0A, miso 6F"),
+        "{out}"
+    );
+}
+
+/// Transfers that are alike in their bytes too are written once, and those that differ in one aren't.
+#[test]
+fn rows_that_differ_in_a_byte_are_not_written_as_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = |last| {
+        let sent = [b"\x05\x01", b"\x05\x01", b"\x05\x01", last].map(|b: &[u8; 2]| [&b[..]; 2]);
+        let (out, _) = decode(&spi(dir.path(), &sent), &["-d", "spi", "--list"]);
+        let rows = out.lines().filter(|l| l.contains("  transaction  "));
+        (rows.count(), out)
+    };
+    let (rows, out) = list(b"\x05\x01");
+    assert!(rows == 2 && out.contains("times more"), "{out}");
+    let (_, out) = list(b"\x05\x81");
+    assert!(
+        out.contains("ms  transaction  0x05, 2 bytes: mosi 05 81, miso 05 81\n"),
+        "{out}"
+    );
 }
 
 /// `*` is what no `--kinds` is, and `i2c/*` each kind of it by its name, the bytes too.

@@ -2,7 +2,7 @@
 //! order they start in, those that repeat written once.
 //!
 //! Where no kinds were asked for, `Listed::of` picks what an analysis's list has from its schema: a
-//! UART's text, and an I2C bus's transfers rather than their bytes.
+//! UART's text, and an I2C bus's transfers with their bytes.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -33,25 +33,32 @@ struct Chain<'a> {
     over: bool,
 }
 
+/// The most bytes of a kind that a row has of its parts.
+const BYTES_AT_MOST: usize = 16;
+
 /// What the list has of an analysis.
 struct Listed<'a> {
     /// Its text, in place of its items; none where they are written.
     texts: Vec<Text<'a>>,
     /// Whether each kind's items are written, by kind.
     items: Vec<bool>,
+    /// The kinds whose bytes go on the row of the item they are part of.
+    parts: Vec<&'a KindDecl>,
+    /// Those bytes, for each of `parts`, by the item, which closes after its last part.
+    bytes: BTreeMap<Id, Vec<Bytes>>,
 }
 
 impl<'a> Listed<'a> {
     /// Of an analysis of `schema`: the items of the kinds asked for or, where it's asked for `whole`,
     /// what tells what went over the wire. Bytes that are part of nothing and read from nothing are a
-    /// text, as a UART's are. Those that are part of something, as an I2C transfer's are, are left out
-    /// with the other parts on their row, such as its address: the transfer sums them up, and what
-    /// went wrong has a row of its own.
+    /// text, as a UART's are. Those that are part of something, as an I2C transfer's are, go on its row,
+    /// and the other parts drawn beside them, such as its address, are left out: the transfer sums them
+    /// up, and what went wrong has a row of its own.
     fn of(schema: &'a Schema, whole: bool) -> Self {
         let part = |k: &KindDecl| !k.parents.is_empty();
         let alone = |k: &KindDecl| !part(k) && k.links.is_empty();
         let bytes = |k: &&KindDecl| whole && k.text.is_some() && part(k);
-        let rows: Vec<usize> = schema.kinds.iter().filter(bytes).map(|k| k.row).collect();
+        let parts: Vec<&KindDecl> = schema.kinds.iter().filter(bytes).collect();
         let texts = Lines::of(schema).into_iter();
         Self {
             texts: texts
@@ -59,14 +66,96 @@ impl<'a> Listed<'a> {
                 .map(Text::new)
                 .collect(),
             items: (schema.kinds.iter())
-                .map(|k| !part(k) || !rows.contains(&k.row))
+                .map(|k| !part(k) || parts.iter().all(|p| p.row != k.row))
                 .collect(),
+            parts,
+            bytes: BTreeMap::new(),
         }
+    }
+
+    /// Takes `item`, the next to close: its bytes for the item it's part of, if it's one of `parts`.
+    /// Else gives what its own row has after its label.
+    fn take(&mut self, schema: &Schema, item: &Item) -> Vec<Bytes> {
+        let kind = schema.kind(item.id.kind).map(|k| &k.name);
+        let part = self.parts.iter().position(|p| Some(&p.name) == kind);
+        if let (Some(part), Some(parent)) = (part, item.parent) {
+            let mut bytes = bytes_of(schema, item);
+            if matches!(item.status, Some(Status::Incomplete(_))) {
+                // One cut short is no byte yet, and its transfer doesn't count it.
+                bytes.retain(Option::is_some);
+            }
+            let of = self.bytes.entry(parent).or_default();
+            of.resize_with(self.parts.len(), Bytes::default);
+            of[part].add(&bytes);
+        }
+        self.bytes.remove(&item.id).unwrap_or_default()
+    }
+
+    /// `line`, with the `bytes` of its item's parts after its label, unless that says them.
+    fn with_bytes(&self, mut line: Line, bytes: &[Bytes]) -> Line {
+        let each = self.parts.iter().zip(bytes).filter(|(_, b)| {
+            !b.first.is_empty() && !format!("{} ", line.says).contains(&format!(" {} ", b.first))
+        });
+        let each = each.map(|(kind, b)| {
+            let name = match self.parts.len() {
+                1 => String::new(),
+                _ => format!("{} ", kind.name),
+            };
+            let more = match b.more {
+                0 => String::new(),
+                more => format!(" and {} more", format_count(more)),
+            };
+            format!("{name}{}{more}", b.first)
+        });
+        let each = each.collect::<Vec<_>>().join(", ");
+        if !each.is_empty() {
+            line.says += &format!(": {each}");
+        }
+        line
     }
 
     fn has(&self, kind: KindId) -> bool {
         self.items.get(usize::from(kind.0)) == Some(&true)
     }
+}
+
+/// The bytes of an item's parts of one kind.
+#[derive(Default)]
+struct Bytes {
+    /// In hex, up to `BYTES_AT_MOST` of them.
+    first: String,
+    count: usize,
+    /// How many there are past those.
+    more: i64,
+}
+
+impl Bytes {
+    /// Adds those of the next part.
+    fn add(&mut self, bytes: &[Option<u8>]) {
+        let (first, more) = bytes.split_at(bytes.len().min(BYTES_AT_MOST - self.count));
+        if self.count > 0 && !first.is_empty() {
+            self.first.push(' ');
+        }
+        self.first += &in_hex(first);
+        self.count += first.len();
+        self.more += more.len() as i64;
+    }
+}
+
+/// The bytes that `item`'s text is, None for one that isn't known.
+fn bytes_of(schema: &Schema, item: &Item) -> Vec<Option<u8>> {
+    let field = schema.kind(item.id.kind).and_then(|k| k.text);
+    match field.and_then(|f| item.field(f)).map(|f| &f.value) {
+        Some(&Value::Word { value, .. }) => vec![Some(value as u8)],
+        Some(Value::Bits { bytes, .. }) => bytes.iter().copied().map(Some).collect(),
+        Some(Value::Unknown { .. }) => vec![None],
+        _ => vec![],
+    }
+}
+
+fn in_hex(bytes: &[Option<u8>]) -> String {
+    let said = |b: &Option<u8>| b.map_or("??".to_owned(), |b| format!("{b:02X}"));
+    bytes.iter().map(said).collect::<Vec<_>>().join(" ")
 }
 
 /// The text of one of an analysis's kinds on its way into lines.
@@ -89,14 +178,7 @@ impl<'a> Text<'a> {
 
     /// The lines that `item` ends, each with its bytes in hex where it's hardly text.
     fn push(&mut self, schema: &Schema, item: &Item) -> Vec<(TextLine, Option<String>)> {
-        let field = schema.kind(item.id.kind).and_then(|k| k.text);
-        let bytes = match field.and_then(|f| item.field(f)).map(|f| &f.value) {
-            Some(&Value::Word { value, .. }) => vec![Some(value as u8)],
-            Some(Value::Bits { bytes, .. }) => bytes.iter().copied().map(Some).collect(),
-            Some(Value::Unknown { .. }) => vec![None],
-            _ => vec![],
-        };
-        self.bytes.push_back((item.id, bytes));
+        self.bytes.push_back((item.id, bytes_of(schema, item)));
         let lines = self.lines.push(item);
         self.with_hex(lines)
     }
@@ -126,9 +208,8 @@ impl<'a> Text<'a> {
 /// text by chance where it's read at a wrong rate.
 fn hex(bytes: &[Option<u8>]) -> Option<String> {
     let text = |b: &&Option<u8>| matches!(b, Some(b' '..=b'~' | b'\t' | b'\n' | b'\r'));
-    let said = |b: &Option<u8>| b.map_or("??".to_owned(), |b| format!("{b:02X}"));
     let texts = bytes.iter().filter(text).count();
-    (5 * texts < 3 * bytes.len()).then(|| bytes.iter().map(said).collect::<Vec<_>>().join(" "))
+    (5 * texts < 3 * bytes.len()).then(|| in_hex(bytes))
 }
 
 /// Writes a line to `out` for each item asked for, and gives how many there were of each kind.
@@ -212,6 +293,7 @@ fn write_holding(
             let at = place(&run.name).unwrap_or(0);
             let wire = bound.host.bound(run.id).is_none();
             for item in bound.host.handed(run.id) {
+                let bytes = listed.take(&run.schema, &item);
                 if !run.takes(asking, &item) {
                     continue;
                 }
@@ -220,7 +302,8 @@ fn write_holding(
                     t.waiting.insert(item.id, item);
                 } else if texts.is_empty() && listed.has(item.id.kind) {
                     let start = run.map.axis_saturating(item.start);
-                    held.insert((start, at, item.id, 0), rows.item(run, &item, wire));
+                    let line = listed.with_bytes(rows.item(run, &item, wire), &bytes);
+                    held.insert((start, at, item.id, 0), line);
                 }
             }
         }
@@ -404,6 +487,22 @@ mod tests {
         }
         let listed = Listed::of(&schema, true);
         assert_eq!(kinds.map(|k| listed.has(k)), [true, false, false]);
+    }
+
+    /// A transfer takes its bytes with it once it's written, however many there are in a recording.
+    #[test]
+    fn bytes_are_held_until_their_transfer_closes() {
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        let schema = &registry.find("i2c", 1).unwrap().definition().schema;
+        let mut listed = Listed::of(schema, true);
+        let [transfer, mut byte] = ["transfer", "byte"].map(|k| {
+            let id = Id::new(schema.kind_id(k).unwrap(), 5);
+            Item::new(id, 5)
+        });
+        byte.parent = Some(transfer.id);
+        assert!(listed.take(schema, &byte).is_empty());
+        assert_eq!(listed.take(schema, &transfer).len(), 1);
+        assert!(listed.bytes.is_empty());
     }
 
     /// The group spans its members and closes last, and its line still comes first, unless more
