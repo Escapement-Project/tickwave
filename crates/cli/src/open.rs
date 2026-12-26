@@ -39,6 +39,7 @@ use axum::extract::{FromRequestParts, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use escapement_tickwave_files::Staged;
+use escapement_tickwave_format::annotations::include_order;
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_viewing::{Listener, Places};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
@@ -49,7 +50,7 @@ use tracing::{info, warn};
 use self::pages::{MAX_REPORT, Pages};
 use crate::recording::read_footer;
 use crate::sidecar::{
-    include_names, read_sidecar, resolve_files, resolve_sidecar, say_later, sidecar_beside,
+    read_sidecar, resolve_files, resolve_sidecar, say_later, say_unread, sidecar_beside,
     with_includes,
 };
 use crate::words::annotations;
@@ -845,7 +846,7 @@ fn save_check(
     served.sort();
     served.dedup();
     Box::new(move |text| {
-        if let Some(mut names) = include_names(text) {
+        if let Some(mut names) = include_order(text) {
             names.sort();
             names.dedup();
             if names != served {
@@ -855,7 +856,7 @@ fn save_check(
                 )]);
             }
         }
-        let files = with_includes(&sidecar, text.to_owned());
+        let files = say_unread(&sidecar, with_includes(&sidecar, text.to_owned()));
         resolve_files(&header, &recording, &files).map(drop)
     })
 }

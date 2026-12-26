@@ -11,7 +11,7 @@ use escapement_tickwave_format::model::{ChannelData, Recording};
 
 use crate::convert::{self, Converted, Progress, Settings, select};
 use crate::csv;
-use crate::input::{self, Input, in_order, read_all};
+use crate::input::{self, Input, Open, in_order, read_all};
 use crate::saleae::{self, SampleRate};
 use crate::sigrok::{self, Skipped};
 use crate::{vcd, zipped};
@@ -87,6 +87,15 @@ pub struct Offered {
     pub unit: Option<String>,
 }
 
+impl Described {
+    /// Every channel under its own name, as `Capture::convert` takes them.
+    pub fn as_named(&self) -> Vec<(String, String)> {
+        (self.channels.iter())
+            .map(|c| (c.name.clone(), c.name.clone()))
+            .collect()
+    }
+}
+
 impl Capture {
     /// What it is, in words.
     pub fn kind(&self) -> &'static str {
@@ -102,8 +111,14 @@ impl Capture {
     /// export's files, a sigrok session or a VCD file. A CSV table alone is known by its name, as its
     /// text could be anything's, and so are DSView's and Logic 2's own, which are refused.
     pub fn at(path: &Path) -> Result<Self, NotCapture> {
+        Self::at_by(path, &input::map)
+    }
+
+    /// `at`, with each file opened by `open`, for a program that can't have a mapped file cut short
+    /// under it.
+    pub fn at_by(path: &Path, open: &Open) -> Result<Self, NotCapture> {
         if std::fs::metadata(path)?.is_dir() {
-            let files = saleae::export_files(path).map_err(|e| match e {
+            let files = saleae::export_files_by(path, open).map_err(|e| match e {
                 saleae::Error::Io { source, .. } => source,
                 e => std::io::Error::other(e),
             })?;
@@ -119,7 +134,7 @@ impl Capture {
         if named("sal") {
             return Err(NotCapture::Logic2);
         }
-        let input = input::map(path)?;
+        let input = open(path)?;
         let name = (path.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();

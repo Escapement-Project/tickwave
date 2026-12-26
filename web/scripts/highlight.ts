@@ -6,7 +6,7 @@
 import { bundledThemes, createHighlighter, type ThemeRegistration } from "shiki";
 
 /** The languages the docs' code blocks use. Another is refused, so a new one is added on purpose. */
-const LANGUAGES = ["sh", "toml", "json", "html", "js", "markdown", "rust"] as const;
+const LANGUAGES = ["sh", "toml", "json", "html", "js", "markdown", "rust", "python"] as const;
 type Language = (typeof LANGUAGES)[number];
 const listed = (lang: string): lang is Language => (LANGUAGES as readonly string[]).includes(lang);
 

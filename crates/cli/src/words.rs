@@ -176,6 +176,17 @@ pub fn listed(names: &[String]) -> String {
     }
 }
 
+/// `names` as an error says what there is, for one asked for that isn't there: the first 40, and how
+/// many more.
+pub fn there_are(names: &[&str]) -> String {
+    const SHOWN: usize = 40;
+    let shown = &names[..names.len().min(SHOWN)];
+    match names.len() - shown.len() {
+        0 => format!("{shown:?}"),
+        more => format!("{shown:?} and {more} more"),
+    }
+}
+
 /// What repair or a re-cut says of what it wrote again: each annotation line it left out, as it
 /// would not resolve, what it carried that this version doesn't know, by generator, the samples it
 /// left out of a derived channel's operand, as the other holds none beside them, and what the
@@ -211,6 +222,15 @@ impl Rewritten {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_list_of_names_is_cut_and_says_so() {
+        assert_eq!(there_are(&["A", "B"]), r#"["A", "B"]"#);
+        assert!(there_are(&["A"; 40]).ends_with(r#""A"]"#));
+        let cut = there_are(&["A"; 42]);
+        assert!(cut.ends_with(r#""A"] and 2 more"#), "{cut}");
+        assert_eq!(cut.matches("\"A\"").count(), 40);
+    }
 
     #[test]
     fn a_size_takes_the_unit_it_reads_shortest_in() {

@@ -15,7 +15,7 @@ fn a_sidecars_problems_are_listed_a_line_each_and_the_box_closes() {
     let recording = dir.path().join("capture.tickwave");
     fs::copy(fixture("identify-swd.tickwave"), &recording).unwrap();
     fs::write(
-        Sidecar::adjacent(&recording),
+        sidecar::beside(&recording),
         format!(
             r#"format = "tickwave-annotations/1"
 recording_id = "{CONTENT}"
@@ -105,6 +105,43 @@ kind = "mark"
     );
 }
 
+/// An include that's there and doesn't read costs its own lines alone, and the list says why it
+/// didn't read.
+#[test]
+fn an_include_that_doesnt_read_is_listed_with_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let recording = dir.path().join("capture.tickwave");
+    fs::copy(fixture("identify-swd.tickwave"), &recording).unwrap();
+    fs::write(dir.path().join("odd.jsonl"), [0xff, 0xfe]).unwrap();
+    fs::write(
+        sidecar::beside(&recording),
+        format!(
+            "format = \"tickwave-annotations/1\"\nrecording_id = \"{CONTENT}\"\n\
+             include = [\"odd.jsonl\"]\n\n[[annotation]]\nid = \"kept\"\nstart = 376900000\n"
+        ),
+    )
+    .unwrap();
+    let mut capture = Scene::new(&context(true), recording, None, egui::vec2(1600.0, 900.0));
+    let shown = capture.viewer.recording(|r| {
+        r.load_markers().unwrap();
+        r.marker_count()
+    });
+    assert_eq!(shown, 1, "the hand-written file's");
+    let labels = heard(&capture.whole(vec![]));
+    let lines: Vec<&str> = (labels.iter())
+        .filter(|l| l.contains("odd.jsonl"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "Could not read the included odd.jsonl: stream did not contain valid UTF-8",
+            "odd.jsonl: included but not provided",
+        ],
+        "{labels:?}"
+    );
+}
+
 /// A sidecar opened over the capture shown that isn't this recording's isn't opened: the capture
 /// keeps its own annotations, and its box lists the other's problems under "The sidecar has
 /// problems, so it wasn't opened:", a line each, in place of a one-line error. Close puts the
@@ -142,7 +179,7 @@ start = 999999999999
     .unwrap();
     let ctx = context(true);
     let recording = fixture("identify-swd.tickwave");
-    let own = Sidecar::adjacent(&recording);
+    let own = sidecar::beside(&recording);
     let mut shown = Scene::new(&ctx, recording.clone(), None, egui::vec2(1600.0, 900.0));
     shown.catalogued();
     let mut good = Capture::open(&ctx, recording.clone(), Some(own.clone())).unwrap();
@@ -359,7 +396,7 @@ fn adjacent_sidecar_loads_generated_markers_view_and_decoders() {
     )
     .unwrap();
     fs::write(
-        Sidecar::adjacent(&recording),
+        sidecar::beside(&recording),
         format!(
             r#"format = "tickwave-annotations/1.1"
 recording_id = "{CONTENT}"

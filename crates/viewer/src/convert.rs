@@ -164,9 +164,7 @@ pub fn convert(
     if cancelled.load(Ordering::Relaxed) {
         return Err(Unconverted::Failed("the conversion was stopped".into()));
     }
-    let channels: Vec<(String, String)> = (described.channels.iter())
-        .map(|c| (c.name.clone(), c.name.clone()))
-        .collect();
+    let channels = described.as_named();
     let recording = format!("{}.tickwave", chosen.stem);
     let (spool, found, header) =
         write(&captured, &channels, &Settings::default(), spools, progress)
@@ -235,9 +233,7 @@ pub fn again(
         beside,
         carrying,
     } = again;
-    let channels: Vec<(String, String)> = (first.described.channels.iter())
-        .map(|c| (c.name.clone(), c.name.clone()))
-        .collect();
+    let channels = first.described.as_named();
     let settings = Settings {
         units: first.added.units.clone(),
         derived: first.added.derived.clone(),

@@ -225,7 +225,7 @@ fn a_notes_click_clears_a_stale_problem_line_and_keeps_the_graphs_window() {
     let (_dir, recording) = identify_copy(false);
     let here = 377_100_000;
     fs::write(
-        Sidecar::adjacent(&recording),
+        sidecar::beside(&recording),
         format!(
             "format = \"tickwave-annotations/1\"\nrecording_id = \"{CONTENT}\"\n\n\
              [[annotation]]\nid = \"here\"\nstart = {here}\nlabel = \"Here\"\n"
@@ -318,7 +318,7 @@ fn a_long_kind_is_cut_short_and_nothing_moves() {
     let recording = dir.path().join("capture.tickwave");
     fs::copy(fixture("identify-swd.tickwave"), &recording).unwrap();
     fs::write(
-        Sidecar::adjacent(&recording),
+        sidecar::beside(&recording),
         format!(
             r#"format = "tickwave-annotations/1"
 recording_id = "{CONTENT}"

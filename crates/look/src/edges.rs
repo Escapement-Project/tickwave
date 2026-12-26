@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
+
 use crate::pieces::Piece;
 
 /// How many edges are kept one by one, and how many stretches that weren't seen.
@@ -33,6 +35,18 @@ pub struct Unseen {
 }
 
 impl Unseen {
+    /// For a digital channel over axis ticks `span`.
+    pub fn of(place: &ChannelPlace, span: &Range<i64>) -> Self {
+        let mut unseen = Self::default();
+        let mut to = span.start;
+        for known in known_spans(place, span.start, span.end) {
+            unseen.add(to..known.start, 0);
+            to = known.end;
+        }
+        unseen.add(to..span.end, 0);
+        unseen
+    }
+
     pub(crate) fn add(&mut self, at: Range<i64>, samples: u64) {
         if at.is_empty() && samples == 0 {
             return;
@@ -51,9 +65,6 @@ impl Unseen {
 /// Takes a digital channel's pieces in order.
 pub(crate) struct Tally {
     edges: Edges,
-    unseen: Unseen,
-    /// Where the piece before ended.
-    to: i64,
     start: i64,
 }
 
@@ -62,23 +73,17 @@ impl Tally {
     pub fn new(start: i64) -> Self {
         Self {
             edges: Edges::default(),
-            unseen: Unseen::default(),
-            to: start,
             start,
         }
     }
 
     #[inline]
     pub fn add(&mut self, p: &Piece) {
-        if p.from.axis != self.to {
-            self.unseen.add(self.to..p.from.axis, 0);
-        }
         if p.from.axis == self.start && !p.edge_begins && self.edges.starts.is_none() {
             self.edges.starts = Some(p.level);
         }
         let time = &mut self.edges.time[usize::from(p.level)];
         *time = time.saturating_add(p.length());
-        self.to = p.to.axis;
         if p.edge_ends {
             self.edges.count += 1;
             self.edges.last = Some(p.to.axis);
@@ -88,9 +93,7 @@ impl Tally {
         }
     }
 
-    /// The pieces ended before axis tick `end`, or at it.
-    pub fn finish(mut self, end: i64) -> (Edges, Unseen) {
-        self.unseen.add(self.to..end, 0);
-        (self.edges, self.unseen)
+    pub fn finish(self) -> Edges {
+        self.edges
     }
 }

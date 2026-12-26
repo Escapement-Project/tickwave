@@ -1,6 +1,7 @@
 # cargo-about's settings for THIRD-PARTY-LICENSES.md, the notices of the crates a release's
-# `tickwave` binary is built from (about.hbs). Only these licences are accepted, so CI fails on a
-# dependency under any other: tickwave ships permissive licences alone.
+# `tickwave` binary is built from (about.hbs), and those its Python wheels are (wheel.sh). Only these
+# licences are accepted, so CI fails on a dependency under any other: tickwave ships permissive
+# licences alone.
 accepted = [
     "MIT",
     "Apache-2.0",

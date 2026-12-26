@@ -67,6 +67,26 @@ UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the 
 of a board that works and one that doesn't: how long one edge comes after another, what a bus
 answers, how fast a clock runs, and what one channel does in only one of them.
 
+`tickwave edges` lists the edges of the channels you name, each with its time and how long the channel
+had been still before it. Lost samples are in the list too, and no time is given across them. It lists
+the first 40 rows and says how many there are, and `--json` has them all.
+
+`look`, `edges`, `render` and `export` take a place in a recording in more ways: `--at 8.6ms --around
+-1us..1us` for what's either side of it, `--window 8ms..` with an end left out, and `@reset` for where
+a note is, from the sidecar beside the recording or the one inside it. `tickwave info` says where a
+channel's gaps are, and `--json` has the place of each.
+
+The `tickwave` Python package opens a recording as numpy arrays: a channel's edges or samples by its name,
+the items a decoder finds, and the notes, with what wasn't recorded said beside each. `convert` makes a
+recording of a capture, and `saleae.record` one of a capture that Saleae's automation API holds, with the
+channels' names. The release has a wheel for Linux, macOS on Apple silicon and Windows, for Python 3.11
+and later.
+
+`tickwave decode` no longer says that a `clock` decoder found nothing when it found its sessions.
+
+In the native viewer, a file that a sidecar includes and that can't be read costs its own notes alone. The
+rest of the sidecar shows, and the list of problems says why.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,
@@ -193,6 +213,9 @@ VCD file, a CSV table or the folder of a Saleae export. They write nothing, and 
 the recording. The commands that work on recordings alone, such as `verify`, `merge` and `open`, say
 what a capture is and give that line too, where they called it a recording cut off. For Rust hosts,
 `Capture::at` in the import crate tells what a file or folder holds.
+
+A sigrok session that gives two sizes for one of its files is refused when it's opened. It ended the
+command, or every recording on the page, with a crash.
 
 `tickwave decode` and `render` take a decoder on the command line, with no recipe file:
 `tickwave decode x.sr -d uart:line=D5,baud=115200`. Give `-d` once for each decoder; one that reads

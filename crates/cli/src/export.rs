@@ -58,9 +58,7 @@ pub fn run(mut asked: ExportArgs) -> Result<()> {
     }
     let (file, _, footer) = crate::input::open(path)?;
     let h = &footer.header;
-    let window = (asked.window.as_ref())
-        .map(|w| crate::render::window_of(w, h))
-        .transpose()?;
+    let window = asked.window.of(path, &file, &footer)?;
     let input = (file.input(path)).with_context(|| format!("reading {}", path.display()))?;
     let write = |out: &mut dyn Write| export(&asked, format, &*input, window.clone(), out);
     let wrote = match &asked.output {

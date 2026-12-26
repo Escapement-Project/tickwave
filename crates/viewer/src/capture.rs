@@ -246,6 +246,7 @@ impl Capture {
         let Loaded {
             path: problem_path,
             sidecar: loaded,
+            unread,
             placed,
         } = Hand::load(hand, &source);
         // Whether the recording's own annotations show, where the sidecar is refused whole.
@@ -266,10 +267,11 @@ impl Capture {
                 let check = |viewer: &Viewer| -> Vec<String> {
                     let checked =
                         viewer.recording(|r| r.check_sidecar(&sidecar.hand, &sidecar.included()));
-                    match checked {
-                        Err(Error::Annotations(list)) => list.lines().map(str::to_owned).collect(),
-                        _ => Vec::new(),
+                    let mut lines = unread.clone();
+                    if let Err(Error::Annotations(list)) = checked {
+                        lines.extend(list.lines().map(str::to_owned));
                     }
+                    lines
                 };
                 match open(Some(&sidecar)) {
                     Ok(viewer) => {
