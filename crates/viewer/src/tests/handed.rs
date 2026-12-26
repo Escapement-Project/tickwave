@@ -427,3 +427,57 @@ fn a_window_that_closes_takes_nothing() {
     app.closing = true;
     assert!(!takes(&mut app, &ctx, &places, request(&file)));
 }
+
+fn asked_by(args: &[&str]) -> Option<Request> {
+    let args = ["tickwave-viewer"].iter().chain(args);
+    crate::handed::request(&crate::Args::try_parse_from(args).unwrap())
+}
+
+/// The command line's own words go over, a path made whole from the folder the program runs in and
+/// an address as it is.
+#[test]
+fn the_command_line_is_handed_over_whole() {
+    let here = std::env::current_dir().unwrap();
+    let whole = |name: &str| here.join(name).to_str().unwrap().to_owned();
+    let given = asked_by(&[
+        "x.tickwave",
+        "--sidecar=y.toml",
+        "--at=a",
+        "--window=1us..2us",
+        "--persistence=p",
+    ]);
+    let expected = Request {
+        recording: whole("x.tickwave"),
+        sidecar: Some(whole("y.toml")),
+        at: Some("a".into()),
+        window: Some("1us..2us".into()),
+        persistence: Some("p".into()),
+    };
+    assert_eq!(given, Some(expected));
+    let address = "HTTPS://e.org/a/../r.tickwave?v=1";
+    assert_eq!(asked_by(&[address]), Some(request(address)));
+}
+
+/// `--new-window`, and a start with nothing to open, ask no window.
+#[test]
+fn a_window_of_its_own_is_asked_for() {
+    assert_eq!(asked_by(&["--new-window", "x.tickwave"]), None);
+    assert_eq!(asked_by(&["--new-window"]), None);
+    assert_eq!(asked_by(&[]), None);
+}
+
+/// A name that isn't text goes to no other window, nor does a recording without the sidecar it was
+/// given with.
+#[cfg(unix)]
+#[test]
+fn a_name_that_is_not_text_stays() {
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStrExt;
+    let odd = OsStr::from_bytes(b"\xff.tickwave").to_owned();
+    let args = |given: &[OsString]| {
+        let args = std::iter::once(OsString::from("tickwave-viewer")).chain(given.iter().cloned());
+        crate::handed::request(&crate::Args::try_parse_from(args).unwrap())
+    };
+    assert_eq!(args(std::slice::from_ref(&odd)), None);
+    assert_eq!(args(&["x.tickwave".into(), "--sidecar".into(), odd]), None);
+}

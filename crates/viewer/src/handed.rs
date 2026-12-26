@@ -11,7 +11,7 @@ use escapement_tickwave_viewing::open::{self, Answer, Ask, Request, Stands};
 use escapement_tickwave_viewing::{Listener, Places};
 
 use crate::navigation::{OpenAt, parse_window};
-use crate::{App, is_address};
+use crate::{App, Args, is_address};
 
 /// What another program would have a window open, as the command line gives it.
 pub struct Given {
@@ -81,6 +81,36 @@ impl Given {
         } = &self.target;
         id.is_some() || window.is_some() || persistence.is_some()
     }
+}
+
+/// What `args` give another window to open. None where they ask for a window of their own, or name
+/// nothing or what a line of JSON can't hold: a path that isn't text.
+pub fn request(args: &Args) -> Option<Request> {
+    let capture = args.capture.as_deref().filter(|_| !args.new_window)?;
+    let sidecar = match &args.sidecar {
+        Some(sidecar) => Some(whole(sidecar)?),
+        None => None,
+    };
+    Some(Request {
+        recording: whole(capture)?,
+        sidecar,
+        at: args.at.clone(),
+        window: args.window.clone(),
+        persistence: args.persistence.clone(),
+    })
+}
+
+/// `given` as another folder's program finds it, a link left as it is: a sidecar is beside the link.
+fn whole(given: &Path) -> Option<String> {
+    let text = given.to_str()?;
+    if is_address(text) {
+        return Some(text.into());
+    }
+    std::path::absolute(given)
+        .ok()?
+        .into_os_string()
+        .into_string()
+        .ok()
 }
 
 /// A program that waits at `tell` for the window's thread to answer.

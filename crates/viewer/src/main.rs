@@ -67,9 +67,9 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{self as desktop, KeptFace, Pending, Role, Stopped};
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
 use escapement_tickwave_viewing::Places;
+use escapement_tickwave_viewing::open::hand_over;
 use explain::Failure;
 use files::{Added, Set, Shown, Taken};
 use handed::Handed;
@@ -82,7 +82,6 @@ use navigation::{OpenAt, parse_window};
 use recent::{Chosen, Recent};
 use settings::Settings;
 use source::{At, Hand, Item, Source, filename};
-use std::ops::Range;
 
 #[cfg(not(test))]
 use escapement_tickwave_desktop::picker;
@@ -126,12 +125,21 @@ struct Args {
     #[arg(long, requires = "capture", value_name = "ID")]
     at: Option<String>,
     /// Open at START..END, both in ticks or both with time units.
-    #[arg(long, requires = "capture", value_parser = parse_window, value_name = "START..END")]
-    window: Option<Range<TimeSpec>>,
+    #[arg(long, requires = "capture", value_parser = as_window, value_name = "START..END")]
+    window: Option<String>,
     /// Open on the persistence view the sidecar's `[[persistence]]` table of this ID gives, in
     /// place of the plot. With an ID the sidecar lacks, the plot shows and the toolbar says so.
     #[arg(long, requires = "capture", value_name = "ID")]
     persistence: Option<String>,
+    /// Open a window of its own. Without it, the window that has the recording open comes to the
+    /// front, else an empty window takes what's given.
+    #[arg(long)]
+    new_window: bool,
+}
+
+/// `text`, where it reads as a window: another viewer is handed it as given.
+fn as_window(text: &str) -> Result<String, String> {
+    parse_window(text).map(|_| text.to_owned())
 }
 
 impl Args {
@@ -139,7 +147,7 @@ impl Args {
     fn target(&mut self) -> OpenAt {
         OpenAt {
             id: self.at.take(),
-            window: self.window.take(),
+            window: self.window.take().and_then(|w| parse_window(&w).ok()),
             persistence: self.persistence.take(),
         }
     }
@@ -2207,6 +2215,9 @@ fn icon() -> egui::IconData {
 
 fn main() -> eframe::Result {
     let args = Args::parse();
+    if handed::request(&args).is_some_and(|request| hand_over(&request)) {
+        return Ok(());
+    }
     let icon = icon();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
