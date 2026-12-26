@@ -3,10 +3,11 @@
 Each file here holds the fixed cases of one of the web viewer's modules and of the Rust code that
 does the same work. The web's unit tests in `web/test/` read every file, and of `persistence.json`
 only its rows, shade, words, readout and limits: the WASM module reads a sidecar's tables for the
-page. `edits.json` is read by a browser test instead, `web/e2e/editor.spec.ts`. On the Rust side, the view core's `crates/view/tests/tables.rs` reads the files of its
+page. `edits.json` and `markup.json` are read by browser tests instead, `web/e2e/editor.spec.ts` and
+`web/e2e/markup.spec.ts`. On the Rust side, the view core's `crates/view/tests/tables.rs` reads the files of its
 modules, egui's decode view reads `seek.json` and its graph the grips' words in `shape.json`, the
 native viewer reads `steps.json`, `facts.json`, `explain.json`, `files.json`, `capture.json`,
-`merge-settings.json`, `carry.json` and `edits.json`, `present` reads `ends.json`, `lines.json` and `why-none.json`, the
+`merge-settings.json`, `carry.json`, `edits.json`, `link.json` and `markup.json`, `present` reads `ends.json`, `lines.json` and `why-none.json`, the
 decoders read `decode-moved.json`, and format, the CLI and the view core read `persistence.json`,
 each its own groups. So each pair of implementations is held to one set of cases.
 
@@ -34,6 +35,8 @@ each its own groups. So each pair of implementations is held to one set of cases
 | `merge-settings.json` | what a merge's Save takes from its table and the view's shape: each recording's alignment and channels, the channels' units, their moves in their sources' own ticks and their kept spans in their recordings' own ticks, each within 0.01 of its tick, or why it can't be saved | `site/merge-settings.ts`; `merge-settings.test.ts` | the native viewer's `merge_settings`, `crates/viewer/src/merge_settings.rs`; its tests |
 | `carry.json` | the notes and decoders on a capture, carried into the sidecar of the recording Save writes from it: each note moved with its one channel, or keeping its time, at the saved recording's rate, its channels under their new names; the decoders on the channels kept; what was left out, counted; and what Save, or Save with its sidecar, says of it. Its own layout, which its `about` gives, not the rows of a group | `site/carry.ts`; `carry.test.ts` | the native viewer's `carry`, `crates/viewer/src/carry.rs`; its tests |
 | `edits.json` | an annotation file of a later minor version that holds every field, and changes made to it one after another in an editor's form, with the file's text after each. Its own layout, which its `about` gives | `site/editor.ts`; `web/e2e/editor.spec.ts` | the native viewer's `annotation_edit`, `crates/viewer/src/annotation_edit.rs`; its tests |
+| `link.json` | the Open page's address with a recording in it, as Share and the native viewer's Open in the browser make it: the recording's address, its sidecar's, the annotation or decoded item it opens at, and the stretch | `site/link.ts`; `link.test.ts` | the native viewer's `browser`, `crates/viewer/src/browser.rs`; its tests |
+| `markup.json` | what Copy for a page puts on the clipboard for a note, a decoded item or a stretch, by the names of the recording and of a sidecar of its own, its names and words escaped | none: a browser test puts each row's markup in a page and sees it draw, `web/e2e/markup.spec.ts` | the native viewer's `markup`, `crates/viewer/src/markup.rs`; its tests |
 | `decode-moved.json` | SWD decoded over a capture, and over a merge, read with channels moved and trimmed, as a shaped capture's preview decodes it: the items, the first ones' ticks and where the recording Save writes with the same moves and trims starts, each row's preview held to Save's items; or why binding is refused, in full. Its own layout, which its `about` gives | none yet | `Recording::shaped` and the wire source; `crates/decoders/tests/moved.rs`, Save's conversion and merge run in the test |
 | `ends.json` | what a viewer says of an item's end that its decoder didn't see: a cut's words by what made it | `web/src/elements/ends.ts`; `ends.test.ts` | `present`'s `cut_label`, `crates/present/src/text.rs`; its tests |
 | `lines.json` | how many of a decoder's run of lines, such as SPI's data lines, its form shows, and what so many need a channel for | `web/src/elements/lines.ts`; `lines.test.ts` | `decode`'s `LinesDecl::covering` and `check`; `present`'s tests, `crates/present/src/decoding.rs` |

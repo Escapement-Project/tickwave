@@ -111,6 +111,26 @@ fn a_recording_added_merges_with_the_one_shown() {
             .any(|(l, _)| l == crate::capture::MERGE_UNEDITED),
         "{said:?}"
     );
+    // Nor does a right click offer a note.
+    let capture = app.capture.as_mut().unwrap();
+    let all = capture.extent().unwrap();
+    capture.set_selection(Some(all));
+    let nodes = quiet(&mut app, &ctx);
+    let plot = nodes
+        .iter()
+        .find(|(l, _)| l.starts_with("Plot."))
+        .unwrap()
+        .1;
+    for events in crate::testing::right_click(plot.center()) {
+        frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+    }
+    let out = frame(&mut app, &ctx, vec![], false, None);
+    let nodes = crate::testing::nodes_of(&out);
+    out.drop_without_applying_deltas();
+    let off = |label| nodes.iter().find(|n| n.label == label).unwrap().off;
+    assert_eq!((off("Zoom to it"), off("Note this…")), (false, true));
+    let escape = super::shaping::key(egui::Key::Escape);
+    frame(&mut app, &ctx, vec![escape], false, None).drop_without_applying_deltas();
 
     app.add(&ctx, vec![dir.path().join("identify-swd.tickwave")], None);
     settled(&mut app, &ctx, "the third");

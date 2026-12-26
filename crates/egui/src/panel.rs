@@ -64,8 +64,8 @@ use std::ops::Range;
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
     Align, Align2, Button, CollapsingHeader, ComboBox, EventFilter, Grid, Key, Label, Layout,
-    Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
-    UiBuilder, Widget, WidgetInfo, pos2, vec2,
+    Popup, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit,
+    Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
 use escapement_tickwave_present::decoding::{
@@ -126,6 +126,7 @@ const GONE: &str = "The change leaves no such item here.";
 enum Listed {
     Move(usize),
     Pick(usize),
+    Menu(usize),
 }
 
 /// Whether the item `item` of the menu `ui` is in was chosen this frame, which closes the menu:
@@ -147,7 +148,7 @@ fn rows_shown(view: f32, gap: f32) -> usize {
 /// The List's key this frame, from row `at` (the active row, else the selected item's), of
 /// `total`, `shown` of them in view: ↑ ↓ a row, PageUp PageDown a page (the rows shown less one, at
 /// least one), Home End the first and last, all held to the list's ends; ↑ and ↓ from none go to
-/// the first. Enter selects `at`, or from none the first.
+/// the first. Enter selects `at`, or from none the first, and the keys for its menu open that.
 fn list_key(ui: &Ui, at: Option<usize>, total: usize, shown: usize) -> Option<Listed> {
     let last = total.checked_sub(1)?;
     let page = shown.saturating_sub(1).max(1);
@@ -159,6 +160,7 @@ fn list_key(ui: &Ui, at: Option<usize>, total: usize, shown: usize) -> Option<Li
         Key::PageUp => at.map_or(0, |k| k.saturating_sub(page)),
         Key::Home => 0,
         Key::End => last,
+        Key::Menu | Key::F10 => return Some(Listed::Menu(at.unwrap_or(0))),
         _ => return Some(Listed::Pick(at.unwrap_or(0))),
     };
     Some(Listed::Move(to.min(last)))
@@ -209,7 +211,27 @@ struct Written {
     row: Row,
 }
 
+/// What a menu on a row is of: the item's words, as its box's, or all a row of the Find box's says;
+/// and the ends of what it names, the last where that is recorded.
+pub(crate) type Told = (String, Tick, Option<Tick>);
+
 impl Rows<'_> {
+    /// Row `k` of analysis `an`'s items, for its menu.
+    fn told(&self, k: usize, an: &Analysis<'_>) -> Option<Told> {
+        match self {
+            Self::Items(_, store) => {
+                let items = store.items();
+                let i = items.get(&self.id(k)?)?;
+                let label = present::label(an.schema, an.labels, items, i);
+                Some((label, i.start, i.recorded_end()))
+            }
+            Self::Found(found) => {
+                let m = found.get(k)?;
+                Some((m.says.clone(), m.start, m.end))
+            }
+        }
+    }
+
     fn len(&self) -> usize {
         match self {
             Self::Items(shown, _) => shown.len(),
@@ -446,6 +468,9 @@ pub struct PanelState {
     pub(crate) windowed: Option<Texted>,
     /// The reader asked to zoom to the selected item; its host takes it.
     pub(crate) frame: bool,
+    /// Where the reader asked for a menu on the selected item in the List this frame, and what its
+    /// row is of (`Rows::told`).
+    pub(crate) menu: Option<(Pos2, Told)>,
     export_enabled: bool,
     export: Option<Export>,
 }
@@ -936,6 +961,7 @@ impl<'a> Panel<'a> {
         let boxed = ui.scope_builder(list, |ui| {
             let id = ui.unique_id();
             let focused = ui.memory(|m| m.has_focus(id));
+            let (mut keyed, mut menu) = (false, None);
             if focused {
                 let filter = EventFilter {
                     vertical_arrows: true,
@@ -946,7 +972,8 @@ impl<'a> Panel<'a> {
                     Some(Listed::Pick(k)) => {
                         *go = rows.id(k).map(|id| (listed, id));
                     }
-                    Some(Listed::Move(k)) => {
+                    Some(to @ (Listed::Move(k) | Listed::Menu(k))) => {
+                        keyed = matches!(to, Listed::Menu(_));
                         active = Some(k);
                         let top = k as f32 * (ROW + gap);
                         let into = top.min(offset).max(top + ROW - view);
@@ -966,8 +993,15 @@ impl<'a> Panel<'a> {
                         (active, clicked) = (Some(k), true);
                         *go = picked;
                     }
+                    if r.secondary_clicked() {
+                        (active, clicked) = (Some(k), true);
+                        menu = r.interact_pointer_pos();
+                    }
                     if active == Some(k) {
                         active_node = Some(r.id);
+                        if keyed {
+                            menu = Some(r.rect.left_bottom());
+                        }
                     }
                 }
             });
@@ -977,9 +1011,9 @@ impl<'a> Panel<'a> {
                 });
             }
             let viewed = (out.state.clamped_offset().y, out.inner_rect.height());
-            (viewed, clicked)
+            (viewed, clicked, menu)
         });
-        let (viewed, clicked) = boxed.inner;
+        let (viewed, clicked, menu) = boxed.inner;
         self.state.list_view = viewed;
         let r = &boxed.response;
         r.widget_info(|| WidgetInfo::labeled(Role::ListBox, true, "Items"));
@@ -991,6 +1025,13 @@ impl<'a> Panel<'a> {
         // A row picked is in view: it stays where it was picked.
         if go.is_some() {
             self.state.scrolled = *go;
+        }
+        // A menu's item is selected where the window stands.
+        let told = |k| rows.told(k, &self.analyses[listed]);
+        self.state.menu = menu.and_then(|at| Some((at, told(active?)?)));
+        if self.state.menu.is_some() {
+            self.state.selected = self.state.active;
+            self.state.scrolled = self.state.active;
         }
     }
 

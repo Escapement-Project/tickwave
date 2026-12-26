@@ -25,8 +25,8 @@ use crate::viewer::{Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
 use egui::emath::TSTransform;
 use egui::layers::{GraphicLayers, ShapeIdx};
 use egui::{
-    Button, Color32, CursorIcon, EventFilter, Id, Key, Popup, Rect, Response, Role, Sense, Stroke,
-    StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2,
+    Button, Color32, CursorIcon, EventFilter, Id, Key, Popup, Pos2, Rect, Response, Role, Sense,
+    Stroke, StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, citation};
@@ -147,9 +147,9 @@ pub(crate) struct Inner {
     shown: Option<Asked>,
     /// The analyses as the reader has them, which a reopen binds.
     recipe: Recipe,
-    /// The analyses as the decode was started with them, the recording's tables: what the decoder
-    /// dialog marks a setting against, and what "Use the recording's settings" takes.
-    started: Recipe,
+    /// The recording's tables, as the decode was started with them or `set_recorded` gave them: what
+    /// the decoder dialog marks a setting against, and what "Use the recording's settings" takes.
+    recorded: Recipe,
     /// The reader's analyses, kept while "Use the recording's settings" has the recording's in
     /// their place, for "Use my settings" to put back. Any other change lets them go.
     mine: Option<Recipe>,
@@ -186,7 +186,7 @@ impl Decode {
                     phase: Phase::Binding,
                     unread: None,
                     shown: None,
-                    started: recipe.clone(),
+                    recorded: recipe.clone(),
                     recipe,
                     mine: None,
                     refused: None,
@@ -335,6 +335,12 @@ impl Decode {
         self.lock().recipe.clone()
     }
 
+    /// Takes `recorded` as the recording's tables, where the decode was started with the reader's
+    /// analyses in their place, kept from another time.
+    pub fn set_recorded(&self, recorded: Recipe) {
+        self.lock().recorded = recorded;
+    }
+
     /// Binds `recipe` in place of the one bound, on the worker, from the beginning.
     fn rebuild(&self, recipe: Recipe) {
         let mut g = self.lock();
@@ -460,7 +466,7 @@ impl Decode {
     /// The decoded item selected, as the panel shows it: None with none selected, or one the
     /// window's decode doesn't hold.
     pub fn selected(&self, state: &DecodeState) -> Option<SelectedItem> {
-        let at @ (k, id) = state.panel.selected?;
+        let at @ (k, _) = state.panel.selected?;
         let window = &state.shown.as_ref()?.window;
         let g = self.lock();
         let Phase::Running(r) = &g.phase else {
@@ -468,15 +474,8 @@ impl Decode {
         };
         let item = selected_item(r, &state.panel, window, at)?;
         let lane = &r.lanes[k];
-        Some(SelectedItem {
-            citation: citation(r.host.name(lane.id), &lane.schema, &id),
-            kind: lane.schema.kind(id.kind)?.name.to_string(),
-            label: present::label(&lane.schema, &lane.labels, r.source(k, window).items, item),
-            start: lane.map.axis_saturating(item.start),
-            end: item
-                .recorded_end()
-                .map(|tick| lane.map.axis_saturating(tick)),
-        })
+        let label = present::label(&lane.schema, &lane.labels, r.source(k, window).items, item);
+        told(r, at, label, item.start, item.recorded_end())
     }
 
     /// The selected item's citation, whether or not the window's decode holds it: where `selected`
@@ -860,6 +859,8 @@ pub struct DecodeState {
     /// A decoded item's span on the axis, which the graph zooms to as it draws again: a double
     /// click on its box, or the panel's Zoom to it.
     framing: Option<Range<i64>>,
+    /// The menu the reader asked for on a decoded item this frame (`take_menu`).
+    menu: Option<ItemMenu>,
     /// A column a click on a crowded track asked to zoom in on, while it does.
     zoom: Option<Zoom>,
     /// Enter on the plot, while it looks for the decoded item under its tick.
@@ -1138,6 +1139,33 @@ pub struct SelectedItem {
     pub end: Option<i64>,
 }
 
+/// A menu the reader asked for on a decoded item (`DecodeState::take_menu`): the item, and where
+/// they asked, for the menu's corner.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ItemMenu {
+    pub at: Pos2,
+    pub item: SelectedItem,
+}
+
+/// Item `id` of lane `k` as a host is told of it, from its words and its ends on its lane's timeline.
+fn told(
+    r: &Running,
+    (k, id): (usize, ItemId),
+    label: String,
+    start: i64,
+    end: Option<i64>,
+) -> Option<SelectedItem> {
+    let lane = r.lanes.get(k)?;
+    Some(SelectedItem {
+        citation: citation(r.host.name(lane.id), &lane.schema, &id),
+        kind: lane.schema.kind(id.kind)?.name.to_string(),
+        label,
+        start: lane.map.axis_saturating(start),
+        end: end.map(|tick| lane.map.axis_saturating(tick)),
+    })
+}
+
 /// A step looking past the window (`Decode::step`): its planner and what it asked last, which a
 /// `Show` asks while it waits for the decode to settle on the window it set; the item it steps
 /// from and its kind's name; the window it started from; and the window it expects drawn, which
@@ -1185,6 +1213,13 @@ impl DecodeState {
         let opener = self.opener(ui);
         self.dialog.add(opener);
         ui.ctx().request_repaint();
+    }
+
+    /// The menu the reader asked for on a decoded item in the frame just drawn, for the host to
+    /// open: by a right click on its box or its row in the List, or with the List's key for one. The
+    /// item is selected, and the window stays. Given once.
+    pub fn take_menu(&mut self) -> Option<ItemMenu> {
+        self.menu.take()
     }
 
     /// With `on`, the decoder dialog's list of what can be added offers "Load a module…", for a
@@ -1393,6 +1428,7 @@ impl Widget for DecodedGraph<'_> {
             painted,
             cursors,
         } = self;
+        state.menu = None;
         if let Some(window) = state.jump.take() {
             graph.state_mut().window = Window::At(window);
         }
@@ -2062,15 +2098,25 @@ fn track_row(
     if t.clicked() {
         response.request_focus();
     }
+    let held = |id: ItemId| {
+        let summaries = r.summaries_of(k).map(|s| s.items());
+        [Some(src.items), summaries]
+            .into_iter()
+            .flatten()
+            .find_map(|items| Some((items, items.get(&id)?)))
+    };
     if let Some(id) = Track::clicked(&t) {
         state.panel.selected = Some((k, id));
+        state.menu = (t.interact_pointer_pos().filter(|_| t.secondary_clicked()))
+            .zip(held(id))
+            .and_then(|(at, (items, item))| {
+                let label = present::label(&lane.schema, &lane.labels, items, item);
+                let item = told(r, (k, id), label, item.start, item.recorded_end())?;
+                Some(ItemMenu { at, item })
+            });
     }
     // A double click zooms to the item it selected, as Zoom to it does.
-    let doubled = Track::double_clicked(&t).and_then(|id| {
-        let summaries = r.summaries_of(k).map(|s| s.items());
-        (src.items.get(&id)).or_else(|| summaries?.get(&id))
-    });
-    if let Some(item) = doubled {
+    if let Some((_, item)) = Track::double_clicked(&t).and_then(held) {
         let end = item.end.unwrap_or(item.start);
         state.framing = Some(lane.map.axis_saturating(item.start)..lane.map.axis_saturating(end));
         ui.ctx()
@@ -2314,6 +2360,11 @@ fn panel(
     // that allows egui one pass gets it next frame. A row of the List's span may lie outside the
     // window's items, as one of its Find box may, and an item that a link names may be in none of
     // them: its id says where it is.
+    if let Some((at, (label, start, end))) = state.panel.menu.take() {
+        state.menu = (state.panel.selected)
+            .and_then(|on| told(r, on, label, start, end))
+            .map(|item| ItemMenu { at, item });
+    }
     let went = Panel::went(&response);
     let chosen = went.and_then(|(k, id)| {
         let item = (analyses.get(k)?.store.items().get(&id))
@@ -2407,7 +2458,7 @@ fn dialog(
     let Inner {
         phase,
         recipe,
-        started,
+        recorded,
         mine,
         refused,
         ..
@@ -2440,7 +2491,7 @@ fn dialog(
                     record: r.recorded(k),
                     record_said: r.recorded_plainly(k),
                     why_none: why_none_shown(inputs, &r.channels, &shown, |c| r.edges_of(c)),
-                    recorded: r.settings_in_bound(k, started).unwrap_or_default(),
+                    recorded: r.settings_in_bound(k, recorded).unwrap_or_default(),
                 }
             })
             .collect();
@@ -2460,7 +2511,7 @@ fn dialog(
     // The recording's tables in place of the reader's analyses, or the reader's back.
     if let Some(on) = state.dialog.switch.take() {
         let to = match on {
-            true => Some(started.clone()),
+            true => Some(recorded.clone()),
             false => mine.clone(),
         };
         if let Some(to) = to {
@@ -2551,7 +2602,7 @@ impl Decode {
         };
         let mine = g.mine.is_some();
         let can =
-            mine || (!g.started.analyses.is_empty() && r.recipe_differs(&g.started, &g.recipe));
+            mine || (!g.recorded.analyses.is_empty() && r.recipe_differs(&g.recorded, &g.recipe));
         drop(g);
         // What had the focus outside the menu as it opened: kept while the menu shows.
         let opener = state.opener(ui);

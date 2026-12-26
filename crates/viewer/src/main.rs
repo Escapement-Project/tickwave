@@ -3,6 +3,7 @@
 mod annotation_bundle;
 mod annotation_edit;
 mod asked;
+mod browser;
 mod capture;
 mod capture_list;
 mod capture_words;
@@ -21,6 +22,7 @@ mod http;
 mod keys;
 mod left;
 mod lines;
+mod markup;
 mod measurements;
 mod menus;
 mod merge;
@@ -52,6 +54,7 @@ use std::time::SystemTime;
 
 use annotation_edit::{Elsewhere, NOTHING_TO_SAVE};
 use asked::Asking;
+use browser::Served;
 use capture::{Capture, Saves, Stage};
 use capture_list::Pressed as BarPressed;
 use clap::Parser;
@@ -383,6 +386,8 @@ struct App {
     left: Memory,
     /// What a program asking what the viewer shows is told, and the reader of it.
     asking: Asking,
+    /// The files this window has open in the browser, which stop being served as it closes.
+    served: Vec<Served>,
     #[cfg(feature = "figures")]
     figures: Option<figures::Figures>,
 }
@@ -432,6 +437,7 @@ impl App {
             recent,
             left,
             asking: Asking::default(),
+            served: Vec::new(),
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
@@ -564,8 +570,10 @@ impl App {
                 };
                 let http = Http::open(&url, options.clone(), stop, &mut heard)
                     .map_err(|e| Failure::of_http(&e))?;
-                let hand = sidecar.map(|sidecar| sidecar_at(&sidecar, &options));
-                open_at(ctx, Source::Url(Arc::new(http)), hand, left, target)
+                let hand = (sidecar.as_ref()).map(|sidecar| sidecar_at(sidecar, &options));
+                let mut capture = open_at(ctx, Source::Url(Arc::new(http)), hand, left, target)?;
+                capture.sidecar_from(sidecar.filter(|sidecar| is_address(sidecar)));
+                Ok(capture)
             },
         );
         self.opens(place);
@@ -1745,6 +1753,17 @@ impl App {
         }
     }
 
+    /// Lets go of what stopped being served, and says why where the command failed.
+    fn poll_served(&mut self) {
+        self.served.retain_mut(|served| {
+            let ended = served.ended();
+            if let Some(Some(why)) = &ended {
+                self.error = Some(unserved(why));
+            }
+            ended.is_none()
+        });
+    }
+
     fn poll_export(&mut self) {
         let Some((_, saved)) = landed(&mut self.saving, |saving| saving) else {
             return;
@@ -1877,6 +1896,10 @@ impl Drop for App {
     }
 }
 
+fn unserved(why: &dyn std::fmt::Display) -> String {
+    format!("Could not open the recording in the browser: {why}")
+}
+
 /// What `capture` has to save beside itself, and the name it offers: the decoder panel's rows or
 /// lines, or the picture View asked for.
 fn exported(capture: &mut Capture) -> Option<(String, Contents)> {
@@ -1906,6 +1929,7 @@ impl eframe::App for App {
         self.poll_repair(ctx);
         self.poll_unzip(ctx);
         self.poll_save(ctx);
+        self.poll_served();
         self.keep_up(ctx);
         if let Some(capture) = &mut self.capture {
             capture.poll_setup(ctx);
@@ -2099,6 +2123,12 @@ impl eframe::App for App {
         {
             self.save_export(&ctx, frame, name, contents);
         }
+        if let Some(serve) = self.capture.as_mut().and_then(Capture::take_serve) {
+            match serve.start(&ctx) {
+                Ok(served) => self.served.push(served),
+                Err(why) => self.error = Some(unserved(&why)),
+            }
+        }
         if self.dialog.is_none()
             && self.loading.is_none()
             && (self.capture.as_mut()).is_some_and(Capture::take_module_asked)
@@ -2235,6 +2265,7 @@ mod tests {
             recent: Recent::default(),
             left: Memory::default(),
             asking: Asking::default(),
+            served: Vec::new(),
             #[cfg(feature = "figures")]
             figures: None,
         }
@@ -4146,6 +4177,7 @@ mod tests {
 
     mod adding;
     mod asked;
+    mod browser;
     mod carrying;
     mod converting;
     mod deriving;

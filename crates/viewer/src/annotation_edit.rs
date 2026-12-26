@@ -71,12 +71,12 @@ const LIST_ROWS: f32 = 3.0;
 pub enum Editing {
     #[default]
     Idle,
-    /// Reading the sidecar; the decoders' change and the annotation picked meanwhile are taken in
-    /// once it is read.
+    /// Reading the sidecar; the decoders' change and what was asked of the form meanwhile are taken
+    /// in once it is read.
     Loading {
         pending: Pending<Result<Document, String>>,
         recipe: Option<Result<String, String>>,
-        picked: Option<String>,
+        first: Option<First>,
     },
     Ready(Box<Document>),
     Failed(String),
@@ -144,6 +144,21 @@ pub struct Plot {
     pub selection: Option<Range<i64>>,
     /// Cursors A and B.
     pub cursors: [Option<i64>; 2],
+}
+
+/// A note asked for on what the plot or the decoders show: its stretch, where it is drawn, its
+/// channels, none for every one, and its first words.
+pub struct NewNote {
+    pub span: Range<i64>,
+    pub channels: Vec<String>,
+    pub label: String,
+}
+
+/// What the form is to show once the document is read.
+pub enum First {
+    /// The annotation of this id.
+    Pick(String),
+    Note(NewNote),
 }
 
 /// An annotation for the plot to show, as a click on its label shows it.
@@ -299,7 +314,7 @@ impl Editing {
             Ok(pending) => Self::Loading {
                 pending,
                 recipe: None,
-                picked: None,
+                first: None,
             },
             Err(error) => Self::Failed(error.to_string()),
         }
@@ -309,13 +324,15 @@ impl Editing {
     pub fn poll(&mut self, ctx: &egui::Context) -> Option<Landed> {
         if let Self::Loading { pending, .. } = self {
             let read = pending.poll()?;
-            let Self::Loading { recipe, picked, .. } = std::mem::take(self) else {
+            let Self::Loading { recipe, first, .. } = std::mem::take(self) else {
                 unreachable!("loading")
             };
             *self = match read {
                 Ok(Ok(mut doc)) => {
-                    if let Some(id) = picked {
-                        doc.pick_id(&id);
+                    match first {
+                        Some(First::Pick(id)) => doc.pick_id(&id),
+                        Some(First::Note(note)) => doc.note(note),
+                        None => {}
                     }
                     if let Some(recipe) = recipe {
                         doc.take_recipe(ctx, recipe);
@@ -354,7 +371,16 @@ impl Editing {
     pub fn pick_id(&mut self, id: &str) {
         match self {
             Self::Ready(doc) => doc.pick_id(id),
-            Self::Loading { picked, .. } => *picked = Some(id.to_owned()),
+            Self::Loading { first, .. } => *first = Some(First::Pick(id.to_owned())),
+            Self::Idle | Self::Failed(_) => {}
+        }
+    }
+
+    /// The form on a new annotation, as `note` has it.
+    pub fn note(&mut self, note: NewNote) {
+        match self {
+            Self::Ready(doc) => doc.note(note),
+            Self::Loading { first, .. } => *first = Some(First::Note(note)),
             Self::Idle | Self::Failed(_) => {}
         }
     }
@@ -531,6 +557,21 @@ impl Document {
         (Arc::clone(&self.baseline), Arc::clone(&self.header))
     }
 
+    /// The sidecar as last saved, where it is a file of its own rather than in the recording, and
+    /// whether that is on disk at its path.
+    pub fn own_sidecar(&self) -> Option<(&Sidecar, bool)> {
+        match self.home {
+            Home::File { placed } => Some((&*self.baseline, placed)),
+            Home::Recording { .. } => None,
+        }
+    }
+
+    /// Annotation `id` is one the sidecar as last saved doesn't hold.
+    pub fn added(&self, id: &str) -> bool {
+        let holds = |entries: &[Fields]| entries.iter().any(|e| e.id.as_deref() == Some(id));
+        holds(&self.entries) && !holds(&self.saved_entries)
+    }
+
     /// How many notes the hand-written file holds.
     pub fn notes(&self) -> usize {
         self.entries.len()
@@ -594,9 +635,12 @@ impl Document {
 
     /// Why the notes can't be saved elsewhere now, where they can't.
     pub fn uncopied(&self) -> Option<&'static str> {
-        if self.held {
-            Some(HELD)
-        } else if self.pending.is_some() || self.dialog.is_some() {
+        self.held.then_some(HELD).or_else(|| self.occupied())
+    }
+
+    /// Why the form can't be given another note now, where it can't.
+    pub fn occupied(&self) -> Option<&'static str> {
+        if self.pending.is_some() || self.dialog.is_some() {
             Some(UNDER_WAY)
         } else {
             let dirty = self.draft.as_ref().is_some_and(Draft::differs);
@@ -1087,6 +1131,24 @@ impl Document {
         draft.suggest_id(&self.entries);
         draft.opened();
         self.draft = Some(draft);
+    }
+
+    /// The form on a new annotation of `note`'s stretch, words and channels, to add as it is or
+    /// changed.
+    fn note(&mut self, note: NewNote) {
+        let plot = Plot {
+            selection: Some(note.span),
+            cursors: [None; 2],
+        };
+        self.new_draft(None, &plot);
+        let moved = self.moved(&note.channels);
+        if let Some(draft) = &mut self.draft {
+            draft.moved = moved;
+            draft.edited.label = Some(note.label).filter(|l| !l.is_empty());
+            draft.edited.channels = Some(note.channels).filter(|c| !c.is_empty());
+            draft.suggest_id(&self.entries);
+            draft.opened();
+        }
     }
 
     /// The form's change as an edit: a new annotation added, or what changed of the one it shows.

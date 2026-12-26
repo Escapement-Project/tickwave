@@ -440,6 +440,27 @@ fn clicked(h: &Harness<'_, Host>) -> Option<ClickedNote> {
         .and_then(|s| s.clicked_note.clone())
 }
 
+/// A right click on a note says which, in that frame alone, for a menu of the host's: it is neither
+/// shown nor gone to, and the row over it has no menu there.
+#[test]
+fn a_right_click_on_a_note_says_which_and_moves_nothing() {
+    let window = 4 * SECOND..6 * SECOND;
+    let mut h = annotated(&fixture(), FOCUS, window.clone());
+    let at = label_at(&h, "a span").center();
+    right_click(&mut h, at);
+    let shown = drawn(&h);
+    let note = shown.menu_note.expect("a note");
+    assert_eq!(
+        (note.id.as_str(), note.span),
+        ("span", 4_630_000..4_910_000)
+    );
+    assert_eq!((shown.menu_row, clicked(&h)), (None, None));
+    assert_eq!(h.state().state.note, None);
+    h.step();
+    let shown = drawn(&h);
+    assert_eq!((shown.window, shown.menu_note), (window, None));
+}
+
 /// A click on a note's label shows it, as the web view's does: the window a quarter of a span's
 /// length either side of it, or for a point the larger of ten of the closest span the view shows
 /// and a two-thousandth of the recording either side, eased there; the note focused; and the

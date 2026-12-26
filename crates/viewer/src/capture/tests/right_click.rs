@@ -1,0 +1,665 @@
+//! The menu of what is right-clicked, or has the focus as a menu's key is pressed.
+
+use super::*;
+use crate::browser::Way;
+use crate::capture::right_click::On;
+
+/// identify-swd in a window 1600 points wide, inside the transfer of its first read, SWD decoded,
+/// with a note there on SWCLK alone.
+fn decoded() -> (tempfile::TempDir, Scene) {
+    let dir = tempfile::tempdir().unwrap();
+    let sidecar = dir.path().join("swd.annotations.toml");
+    let hand = format!(
+        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{CONTENT}\"\n\n\
+         [[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+         inputs = {{ SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }}\n\n\
+         [[annotation]]\nid = \"ack\"\nstart = 377110000\nend = 377118000\n\
+         channels = [\"SWCLK\"]\nlabel = \"The <ack> & what follows\"\n"
+    );
+    fs::write(&sidecar, hand).unwrap();
+    let recording = fixture("identify-swd.tickwave");
+    let mut scene = Scene::desktop(recording, Some(sidecar), egui::vec2(1600.0, 900.0));
+    scene.state.window = Window::At(377_100_000..377_135_000);
+    scene.catalogued();
+    scene.quiet();
+    (dir, scene)
+}
+
+impl Scene {
+    /// Whole frames until the view and the decode have answered.
+    fn quiet(&mut self) {
+        for _ in 0..3 {
+            self.until("the decode", |s| {
+                !s.viewer.busy() && !(s.decoding.decode.as_ref()).is_some_and(|(d, _)| d.busy())
+            });
+            self.whole(vec![]);
+        }
+    }
+
+    /// The menu that `opens` opens, from the top: its entries' words, each no-break space a space,
+    /// where they are, and whether they're off.
+    fn menu(&mut self, opens: impl FnOnce(&mut Self)) -> Vec<(String, egui::Rect, bool)> {
+        self.whole(vec![]);
+        let was = self.seen().0;
+        opens(self);
+        // The first frame measures it, the next places it.
+        self.whole(vec![]);
+        let nodes = self.seen().0;
+        let area = |m: &egui::Memory| m.area_rect(egui::Id::unique("right click"));
+        let area = self.ctx.memory(area).expect("a menu");
+        let mut menu: Vec<_> = (nodes.into_iter())
+            .filter(|n| n.role != egui::accesskit::Role::TextRun && area.contains_rect(n.rect))
+            .map(|n| (says(&n), n.rect, n.off))
+            .filter(|(w, r, _)| !w.is_empty() && !was.iter().any(|n| says(n) == *w && n.rect == *r))
+            .collect();
+        menu.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+        menu
+    }
+
+    fn right_clicked(&mut self, at: egui::Pos2) -> Vec<(String, egui::Rect, bool)> {
+        self.menu(|s| {
+            for events in testing::right_click(at) {
+                s.whole(events);
+            }
+        })
+    }
+
+    /// The menu of note `id`, as its row in the Annotations list asks for it.
+    fn asked(&mut self, id: &str) -> Vec<(String, egui::Rect, bool)> {
+        let on = On::Note(id.into());
+        self.menu(|s| {
+            s.right_click.ask(egui::pos2(300.0, 300.0), on);
+            s.whole(vec![]);
+        })
+    }
+
+    /// Where the plot's middle is across, and the track of `decoder` down.
+    fn on_track(&mut self, decoder: &str) -> egui::Pos2 {
+        let nodes = self.seen().0;
+        let named = |role, starts: &str| {
+            (nodes.iter())
+                .find(|n| n.role == role && n.label.starts_with(starts))
+                .unwrap_or_else(|| panic!("{starts}"))
+                .rect
+        };
+        let plot = (nodes.iter())
+            .find(|n| n.label.starts_with("Plot."))
+            .unwrap();
+        let name = named(egui::accesskit::Role::Button, decoder);
+        egui::pos2(plot.rect.center().x, name.center().y)
+    }
+
+    /// Where row `name`'s lane is down, and the middle of the plot across.
+    fn on_row(&mut self, name: &str) -> egui::Pos2 {
+        let nodes = self.whole(vec![]);
+        let plot = (nodes.iter())
+            .find(|(l, _)| l.starts_with("Plot."))
+            .unwrap()
+            .1;
+        egui::pos2(
+            plot.center().x,
+            at(&nodes, &format!("Height of {name}")).top() - 6.0,
+        )
+    }
+
+    /// Chooses the entry `label` of the menu open, and what that copied.
+    fn chosen(&mut self, menu: &[(String, egui::Rect, bool)], label: &str) -> Vec<String> {
+        let (_, rect, off) = (menu.iter())
+            .find(|(l, ..)| l == label)
+            .unwrap_or_else(|| panic!("{label} in {menu:?}"));
+        assert!(!off, "{label}");
+        let mut copied = Vec::new();
+        for events in click(rect.center()) {
+            let out = self.whole_output(events);
+            copied.extend(copy_texts(&out));
+            out.drop_without_applying_deltas();
+        }
+        copied
+    }
+
+    /// The form's field `label`, as it stands.
+    fn typed(&mut self, label: &str) -> String {
+        says(field(&self.seen().0, label))
+    }
+}
+
+/// What a control reads: a field what it holds, a button its words.
+fn says(n: &Node) -> String {
+    match n.label.is_empty() || n.role == egui::accesskit::Role::TextInput {
+        true => n.value.clone(),
+        false => n.label.clone(),
+    }
+}
+
+fn words(menu: &[(String, egui::Rect, bool)]) -> Vec<&str> {
+    menu.iter().map(|(l, ..)| l.as_str()).collect()
+}
+
+/// A decoded item's menu, on its track and on its row in the List, copies what its box says and its
+/// citation, whatever the window shows of it.
+#[test]
+fn a_decoded_items_menu_copies_its_value_and_citation() {
+    let (_dir, mut scene) = decoded();
+    let on = scene.on_track("SWD");
+    let menu = scene.right_clicked(on);
+    let value = "Read DP 0x00: OK, 0x6BA02477";
+    let entries = [
+        value,
+        "Copy its value",
+        "Copy its citation",
+        "Note this…",
+        "Copy for a page",
+    ];
+    assert_eq!(words(&menu), entries);
+    assert_eq!(scene.chosen(&menu, "Copy its value"), [value]);
+    let menu = scene.right_clicked(on);
+    let citation = "wire/transfer/377095057";
+    assert_eq!(scene.chosen(&menu, "Copy its citation"), [citation]);
+    let shown = scene.state.window.clone();
+    scene.press("List");
+    let nodes = scene.seen().0;
+    let listed =
+        |n: &&Node| n.role == egui::accesskit::Role::ListBoxOption && n.label.ends_with(value);
+    let row = nodes.iter().find(listed).expect("its row");
+    let menu = scene.right_clicked(row.rect.center());
+    assert_eq!(words(&menu), entries);
+    assert_eq!(scene.chosen(&menu, "Copy its citation"), [citation]);
+    assert_eq!(scene.state.window, shown);
+}
+
+/// Note this… on a decoded item opens Edit, which reads the sidecar first, on a new annotation over
+/// the item, on the channels its decoder reads, with the item's words for its label. Pressed again
+/// with the sidecar read, on a selection: every channel, and no words.
+#[test]
+fn a_note_starts_from_a_decoded_item_or_the_selection() {
+    let (_dir, mut scene) = decoded();
+    let on = scene.on_track("SWD");
+    let menu = scene.right_clicked(on);
+    scene.chosen(&menu, "Note this…");
+    assert!(scene.annotating.editor_open);
+    scene.until("the sidecar read", |s| {
+        s.annotating.editing.document().is_some()
+    });
+    assert_eq!(scene.title(), "New annotation");
+    let form = ["Start", "End", "Label", "Channels", "ID"].map(|f| scene.typed(f));
+    assert_eq!(
+        form,
+        [
+            "377.094557 ms",
+            "377.140560 ms",
+            "Read DP 0x00: OK, 0x6BA02477",
+            "2 channels",
+            "read-dp-0x00-ok-0x6ba02477"
+        ]
+    );
+    scene.press("Add");
+    scene.landed();
+    let text = scene
+        .annotating
+        .editing
+        .document()
+        .unwrap()
+        .text()
+        .to_owned();
+    for line in [
+        "start = \"377.094557 ms\"",
+        "channels = [\"SWCLK\", \"SWDIO\"]",
+        "label = \"Read DP 0x00: OK, 0x6BA02477\"",
+    ] {
+        assert!(text.contains(line), "{line} in {text}");
+    }
+    scene.state.selection = Some(377_120_000..377_130_000);
+    let on = scene.on_row("SWDIO") + egui::vec2(120.0, 0.0);
+    let menu = scene.right_clicked(on);
+    scene.chosen(&menu, "Note this…");
+    let form = ["Start", "End", "Label", "ID"].map(|f| scene.typed(f));
+    assert_eq!(form, ["377.120000 ms", "377.130000 ms", "", "annotation"]);
+}
+
+/// The form with something typed in it keeps it: Note this… is off, and says what to do first. As
+/// Note this… left it, there is nothing to keep.
+#[test]
+fn no_note_starts_over_a_form_with_changes() {
+    let (_dir, mut scene) = decoded();
+    let on = scene.on_track("SWD");
+    let menu = scene.right_clicked(on);
+    scene.chosen(&menu, "Note this…");
+    scene.until("the sidecar read", |s| {
+        s.annotating.editing.document().is_some()
+    });
+    let off = |scene: &mut Scene| {
+        let on = scene.on_track("SWD");
+        let menu = scene.right_clicked(on);
+        let note = menu.iter().find(|(l, ..)| l == "Note this…").unwrap().2;
+        scene.whole(vec![pressed(egui::Key::Escape)]);
+        note
+    };
+    assert!(!off(&mut scene), "as it opened");
+    scene.retype("Label", "typed");
+    assert!(off(&mut scene));
+    let why = scene.annotating.editing.document().unwrap().occupied();
+    assert_eq!(
+        why,
+        Some("The form in Edit has changes: press its Add or Apply first")
+    );
+    assert_eq!(scene.typed("Label"), "typed");
+}
+
+/// Inside the selection a right click has its menu, then the row's under it by the channel's name;
+/// off it, the row's alone. On a note in it, the note's.
+#[test]
+fn the_nearest_of_note_selection_and_row_has_the_menu() {
+    let (_dir, mut scene) = decoded();
+    let on = scene.on_row("SWDIO");
+    assert_eq!(words(&scene.right_clicked(on)), ["SWDIO", "Hide"]);
+    scene.whole(vec![pressed(egui::Key::Escape)]);
+    scene.state.selection = Some(377_105_000..377_130_000);
+    let menu = scene.right_clicked(on);
+    assert_eq!(
+        words(&menu),
+        [
+            "Selection, 25.000 µs",
+            "Zoom to it",
+            "Note this…",
+            "Copy for a page",
+            "Open in the browser",
+            "SWDIO",
+            "Hide"
+        ]
+    );
+    scene.whole(vec![pressed(egui::Key::Escape)]);
+    // The middle is at 377.1175 ms.
+    scene.state.selection = Some(377_120_000..377_130_000);
+    let menu = scene.right_clicked(on);
+    assert_eq!(words(&menu), ["SWDIO", "Hide"]);
+    scene.whole(vec![pressed(egui::Key::Escape)]);
+    scene.state.selection = Some(377_105_000..377_130_000);
+    let out = scene.whole_output(vec![]);
+    let note = text_at(&out, "The <ack>");
+    out.drop_without_applying_deltas();
+    let menu = scene.right_clicked(note.expect("the note drawn"));
+    assert_eq!(
+        words(&menu),
+        [
+            "The <ack> & what follows",
+            "Edit…",
+            "Copy its id",
+            "Copy for a page"
+        ]
+    );
+    scene.whole(vec![pressed(egui::Key::Escape)]);
+    let menu = scene.right_clicked(on);
+    scene.chosen(&menu, "Zoom to it");
+    let zoomed = Window::At(377_105_000 - 6_250..377_130_000 + 6_250);
+    assert_eq!(scene.state.window, zoomed);
+    let menu = scene.right_clicked(on);
+    scene.chosen(&menu, "Hide");
+    assert!(
+        !scene
+            .lanes
+            .iter()
+            .any(|&c| scene.channels[c].name == "SWDIO")
+    );
+}
+
+/// A note's menu in the Annotations list, by a right click and by either key of a menu, copies its
+/// id and opens Edit on it. Neither picks it nor moves the window.
+#[test]
+fn a_notes_menu_opens_from_the_list_by_a_click_or_a_key() {
+    let (_dir, mut scene) = decoded();
+    scene.press("Annotations");
+    let shown = scene.state.window.clone();
+    let row = |s: &mut Scene| {
+        let nodes = s.seen().0;
+        let listed = |n: &&Node| n.label == "The <ack> & what follows";
+        let row = nodes
+            .iter()
+            .filter(listed)
+            .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        row.expect("its row").rect
+    };
+    let on = row(&mut scene);
+    let menu = scene.right_clicked(on.center());
+    let entries = [
+        "The <ack> & what follows",
+        "Edit…",
+        "Copy its id",
+        "Copy for a page",
+    ];
+    assert_eq!(words(&menu), entries);
+    assert_eq!(scene.chosen(&menu, "Copy its id"), ["ack"]);
+    let mut focused = false;
+    for _ in 0..60 {
+        scene.whole(vec![pressed(egui::Key::Tab)]);
+        focused = (scene.seen().0.iter()).any(|n| n.focused && n.rect == on);
+        if focused {
+            break;
+        }
+    }
+    assert!(focused, "Tab goes to the row");
+    let shift = egui::Modifiers::SHIFT;
+    for key in [
+        pressed(egui::Key::Menu),
+        pressed_with(egui::Key::F10, shift),
+    ] {
+        let menu = scene.menu(|s| {
+            s.whole(vec![key.clone()]);
+        });
+        assert_eq!(words(&menu), entries);
+        // Beside its row, or over it where the window ends under it.
+        let (top, bottom) = (menu[0].1.top(), menu.last().unwrap().1.bottom());
+        assert!(
+            top < on.bottom() + 12.0 && bottom > on.top(),
+            "{menu:?} {on:?}"
+        );
+        let at = |s: &mut Scene| s.seen().0.into_iter().find(|n| n.focused).map(|n| n.label);
+        assert_eq!(at(&mut scene).as_deref(), Some("Edit…"));
+        // The same key shuts it, and the row has the focus again.
+        scene.whole(vec![key]);
+        scene.whole(vec![]);
+        assert_eq!(at(&mut scene).as_deref(), Some("The <ack> & what follows"));
+    }
+    assert_eq!((&scene.state.window, &scene.state.note), (&shown, &None));
+    let menu = scene.right_clicked(on.center());
+    scene.chosen(&menu, "Edit…");
+    scene.until("the sidecar read", |s| {
+        s.annotating.editing.document().is_some()
+    });
+    assert_eq!(
+        (scene.title().as_str(), scene.typed("ID").as_str()),
+        ("ack", "ack")
+    );
+}
+
+/// Copy for a page gives the note, and the item, with the sidecar's name and the words escaped. What
+/// the sidecar doesn't hold as saved, a note added or a decoder set otherwise, a page wouldn't have:
+/// it's off, until it is saved.
+#[test]
+fn a_page_is_given_what_is_saved() {
+    let (_dir, mut scene) = decoded();
+    let page = "Copy for a page";
+    let item = |s: &mut Scene| {
+        let on = s.on_track("SWD");
+        s.right_clicked(on)
+    };
+    let off = |s: &mut Scene, menu: Vec<(String, egui::Rect, bool)>| {
+        s.whole(vec![pressed(egui::Key::Escape)]);
+        menu.iter().find(|(l, ..)| l == page).unwrap().2
+    };
+    let files = r#"src="identify-swd.tickwave" annotations="swd.annotations.toml""#;
+    let read = format!(
+        "<tickwave-ref {files} annotation=\"wire/transfer/377095057\">\
+         Read DP 0x00: OK, 0x6BA02477</tickwave-ref>"
+    );
+    let menu = item(&mut scene);
+    assert_eq!(scene.chosen(&menu, page), [read.as_str()]);
+    let menu = scene.asked("ack");
+    let note = format!(
+        "<tickwave-ref {files} annotation=\"ack\">The &lt;ack&gt; &amp; what follows</tickwave-ref>"
+    );
+    assert_eq!(scene.chosen(&menu, page), [note]);
+    // A stretch, with the rows shown.
+    let lanes = std::mem::replace(&mut scene.lanes, vec![1]);
+    scene.quiet();
+    let on = scene.on_row("SWDIO");
+    scene.state.selection = Some(377_105_000..377_130_000);
+    let menu = scene.right_clicked(on);
+    let view = format!(
+        "<tickwave-view {files} window=\"377105000 377130000\" channels=\"SWDIO\"></tickwave-view>"
+    );
+    assert_eq!(scene.chosen(&menu, page), [view]);
+    (scene.lanes, scene.state.selection) = (lanes, None);
+    scene.quiet();
+
+    let menu = item(&mut scene);
+    scene.chosen(&menu, "Note this…");
+    scene.until("the sidecar read", |s| {
+        s.annotating.editing.document().is_some()
+    });
+    scene.press("Add");
+    scene.landed();
+    let added = "read-dp-0x00-ok-0x6ba02477";
+    scene.quiet();
+    let menu = scene.asked(added);
+    assert!(off(&mut scene, menu), "added");
+    let menu = scene.asked("ack");
+    assert!(!off(&mut scene, menu), "as it was saved");
+    let save = |s: &mut Scene| {
+        s.press("Save");
+        s.until("the save", |s| !s.unsaved());
+    };
+    save(&mut scene);
+    let menu = scene.asked(added);
+    assert!(!off(&mut scene, menu), "saved");
+
+    scene.annotating.editor_open = false;
+    scene.press("SWD");
+    scene.heard_until("the dialog", |said| {
+        said.iter().any(|l| l == "Turnaround cycles")
+    });
+    scene.retype("Turnaround cycles", "2");
+    scene.press("Save");
+    scene.until("the change", |s| {
+        s.decoding.running() != s.decoding.saved_recipe()
+    });
+    scene.quiet();
+    let menu = item(&mut scene);
+    assert!(off(&mut scene, menu), "set otherwise");
+    scene.annotating.editor_open = true;
+    save(&mut scene);
+    let menu = item(&mut scene);
+    assert!(!off(&mut scene, menu), "saved");
+}
+
+/// Notes in the recording leave a page no sidecar to name, the editor open or not.
+#[test]
+fn a_page_is_given_no_sidecar_for_notes_in_the_recording() {
+    if !generated("overlaid.bundle.tickwave") {
+        return;
+    }
+    let bundle = fixture("overlaid.bundle.tickwave");
+    let mut scene = Scene::desktop(bundle, None, egui::vec2(1600.0, 900.0));
+    scene.catalogued();
+    let markup = "<tickwave-ref src=\"overlaid.bundle.tickwave\" annotation=\"load-on\">\
+                  The load is on</tickwave-ref>";
+    for _ in 0..2 {
+        let menu = scene.asked("load-on");
+        assert_eq!(scene.chosen(&menu, "Copy for a page"), [markup]);
+        scene.edit();
+    }
+}
+
+/// Open in the browser has `tickwave open` serve the file with the sidecar on disk, at the window
+/// shown and the item selected. A page has the sidecar as saved: where that isn't what the plot
+/// shows, the entry says so, and an item its decoders wouldn't give is left out.
+#[test]
+fn the_browser_is_given_the_file_and_what_is_shown() {
+    let (dir, mut scene) = decoded();
+    let command = dir.path().join("tickwave");
+    testing::COMMAND.set(Some(command.clone()));
+    let open = "Open in the browser";
+    let lane = scene.on_row("SWDIO");
+    let track = scene.on_track("SWD");
+    let hint = "The page won't have the changes you haven't saved to a file";
+    // What it starts, and whether it says the page is without the changes.
+    let started = |s: &mut Scene| {
+        s.state.selection = Some(377_105_000..377_130_000);
+        let menu = s.right_clicked(lane);
+        let (_, rect, off) = *menu.iter().find(|(l, ..)| l == open).unwrap();
+        assert!(!off);
+        s.whole(vec![egui::Event::PointerMoved(rect.center())]);
+        let mut hinted = false;
+        for _ in 0..90 {
+            hinted |= heard(&s.whole(vec![])).iter().any(|l| l == hint);
+        }
+        s.chosen(&menu, open);
+        let serve = s.take_serve().expect("asked for");
+        assert_eq!(serve.command, command);
+        assert!(s.take_serve().is_none(), "once");
+        let args = serve.args.iter().map(|a| a.to_str().unwrap().to_owned());
+        (args.collect::<Vec<_>>(), hinted)
+    };
+    let sidecar = format!(
+        "--sidecar={}",
+        dir.path().join("swd.annotations.toml").display()
+    );
+    let recording = fixture("identify-swd.tickwave");
+    let recording = recording.to_str().unwrap();
+    let window = "--window=377100000..377135000";
+    let args = |given: &[&str]| -> Vec<String> {
+        let ends = [&["open"], given, &[window, "--", recording]].concat();
+        ends.into_iter().map(str::to_owned).collect()
+    };
+    assert_eq!(started(&mut scene), (args(&[&sidecar]), false));
+    // A click selects the item.
+    scene.click(track);
+    let item = "--at=wire/transfer/377095057";
+    assert_eq!(started(&mut scene), (args(&[&sidecar, item]), false));
+
+    let menu = scene.right_clicked(track);
+    scene.chosen(&menu, "Note this…");
+    scene.until("the sidecar read", |s| {
+        s.annotating.editing.document().is_some()
+    });
+    scene.press("Add");
+    scene.landed();
+    scene.annotating.editor_open = false;
+    scene.quiet();
+    assert_eq!(
+        started(&mut scene),
+        (args(&[&sidecar, item]), true),
+        "a note"
+    );
+    scene.annotating.editor_open = true;
+    scene.press("Save");
+    scene.until("the save", |s| !s.unsaved());
+    scene.annotating.editor_open = false;
+    scene.quiet();
+    assert_eq!(
+        started(&mut scene),
+        (args(&[&sidecar, item]), false),
+        "saved"
+    );
+
+    scene.press("SWD");
+    scene.heard_until("the dialog", |said| {
+        said.iter().any(|l| l == "Turnaround cycles")
+    });
+    scene.retype("Turnaround cycles", "2");
+    scene.press("Save");
+    scene.until("the change", |s| {
+        s.decoding.running() != s.decoding.saved_recipe()
+    });
+    scene.quiet();
+    scene.click(track);
+    assert!((scene.decoding.decode.as_ref()).is_some_and(|(d, state)| d.cited(state).is_some()));
+    assert_eq!(started(&mut scene), (args(&[&sidecar]), true), "a decoder");
+}
+
+/// A sidecar that isn't on this disk, as one out of a zip, is none of `tickwave open`'s.
+#[test]
+fn the_browser_is_given_no_sidecar_that_is_not_on_disk() {
+    let (_dir, mut scene) = decoded();
+    testing::COMMAND.set(Some("tickwave".into()));
+    scene.annotating.placed = false;
+    let track = scene.on_track("SWD");
+    scene.click(track);
+    let to = scene.to_browser().unwrap();
+    let Way::Command(serve) = to.way else {
+        panic!("a file");
+    };
+    let words = |arg: &std::ffi::OsString| arg.to_str().unwrap().to_owned();
+    let options: Vec<_> = serve
+        .args
+        .iter()
+        .map(words)
+        .filter(|a| a.starts_with("--"))
+        .collect();
+    assert_eq!(options, ["--window=377100000..377135000", "--"]);
+    assert!(to.without.is_some());
+}
+
+/// Without the command, and for a recording in a zip, the browser is off, and the entry says why.
+#[test]
+fn the_browser_is_off_where_nothing_opens_there() {
+    let (dir, mut scene) = decoded();
+    let on = scene.on_row("SWDIO");
+    let off = |s: &mut Scene, why: &str| {
+        s.state.selection = Some(377_105_000..377_130_000);
+        let menu = s.right_clicked(on);
+        let (_, rect, off) = *(menu.iter())
+            .find(|(l, ..)| l == "Open in the browser")
+            .unwrap();
+        assert!(off, "{why}");
+        s.whole(vec![egui::Event::PointerMoved(rect.center())]);
+        s.heard_until(why, |said| said.iter().any(|l| l == why));
+        s.whole(vec![pressed(egui::Key::Escape)]);
+    };
+    off(
+        &mut scene,
+        "A file opens in the browser by the tickwave command, which isn't beside this app or on \
+         your PATH",
+    );
+    testing::COMMAND.set(Some("tickwave".into()));
+    let zip = testing::fixtures().join("zip/stored.zip");
+    let items = crate::source::unzip(&zip, dir.path()).unwrap();
+    scene.source = (items.iter().find_map(crate::source::Item::source)).unwrap();
+    off(
+        &mut scene,
+        "Take the recording out of its zip first, to open it in the browser",
+    );
+}
+
+/// The arrows go into a menu a right click opened, whatever had the focus: the plot, which they
+/// pan and zoom, stays where it is, and has the focus again once the menu is shut.
+#[test]
+fn the_arrows_go_into_the_menu_and_leave_the_plot() {
+    let mut scene = Scene::desktop(
+        fixture("identify-swd.tickwave"),
+        None,
+        egui::vec2(1600.0, 900.0),
+    );
+    scene.state.window = Window::At(377_100_000..377_135_000);
+    scene.quiet();
+    let on = scene.on_row("SWDIO");
+    scene.click(on);
+    let at = |s: &mut Scene| s.seen().0.into_iter().find(|n| n.focused).map(|n| n.label);
+    assert!(at(&mut scene).is_some_and(|l| l.starts_with("Plot.")));
+    let shown = scene.state.window.clone();
+    scene.right_clicked(on);
+    scene.whole(vec![pressed(egui::Key::ArrowDown)]);
+    scene.whole(vec![]);
+    assert_eq!(at(&mut scene).as_deref(), Some("Hide"));
+    assert_eq!(scene.state.window, shown);
+    scene.whole(vec![pressed(egui::Key::Escape)]);
+    scene.whole(vec![]);
+    assert!(at(&mut scene).is_some_and(|l| l.starts_with("Plot.")));
+}
+
+/// The channels a decoder of another's items reads are those the first reads, once each.
+#[test]
+fn a_decoder_of_items_reads_the_channels_under_them() {
+    use escapement_tickwave_decode::recipe::{Analysis, Input};
+    let analysis = |id: &str, inputs: Vec<Input>| Analysis {
+        id: id.into(),
+        decoder: "any".into(),
+        version: 1,
+        label: None,
+        inputs: inputs.into_iter().map(|i| ("in".to_owned(), i)).collect(),
+        settings: vec![],
+    };
+    let channel = |name: &str| Input::Channel(name.into());
+    let of = |id: &str| Input::Analysis(id.into());
+    let recipe = Recipe {
+        analyses: vec![
+            analysis("wire", vec![channel("CLK"), channel("IO")]),
+            analysis("dap", vec![of("wire"), channel("RESET"), channel("IO")]),
+            analysis("round", vec![of("round"), channel("X")]),
+        ],
+    };
+    let read = |id| crate::capture::right_click::read_by(&recipe, id);
+    assert_eq!(read("wire"), ["CLK", "IO"]);
+    assert_eq!(read("dap"), ["RESET", "IO", "CLK"]);
+    assert_eq!(read("round"), ["X"]);
+    assert!(read("none").is_empty());
+}

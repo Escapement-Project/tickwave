@@ -1015,6 +1015,8 @@ pub struct Shown {
     pub persistence: Option<Folded>,
     /// The note clicked in the lane of notes in that frame, which the graph shows.
     pub clicked_note: Option<ClickedNote>,
+    /// The note clicked with the secondary button in that frame, for a menu of the host's.
+    pub menu_note: Option<ClickedNote>,
     /// The channels of the row clicked with the secondary button in that frame, on its name, its
     /// scale or its plot, for a menu of the host's: one, or an overlaid row's in its order.
     pub menu_row: Option<Vec<usize>>,
@@ -1064,6 +1066,7 @@ impl Shown {
             cursor_span: None,
             scales: Vec::new(),
             clicked_note: None,
+            menu_note: None,
             menu_row: None,
             shape_change: None,
             last_trim: None,
@@ -3079,9 +3082,13 @@ impl Widget for Graph<'_> {
             };
             lane.lay_out(ui, self.palette, &view)
         });
-        let clicked_note = (notes.as_ref().zip(response.interact_pointer_pos()))
-            .filter(|_| response.clicked_by(PointerButton::Primary))
-            .and_then(|(lane, p)| lane.at(p).and_then(|i| lane.clicked(i)));
+        let note_under = |button| {
+            (notes.as_ref().zip(response.interact_pointer_pos()))
+                .filter(|_| response.clicked_by(button))
+                .and_then(|(lane, p)| lane.at(p).and_then(|i| lane.clicked(i)))
+        };
+        let menu_note = note_under(PointerButton::Secondary);
+        let clicked_note = note_under(PointerButton::Primary);
         if let Some(c) = &clicked_note {
             self.show_note(c, &view, extent.as_ref(), &mut memory, time);
         }
@@ -3347,6 +3354,7 @@ impl Widget for Graph<'_> {
                 .map(|(_, s)| s.rect)
                 .collect(),
             clicked_note,
+            menu_note,
             menu_row,
             shape_change,
             last_trim: memory.last_trim.as_ref().map(|t| t.channel),

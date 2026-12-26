@@ -991,6 +991,21 @@ pub fn button<S>(h: &mut Harness<'_, S>, pos: Pos2, pressed: bool) {
     h.step();
 }
 
+/// A right click at `at`: the frame of its release is the last drawn.
+pub fn right_click<S>(h: &mut Harness<'_, S>, at: Pos2) {
+    h.event(egui::Event::PointerMoved(at));
+    h.step();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        h.step();
+    }
+}
+
 /// Drags from `from` by `by` in `steps` frames, letting queries run between them, calling
 /// `during` before the button is released.
 pub fn drag_with<'a, S>(

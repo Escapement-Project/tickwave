@@ -363,6 +363,13 @@ impl Navigation {
         let catalog = self.catalog()?;
         Some(catalog.entries.get(self.selected?)?.id.clone())
     }
+
+    /// What the list calls annotation `id`.
+    pub fn title(&self, id: &str) -> Option<&str> {
+        let entry = (self.catalog()?.entries.iter()).find(|e| e.id == id)?;
+        Some(entry.title())
+    }
+
     pub fn load(&mut self, ctx: &egui::Context, viewer: Arc<Viewer>) {
         if !matches!(self.list, List::Idle) {
             return;
@@ -629,7 +636,7 @@ impl Navigation {
         let List::Ready(catalog) = &self.list else {
             return None;
         };
-        let mut pick = None;
+        let (mut pick, mut menu) = (None, None);
         if self.matching.is_empty() {
             ui.label("No matching annotations.");
         }
@@ -667,17 +674,28 @@ impl Navigation {
                         button = button.right_text("Decoder inactive");
                     }
                 }
-                if ui
+                let row = ui
                     .add_sized([ui.available_width(), height], button)
-                    .on_hover_text(hover)
-                    .clicked()
-                {
+                    .on_hover_text(hover);
+                if row.clicked() {
                     pick = Some(index);
+                }
+                let at = match row.secondary_clicked() {
+                    true => row.interact_pointer_pos(),
+                    false => (row.has_focus()
+                        && !keys::APP.taken(ui.ctx(), keys::ANNOTATIONS).is_empty())
+                    .then(|| row.rect.left_bottom()),
+                };
+                if let Some(at) = at {
+                    let id = entry.id.clone();
+                    menu = Some(DestinationRequest::Menu { id, at });
                 }
             }
             rows
         });
-        let index = pick?;
+        let Some(index) = pick else {
+            return menu;
+        };
         let destination = catalog.entries[index].destination();
         let row = self
             .matching
@@ -720,6 +738,11 @@ pub struct Marks {
 pub enum DestinationRequest {
     Id(String),
     Destination(Destination),
+    /// A menu on the annotation `id`, its corner at `at`.
+    Menu {
+        id: String,
+        at: egui::Pos2,
+    },
 }
 
 #[cfg(test)]

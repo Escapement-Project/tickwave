@@ -1,0 +1,79 @@
+{
+  "about": "What Copy for a page puts on the clipboard, by the recording's file name, its sidecar's where that is a file of its own, and what is shown: a note or a decoded item, by what it is cited by and the phrase; or a stretch, in ticks, with the rows shown. The native viewer writes each row's markup, and web/e2e/markup.spec.ts puts it in a page and opens it. README.md here gives a row's layout.",
+  "tests": [
+    {
+      "name": "a reference with the recording and its sidecar beside the page",
+      "rows": [
+        {
+          "fn": "reference",
+          "args": {
+            "recording": "identify-swd.tickwave",
+            "sidecar": "roles.annotations.toml",
+            "cited": "read-request-turnaround",
+            "words": "the turnaround"
+          },
+          "expect": "<tickwave-ref src=\"identify-swd.tickwave\" annotations=\"roles.annotations.toml\" annotation=\"read-request-turnaround\">the turnaround</tickwave-ref>"
+        },
+        {
+          "fn": "reference",
+          "args": {
+            "recording": "identify-swd.tickwave",
+            "sidecar": "persistence.annotations.toml",
+            "cited": "swd/transfer/377095057",
+            "words": "Read DP 0x00: OK, 0x6BA02477"
+          },
+          "expect": "<tickwave-ref src=\"identify-swd.tickwave\" annotations=\"persistence.annotations.toml\" annotation=\"swd/transfer/377095057\">Read DP 0x00: OK, 0x6BA02477</tickwave-ref>",
+          "note": "a decoded item, by its citation"
+        },
+        {
+          "fn": "reference",
+          "args": { "recording": "overlaid.bundle.tickwave", "cited": "load-on", "words": "The load is on" },
+          "expect": "<tickwave-ref src=\"overlaid.bundle.tickwave\" annotation=\"load-on\">The load is on</tickwave-ref>",
+          "note": "the notes in the recording: no sidecar to name"
+        },
+        {
+          "fn": "reference",
+          "args": {
+            "recording": "Read #2: 100%?.tickwave",
+            "sidecar": "R&D \"notes\".annotations.toml",
+            "cited": "a\"b<c>&amp;",
+            "words": "<b>R&D</b> &lt; \"1\""
+          },
+          "expect": "<tickwave-ref src=\"Read%20%232%3A%20100%25%3F.tickwave\" annotations=\"R%26D%20%22notes%22.annotations.toml\" annotation=\"a&quot;b&lt;c&gt;&amp;amp;\">&lt;b&gt;R&amp;D&lt;/b&gt; &amp;lt; &quot;1&quot;</tickwave-ref>",
+          "note": "names with characters an address and HTML each read otherwise"
+        }
+      ]
+    },
+    {
+      "name": "a view of the recording over a stretch",
+      "rows": [
+        {
+          "fn": "view",
+          "args": {
+            "recording": "identify-swd.tickwave",
+            "sidecar": "roles.annotations.toml",
+            "window": [377105000, 377130000],
+            "channels": ["SWDIO", "SWCLK"]
+          },
+          "expect": "<tickwave-view src=\"identify-swd.tickwave\" annotations=\"roles.annotations.toml\" window=\"377105000 377130000\" channels=\"SWDIO SWCLK\"></tickwave-view>"
+        },
+        {
+          "fn": "view",
+          "args": { "recording": "overlaid.bundle.tickwave", "window": [1000, 9000], "channels": ["I"] },
+          "expect": "<tickwave-view src=\"overlaid.bundle.tickwave\" window=\"1000 9000\" channels=\"I\"></tickwave-view>",
+          "note": "one row of several"
+        },
+        {
+          "fn": "view",
+          "args": {
+            "recording": "identify-swd.tickwave",
+            "window": [377105000, 377130000],
+            "channels": ["SWCLK", "I (\"verge\")", "R&D"]
+          },
+          "expect": "<tickwave-view src=\"identify-swd.tickwave\" window=\"377105000 377130000\" channels=\"[&quot;SWCLK&quot;,&quot;I (\\&quot;verge\\&quot;)&quot;,&quot;R&amp;D&quot;]\"></tickwave-view>",
+          "note": "a name with a space in it: a JSON list, escaped. This recording has only the first"
+        }
+      ]
+    }
+  ]
+}

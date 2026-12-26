@@ -17,7 +17,7 @@ use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
 use super::*;
-use crate::keys::{ANYWHERE, APP, HELP, SEARCH, TIME};
+use crate::keys::{ANNOTATIONS, ANYWHERE, APP, HELP, SEARCH, TIME};
 
 /// The app with one place's keys to try, the focus there.
 struct Scene {
@@ -419,6 +419,12 @@ fn scene(place: Place, press: Press) -> Scene {
             let mut scene = swd();
             scene.click(a(Role::Button, "Annotations"));
             scene.at(any("Search or enter an ID"))
+        }
+        ANNOTATIONS => {
+            let sidecar = crate::testing::fixture("persistence.annotations.toml");
+            let mut scene = Scene::recording("identify-swd.tickwave", Some(sidecar));
+            scene.click(a(Role::Button, "Annotations"));
+            scene.at(a(Role::Button, "Hand-written"))
         }
         place => panic!("no scene for {place:?}: a key is given there, so it needs one"),
     }

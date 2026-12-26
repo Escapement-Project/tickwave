@@ -12,6 +12,7 @@ import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, besi
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
 import { NOTHING_HERE, RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
+import { linkQuery, stretch, type Linked } from "./link.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, opening, windowIn, type Kept, type Note, type Opening, type Saved } from "./carry.ts";
@@ -297,26 +298,21 @@ function openPage(): void {
   /** A recording opened by its address: what the page's address and its link to share name, but
    * for the persistence view, which `relink` adds as the view shows it. Null for files from this
    * computer. */
-  let linked: URLSearchParams | null = null;
+  let linked: Linked | null = null;
   /** The window the view opened at by itself, which its address needn't name. */
   let stood: { start: number; end: number } | null = null;
-  const address = () => {
-    const q = new URLSearchParams(linked!);
-    const shown = here.querySelector("tickwave-view")?.getAttribute("persistence");
-    if (shown) q.set("persistence", shown);
-    return q;
-  };
+  const address = (): Linked => ({ ...linked!, persistence: here.querySelector("tickwave-view")?.getAttribute("persistence") });
   const relink = () => {
     if (!linked) return;
-    history.replaceState(null, "", `?${address()}${local ? "&local" : ""}`);
+    history.replaceState(null, "", `?${linkQuery(address())}${local ? "&local" : ""}`);
     shareLink();
   };
   /** Share's link: the page's address over the stretch the view shows now. */
   function shareLink(): void {
     if (!linked) return;
-    const q = address();
     const at = here.querySelector<TickwaveView>("tickwave-view")?.window;
-    if (at && stood && (at.start !== stood.start || at.end !== stood.end)) q.set("window", `${Math.round(at.start)} ${Math.round(at.end)}`);
+    const moved = at && stood && (at.start !== stood.start || at.end !== stood.end);
+    const q = linkQuery({ ...address(), ...(moved && { window: stretch(at) }) });
     const href = new URL(`?${q}${local ? "&local" : ""}`, location.href).href;
     share.replaceChildren("A link to this view: ", Object.assign(document.createElement("a"), { href, textContent: href }));
   }
@@ -454,7 +450,7 @@ function openPage(): void {
         },
         { once: true },
       );
-    linked = link ? new URLSearchParams({ src, ...(annotations && { annotations }), ...(at && { annotation: at }), ...(span && { window: span }), ...(saveTo && { save: saveTo }) }) : null;
+    linked = link ? { src, annotations, annotation: at, window: span, save: saveTo } : null;
     if (link) relink();
     else {
       history.replaceState(null, "", location.pathname);

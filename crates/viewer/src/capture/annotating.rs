@@ -81,6 +81,8 @@ pub(super) struct Annotating {
     /// The sidecar is a file on disk, or would be beside a local recording. Otherwise the editor's
     /// first Save asks where.
     pub(super) placed: bool,
+    /// The address a sidecar was read at as the capture opened, and what it had there.
+    pub(super) address: Option<(String, Option<Arc<Sidecar>>)>,
     /// The sidecar's problems: the capture is shown with the rest of it, or where none of it is this
     /// recording's to show, without it (`sidecar` is then None).
     pub(super) problems: Option<SidecarProblems>,
@@ -106,11 +108,21 @@ impl Annotating {
         Self {
             sidecar: sidecar.clone(),
             placed,
+            address: None,
             problems,
             measure: Default::default(),
             editor_open: false,
             editing: Editing::Idle,
             viewed: Arc::new(Mutex::new(sidecar)),
+        }
+    }
+
+    /// The sidecar as saved, where it is a file of its own rather than in the recording, and
+    /// whether that is on disk at its path.
+    pub(super) fn own_sidecar(&self) -> Option<(&Sidecar, bool)> {
+        match self.editing.document() {
+            Some(document) => document.own_sidecar(),
+            None => self.sidecar.as_deref().map(|s| (s, self.placed)),
         }
     }
 

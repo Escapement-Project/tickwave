@@ -300,7 +300,8 @@ impl<'a> Track<'a> {
         self
     }
 
-    /// The item a click on the track with `response` landed on this frame, if one did.
+    /// The item a click on the track with `response` landed on this frame, if one did, with the
+    /// secondary button too.
     pub fn clicked(response: &Response) -> Option<Id> {
         response
             .ctx
@@ -374,8 +375,7 @@ impl Widget for Track<'_> {
         // Clicks, not the focus: the plot is the Tab stop for its tracks.
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::CLICK);
-        let click = response
-            .clicked()
+        let click = (response.clicked() || response.secondary_clicked())
             .then(|| response.interact_pointer_pos())
             .flatten();
         let double = response.double_clicked();
@@ -506,7 +506,7 @@ impl Widget for Track<'_> {
                 ui.ctx().set_cursor_icon(CursorIcon::ZoomIn);
             }
             if let Some((a, b)) = click
-                .filter(|_| clicked.is_none())
+                .filter(|_| clicked.is_none() && response.clicked())
                 .and_then(|c| column(c.x))
             {
                 zoomed = Some(((a + b) / 2.0) as i64);

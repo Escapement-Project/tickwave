@@ -4,7 +4,7 @@ mod decoding;
 mod folding;
 mod left;
 mod navigating;
-mod row_menu;
+mod right_click;
 mod showing;
 mod stage;
 
@@ -34,6 +34,7 @@ use self::decoding::Decoding;
 use self::folding::Folding;
 use self::left::Stored;
 use self::navigating::Navigating;
+use self::right_click::RightClick;
 pub use self::showing::Showing;
 pub use self::stage::Stage;
 use crate::annotation_edit::{self, Document, EDITOR_WIDTH, Editing, Elsewhere, Landed};
@@ -102,8 +103,7 @@ pub struct Capture {
     /// The height the view took last frame beside the Measurements panel, with the plot's rows at
     /// their least.
     plot_least: f32,
-    /// The channels of the row the menu is open on, or was last.
-    menu_row: Vec<usize>,
+    right_click: RightClick,
     timebase: Ratio,
     cursor_step: Ratio,
     /// Each channel's reading step: the ticks one tick of its source spans.
@@ -388,7 +388,7 @@ impl Capture {
             typing: None,
             measurements: Measurements::default(),
             plot_least: 0.0,
-            menu_row: Vec::new(),
+            right_click: RightClick::default(),
             timebase,
             cursor_step,
             steps,
@@ -602,6 +602,11 @@ impl Capture {
         }
     }
 
+    /// The sidecar it opened with was read at `address`, where it was read at one.
+    pub fn sidecar_from(&mut self, address: Option<String>) {
+        self.annotating.address = address.map(|url| (url, self.annotating.sidecar.clone()));
+    }
+
     /// The document has changes not saved, or the shaped capture isn't saved as it stands.
     pub fn unsaved(&self) -> bool {
         self.editing_changed() || self.capture_changed()
@@ -648,6 +653,12 @@ impl Capture {
     #[cfg(test)]
     pub fn set_window(&mut self, window: Range<i64>) {
         self.state.window = Window::At(window);
+    }
+
+    /// Selects `span`, as a drag over the plot does.
+    #[cfg(test)]
+    pub fn select(&mut self, span: Range<i64>) {
+        self.state.selection = Some(span);
     }
 
     /// The window, where it isn't the whole recording.
@@ -833,6 +844,9 @@ impl Capture {
                         self.navigating.problem = None;
                         self.navigating.target = Some(id);
                         self.poll_navigation();
+                    }
+                    Some(DestinationRequest::Menu { id, at }) => {
+                        self.right_click.ask(at, right_click::On::Note(id));
                     }
                     None => {}
                 }
@@ -1797,6 +1811,7 @@ impl Capture {
                 |ui| ui.label("Choose a channel to display."),
             );
             self.cursor_readout(ui, palette, readout_height, most, None);
+            self.right_click_menu(ui.ctx());
             return;
         }
         let hidden = match self.folding.persistence {
@@ -1877,8 +1892,8 @@ impl Capture {
                 } else {
                     ui.add(graph)
                 };
+                self.right_clicked(&response);
                 let shown = Graph::shown(&response);
-                self.row_menu(&response, shown.as_ref().and_then(|s| s.menu_row.clone()));
                 self.folding.folded = shown.as_ref().and_then(|s| s.persistence.clone());
                 self.last_trim = shown.as_ref().and_then(|s| s.last_trim);
                 if let Some(shown) = shown {
@@ -1932,6 +1947,7 @@ impl Capture {
         drawn.max.y += tracks;
         (self.picture).drawn(ui.ctx(), drawn.intersect(plot.inner_rect));
         self.cursor_readout(ui, palette, readout_height, most, Some(&plot.inner));
+        self.right_click_menu(ui.ctx());
     }
 
     /// The recording's channels under the names their rows show: a name typed for one counts before

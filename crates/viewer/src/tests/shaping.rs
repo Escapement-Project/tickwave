@@ -528,7 +528,7 @@ const GONE: &str = "The change leaves no such item here.";
 
 /// identify-swd's Saleae export dropped and converted, SWD decoding it: SWCLK is digital_3_0 and
 /// SWDIO digital_3_1 in the capture, which keeps the export's names.
-fn decoding_swd(ctx: &Context) -> App {
+pub(super) fn decoding_swd(ctx: &Context) -> App {
     let mut app = app(None);
     dropping(&mut app, ctx, &[data().join("saleae/identify-swd")]);
     settled(&mut app, ctx, "identify-swd");
@@ -1029,4 +1029,36 @@ fn a_trim_bar_starts_the_decode_again_once_let_go() {
         quiet(&mut app, &ctx);
     }
     assert_eq!(app.capture.as_ref().unwrap().starts(), n + 4, "once each");
+}
+
+/// A page can't be given an item of a capture that isn't saved as a recording: Copy for a page is
+/// off, and the rest of the item's menu isn't.
+#[test]
+fn a_captures_item_is_for_no_page() {
+    let ctx = desktop_context();
+    let mut app = decoding_swd(&ctx);
+    decoded(&mut app, &ctx, "swd/transfer/377095057").unwrap();
+    (app.capture.as_mut().unwrap()).set_window(377_100_000..377_135_000);
+    let t = std::time::Instant::now();
+    while app.capture.as_ref().unwrap().viewer_busy() {
+        assert!(t.elapsed() < crate::testing::HANGS);
+        quiet(&mut app, &ctx);
+    }
+    let nodes = quiet(&mut app, &ctx);
+    let named = |starts: &str| {
+        let found = nodes.iter().find(|(l, _)| l.starts_with(starts));
+        found.unwrap_or_else(|| panic!("{starts} in {nodes:?}")).1
+    };
+    let on = egui::pos2(named("Plot.").center().x, named("SWD").center().y);
+    for events in crate::testing::right_click(on) {
+        frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+    }
+    let out = frame(&mut app, &ctx, vec![], false, None);
+    let nodes = crate::testing::nodes_of(&out);
+    out.drop_without_applying_deltas();
+    let off = |label| nodes.iter().find(|n| n.label == label).unwrap().off;
+    assert_eq!(
+        (off("Copy its value"), off("Copy for a page")),
+        (false, true)
+    );
 }
