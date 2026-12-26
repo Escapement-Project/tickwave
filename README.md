@@ -70,6 +70,19 @@ what you downloaded.
 ones aren't signed, so the system warns you the first time. [The native
 viewer](site/docs/native-viewer.md#getting-it) says how to get past that.
 
+### In a Python script
+
+The `tickwave` package gives a recording's edges, samples and decoded items as numpy arrays. Install
+the release's `.whl` for your system with `pip`. It isn't on PyPI. [Python](site/docs/python.md) has the
+rest.
+
+```python
+import tickwave
+
+rec = tickwave.convert("capture.sr", "capture.tickwave")
+reads = rec.items("swd/transfer", recipe="swd")
+```
+
 ### In a Rust program
 
 The crates aren't on crates.io, so take them from git, at a release's tag:
@@ -110,6 +123,7 @@ the screen, and where to start for a change.
 | `crates/viewer` | the app, `tickwave-viewer` |
 | `crates/viewing` | how an open viewer tells `tickwave viewing` what it shows |
 | `crates/cli` | the command, `tickwave` |
+| `crates/python` | the Python package, `tickwave` |
 | `crates/wasm`, `crates/convert-wasm`, `crates/decode-wasm` | the crates above, for the browser |
 | `crates/bench` | benchmarks, counted in instructions |
 | `web` | the elements, and the build of the site |
@@ -148,6 +162,18 @@ target/release/tickwave-viewer web/fixtures/energy.tickwave
 ```
 
 [Its guide](site/docs/native-viewer.md) says how to install the launcher on Linux.
+
+### Python package
+
+The package is built by [maturin](https://www.maturin.rs), which [uv](https://docs.astral.sh/uv/) gets
+by itself. This builds it and runs its tests, which compare it with the command:
+
+```sh
+cd crates/python
+uv run --locked pytest tests
+```
+
+`.github/scripts/wheel.sh <folder>` makes the wheel that a release has.
 
 ### Renderer demo and web build
 

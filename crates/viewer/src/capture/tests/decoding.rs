@@ -217,11 +217,7 @@ fn a_decoder_the_viewer_lacks_is_named_and_a_change_keeps_its_table() {
     let swd = "\n[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
                inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
     let head = format!("format = \"tickwave-annotations/1.1\"\nrecording_id = \"{CONTENT}\"\n");
-    fs::write(
-        Sidecar::adjacent(&recording),
-        format!("{head}{lacking}{swd}"),
-    )
-    .unwrap();
+    fs::write(sidecar::beside(&recording), format!("{head}{lacking}{swd}")).unwrap();
     let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
     capture.until("bound", |c| {
         c.decoding
@@ -262,7 +258,7 @@ fn a_decoders_change_is_refused_where_it_would_drop_a_broken_table() {
          [[decode]]\nid = \"broken\"\ndecoder = \"swd\"\nversion = 1\n\
          inputs = {{ SWCLK = \"NOPE\", SWDIO = \"SWDIO\" }}\n"
     );
-    fs::write(Sidecar::adjacent(&recording), &text).unwrap();
+    fs::write(sidecar::beside(&recording), &text).unwrap();
     let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
     capture.add_swd();
     let says = "The decoders' change can't go into the sidecar: decode \"broken\": input \"SWCLK\": \
@@ -391,7 +387,7 @@ fn a_decoder_change_during_another_goes_in_after_it() {
 fn a_decoders_change_the_sidecar_cant_take_says_so() {
     let (dir, recording) = identify_copy(false);
     fs::write(
-        Sidecar::adjacent(&recording),
+        sidecar::beside(&recording),
         format!(
             "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{CONTENT}\"\n\
              decode = [{{ id = \"wire\", decoder = \"swd\", version = 1, inputs = {{ SWCLK = \
@@ -534,7 +530,7 @@ fn the_record_line_says_why_the_decode_runs_from_the_start() {
     let mut bare = Scene::new(&ctx, recording.clone(), None, size);
     let unrecorded = foot(&bare.drawn(vec![]));
     fs::write(
-        Sidecar::adjacent(&recording),
+        sidecar::beside(&recording),
         format!(
             r#"format = "tickwave-annotations/1.1"
 recording_id = "{CONTENT}"

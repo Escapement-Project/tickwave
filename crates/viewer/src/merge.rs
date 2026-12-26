@@ -103,8 +103,12 @@ impl Input {
     /// Its sidecar's files by name, as the viewer would open it with the recording: the one
     /// chosen with it, else the one beside it; None where it has none.
     pub fn sidecar(&self) -> Result<Option<BTreeMap<String, String>>, String> {
-        let loaded = Hand::load(self.hand.clone(), &self.source).sidecar?;
-        Ok(loaded.map(|s| {
+        let loaded = Hand::load(self.hand.clone(), &self.source);
+        // The merge would leave out an include's lines without a word.
+        if !loaded.unread.is_empty() {
+            return Err(loaded.unread.join("; "));
+        }
+        Ok(loaded.sidecar?.map(|s| {
             let mut files: BTreeMap<String, String> = s.files.into_iter().collect();
             files.insert(source::filename(&s.path), s.hand);
             files
@@ -382,6 +386,22 @@ mod tests {
             sources: vec![source],
         };
         encode(recording, &Options::default()).unwrap()
+    }
+
+    #[test]
+    fn an_include_that_doesnt_read_is_an_error_and_not_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.tickwave");
+        std::fs::write(
+            dir.path().join("a.annotations.toml"),
+            "include = [\"g.jsonl\"]",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("g.jsonl"), [0xff]).unwrap();
+        let input = Input::named("a", "a".into(), Source::File(path), None, &[]);
+        assert!(input.sidecar().unwrap_err().contains("g.jsonl"));
+        std::fs::write(dir.path().join("g.jsonl"), "{}").unwrap();
+        assert_eq!(input.sidecar().unwrap().unwrap().len(), 2);
     }
 
     fn merged(inputs: &[Input], settings: &merge::Settings) -> Result<Vec<u8>, merge::Error> {

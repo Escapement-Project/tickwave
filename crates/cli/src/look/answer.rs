@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_look::{self as rules, Beside};
+use escapement_tickwave_view::spans::ChannelPlace;
 use escapement_tickwave_view::{ChannelKind, Error, Recording};
 use serde::{Serialize, Serializer};
 
@@ -91,6 +92,23 @@ pub struct Unknown {
     pub samples: u64,
     /// The first twelve.
     pub first: Vec<Span>,
+}
+
+impl From<&rules::Unseen> for Unknown {
+    fn from(u: &rules::Unseen) -> Self {
+        Self {
+            count: u.count,
+            ticks: u.ticks,
+            samples: u.samples,
+            first: u.first.iter().map(span).collect(),
+        }
+    }
+}
+
+/// From where to where a channel was recorded, of `within`. None where that has none of it.
+pub fn known(place: &ChannelPlace, within: &Range<i64>) -> Option<Span> {
+    let known = [place.start().max(within.start), place.end().min(within.end)];
+    (known[0] < known[1]).then_some(known)
 }
 
 #[derive(Debug, Serialize)]
@@ -432,11 +450,7 @@ impl Teller<'_> {
             rules::Channel::Analog(a) => Some(&a.unseen),
             rules::Channel::Untold => None,
         };
-        let known = unseen.and_then(|_| {
-            let place = self.rec.known(c).ok()?;
-            let known = [place.start().max(within.start), place.end().min(within.end)];
-            (known[0] < known[1]).then_some(known)
-        });
+        let known = unseen.and_then(|_| known(&self.rec.known(c).ok()?, within));
         let does = match &self.told.channels[c] {
             rules::Channel::Digital(d) => Does::Digital(digital(d, self.step(c))),
             rules::Channel::Analog(a) => Does::Analog(analog(
@@ -460,12 +474,7 @@ impl Teller<'_> {
         Channel {
             name: info.name.clone(),
             known,
-            unknown: unseen.map_or_else(Unknown::default, |u| Unknown {
-                count: u.count,
-                ticks: u.ticks,
-                samples: u.samples,
-                first: u.first.iter().map(span).collect(),
-            }),
+            unknown: unseen.map(Unknown::from).unwrap_or_default(),
             does,
         }
     }

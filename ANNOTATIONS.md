@@ -13,10 +13,15 @@ generates annotations, such as a protocol decoder, writes its own JSON Lines fil
 `rec.wire_swd.jsonl`, and the TOML file includes it. An included file sits beside the hand-written
 one and is named on its own, without a directory.
 
-A generator rewrites its file whole on each run. It may start the hand-written file when there is
-none, but it never writes it after that. From then on only tickwave's editor edits it, and the
-editor keeps the file's comments, order and layout, so a rerun can't touch a hand edit. A script
-that re-pins a sidecar to a reconverted recording may rewrite `recording_id`, and nothing else.
+A generator's file is its own: it rewrites it whole on each run, or adds, changes and removes its notes
+one at a time. It may start the hand-written file when there is none. After that it may add its own
+file's name there, last in `include`, or an `include` line below `recording_id` if there is none, and
+every other byte stays as it was. Only tickwave's editor edits the rest, and it keeps the file's
+comments, order and layout, so a rerun can't touch a hand edit.
+
+A script that re-pins a sidecar to a reconverted recording may rewrite `recording_id` there and in the
+first line of each file it includes, and nothing else.
+
 A sidecar includes one file of each generator: a bundle's annotation parts name a line's generator,
 not its file (FORMAT.md, "Annotations").
 

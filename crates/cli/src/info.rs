@@ -9,6 +9,7 @@ use escapement_tickwave_format::decode::{DecodeError, Footer, Index};
 use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind, Derived, Exact, Header, Kept, Op,
 };
+use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Break, Gap};
 use escapement_tickwave_format::samples::coding_name;
 use escapement_tickwave_import::drift;
@@ -211,6 +212,7 @@ fn write_info(
                 ChannelKind::Digital { .. } => head.gaps(i).map(|gaps| serde_json::json!({
                     "gaps": gaps.len(),
                     "unknown_ticks": unknown_ticks(h, i, gaps),
+                    "places": places(h, i, gaps).collect::<Vec<_>>(),
                 })),
                 ChannelKind::Analog { lost_before, lost_after, .. } => {
                     head.breaks(i).map(|breaks| {
@@ -474,14 +476,29 @@ fn sum(counts: impl IntoIterator<Item = u64>) -> u64 {
     counts.into_iter().fold(0, u64::saturating_add)
 }
 
-/// What `info` says of a digital channel's gaps, after how far it is known.
+/// Where each of the gaps `gaps` of channel `i` starts and ends, in the recording's ticks.
+fn places(h: &Header, i: usize, gaps: &[Gap]) -> impl Iterator<Item = [i64; 2]> {
+    let map = h.mapping(i).unwrap_or(Mapping::IDENTITY);
+    gaps.iter()
+        .map(move |g| [g.from, g.to].map(|t| map.axis_saturating(t)))
+}
+
+/// What `info` says of a digital channel's gaps, after how far it is known. The places of a few are
+/// written as `--window` takes them.
 fn unknown_for(h: &Header, i: usize, gaps: &[Gap]) -> String {
-    let all = unknown_ticks(h, i, gaps);
-    match gaps.len() {
-        0 => String::new(),
-        1 => format!(" but for 1 gap of {}", seconds(all, h)),
-        n => format!(" but for {n} gaps, {} in all", seconds(all, h)),
+    let all = seconds(unknown_ticks(h, i, gaps), h);
+    let said = match gaps.len() {
+        0 => return String::new(),
+        1 => format!(" but for 1 gap of {all}"),
+        n => format!(" but for {n} gaps, {all} in all"),
+    };
+    if gaps.len() > 3 {
+        return said;
     }
+    let places: Vec<String> = places(h, i, gaps)
+        .map(|[from, to]| format!("{from}..{to}"))
+        .collect();
+    format!("{said}: {}", places.join(", "))
 }
 
 /// What `info` says of an analog channel's breaks and the samples it lost, after its count.
@@ -879,7 +896,8 @@ mod tests {
     }
 
     /// Each channel's gaps and losses, in the text and in the JSON: none, one, several, more than
-    /// the header holds, and a level or samples lost at either end.
+    /// the header holds, and a level or samples lost at either end. The text has the places of three
+    /// gaps at most, and the JSON of all.
     #[test]
     fn info_states_each_channels_gaps_and_losses() {
         use escapement_tickwave_format::header::{
@@ -947,11 +965,13 @@ mod tests {
                 ("whole", format!("0 edges, starts 0, {known} (")),
                 (
                     "once",
-                    format!("starts 0, {known} but for 1 gap of 0.250 s ("),
+                    format!("starts 0, {known} but for 1 gap of 0.250 s: 100..350 ("),
                 ),
                 (
                     "start",
-                    format!("starts unknown, {known} but for 2 gaps, 9.800 s in all ("),
+                    format!(
+                        "starts unknown, {known} but for 2 gaps, 9.800 s in all: 0..4000, 4100..9900 ("
+                    ),
                 ),
                 (
                     "many",
@@ -972,18 +992,18 @@ mod tests {
             }
         }
         let json: serde_json::Value = serde_json::from_str(&info_of(&file, true, false)).unwrap();
-        let digital =
-            |gaps: u64, ticks: u64| serde_json::json!({"gaps": gaps, "unknown_ticks": ticks});
+        let digital = |ticks: u64, places: &[[i64; 2]]| serde_json::json!({"gaps": places.len(), "unknown_ticks": ticks, "places": places});
+        let many: Vec<[i64; 2]> = (0..70).map(|k| [100 * k + 10, 100 * k + 20]).collect();
         let analog =
             |breaks: u64, lost: u64| serde_json::json!({"breaks": breaks, "lost_samples": lost});
         assert_eq!(
             json["losses"],
             serde_json::json!([
-                digital(0, 0),
-                digital(1, 250),
-                digital(2, 9800),
-                digital(70, 700),
-                digital(0, 0),
+                digital(0, &[]),
+                digital(250, &[[100, 350]]),
+                digital(9800, &[[0, 4000], [4100, 9900]]),
+                digital(700, &many),
+                digital(0, &[]),
                 analog(0, 0),
                 analog(1, 0),
                 analog(1, 45),

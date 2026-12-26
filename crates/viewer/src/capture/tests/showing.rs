@@ -40,7 +40,7 @@ fn uart() -> (tempfile::TempDir, Scene) {
          [[decode]]\nid = \"tx\"\ndecoder = \"uart\"\nversion = 1\ninputs = {{ line = \"TX\" }}\n\
          settings = {{ baud = 115200 }}\n"
     );
-    fs::write(Sidecar::adjacent(&recording), text).unwrap();
+    fs::write(sidecar::beside(&recording), text).unwrap();
     let scene = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
     (dir, scene)
 }
@@ -236,7 +236,7 @@ fn a_decoder_left_out_says_why() {
          [[decode]]\nid = \"swo\"\ndecoder = \"itm\"\nversion = 3\n\
          inputs = {{ line = \"SWDIO\" }}\n"
     );
-    fs::write(Sidecar::adjacent(&recording), text).unwrap();
+    fs::write(sidecar::beside(&recording), text).unwrap();
     let mut scene = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
     scene.until("bound", |s| {
         viewing(s).decoders.iter().any(|d| d.stopped.is_some())

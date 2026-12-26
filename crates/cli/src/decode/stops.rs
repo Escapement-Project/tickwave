@@ -1,7 +1,7 @@
 //! What the commands say and how they end where a decoder broke a rule, or left an item open.
 
 use super::tests::{Hundreds, entry, opened, ticking};
-use super::{Asked, Asking, CACHE, Pass, decode, pass};
+use super::{Asked, CACHE, decode, run_pass};
 use crate::record::{self, DIFFERS_EXIT, Tables};
 use crate::{Exit, annotations, check};
 use anyhow::Result;
@@ -10,6 +10,7 @@ use escapement_tickwave_decode::{
     Bound, Cut, Definition, Factory, Got, Id, KindDecl, KindId, Mode, Out, Refusal, Schema,
     StackedDecoder, Tick, UpstreamDecl,
 };
+use escapement_tickwave_present::pass::{Asking, Pass};
 use escapement_tickwave_view::{Cache, Recording};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -275,13 +276,13 @@ fn a_stop_and_what_was_left_open_are_each_a_line() {
         let asking = Asking {
             from: None,
             to: None,
-            json: false,
             wanted: &every(ids),
         };
         let recipe = Recipe::parse(tables).unwrap();
         let mode = Pass::Write(BTreeMap::new());
-        let (registry, out) = (registry::<true>(), &mut vec![]);
-        let (_, faults) = pass(&registry, &rec, &recipe, &asking, mode, out).unwrap();
+        let (registry, each) = (registry::<true>(), &mut |_: &_, _: &_| Ok(()));
+        let ended = run_pass("decode", &registry, &rec, &recipe, &asking, mode, each);
+        let (_, faults) = ended.unwrap();
         let left = faults.left.iter().map(|l| l.to_string());
         left.chain(faults.stops.iter().map(|s| s.to_string()))
             .collect::<Vec<_>>()

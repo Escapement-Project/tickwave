@@ -1,0 +1,37 @@
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[project]
+name = "tickwave"
+description = "Recordings of digital and analog signals as numpy arrays"
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+# .github/scripts/wheel.sh puts them here.
+license-files = ["LICENSE-*", "THIRD-PARTY-LICENSES.md"]
+dynamic = ["version"]
+dependencies = [
+    "numpy>=1.26",
+]
+
+[project.urls]
+Repository = "https://github.com/Escapement-Project/tickwave"
+
+[tool.maturin]
+python-source = "python"
+module-name = "tickwave._tickwave"
+exclude = ["**/__pycache__/**"]
+
+[dependency-groups]
+build = [
+    "maturin>=1.17.1",
+    "ziglang>=0.17.1 ; sys_platform == 'linux'",
+]
+dev = [
+    { include-group = "test" },
+    "mypy>=2.5.0",
+    "pyright>=1.1.414",
+]
+test = [
+    "pytest>=9.2.0",
+]

@@ -17,7 +17,8 @@ use crate::output::write_atomically;
 use crate::progress::Bars;
 use crate::recording::read_footer;
 use crate::sidecar::{
-    read_sidecar, reported, resolve_bundled, resolve_sidecar, say_later_merged, sidecar_beside,
+    found, read_sidecar, reported, resolve_bundled, resolve_sidecar, say_later_merged,
+    sidecar_beside,
 };
 use crate::words::{channels_of, say_details, seconds, size};
 use crate::{Given, MergeArgs, TARGET, check, record};
@@ -102,11 +103,8 @@ fn stem_of(path: &Path) -> String {
 fn merge_input(path: &Path) -> Result<merge::Input> {
     let mut input = merge::Input::read(map(path)?, stem_of(path))?;
     let bundled = input.bundled.is_some();
-    if !bundled {
-        let beside = sidecar_beside(path);
-        if beside.is_file() {
-            input.bundled = Some(read_sidecar(&beside)?.into_iter().collect());
-        }
+    if !bundled && let Some(beside) = found(path) {
+        input.bundled = Some(read_sidecar(&beside)?.into_iter().collect());
     }
     if let Some(files) = &input.bundled {
         say_later_merged(path, bundled, files);
@@ -176,13 +174,12 @@ fn annotation_anchor(
             (name, files, checked)
         }
         None => {
-            let beside = sidecar_beside(path);
-            if !beside.is_file() {
+            let Some(beside) = found(path) else {
                 bail!(
                     "it bundles no sidecar, and has none beside it, {}",
-                    beside.display()
+                    sidecar_beside(path).display()
                 );
-            }
+            };
             let files = read_sidecar(&beside)?;
             let checked = resolve_sidecar(&footer.header, path, &beside, &files)?;
             (beside, files, checked)

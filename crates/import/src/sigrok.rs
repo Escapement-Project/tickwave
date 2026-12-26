@@ -570,12 +570,19 @@ fn check_stream(
         }
         let member = match entry.method {
             Method::Store => {
+                // A conversion reads the bytes stored, where the pass below may unzip them: the
+                // member's own header says how it is packed, and needn't agree with the archive's.
+                let held = entry.compressed_size;
+                if held != expected {
+                    return Err(fail(format!(
+                        "{held} bytes are stored, but the archive says {expected}"
+                    )));
+                }
                 let start = zipped::data_start(&**archive.input, entry)?;
                 Member::Stored {
                     start: usize::try_from(start)
                         .map_err(|_| fail("offset too large".to_owned()))?,
-                    size: usize::try_from(entry.compressed_size)
-                        .map_err(|_| fail("too large".to_owned()))?,
+                    size: usize::try_from(held).map_err(|_| fail("too large".to_owned()))?,
                 }
             }
             Method::Deflate => Member::Deflated(entry.clone()),
