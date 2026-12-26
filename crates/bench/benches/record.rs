@@ -1,4 +1,4 @@
-//! The decode record (FORMAT.md, "Decode record"), as instructions and estimated cycles under
+//! The decode record (DECODE-RECORD.md), as instructions and estimated cycles under
 //! Callgrind, on a recording of synthetic SWD written in memory: 2,000 transfers of MEM-AP reads
 //! through DRW at 4 MHz, with SWD, ADIv5, MEM-AP and SWD's sessions over them, each wire decoder
 //! reading windows of 100 µs as a record's pass does.
