@@ -667,6 +667,19 @@ tickwave decode boot.sr -d uart:line=TX --list
 
 Where several decoders run, each line names its own after the start, as in `uart/byte`. A decoder with more than one text, such as SPI's two directions, gives each its own lines, and each line names its kind. The counts go to stderr. Nothing is kept but the lines waiting for an item that started before them, so a list can be of any length; an item that more than 65,536 others wait for comes after them, once it ends.
 
+What repeats is written once. Here a probe asks a chip that doesn't answer, again and again:
+
+```text
+1.030000 ms  transfer  Read DP 0x00: no response
+1.030250 ms  request  Request
+1.030250 ms  no-ack  No acknowledge to a read DP 0x00
+1.034250 ms  ack  Turnaround and acknowledge: no response
+# the 4 lines above come 993 times more, the last from 475.153910 ms
+475.632722 ms  transfer  Read DP 0x00: OK, 0x0BC11477
+```
+
+Up to 64 lines together count as one, where they come three times or more in a row and differ in their times alone. `--json` writes every item.
+
 `--json` writes each item as a line of JSON instead, each analysis's in the order they close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives the line, and the measure its kind takes:
 
 ```sh
