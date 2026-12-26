@@ -16,9 +16,11 @@
 //! ends a tick after the last one, or where the last analog sample does.
 //!
 //! - A column that holds only 0, 1, x and z is digital, unless its header gives a unit such as V,
-//!   whether a row comes at every sample or only where a level changes. An x or a z is a gap. An
-//!   empty cell says nothing: the level holds, and past the last row that gives one, nothing is
-//!   known.
+//!   whether a row comes at every sample or only where a level changes. An x or a z is a gap, and
+//!   the level holds at an empty cell. A column with one between two filled cells gives its changes
+//!   alone, so its last level holds to the end of the table. In any other, empty cells after the
+//!   last filled one say that the column ended there: nothing is known after it, and
+//!   [`Sheet::ended`] names it.
 //! - One that holds other numbers is analog. Its samples are the rows it has a number in, which
 //!   have to lie evenly in time: the period is the one between them where that is a whole number
 //!   of ticks throughout, or the simplest that puts every sample within a tick of its row's time,
@@ -116,7 +118,8 @@ struct Taken {
 }
 
 enum Data {
-    Digital(Known),
+    /// With the tick of its last cell, where a level ends there and the table goes on.
+    Digital(Known, Option<i64>),
     Analog(Even),
 }
 
@@ -160,7 +163,7 @@ impl Sheet {
         let mut columns: Vec<Column> = (layout.columns.iter().zip(&survey.kinds))
             .map(|(c, kind)| match kind {
                 Kind::Digital if wanted.is_none_or(|w| w.contains(c.name.as_str())) => {
-                    Column::Digital(Bit::default(), 0)
+                    Column::Digital(Levels::default())
                 }
                 Kind::Analog { .. } if wanted.is_none_or(|w| w.contains(c.name.as_str())) => {
                     Column::Analog(Fit::default(), Vec::new())
@@ -184,17 +187,7 @@ impl Sheet {
             let tick = tick as i64;
             for (column, cell) in columns.iter_mut().zip(cells) {
                 match column {
-                    Column::Digital(bit, given) => {
-                        // Rows at one time come to the last of them.
-                        if bit.touched && tick > now {
-                            bit.commit(now, true);
-                        }
-                        if !cell.is_empty() {
-                            bit.pending = level(cell).flatten();
-                            bit.touched = true;
-                            *given = tick;
-                        }
-                    }
+                    Column::Digital(levels) => levels.push(tick, cell),
                     Column::Analog(fit, values) => {
                         if let Some(n) = Number::parse(cell, layout.comma()) {
                             fit.push(tick);
@@ -213,12 +206,7 @@ impl Sheet {
         let mut skipped = layout.skipped;
         for ((column, kind), about) in columns.into_iter().zip(&survey.kinds).zip(layout.columns) {
             let data = match (column, kind) {
-                (Column::Digital(mut bit, given), _) => {
-                    if bit.touched {
-                        bit.commit(given, true);
-                    }
-                    (bit.finish(given + 1).map(Data::Digital)).ok_or("never 0 or 1".to_owned())
-                }
+                (Column::Digital(levels), _) => levels.finish(now).ok_or("never 0 or 1".to_owned()),
                 (Column::Analog(fit, values), Kind::Analog { most, .. }) => {
                     fit.even().map(|(first, period)| {
                         Data::Analog(Even {
@@ -283,7 +271,7 @@ impl Sheet {
     /// The channels it offers.
     pub fn channels(&self) -> impl Iterator<Item = Offered> {
         self.channels.iter().map(|c| match &c.data {
-            Data::Digital(known) => Offered {
+            Data::Digital(known, _) => Offered {
                 name: c.name.clone(),
                 analog: false,
                 count: Some(known.count),
@@ -303,6 +291,16 @@ impl Sheet {
         &self.skipped
     }
 
+    /// The digital channels that end before the table does, each with the time of its last cell in
+    /// seconds from the first row.
+    pub fn ended(&self) -> impl Iterator<Item = (&str, f64)> {
+        let per_s = self.timebase.num() as f64;
+        self.channels.iter().filter_map(move |c| match c.data {
+            Data::Digital(_, Some(at)) => Some((&*c.name, at as f64 / per_s)),
+            _ => None,
+        })
+    }
+
     /// The channels taken. Every recording it gives shares the values it holds.
     pub fn recording(&self) -> Recording {
         let channel = |c: &Taken| Channel {
@@ -310,7 +308,7 @@ impl Sheet {
             source_name: c.name.clone(),
             source: 0,
             data: match &c.data {
-                Data::Digital(known) => ChannelData::Digital(known.digital()),
+                Data::Digital(known, _) => ChannelData::Digital(known.digital()),
                 Data::Analog(a) => ChannelData::Analog(a.analog()),
             },
             shaping: Default::default(),
@@ -430,11 +428,55 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
 
 /// A column's values as they are read.
 enum Column {
-    /// With the tick of the last row that gives it.
-    Digital(Bit, i64),
+    Digital(Levels),
     Analog(Fit, Vec<f64>),
     /// Not taken.
     Left,
+}
+
+/// A digital column's levels, and what its empty cells say of where it ends.
+#[derive(Default)]
+struct Levels {
+    bit: Bit,
+    /// The tick of the last cell filled.
+    given: Option<i64>,
+    /// An empty cell has come after a filled one.
+    paused: bool,
+    /// A filled cell has come after such an empty one: the column gives its changes alone.
+    changes: bool,
+}
+
+impl Levels {
+    fn push(&mut self, tick: i64, cell: &[u8]) {
+        // Rows at one time come to the last of them.
+        if let Some(given) = self.given
+            && self.bit.touched
+            && tick > given
+        {
+            self.bit.commit(given, true);
+        }
+        if cell.is_empty() {
+            self.paused = self.given.is_some();
+            return;
+        }
+        self.changes |= self.paused;
+        self.bit.pending = level(cell).flatten();
+        self.bit.touched = true;
+        self.given = Some(tick);
+    }
+
+    /// The channel, in a table whose last row is at tick `last`; None where its level is never
+    /// known.
+    fn finish(mut self, last: i64) -> Option<Data> {
+        let given = self.given.unwrap_or(0);
+        if self.bit.touched {
+            self.bit.commit(given, true);
+        }
+        let end = if self.changes { last } else { given };
+        let ended = (end < last && self.bit.level.is_some()).then_some(end);
+        let known = self.bit.finish(end + 1)?;
+        Some(Data::Digital(known, ended))
+    }
 }
 
 /// The level a cell gives, or None where it is no level.

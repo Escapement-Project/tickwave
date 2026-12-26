@@ -178,7 +178,9 @@ Time [s],CH1 [V],EN
   header, as in `Time [s]`, `Time (ms)` or `time_ns`. `Time` alone is in seconds. A date or a time
   of day won't do.
 - **A column of 0s and 1s** is a digital channel. It can have a row for each sample, or only for
-  each change. An `X` is unknown, and an empty cell keeps the level from before.
+  each change. An `X` is unknown, and an empty cell keeps the level from before. After a column's
+  last filled cell, that's only so if it has empty cells between the filled ones too. Otherwise the
+  channel ends there, and nothing is known after it.
 - **A column of other numbers** is an analog channel. It needs a row for every sample, evenly spaced
   in time. Two columns can have different rates, with empty cells where one has no sample. If a
   header gives a unit, as in `EN [V]`, its column is analog even if it only has 0s and 1s.
@@ -186,6 +188,16 @@ Time [s],CH1 [V],EN
 
 Commas, semicolons or tabs can go between the cells, and with the last two a decimal comma is fine.
 It doesn't matter if there are other lines above the header, or a line of units under it.
+
+If a digital channel ends before the table does, a line says so:
+
+```text
+Warning: channel EN ends at 2.000 ms: nothing is known of it after that
+```
+
+The time counts from the table's first row, as it does in the recording. The line is right if the
+instrument stopped recording the channel there. If its level held, write that level in the last row
+too.
 
 The recording tells time as finely as the file does. In the example the times have three decimals,
 so that's 1 ms. So export them with as many decimals as you're offered. And if tickwave reads your

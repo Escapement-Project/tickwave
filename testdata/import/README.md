@@ -3,8 +3,9 @@
 The captures here are sigrok sessions, VCD files and CSV tables, which import's tests, the CLI's,
 the web's and the native viewer's convert. A session's `.oracle.txt` is what libsigrok reads from it, and each
 `.vcd` beside a `.sr` is sigrok-cli's VCD of it. `make-oracles.py` writes both, and says where each
-session and CSV came from. The Saleae exports are in `testdata/saleae/`: `two-starts` is made by hand,
-as a Logic MSO's two ports exported apart, and the others come from captures.
+session and CSV came from. `empty-cells.csv` is made by hand. The Saleae exports are in
+`testdata/saleae/`: `two-starts` is made by hand, as a Logic MSO's two ports exported apart, and the
+others come from captures.
 
 Four files hold cases that every converter or merge reads, so each is held to the same answers:
 

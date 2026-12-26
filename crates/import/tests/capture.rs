@@ -335,7 +335,7 @@ fn starts_are_told_apart_of_the_channels_taken() {
             .map(|s| (s.to_string(), s.to_string()))
             .collect();
         capture
-            .notes(&taken)
+            .notes(&capture.describe().unwrap(), &taken)
             .iter()
             .map(ToString::to_string)
             .collect()
@@ -364,5 +364,32 @@ fn starts_are_told_apart_of_the_channels_taken() {
             said[0].contains(&format!("digital_1.bin {by} after digital_0.bin.")),
             "{said:?}"
         );
+    }
+}
+
+/// The channels of a CSV file that end before its table does are told of where a conversion takes
+/// them, by the names of their columns.
+#[test]
+fn a_channel_that_ends_is_told_of_where_it_is_taken() {
+    let table = "Time [us],A,B,C\n-1,0,1,0\n0,1,,0\n1.5,,,1\n2,,,0\n";
+    let capture = Capture::Csv {
+        name: "a.csv".to_owned(),
+        input: Arc::new(table.as_bytes().to_vec()),
+    };
+    let described = capture.describe().unwrap();
+    let a = "channel A ends at 1.000 µs: nothing is known of it after that";
+    let b = "channel B ends at 0 s: nothing is known of it after that";
+    for (taken, said) in [
+        (&[][..], &[a, b][..]),
+        (&[("B", "A"), ("C", "C")], &[b]),
+        (&[("C", "B")], &[]),
+    ] {
+        let taken: Vec<_> = (taken.iter())
+            .map(|&(from, to)| (from.to_owned(), to.to_owned()))
+            .collect();
+        let notes = capture.notes(&described, &taken);
+        assert!(notes.iter().all(|n| n.warns()));
+        let notes: Vec<String> = notes.iter().map(ToString::to_string).collect();
+        assert_eq!(notes, said, "{taken:?}");
     }
 }
