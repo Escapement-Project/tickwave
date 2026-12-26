@@ -1,0 +1,88 @@
+{
+  "about": "Whether one figure stands for a set of lengths. Each of `lengths` is [how many, how long], in the order they come, and `step` is how far apart sampling alone puts lengths of one size. Expected: `mixed`, and `figures` as [count, least, p5, median, p95, most, mean].",
+  "tests": [
+    {
+      "name": "one length",
+      "lengths": [[40, 500]],
+      "expect": {"mixed": false, "figures": [40, 500, 500, 500, 500, 500, 500]}
+    },
+    {
+      "name": "none",
+      "lengths": [],
+      "expect": {"mixed": false, "figures": null}
+    },
+    {
+      "name": "an eighth apart isn't over an eighth",
+      "lengths": [[20, 900], [20, 800]],
+      "expect": {"mixed": false, "figures": [40, 800, 800, 800, 900, 900, 850]}
+    },
+    {
+      "name": "a tick more is",
+      "lengths": [[20, 901], [20, 800]],
+      "expect": {"mixed": true, "figures": [40, 800, 800, 800, 901, 901, 850.5]}
+    },
+    {
+      "name": "a clock of 4.2 ticks, whose periods are 4 or 5: a tick apart is what sampling does",
+      "lengths": [[80, 4], [20, 5]],
+      "expect": {"mixed": false, "figures": [100, 4, 4, 4, 5, 5, 4.2]}
+    },
+    {
+      "name": "two ticks apart, and over an eighth",
+      "lengths": [[80, 4], [20, 6]],
+      "expect": {"mixed": true, "figures": [100, 4, 4, 4, 6, 6, 4.4]}
+    },
+    {
+      "name": "the same between samples ten ticks apart",
+      "step": 10,
+      "lengths": [[80, 40], [20, 50]],
+      "expect": {"mixed": false}
+    },
+    {
+      "name": "samples 10.4 ticks apart come 10 or 11 ticks apart",
+      "step": 10.4,
+      "lengths": [[80, 10], [20, 21]],
+      "expect": {"mixed": false}
+    },
+    {
+      "name": "and two samples apart",
+      "step": 10,
+      "lengths": [[80, 40], [20, 60]],
+      "expect": {"mixed": true}
+    },
+    {
+      "name": "one length in twenty is a pause: nine tenths are alike",
+      "lengths": [[20, 500], [2, 9000], [18, 500]],
+      "expect": {"mixed": false, "figures": [40, 500, 500, 500, 500, 9000, 925]}
+    },
+    {
+      "name": "three in forty are too many to leave out",
+      "lengths": [[37, 500], [3, 9000]],
+      "expect": {"mixed": true, "figures": [40, 500, 500, 500, 9000, 9000, 1137.5]}
+    },
+    {
+      "name": "of fewer than twenty none is left out",
+      "lengths": [[18, 500], [1, 700]],
+      "expect": {"mixed": true, "figures": [19, 500, 500, 500, 700, 700, 510.52631578947]}
+    },
+    {
+      "name": "the odd ones at both ends are left out",
+      "lengths": [[1, 1], [18, 500], [1, 9000]],
+      "expect": {"mixed": false, "figures": [20, 1, 500, 500, 500, 9000, 900.05]}
+    },
+    {
+      "name": "a clock at two speeds",
+      "lengths": [[3000, 40], [2000, 100]],
+      "expect": {"mixed": true, "figures": [5000, 40, 40, 40, 100, 100, 64]}
+    },
+    {
+      "name": "edges at the very time of the other's, and three ticks after",
+      "lengths": [[10, 0], [10, 3]],
+      "expect": {"mixed": true, "figures": [20, 0, 0, 0, 3, 3, 1.5]}
+    },
+    {
+      "name": "the median is a length that occurred, though its neighbours are within a hundredth",
+      "lengths": [[1, 1000], [1, 1001], [1, 1002], [1, 1015]],
+      "expect": {"mixed": false, "figures": [4, 1000, 1000, 1001, 1015, 1015, 1004.5]}
+    }
+  ]
+}

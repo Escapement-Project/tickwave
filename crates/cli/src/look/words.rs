@@ -1,6 +1,7 @@
 //! Ticks, shares, values and names as `look` writes them.
 
 use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_view::ChannelInfo;
 use escapement_tickwave_view::readouts::{
     MINUS, NBSP, TIME_UNITS, Unit, format_count, format_scaled, format_value, rational, round_at,
     tick_place,
@@ -146,6 +147,14 @@ pub struct Values {
 }
 
 impl Values {
+    pub fn of(channel: &ChannelInfo) -> Self {
+        Self {
+            unit: channel.unit.clone(),
+            step: channel.resolution.map(|r| r.step()),
+            significant: channel.significant.map(u32::from),
+        }
+    }
+
     pub fn say(&self, value: f64) -> String {
         if self.unit.is_empty() {
             return format!("{}", figures(value, 4));

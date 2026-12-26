@@ -14,17 +14,16 @@ use escapement_tickwave_look::Unseen;
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Seen};
 use escapement_tickwave_view::probe::find_edge;
 use escapement_tickwave_view::spans::ChannelPlace;
-use escapement_tickwave_view::{ChannelKind, Error, Recording};
+use escapement_tickwave_view::{Error, Recording};
 use serde::{Serialize, Serializer};
 use tracing::{info, info_span};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use crate::look::answer::{Recorded, Span, Ticks, Unknown, known};
-use crate::look::words::{acts, all_of, shown};
-use crate::look::{FORMAT, Opened, VERSION, as_argument, json};
+use crate::look::answer::{Span, Ticks, Unknown, known};
+use crate::look::{Opened, json};
+use crate::question::{Last, WRITING, Which, bytes, digital, past, picked};
 use crate::window::within;
-use crate::words::quoted;
-use crate::{EdgesArgs, Exit, NOT_TOLD, TARGET};
+use crate::{EdgesArgs, TARGET};
 
 /// How much is read at a time. Its blocks are left out of the cache, as each is read once.
 const BATCH: Budget = Budget {
@@ -34,10 +33,6 @@ const BATCH: Budget = Budget {
 };
 /// The rows the text has where `--limit` says nothing.
 const ROWS: u64 = 40;
-/// What an error in writing the answer is said to be.
-const WRITING: &str = "writing the answer";
-/// The exit status of an argument that can't be taken, as clap has it.
-const REFUSED: u8 = 2;
 
 /// The most rows to list.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,44 +51,7 @@ pub fn parse_limit(text: &str) -> Result<Limit, String> {
     }
 }
 
-/// Which of a channel's edges.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Which {
-    Rise,
-    Fall,
-    Edge,
-}
-
-impl Which {
-    /// What `text` picks with a colon before it.
-    fn named(text: &str) -> Option<Self> {
-        match text {
-            "rise" => Some(Self::Rise),
-            "fall" => Some(Self::Fall),
-            "edge" => Some(Self::Edge),
-            _ => None,
-        }
-    }
-
-    fn has(self, rises: bool) -> bool {
-        match self {
-            Self::Rise => rises,
-            Self::Fall => !rises,
-            Self::Edge => true,
-        }
-    }
-}
-
-/// The first line: what was asked, and of what.
-#[derive(Serialize)]
-struct Question {
-    format: &'static str,
-    tickwave: &'static str,
-    command: &'static str,
-    recording: Recorded,
-    asked: Asked,
-}
+type Question = crate::question::Question<Asked>;
 
 #[derive(Serialize)]
 struct Asked {
@@ -191,10 +149,6 @@ impl<W: Write> Form for Json<W> {
     }
 
     fn closing(&mut self, closing: &Closing) -> Result<()> {
-        #[derive(Serialize)]
-        struct Last<'a> {
-            closing: &'a Closing,
-        }
         self.line(&Last { closing })
     }
 }
@@ -209,21 +163,14 @@ pub fn run(asked: &EdgesArgs) -> Result<()> {
         .map(|name| of.channel(name).and_then(|c| digital(&of, c)))
         .collect::<Result<Vec<_>>>()?;
     let name = |c: usize| of.rec.channels()[c].name.clone();
-    let question = Question {
-        format: FORMAT,
-        tickwave: VERSION,
-        command: "edges",
-        recording: of.recorded(),
-        asked: Asked {
-            channels: wants.iter().map(|w| name(w.0)).collect(),
-            edges: wants.iter().map(|w| w.1).collect(),
-            span: [span.start, span.end],
-            window: window
-                .map(|w| [w.start, w.end])
-                .filter(|w| *w != [span.start, span.end]),
-            level_of: level_of.iter().map(|&c| name(c)).collect(),
-        },
+    let asked_for = Asked {
+        channels: wants.iter().map(|w| name(w.0)).collect(),
+        edges: wants.iter().map(|w| w.1).collect(),
+        span: [span.start, span.end],
+        window: past(window, &span),
+        level_of: level_of.iter().map(|&c| name(c)).collect(),
     };
+    let question = Question::new(&of, "edges", asked_for);
     let limit = match asked.limit {
         Some(Limit::All) => u64::MAX,
         Some(Limit::Rows(n)) => n,
@@ -263,21 +210,8 @@ pub fn run(asked: &EdgesArgs) -> Result<()> {
 fn wants(of: &Opened, asked: &EdgesArgs) -> Result<Vec<(usize, Which)>> {
     let mut wants: Vec<(usize, Which)> = Vec::new();
     for text in &asked.channels {
-        let picks =
-            (text.rsplit_once(':')).and_then(|(name, which)| Some((name, Which::named(which)?)));
-        if let Some((name, _)) = picks
-            && of.rec.channel(text).is_some()
-        {
-            eprintln!(
-                "Error: {}: {text:?} can be read in two ways: the channel of that name, or some edges \
-                 of a channel {name:?}. The channel's edges are \"{}:edge\"",
-                of.path.display(),
-                shown(text)
-            );
-            return Err(Exit(REFUSED).into());
-        }
-        let (name, which) = picks.unwrap_or((text, Which::Edge));
-        let c = digital(of, of.channel(name)?)?;
+        let (c, which) = picked(of, text, Which::Edge)?;
+        let which = which.unwrap_or(Which::Edge);
         match wants.iter_mut().find(|w| w.0 == c) {
             Some(w) if w.1 != which => w.1 = Which::Edge,
             Some(_) => {}
@@ -285,48 +219,6 @@ fn wants(of: &Opened, asked: &EdgesArgs) -> Result<Vec<(usize, Which)>> {
         }
     }
     Ok(wants)
-}
-
-/// Channel `c`, where it has edges.
-fn digital(of: &Opened, c: usize) -> Result<usize> {
-    let info = &of.rec.channels()[c];
-    let why = match (&info.kind, &info.unavailable) {
-        (ChannelKind::Digital, None) => return Ok(c),
-        (_, Some(why)) => shown(why),
-        (ChannelKind::Derived { operands: (a, b) }, _) => {
-            let name = |c: usize| shown(&of.rec.channels()[c].name);
-            let mut from = vec![name(*a), name(*b)];
-            from.dedup();
-            let from = all_of(&from, 2);
-            format!(
-                "channel {:?} is worked out from {from}, and has no edges",
-                info.name
-            )
-        }
-        (ChannelKind::Analog, _) => {
-            let file = as_argument(of.path);
-            let dashes = if info.name.starts_with('-') {
-                "-- "
-            } else {
-                ""
-            };
-            let see = match file.chars().chain(info.name.chars()).any(acts) {
-                true => String::new(),
-                false => format!(
-                    ". To see its levels: tickwave look {dashes}{} {}",
-                    quoted(&file),
-                    quoted(&info.name)
-                ),
-            };
-            format!(
-                "channel {:?} is analog: it has samples, and no edges{see}",
-                info.name
-            )
-        }
-        _ => format!("this version can't read channel {:?}", info.name),
-    };
-    eprintln!("Error: {}: {why}", of.path.display());
-    Err(Exit(NOT_TOLD).into())
 }
 
 /// What to list, by the channels' indices.
@@ -372,7 +264,8 @@ fn answer(
         _ => counted(&of.rec, &wanted.wants, &lines, &span, &cancel)?,
     };
     if ahead.is_none() {
-        of.bar.pb_set_length(bytes(&of.rec, &wanted, &span)?);
+        let channels = lines.iter().map(|l| l.channel).collect();
+        of.bar.pb_set_length(bytes(&of.rec, channels, &span)?);
     }
     form.question(question)?;
     let mut list = List {
@@ -627,18 +520,4 @@ fn counted(
         each.push(edges);
     }
     Ok(Some((rows, each)))
-}
-
-/// How many bytes hold what is read, for the bar.
-fn bytes(rec: &Recording, wanted: &Wanted, span: &Range<i64>) -> Result<u64, Error> {
-    let mut channels: Vec<usize> = wanted.wants.iter().map(|w| w.0).collect();
-    channels.extend(&wanted.level_of);
-    channels.sort_unstable();
-    channels.dedup();
-    let mut all = 0;
-    for c in channels {
-        let blocks = rec.block_ranges(c, span.start, span.end)?;
-        all += blocks.iter().map(|b| u64::from(b.1)).sum::<u64>();
-    }
-    Ok(all)
 }

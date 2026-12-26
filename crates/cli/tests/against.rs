@@ -238,7 +238,9 @@ fn no_capture_differs_from_itself() {
             continue;
         }
         let table: Value = serde_json::from_slice(&std::fs::read(table).unwrap()).unwrap();
-        for test in table["tests"].as_array().unwrap() {
+        // mixed.json has lengths and no captures.
+        let tests = table["tests"].as_array().unwrap().iter();
+        for test in tests.filter(|t| t["channels"].is_object()) {
             let path = at(&dir, "drawn.tickwave");
             std::fs::write(&path, drawn::recording(test)).unwrap();
             let answer = answer(&[&path, "--against", &path]);

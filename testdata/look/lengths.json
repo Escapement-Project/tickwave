@@ -14,7 +14,7 @@
       "name": "lengths a tick or 4 % apart are one class, and further apart two",
       "channels": {"A": {"from": 0, "wave": [3, 10, 4, 10, 6, 10, 1000, 10, 1040, 10, 1084, 10]}},
       "expect": {"A": {
-        "high": [[2, 3, 4, 3.5, 7, 0], [1, 6, 6, 6, 6, 27], [2, 1000, 1040, 1020, 2040, 43], [1, 1084, 1084, 1084, 1084, 2103]],
+        "high": [[2, 3, 4, 3, 7, 0], [1, 6, 6, 6, 6, 27], [2, 1000, 1040, 1000, 2040, 43], [1, 1084, 1084, 1084, 1084, 2103]],
         "low": [[6, 10, 10, 10, 60, 3]]
       }}
     },
@@ -30,6 +30,11 @@
       "name": "a channel's lengths are its source's ticks, two of which can share one of the recording's",
       "channels": {"A": {"ticks": 2, "from": 300, "wave": [[4, 1, 7]]}, "B": {"from": 0, "wave": []}},
       "expect": {"A": {"high": [[4, 1, 1, 1, 4, 150]], "low": [[4, 7, 7, 7, 28, 150]]}}
+    },
+    {
+      "name": "the median is one of the lengths, the lower of two",
+      "channels": {"A": {"from": 0, "wave": [1000, 10, 1003, 10, 1001, 10, 1010, 10]}},
+      "expect": {"A": {"high": [[4, 1000, 1010, 1001, 4014, 0]]}}
     },
     {
       "name": "one edge has no length",

@@ -161,7 +161,7 @@ pub struct Class {
     pub count: u64,
     pub least: Ticks,
     pub most: Ticks,
-    /// Within 1/64 where `least` and `most` differ.
+    /// One of the lengths, within 1/64 where more than 65,536 differ.
     pub median: Ticks,
     /// How long they last together.
     pub total: Ticks,
@@ -453,14 +453,7 @@ impl Teller<'_> {
         let known = unseen.and_then(|_| known(&self.rec.known(c).ok()?, within));
         let does = match &self.told.channels[c] {
             rules::Channel::Digital(d) => Does::Digital(digital(d, self.step(c))),
-            rules::Channel::Analog(a) => Does::Analog(analog(
-                a,
-                Values {
-                    unit: info.unit.clone(),
-                    step: info.resolution.map(|r| r.step()),
-                    significant: info.significant.map(u32::from),
-                },
-            )),
+            rules::Channel::Analog(a) => Does::Analog(analog(a, Values::of(info))),
             rules::Channel::Untold => match &info.kind {
                 ChannelKind::Derived { operands } => Does::Derived {
                     from: match operands {
@@ -654,7 +647,8 @@ pub fn factor(step: Ratio) -> f64 {
     step.num() as f64 / step.den() as f64
 }
 
-fn class(c: &rules::Class, m: f64) -> Class {
+/// `c`, each of whose ticks is `m` of the recording's.
+pub fn class(c: &rules::Class, m: f64) -> Class {
     Class {
         count: c.count,
         least: Ticks(c.least as f64 * m),

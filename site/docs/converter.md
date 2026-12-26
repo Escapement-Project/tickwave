@@ -447,10 +447,17 @@ uart.tickwave, in tickwave open (process 11021)
   To decode what it shows:
     tickwave viewing --recipe /home/sam/captures/uart.tickwave > shown.toml
     tickwave decode --json --recipe shown.toml --from=623272 --to=1208736 /home/sam/captures/uart.tickwave
+
+  To ask more of ticks 623272 to 1208736:
+    tickwave look --window 623272..1208736 /home/sam/captures/uart.tickwave
+    tickwave edges --window 623272..1208736 /home/sam/captures/uart.tickwave TX RX
+    tickwave measure --window 623272..1208736 /home/sam/captures/uart.tickwave TX
+    tickwave render --window 623272..1208736 --channel=TX --channel=RX -o shown.svg /home/sam/captures/uart.tickwave
 ```
 
 So you can say "decode what I selected", and it uses the baud rate you've just tried, even if you
-haven't saved it. The command asks [the app](native-viewer.md) and the pages of [`tickwave
+haven't saved it. The last four look closer at the channels you have on screen: what they do there,
+[their edges](#listing-edges), [the first one's periods](#measuring-times), and a drawing. The command asks [the app](native-viewer.md) and the pages of [`tickwave
 open`](#opening-a-recording). It can only look, and a page on a website tells it nothing.
 
 If you have more than one viewer open, name the recording: `tickwave viewing uart.tickwave`.
@@ -631,7 +638,7 @@ known again. No time is given across that.
 | `--limit all` | lists every row. Without it you get the first 40, and how many there are |
 | `--json` | writes one object a line for a script, every row of them. The last holds `closing`, and an answer without it was cut off |
 
-These say which part of the recording you mean, and `look`, `render` and `export` take them too:
+These say which part of the recording you mean. `look`, `measure`, `render` and `export` take them too:
 
 | Option | Which part |
 |---|---|
@@ -641,6 +648,46 @@ These say which part of the recording you mean, and `look`, `render` and `export
 | `--at @reset --around -1us..1us` | either side of where a note starts |
 
 Times without a unit are ticks, the recording's own unit of time.
+
+## Measuring times
+
+`tickwave measure` says how long a clock's periods are, how long after one channel's edges another's
+come, or how long an analog channel takes to rise and fall. In the same capture, this is how long
+after the relay switched something happened on the serial line:
+
+```sh
+tickwave measure bench.vcd LOG --after RELAY:edge
+```
+
+```text
+# bench.vcd: 142.894399 ms, ticks of 1 ns, blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6
+# How long after an edge of RELAY each edge of LOG comes, from 0 ms to 142.894399 ms
+# count  least   nine tenths  median  most    mean
+      8  700 ns  700 ns       700 ns  700 ns  700 ns
+# Left out: 6,567 edges of LOG with no edge of RELAY since the one before, 1 edge cut off by a gap or an end
+# LOG: 6,576 edges, no gap recorded
+# RELAY: 8 edges, no gap recorded
+```
+
+The relay switched eight times, and a spike came 700 ns later every time. The line's other edges have
+one of its own before them, not one of the relay's, so they're left out and counted.
+
+| You ask for | You get |
+|---|---|
+| `CLK` | the clock's periods, from each rise to the next. `CLK:fall` goes from fall to fall |
+| `CLK:fall --after CLK:rise` | how long each high pulse is |
+| `DATA --after CLK:rise` | how long after a rise of the clock the data changes |
+| `VDD --between 0.5V..2.8V` | how long an analog channel takes from one value to the other, both ways. One that turns back on the way is counted apart, with how far it got |
+
+- **`nine tenths`** is from where to where nine tenths of them lie, without the shortest and the
+  longest few.
+- **`mean`** has everything in it, so on a clock that stops now and then, the pauses are in there too.
+- **No one figure stands for these** means they're spread too far for that, as on a clock that changes
+  speed. Go by the list then.
+- **The list** comes where they aren't all alike. It has each length, how many there are, and where
+  the first one starts, which goes into `--window` or `--at` as it is.
+
+Nothing is measured across lost samples. `--json` writes it all for a script, in the recording's ticks.
 
 ## Describing a recording
 
@@ -1028,9 +1075,9 @@ few commands have more:
 | 3 | `bundle --check` | the recording has another sidecar in it. Bundle it again |
 | 3 | `chart --check` | a [chart's file](../../CHARTS.md#charts-from-recordings) is out of date or missing. Run `tickwave chart` again |
 | 4 | the same commands as in the first row, and `chart` | the decode record is damaged or wrong. That's a fault in tickwave, so please [report it](https://github.com/Escapement-Project/tickwave/issues) with the recording |
-| 5 | [`look`](#looking-at-a-capture-you-dont-know) and [`edges`](#listing-edges) | the recording has no channel by a name you gave. The message lists the ones it has |
+| 5 | [`look`](#looking-at-a-capture-you-dont-know), [`edges`](#listing-edges) and [`measure`](#measuring-times) | the recording has no channel by a name you gave. The message lists the ones it has |
 | 5 | a command given `@ID` | no note has that id. The message lists those that come closest |
-| 6 | `edges` | a channel you named has no edges, as an analog one |
+| 6 | `edges` and `measure` | a channel you named has no edges, as an analog one, or no values for `--between` |
 | 6 | a command given `@ID` | the id is a decoded item's, and it takes a decode to find where that is. Give its times instead |
 
 If only the decode record is out of date, the page still works, and its readers wait while it

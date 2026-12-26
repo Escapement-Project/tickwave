@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_look::{
-    Analog, Beside, Channel, Class, Digital, Look, Unseen, beside, look,
+    Analog, Back, Beside, Channel, Class, Digital, Lengths, Look, Unseen, beside, look, swings,
 };
 use escapement_tickwave_view::{Cache, Recording};
 use serde_json::{Map, Value, json};
@@ -43,6 +43,14 @@ fn matches(expect: &Value, got: &Value) -> bool {
 
 /// Holds every row of testdata/look/`table`.json to what `say` makes of its recording.
 fn check(table: &str, say: impl Fn(&Value, &Recording) -> Value) {
+    check_rows(table, |test| {
+        let file = Arc::new(drawn::recording(test));
+        say(test, &Recording::open(file, Cache::new(1 << 20)).unwrap())
+    });
+}
+
+/// Holds every row of testdata/look/`table`.json to what `say` makes of it.
+fn check_rows(table: &str, say: impl Fn(&Value) -> Value) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../testdata/look")
         .join(format!("{table}.json"));
@@ -50,9 +58,7 @@ fn check(table: &str, say: impl Fn(&Value, &Recording) -> Value) {
     let read: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path:?}: {e}"));
     let mut wrong = Vec::new();
     for test in list(&read["tests"]) {
-        let file = Arc::new(drawn::recording(test));
-        let rec = Recording::open(file, Cache::new(1 << 20)).unwrap();
-        let got = say(test, &rec);
+        let got = say(test);
         if !matches(&test["expect"], &got) {
             let (name, expect) = (&test["name"], &test["expect"]);
             wrong.push(format!("{name}\n  expected {expect}\n  got      {got}"));
@@ -114,6 +120,44 @@ fn lengths_by_class() {
             rec,
             |d| json!({"low": classes(&d.low), "high": classes(&d.high), "all": classes(&d.all)}),
         )
+    });
+}
+
+#[test]
+fn whether_one_figure_stands_for_lengths() {
+    check_rows("mixed", |test| {
+        let mut lengths = Lengths::default();
+        for part in list(&test["lengths"]) {
+            (0..int(&part[0])).for_each(|_| lengths.add(int(&part[1]), 0));
+        }
+        let figures = lengths
+            .figures()
+            .map(|f| json!([f.count, f.least, f.p5, f.median, f.p95, f.most, f.mean]));
+        let step = test["step"].as_f64().unwrap_or(1.0);
+        json!({"mixed": lengths.mixed(step), "figures": figures})
+    });
+}
+
+#[test]
+fn rises_and_falls_between_two_values() {
+    let way = |lengths: &Lengths| {
+        let f = lengths.figures()?;
+        let first = lengths.classes().iter().map(|c| c.first).min()?;
+        Some(json!([f.count, f.least, f.most, first]))
+    };
+    let back = |back: &Back| {
+        let (f, farthest) = (back.lengths.figures()?, back.farthest?);
+        Some(json!([f.count, f.least, f.most, farthest.0, farthest.1]))
+    };
+    check("swings", |test, rec| {
+        let between = [0, 1].map(|i| test["between"][i].as_f64().unwrap());
+        let all = 0..rec.length();
+        let s = swings(rec, 0, between, &all, &AtomicBool::new(false)).unwrap();
+        json!({
+            "rises": way(&s.rises), "falls": way(&s.falls),
+            "low_and_back": back(&s.low_and_back), "high_and_back": back(&s.high_and_back),
+            "open": s.open, "across": s.across, "samples": s.samples, "range": s.range,
+        })
     });
 }
 
