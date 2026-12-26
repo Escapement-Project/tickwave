@@ -48,6 +48,8 @@ use capture::{Capture, MERGE_UNEDITED, Stage};
 use capture_list::Pressed as BarPressed;
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
+use escapement_tickwave_decode::recipe::{Entry, Registry};
+use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{
     self as desktop, FaceChoice, KeptFace, Pending, Role, Stopped, picker,
@@ -248,6 +250,8 @@ enum Dialog {
     Add(Pending<Option<Vec<PathBuf>>>),
     /// A folder whose own files to add.
     AddFolder(Pending<Option<PathBuf>>),
+    /// A WASM module of decoders to load.
+    Module(Pending<Option<PathBuf>>),
 }
 
 /// What an export writes.
@@ -326,11 +330,15 @@ impl Dialog {
             | Dialog::Export { picked, .. }
             | Dialog::Repair { picked, .. }
             | Dialog::Setup(picked)
+            | Dialog::Module(picked)
             | Dialog::ExportAs(picked)
             | Dialog::Save(picked) => one(picked),
         }
     }
 }
+
+/// A module's decoders, or why it gives none.
+type Loaded = Result<Vec<Entry>, String>;
 
 struct App {
     /// The day's palette and the night's.
@@ -342,6 +350,10 @@ struct App {
     opening: Option<Opening>,
     dialog: Option<Dialog>,
     saving: Option<Pending<Result<(), String>>>,
+    /// The decoders any recording's tables may name: those built in, and those of the modules
+    /// loaded since the window opened. A module loading, by its file's name.
+    registry: Arc<Registry>,
+    loading: Option<(String, Pending<Loaded>)>,
     error: Option<String>,
     /// The recordings of the last set taken that held several, which the pick list shows.
     set: Option<Set>,
@@ -390,6 +402,8 @@ impl App {
             opening: None,
             dialog: None,
             saving: None,
+            registry: Arc::new(registry()),
+            loading: None,
             error,
             set: None,
             repairable: None,
@@ -998,6 +1012,52 @@ impl App {
         self.ask(picked.map(Dialog::Setup));
     }
 
+    /// A WASM module, whose decoders the decoder dialog then offers.
+    fn pick_module(&mut self, ctx: &Context, frame: &eframe::Frame) {
+        let dialog = AsyncFileDialog::new()
+            .set_parent(frame)
+            .set_title("Load a module of decoders")
+            .add_filter("WASM module", &["wasm"]);
+        let picked = picker::pick_file(ctx, self.folder(dialog));
+        self.ask(picked.map(Dialog::Module));
+    }
+
+    /// Loads the module at `path` on a worker, for `poll_module`.
+    fn load_module(&mut self, ctx: &Context, path: PathBuf) {
+        let name = filename(&path);
+        let started = Pending::spawn(ctx, "tickwave module", move || {
+            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            let hear = |decoder: &str, words: &str| {
+                eprintln!("tickwave-viewer: {decoder} failed: {words}");
+            };
+            escapement_tickwave_external::load(&bytes, Arc::new(hear)).map_err(|e| e.to_string())
+        });
+        match started {
+            Ok(result) => self.loading = Some((name, result)),
+            Err(why) => self.error = Some(format!("Could not load {name}: {why}")),
+        }
+    }
+
+    /// The decoders of a module that has loaded join the others, for this capture and each opened
+    /// after it.
+    fn poll_module(&mut self) {
+        let Some(((name, _), loaded)) = landed(&mut self.loading, |(_, loading)| loading) else {
+            return;
+        };
+        let loaded = loaded.unwrap_or_else(|Stopped| Err("its loader stopped".into()));
+        let gave = loaded.map(|decoders| {
+            let names = (decoders.iter())
+                .map(|e| e.definition().name.to_string())
+                .collect();
+            escapement_tickwave_external::put(Arc::make_mut(&mut self.registry), decoders);
+            names
+        });
+        if let Some(capture) = &mut self.capture {
+            capture.take_registry(&self.registry);
+            capture.module_loaded(&name, gave);
+        }
+    }
+
     fn pick_annotations(&mut self, ctx: &Context, frame: &eframe::Frame) {
         let Some(capture) = self.capture.as_ref().map(|capture| capture.source.clone()) else {
             return;
@@ -1078,6 +1138,7 @@ impl App {
                 self.open_source(ctx, capture, Some(Hand::Path(path)), OpenAt::default())
             }
             Dialog::Export { contents, .. } => self.export(ctx, path, contents),
+            Dialog::Module(_) => self.load_module(ctx, path),
             Dialog::Repair { from, .. } => self.repair(ctx, from, path),
             Dialog::ExportAs(_) => {
                 if let Some(form) = self.capture.as_mut().and_then(|c| c.exporting.as_mut()) {
@@ -2007,6 +2068,7 @@ impl eframe::App for App {
         self.face.wear(ctx);
         self.poll_export();
         self.poll_dialog(ctx);
+        self.poll_module();
         self.poll_repair(ctx);
         self.poll_unzip(ctx);
         self.poll_save(ctx);
@@ -2164,6 +2226,7 @@ impl eframe::App for App {
             .show(ui, |ui| {
                 if let Some(capture) = &mut self.capture {
                     capture.enable_export(can_export);
+                    capture.take_registry(&self.registry);
                     capture.show(ui, palette);
                     capture.home(&ctx);
                 } else {
@@ -2198,6 +2261,12 @@ impl eframe::App for App {
             && let Some((name, contents)) = self.capture.as_mut().and_then(exported)
         {
             self.save_export(&ctx, frame, name, contents);
+        }
+        if self.dialog.is_none()
+            && self.loading.is_none()
+            && (self.capture.as_mut()).is_some_and(Capture::take_module_asked)
+        {
+            self.pick_module(&ctx, frame);
         }
         #[cfg(feature = "figures")]
         if let Some(figures) = &mut self.figures {
@@ -2301,6 +2370,8 @@ mod tests {
             opening: None,
             dialog: None,
             saving: None,
+            registry: Arc::new(registry()),
+            loading: None,
             error: None,
             set: None,
             repairable: None,

@@ -18,6 +18,7 @@ mod interrupt;
 mod look;
 mod measure;
 mod merge;
+mod notes;
 mod open;
 mod output;
 mod persistence;
@@ -56,7 +57,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use window::{NotedWindow, Window};
+use window::{NotedWindow, Place, Window};
 
 /// The most `--block-kib` takes: the writer's largest block size target, in KiB.
 const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
@@ -222,6 +223,10 @@ enum Command {
             conflicts_with = "check"
         )]
         output: Option<PathBuf>,
+        /// Take in the notes of agents too, those that `tickwave annotations add` wrote. Without it
+        /// they're left out, and a line says how many.
+        #[arg(long)]
+        agent_notes: bool,
         /// Write nothing: compare the recording with the copy bundling it with the sidecar would
         /// write, leaving out both files' auxiliary records, such as a decode record. Exits with
         /// status 0 where they are alike, and 3 where they differ, saying where. Any other
@@ -545,8 +550,14 @@ struct DecodeArgs {
     /// read from beside it, and it is checked against the recording first.
     #[arg(long)]
     sidecar: Option<PathBuf>,
-    /// Only these kinds of item, separated by commas, each `<kind>` of any analysis or
-    /// `<analysis>/<kind>`. Analyses that none of them needs are not run.
+    /// A WASM module of decoders that `-d` or the tables may name beside those built in, each as
+    /// `<whose>/<decoder>`. Give it again for more modules. Its code reaches nothing but the lines
+    /// and items it decodes.
+    #[arg(long = "module", value_name = "FILE")]
+    modules: Vec<PathBuf>,
+    /// Only these kinds of item, separated by commas, each `<kind>` of any analysis,
+    /// `<analysis>/<kind>`, or `<analysis>/*` for every kind of one. Analyses that none of them
+    /// needs are not run.
     #[arg(long, value_delimiter = ',', value_name = "KINDS")]
     kinds: Vec<String>,
     /// Only items that end after this time on the recording's axis: a whole number of its
@@ -564,10 +575,12 @@ struct DecodeArgs {
     #[arg(long)]
     json: bool,
     /// Write a line for each item, in the order they start in: its start, its kind and its label.
-    /// A decoder of text, such as UART, gives the lines of its text instead, unless --kinds asks
-    /// for its items. Where several decoders run, each line names its own. Lines that come three
-    /// times or more in a row, one or several together, are written once, with how often they came
-    /// and when the last began: --json writes each. The counts go to stderr
+    /// A decoder of text, such as UART, gives the lines of its text instead, or their bytes in hex
+    /// where they are hardly text. A bus whose bytes belong to its transfers, such as I2C, gives
+    /// the transfers, each with its first 16 bytes in hex, and what went wrong in them. --kinds
+    /// lists the items of any kind. Where several decoders run, each line names its own. Lines that
+    /// come three times or more in a row, one or several together, are written once, with how often
+    /// they came and when the last began: --json writes each. The counts go to stderr
     #[arg(long, conflicts_with_all = ["json", "record", "check"])]
     list: bool,
     /// Decode the whole recording and write its decode record into it, in place: its
@@ -627,6 +640,10 @@ struct RenderArgs {
     /// channels don't choose them, as they don't choose an inset's.
     #[arg(long = "channel", value_name = "NAME")]
     channels: Vec<String>,
+    /// Draw the lengths of a channel's pulses under it: a dot for each pulse, where it begins across
+    /// and how long it lasts up, on a scale of decades. Give it once for each channel.
+    #[arg(long, value_name = "CHANNEL")]
+    lengths: Vec<String>,
     /// The width the image is shown at: in CSS px, such as 720, or on paper in millimetres, such
     /// as 85mm. Names, axis labels and how crowded a channel reads are decided at it. On paper a
     /// name is set at 9 pt and an axis label at 8.25 pt, whatever the width.
@@ -687,7 +704,7 @@ struct RenderArgs {
         long,
         value_name = "ID",
         conflicts_with_all = [
-            "window", "at", "annotation", "channels", "no_overlays", "values", "oversample"
+            "window", "at", "annotation", "channels", "lengths", "no_overlays", "values", "oversample"
         ]
     )]
     persistence: Option<String>,
@@ -838,6 +855,97 @@ enum AnnotationsCommand {
         #[arg(long, value_name = "ID")]
         persistence: Vec<String>,
     },
+    /// Write a note of what a program found, where a person sees it in either viewer.
+    ///
+    /// It's for a program, such as a coding agent. A person's notes are made in a viewer. The note
+    /// goes in `<name>.agent.jsonl` beside the recording, a file that `<name>.annotations.toml`
+    /// includes: what a person wrote there stays as it was. Where the recording has no sidecar
+    /// beside it, the one it bundles is put there, or else a new one. The note's id is its --kind
+    /// and the tick it starts at. The same note twice changes nothing. Nothing is written where the
+    /// sidecar wouldn't check.
+    Add(AddArgs),
+    /// Change a note that `add` wrote: what is given is set, and the rest of it stays.
+    ///
+    /// An empty one, as --text "", takes that out of the note. Its id stays too.
+    Change(ChangeArgs),
+    /// Remove a note that `add` wrote.
+    Remove(RemoveArgs),
+}
+
+#[derive(Args)]
+struct AddArgs {
+    /// The recording.
+    recording: PathBuf,
+    #[command(flatten)]
+    place: Place,
+    /// What it says: a short text, drawn at the note.
+    #[arg(long, value_name = "TEXT", value_parser = notes::label)]
+    label: String,
+    #[command(flatten)]
+    note: NoteArgs,
+    /// Whose note it is, for more than one agent on a recording: `agent`, or a name that starts
+    /// with `agent-`. Each has a file of its own.
+    #[arg(long, value_name = "NAME", default_value = sidecar::AGENT, value_parser = notes::agent_name)]
+    source: String,
+    /// The sidecar's hand-written TOML file, where it isn't `<name>.annotations.toml` beside the
+    /// recording.
+    #[arg(long, value_name = "FILE")]
+    sidecar: Option<PathBuf>,
+}
+
+/// What `add` and `change` both take of a note.
+#[derive(Args)]
+struct NoteArgs {
+    /// A channel it's about, by its whole name. Give it once for each. Without it, it's about them
+    /// all.
+    #[arg(long, value_name = "NAME")]
+    channel: Vec<String>,
+    /// What kind of thing it is, in a word, such as runt.
+    #[arg(long, value_name = "WORD", value_parser = notes::kind)]
+    kind: Option<String>,
+    /// More than the label has room for.
+    #[arg(long, value_name = "TEXT")]
+    text: Option<String>,
+    /// A figure of it by name, a decimal and its unit, such as low="6 ns". Give it once for each.
+    #[arg(long, value_name = "NAME=FIGURE", value_parser = notes::value)]
+    value: Vec<(String, String)>,
+}
+
+#[derive(Args)]
+struct ChangeArgs {
+    /// The recording.
+    recording: PathBuf,
+    /// The note's id, as `add` said it, such as agent/runt/8603640.
+    id: String,
+    #[command(flatten)]
+    place: Place,
+    /// What it says: a short text, drawn at the note.
+    #[arg(long, value_name = "TEXT", value_parser = notes::label)]
+    label: Option<String>,
+    #[command(flatten)]
+    note: NoteArgs,
+    /// Change a note that a person wrote, in their file.
+    #[arg(long)]
+    hand_written: bool,
+    /// The sidecar's hand-written TOML file, where it isn't `<name>.annotations.toml` beside the
+    /// recording.
+    #[arg(long, value_name = "FILE")]
+    sidecar: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct RemoveArgs {
+    /// The recording.
+    recording: PathBuf,
+    /// The note's id, as `add` said it, such as agent/runt/8603640.
+    id: String,
+    /// Remove a note that a person wrote, from their file.
+    #[arg(long)]
+    hand_written: bool,
+    /// The sidecar's hand-written TOML file, where it isn't `<name>.annotations.toml` beside the
+    /// recording.
+    #[arg(long, value_name = "FILE")]
+    sidecar: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -1212,6 +1320,8 @@ fn with_causes(e: &anyhow::Error) -> String {
     }
 }
 
+/// The exit status of an argument that can't be taken, as clap has it.
+const REFUSED: u8 = 2;
 /// The exit status where something asked for isn't in the recording.
 const NOT_THERE: u8 = 5;
 /// The exit status where the recording can't say what was asked.
@@ -1220,6 +1330,14 @@ const NOT_TOLD: u8 = 6;
 /// A command that has said what it found, and ends with this exit status.
 #[derive(Debug)]
 pub struct Exit(pub u8);
+
+impl Exit {
+    /// Says `why`, for the command to end with `status`.
+    pub fn saying(status: u8, why: impl std::fmt::Display) -> anyhow::Error {
+        eprintln!("Error: {why}");
+        Self(status).into()
+    }
+}
 
 impl std::fmt::Display for Exit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1297,37 +1415,14 @@ fn execute(command: Command, max: usize) -> Result<()> {
             recording,
             sidecar,
             output,
+            agent_notes,
             check,
             ..
         } => {
             let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
-            bundle::run(&recording, &sidecar, output.as_deref(), check)
+            bundle::run(&recording, &sidecar, output.as_deref(), agent_notes, check)
         }
-        Command::Annotations {
-            command:
-                AnnotationsCommand::Check {
-                    recording,
-                    sidecar,
-                    json,
-                    decode,
-                    cite,
-                    full,
-                    persistence,
-                    ..
-                },
-        } => {
-            let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
-            annotations::check_annotations(
-                &recording,
-                &sidecar,
-                json,
-                decode || full,
-                full,
-                &cite,
-                &persistence,
-                &mut std::io::stdout(),
-            )
-        }
+        Command::Annotations { command } => annotate(command),
         Command::Decode(args) => decode::run(args),
         Command::Decoders { name } => {
             decoders::list(&registry(), name.as_deref(), &mut std::io::stdout().lock())
@@ -1355,6 +1450,37 @@ fn execute(command: Command, max: usize) -> Result<()> {
         ),
         Command::Open(args) => open::run(args),
         Command::Viewing(args) => viewing::run(&args),
+    }
+}
+
+/// Runs a command of `tickwave annotations`.
+fn annotate(command: AnnotationsCommand) -> Result<()> {
+    match command {
+        AnnotationsCommand::Check {
+            recording,
+            sidecar,
+            json,
+            decode,
+            cite,
+            full,
+            persistence,
+            ..
+        } => {
+            let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
+            annotations::check_annotations(
+                &recording,
+                &sidecar,
+                json,
+                decode || full,
+                full,
+                &cite,
+                &persistence,
+                &mut std::io::stdout(),
+            )
+        }
+        AnnotationsCommand::Add(args) => notes::add(&args),
+        AnnotationsCommand::Change(args) => notes::change(&args),
+        AnnotationsCommand::Remove(args) => notes::remove(&args),
     }
 }
 

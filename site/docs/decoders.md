@@ -484,6 +484,27 @@ This one reads no protocol. Put it on any clock to see how fast it ran, and how 
 A burst ends at a gap of 5 µs. If your clock is slower than 200 kHz, each of its periods counts as a
 gap, and all you get is "Clock session". Raise Gap between bursts to a few of its periods.
 
+## A decoder somebody else built
+
+If your bus isn't in the table, somebody may have written a decoder for it. It comes as a WASM
+module, a file that ends in `.wasm`:
+
+1. Choose Add decoder…, and press Load a module… under the list.
+2. Choose the file. Its decoders are now at the top of the list, each with the name of whoever made
+   it in front, such as `example/one-wire`.
+3. Add one as you'd add any other.
+
+They're there for every recording you open, until you close the app or reload the page. Then you
+load the file again. If a recording names a decoder you don't have, the others still decode, and a
+line under the plot says which one is missing. Load its module, and that one decodes too.
+
+A module is somebody else's program, so it only gets the signals or items it reads. It can't open
+files or use the network, and if it never comes back, tickwave stops it and the other decoders go
+on.
+
+On the command line, `tickwave decode --module one_wire.wasm` takes one. [Decoders from WASM
+modules](../../DECODING.md#decoders-from-wasm-modules) says how to write your own.
+
 ## Where next
 
 - [Reading a bus](viewer.md#reading-a-bus): the tracks, the panel, and finding a value.

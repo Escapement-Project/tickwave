@@ -98,6 +98,8 @@ export interface ChannelInfo {
 export interface Described {
   channels: ChannelInfo[];
   skipped: { name: string; reason: string }[];
+  /** What else to say of its files, each a clause. */
+  notes: string[];
   /** A digital file records no sample rate: a Saleae export of version 0. */
   rateMissing: boolean;
 }

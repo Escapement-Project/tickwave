@@ -28,9 +28,10 @@ use escapement_tickwave_import::merge;
 
 use crate::capture::Capture;
 use crate::capture_words::{
-    SELECT_FIRST, Trimmed, Unreadable, align_label, bad_time, capture_facts, channel_about,
-    left_out, merging_facts, merging_heading, meta_of, not_merged, recording_about, remove_label,
-    setting_time, skipped_in, stored, taken_problem, ticks_of, time_of, took, trimmed,
+    SELECT_FIRST, Trimmed, Unreadable, align_label, bad_time, beside_facts, capture_facts,
+    channel_about, merging_facts, merging_heading, meta_of, not_merged, notes_in, recording_about,
+    remove_label, setting_time, skipped_in, stored, taken_problem, ticks_of, time_of, took,
+    trimmed,
 };
 use crate::carry::Kept;
 use crate::convert::{Converting, Progress};
@@ -145,8 +146,8 @@ pub struct Shaping {
     /// The setup being read, of the recording chosen last.
     setup: Option<Pending<Result<Setup, String>>>,
     rows: Vec<Row>,
-    /// What the reader left out, and why; empty where it left nothing.
-    left_out: String,
+    /// What the reader left out, and why, and what else its notes say; empty where it's nothing.
+    beside_facts: String,
     /// A Saleae export of version 0 records no sample rate: the list offers a field for it.
     rate_missing: bool,
     rate: String,
@@ -404,7 +405,7 @@ impl Shaping {
             taken: String::new(),
             setup: None,
             rows,
-            left_out: left_out(&skipped),
+            beside_facts: beside_facts(&skipped, &notes(described)),
             rate_missing: described.rate_missing,
             rate: String::new(),
             title: String::new(),
@@ -506,6 +507,10 @@ impl Shaping {
             .filter_map(|i| Some((i, i.capture.as_ref()?)))
             .flat_map(|(i, first)| skipped_in(&skipped(&first.described), &i.name))
             .collect();
+        let notes: Vec<String> = (inputs.iter())
+            .filter_map(|i| Some((i, i.capture.as_ref()?)))
+            .flat_map(|(i, first)| notes_in(&notes(&first.described), &i.name))
+            .collect();
         let defaults = Settings::default();
         Self {
             name: merging_heading(inputs.len()),
@@ -513,7 +518,7 @@ impl Shaping {
             taken: String::new(),
             setup: None,
             rows,
-            left_out: left_out(&skipped),
+            beside_facts: beside_facts(&skipped, &notes),
             rate_missing: false,
             rate: String::new(),
             title: String::new(),
@@ -1321,9 +1326,10 @@ impl Shaping {
         ui.label(egui::RichText::new(&self.name).strong());
         let facts = ui.add(egui::Label::new(&self.facts).wrap());
         live(ui, facts.id);
-        if !self.left_out.is_empty() {
-            let left = ui.add(egui::Label::new(egui::RichText::new(&self.left_out).weak()).wrap());
-            live(ui, left.id);
+        if !self.beside_facts.is_empty() {
+            let text = egui::RichText::new(&self.beside_facts).weak();
+            let beside = ui.add(egui::Label::new(text).wrap());
+            live(ui, beside.id);
         }
         if !self.taken.is_empty() {
             let taken = ui.add(egui::Label::new(&self.taken).wrap());
@@ -1645,6 +1651,10 @@ fn skipped(described: &Described) -> Vec<(String, String)> {
     (described.skipped.iter())
         .map(|s| (s.name.clone(), s.reason.clone()))
         .collect()
+}
+
+fn notes(described: &Described) -> Vec<String> {
+    described.notes.iter().map(ToString::to_string).collect()
 }
 
 /// The capture bar under the toolbar, as wide a place for Save as its widest words, Save

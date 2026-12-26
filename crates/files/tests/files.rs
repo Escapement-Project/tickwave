@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 
-use escapement_tickwave_files::{Original, Staged, check, same_file, write};
+use escapement_tickwave_files::{Original, Staged, Update, check, held, same_file, write};
 use tempfile::tempdir;
 
 /// Each file in `dir` by its name, with what it holds.
@@ -172,6 +172,57 @@ fn a_file_is_placed_only_where_its_last_look_says_so() {
     assert_eq!(listed(dir.path()).len(), 1);
     assert!(staged().place_if(|| look(true)).unwrap());
     assert_eq!(listed(dir.path()), files([("a", "new")]));
+}
+
+/// Two that look and replace at once: the second looks once the first has placed its own.
+#[test]
+fn one_last_look_at_a_time_in_a_folder() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("a");
+    write(&path, b"old").unwrap();
+    let staged = |text: &[u8]| {
+        let mut staged = Staged::replacing(&path).unwrap();
+        staged.write_all(text).unwrap();
+        staged
+    };
+    let (first, second) = (staged(b"first"), staged(b"second"));
+    let (looks, looking) = channel();
+    let (looked, look) = channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let slow = || {
+                looks.send(()).unwrap();
+                // Until the second has had the time to look, were it not to wait.
+                let early = look.recv_timeout(Duration::from_millis(300));
+                assert!(early.is_err(), "it looked before the first was in place");
+                Ok(true)
+            };
+            assert!(first.place_if(slow).unwrap());
+        });
+        looking.recv().unwrap();
+        let there = || {
+            let _ = looked.send(());
+            Ok(fs::read(&path)? == b"old")
+        };
+        assert!(!second.place_if(there).unwrap());
+    });
+    assert_eq!(listed(dir.path()), files([("a", "first")]));
+}
+
+#[test]
+fn an_update_of_a_file_that_was_not_there_leaves_one_that_came() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("a");
+    let update = |text: &[u8]| Update::new(&path, false, text).unwrap();
+    let (first, second) = (update(b"first"), update(b"second"));
+    assert!(first.place_if(|| Ok(true)).unwrap());
+    assert!(!second.place_if(|| Ok(true)).unwrap());
+    assert!(!update(b"third").place_if(|| Ok(true)).unwrap());
+    assert_eq!(held(&path).unwrap().unwrap(), b"first");
+    assert_eq!(held(&dir.path().join("b")).unwrap(), None);
+    assert_eq!(listed(dir.path()).len(), 1);
 }
 
 #[test]

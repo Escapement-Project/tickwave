@@ -167,7 +167,7 @@ fn groups(scale: &Scale, buckets: &[Bucket], samples: u64) -> Vec<Group> {
 }
 
 /// What analog channel `channel` does over axis ticks `span`.
-pub fn analog(
+pub(crate) fn analog(
     rec: &Recording,
     channel: usize,
     span: &Range<i64>,

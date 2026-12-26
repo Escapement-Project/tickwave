@@ -33,6 +33,9 @@ def convert(
     path: str | PathLike[str],
     channels: Mapping[str, str] | None = None,
 ) -> Recording: ...
+def _convert_one_capture(
+    source: str | PathLike[str], path: str | PathLike[str], channels: Mapping[str, str]
+) -> Recording: ...
 def _ready(path: str | PathLike[str], channels: Sequence[tuple[str, str]]) -> None: ...
 
 @final

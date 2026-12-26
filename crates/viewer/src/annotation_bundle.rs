@@ -11,6 +11,7 @@ use escapement_tickwave_format::header::ContentId;
 use escapement_tickwave_format::record::MAX_BUNDLE;
 use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::writer::WriteOptions;
+use escapement_tickwave_import::sidecar::beside;
 
 use crate::sidecar::Sidecar;
 use crate::source::Source;
@@ -54,8 +55,9 @@ pub fn write(
 
 /// Puts `files` in the recording at `path`, in the place of the notes `held` it had, None for none:
 /// its data stays as it was, and so does the file until the new one is whole. Refused where it holds
-/// other notes, as another program may have saved some there, or is written to meanwhile. The notes,
-/// as the recording has them now.
+/// other notes, as another program may have saved some there, or is written to meanwhile, and where
+/// there is a sidecar beside it now, which is read instead of them. The notes, as the recording has
+/// them now.
 pub fn put_in(
     path: &Path,
     expected: ContentId,
@@ -72,7 +74,16 @@ pub fn put_in(
     }
     let capture = Source::File(path.to_owned());
     let (out, notes) = bundled(&capture, Staged::replacing(path)?, expected, files)?;
-    match out.place_if(|| was.still_at(path))? {
+    let placed = out.place_if(|| {
+        if beside(path).is_file() {
+            return Err(io::Error::other(
+                "Another program has put a sidecar beside the recording, which is read instead of \
+                 the notes in it. Save yours in a copy of the recording, then reopen this one.",
+            ));
+        }
+        was.still_at(path)
+    });
+    match placed? {
         true => Ok(notes),
         false => Err(io::Error::other(changed).into()),
     }

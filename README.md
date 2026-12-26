@@ -113,6 +113,8 @@ the screen, and where to start for a change.
 | `crates/view` | what a window of a recording shows, without drawing it |
 | `crates/decode` | the rules a protocol decoder keeps, and the host that runs one |
 | `crates/decoders` | the decoders themselves |
+| `crates/kit` | a short way to write a decoder that reads wires |
+| `crates/external` | decoders from WASM modules that somebody else built, checked and run |
 | `crates/present` | what a view says about decoded items |
 | `crates/look` | what `tickwave look` can say of a capture nobody has described |
 | `crates/render` | `tickwave render`'s pictures |

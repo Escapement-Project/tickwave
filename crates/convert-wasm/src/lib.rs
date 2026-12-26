@@ -89,6 +89,8 @@ enum Kind {
 struct Described {
     channels: Vec<ChannelInfo>,
     skipped: Vec<SkippedInfo>,
+    /// What else to say of its files, each a clause.
+    notes: Vec<String>,
     /// A digital file records no sample rate: a Saleae export of version 0.
     #[serde(rename = "rateMissing")]
     rate_missing: bool,
@@ -154,8 +156,8 @@ struct DescribeRequest {
 
 /// The channels a source offers. `request` is JSON, `{kind, files}`, where `files` is `[{id, name,
 /// size}]`: a Saleae export's `.bin` files, or one sigrok, VCD or CSV file. The answer is JSON too,
-/// `{channels: [{name, analog, count, unit}], skipped: [{name, reason}]}`. A Saleae file that is
-/// not one is listed as skipped.
+/// `{channels: [{name, analog, count, unit}], skipped: [{name, reason}], notes: [string],
+/// rateMissing}`. A Saleae file that is not one is listed as skipped.
 #[wasm_bindgen]
 pub fn describe(request: &str) -> Result<String, JsError> {
     hook();
@@ -176,6 +178,7 @@ pub fn describe(request: &str) -> Result<String, JsError> {
                 reason: s.reason,
             })
             .collect(),
+        notes: d.notes.iter().map(ToString::to_string).collect(),
         rate_missing: d.rate_missing,
     };
     serde_json::to_string(&described).map_err(js)
@@ -335,8 +338,9 @@ pub fn unzip(request: &str) -> Result<String, JsError> {
 /// name as it is, `{op: "remove", index}`, `{op: "move", from, to}`, or `{op: "decode",
 /// recipe}` or `{op: "decode", tables}`, which puts a recipe's `[[decode]]` tables, or tables
 /// given as JSON, in place of the file's, or `{op: "view", channels, start, end}`, which stores
-/// how the recording opens. Throws with a message when the edit can't be made. Needs nothing from
-/// `tickwaveConvert`, so a page can call it from a worker that never converts.
+/// how the recording opens, or `{op: "include", file}`, which adds a generator's file. Throws with a
+/// message when the edit can't be made. Needs nothing from `tickwaveConvert`, so a page can call it
+/// from a worker that never converts.
 #[wasm_bindgen(js_name = editAnnotations)]
 pub fn edit_annotations(text: &str, op: &str) -> Result<String, JsError> {
     escapement_tickwave_format::edit::edit_json(text, op).map_err(js)

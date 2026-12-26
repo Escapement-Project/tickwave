@@ -1,0 +1,21 @@
+[package]
+name = "escapement-tickwave-kit"
+version = "0.3.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+escapement-tickwave-decode = { version = "0.3.0", path = "../decode", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+
+[features]
+# To build a module that tickwave loads: `export_decoders!`.
+module = ["escapement-tickwave-decode/guest"]
+# A decoder's own tests: lines written in memory, and checks that need no expected answers.
+testing = ["escapement-tickwave-decode/testing"]
+
+[dev-dependencies]
+escapement-tickwave-decode = { path = "../decode", features = ["testing"] }
+fastrand = "2.5.0"

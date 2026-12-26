@@ -16,6 +16,9 @@
 //! documents an analog sample as `downsample / rate` seconds after the one before it, and the
 //! begin as the first one's time. No export from a device with more than one chunk, or with a
 //! downsample other than 1, has been checked.
+//!
+//! The files of one export all begin at the latest start among them. Files of one capture exported
+//! apart keep their own: a Logic MSO's two ports start tens of milliseconds apart.
 
 use std::fmt;
 use std::num::NonZeroU64;
@@ -36,8 +39,8 @@ const MAGIC: &[u8; 8] = b"<SALEAE>";
 /// The longest header, read whole before the version is known.
 const LONGEST_HEADER: usize = 64;
 
-/// How far an edge may sit from the tick grid, in ticks, before the source is refused. The
-/// recordings measured so far sit within 6.4e-4.
+/// How far an edge, or a digital file's begin, may sit from the tick grid, in ticks, before the
+/// source is refused. The recordings measured so far sit within 6.4e-4.
 pub const GRID_TOLERANCE: f64 = 0.01;
 
 /// An analog file's begin, off the digital channels' grid, is stated to a thousandth of a tick.
@@ -92,6 +95,15 @@ pub enum Error {
     NoRate(&'static str),
     #[error("{path}: its begin, {begin}, is no time")]
     AnalogNoBegin { path: PathBuf, begin: f64 },
+    #[error(
+        "{path}: its start lies {residual:.4} samples off {first}'s sample grid. Files of two \
+         captures don't belong in one folder"
+    )]
+    StartOffGrid {
+        path: PathBuf,
+        first: PathBuf,
+        residual: f64,
+    },
     #[error("{path}: edge {index} lies {residual:.3} samples off the sample grid")]
     OffGrid {
         path: PathBuf,
@@ -378,6 +390,20 @@ enum Opened {
 }
 
 impl Opened {
+    fn digital(&self) -> Option<&DigitalFile> {
+        match self {
+            Opened::Digital(d) => Some(d),
+            Opened::Analog(_) => None,
+        }
+    }
+
+    fn begin(&self) -> f64 {
+        match self {
+            Opened::Digital(d) => d.begin,
+            Opened::Analog(a) => a.begin,
+        }
+    }
+
     fn file(&self) -> &File {
         match self {
             Opened::Digital(d) => &d.file,
@@ -827,6 +853,8 @@ pub struct FileInfo {
     pub count: u64,
     /// Where the file records it: a version 0 digital file does not.
     pub rate: Option<SampleRate>,
+    /// When it starts, in seconds.
+    pub begin: f64,
 }
 
 /// Reads one file's header and checks it as `read` does, without reading its edges or samples.
@@ -836,11 +864,13 @@ pub fn file_info(path: PathBuf, input: Arc<dyn Input>) -> Result<FileInfo, Error
             analog: false,
             count: d.count,
             rate: d.rate,
+            begin: d.begin,
         },
         Opened::Analog(a) => FileInfo {
             analog: true,
             count: a.count,
             rate: Some(a.rate),
+            begin: a.begin,
         },
     })
 }
@@ -936,22 +966,26 @@ pub struct Headers {
     /// The fastest rate a named file records, which an inferred rate is a multiple of.
     fastest: Option<SampleRate>,
     from: RateFrom,
+    /// Where the tick grid starts: the earliest digital file's begin, or the first analog one's.
     begin: f64,
 }
 
 impl Headers {
     /// Opens the named channels' files among `files`, every `.bin` file of the export, opened as
-    /// for `read_files`. The tick grid runs from the digital channels' `begin`, or the first
-    /// analog channel's when there are no digital ones. Tick 0 is the latest tick of that grid at
-    /// or before every analog channel's first sample. Each analog channel samples a whole number
-    /// of ticks apart, at its own offset from the tick grid: its phase, to a thousandth of a tick.
+    /// for `read_files`. The tick grid runs from the earliest digital channel's `begin`, or the
+    /// first analog channel's when there are no digital ones. Tick 0 is the latest tick of that
+    /// grid at or before every analog channel's first sample. A digital channel that begins later
+    /// is unknown until it does, and has to begin on the grid. Each analog channel samples a whole
+    /// number of ticks apart, at its own offset from the tick grid: its phase, to a thousandth of a
+    /// tick.
     ///
     /// The tick rate is `rate`, if given, which every rate a file records must divide. Without
     /// it, it is the fastest rate a named file records, which every other must divide. A version
     /// 0 digital file records none, so where a named file is one, `check` infers it from the
     /// edges of every version 0 digital file in the export: the lowest divisor of 1 GHz on whose
     /// grid they all sit, and, with analog files named, the lowest of those and their rate that
-    /// their rate divides.
+    /// their rate divides. The named ones have to begin at one time for that: a divisor of the
+    /// capture's rate can fit the edges, and then a later begin isn't on its grid.
     pub fn read(
         files: Vec<ExportFile>,
         channels: &[(String, String)],
@@ -973,18 +1007,8 @@ impl Headers {
         }
         let files = named;
         let version = files[0].version();
-        let (begin, reference) = match files.iter().find_map(|f| match f {
-            Opened::Digital(d) => Some(d),
-            Opened::Analog(_) => None,
-        }) {
-            Some(d) => (d.begin, &d.file.path),
-            None => {
-                let Opened::Analog(a) = &files[0] else {
-                    unreachable!("no digital file was found")
-                };
-                (a.begin, &a.file.path)
-            }
-        };
+        let begins = || files.iter().filter_map(Opened::digital).map(|d| d.begin);
+        let begin = (begins().min_by(f64::total_cmp)).unwrap_or_else(|| files[0].begin());
         let mismatch = |path: &PathBuf, first: &PathBuf, what| Error::Mismatch {
             path: path.clone(),
             first: first.clone(),
@@ -998,11 +1022,6 @@ impl Headers {
                     &files[0].file().path,
                     "export version",
                 ));
-            }
-            if let Opened::Digital(d) = f
-                && d.begin.to_bits() != begin.to_bits()
-            {
-                return Err(mismatch(&d.file.path, reference, "begin time"));
             }
             if let Some(r) = f.rate()
                 && fastest.is_none_or(|(most, _)| r.hz() > most.hz())
@@ -1042,6 +1061,9 @@ impl Headers {
             // Settled in `check`, by whether the edges need a rate faster than the files record.
             (None, _) => (None, RateFrom::Inferred),
         };
+        if rate.is_none() && begins().any(|b| b.to_bits() != begin.to_bits()) {
+            return Err(Error::NoRate("they start at different times"));
+        }
         // Only a rate to infer reads the rest of the export: its version 0 digital files from the
         // same begin. Any other file, Saleae's or not, is no channel of this recording.
         let others = if rate.is_none() {
@@ -1071,10 +1093,7 @@ impl Headers {
     }
 
     fn digital(&self) -> impl Iterator<Item = &DigitalFile> {
-        self.files.iter().filter_map(|f| match f {
-            Opened::Digital(d) => Some(d),
-            Opened::Analog(_) => None,
-        })
+        self.files.iter().filter_map(Opened::digital)
     }
 
     /// The edges `check` reads: every named digital file's, and, when the rate is inferred, every
@@ -1085,6 +1104,24 @@ impl Headers {
             Some(_) => named,
             None => named * 2 + self.others.iter().map(|d| d.count).sum::<u64>(),
         }
+    }
+
+    /// The tick digital file `d` begins at, from the tick grid's start.
+    fn begins(&self, d: &DigitalFile, rate: SampleRate) -> Result<i64, Error> {
+        if d.begin.to_bits() == self.begin.to_bits() {
+            return Ok(0);
+        }
+        let exact = tick_of(d.begin, self.begin, rate);
+        let residual = (exact - exact.round()).abs();
+        if residual.is_nan() || residual > GRID_TOLERANCE {
+            let first = (self.digital()).find(|f| f.begin.to_bits() == self.begin.to_bits());
+            return Err(Error::StartOffGrid {
+                path: d.file.path.clone(),
+                first: first.unwrap_or(d).file.path.clone(),
+                residual,
+            });
+        }
+        Ok(exact.round() as i64)
     }
 
     /// Where analog file `a`'s first sample sits from the tick grid's start, in thousandths of a
@@ -1163,15 +1200,17 @@ impl Headers {
         for opened in &self.files {
             match opened {
                 Opened::Digital(d) => {
-                    let known = d.known_from(rate, shift).ok_or_else(|| {
+                    let begins = self.begins(d, rate)?;
+                    let first = begins.saturating_add(shift);
+                    let known = d.known_from(rate, first).ok_or_else(|| {
                         d.file.unsupported(format!(
-                            "an end past what a tick holds, {shift} ticks after the analog \
-                             channels' start"
+                            "an end past what a tick holds, {first} ticks after the recording's \
+                             start"
                         ))
                     })?;
                     length = length.max(known.end);
                     places.push(Place {
-                        first: 0,
+                        first,
                         phase: None,
                         period: Ratio::ONE,
                     });
@@ -1243,7 +1282,7 @@ fn far(a: &AnalogFile, samples: f64) -> Error {
 }
 
 /// Where a file's samples sit, in ticks: an analog file's first sample's tick, its phase and the
-/// ticks from one sample to the next. A digital file's are 0, none and 1.
+/// ticks from one sample to the next. A digital file's are the tick it begins at, none and 1.
 struct Place {
     first: i64,
     phase: Option<Ratio>,
@@ -1255,7 +1294,7 @@ struct Place {
 pub struct Export {
     headers: Headers,
     rate: SampleRate,
-    /// Ticks from tick 0 to the digital channels' begin: the tick grid's start.
+    /// Ticks from tick 0 to the tick grid's start.
     shift: i64,
     places: Vec<Place>,
     trigger: Option<f64>,
@@ -1277,13 +1316,13 @@ impl Export {
                 source: 0,
                 data: match opened {
                     Opened::Digital(d) => {
-                        let known =
-                            (d.known_from(rate, shift)).expect("`check` held the end to an i64");
+                        let known = (d.known_from(rate, place.first))
+                            .expect("`check` held the end to an i64");
                         ChannelData::Digital(Digital {
                             initial: known.initial,
                             end: known.end,
                             count: d.count + known.joins.len() as u64,
-                            edges: Box::new(d.edges(rate, shift, known.joins)),
+                            edges: Box::new(d.edges(rate, place.first, known.joins)),
                             gaps: known.gaps,
                         })
                     }

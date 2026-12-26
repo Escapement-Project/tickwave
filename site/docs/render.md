@@ -171,6 +171,29 @@ That recording and its sidecar are in tickwave's repository, beside each other i
 gives each channel a row of its own again. A very narrow figure has no room for the
 short lines beside the marks. The first channel's marks are then the outer ones.
 
+## How long the pulses last
+
+In a long capture of a busy line, one bad pulse is far too narrow to see. `--lengths` draws a second
+row under a channel, with a dot for each of its pulses: where it starts, and how long it lasts. In
+this one, a relay puts a short spike on a serial line each time it switches:
+
+![tickwave render's drawing of relay.tickwave, the whole 143 ms: LOG's 16 bursts, shaded; under it the lengths row, with marks at 1 µs, 10 µs, 100 µs and 1 ms, the usual pulses in lines from 9 µs to 52 µs under each burst, the pauses between bursts as a dot each at 3 ms, and eight lone dots at 300 ns; RELAY, whose eight edges are right under those dots; FAN, shaded all the way; and the time axis from 20 ms to 120 ms](img/render/lengths-day.webp)
+
+```sh
+tickwave render relay.tickwave --lengths LOG --width 720 -o lengths.svg
+```
+
+LOG's own row looks the same from end to end. In the row below, the eight spikes are the dots at the
+bottom, each over an edge of RELAY. The dots at the top are the pauses between the bursts, and a clock
+that changes speed would show as a step.
+
+Each step up the scale is ten times as long. A dot is as dark for one pulse as for a million, so a
+single bad one still shows. High and low pulses look alike here. [`tickwave
+measure`](converter.md#measuring-times) tells them apart, and says how long they are.
+
+Give `--lengths` once for each channel you want it for. The recording is in tickwave's repository, in
+`testdata/look`.
+
 ## Persistence views
 
 A [persistence view](viewer.md#persistence-views) lays every occurrence of an event over the others,

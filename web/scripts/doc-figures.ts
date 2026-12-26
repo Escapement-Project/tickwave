@@ -1362,6 +1362,7 @@ async function renderFigures(_page: Page, face: Face): Promise<void> {
     { name: "rails", args: ["web/fixtures/overlaid.tickwave", "--sidecar", "web/fixtures/overlaid.annotations.toml"], quotes: ["The load is on", "Rails", "V5", "V3", "V1", "6 V", "1 V", "I / P", "150 mA", "400 mW", "EN"] },
     { name: "transfer", args: [...swd, "--annotation", "swd/transfer/23510"], quotes: ["Read AP 0x0C: OK, 0x24770011", "Request", "OK", "Data and parity", "0x9F"] },
     { name: "whole", args: swd, quotes: ["Read AP 0x0C: 40 WAIT in 600 µs, then OK", "AP", "DP", "WAIT runs", "bits"] },
+    { name: "lengths", args: ["testdata/look/relay.tickwave", "--lengths", "LOG"], quotes: ["LOG", "lengths", "RELAY", "FAN", "1 µs", "10 µs", "100 µs", "1 ms", "20 ms", "120 ms"] },
     { name: "target", args: ["web/fixtures/identify-swd.tickwave", "--sidecar", target, "--persistence", "target"], quotes: ["SWCLK", "SWDIO", "share of 4,716 occurrences", "−100 ns", "0 ns", "700 ns"] },
   ];
   // A figure and its unit are joined by a no-break space, which the quotes write as a space.

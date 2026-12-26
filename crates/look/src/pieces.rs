@@ -3,7 +3,7 @@
 //! Where the level isn't known there is no piece. So a pulse, which an edge begins and an edge ends,
 //! never goes over lost samples, nor counts the time before a channel's first edge or after its last.
 
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Seen};
@@ -49,6 +49,41 @@ pub fn pieces(
     cancel: &AtomicBool,
     mut each: impl FnMut(&Piece),
 ) -> Result<(), Error> {
+    walk(rec, channel, span, cancel, |p| {
+        each(p);
+        ControlFlow::Continue(())
+    })
+}
+
+/// Digital channel `channel`'s pulses that begin in axis ticks `span`, in order, each whole though it
+/// ends after.
+pub fn pulses(
+    rec: &Recording,
+    channel: usize,
+    span: &Range<i64>,
+    cancel: &AtomicBool,
+    mut each: impl FnMut(&Piece),
+) -> Result<(), Error> {
+    let on = span.start..rec.length();
+    walk(rec, channel, &on, cancel, |p| {
+        if p.from.axis >= span.end {
+            return ControlFlow::Break(());
+        }
+        if p.is_pulse() {
+            each(p);
+        }
+        ControlFlow::Continue(())
+    })
+}
+
+/// `pieces`, until `each` breaks it off.
+fn walk(
+    rec: &Recording,
+    channel: usize,
+    span: &Range<i64>,
+    cancel: &AtomicBool,
+    mut each: impl FnMut(&Piece) -> ControlFlow<()>,
+) -> Result<(), Error> {
     let mut cursor = DigitalCursor::seek(rec, channel, span.start, &BATCH, cancel)?;
     let map = cursor.map();
     let tick = |axis| Tick {
@@ -72,19 +107,22 @@ pub fn pieces(
                 _ => (None, false),
             };
             if let Some((level, from, edge_begins)) = open {
-                each(&Piece {
+                let piece = Piece {
                     level,
                     from,
                     to,
                     edge_begins,
                     edge_ends,
-                });
+                };
+                if each(&piece).is_break() {
+                    return Ok(());
+                }
             }
             open = level.map(|l| (l, to, edge_ends));
         }
         if read.taken == 0 || read.reached >= span.end {
             if let Some((level, from, edge_begins)) = open {
-                each(&Piece {
+                let _ = each(&Piece {
                     level,
                     from,
                     to: tick(read.reached.min(span.end)),

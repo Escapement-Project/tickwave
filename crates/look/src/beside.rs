@@ -75,15 +75,13 @@ pub(crate) fn surprise(seen: f64, expected: f64) -> f64 {
 /// How a set of places lies to a channel's edges.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Beside {
-    /// `near` of the `of` places lie within `within` ticks of an edge, where chance would put about
-    /// `chance`. `median` is how far after the edge they lie, negative before it. In the recording's
-    /// ticks.
+    /// `near` of the `of` places lie within `within` ticks of an edge, far more than chance would put
+    /// there. `median` is how far after the edge they lie, negative before it. In the recording's ticks.
     Edges {
         near: u64,
         of: u64,
         within: i64,
         median: i64,
-        chance: f64,
     },
     /// They lie no nearer to its edges than chance would put them.
     Chance,
@@ -175,7 +173,6 @@ fn judge(mut found: Vec<Found>) -> Option<Beside> {
             of: of as u64,
             within,
             median: after[after.len() / 2],
-            chance: expected,
         });
     }
     let surest = best(&few).map_or(sure, |f| f.0.max(sure));

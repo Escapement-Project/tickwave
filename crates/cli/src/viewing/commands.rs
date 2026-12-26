@@ -9,8 +9,7 @@ use escapement_tickwave_view::{ChannelInfo, ChannelKind, Recording};
 use escapement_tickwave_viewing::{Span, Viewing};
 
 use super::plain;
-use crate::look::Opened;
-use crate::question::{Which, as_picked};
+use crate::question::{Opened, Which, as_picked};
 use crate::recording::is_recording;
 use crate::words::quoted;
 

@@ -188,6 +188,9 @@ To put another decoder on top of one that's there, do the same again. The list t
 that fit, such as "ADIv5 on SWD". If nothing shows, see [My decoder shows
 nothing](decoders.md#my-decoder-shows-nothing).
 
+If your bus isn't in the list, you can [load a decoder somebody else
+built](decoders.md#a-decoder-somebody-else-built).
+
 ### Reading the tracks
 
 Each decoder has a track under the channels. This is SWD's, on the same recording:
@@ -419,6 +422,9 @@ select something and ask "what's happening here?".
 It can only look. From the first time a program asks, an eye stays beside Edit annotations until you
 close the page, and Details says when it was last read. A page on a website tells no program
 anything. [Reading what a viewer shows](converter.md#reading-what-a-viewer-shows) has the command.
+
+It can answer with [a note in the recording](converter.md#letting-an-agent-write-notes), at the place
+it's about. Reload the page to see it.
 
 ## Persistence views
 

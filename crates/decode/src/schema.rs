@@ -16,6 +16,7 @@ pub const CONTRACT: u32 = 2;
 
 /// A decoder as the host adds it.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Definition {
     /// The decoder's name, which a recipe names.
@@ -26,31 +27,55 @@ pub struct Definition {
     /// Its output version, within the major: raised each time the items it emits for some input
     /// change, or its schema's kinds, fields, sequences, links, roles, reasons, needs or causes do.
     /// A decode record is keyed to it.
+    #[cfg_attr(feature = "external", serde(default))]
     pub output: u32,
     /// Its state version: raised each time the bytes of its state change for some input, or what it
     /// makes of them. A decode record keeps no checkpoint of one at 0.
+    #[cfg_attr(feature = "external", serde(default))]
     pub state: u32,
     /// The contract it was built for, `CONTRACT` as it stood then.
     pub contract: u32,
     /// The inputs it takes, each a binding may pick: the wire, or another analysis's output. The
     /// decoder's factory is told which one its binding picked (`Bound::input`).
+    #[cfg_attr(feature = "external", serde(default = "the_wire"))]
     pub inputs: Vec<InputDecl>,
     /// The wire ports it reads through its wire input: a window's port numbers index this list,
     /// and a binding names a channel for each, or leaves out one declared optional.
+    #[cfg_attr(feature = "external", serde(default))]
     pub ports: Vec<PortDecl>,
     /// The runs of its ports of which a binding gives as many as it has.
+    #[cfg_attr(feature = "external", serde(default))]
     pub lines: Vec<LinesDecl>,
     /// What a binding may set, each with its default. The host hands a run's decoder the values
     /// it bound, and keys checkpoints on them.
+    #[cfg_attr(feature = "external", serde(default))]
     pub settings: Vec<SettingDecl>,
     /// It tells short pulses from edges itself, so the host adds no setting for that
     /// ([`PULSE_AT_LEAST`]).
+    #[cfg_attr(feature = "external", serde(default))]
     pub judges_pulses: bool,
     pub schema: Schema,
+    /// What tells this build of it from any other, where it was loaded at run time: nothing holds
+    /// such a decoder to its versions, so a decode record names the build that made it. The loader
+    /// gives it, never the decoder.
+    #[cfg_attr(feature = "external", serde(skip))]
+    pub build: Option<Name>,
+}
+
+/// What a definition written by hand may leave out.
+#[cfg(feature = "external")]
+fn the_wire() -> Vec<InputDecl> {
+    vec![InputDecl::Wire]
+}
+
+#[cfg(feature = "external")]
+fn one() -> usize {
+    1
 }
 
 /// An input a decoder takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum InputDecl {
     /// The wire, through the definition's ports.
@@ -63,16 +88,21 @@ pub enum InputDecl {
 /// name, and the kinds it reads of them, whole or a part at a time. One that reads parts names the
 /// sequences it reads. It may name the fields it reads of a kind, and reads no other of that kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct UpstreamDecl {
     /// The input's name, which a recipe binds an analysis to. Alternatives may share one.
     pub port: Name,
     /// The definitions whose analyses it takes; any analysis's where empty.
+    #[cfg_attr(feature = "external", serde(default))]
     pub from: Vec<Name>,
+    #[cfg_attr(feature = "external", serde(default))]
     pub kinds: Vec<Name>,
     pub mode: Mode,
+    #[cfg_attr(feature = "external", serde(default))]
     pub sequences: Vec<Name>,
     /// The fields it reads of each kind it names here; every field of a kind it doesn't name.
+    #[cfg_attr(feature = "external", serde(default))]
     pub fields: Vec<(Name, Vec<Name>)>,
     /// A sentence saying what it is, for a form that binds it.
     pub about: Option<Name>,
@@ -145,17 +175,21 @@ impl From<UpstreamDecl> for InputDecl {
 /// A wire port, by name. A binding may leave out an optional one, and the decoder is told which
 /// ports it has.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PortDecl {
     pub name: Name,
     /// A second name, for a form to show beside the first and to find a channel by: SPI's MOSI is IO0
     /// where a word takes four lines. A recipe binds the port by its first name alone.
+    #[cfg_attr(feature = "external", serde(default))]
     pub also: Option<Name>,
+    #[cfg_attr(feature = "external", serde(default))]
     pub optional: bool,
     /// A sentence saying what it is, for a form that binds it.
     pub about: Option<Name>,
     /// Several drivers take turns on it, as a probe and a target on a data line: a view paints
     /// its channel by who drives each part of the items.
+    #[cfg_attr(feature = "external", serde(default))]
     pub shared: bool,
 }
 
@@ -216,6 +250,7 @@ impl From<&'static str> for PortDecl {
 /// The ports of the least count are each needed or optional as they're declared, so SPI's MOSI may
 /// be left out beside its MISO. A greater count needs all of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct LinesDecl {
     /// What they are, as a form and a refusal call them.
@@ -257,6 +292,14 @@ impl LinesDecl {
     /// The places of its ports among the definition's.
     pub fn places(&self) -> std::ops::Range<usize> {
         self.first..self.first + self.ports.len()
+    }
+
+    /// Whether its ports are among the `ports` a definition declares, as `with_lines` puts them. One
+    /// that came as data may say otherwise.
+    #[cfg(feature = "external")]
+    pub(crate) fn is_among(&self, ports: usize) -> bool {
+        let end = self.first.checked_add(self.ports.len());
+        end.is_some_and(|end| end <= ports)
     }
 
     /// The least count that gives any.
@@ -383,12 +426,14 @@ pub const PULSE_AT_LEAST: &str = "pulse_at_least";
 
 /// A setting, which a recipe gives by name. A binding that leaves it out takes its default.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct SettingDecl {
     pub name: Name,
     pub ty: SettingType,
     /// The inputs it applies to; every input where empty. A binding to another input that gives it
     /// is refused.
+    #[cfg_attr(feature = "external", serde(default))]
     pub inputs: Vec<InputId>,
     /// A sentence saying what it is, for a form that binds it.
     pub about: Option<Name>,
@@ -409,6 +454,7 @@ pub struct SettingDecl {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum SettingType {
     Flag {
@@ -542,6 +588,7 @@ impl fmt::Display for Decimal {
 
 /// A length of time, held exactly in picoseconds: what a time-valued setting gives.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 pub struct Time(u64);
 
 impl Time {
@@ -703,9 +750,11 @@ pub struct LinesId(pub u16);
 
 /// An input, by its index in the definition's inputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 pub struct InputId(pub u16);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum FieldType {
     /// A spanned part with no value, such as a turnaround.
@@ -724,6 +773,7 @@ pub enum FieldType {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum ElementType {
     Bit,
@@ -764,6 +814,7 @@ impl ElementType {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct FieldDecl {
     pub name: Name,
@@ -780,6 +831,7 @@ pub struct FieldDecl {
 
 /// How a view writes a word's or a bit string's value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Notation {
     /// Hex digits, as many as the bits take: a word's after `0x`, a bit string's alone and the last
@@ -797,6 +849,7 @@ pub enum Notation {
 /// field of the item of this analysis that one of its links points to, which the label shows once
 /// that item has closed.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum LabelPiece {
     Text(Name),
@@ -820,6 +873,7 @@ fn linked<'a>(item: &Item, link: LinkId, closed: &Find<'a>) -> Option<&'a Item> 
 /// A label over an item's typed values. It applies only to an item holding every field it names: a
 /// kind's labels end with one that names fewer, or none, for items that hold less.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 pub struct Label(pub Vec<LabelPiece>);
 
 impl Label {
@@ -860,6 +914,7 @@ impl Label {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct SeqDecl {
     pub name: Name,
@@ -869,6 +924,7 @@ pub struct SeqDecl {
 /// A kind a link may point to, by name: one of this analysis's, or of the analysis it is stacked
 /// on.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum LinkTo {
     Own(Name),
@@ -876,6 +932,7 @@ pub enum LinkTo {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct LinkDecl {
     pub role: Name,
@@ -885,6 +942,7 @@ pub struct LinkDecl {
 /// What a measure reads, as an annotation's `measure` does (ANNOTATIONS.md, "Measures"): the
 /// running clock's rate or period, or the time from the first edge to the last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Measure {
     Rate,
@@ -906,6 +964,7 @@ impl Measure {
 /// The measure a kind's items take: `what`, over an item's span on the channel bound to wire port
 /// `port`, by the definition's name for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct MeasureDecl {
     pub what: Measure,
@@ -913,24 +972,32 @@ pub struct MeasureDecl {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct KindDecl {
     pub name: Name,
+    #[cfg_attr(feature = "external", serde(default))]
     pub parents: Vec<Name>,
+    #[cfg_attr(feature = "external", serde(default))]
     pub fields: Vec<FieldDecl>,
+    #[cfg_attr(feature = "external", serde(default))]
     pub sequences: Vec<SeqDecl>,
+    #[cfg_attr(feature = "external", serde(default))]
     pub links: Vec<LinkDecl>,
     /// The measure its items take. The decoder computes no figure: whatever reads
     /// the recording takes it, as an inset takes an annotation's.
     pub measure: Option<MeasureDecl>,
     /// How many of its items may overlap, each drawn in a lane of its own, 1 to `MAX_LANES`.
+    #[cfg_attr(feature = "external", serde(default = "one"))]
     pub lanes: usize,
     /// The row its items draw in, below `MAX_LANES`. A track stacks its rows in order of their
     /// numbers, each as many lanes high as its kinds' most, and only kinds of one row share
     /// lanes. A child kind goes in a row under its parents', since its items lie inside theirs.
+    #[cfg_attr(feature = "external", serde(default))]
     pub row: usize,
     /// Its labels, fullest first: a view shows the first that applies to an item and fits it, else
     /// none.
+    #[cfg_attr(feature = "external", serde(default))]
     pub labels: Vec<Label>,
     /// The field whose value reads as text, a byte as a word of 8 bits or bytes as bits: a view
     /// joins the kind's text into lines, each character from its item, apart from other kinds'.
@@ -938,30 +1005,39 @@ pub struct KindDecl {
     /// Whether it is a summary kind: its items are what the whole pass gives, few, and a view
     /// wants them before it decodes any window, so a decode record keeps every one (contract
     /// 1.1). Its parents are summary kinds too.
+    #[cfg_attr(feature = "external", serde(default))]
     pub summary: bool,
 }
 
 /// What an analysis may emit.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Schema {
     pub kinds: Vec<KindDecl>,
     /// Who may drive its lines. A spanned field names one.
+    #[cfg_attr(feature = "external", serde(default))]
     pub roles: Vec<Name>,
     /// Why a value may be unknown.
+    #[cfg_attr(feature = "external", serde(default))]
     pub reasons: Vec<Name>,
     /// What an unknown value may need to be known.
+    #[cfg_attr(feature = "external", serde(default))]
     pub needs: Vec<Name>,
     /// Why an item may close incomplete.
+    #[cfg_attr(feature = "external", serde(default))]
     pub causes: Vec<Name>,
     /// The most items the analysis holds open at once, its declared bound on protocol state. The
     /// host refuses a batch that leaves more open.
+    #[cfg_attr(feature = "external", serde(default = "one"))]
     pub open_at_most: usize,
     /// Its rows' names, row 0's first, which a view shows beside each row; a row past them has
     /// none.
+    #[cfg_attr(feature = "external", serde(default))]
     pub rows: Vec<Name>,
     /// The rows a view of a wire analysis draws its items' parts and bits in, under its own rows.
     /// None is one row, [`BITS_ROW`], for every item's.
+    #[cfg_attr(feature = "external", serde(default))]
     pub bits: Vec<BitsRow>,
 }
 
@@ -972,6 +1048,7 @@ pub const BITS_ROW: &str = "bits";
 /// lines that carry data at once declares one for each, since one row would draw them over each
 /// other.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct BitsRow {
     pub name: Name,
@@ -998,6 +1075,15 @@ impl Definition {
             settings: vec![],
             judges_pulses: false,
             schema,
+            build: None,
+        }
+    }
+
+    /// Its name as a decode record gives it: with its build, where it has one.
+    pub fn recorded(&self) -> String {
+        match &self.build {
+            Some(build) => format!("{}@{build}", self.name),
+            None => self.name.to_string(),
         }
     }
 
