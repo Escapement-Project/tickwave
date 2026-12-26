@@ -311,10 +311,7 @@ fn figure(text: &str) -> Option<((i128, i128), &str)> {
     let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.')?;
     let (number, unit) = (&rest[..end], rest[end..].trim_start());
     let (whole, part) = number.split_once('.').unwrap_or((number, ""));
-    if whole.is_empty() && part.is_empty()
-        || part.contains('.')
-        || unit.contains(char::is_whitespace)
-    {
+    if whole.is_empty() && part.is_empty() || unit.contains(char::is_whitespace) {
         return None;
     }
     let digits = format!("{whole}{part}").parse::<i128>().ok()?;
