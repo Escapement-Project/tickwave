@@ -1043,7 +1043,7 @@ fn main() {
             &[&[3u8, 0][..], text.as_bytes()].concat(),
         );
     }
-    for dir in ["identify-swd", "swd50-cut"] {
+    for dir in ["identify-swd", "swd50-cut", "two-starts"] {
         for v0 in [false, true] {
             let e = export(&repo.join("testdata/saleae").join(dir), v0);
             let name = if v0 {

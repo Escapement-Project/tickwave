@@ -178,25 +178,6 @@ fn refuses_a_truncated_file() {
 }
 
 #[test]
-fn refuses_channels_with_different_begins() {
-    let dir = broken("begin", "digital_3_1.bin", |b| {
-        let begin = f64::from_le_bytes(b[36..44].try_into().unwrap());
-        b[36..44].copy_from_slice(&(begin + 1e-9).to_le_bytes());
-    });
-    let err = saleae::read(&dir, &names(), None).unwrap_err();
-    assert!(
-        matches!(
-            err,
-            Error::Mismatch {
-                what: "begin time",
-                ..
-            }
-        ),
-        "{err}"
-    );
-}
-
-#[test]
 fn refuses_an_unknown_channel_type() {
     let dir = broken("kind", "digital_3_0.bin", |b| {
         b[12..16].copy_from_slice(&2i32.to_le_bytes())
@@ -1380,7 +1361,7 @@ fn a_given_rate_is_one_every_recorded_rate_divides() {
     );
 }
 
-/// The export version is held to the first file named, the begin time to the first digital file:
+/// The export version is held to the first file named, a start to the earliest digital file's grid:
 /// each mismatch names the file it is held to beside the one that differs.
 #[test]
 fn a_mismatch_names_the_file_it_differs_from() {
@@ -1400,18 +1381,18 @@ fn a_mismatch_names_the_file_it_differs_from() {
     write_v1_digital(
         &dir.join("digital_3_1.bin"),
         1e9,
-        MSO_BEGIN + 1e-9,
+        MSO_BEGIN + 1.3e-9,
         MSO_END,
         &[],
     );
     let names = named(&[
         ("analog_0", "A0"),
-        ("digital_3_0", "D"),
         ("digital_3_1", "E"),
+        ("digital_3_0", "D"),
     ]);
     let err = saleae::read(&dir, &names, None).unwrap_err();
     assert!(
-        matches!(&err, Error::Mismatch { path, first, what: "begin time" }
+        matches!(&err, Error::StartOffGrid { path, first, .. }
             if path.file_name().unwrap() == "digital_3_1.bin"
                 && first.file_name().unwrap() == "digital_3_0.bin"),
         "{err}"
@@ -1659,4 +1640,196 @@ fn a_digital_file_that_ends_at_its_begin_is_never_known_when_tick_0_moves() {
     };
     assert_eq!((d.initial, d.end, d.gaps.len()), (false, 0, 0));
     converted(&dir, &mso_names());
+}
+
+/// testdata/saleae/two-starts: digital_3_0 from 46.920758 ms to 96.920758 ms, and digital_4_0 from
+/// 30,809,160.0006 ns after it to the same end, high first.
+const TWO_STARTS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../testdata/saleae/two-starts"
+);
+const LATER: i64 = 30_809_160;
+
+/// A digital channel's first level, its end, its edges and its gaps.
+type Told = (bool, i64, Vec<i64>, Vec<(i64, i64, bool)>);
+
+/// The digital channel `name` of `rec`.
+fn told(rec: escapement_tickwave_format::model::Recording, name: &str) -> Told {
+    let channel = (rec.channels.into_iter()).find(|c| c.name == name).unwrap();
+    let ChannelData::Digital(d) = channel.data else {
+        panic!("{name} is digital")
+    };
+    let edges: Vec<i64> = d.edges.collect();
+    assert_eq!(d.count, edges.len() as u64, "{name}");
+    let gaps = d.gaps.into_iter().map(Into::into).collect();
+    (d.initial, d.end, edges, gaps)
+}
+
+/// Tick 0 is the earliest file's begin, whichever is named first. The later one is unknown to its
+/// own begin, and has its own first level from there.
+#[test]
+fn digital_files_that_start_apart_line_up_by_their_starts() {
+    let dir = Path::new(TWO_STARTS);
+    for names in [
+        named(&[("digital_3_0", "FIRST"), ("digital_4_0", "LATER")]),
+        named(&[("digital_4_0", "LATER"), ("digital_3_0", "FIRST")]),
+    ] {
+        let read = || saleae::read(dir, &names, None).unwrap();
+        assert_eq!(read().length, 50_000_000);
+        assert_eq!(read().sources[0].begin_s, Some(0.046920758));
+        let first = vec![1_200, 1_700, 2_200, 30_900_000, 41_000_000];
+        assert_eq!(told(read(), "FIRST"), (true, 50_000_000, first, vec![]));
+        let later = vec![30_810_000, 40_000_000, 49_999_999];
+        assert_eq!(
+            told(read(), "LATER"),
+            (false, 50_000_000, later, vec![(0, LATER, true)])
+        );
+        let file = converted(dir, &names);
+        escapement_tickwave_format::verify::verify(&file[..], read()).unwrap();
+    }
+    // Alone, the later one starts the recording, and a trim chosen on both's cuts it where it did.
+    let names = named(&[("digital_4_0", "LATER")]);
+    let rec = saleae::read(dir, &names, None).unwrap();
+    assert_eq!(rec.length, 50_000_000 - LATER);
+    assert_eq!(told(rec, "LATER").3, []);
+    let settings = escapement_tickwave_import::convert::Settings {
+        keeps: vec![("LATER".into(), Some("40ms".into()), Some("45ms".into()))],
+        keeps_begin_s: Some(0.046920758),
+        ..Default::default()
+    };
+    let file = converted_as(dir, &names, &settings);
+    let index = escapement_tickwave_format::decode::Index::of_file(&file).unwrap();
+    let kept = index.footer.header.channels[0].shaping.kept.unwrap();
+    assert_eq!(
+        (kept.from, kept.to),
+        (40_000_000 - LATER, 45_000_000 - LATER)
+    );
+}
+
+/// An export of one file from `begin` and one `later` ticks of 1 GHz after it, each 1,000 ticks
+/// long with an edge at its tick 10.
+fn apart(test: &str, begin: f64, later: f64) -> PathBuf {
+    let dir = fresh(test);
+    write_v1_digital(&dir.join("digital_3_0.bin"), 1e9, begin, 1_000, &[10]);
+    let from = begin + later / 1e9;
+    write_v1_digital(&dir.join("digital_4_0.bin"), 1e9, from, 1_000, &[10]);
+    dir
+}
+
+/// A start is a tick's to a hundredth of one: past that the files are likely of two captures.
+#[test]
+fn refuses_a_start_off_the_grid_saying_by_how_much() {
+    let names = named(&[("digital_4_0", "B"), ("digital_3_0", "A")]);
+    for later in [5000.009, 4999.991] {
+        let rec = saleae::read(&apart("start_near", 0.0, later), &names, None).unwrap();
+        assert_eq!(told(rec, "B").2, [5_010], "{later}");
+    }
+    for (later, by) in [
+        (5000.011, "0.0110"),
+        (4999.989, "0.0110"),
+        (5000.4, "0.4000"),
+        (f64::NAN, "NaN"),
+        (f64::INFINITY, "NaN"),
+    ] {
+        let dir = apart("start_off", 0.0, later);
+        let err = saleae::read(&dir, &names, None).unwrap_err();
+        assert!(matches!(err, Error::StartOffGrid { .. }), "{later}: {err}");
+        let first = dir.join("digital_3_0.bin");
+        let want = format!("lies {by} samples off {}'s sample grid", first.display());
+        let of = dir.join("digital_4_0.bin").display().to_string();
+        let err = err.to_string();
+        assert!(
+            err.starts_with(&of) && err.contains(&want),
+            "{later}: {err}"
+        );
+    }
+}
+
+/// A file that starts so late that its end passes what a tick holds.
+#[test]
+fn refuses_a_start_past_what_a_tick_holds() {
+    let names = named(&[("digital_3_0", "A"), ("digital_4_0", "B")]);
+    let dir = apart("start_far", 0.0, i64::MAX as f64);
+    // And later still by the ticks an analog file moves tick 0 back.
+    write_v1_analog(&dir.join("analog_0.bin"), 25e6, -2e-6, &[1.0]);
+    let with_analog = named(&[
+        ("digital_3_0", "A"),
+        ("digital_4_0", "B"),
+        ("analog_0", "V"),
+    ]);
+    for names in [names, with_analog] {
+        let err = saleae::read(&dir, &names, None).unwrap_err();
+        assert!(
+            matches!(&err, Error::Unsupported { what, .. } if what.starts_with("an end past")),
+            "{err}"
+        );
+    }
+}
+
+/// An analog file is placed from the earliest digital one, and where it starts before that, both
+/// digital ones move with tick 0.
+#[test]
+fn an_analog_file_before_digital_files_that_start_apart_moves_both() {
+    let names = named(&[
+        ("digital_4_0", "B"),
+        ("analog_0", "V"),
+        ("digital_3_0", "A"),
+    ]);
+    for (analog, back, first) in [
+        (-40.25e-9, 41, (0, Ratio::new(3, 4))),
+        (60e-9, 0, (60, None)),
+    ] {
+        let dir = apart("starts_and_analog", 0.0, 500.0);
+        write_v1_analog(&dir.join("analog_0.bin"), 25e6, analog, &[1.0; 3]);
+        let read = || saleae::read(&dir, &names, None).unwrap();
+        assert_eq!(read().sources[0].begin_s, Some(-(back as f64) / 1e9 + 0.0));
+        assert_eq!(analog_firsts(&read()), [first]);
+        let known = |to| if to > 0 { vec![(0, to, false)] } else { vec![] };
+        let a = (false, back + 1_000, vec![back + 10], known(back));
+        assert_eq!(told(read(), "A"), a, "{analog}");
+        let b = (false, back + 1_500, vec![back + 510], known(back + 500));
+        assert_eq!(told(read(), "B"), b, "{analog}");
+    }
+}
+
+/// A later file of several chunks: the one that covers no tick says nothing, and the gap before
+/// the next begins at tick 0. A join's edge moves with the rest.
+#[test]
+fn a_later_file_of_chunks_moves_whole() {
+    let dir = fresh("later_chunks");
+    write_chunks(&dir.join("digital_3_0.bin"), &[(1, 0.0, 90.0, &[5])]);
+    write_chunks(
+        &dir.join("digital_4_0.bin"),
+        &[
+            (0, 40.0, 40.0, &[]),
+            (1, 44.0, 50.0, &[47]),
+            (1, 50.0, 60.0, &[55]),
+            (1, 65.0, 90.0, &[70]),
+        ],
+    );
+    let names = named(&[("digital_3_0", "A"), ("digital_4_0", "B")]);
+    let rec = saleae::read(&dir, &names, None).unwrap();
+    let gaps = vec![(0, 44, true), (60, 65, true)];
+    assert_eq!(told(rec, "B"), (false, 90, vec![47, 50, 55, 70], gaps));
+}
+
+/// Files of version 0 record no rate. One given lines them up as version 1's do, and none is
+/// inferred from files that start apart, whether or not each alone would give one.
+#[test]
+fn v0_files_that_start_apart_need_a_rate() {
+    let dir = v0_copy(TWO_STARTS, "v0_starts");
+    let names = named(&[("digital_3_0", "A"), ("digital_4_0", "B")]);
+    let err = saleae::read(&dir, &names, None).unwrap_err();
+    assert!(
+        matches!(err, Error::NoRate("they start at different times")),
+        "{err}"
+    );
+    let given = saleae::read(&dir, &names, Some(rate(1_000_000_000))).unwrap();
+    let v1 = saleae::read(Path::new(TWO_STARTS), &names, None).unwrap();
+    assert_eq!(contents(given), contents(v1));
+    // One alone passes over the other's edges, whose start isn't its own.
+    for name in &names {
+        let alone = std::slice::from_ref(name);
+        assert!(saleae::read(&dir, alone, None).is_ok(), "{name:?}");
+    }
 }
