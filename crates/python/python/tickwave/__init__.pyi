@@ -2,7 +2,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from fractions import Fraction
 from os import PathLike
 from pathlib import Path
-from typing import Any, Literal, SupportsIndex, TypeAlias, final, overload
+from typing import Any, Literal, Never, Self, SupportsIndex, TypeAlias, final, overload
 
 import numpy as np
 from numpy.typing import NDArray
@@ -38,8 +38,10 @@ def _convert_one_capture(
 ) -> Recording: ...
 def _ready(path: str | PathLike[str], channels: Sequence[tuple[str, str]]) -> None: ...
 
+# Only the module makes these: `Never` is an argument nobody has.
 @final
 class Recording:
+    def __new__(cls, _: Never, /) -> Self: ...
     @property
     def path(self) -> Path | None: ...
     @property
@@ -89,6 +91,7 @@ class Recording:
 
 @final
 class Channel:
+    def __new__(cls, _: Never, /) -> Self: ...
     @property
     def name(self) -> str: ...
     @property
@@ -100,6 +103,7 @@ class Channel:
 
 @final
 class Edges:
+    def __new__(cls, _: Never, /) -> Self: ...
     @property
     def ticks(self) -> NDArray[np.int64]: ...
     @property
@@ -121,6 +125,7 @@ class Edges:
 
 @final
 class Samples:
+    def __new__(cls, _: Never, /) -> Self: ...
     @property
     def values(self) -> NDArray[np.float32 | np.float64]: ...
     @property
@@ -134,6 +139,7 @@ class Samples:
 
 @final
 class Periods:
+    def __new__(cls, _: Never, /) -> Self: ...
     @property
     def count(self) -> int: ...
     @property
@@ -149,6 +155,7 @@ class Periods:
 
 @final
 class Items:
+    def __new__(cls, _: Never, /) -> Self: ...
     @property
     def item(self) -> NDArray[np.str_]: ...
     @property
@@ -162,6 +169,7 @@ class Items:
 
 @final
 class Annotation:
+    def __new__(cls, _: Never, /) -> Self: ...
     @property
     def id(self) -> str: ...
     @property
@@ -175,6 +183,7 @@ class Annotation:
 
 @final
 class Annotations:
+    def __new__(cls, _: Never, /) -> Self: ...
     def __len__(self) -> int: ...
     def __iter__(self) -> Iterator[Annotation]: ...
     def __contains__(self, value: object, /) -> bool: ...
