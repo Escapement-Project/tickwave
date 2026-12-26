@@ -307,6 +307,21 @@ impl Planned {
             Planned::Lengths { .. } => vec![],
         }
     }
+
+    /// The room it keeps above it, and its height, in CSS px.
+    fn size(&self, infos: &[ChannelInfo]) -> (f64, f64) {
+        match self {
+            Planned::Channel { channel, .. } if is_analog(infos, *channel) => {
+                (analog::ABOVE, analog::ROW)
+            }
+            Planned::Channel { .. } => (0.0, plot::ROW),
+            Planned::Overlay(o) => {
+                let least = overlaid::least(o.traces.len(), o.shared);
+                (analog::ABOVE, analog::ROW.max(least))
+            }
+            Planned::Lengths { .. } => (0.0, lengths::ROW),
+        }
+    }
 }
 
 /// An overlaid row: its label, whether its traces share a scale, and its traces in the overlay's
@@ -315,6 +330,66 @@ struct Overlaid {
     label: String,
     shared: bool,
     traces: Vec<Traced>,
+}
+
+impl Overlaid {
+    /// `overlay`'s row of the traces at `places`, over the values each channel `held`. Their colours go
+    /// on `colours`, in the order their paints name them.
+    fn of(
+        overlay: &Overlay,
+        places: &[usize],
+        infos: &[ChannelInfo],
+        held: impl Fn(usize) -> (f64, f64),
+        colours: &mut Vec<scene::OverlaidColour>,
+    ) -> Result<Self, Error> {
+        let shared = overlay.scale() == OverlayScale::Shared;
+        let channel = |p: usize| overlay.traces()[p].channel();
+        let fits: Vec<Option<ValueRange>> = (places.iter())
+            .map(|&p| {
+                let (lo, hi) = held(channel(p));
+                Some(ValueRange { lo, hi })
+            })
+            .collect();
+        let own: Vec<Option<f64>> = (places.iter())
+            .map(|&p| resolution(infos, channel(p)))
+            .collect();
+        let ranges = (overlay::wholes(overlay.scale(), &fits, &own).into_iter())
+            .map(|w| w.map(analog::Values::of));
+        let mut traces = Vec::with_capacity(places.len());
+        for (&p, range) in places.iter().zip(ranges) {
+            let t = &overlay.traces()[p];
+            let dash = overlay::dash(t.dash(), p, tokens::pattern);
+            colours.push(scene::OverlaidColour {
+                series: t.series().map(str::to_owned),
+                own: t.colour().cloned(),
+                place: p,
+            });
+            traces.push(Traced {
+                channel: t.channel(),
+                swatch: overlay::swatch_length(&dash, plot::LINE_WEIGHT, overlaid::KEY_SWATCH),
+                look: analog::Look {
+                    paint: Paint::Overlaid(colours.len() - 1),
+                    dash: match dash {
+                        Dash::Pattern(d) => Some(d),
+                        _ => None,
+                    },
+                },
+                range,
+            });
+        }
+        let label = match overlay.label() {
+            Some(l) => l.to_owned(),
+            None => (traces.iter())
+                .map(|t| info(infos, t.channel).map(|c| c.name.as_str()))
+                .collect::<Result<Vec<_>, _>>()?
+                .join(" / "),
+        };
+        Ok(Self {
+            label,
+            shared,
+            traces,
+        })
+    }
 }
 
 /// A trace of an overlaid row: its channel, look, swatch length in CSS px, and range.
@@ -471,7 +546,7 @@ fn plan(
     let mut colours = Vec::new();
     let mut planned = Vec::with_capacity(rows.len());
     for row in &rows {
-        let (overlay, places) = match row {
+        match row {
             RowOf::Channel(c) => {
                 let range = (is_analog(infos, *c))
                     .then(|| {
@@ -484,57 +559,13 @@ fn plan(
                     let scale = lengths::scale(rec, *c, window, cancel)?;
                     planned.push(Planned::Lengths { channel: *c, scale });
                 }
-                continue;
             }
-            RowOf::Overlay { overlay, traces } => (&overlays[*overlay], traces),
-        };
-        let shared = overlay.scale() == OverlayScale::Shared;
-        let channel = |p: usize| overlay.traces()[p].channel();
-        let fits: Vec<Option<ValueRange>> = (places.iter())
-            .map(|&p| {
-                let (lo, hi) = held(channel(p));
-                Some(ValueRange { lo, hi })
-            })
-            .collect();
-        let own: Vec<Option<f64>> = (places.iter())
-            .map(|&p| resolution(infos, channel(p)))
-            .collect();
-        let ranges = (overlay::wholes(overlay.scale(), &fits, &own).into_iter())
-            .map(|w| w.map(analog::Values::of));
-        let mut traces = Vec::with_capacity(places.len());
-        for (&p, range) in places.iter().zip(ranges) {
-            let t = &overlay.traces()[p];
-            let dash = overlay::dash(t.dash(), p, tokens::pattern);
-            colours.push(scene::OverlaidColour {
-                series: t.series().map(str::to_owned),
-                own: t.colour().cloned(),
-                place: p,
-            });
-            traces.push(Traced {
-                channel: t.channel(),
-                swatch: overlay::swatch_length(&dash, plot::LINE_WEIGHT, overlaid::KEY_SWATCH),
-                look: analog::Look {
-                    paint: Paint::Overlaid(colours.len() - 1),
-                    dash: match dash {
-                        Dash::Pattern(d) => Some(d),
-                        _ => None,
-                    },
-                },
-                range,
-            });
+            RowOf::Overlay { overlay, traces } => {
+                let overlay = &overlays[*overlay];
+                let row = Overlaid::of(overlay, traces, infos, held, &mut colours)?;
+                planned.push(Planned::Overlay(row));
+            }
         }
-        let label = match overlay.label() {
-            Some(l) => l.to_owned(),
-            None => (traces.iter())
-                .map(|t| info(infos, t.channel).map(|c| c.name.as_str()))
-                .collect::<Result<Vec<_>, _>>()?
-                .join(" / "),
-        };
-        planned.push(Planned::Overlay(Overlaid {
-            label,
-            shared,
-            traces,
-        }));
     }
     Ok((planned, colours))
 }
@@ -834,17 +865,7 @@ pub fn render_with(
     };
     let sizes: Vec<(f64, f64)> = (planned.iter().enumerate())
         .map(|(k, row)| {
-            let (above, height) = match row {
-                Planned::Channel { channel, .. } if is_analog(infos, *channel) => {
-                    (analog::ABOVE, analog::ROW)
-                }
-                Planned::Channel { .. } => (0.0, plot::ROW),
-                Planned::Overlay(o) => {
-                    let least = overlaid::least(o.traces.len(), o.shared);
-                    (analog::ABOVE, analog::ROW.max(least))
-                }
-                Planned::Lengths { .. } => (0.0, lengths::ROW),
-            };
+            let (above, height) = row.size(infos);
             match k {
                 0 => (0.0, height),
                 _ => (above + lane_height(k), height),
