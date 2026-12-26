@@ -13,7 +13,7 @@ use escapement_tickwave_look::{self as rules, Beside};
 use escapement_tickwave_view::{ChannelKind, Error, Recording};
 use serde::Serialize;
 
-use crate::question::{Class, Opened, Recorded, Span, Ticks, Unknown, class, factor, known, span};
+use crate::question::{Class, Opened, Question, Span, Ticks, Unknown, class, factor, known, span};
 use crate::words::{Values, roundest};
 
 /// A channel has to have so many edges before its keeping step with another, or its reading as a
@@ -22,12 +22,8 @@ pub const BUSY: u64 = 20;
 
 #[derive(Debug, Serialize)]
 pub struct Answer {
-    pub format: &'static str,
-    /// The version that wrote it. What `look` finds, and the names it has for that, may change with it.
-    pub tickwave: &'static str,
-    pub command: &'static str,
-    pub recording: Recorded,
-    pub asked: Asked,
+    #[serde(flatten)]
+    pub question: Question<Asked>,
     pub channels: Vec<Channel>,
     pub follows: Vec<Follows>,
     pub unlike: Vec<Unlike>,

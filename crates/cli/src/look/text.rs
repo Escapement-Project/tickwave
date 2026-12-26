@@ -20,7 +20,7 @@ const PLACES: usize = 12;
 pub fn say(answer: &Answer, file: &str, detail: bool) -> String {
     let mut text = Text {
         side: Side {
-            clock: answer.recording.clock(),
+            clock: answer.question.recording.clock(),
             detail,
         },
         answer,
@@ -207,11 +207,11 @@ impl Text<'_> {
     }
 
     fn recording(&mut self) {
-        let r = &self.answer.recording;
+        let r = &self.answer.question.recording;
         let tick = self.side.clock.tick();
         let length = self.at(r.length);
         let channels = many(self.answer.channels.len() as u64, "channel");
-        let channels = match self.answer.asked.channels.is_empty() {
+        let channels = match self.answer.question.asked.channels.is_empty() {
             true => channels,
             false => format!("{channels} asked for"),
         };
@@ -220,7 +220,7 @@ impl Text<'_> {
             shown(&r.name),
             r.id()
         ));
-        let span = self.answer.asked.span;
+        let span = self.answer.question.asked.span;
         let window = match span == [0, r.length] {
             true => String::new(),
             false => format!(" Only {} was looked at.", self.start_to_end(span)),
@@ -594,7 +594,7 @@ impl Text<'_> {
         };
         for (k, Stretch { span, counts }) in r.read.iter().enumerate() {
             let (read, answers) = (how_many(counts), answers(counts));
-            let whole = *span == self.answer.asked.span;
+            let whole = *span == self.answer.question.asked.span;
             let over = self.start_to_end(*span);
             self.line(&match k {
                 0 => {
@@ -744,7 +744,7 @@ impl Text<'_> {
         self.title("Next");
         let answer = self.answer;
         let odd = answer.unlike.first();
-        let look = match &answer.asked.channels[..] {
+        let look = match &answer.question.asked.channels[..] {
             [] => {
                 let first = odd.and_then(|u| answer.channels.iter().find(|c| c.name == u.channel));
                 let busiest = answer.channels.iter().max_by_key(|c| match &c.does {
@@ -768,7 +768,7 @@ impl Text<'_> {
             self.line(&format!(
                 "  a picture of how long the pulses of {channel} last:"
             ));
-            self.render(answer.asked.span, &[], Some(channel));
+            self.render(answer.question.asked.span, &[], Some(channel));
         } else if let Some((see, what)) = self.place() {
             self.line(&format!("  a picture of {what}:"));
             self.render(see, &[], None);
@@ -794,8 +794,8 @@ impl Text<'_> {
             Some(_) => Which::Edge,
         };
         let mut options = String::new();
-        let [from, to] = self.answer.asked.span;
-        if [from, to] != [0, self.answer.recording.length] {
+        let [from, to] = self.answer.question.asked.span;
+        if [from, to] != [0, self.answer.question.recording.length] {
             options += &format!(" --window {}", self.side.clock.window(from, to));
         }
         if let Some(other) = other {
@@ -811,7 +811,7 @@ impl Text<'_> {
 
     /// A window around the first odd place, or else the first burst or edge there is.
     fn place(&self) -> Option<(Span, &'static str)> {
-        let within @ [start, end] = self.answer.asked.span;
+        let within @ [start, end] = self.answer.question.asked.span;
         let see = |(span, by), what| Some((around(span, by, within), what));
         if let Some(odd) = self.answer.unlike.first().and_then(|u| u.what.place()) {
             return see(odd, "the first odd place");

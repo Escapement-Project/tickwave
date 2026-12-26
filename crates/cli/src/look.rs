@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail};
 use tracing::info_span;
 
 use crate::LookArgs;
-use crate::question::{self, FORMAT, Opened, Recorded, VERSION};
+use crate::question::{self, FORMAT, Opened, Question, Recorded, VERSION};
 use crate::window::within;
 use crate::words::{as_argument, json};
 use against::{Against, Axis, NotCompared, Pair};
@@ -249,16 +249,12 @@ fn answer(of: &Opened, channels: &[usize], span: &Range<i64>) -> Result<Answer> 
     let follows = (teller.told.follows.iter())
         .filter(|f| shown.contains(&f.channel) || shown.contains(&f.leader))
         .map(|f| teller.follows(f));
-    let names = |of: &[usize]| of.iter().map(|&c| teller.name(c)).collect();
+    let asked = Asked {
+        channels: channels.iter().map(|&c| teller.name(c)).collect(),
+        span: question::span(span),
+    };
     Ok(Answer {
-        format: FORMAT,
-        tickwave: VERSION,
-        command: "look",
-        recording: of.recorded(),
-        asked: Asked {
-            channels: names(channels),
-            span: question::span(span),
-        },
+        question: Question::new(of, "look", asked),
         channels: shown.iter().map(|&c| teller.channel(c, span)).collect(),
         follows: follows.collect(),
         unlike,

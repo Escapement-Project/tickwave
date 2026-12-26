@@ -254,10 +254,11 @@ pub fn bytes(rec: &Recording, mut channels: Vec<usize>, span: &Range<i64>) -> Re
     Ok(all)
 }
 
-/// The first line of an answer: what was asked, and of what.
-#[derive(Serialize)]
+/// What was asked, and of what. It's the first line of an answer that has several.
+#[derive(Debug, Serialize)]
 pub struct Question<A> {
     format: &'static str,
+    /// The version that wrote it. What `look` finds, and the names it has for that, may change with it.
     tickwave: &'static str,
     command: &'static str,
     pub recording: Recorded,
