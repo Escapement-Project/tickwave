@@ -5,9 +5,8 @@ use escapement_tickwave_format::model::Ratio;
 use super::against::{
     Against, Axis, Compared, Earlier, Edges, Event, Held, Lengths, NotCompared, Pair, What,
 };
-use super::answer::{Edge, Port};
-use super::text::{FEW, ROWS, Side, TICK, counts};
-use crate::question::{Span, Ticks, Unknown, factor};
+use super::text::{FEW, ROWS, Side, TICK, counts, goes, left, names, on, protocols_but};
+use crate::question::{NAMED, Span, Ticks, Unknown, factor};
 use crate::words::{Values, all_of, count, figures, many, pastes, percent, quoted, shown};
 
 /// Writes `against` for a reader. `files` are the recordings as a command takes them.
@@ -43,22 +42,11 @@ struct Text<'a> {
 
 /// The first forty of `rows`, and how many more there are.
 fn cut(mut rows: Vec<Vec<String>>, what: &str) -> Vec<String> {
-    let left = rows.len().saturating_sub(ROWS);
+    let left = left(rows.len(), what);
     rows.truncate(ROWS);
     let mut rows = rows.concat();
-    if left > 0 {
-        rows.push(format!(
-            "and {} more {what}, which --json gives",
-            count(left as u64)
-        ));
-    }
+    rows.extend(left);
     rows
-}
-
-/// Names as a line lists them, eight at most.
-fn names(of: &[String]) -> String {
-    let shown: Vec<String> = of.iter().map(|n| shown(n)).collect();
-    all_of(&shown, 8)
 }
 
 impl Text<'_> {
@@ -171,7 +159,7 @@ impl Text<'_> {
 
     /// An edge as a clause: "VDD rises", "SCL first falls".
     fn event(&self, e: &Event) -> String {
-        let how = if e.rises { "rises" } else { "falls" };
+        let how = goes(e.rises);
         let channel = shown(&e.channel);
         match (e.edge, e.edges) {
             (
@@ -279,7 +267,7 @@ impl Text<'_> {
                 "{}: comes after {} {}, {}",
                 shown(channel),
                 shown(leader),
-                if *rises { "rises" } else { "falls" },
+                goes(*rises),
                 self.each(&self.lag(*lag), ", ")
             ),
             What::PicksUp {
@@ -457,7 +445,7 @@ impl Text<'_> {
                 shown(channel),
                 and(self.lag(*lag)),
                 shown(leader),
-                if *rises { "rises" } else { "falls" }
+                goes(*rises)
             ),
             _ => String::new(),
         };
@@ -501,14 +489,13 @@ impl Text<'_> {
                     rows.push(self.not_recorded(channel, unknown));
                 }
                 NotCompared::OnlyProtocols { tried } => {
-                    let tried: Vec<String> = tried.iter().map(|t| t.to_uppercase()).collect();
-                    rows.push(format!("Protocols other than {}", all_of(&tried, 8)));
+                    rows.push(protocols_but(tried));
                 }
             }
         }
         let mut told = |of: &[String], what: &str| {
             if !of.is_empty() {
-                rows.insert(0, format!("{what}: {}", all_of(of, 8)));
+                rows.insert(0, format!("{what}: {}", all_of(of, NAMED)));
             }
         };
         told(&unread, "Worked out from others, or not readable");
@@ -584,24 +571,19 @@ impl Text<'_> {
 
 /// What a channel's edges are, or the level it's at where it has none.
 fn edges_of(e: &Edges, side: &Side, step: Ratio) -> String {
-    let at = |tick| side.clock.at(tick, step);
     let level = |high| if high { "high" } else { "low" };
     match (&e.first[..], e.starts) {
         ([], Some(high)) => format!("{} throughout", level(high)),
         ([], None) => "no edges".to_owned(),
         (first, starts) if first.len() as u64 == e.count && first.len() <= FEW => {
-            let one = |e: &Edge| {
-                format!(
-                    "{} at {}",
-                    if e.rises { "rises" } else { "falls" },
-                    at(e.at)
-                )
-            };
-            let edges: Vec<String> = first.iter().map(one).collect();
             let starts = starts.map_or(String::new(), |high| format!("starts {}, ", level(high)));
-            format!("{starts}{}", edges.join(", "))
+            starts + &side.edges(first, step)
         }
-        ([first, ..], _) => format!("{} from {}", many(e.count, "edge"), at(first.at)),
+        ([first, ..], _) => format!(
+            "{} from {}",
+            many(e.count, "edge"),
+            side.clock.at(first.at, step)
+        ),
     }
 }
 
@@ -627,18 +609,6 @@ fn lasts_of(of: Lengths) -> &'static str {
         Lengths::HighPulses => "high pulses of",
         Lengths::LowPulses => "low pulses of",
         Lengths::PulseUnit => "pulses of whole multiples of",
-    }
-}
-
-fn on(channels: &[Port]) -> String {
-    match channels {
-        [only] => shown(&only.channel),
-        channels => {
-            let on = channels
-                .iter()
-                .map(|p| format!("{} as {}", shown(&p.channel), p.port));
-            all_of(&on.collect::<Vec<_>>(), 4)
-        }
     }
 }
 

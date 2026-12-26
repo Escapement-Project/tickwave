@@ -1,11 +1,11 @@
 //! An [`Answer`] in words, for a screen.
 
 use super::answer::{
-    Analog, AnalogBurst, Answer, Burst, Bursts, Channel, Counts, Digital, Does, Follows, Near,
-    NotLooked, Odd, Reading, Stretch, Unlike, around,
+    Analog, AnalogBurst, Answer, Burst, Bursts, Channel, Counts, Digital, Does, Edge, Follows,
+    Near, NotLooked, Odd, Port, Reading, Stretch, Unlike, around,
 };
 use super::timed;
-use crate::question::{Class, Span, Unknown, Which, as_picked, from_to, look_at};
+use crate::question::{Class, NAMED, Span, Unknown, Which, as_picked, from_to, look_at};
 use crate::words::{Clock, all_of, count, many, pastes, percent, quoted, shown};
 use escapement_tickwave_format::model::Ratio;
 
@@ -63,6 +63,38 @@ fn from(count: u64, whole: bool, at: &str) -> String {
     format!(", {first}from {at}{cut}")
 }
 
+/// Names as a line lists them.
+pub fn names(of: &[String]) -> String {
+    let shown: Vec<String> = of.iter().map(|n| shown(n)).collect();
+    all_of(&shown, NAMED)
+}
+
+/// What a decoder reads: a channel, or each with what it's taken as.
+pub fn on(channels: &[Port]) -> String {
+    if let [only] = channels {
+        return shown(&only.channel);
+    }
+    let each = channels.iter();
+    let each = each.map(|p| format!("{} as {}", shown(&p.channel), p.port));
+    all_of(&each.collect::<Vec<_>>(), 4)
+}
+
+pub fn goes(rises: bool) -> &'static str {
+    if rises { "rises" } else { "falls" }
+}
+
+pub fn protocols_but(tried: &[&str]) -> String {
+    let tried: Vec<String> = tried.iter().map(|t| t.to_uppercase()).collect();
+    format!("Protocols other than {}", all_of(&tried, NAMED))
+}
+
+/// How many of `rows` come after those a list has, where any do.
+pub fn left(rows: usize, what: &str) -> Option<String> {
+    let left = rows.checked_sub(ROWS).filter(|&n| n > 0)?;
+    let left = count(left as u64);
+    Some(format!("and {left} more {what}, which --json gives"))
+}
+
 /// One of the recording's ticks, as `step`s go.
 pub const TICK: Ratio = Ratio::ONE;
 
@@ -80,6 +112,17 @@ impl Side {
 
     pub fn start_to_end(&self, span: Span) -> String {
         from_to(&self.clock, span)
+    }
+
+    /// How many of one thing a line gives.
+    fn most(&self) -> usize {
+        if self.detail { ROWS } else { FEW }
+    }
+
+    /// Each of a channel's edges, whose source's tick is `step`.
+    pub fn edges(&self, edges: &[Edge], step: Ratio) -> String {
+        let one = |e: &Edge| format!("{} at {}", goes(e.rises), self.clock.at(e.at, step));
+        edges.iter().map(one).collect::<Vec<_>>().join(", ")
     }
 
     /// The first few places, and how many more there are.
@@ -140,10 +183,9 @@ impl Side {
         let mut lines = vec![format!("{}: {line}", shown(&u.channel))];
         lines.extend(u.beside.iter().map(|n| self.near(n)));
         if !u.no_nearer.is_empty() {
-            let names: Vec<String> = u.no_nearer.iter().map(|n| shown(n)).collect();
             lines.push(format!(
                 "The edges of {} come no nearer than chance would have them",
-                all_of(&names, 8)
+                names(&u.no_nearer)
             ));
         }
         lines
@@ -192,9 +234,8 @@ impl Text<'_> {
         for row in rows.iter().take(ROWS) {
             each(self, row);
         }
-        if rows.len() > ROWS {
-            let left = count((rows.len() - ROWS) as u64);
-            self.line(&format!("and {left} more {what}, which --json gives"));
+        if let Some(left) = left(rows.len(), what) {
+            self.line(&left);
         }
     }
 
@@ -259,15 +300,8 @@ impl Text<'_> {
                 Some(_) => format!("no edges, high {high} of the time it was recorded"),
             },
             (Some(_), Some(_)) if few => {
-                let edge = |e: &super::answer::Edge| {
-                    format!(
-                        "{} at {}",
-                        if e.rises { "rises" } else { "falls" },
-                        at(e.at)
-                    )
-                };
-                let edges: Vec<String> = d.first_edges.iter().map(edge).collect();
-                format!("{starts}, {}", edges.join(", "))
+                let edges = self.side.edges(&d.first_edges, d.source_tick);
+                format!("{starts}, {edges}")
             }
             (Some(first), Some(last)) => format!(
                 "{starts}, {} from {} to {}, high {high} of the time",
@@ -324,7 +358,7 @@ impl Text<'_> {
         let pause = d.bursts.as_ref().map_or(f64::INFINITY, |b| b.pauses[0].0);
         let mut classes: Vec<&Class> = classes.iter().filter(|c| c.least.0 < pause).collect();
         classes.sort_by_key(|c| std::cmp::Reverse(c.count));
-        let most = if self.side.detail { ROWS } else { FEW };
+        let most = self.side.most();
         let one = |c: &&Class| {
             let long = self.side.clock.long(c.median.0, d.source_tick);
             format!("{long} × {}", count(c.count))
@@ -467,7 +501,7 @@ impl Text<'_> {
                     percent(l.share)
                 )
             };
-            let most = if self.side.detail { ROWS } else { FEW };
+            let most = self.side.most();
             let mut levels: Vec<String> = a.levels.iter().take(most).map(level).collect();
             if a.levels.len() > most {
                 levels.push(format!("{} more", a.levels.len() - most));
@@ -491,7 +525,7 @@ impl Text<'_> {
         let head = format!("{} over {}", many(b.count, "burst"), say(b.over));
         self.kinds(&head, &kinds, b.count, b.others);
         if let [first, rest @ ..] = &b.between[..] {
-            let most = if self.side.detail { ROWS } else { FEW };
+            let most = self.side.most();
             let mut line = format!("  {} between them", say(first.level));
             for x in rest.iter().take(most) {
                 line += &format!(", {} from {}", say(x.level), self.at(x.from));
@@ -524,7 +558,7 @@ impl Text<'_> {
                 } else {
                     String::new()
                 };
-                let rises = if a.rises { "rises" } else { "falls" };
+                let rises = goes(a.rises);
                 match a.lag {
                     [0, 0] => format!("{how_many}{of} come as {leader} {rises}"),
                     [least, most] => {
@@ -575,15 +609,7 @@ impl Text<'_> {
 
     fn reading(&mut self, r: &Reading) {
         let name = r.decoder.to_uppercase();
-        let on = match &r.channels[..] {
-            [only] => shown(&only.channel),
-            channels => {
-                let on = channels
-                    .iter()
-                    .map(|p| format!("{} as {}", shown(&p.channel), p.port));
-                all_of(&on.collect::<Vec<_>>(), 4)
-            }
-        };
+        let on = on(&r.channels);
         let rate = r.measured_rate.map_or(String::new(), |rate| {
             format!(", at {} baud by its pulses", count(rate.round() as u64))
         });
@@ -653,7 +679,7 @@ impl Text<'_> {
                 let clocks = if more.len() == 1 { "clock" } else { "clocks" };
                 self.line(&format!(
                     "  The same goes for the {clocks} {}",
-                    all_of(more, 8)
+                    all_of(more, NAMED)
                 ));
             }
         }
@@ -674,10 +700,6 @@ impl Text<'_> {
     }
 
     fn not_looked(&mut self, n: &NotLooked) {
-        let names = |of: &[String]| {
-            let shown: Vec<String> = of.iter().map(|n| shown(n)).collect();
-            all_of(&shown, 8)
-        };
         let line = match n {
             NotLooked::CannotRead { channel, reason } => {
                 let reason = reason.as_deref().unwrap_or("this version can't read it");
@@ -710,11 +732,8 @@ impl Text<'_> {
                 names(channels)
             ),
             NotLooked::OnlyProtocols { tried } => {
-                let tried: Vec<String> = tried.iter().map(|t| t.to_uppercase()).collect();
-                format!(
-                    "Protocols other than {} weren't tried. `tickwave decoders` lists what there is",
-                    all_of(&tried, 8)
-                )
+                let others = protocols_but(tried);
+                format!("{others} weren't tried. `tickwave decoders` lists what there is")
             }
         };
         self.line(&format!("  {line}"));
