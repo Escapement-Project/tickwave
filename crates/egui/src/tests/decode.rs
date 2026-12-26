@@ -5260,8 +5260,8 @@ fn a_row_of_more_than_one_lane_is_bracketed_beside_the_plot() {
 }
 
 /// The decoder dialog lies inside the screen, 16 points in from either side where the screen is
-/// narrow, and a stack's form taller than the screen scrolls inside it: Save, past its foot,
-/// comes into sight under the wheel.
+/// narrow. A stack's form taller than the screen scrolls between its title and its buttons, which
+/// stay where they are.
 #[test]
 fn the_dialog_lies_inside_the_screen_and_scrolls_inside_itself() {
     use egui::accesskit::Role;
@@ -5282,11 +5282,16 @@ fn the_dialog_lies_inside_the_screen_and_scrolls_inside_itself() {
     let field = (h.get_all_by_role(Role::TextInput)).map(|n| n.rect().right());
     let right = field.fold(0.0f32, f32::max);
     assert!(right <= width - 16.0, "its fields end {right}");
-    let save = || by().label("Save").role(Role::Button);
-    let opened = h.get(save()).rect().bottom();
-    assert!(opened > height, "the form runs past the foot: {opened}");
-    // The wheel over the dialog scrolls it.
-    let over = h.get_by_label("Add SWD, ADIv5, MEM-AP").rect().center();
+    let save = h.get(by().label("Save").role(Role::Button)).rect();
+    // The dialog's own room under it, and the least round the dialog.
+    assert!(save.bottom() <= height - 32.0, "Save in sight: {save:?}");
+    let last = |h: &Harness<'_, Configuring>| {
+        let fields = h.get_all_by_role(Role::TextInput);
+        fields.map(|n| n.rect().bottom()).fold(0.0, f32::max)
+    };
+    assert!(last(&h) > save.top(), "the form runs past its room");
+    // The wheel over what is between them scrolls it.
+    let over = egui::pos2(title.center().x, (title.bottom() + save.top()) / 2.0);
     h.event(egui::Event::PointerMoved(over));
     for _ in 0..20 {
         h.event(egui::Event::MouseWheel {
@@ -5299,8 +5304,9 @@ fn the_dialog_lies_inside_the_screen_and_scrolls_inside_itself() {
         h.step();
     }
     h.run_steps(30);
-    let shown = h.get(save()).rect().bottom();
-    assert!(shown <= height - 16.0, "Save in sight: its foot at {shown}");
+    assert!(last(&h) <= save.top(), "the last field in sight");
+    assert_eq!(h.get(by().label("Save").role(Role::Button)).rect(), save);
+    assert_eq!(h.get_by_label("Add SWD, ADIv5, MEM-AP").rect(), title);
 }
 
 /// From nothing decoded: SWD added with its ports bound by name, ADIv5 stacked on it, each gone

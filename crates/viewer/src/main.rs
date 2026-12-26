@@ -1543,7 +1543,6 @@ impl App {
         let id = egui::Id::unique("open an address");
         let modal = modal::show(ctx, palette, id, ADDRESS_WIDTH, |ui| {
             modal::title(ui, palette, "Open an address");
-            ui.add_space(8.0);
             let names = [
                 "The recording's address",
                 "Its sidecar's address, if it has one",
@@ -1584,7 +1583,6 @@ impl App {
                 let said = ui.label(text);
                 lines::live(ui, said.id);
             }
-            ui.add_space(8.0);
             modal::buttons(ui, &["Cancel", "Open"], |ui| {
                 cancel = ui.button("Cancel").clicked();
                 let given = !form.recording.trim().is_empty();

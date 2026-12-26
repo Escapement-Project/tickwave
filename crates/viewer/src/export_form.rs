@@ -104,7 +104,7 @@ enum Control {
 }
 
 /// The form's widest, as the decoder dialog's.
-const WIDTH: f32 = 480.0;
+const WIDTH: f32 = 520.0;
 
 impl Form {
     pub fn new(
@@ -206,9 +206,7 @@ impl Form {
             false => self.focus.take(),
         };
         modal::title(ui, palette, format!("Export {}", self.stem()));
-        ui.add_space(8.0);
         let entered = self.choices(ui, choosing, focus);
-        ui.add_space(8.0);
         // As wide as "Cancel" either way.
         let word = if self.saved { "Close" } else { "Cancel" };
         let width = modal::button_width(ui, "Cancel");

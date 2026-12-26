@@ -16,7 +16,6 @@ pub(crate) fn ask(
 ) -> Option<usize> {
     let shown = modal::show(ctx, palette, Id::unique("a question"), WIDTH, |ui| {
         ui.label(words);
-        ui.add_space(8.0);
         modal::buttons(ui, answers, |ui| {
             let mut answer = None;
             for (k, words) in answers.iter().enumerate() {
