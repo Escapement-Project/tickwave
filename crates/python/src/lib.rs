@@ -45,6 +45,7 @@ mod _tickwave {
     /// the other.
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
+        crate::error::plain(module.py())?;
         module.py().import("numpy")?;
         PyArray1::<i64>::zeros(module.py(), 0, false).readonly();
         Ok(())
