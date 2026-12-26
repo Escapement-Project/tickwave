@@ -294,6 +294,8 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Pressed) -> Opti
     {
         capture.go_back(ui.ctx());
     }
+    // The next one stands in for its tick, and would read as a part of this one.
+    ui.separator();
     let mut none = false;
     let details = (on.capture.as_mut()).map_or(&mut none, |c| &mut c.details_open);
     told(
