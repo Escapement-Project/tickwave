@@ -597,6 +597,51 @@ capture. The bytes on a bus aren't compared, only whether they're answered and h
 
 `--window` is a part of the first capture, and the same part of the other once they're lined up.
 
+## Listing edges
+
+`tickwave edges` lists when channels change, with the time between one edge and the next. Here's what
+the relay did to the serial line in [the capture above](#looking-at-a-capture-you-dont-know), around
+the first odd pulse:
+
+```sh
+tickwave edges bench.vcd RELAY LOG --at 10.715161ms --around -1us..12us
+```
+
+```text
+# bench.vcd: 142.894399 ms, ticks of 1 ns, blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6
+# Edges of RELAY and LOG, from 10.714161 ms to 10.727161 ms
+# tick    time          channel  to    after
+10714461  10.714461 ms  RELAY    high  ?
+10715161  10.715161 ms  LOG      low   12 us
+10715461  10.715461 ms  LOG      high  300 ns
+# 3 of 3 rows
+# RELAY: low at the start, 1 edge, no gap recorded
+# LOG: high at the start, 2 edges, no gap recorded
+```
+
+`after` is how long the channel had been still before that edge. The spike came 700 ns after the relay
+switched and lasted 300 ns. `?` means there's nothing to count from, as before a channel's first edge.
+If the instrument lost samples, a row says where the level stops being known, and another where it's
+known again. No time is given across that.
+
+| Option | What it does |
+|---|---|
+| `LOG:fall`, `LOG:rise` | only those edges of the channel. `after` still counts from the edge before, whichever way that went |
+| `--level-of FAN` | adds what another channel's level was just before each edge, such as a data line at each edge of its clock |
+| `--limit all` | lists every row. Without it you get the first 40, and how many there are |
+| `--json` | writes one object a line for a script, every row of them. The last holds `closing`, and an answer without it was cut off |
+
+These say which part of the recording you mean, and `look`, `render` and `export` take them too:
+
+| Option | Which part |
+|---|---|
+| `--window 8ms..27ms` | that stretch. Leave an end out, as in `8ms..`, and it goes on to the recording's own |
+| `--at 8.6ms --around -1us..12us` | from 1 us before that time to 12 us after it |
+| `--window @boot` | the stretch of the note whose id is `boot`, from the sidecar or the recording itself |
+| `--at @reset --around -1us..1us` | either side of where a note starts |
+
+Times without a unit are ticks, the recording's own unit of time.
+
 ## Describing a recording
 
 `tickwave info` says what's in a recording, or in a capture:
@@ -620,7 +665,8 @@ tickwave info identify-swd.tickwave
   sidecar's `recording_id` has to be.
 - **Each source** is an instrument, with the files it came from.
 - **Each channel** has its edges or samples, and at the end what the capture called it. If the
-  instrument lost data, the line says so, as in "but for 2 gaps, 0.009800 s in all".
+  instrument lost data, the line says so, as in "but for 1 gap of 0.250 s: 100..350". Up to three
+  gaps have their places there, in ticks. `--json` has them all.
 - **The rest** is how the file is laid out, which only matters if you're [making it
   smaller](#re-cutting-a-recording).
 
@@ -982,7 +1028,10 @@ few commands have more:
 | 3 | `bundle --check` | the recording has another sidecar in it. Bundle it again |
 | 3 | `chart --check` | a [chart's file](../../CHARTS.md#charts-from-recordings) is out of date or missing. Run `tickwave chart` again |
 | 4 | the same commands as in the first row, and `chart` | the decode record is damaged or wrong. That's a fault in tickwave, so please [report it](https://github.com/Escapement-Project/tickwave/issues) with the recording |
-| 5 | [`look`](#looking-at-a-capture-you-dont-know) | the recording has no channel by a name you gave. The message lists the ones it has |
+| 5 | [`look`](#looking-at-a-capture-you-dont-know) and [`edges`](#listing-edges) | the recording has no channel by a name you gave. The message lists the ones it has |
+| 5 | a command given `@ID` | no note has that id. The message lists those that come closest |
+| 6 | `edges` | a channel you named has no edges, as an analog one |
+| 6 | a command given `@ID` | the id is a decoded item's, and it takes a decode to find where that is. Give its times instead |
 
 If only the decode record is out of date, the page still works, and its readers wait while it
 decodes. So a build can let that one pass, and stop on the rest.

@@ -77,6 +77,9 @@ test("a crowded row its notes split into stretches puts each piece's fills once 
   await page.goto(`/e2e/pages/view.html?open&src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&window=${encodeURIComponent("357ms 397ms")}`);
   const view = page.locator("#v");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+  const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  // A resize as the page settles draws in the next frame, which isn't the pointer's.
+  await frames();
   // One draw's puts into a strip and draws from one, a pointer onto a row drawing it.
   await page.evaluate(() => {
     const n = { puts: 0, images: 0, draws: 0 };
@@ -96,7 +99,7 @@ test("a crowded row its notes split into stretches puts each piece's fills once 
   });
   const box = (await view.locator(".plot").boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + 30);
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await frames();
   const n = await page.evaluate(() => (window as unknown as { e2eCounts: { puts: number; images: number; draws: number } }).e2eCounts);
   expect(n.draws).toBe(1);
   // Not vacuous: a stretch draws its fills' three layers, and dozens of them do.

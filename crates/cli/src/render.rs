@@ -15,20 +15,16 @@ use anyhow::{Context, Result, bail};
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_format::header::Header;
-use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_render::{Ask, Background, Colours, Decode, Scene, render_with};
 use escapement_tickwave_view::notes::{Pad, inset_window};
 use escapement_tickwave_view::persistence::Persistence;
-use escapement_tickwave_view::time;
 use escapement_tickwave_view::{Cache, Oversample, Recording};
 use indicatif::ProgressStyle;
 use tracing::span::EnteredSpan;
 use tracing::{info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use crate::sidecar::SidecarFiles;
-use crate::words::seconds;
+use crate::sidecar::{self, Note, SidecarFiles};
 use crate::{RenderArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
@@ -211,86 +207,23 @@ fn format_of(asked: Option<Format>, output: Option<&Path>) -> Result<Format> {
     }
 }
 
-/// A time on the recording's axis as the viewers read one (`time::parse_time`): a whole number of
-/// its ticks, or a decimal with a unit.
-fn axis_time(t: &str, timebase: Ratio) -> Result<i64> {
-    let at = time::parse_time(t)
-        .with_context(|| format!("--window: {t:?}: neither ticks nor a time with a unit"))?;
-    time::to_ticks(&at, timebase).with_context(|| format!("--window: {t:?}: out of range"))
-}
-
-/// `--window`'s two ends, as `parse_window` splits them, on the axis of the recording `h` describes.
-pub fn window_of((from, to): &(String, String), h: &Header) -> Result<Range<i64>> {
-    let (from, to) = (axis_time(from, h.timebase)?, axis_time(to, h.timebase)?);
-    if from == to {
-        bail!("--window {from}..{to}: the window holds no time, both its ends at tick {from}");
-    }
-    if from > to {
-        bail!("--window {from}..{to}: it ends before it starts, in ticks");
-    }
-    if to <= 0 || from >= h.length {
-        bail!(
-            "--window: none of the recording is in it. It runs from 0 to {}",
-            seconds(h.length, h)
-        );
-    }
-    Ok(from..to)
-}
-
-/// An annotation's span, a point where it has no end.
-struct Span {
-    start: i64,
-    end: Option<i64>,
-}
-
 /// Where a render's window comes from: given, with the annotation it is over where it is one's;
 /// or a decoded item's span, which the render's decode finds, `id` an alias of it or its citation,
 /// looked for in `sidecar`.
 enum Window {
-    Given(Range<i64>, Option<Span>),
+    Given(Range<i64>, Option<Note>),
     Decoded { sidecar: PathBuf, id: String },
-}
-
-/// The sidecar `id` is looked for in, by name, and the span of its annotation `id`; None where it
-/// has none, as `id` is an alias of a decoded item or a citation, which the render's decode finds.
-fn annotation_of(
-    path: &Path,
-    file: &mut crate::input::Data,
-    footer: &Footer,
-    sidecar: Option<(&Path, &SidecarFiles)>,
-    id: &str,
-) -> Result<(PathBuf, Option<Span>)> {
-    let (name, files): (PathBuf, SidecarFiles) = match sidecar {
-        Some((s, files)) => (s.to_owned(), files.clone()),
-        None => match record::bundled(path, file, footer)? {
-            Some(bundled) => bundled,
-            None => bail!(
-                "{}: bundles no sidecar to find {id} in; give --sidecar",
-                path.display()
-            ),
-        },
-    };
-    let checked = match sidecar {
-        Some(_) => crate::sidecar::resolve_files(&footer.header, path, &files),
-        None => crate::sidecar::resolve_bundled(&footer.header, &files),
-    };
-    let checked = crate::sidecar::reported(&name, checked)?;
-    let span = (checked.annotations.iter().find(|a| a.id == id)).map(|a| Span {
-        start: a.start,
-        end: a.end,
-    });
-    Ok((name, span))
 }
 
 /// The span of the decoded item `id` names, an alias of one or its citation, as `decode` found
 /// it; `sidecar` names the sidecar looked in.
-fn decoded_span(decode: Option<&Decode>, sidecar: &Path, id: &str) -> Result<Span> {
+fn decoded_span(decode: Option<&Decode>, sidecar: &Path, id: &str) -> Result<Note> {
     let found = match decode {
         Some(d) => d.item(id),
         None => Err("the sidecar binds no decoder".into()),
     };
     match found {
-        Ok((start, end)) => Ok(Span { start, end }),
+        Ok((start, end)) => Ok(Note { start, end }),
         Err(why) => bail!(
             "{}: no annotation or decoded item {id}: {why}",
             sidecar.display()
@@ -384,7 +317,7 @@ fn table_of(
         },
     };
     let named = format!("({id:?}): ");
-    if let Err(problems) = crate::sidecar::resolve_bundled(&footer.header, &files) {
+    if let Err(problems) = sidecar::resolve_bundled(&footer.header, &files) {
         let own: Vec<&String> = problems.iter().filter(|p| p.contains(&named)).collect();
         for problem in &own {
             eprintln!("{}: {problem}", name.display());
@@ -479,20 +412,20 @@ fn beside(path: &Path, sidecar: &Path, footer: &Footer) -> Option<SidecarFiles> 
         warn!("{}: {why}", sidecar.display());
         warn!("{}: drawn without the sidecar beside it", path.display());
     };
-    let files = match crate::sidecar::read_sidecar(sidecar) {
+    let files = match sidecar::read_sidecar(sidecar) {
         Ok(files) => files,
         Err(e) => {
             without(&format!("{e:#}"));
             return None;
         }
     };
-    let included = crate::sidecar::included(&files);
+    let included = sidecar::included(&files);
     let resolved = annotations::resolve_lenient(&files[0].1, &included, &footer.header, None);
     if resolved.refused {
         without(&resolved.problems.join("; "));
         return None;
     }
-    crate::sidecar::say_later(sidecar, &files);
+    sidecar::say_later(sidecar, &files);
     info!(
         "{}: drawn with the sidecar beside it, {}",
         path.display(),
@@ -528,7 +461,7 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
     let size = Size::of(asked.width, asked.scale, asked.dpi)?;
     let found = asked.sidecar.is_none() && crate::recording::is_recording(&asked.recording);
     if found {
-        asked.sidecar = crate::sidecar::found(&asked.recording);
+        asked.sidecar = sidecar::found(&asked.recording);
     }
     let path = &asked.recording;
     if let Some(output) = &asked.output {
@@ -540,7 +473,7 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         Some(s) if found => beside(path, s, &footer).map(|files| (s.as_path(), files)),
         Some(s) => Some((
             s.as_path(),
-            crate::sidecar::load_sidecar(&footer.header, path, s)?.1,
+            sidecar::load_sidecar(&footer.header, path, s)?.1,
         )),
         None => {
             record::say_later(path, &mut file, &footer);
@@ -551,7 +484,7 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         .with_context(|| format!("reading {}", path.display()))?;
     let rec = match &sidecar {
         Some((s, files)) => rec
-            .with_sidecar(&files[0].1, &crate::sidecar::included(files))
+            .with_sidecar(&files[0].1, &sidecar::included(files))
             .with_context(|| format!("reading {}", s.display()))?,
         None => rec,
     };
@@ -578,20 +511,31 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
     }
     // A sidecar that doesn't read stores no view: the whole recording and every channel.
     let stored = rec.stored_view().ok().flatten();
-    let window = match (&asked.window, &asked.annotation) {
-        (Some(given), None) => Window::Given(window_of(given, &footer.header)?, None),
+    let given = sidecar.as_ref().map(|(s, files)| (*s, files));
+    let at = asked.window.of(&footer.header, |id| {
+        sidecar::note(path, &mut file, &footer, given, id)
+    })?;
+    let window = match (at, &asked.annotation) {
+        (Some(at), None) => Window::Given(at, None),
         (None, Some(id)) if cites(id) => Window::Decoded {
             sidecar: path.clone(),
             id: id.clone(),
         },
         (None, Some(id)) => {
-            let given = sidecar.as_ref().map(|(s, files)| (*s, files));
-            match annotation_of(path, &mut file, &footer, given, id)? {
-                (_, Some(s)) => {
+            let found = sidecar::notes_of(path, &mut file, &footer, given)?;
+            let (sidecar, notes) = found.with_context(|| {
+                format!(
+                    "{}: bundles no sidecar to find {id} in; give --sidecar",
+                    path.display()
+                )
+            })?;
+            match Note::of(&notes, id) {
+                Some(s) => {
                     let window = inset_window(s.start, s.end, rec.length(), Pad::default());
                     Window::Given(window, Some(s))
                 }
-                (sidecar, None) => Window::Decoded {
+                // An alias of a decoded item or a citation, which the render's decode finds.
+                None => Window::Decoded {
                     sidecar,
                     id: id.clone(),
                 },

@@ -32,6 +32,8 @@ order of their names, so a channel's name has to sort after its leader's. A chan
   `falls` or all of them, and after one in `one_in` of those, taken in no order. With `lasts`, each
   change is a pulse of a length in that range.
 - `ticks`, optionally: how many ticks of its own source there are to one of the recording's.
+- `ends`, optionally: the tick of its source that its level is known to. With no `samples` and 0 here, it's
+  a line that is never known.
 
 `expect` names only what it checks. A number matches to a millionth, or `by` so much of `near` in
 `{"near": n, "by": m}`. Expected values are worked out from the wave.

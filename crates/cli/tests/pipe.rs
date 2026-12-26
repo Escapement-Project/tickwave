@@ -20,9 +20,10 @@ fn a_reader_that_stops_early_ends_the_output_quietly() {
          [[annotation]]\nid = \"start\"\nkind = \"note\"\nstart = \"100 ms\"\nlabel = \"A note\"\n",
     )
     .unwrap();
-    let runs: [&[&std::ffi::OsStr]; 6] = [
+    let runs: [&[&std::ffi::OsStr]; 7] = [
         &["info".as_ref(), recording.as_ref()],
         &["info".as_ref(), recording.as_ref(), "--json".as_ref()],
+        &["edges".as_ref(), recording.as_ref(), "SWCLK".as_ref()],
         &[
             "annotations".as_ref(),
             "check".as_ref(),

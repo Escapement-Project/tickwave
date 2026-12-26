@@ -27,14 +27,14 @@ impl Clock {
         }
     }
 
-    /// `ticks` in seconds, to the digit at `place`.
+    /// `ticks` in seconds, to the digit at `place`, a 0 there too.
     fn write(&self, ticks: f64, place: i32, unit: Option<&Unit>) -> String {
         let scaled = rational(ticks).and_then(|(n, d)| {
             let n = n.checked_mul(self.timebase.den().into())?;
             round_at(n, d.checked_mul(self.timebase.num().into())?, place)
         });
         match scaled {
-            Some(scaled) => plain(&format_scaled(scaled, place, TIME_UNITS, unit)),
+            Some(scaled) => typed(&format_scaled(scaled, place, TIME_UNITS, unit)),
             None => format!("{ticks} ticks"),
         }
     }
@@ -42,11 +42,17 @@ impl Clock {
     /// A place, to the digit of one tick of its source, `step` of the recording's. `--window` and `--at`
     /// take it as it is.
     pub fn at(&self, tick: i64, step: Ratio) -> String {
-        self.write(
+        trimmed(&self.write(
             tick as f64,
             tick_place(self.timebase, step),
             Some(self.unit),
-        )
+        ))
+    }
+
+    /// `at`, to as many digits as every other place, for a column.
+    pub fn column(&self, tick: i64) -> String {
+        let place = tick_place(self.timebase, Ratio::ONE);
+        self.write(tick as f64, place, Some(self.unit))
     }
 
     /// A window as `--window` takes it, with nothing a shell would part.
@@ -58,12 +64,12 @@ impl Clock {
     /// How long something lasts, to four figures and no finer than one tick of its source.
     pub fn long(&self, ticks: f64, step: Ratio) -> String {
         let place = self.four_figures(ticks);
-        self.write(ticks, place.max(tick_place(self.timebase, step)), None)
+        trimmed(&self.write(ticks, place.max(tick_place(self.timebase, step)), None))
     }
 
     /// How long one of the recording's ticks is, to four figures.
     pub fn tick(&self) -> String {
-        self.write(1.0, self.four_figures(1.0), None)
+        trimmed(&self.write(1.0, self.four_figures(1.0), None))
     }
 
     /// The place of the fourth figure of `ticks` in seconds.
@@ -107,11 +113,20 @@ pub fn figures(x: f64, n: i32) -> f64 {
 
 /// A readout as text to paste: spaces and signs a keyboard has, and no zeros that say nothing.
 fn plain(readout: &str) -> String {
-    let text = readout
+    trimmed(&typed(readout))
+}
+
+/// A readout with the spaces and signs a keyboard has.
+fn typed(readout: &str) -> String {
+    readout
         .replace(NBSP, " ")
         .replace(MINUS, "-")
-        .replace(['µ', 'μ'], "u");
-    let (number, unit) = text.split_once(' ').unwrap_or((&text, ""));
+        .replace(['µ', 'μ'], "u")
+}
+
+/// A number and its unit with no zeros that say nothing.
+fn trimmed(text: &str) -> String {
+    let (number, unit) = text.split_once(' ').unwrap_or((text, ""));
     let number = match number.contains('.') {
         true => number.trim_end_matches('0').trim_end_matches('.'),
         false => number,
@@ -235,6 +250,7 @@ mod tests {
         assert_eq!(clock.at(1_039_388_373, Ratio::ONE), "1039.388373 ms");
         assert_eq!(clock.at(1_039_388_373, hz(10, 1)), "1039.38837 ms");
         assert_eq!(clock.at(30_000_000, Ratio::ONE), "30 ms");
+        assert_eq!(clock.column(30_000_000), "30.000000 ms");
         assert_eq!(clock.long(8_586.3, Ratio::ONE), "8.586 us");
         assert_eq!(clock.long(8_586.3, hz(10, 1)), "8.59 us");
         assert_eq!(clock.long(1_844_874.0, Ratio::ONE), "1.845 ms");

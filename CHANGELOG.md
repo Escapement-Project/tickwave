@@ -67,6 +67,15 @@ UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the 
 of a board that works and one that doesn't: how long one edge comes after another, what a bus
 answers, how fast a clock runs, and what one channel does in only one of them.
 
+`tickwave edges` lists the edges of the channels you name, each with its time and how long the channel
+had been still before it. Lost samples are in the list too, and no time is given across them. It lists
+the first 40 rows and says how many there are, and `--json` has them all.
+
+`look`, `edges`, `render` and `export` take a place in a recording in more ways: `--at 8.6ms --around
+-1us..1us` for what's either side of it, `--window 8ms..` with an end left out, and `@reset` for where
+a note is, from the sidecar beside the recording or the one inside it. `tickwave info` says where a
+channel's gaps are, and `--json` has the place of each.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,

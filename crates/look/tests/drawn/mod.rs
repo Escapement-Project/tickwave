@@ -189,7 +189,11 @@ pub fn recording(test: &Value) -> Vec<u8> {
         write(&mut w, c, wave);
     }
     let digital = drawn.iter().filter(|d| d.2.samples.is_empty());
-    let ends: Vec<i64> = digital.map(|d| length * d.1).collect();
+    let ends = digital.map(|d| {
+        let ends = described[d.0]["ends"].as_i64();
+        ends.unwrap_or(length * d.1)
+    });
+    let ends: Vec<i64> = ends.collect();
     let mut file = w.take_output();
     file.extend(w.finish(length, &ends, Finish::default()).unwrap().tail);
     file
