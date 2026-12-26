@@ -627,6 +627,10 @@ struct RenderArgs {
     /// channels don't choose them, as they don't choose an inset's.
     #[arg(long = "channel", value_name = "NAME")]
     channels: Vec<String>,
+    /// Draw the lengths of a channel's pulses under it: a dot for each pulse, where it begins across
+    /// and how long it lasts up, on a scale of decades. Give it once for each channel.
+    #[arg(long, value_name = "CHANNEL")]
+    lengths: Vec<String>,
     /// The width the image is shown at: in CSS px, such as 720, or on paper in millimetres, such
     /// as 85mm. Names, axis labels and how crowded a channel reads are decided at it. On paper a
     /// name is set at 9 pt and an axis label at 8.25 pt, whatever the width.
@@ -687,7 +691,7 @@ struct RenderArgs {
         long,
         value_name = "ID",
         conflicts_with_all = [
-            "window", "at", "annotation", "channels", "no_overlays", "values", "oversample"
+            "window", "at", "annotation", "channels", "lengths", "no_overlays", "values", "oversample"
         ]
     )]
     persistence: Option<String>,
