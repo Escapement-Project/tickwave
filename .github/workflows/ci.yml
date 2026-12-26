@@ -1,8 +1,8 @@
 # The test suites, on every push to main, every pull request and every group the merge queue tests:
-# the Rust workspace, the browser build with its unit and browser tests and the converter with its
-# viewer, each fuzz target over its seeds, and the copies of the design system's files. The web's
-# are several jobs, which share one build of the browser modules, the converter and the generated
-# fixtures, and `web` passes when each of them has.
+# the Rust workspace, the Python package, the browser build with its unit and browser tests and the
+# converter with its viewer, each fuzz target over its seeds, and the copies of the design system's
+# files. The web's are several jobs, which share one build of the browser modules, the converter and
+# the generated fixtures, and `web` passes when each of them has.
 # A release runs it first (release.yml). The unit test that needs web/fixtures-local skips here, and
 # the fuzz targets only replay their seeds.
 name: ci
@@ -90,6 +90,40 @@ jobs:
           cargo build -p escapement-tickwave-view --target wasm32-unknown-unknown --no-default-features
           cargo build -p escapement-tickwave-decode --target wasm32-unknown-unknown --no-default-features
           cargo build -p escapement-tickwave-present --target wasm32-unknown-unknown
+
+  # The Python package's wheel, as a release builds it for Linux, and its tests against that wheel:
+  # with the oldest Python and numpy it takes, then with the newest and the type checkers. The tests
+  # compare with the converter, which they build.
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      # It fails on a crate whose licence about.toml doesn't accept.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      - run: .github/scripts/wheel.sh "$RUNNER_TEMP/wheel"
+
+      - working-directory: crates/python
+        run: |
+          uv sync --locked --only-group test --python 3.11
+          uv pip install --resolution lowest "$RUNNER_TEMP"/wheel/*.whl
+          uv run --no-sync pytest tests
+
+      - working-directory: crates/python
+        run: |
+          uv sync --locked --only-dev --python 3.15
+          uv pip install "$RUNNER_TEMP"/wheel/*.whl
+          uv run --no-sync pytest tests
 
   # What the web's other jobs use: the browser modules, the converter and the generated fixtures.
   web-build:

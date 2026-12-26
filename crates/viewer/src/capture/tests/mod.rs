@@ -18,6 +18,8 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use escapement_tickwave_import::sidecar;
+
 use super::*;
 use crate::lines::WAITING;
 use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};

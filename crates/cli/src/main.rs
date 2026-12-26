@@ -146,11 +146,11 @@ enum Command {
     Look(LookArgs),
     /// List the edges of digital channels, in the order they come.
     ///
-    /// Each is a row: its tick and its time, the channel, the level from there on, and how long after
-    /// the channel's edge before it it comes. Where samples were lost, a row says that the level
-    /// isn't known from there, and another where it's known again. No length is measured across
-    /// that. In the text, a line that isn't a row starts with a #, and the last ones say how many
-    /// rows there are. An answer without them was cut off.
+    /// Each is a row: its tick and its time, the channel, the level from there on, and how long the
+    /// channel had been still before it. Where samples were lost, a row says that the level isn't
+    /// known from there, and another where it's known again. No length is measured across that. In
+    /// the text, a line that isn't a row starts with a #, and the last ones say how many rows there
+    /// are. An answer without them was cut off.
     ///
     /// Exits with status 5 where a CHANNEL or a note isn't there, saying what is, and with status 6
     /// where a channel has no edges to list, as an analog one, or can't be read. Any other problem

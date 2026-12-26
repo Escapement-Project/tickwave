@@ -9,8 +9,8 @@ use common::{polls, tickwave, uart, vcd};
 const BIT: u64 = 8681;
 
 /// `decode` of a capture of a console line `TX`, a clock `CLK`, a line `SLOW` that is low for 3 ms
-/// at a time and a line `QUIET` that never moves, with `args`: its output, and what it says from
-/// "Warning" on. It ends well either way.
+/// at a time, a line `FELL` that falls once and a line `QUIET` that never moves, with `args`: its
+/// output, and what it says from "Warning" on. It ends well either way.
 fn decode(args: &[&str]) -> (String, String) {
     let dir = tempfile::tempdir().unwrap();
     let capture = dir.path().join("lines.vcd");
@@ -21,6 +21,7 @@ fn decode(args: &[&str]) -> (String, String) {
         ("TX", true, uart(&text, 40_000, BIT)),
         ("CLK", false, clock),
         ("SLOW", true, slow),
+        ("FELL", true, vec![5_000_000]),
         ("QUIET", true, vec![]),
     ];
     fs::write(&capture, vcd(&lines, 40_000_000)).unwrap();
@@ -57,6 +58,17 @@ fn nothing_found_on_a_line_with_edges_names_the_channel_and_the_settings() {
     let swd = "swd: found nothing in the 9 edges it read of top.SLOW and top.QUIET. Check the \
                channels and the settings: turnaround=1, orundetect=off, pulse_at_least=0 ns";
     assert_eq!(said, swd);
+}
+
+/// All a `clock` finds is summaries, so it's run for them. It finds none on a line that never rises.
+#[test]
+fn a_decoder_of_summaries_alone_is_run_for_them() {
+    let (out, said) = decode(&["-d", "clock:clock=top.CLK"]);
+    assert!(out.contains("clock/session: 1\n"), "{out}");
+    assert_eq!(said, "");
+    let (_, said) = decode(&["-d", "clock:clock=top.FELL"]);
+    let nothing = "clock: found nothing in the 1 edge it read of top.FELL. ";
+    assert!(said.starts_with(nothing), "{said}");
 }
 
 /// The line counts what the output counts, and names the rate that was given.

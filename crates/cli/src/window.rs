@@ -220,9 +220,7 @@ impl NotedWindow {
         );
         self.window.of(&footer.header, |id| {
             let sidecar = match &self.sidecar {
-                None if is_recording(path) => {
-                    Some(sidecar::sidecar_beside(path)).filter(|b| b.is_file())
-                }
+                None if is_recording(path) => sidecar::found(path),
                 given => given.clone(),
             };
             let files = match &sidecar {

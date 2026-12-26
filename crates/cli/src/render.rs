@@ -461,8 +461,7 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
     let size = Size::of(asked.width, asked.scale, asked.dpi)?;
     let found = asked.sidecar.is_none() && crate::recording::is_recording(&asked.recording);
     if found {
-        let beside = sidecar::sidecar_beside(&asked.recording);
-        asked.sidecar = Some(beside).filter(|b| b.is_file());
+        asked.sidecar = sidecar::found(&asked.recording);
     }
     let path = &asked.recording;
     if let Some(output) = &asked.output {
