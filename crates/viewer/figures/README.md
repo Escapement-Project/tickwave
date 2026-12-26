@@ -16,9 +16,9 @@ software GL, and stops the server by its PID.
   change in the frame after the one that takes it.
 - **New data to the screen, following a recording:** from a batch of samples written to the end of
   the first frame whose answer reaches the batch's last sample.
-- **A read of the Measurements panel:** from the end of a selection's drag, or from B's click, to
+- **A read of the Measure tab:** from the end of a selection's drag, or from B's click, to
   the end of the first frame whose lines no longer wait for it, with each frame's CPU time while
-  the read runs. The viewer's log says, each frame, how many of the panel's lines wait and how
+  the read runs. The viewer's log says, each frame, how many of the tab's lines wait and how
   many it shows. A finished recording brings no new data while a read runs.
 - **Peak memory:** the viewer's VmHWM once the gestures are done.
 
@@ -47,7 +47,7 @@ inputs, 300 ms apart:
 - **Arrows:** → then ←, after three notches in, so a short recording leaves the window room to move.
 - **Scale:** a drag on the first row's scale, 40 points under the graph's top, 3 points down then
   up.
-- **Select:** a Shift-drag across the first row over the whole plot, the Measurements panel open,
+- **Select:** a Shift-drag across the first row over the whole plot, the Measure tab open,
   five times (`--repeats`), Escape clearing the last. A drag reads each span it selects on the way,
   so the last may be read before the release: such a read counts in `read_before_release`, not in
   the times.

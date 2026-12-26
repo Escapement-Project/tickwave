@@ -98,7 +98,7 @@ lanes over it at the height they are drawn.
 `Graph::least_height` gives the least the graph draws at: its rows, each lane at 24 points where
 the graph's height is fixed, the head bands of a shaped graph's groups ([Shaping](#shaping)), the
 time axis, the key, the strip for the cursors' flags in a graph that has cursors, and the lane of
-notes where it shows.
+notes where it shows. `Graph::round_rows` gives how much of that isn't the rows'.
 
 A channel this version can't read (FORMAT.md, "Unavailable channels") among the lanes keeps its
 row, with its name and "unavailable to this version", and draws nothing.
@@ -792,7 +792,13 @@ and the pointer resting on it says where it stands.
 keep the `ViewState`. A channel on a port that several drivers take turns on, such as SWD's SWDIO,
 is drawn in the look of the role that drives each part of its analysis's items;
 `DecodedGraph::painted` names other channels. `DecodedGraph::panel` places the side panel beside the
-plot, or under it where the plot would be left too narrow. `Decode::release` and `Decode::reopen`
+plot, or under it where the plot would be left too narrow. With `Place::Host` it goes in room of your
+own: draw it there with `Decode::panel`, after the graph and in the same frame. Say in `drawn` whether
+you do, as one that isn't drawn costs a frame nothing until an item is selected. For a list of the
+decoders beside it, `Decode::analyses` has what each reads, `DecodeState::edit_decoder` opens one's
+settings, and `Decode::settings` and `Decode::switch_settings` go between the recording's and the
+reader's. `DecodeState::take_picked` says when the reader has gone to an item on the tracks, for a host
+that brings its panel up on it. `Decode::release` and `Decode::reopen`
 let go of the file and open it again, as the viewer's do, and dropping a `Decode` waits for no read
 either. A read that fails is made again as a failed query is: three seconds later, or at once for
 another window. What doesn't need those bytes decodes on. `Decode::failure` says why until one
@@ -808,7 +814,7 @@ that menu. Its "Add decoder…" calls `DecodeState::add_decoder`, which a contro
 too. That opens the decoder dialog on what can be added, as the decode view next draws with its
 decode bound, and as the dialog closes the focus goes back to what had it outside the menu. Before
 you have a decode, start one with no analyses and call `add_decoder` in the same press, as the
-viewer's Decoders menu does: the dialog opens once it binds.
+viewer's Decoders tab does: the dialog opens once it binds.
 
 A track keeps its rows' height from the first frame. Its gutter names the analysis and each row.
 A row with more than one lane, where its items may overlap, has a bracket down its lanes beside the

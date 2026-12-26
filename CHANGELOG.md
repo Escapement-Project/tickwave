@@ -168,6 +168,17 @@ For Rust hosts, the graph draws the grips, and `Graph::grips(false)` leaves them
 `grip` and `raised`, `Shown::ground` is where the capture is drawn, and the `grip` module draws one on an
 edge of your own.
 
+In the native viewer, five tabs down the right edge open one panel beside the plot: Channels, Decoders,
+Annotations, Measure and Recording. They have what was in the toolbar's menus and in panels under and
+beside the plot. Each channel has a ⋯ with the menu of its row, each decoder a card with its settings,
+and the readings at the cursors a card a channel. The panel's edge drags. Save, what's under way and
+what went wrong are in the row at the bottom, after the cursors' times.
+
+For Rust hosts, `Place::Host` leaves the decode's panel to a host, which draws it with `Decode::panel`.
+`Decode::analyses`, `Decode::settings`, `DecodeState::edit_decoder` and `DecodeState::take_picked` are
+for a list of decoders of its own, and `Graph::round_rows` says how much of a graph's height isn't its
+rows'.
+
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
 value wraps inside the panel.
 
@@ -230,9 +241,8 @@ On a page, a click or a drag on the plot puts away the line of keys it shows whe
 On paper, a view or an inset has the colours the browser prints the page in, and fits the paper's
 width. From a dark page the traces printed white on white, and the right of a wide plot was cut off.
 
-Where the plot is narrow, the native viewer puts the buttons below it on a line of
-their own, where the window's edge cut Measurements off. Measurements itself leaves every channel in
-sight, and scrolls what doesn't fit.
+Where the window is narrow, the native viewer puts the buttons at the bottom on a line of their own,
+where its edge cut the last one off.
 
 Once you trim a capture, the line beside Save says how much of it Save writes. Recording details say
 where in its capture a trimmed recording starts, as its own times start at 0.
@@ -440,7 +450,7 @@ A decode goes on by itself after a read fails, in both viewers. It tries again e
 and says why until then. Before, one failed read stopped it until you changed something. In the
 native viewer, a slow server no longer holds up the window while it decodes.
 
-In the native viewer, a problem that doesn't fit the toolbar shows whole in a box under it, with
+In the native viewer, a problem that doesn't fit its row shows whole in a box over it, with
 Repair a copy… where that helps, until you press Dismiss. It was cut to "…", and the button could lie
 past the window's edge. The count of notes that have no room keeps all its digits.
 
