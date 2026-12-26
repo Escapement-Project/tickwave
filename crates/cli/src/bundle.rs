@@ -84,14 +84,14 @@ pub fn alike(bundle: &SidecarFiles, files: &SidecarFiles) -> bool {
     same(files) || same(&without)
 }
 
-/// The sidecar at `sidecar` as it's to be bundled, checked, and what was taken out of it.
-fn sidecar_to_bundle(
+/// The sidecar at `sidecar`, whose `files` check as `checked`, as it's to be bundled, and what was taken
+/// out of it.
+fn to_bundle(
     head: &Footer,
-    recording: &Path,
     sidecar: &Path,
+    (checked, mut files): (Checked, SidecarFiles),
     agents: bool,
 ) -> Result<(Checked, SidecarFiles, Taken)> {
-    let (checked, mut files) = load_sidecar(&head.header, recording, sidecar)?;
     let taken = match agents {
         true => Vec::new(),
         false => take_agents(&mut files),
@@ -116,6 +116,28 @@ enum Bundled {
 }
 
 impl Bundled {
+    /// What bundling `files` into `recording`, open as `file`, with footer `head`, writes. A copy written
+    /// again goes to a file of its own, as a recorder's file runs to gigabytes.
+    fn of(
+        recording: &Path,
+        file: &mut fs::File,
+        head: &Footer,
+        files: SidecarFiles,
+    ) -> Result<Self> {
+        Ok(match bundled_tail(file, head, files)? {
+            Tail::Append { keep, tail } => Self::Append { keep, tail },
+            Tail::Recut(files) => {
+                let mut out = tempfile::tempfile().context("a temporary file for the copy")?;
+                let mut writer = std::io::BufWriter::new(&mut out);
+                recut_with_sidecar(recording, file, files, &mut writer)?;
+                writer.flush()?;
+                drop(writer);
+                let len = out.seek(SeekFrom::End(0))?;
+                Self::Whole(out, len)
+            }
+        })
+    }
+
     fn len(&self) -> u64 {
         match self {
             Bundled::Append { keep, tail } => keep + tail.len() as u64,
@@ -148,6 +170,21 @@ impl Bundled {
                     }
                     Ok(out)
                 }
+            }
+        }
+    }
+
+    /// The copy's footer, the recording's bytes read from `file`.
+    fn footer(&mut self, file: &mut fs::File) -> Result<Footer> {
+        let len = self.len();
+        let mut fetch = self.fetch(file);
+        let mut from = len.saturating_sub(FIRST_READ as u64);
+        loop {
+            let tail = fetch(from, (len - from) as u32)?;
+            match Footer::parse(&tail, len) {
+                Ok(footer) => return Ok(footer),
+                Err(DecodeError::NeedFrom(at)) if at < from => from = at,
+                Err(e) => return Err(e).context("parsing the copy's footer"),
             }
         }
     }
@@ -242,7 +279,8 @@ pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path, agents: bool
         if *id.get_or_insert(head.header.content_id) != head.header.content_id {
             return Err(crate::output::replaced(recording));
         }
-        let (resolved, files, taken) = sidecar_to_bundle(&head, recording, sidecar, agents)?;
+        let loaded = load_sidecar(&head.header, recording, sidecar)?;
+        let (resolved, files, taken) = to_bundle(&head, sidecar, loaded, agents)?;
         let replaced = replaced_ids(recording, &mut file, &head, &resolved)?;
         let tail = bundled_tail(&mut file, &head, files)?;
         let bundle = |out: &mut fs::File| {
@@ -300,43 +338,16 @@ pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path, agents: bool
 fn bundle_check(recording: &Path, sidecar: &Path, agents: bool) -> Result<()> {
     use escapement_tickwave_format::auxiliary::{Segment, auxiliary_free};
     let (mut file, _, head) = read_footer(recording)?;
-    let mut files = read_sidecar(sidecar)?;
+    let files = read_sidecar(sidecar)?;
     say_later(sidecar, &files);
-    reported(sidecar, resolve_bundled(&head.header, &files))?;
-    if !agents && !take_agents(&mut files).is_empty() {
-        reported(sidecar, resolve_bundled(&head.header, &files)).context(LEANS)?;
-    }
-    // A copy written again goes to a file of its own, as a recorder's file runs to gigabytes.
-    let mut copy = match bundled_tail(&mut file, &head, files)? {
-        Tail::Append { keep, tail } => Bundled::Append { keep, tail },
-        Tail::Recut(files) => {
-            let mut out = tempfile::tempfile().context("a temporary file for the copy")?;
-            let mut writer = std::io::BufWriter::new(&mut out);
-            recut_with_sidecar(recording, &mut file, files, &mut writer)?;
-            writer.flush()?;
-            drop(writer);
-            let len = out.seek(SeekFrom::End(0))?;
-            Bundled::Whole(out, len)
-        }
-    };
+    let checked = reported(sidecar, resolve_bundled(&head.header, &files))?;
+    let (_, files, _) = to_bundle(&head, sidecar, (checked, files), agents)?;
+    let mut copy = Bundled::of(recording, &mut file, &head, files)?;
     let footer_record =
         record::fetch(&mut file)(head.trailer.footer_offset, head.trailer.footer_len)?;
     let ours = auxiliary_free(&footer_record, &head, record::fetch(&mut file))?;
     let mut copy_file = file.try_clone()?;
-    let copy_head = {
-        let len = copy.len();
-        let from = len.saturating_sub(FIRST_READ as u64);
-        let mut fetch = copy.fetch(&mut copy_file);
-        let mut from = from;
-        loop {
-            let tail = fetch(from, (len - from) as u32)?;
-            match Footer::parse(&tail, len) {
-                Ok(footer) => break footer,
-                Err(DecodeError::NeedFrom(at)) if at < from => from = at,
-                Err(e) => return Err(e).context("parsing the copy's footer"),
-            }
-        }
-    };
+    let copy_head = copy.footer(&mut copy_file)?;
     let copy_record = copy.fetch(&mut copy_file)(
         copy_head.trailer.footer_offset,
         copy_head.trailer.footer_len,

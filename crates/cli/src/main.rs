@@ -1417,40 +1417,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
             let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
             bundle::run(&recording, &sidecar, output.as_deref(), agent_notes, check)
         }
-        Command::Annotations {
-            command:
-                AnnotationsCommand::Check {
-                    recording,
-                    sidecar,
-                    json,
-                    decode,
-                    cite,
-                    full,
-                    persistence,
-                    ..
-                },
-        } => {
-            let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
-            annotations::check_annotations(
-                &recording,
-                &sidecar,
-                json,
-                decode || full,
-                full,
-                &cite,
-                &persistence,
-                &mut std::io::stdout(),
-            )
-        }
-        Command::Annotations {
-            command: AnnotationsCommand::Add(args),
-        } => notes::add(&args),
-        Command::Annotations {
-            command: AnnotationsCommand::Change(args),
-        } => notes::change(&args),
-        Command::Annotations {
-            command: AnnotationsCommand::Remove(args),
-        } => notes::remove(&args),
+        Command::Annotations { command } => annotate(command),
         Command::Decode(args) => decode::run(args),
         Command::Decoders { name } => {
             decoders::list(&registry(), name.as_deref(), &mut std::io::stdout().lock())
@@ -1478,6 +1445,37 @@ fn execute(command: Command, max: usize) -> Result<()> {
         ),
         Command::Open(args) => open::run(args),
         Command::Viewing(args) => viewing::run(&args),
+    }
+}
+
+/// Runs a command of `tickwave annotations`.
+fn annotate(command: AnnotationsCommand) -> Result<()> {
+    match command {
+        AnnotationsCommand::Check {
+            recording,
+            sidecar,
+            json,
+            decode,
+            cite,
+            full,
+            persistence,
+            ..
+        } => {
+            let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
+            annotations::check_annotations(
+                &recording,
+                &sidecar,
+                json,
+                decode || full,
+                full,
+                &cite,
+                &persistence,
+                &mut std::io::stdout(),
+            )
+        }
+        AnnotationsCommand::Add(args) => notes::add(&args),
+        AnnotationsCommand::Change(args) => notes::change(&args),
+        AnnotationsCommand::Remove(args) => notes::remove(&args),
     }
 }
 
