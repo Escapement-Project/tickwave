@@ -41,6 +41,12 @@ export const leftOut = (skipped: readonly (readonly [string, string])[]) => (ski
 /** `skipped` as a merge says it of the capture `input`, each by its name there. */
 export const skippedIn = (skipped: readonly (readonly [string, string])[], input: string) => skipped.map(([name, why]) => [`${name} in ${input}`, why] as const);
 
+/** `notes` as a merge says them of the capture `input`. */
+export const notesIn = (notes: readonly string[], input: string) => notes.map((note) => `in ${input}, ${note}`);
+
+/** What a list says of its captures under their facts: what the reader left out, then its notes. */
+export const besideFacts = (skipped: readonly (readonly [string, string])[], notes: readonly string[]) => `${leftOut(skipped)} ${mergeReport(notes)}`.trim();
+
 /** A capture with nothing to take. */
 export const noChannels = (name: string) => `${name} has no channels tickwave can take.`;
 

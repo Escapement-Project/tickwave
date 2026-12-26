@@ -10,8 +10,9 @@ use anyhow::{Context, Result, bail};
 use escapement_tickwave_files::Staged;
 use escapement_tickwave_import::input::map;
 use escapement_tickwave_import::merge;
-use tracing::{info, warn};
+use tracing::info;
 
+use crate::convert::report_notes;
 use crate::input::{READS_RECORDINGS, needs_recording};
 use crate::output::write_atomically;
 use crate::progress::Bars;
@@ -278,13 +279,7 @@ pub fn merge_files(
             let _ = fs::remove_file(p);
         }
     })?;
-    for note in &merged.notes {
-        if note.warns() {
-            warn!(target: TARGET, "{note}");
-        } else {
-            info!(target: TARGET, "{note}");
-        }
-    }
+    report_notes(&merged.notes);
     let h = &merged.header;
     info!(
         target: TARGET,

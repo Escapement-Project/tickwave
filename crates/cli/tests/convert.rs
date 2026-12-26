@@ -282,3 +282,33 @@ fn a_capture_that_cant_be_read_is_named() {
     }
     assert!(!Path::new(&out).exists());
 }
+
+/// An export's files that start at different times are said to where a command converts them, and
+/// one of them alone isn't. The recording verifies against its export.
+#[test]
+fn files_that_start_apart_are_told_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.tickwave");
+    let out = out.to_str().unwrap();
+    let export = data("saleae/two-starts");
+    let export = export.to_str().unwrap();
+    let says = "Warning: the files start at different times: digital_4_0.bin 30.809 ms after \
+                digital_3_0.bin.";
+    let ports = ["--channel", "digital_3_0=A", "--channel", "digital_4_0=B"];
+    for (args, said) in [
+        (
+            [&["convert", "saleae", export, "-o", out], &ports[..]].concat(),
+            true,
+        ),
+        (vec!["verify", out, "--against", export], false),
+        (vec!["info", export], true),
+        (
+            [&["convert", "saleae", export, "-o", out], &ports[2..]].concat(),
+            false,
+        ),
+    ] {
+        let (ok, _, err) = tickwave(&args);
+        assert!(ok, "{args:?}: {err}");
+        assert_eq!(err.contains(says), said, "{args:?}: {err}");
+    }
+}
