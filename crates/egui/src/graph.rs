@@ -20,7 +20,7 @@ use escapement_tickwave_view::{
     Answer, ChannelKind, Drawn, MarkerCursor, MarkerQuery, NoteLane, Resolution, StripAnswer,
 };
 
-use crate::cursors::{Cursors, Hold, Near, Span, Step, Stepped};
+use crate::cursors::{self, Cursors, Hold, Near, Span, Step, Stepped};
 use crate::draw::{self, Trace};
 use crate::keyboard;
 use crate::keys::{self, KEYS};
@@ -358,11 +358,12 @@ impl<'a> Graph<'a> {
 
     /// Place A/B cursors on clicks on the plot's rows, not the time axis, snapping to a nearby
     /// transition on the clicked digital lane, and by Enter at the window's middle, Shift and Enter
-    /// placing B. A drag on a cursor's line or its tag moves it, snapping the same way, and Escape
-    /// puts it back. "." and "," take A to the next edge and the one before, and ">" and "<" take B,
-    /// along the digital channel a cursor was last placed or dragged on; the window pans where the
-    /// edge is outside it. Escape clears the marks and selection when the graph has focus. A cursor
-    /// change marks the response as changed.
+    /// placing B. Each shows as a line down the rows under a flag in a strip across the graph's top,
+    /// there whether or not one is placed. A drag on a cursor's line or its flag moves it, snapping
+    /// the same way, and Escape puts it back. "." and "," take A to the next edge and the one before,
+    /// and ">" and "<" take B, along the digital channel a cursor was last placed or dragged on; the
+    /// window pans where the edge is outside it. Escape clears the marks and selection when the graph
+    /// has focus. A cursor change marks the response as changed.
     pub fn cursors(mut self, cursors: &'a mut Cursors) -> Self {
         self.cursors = Some(cursors);
         self
@@ -749,9 +750,11 @@ pub(crate) struct Layout {
     /// The names column left of the plot, beside every row: the value scales beside the traces,
     /// the lanes' names, and the rows' handles.
     pub gutter: Rect,
-    /// Right of the names column, from the graph's top to the time axis: every row, and above
-    /// them the lane of notes where it shows.
+    /// Right of the names column, from the graph's top or the cursors' strip to the time axis:
+    /// what shows of the rows, and above them of the lane of notes where that is drawn.
     pub plot: Rect,
+    /// The rows, which run on under the strip and the time axis where those are held in sight
+    /// (`Graph::layout`): `on_rows` says whether a point is on what shows of them.
     pub traces: Vec<Rect>,
     pub lanes: Vec<Rect>,
     /// The rows from the top: an overlaid row's is its first trace's.
@@ -760,7 +763,11 @@ pub(crate) struct Layout {
     pub overlaid: Vec<Overlaid>,
     /// The head bands of a graph that shapes grouped channels, from the top.
     pub heads: Vec<Head>,
+    /// The strip across the graph's top that the cursors' flags lie in, in a graph with cursors.
+    pub strip: Option<Rect>,
     pub axis: Rect,
+    /// The height the rows share, in a graph of a fixed height.
+    pub room: Option<f32>,
     /// A label's row, a sub-lane's label among them.
     pub label_row: f32,
     /// A value scale's figure's row, which an overlaid row's marks stack in.
@@ -773,6 +780,16 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
+    /// What shows of the rows and of their names, between the strip and the time axis.
+    pub(crate) fn rows(&self) -> Rect {
+        Rect::from_x_y_ranges(self.rect.x_range(), self.plot.y_range())
+    }
+
+    /// Whether `p` is beside what shows of the rows.
+    pub(crate) fn on_rows(&self, p: Pos2) -> bool {
+        self.plot.y_range().contains(p.y)
+    }
+
     pub(crate) fn row(&self, r: Row) -> Rect {
         match r {
             Row::Trace(i) => self.traces[i],
@@ -857,6 +874,7 @@ struct Plan {
     overlaid: Vec<Overlaid>,
     sized: Vec<Sized>,
     heads: Vec<(usize, usize)>,
+    strip: f32,
     band: f32,
     key: f32,
     grows: Option<f32>,
@@ -995,7 +1013,8 @@ pub struct Shown {
     /// Value ranges of the trace rows, by channel, in their drawn order.
     pub traces: Vec<(usize, (f64, f64))>,
     /// The graph's part a picture of it holds: without the grips of `Graph::shaping` at its left
-    /// and the bars past its end, and without a lane of notes that shows none in the window.
+    /// and the bars past its end, and without the cursors' strip where none is placed or a lane
+    /// of notes that shows none in the window.
     pub picture: Rect,
     /// The columns the lanes were drawn in, from the answer held; none before one has come. A
     /// track bins its density in them, so a bin lies under the column it counts.
@@ -1082,7 +1101,9 @@ impl Shown {
                 traces: Vec::new(),
                 lanes: Vec::new(),
                 order: Vec::new(),
+                strip: None,
                 axis: Rect::NOTHING,
+                room: None,
                 label_row: 0.0,
                 figure_row: 0.0,
                 notes: None,
@@ -1562,15 +1583,20 @@ impl<'a> Graph<'a> {
         .max(plan.least);
         let width = ui.available_width().max(gutter + 40.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        let bottom = rect.bottom() - plan.key - AXIS_HEIGHT;
+        // The strip and the time axis stay in sight where the graph is taller than what shows of
+        // it, the rows scrolling between them.
+        let shown = ui.clip_rect();
+        let foot = rect.bottom() - plan.key - AXIS_HEIGHT;
+        let head = rect.top().max(shown.top()).min(foot - plan.strip);
+        let top = head + plan.strip;
+        let bottom = foot.min(shown.bottom() - AXIS_HEIGHT).max(top);
         let plot = Rect::from_min_max(
-            pos2(rect.left() + gutter, rect.top()),
+            pos2(rect.left() + gutter, top),
             pos2(rect.right() - bar, bottom),
         );
         let banded = HEAD * plan.heads.len() as f32;
-        let room = self
-            .fixed()
-            .then(|| bottom - rect.top() - plan.band - banded);
+        let from = rect.top() + plan.strip;
+        let room = self.fixed().then_some(foot - from - plan.band - banded);
         let heights = rows::heights(&plan.sized, room);
         // A fixed height that no trace takes up is left over the rows.
         let over = room.map_or(0.0, |r| (r - heights.iter().sum::<f32>()).max(0.0));
@@ -1578,10 +1604,10 @@ impl<'a> Graph<'a> {
         let mut lanes = vec![Rect::NOTHING; self.lanes.len()];
         // The lane of notes right over the first row.
         let notes = (plan.band > 0.0).then(|| {
-            let top = rect.top() + over;
+            let top = from + over;
             Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + plan.band))
         });
-        let mut top = rect.top() + plan.band + over;
+        let mut top = from + plan.band + over;
         let mut heads = Vec::new();
         for (place, (&r, &h)) in plan.order.iter().zip(&heights).enumerate() {
             if let Some(&(_, group)) = plan.heads.iter().find(|&&(p, _)| p == place) {
@@ -1605,7 +1631,11 @@ impl<'a> Graph<'a> {
             top += h;
         }
         Layout {
-            gutter: Rect::from_min_max(rect.left_top(), pos2(plot.left(), bottom)),
+            gutter: Rect::from_min_max(pos2(rect.left(), plot.top()), plot.left_bottom()),
+            strip: (plan.strip > 0.0).then(|| {
+                Rect::from_min_size(pos2(rect.left(), head), vec2(rect.width(), plan.strip))
+            }),
+            room,
             axis: Rect::from_min_max(
                 pos2(plot.left(), bottom),
                 pos2(plot.right(), bottom + AXIS_HEIGHT),
@@ -1740,10 +1770,18 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// The height of the strip the cursors' flags lie in, there whether or not any is placed.
+    fn strip(&self) -> f32 {
+        match self.cursors {
+            Some(_) => cursors::STRIP,
+            None => 0.0,
+        }
+    }
+
     /// The rows in order, each sized by the height the reader set for it, if any, and the least
-    /// height the graph takes: each row's least, the lane of notes where `notes` has it show, the
-    /// time axis and the key. `rows` is a label's row and a figure's, which an overlaid row's names
-    /// column stacks.
+    /// height the graph takes: each row's least, the cursors' strip, the lane of notes where
+    /// `notes` has it show, the time axis and the key. `rows` is a label's row and a figure's, which
+    /// an overlaid row's names column stacks.
     fn plan(&self, (label_row, figure_row): (f32, f32), facts: &Facts, notes: bool) -> Plan {
         let traces: Vec<usize> = self.trace_channels().collect();
         let (order, overlaid) = self.rows_of(&traces, facts);
@@ -1781,7 +1819,8 @@ impl<'a> Graph<'a> {
             false => 0.0,
         };
         let heads = self.headed(&order, &traces);
-        let around = band + HEAD * heads.len() as f32 + AXIS_HEIGHT + key;
+        let strip = self.strip();
+        let around = strip + band + HEAD * heads.len() as f32 + AXIS_HEIGHT + key;
         let least = around + rows::least(&sized, self.fixed());
         let grows = self.lanes_fill.map(|height| height - around);
         if let Some(room) = grows {
@@ -1792,6 +1831,7 @@ impl<'a> Graph<'a> {
             order,
             overlaid,
             sized,
+            strip,
             band,
             key,
             grows,
@@ -2044,9 +2084,10 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// The channels of the row at `y`.
-    fn channels_at(&self, layout: &Layout, y: f32) -> Option<Vec<usize>> {
-        let row = (layout.order.iter()).find(|&&r| layout.row(r).y_range().contains(y))?;
+    /// The channels of the row `p` is beside.
+    fn channels_at(&self, layout: &Layout, p: Pos2) -> Option<Vec<usize>> {
+        let row = (layout.order.iter())
+            .find(|&&r| layout.on_rows(p) && layout.row(r).y_range().contains(p.y))?;
         Some(match *row {
             Row::Lane(k) => vec![self.lanes[k]],
             Row::Trace(i) => {
@@ -2583,8 +2624,9 @@ impl<'a> Graph<'a> {
     }
 
     /// Each row's height handle: its row's place in the order, the id of its grip, and the band
-    /// on the row's lower edge in the names column that grip takes the pointer over. In a graph of
-    /// a fixed height a last trace has none.
+    /// on the row's lower edge in the names column that grip takes the pointer over: none, less
+    /// than no height, where the edge is out of sight. In a graph of a fixed height a last trace
+    /// has no handle.
     fn handle_bands(&self, id: egui::Id, layout: &Layout) -> Vec<(usize, egui::Id, Rect)> {
         let last_trace = self.fixed() && matches!(layout.order.last(), Some(Row::Trace(_)));
         let count = layout.order.len() - usize::from(last_trace);
@@ -2595,9 +2637,13 @@ impl<'a> Graph<'a> {
                     Row::Trace(t) => (0, t),
                     Row::Lane(k) => (1, k),
                 };
+                let reach = match layout.plot.y_range().expand(0.5).contains(edge) {
+                    true => 4.0,
+                    false => -1.0,
+                };
                 let rect = Rect::from_min_max(
-                    pos2(layout.rect.left(), edge - 4.0),
-                    pos2(layout.plot.left(), edge + 4.0),
+                    pos2(layout.rect.left(), edge - reach),
+                    pos2(layout.plot.left(), edge + reach),
                 );
                 (i, id.with(("row height", place)), rect)
             })
@@ -2622,7 +2668,7 @@ impl<'a> Graph<'a> {
     ) -> Vec<(Rect, bool)> {
         let rows = (layout.label_row, layout.figure_row);
         let plan = self.plan(rows, facts, layout.notes.is_some());
-        let room = self.fixed().then(|| layout.plot.height() - plan.band);
+        let room = layout.room;
         let traces: Vec<usize> = self.trace_channels().collect();
         let overlays = self.overlays_in(facts);
         let kept = |r: Row| match r {
@@ -2965,7 +3011,13 @@ impl Widget for Graph<'_> {
         if self.handles || !bands.is_empty() {
             self.flicked(ui, id, &layout, &bands);
         }
-        let (mut response, drag, tracks, scales) = self.interact(ui, id, &layout);
+        // Where the rows show: what is on them neither draws nor takes the pointer past it.
+        let whole = ui.clip_rect();
+        let rows = whole.intersect(layout.rows());
+        let (mut response, drag, tracks) = self.interact(ui, id, &layout);
+        ui.set_clip_rect(rows);
+        let scales = self.scale_widgets(ui, id, &layout);
+        ui.set_clip_rect(whole);
         // After the scales, so a handle takes the press over a scale's edge.
         let handles = match self.handles {
             true => self.handles(ui, id, &layout, &facts, &mut memory),
@@ -2988,6 +3040,7 @@ impl Widget for Graph<'_> {
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
         // After the handles, a row's grip then its bars, the order Tab takes them in; before the
         // moves are given, so a drag let go of gives them this frame.
+        ui.set_clip_rect(rows);
         let (shape_change, controls) = self.shape_controls(
             ui,
             &response,
@@ -2998,6 +3051,7 @@ impl Widget for Graph<'_> {
             extent.as_ref(),
             &mut memory,
         );
+        ui.set_clip_rect(whole);
         let shifts = self.shape_moves(&facts, held.as_ref(), &mut memory);
         let mut traces: Vec<_> = (self.trace_channels().zip(&layout.traces))
             .map(|(channel, &rect)| draw::TraceRow {
@@ -3036,7 +3090,7 @@ impl Widget for Graph<'_> {
         let axis_drag = scales.iter().position(|(_, s)| s.dragged());
         let menu_row = (scales.iter().map(|(_, s)| s).chain([&response]))
             .find(|r| r.secondary_clicked())
-            .and_then(|r| self.channels_at(&layout, r.interact_pointer_pos()?.y));
+            .and_then(|r| self.channels_at(&layout, r.interact_pointer_pos()?));
         // A press takes the focus, as a browser gives it, so the keys work after a click. A drag
         // from the tracks is the plot's too; a click there is the track's (`decode::tracked`).
         let from_live = matches!(memory.drag, Some(Drag::Live));
@@ -3084,7 +3138,7 @@ impl Widget for Graph<'_> {
         });
         let note_under = |button| {
             (notes.as_ref().zip(response.interact_pointer_pos()))
-                .filter(|_| response.clicked_by(button))
+                .filter(|&(_, p)| response.clicked_by(button) && layout.on_rows(p))
                 .and_then(|(lane, p)| lane.at(p).and_then(|i| lane.clicked(i)))
         };
         let menu_note = note_under(PointerButton::Secondary);
@@ -3096,7 +3150,7 @@ impl Widget for Graph<'_> {
         let (entered, cursors_changed) =
             self.cursor_input(ui, &frame, &view, (enter, on_note), &mut memory);
         let on_cursor = self.on_cursor(ui, &frame, &view, &memory);
-        if on_cursor {
+        if on_cursor.is_some() {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
         let ticks = (self.cursors.as_ref()).map_or([None, None], |c| c.ticks());
@@ -3131,12 +3185,12 @@ impl Widget for Graph<'_> {
             .filter(|_| ui.rect_contains_pointer(layout.rect));
         // The note under the pointer, while no drag holds the graph: washed, and its words shown.
         let lit = (notes.as_ref().zip(hover))
-            .filter(|_| !drag.dragged())
+            .filter(|&(_, p)| !drag.dragged() && layout.on_rows(p))
             .and_then(|(l, p)| l.at(p));
         // What the probe reads at the pointer, from the answer held, while no drag holds the
         // graph.
         let probing = tracing::debug_span!("probe").entered();
-        let pointer = hover.filter(|_| self.probe);
+        let pointer = hover.filter(|&p| self.probe && layout.on_rows(p));
         let shaping = memory.shape_drag.is_some();
         let pointer = pointer.filter(|_| !drag.dragged() && axis_drag.is_none() && !shaping);
         if memory.viewer != self.viewer.id() {
@@ -3236,9 +3290,11 @@ impl Widget for Graph<'_> {
             .shape
             .as_deref()
             .map_or_else(Vec::new, ShapeState::kept);
+        ui.set_clip_rect(rows);
         draw::graph(
             ui,
             &draw::Frame {
+                visible: whole.intersect(layout.rect),
                 layout: &layout,
                 view: &view,
                 traces: &traces,
@@ -3277,10 +3333,11 @@ impl Widget for Graph<'_> {
                 names: self.names,
             },
         );
-        if let Some(cursors) = &self.cursors {
-            cursors.paint(ui, &view, &layout, self.palette);
-        }
         self.paint_heads(ui, &layout);
+        ui.set_clip_rect(whole);
+        if let Some(cursors) = &self.cursors {
+            cursors.paint(ui, &view, &layout, on_cursor, self.palette);
+        }
         let painter = ui
             .painter()
             .with_clip_rect(layout.rect.intersect(ui.clip_rect()));
@@ -3289,7 +3346,9 @@ impl Widget for Graph<'_> {
             let line = [pos2(rect.left() + 4.0, y), pos2(rect.right() - 4.0, y)];
             painter.line_segment(line, Stroke::new(2.0, self.palette.ink));
         }
+        ui.set_clip_rect(rows);
         Self::paint_controls(ui, &layout, &controls, self.palette);
+        ui.set_clip_rect(whole);
         if let Some(rect) = live {
             self.paint_live(ui, id.with("live"), rect);
         }
@@ -3359,7 +3418,7 @@ impl Widget for Graph<'_> {
             shape_change,
             last_trim: memory.last_trim.as_ref().map(|t| t.channel),
             marks: ticks,
-            on_cursor,
+            on_cursor: on_cursor.is_some(),
             entered,
             persistence: None,
             y: traces.first().map_or_else(
@@ -3385,11 +3444,13 @@ impl Widget for Graph<'_> {
                 let bare = notes
                     .as_ref()
                     .filter(|lane| lane.out.is_empty() && lane.left_out == 0);
+                // The strip where a flag stands in it, the lane of notes where it holds any.
+                let top = match layout.strip.filter(|_| ticks[0].is_some()) {
+                    Some(strip) => strip.top(),
+                    None => bare.map_or(layout.plot.top(), |lane| lane.rect.bottom()),
+                };
                 Rect::from_min_max(
-                    pos2(
-                        layout.rect.left() + sides,
-                        bare.map_or(layout.rect.top(), |lane| lane.rect.bottom()),
-                    ),
+                    pos2(layout.rect.left() + sides, top),
                     pos2(layout.plot.right(), layout.rect.bottom()),
                 )
             },
@@ -3428,14 +3489,13 @@ impl Widget for Graph<'_> {
 }
 
 impl Graph<'_> {
-    /// The plot's response, the drag's over it and over a decode's tracks, the tracks' rect, and
-    /// each trace row's value scale's response, with the trace that stands for its row.
+    /// The plot's response, the drag's over it and over a decode's tracks, and the tracks' rect.
     fn interact(
         &self,
         ui: &Ui,
         id: egui::Id,
         layout: &Layout,
-    ) -> (Response, Response, Option<Rect>, Vec<(usize, Response)>) {
+    ) -> (Response, Response, Option<Rect>) {
         let response = ui.interact(layout.rect, id, Sense::click_and_drag());
         // A decode's tracks across the plot: a drag there is the plot's, a click the track's.
         let tracks = (self.tracks > 0.0).then(|| {
@@ -3452,9 +3512,14 @@ impl Graph<'_> {
             }
             None => response.clone(),
         };
-        // Each trace row's value scale, beside it in the gutter: a Tab stop of its own, while it
-        // takes its gestures. An overlaid row's is its first trace's.
-        let scales = (layout.traces.iter().zip(self.trace_channels()).enumerate())
+        (response, drag, tracks)
+    }
+
+    /// Each trace row's value scale's response, with the trace that stands for its row: beside it
+    /// in the gutter, a Tab stop of its own, while it takes its gestures. An overlaid row's is its
+    /// first trace's.
+    fn scale_widgets(&self, ui: &Ui, id: egui::Id, layout: &Layout) -> Vec<(usize, Response)> {
+        (layout.traces.iter().zip(self.trace_channels()).enumerate())
             .filter(|&(i, _)| !layout.later(i))
             .map(|(i, (rect, channel))| {
                 let gutter = Rect::from_min_max(
@@ -3463,8 +3528,7 @@ impl Graph<'_> {
                 );
                 (i, self.scale_widget(ui, gutter, scale_id(id, channel)))
             })
-            .collect();
-        (response, drag, tracks, scales)
+            .collect()
     }
 
     /// Shows the note `c` the reader clicked, as the web view's label click does: the window
@@ -3582,17 +3646,17 @@ impl Graph<'_> {
         cursors.poll();
         // A drag has given the plot the focus.
         let escaped = response.lost_focus()
-            && match cursors.dragged() {
+            && match cursors.dragged().is_some() {
                 true => KEYS.take(ui.ctx(), keys::DRAG, Key::Escape),
                 false => KEYS.take(ui.ctx(), keys::PLOT, Key::Escape),
             };
-        if escaped && cursors.dragged() {
+        if escaped && cursors.dragged().is_some() {
             cursors.put_back();
             response.request_focus();
         } else if escaped {
             cursors.clear();
             self.state.selection = None;
-        } else if cursors.dragged() {
+        } else if cursors.dragged().is_some() {
             // Where it was let go too: its last move may come in the same frame.
             if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
                 cursors.drag(p, view, layout, (self.lanes, &rows), self.viewer);
@@ -3652,15 +3716,15 @@ impl Graph<'_> {
         (entered, (cursors.ticks(), cursors.span()) != before)
     }
 
-    /// Whether the pointer drags a cursor, or is where a press would take hold of one.
-    fn on_cursor(&self, ui: &Ui, frame: &Frame, view: &View, memory: &Memory) -> bool {
+    /// The cursor the pointer drags, or a press where it is would take hold of.
+    fn on_cursor(&self, ui: &Ui, frame: &Frame, view: &View, memory: &Memory) -> Option<usize> {
         if frame.drag.dragged() {
-            let dragged = self.cursors.as_ref().is_some_and(|c| c.dragged());
-            return dragged && memory.drag == Some(Drag::Cursor);
+            return (self.cursors.as_ref()?.dragged())
+                .filter(|_| memory.drag == Some(Drag::Cursor));
         }
-        frame.drag.hovered()
-            && (ui.input(|i| i.pointer.hover_pos()))
-                .is_some_and(|p| self.hold(ui, frame, view, p).is_some())
+        let p = ui.input(|i| i.pointer.hover_pos())?;
+        let hold = frame.drag.hovered().then(|| self.hold(ui, frame, view, p));
+        Some(hold??.which)
     }
 
     /// The hint a click on the time axis gives, and the keys' hint when the plot takes the focus

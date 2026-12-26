@@ -4,16 +4,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use egui::{Align2, Galley, Pos2, Rect, Stroke, Ui, pos2, vec2};
+use egui::{Galley, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use escapement_tickwave_view::probe::find_edge;
 use escapement_tickwave_view::{Error, Recording};
 
 use crate::graph::{Layout, View};
 use crate::{Palette, Viewer};
 
+/// The strip over the rows that the cursors' flags lie in, clear of every label, and a flag's
+/// height and the room each side of its word.
+pub(crate) const STRIP: f32 = 20.0;
+const FLAG: f32 = 18.0;
+const FLAG_PAD: f32 = 6.0;
 /// How far from where it is put a cursor snaps to an edge, in points.
 const SNAP_REACH: f32 = 6.0;
-/// How near a cursor's line or its tag a pointer takes hold of it, and a finger its tag, in points.
+/// How near a cursor's line or its flag a pointer takes hold of it, and a finger its flag, in points.
 const HOLD: f32 = 4.0;
 const FINGER: f32 = 14.0;
 /// The most steps from edge to edge under way and waiting, so a key held down stops soon after it
@@ -69,8 +74,8 @@ struct Held {
     /// Where it was drawn then, in points from the plot's left, and where the press was.
     from: f64,
     press: Pos2,
-    /// How far over the time axis the pointer still counts as on its tag, where it is held by that.
-    tag: Option<f32>,
+    /// How far under the strip the pointer still counts as on its flag, where it is held by that.
+    flag: Option<f32>,
     /// The last search asked for: the tick it is put at, the ticks a point, and the channels. None
     /// until the pointer has moved.
     asked: Option<(i64, f64, Vec<usize>)>,
@@ -80,12 +85,12 @@ struct Held {
     released: bool,
 }
 
-/// What a pointer takes hold of: cursor `which`, and by its tag, how far over the time axis that
+/// What a pointer takes hold of: cursor `which`, and by its flag, how far under the strip that
 /// reaches.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Hold {
     pub which: usize,
-    pub tag: Option<f32>,
+    pub flag: Option<f32>,
 }
 
 /// A step asked for: cursor B's or A's, to the next edge or the one before, along `row`, the
@@ -150,9 +155,11 @@ impl Cursors {
         self.held.is_some()
     }
 
-    /// Whether the reader is dragging one.
-    pub(crate) fn dragged(&self) -> bool {
-        self.held.as_ref().is_some_and(|h| !h.released)
+    /// The one the reader is dragging.
+    pub(crate) fn dragged(&self) -> Option<usize> {
+        (self.held.as_ref())
+            .filter(|h| !h.released)
+            .map(|h| h.which)
     }
 
     /// Whether no search is under way and no step waits.
@@ -238,8 +245,8 @@ impl Cursors {
     }
 
     /// The cursor a pointer at `at` takes hold of: by its line, over the rows or the decode's
-    /// `tracks`, or by its tag; the nearer, or B where both are as near. A finger takes it by its
-    /// tag alone, as it pans over the rows.
+    /// `tracks`, or by its flag; the nearer, or B where both are as near. A finger takes it by its
+    /// flag alone, as it pans over the rows.
     pub(crate) fn hold(
         &self,
         ui: &Ui,
@@ -251,11 +258,10 @@ impl Cursors {
         let lined = |r: Rect| r.y_range().contains(at.y);
         let lined = !finger && (lined(layout.plot) || tracks.is_some_and(lined));
         let reach = if finger { FINGER } else { HOLD };
-        let bounds = bounds(layout);
-        let flags = flags(ui, self.ticks(), view, bounds, layout.axis.top(), p);
+        let flags = flags(ui, self.ticks(), view, layout.strip?, p);
         (flags.into_iter().flatten())
             .map(|f| {
-                let tag = f.tag.distance_to_pos(at);
+                let flag = f.rect.distance_to_pos(at);
                 let line = if lined {
                     (f.x - at.x).abs()
                 } else {
@@ -263,9 +269,9 @@ impl Cursors {
                 };
                 let hold = Hold {
                     which: f.which,
-                    tag: (tag <= reach).then(|| f.tag.height() + reach),
+                    flag: (flag <= reach).then_some(reach),
                 };
-                (tag.min(line), hold)
+                (flag.min(line), hold)
             })
             .filter(|(away, _)| *away <= reach)
             .min_by(|(a, h), (b, i)| a.total_cmp(b).then(i.which.cmp(&h.which)))
@@ -285,7 +291,7 @@ impl Cursors {
             was_on: mark.channel,
             from: (mark.tick - view.window.start) as f64 / view.per,
             press,
-            tag: hold.tag,
+            flag: hold.flag,
             asked: None,
             resolved: mark.tick,
             snapped: false,
@@ -294,7 +300,7 @@ impl Cursors {
     }
 
     /// The drag has brought the pointer to `at`: the held cursor keeps its distance from it, inside
-    /// the plot, and snaps to an edge of the lane there; held by its tag, below the rows, to one of
+    /// the plot, and snaps to an edge of the lane there; held by its flag, over the rows, to one of
     /// any of `digital`, the digital channels in the order drawn. `lanes` are the lanes' channels.
     pub(crate) fn drag(
         &mut self,
@@ -313,12 +319,13 @@ impl Cursors {
         }
         let x = held.from + f64::from(at.x - held.press.x);
         let x = x.clamp(0.0, f64::from(view.width));
-        let below = held.tag.is_some_and(|h| at.y >= layout.axis.top() - h);
-        let channels = match below {
+        let top = layout.notes.map_or(layout.plot.top(), |lane| lane.bottom());
+        let over = held.flag.is_some_and(|h| at.y <= top + h);
+        let channels = match over {
             true => digital.to_vec(),
             false => at_lane(at, layout, lanes, digital),
         };
-        if !below {
+        if !over {
             self.along = channels.first().copied().or(self.along);
         }
         // Asked once for each place: every answer draws a frame, which would ask again.
@@ -493,14 +500,24 @@ impl Cursors {
         }
     }
 
-    pub(crate) fn paint(&self, ui: &Ui, view: &View, layout: &Layout, p: &Palette) {
-        paint_ticks(ui, self.ticks(), view, bounds(layout), layout.axis.top(), p);
+    /// The cursors over `layout`'s rows, `lit` the one the pointer is on or drags.
+    pub(crate) fn paint(
+        &self,
+        ui: &Ui,
+        view: &View,
+        layout: &Layout,
+        lit: Option<usize>,
+        p: &Palette,
+    ) {
+        if let Some(strip) = layout.strip {
+            paint_ticks(ui, self.ticks(), view, strip, layout.axis.top(), lit, p);
+        }
     }
 }
 
 /// The digital channel, one of `digital`, of the lane at `at`, whose channels are `lanes`.
 fn at_lane(at: Pos2, layout: &Layout, lanes: &[usize], digital: &[usize]) -> Vec<usize> {
-    let on = (layout.lanes.iter()).position(|r| r.y_range().contains(at.y));
+    let on = (layout.lanes.iter()).position(|r| layout.on_rows(at) && r.y_range().contains(at.y));
     let lane = on.map(|k| lanes[k]).filter(|c| digital.contains(c));
     lane.into_iter().collect()
 }
@@ -651,75 +668,75 @@ fn near(index: usize, x: f64, view: &View, channels: &[usize], viewer: &Viewer) 
     }
 }
 
-/// Where the cursors draw: the rows, and the time axis under them.
-fn bounds(layout: &Layout) -> Rect {
-    Rect::from_min_max(layout.plot.min, layout.axis.max)
-}
-
-/// Cursor `which` as drawn: its line's x, and its tag.
+/// Cursor `which` as drawn: its line's x, and its flag.
 struct Flag {
     which: usize,
     x: f32,
-    tag: Rect,
+    rect: Rect,
     word: Arc<Galley>,
 }
 
-/// The cursors at `ticks` that `view` shows, inside `bounds`, from the left: each tag over `axis`,
-/// the time axis's top, the first's to the left of its line and the other's to the right. Two at
-/// one tick share a tag, and are B's.
+/// The cursors at `ticks` that `view` shows, from the left: each flag in `strip` centred over its
+/// line, but the left one gives way where the two would meet, and neither leaves the strip. Two at
+/// one tick share a flag, and are B's.
 fn flags(
     ui: &Ui,
     ticks: [Option<i64>; 2],
     view: &View,
-    bounds: Rect,
-    axis: f32,
+    strip: Rect,
     p: &Palette,
 ) -> [Option<Flag>; 2] {
     let [Some(a), b] = ticks else {
         return [None, None];
     };
-    let (left, right) = (Align2::RIGHT_TOP, Align2::LEFT_TOP);
-    let tags = match b {
-        Some(b) if a == b => [(1, Some(a), "A/B", left), (0, None, "", right)],
-        Some(b) if b < a => [(1, Some(b), "B", left), (0, Some(a), "A", right)],
-        _ => [(0, Some(a), "A", left), (1, b, "B", right)],
+    let named = match b {
+        Some(b) if a == b => [(1, Some(a), "A/B"), (0, None, "")],
+        Some(b) if b < a => [(1, Some(b), "B"), (0, Some(a), "A")],
+        _ => [(0, Some(a), "A"), (1, b, "B")],
     };
-    tags.map(|(which, tick, word, align)| {
+    let mut flags = named.map(|(which, tick, word)| {
         let tick = tick.filter(|t| view.window.start <= *t && *t <= view.window.end)?;
         let x = view.x(tick as f64);
-        let word = (ui.painter()).layout_no_wrap(word.into(), p.figures.clone(), p.ink);
-        let tag = align
-            .anchor_size(pos2(x, axis), word.size() + vec2(6.0, 0.0))
-            .translate(vec2(0.0, -word.size().y));
-        let inside = (tag.left().min(bounds.right() - tag.width())).max(bounds.left());
-        let tag = tag.translate(vec2(inside - tag.left(), 0.0));
+        let word = (ui.painter()).layout_no_wrap(word.into(), p.figures.clone(), p.surface);
+        let size = vec2(word.size().x + 2.0 * FLAG_PAD, FLAG);
+        let rect = Rect::from_center_size(pos2(x, strip.center().y), size);
         Some(Flag {
             which,
             x,
-            tag,
+            rect,
             word,
         })
-    })
+    });
+    let mut right = strip.right();
+    for f in flags.iter_mut().rev().flatten() {
+        let by = (right - f.rect.right()).min(0.0);
+        f.rect = f.rect.translate(vec2(by, 0.0));
+        right = f.rect.left() - 1.0;
+    }
+    flags
 }
 
-/// Cursors at `ticks` across `view`, inside `bounds`: each a dashed line from its top to `axis`,
-/// the time axis's top, its tag over that end, A's to the left of its line and B's to the right.
+/// Cursors at `ticks` across `view`: each a flag in `strip`, and under it a dashed line down to
+/// `axis`, the time axis's top; `lit`'s flag ringed.
 pub(crate) fn paint_ticks(
     ui: &Ui,
     ticks: [Option<i64>; 2],
     view: &View,
-    bounds: Rect,
+    strip: Rect,
     axis: f32,
+    lit: Option<usize>,
     p: &Palette,
 ) {
-    let painter = ui.painter_at(bounds);
-    for f in flags(ui, ticks, view, bounds, axis, p)
-        .into_iter()
-        .flatten()
-    {
-        rule(&painter, f.x, bounds.top()..axis, p);
-        painter.rect_filled(f.tag, 0.0, p.surface);
-        painter.galley(f.tag.min + vec2(3.0, 0.0), f.word, p.ink);
+    let painter = ui.painter_at(Rect::from_min_max(strip.min, pos2(strip.right(), axis)));
+    for f in flags(ui, ticks, view, strip, p).into_iter().flatten() {
+        rule(&painter, f.x, f.rect.bottom()..axis, p);
+        painter.rect_filled(f.rect, 2.0, p.ink);
+        let at = f.rect.center() - f.word.size() / 2.0;
+        painter.galley(at, f.word, p.surface);
+        if lit == Some(f.which) {
+            let ring = Stroke::new(1.0, p.ink_2);
+            painter.rect_stroke(f.rect, 2.0, ring, StrokeKind::Outside);
+        }
     }
 }
 

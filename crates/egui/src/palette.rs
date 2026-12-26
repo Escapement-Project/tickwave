@@ -33,10 +33,14 @@ pub struct Palette {
     pub dashes: BTreeMap<String, Vec<f32>>,
     /// What the graph stands on, and the halo of a marker line and the ground under its label.
     pub surface: Color32,
+    /// The ground of a panel's head, over `surface`.
+    pub raised: Color32,
     /// Rules: the value marks and the time axis's ticks across the plot.
     pub hair: Color32,
     /// The anchor rule across a persistence view's rows.
     pub rule: Color32,
+    /// A grip at rest, what the pointer drags: 3:1 or more against each ground it is drawn on.
+    pub grip: Color32,
     /// Marker lines and labels.
     pub ink: Color32,
     /// Axis labels and lane names.
@@ -67,12 +71,12 @@ impl Palette {
     /// A palette from the host's egui theme, as the web's elements fall back on the system's
     /// colours on a page without tokens: the trace and marker lines in the text colour, axis labels
     /// and lane names in the weak text colour, rules mixed from the text colour into the panel's,
-    /// at 22 % and the anchor rule at 45 %, the selection and lost time washed with the text
-    /// colour, the attention colour from the theme's warning colour; figures and labels in the
-    /// host's monospace font at 11 points; the web's opacities and its line weight, 1.5 points, and
-    /// a decoded part's fill at 0.18, which the web does not draw. The trace takes the recording's
-    /// stored colour where it has one, on the theme's face, and the host sets no role's look,
-    /// series colour or line pattern.
+    /// at 22 %, the anchor rule at 45 % and a grip at 75 %, a panel's head at 6 %, the selection and
+    /// lost time washed with the text colour, the attention colour from the theme's warning colour;
+    /// figures and labels in the host's monospace font at 11 points; the web's opacities and its
+    /// line weight, 1.5 points, and a decoded part's fill at 0.18, which the web does not draw. The
+    /// trace takes the recording's stored colour where it has one, on the theme's face, and the host
+    /// sets no role's look, series colour or line pattern.
     pub fn from_visuals(v: &Visuals) -> Self {
         let ink = v.text_color();
         Self {
@@ -82,8 +86,10 @@ impl Palette {
             series: BTreeMap::new(),
             dashes: BTreeMap::new(),
             surface: v.panel_fill,
+            raised: mix(ink, v.panel_fill, 0.06),
             hair: mix(ink, v.panel_fill, 0.22),
             rule: mix(ink, v.panel_fill, 0.45),
+            grip: mix(ink, v.panel_fill, 0.75),
             ink,
             ink_2: v.weak_text_color(),
             attention_fill: ink,
@@ -171,8 +177,10 @@ impl From<&escapement_tickwave_desktop::Face> for Palette {
             Visuals::light()
         });
         p.surface = face.surface;
+        p.raised = face.raised;
         p.hair = face.hair;
         p.rule = face.rule;
+        p.grip = face.rule;
         p.ink = face.ink;
         p.ink_2 = face.ink_2;
         p.attention_fill = face.attention_fill;
@@ -273,6 +281,36 @@ mod tests {
         let (day, night) = (Palette::from(&DAY), Palette::from(&NIGHT));
         assert_eq!(day.rule, Color32::from_rgb(0x73, 0x86, 0x91));
         assert_eq!(night.rule, Color32::from_rgb(0x63, 0x6e, 0x79));
+    }
+
+    /// WCAG's contrast between two opaque colours.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let light = |c: Color32| {
+            let c = egui::Rgba::from(c);
+            0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
+        };
+        let (a, b) = (light(a), light(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// WCAG 2.2's 1.4.11 asks 3:1 of a control's drawing: a grip lies on the names column, on the
+    /// plot's ground, on a panel's head.
+    #[test]
+    fn a_grip_at_rest_stands_three_to_one_off_every_ground_it_lies_on() {
+        // The day's rule on its page, worked from the published formula: 0.2274 and 0.7904.
+        assert!((contrast(DAY.rule, DAY.page) - 3.03).abs() < 0.01);
+        for face in [&DAY, &NIGHT] {
+            let p = Palette::from(face);
+            for on in [face.page, p.surface, p.raised] {
+                assert!(contrast(p.grip, on) >= 3.0, "{:?} on {on:?}", p.grip);
+            }
+        }
+        for v in [egui::Visuals::light(), egui::Visuals::dark()] {
+            let p = Palette::from_visuals(&v);
+            for on in [p.surface, p.raised] {
+                assert!(contrast(p.grip, on) >= 3.0, "{:?} on {on:?}", p.grip);
+            }
+        }
     }
 
     /// Without a face, on egui's stock themes, the rule is opaque and stands further from the

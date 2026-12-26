@@ -527,6 +527,8 @@ fn a_click_between_notes_places_a_cursor_or_does_nothing() {
             continue;
         }
         h.state_mut().cursors = Some(Cursors::default());
+        h.step();
+        let between = pos2(between.x, lane(&h).top() + 6.0);
         click_at(&mut h, between);
         let ticks = h.state().cursors.as_ref().unwrap().ticks();
         let off = ticks[0].map(|t| (t - 12 * SECOND).abs());

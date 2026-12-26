@@ -1,4 +1,4 @@
-//! Cursors that move: dragged by their line or their tag, and stepped from edge to edge by the keys,
+//! Cursors that move: dragged by their line or their flag, and stepped from edge to edge by the keys,
 //! over two digital rows with bursts seconds apart.
 
 use std::ops::Range;
@@ -76,9 +76,9 @@ fn on(h: &Harness<'_, Host>, tick: i64, lane: usize) -> Pos2 {
     )
 }
 
-/// The middle of the tag that says `word`.
-fn tag(h: &Harness<'_, Host>, word: &str) -> Pos2 {
-    let (_, r) = (texts(h).into_iter().find(|(t, _)| t == word)).expect("a tag");
+/// The middle of the flag that says `word`.
+fn flag(h: &Harness<'_, Host>, word: &str) -> Pos2 {
+    let (_, r) = (texts(h).into_iter().find(|(t, _)| t == word)).expect("a flag");
     r.center()
 }
 
@@ -162,34 +162,55 @@ fn a_cursor_dragged_by_its_line_snaps_to_the_row_under_the_pointer_and_pans_noth
     assert_eq!(h.state().state.selection, None);
 }
 
-/// Held by its tag, 6 points and more from its line, a cursor snaps to CLK's edge though the tag is
-/// over DAT's row, and keeps its distance from the pointer.
+/// Held by its flag, 6 points from its line, a cursor snaps to CLK's edge though the flag is over
+/// every row, and keeps its distance from the pointer; dragged down onto DAT's row, to DAT's.
 #[test]
-fn a_cursor_dragged_by_its_tag_snaps_to_any_rows_edge() {
+fn a_cursor_dragged_by_its_flag_snaps_to_any_rows_edge() {
     let (mut h, _opens) = open(WIDE);
     h.state_mut().cursors.as_mut().unwrap().place_at(1500);
     h.step();
-    let (flag, by) = (tag(&h, "A"), on(&h, 997, 0).x - on(&h, 1500, 0).x);
-    assert!(on(&h, 1500, 0).x - flag.x > 6.0);
-    assert!(drawn(&h).layout.lanes[1].contains(flag));
-    pull(&mut h, flag, flag + vec2(by, 0.0));
+    let held = flag(&h, "A") + vec2(6.0, 0.0);
+    let layout = drawn(&h).layout;
+    assert!(layout.strip.unwrap().contains(held) && !layout.rows().contains(held));
+    let by = |h: &Harness<'_, Host>, tick: i64| on(h, tick, 0).x - on(h, 1500, 0).x;
+    let to = held + vec2(by(&h, 997), 0.0);
+    pull(&mut h, held, to);
     assert_eq!(ticks(&h), [Some(1000), None]);
+    // Down onto DAT's row, 6 ticks past CLK's edge at 1030 and out of reach of DAT's at 1025.
+    let past = by(&h, 1036) - by(&h, 1000);
+    let held = flag(&h, "A") + vec2(6.0, 0.0);
+    let down = egui::pos2(held.x + past, on(&h, 1036, 1).y);
+    pull(&mut h, held, down);
+    assert_eq!(on_channels(&h), [None, None], "{:?}", ticks(&h));
 }
 
-/// At the plot's edge A's tag is pushed over B's: a press on both takes B, which is on top.
+/// Where the two would meet A's flag gives way to B's, neither covers the other, and each takes its
+/// own cursor; at the plot's end both stay inside the graph.
 #[test]
-fn b_is_taken_where_the_tags_overlap() {
+fn two_flags_that_would_meet_stand_side_by_side() {
     let (mut h, _opens) = open(WIDE);
-    let cursors = h.state_mut().cursors.as_mut().unwrap();
-    cursors.place_at(902);
-    cursors.place_at(905);
-    h.step();
-    let (a, b) = (tag(&h, "A"), tag(&h, "B"));
-    assert!(a.x < b.x && b.x - a.x < 8.0, "{a:?} {b:?}");
-    let both = a + (b - a) / 2.0;
-    pull(&mut h, both, both + vec2(300.0, 0.0));
-    assert_eq!(ticks(&h)[0], Some(902));
-    assert!(ticks(&h)[1].unwrap() > 1100, "{:?}", ticks(&h));
+    for (a, b) in [(1500, 1503), (WIDE.end - 2, WIDE.end)] {
+        let cursors = h.state_mut().cursors.as_mut().unwrap();
+        cursors.clear();
+        cursors.place_at(a);
+        cursors.place_at(b);
+        h.step();
+        let drawn_as = |h: &Harness<'_, Host>, word: &str| {
+            let p = flag(h, word);
+            let clip = drawn(h).layout.rows();
+            let clip = Rect::from_min_max(drawn(h).layout.strip.unwrap().min, clip.max);
+            (rects_of(h, clip, palette().ink).into_iter())
+                .find(|r| r.contains(p))
+                .expect("a flag's ground")
+        };
+        let (left, right) = (drawn_as(&h, "A"), drawn_as(&h, "B"));
+        assert!(left.right() < right.left(), "{left:?} {right:?}");
+        assert!(right.right() <= drawn(&h).layout.rect.right(), "{right:?}");
+        let to = left.center() - vec2(200.0, 0.0);
+        pull(&mut h, left.center(), to);
+        assert_eq!(ticks(&h)[1], Some(b), "A's flag took B");
+        assert!(ticks(&h)[0].unwrap() < a - 100, "{:?}", ticks(&h));
+    }
 }
 
 #[test]
@@ -256,12 +277,12 @@ fn the_pointer_resizes_over_a_cursor_and_nowhere_else() {
         h.output().platform_output.cursor_icon
     };
     let line = on(&h, 1500, 0);
-    let flag = tag(&h, "A");
+    let on_flag = flag(&h, "A");
     assert_eq!(
         icon(&mut h, line + vec2(3.5, 0.0)),
         CursorIcon::ResizeHorizontal
     );
-    assert_eq!(icon(&mut h, flag), CursorIcon::ResizeHorizontal);
+    assert_eq!(icon(&mut h, on_flag), CursorIcon::ResizeHorizontal);
     assert_ne!(
         icon(&mut h, line + vec2(5.0, 0.0)),
         CursorIcon::ResizeHorizontal
@@ -281,7 +302,7 @@ fn a_press_held_still_on_a_cursor_leaves_it() {
     let p = on(&h, 1203, 1) + vec2(1.0, 0.0);
     drag_with(&mut h, p, vec2(0.0, 0.0), 1, |h| {
         h.run_steps(60);
-        assert!(h.state().cursors.as_ref().unwrap().dragged());
+        assert!(h.state().cursors.as_ref().unwrap().dragged().is_some());
     });
     rest(&mut h);
     assert_eq!(ticks(&h), [Some(1203), None]);
@@ -338,7 +359,7 @@ fn the_span_waits_for_the_release_and_the_last_place_wins() {
 }
 
 #[test]
-fn a_finger_takes_a_cursor_by_its_tag_and_pans_by_its_line() {
+fn a_finger_takes_a_cursor_by_its_flag_and_pans_by_its_line() {
     let (mut h, _opens) = open(WIDE);
     h.state_mut().cursors.as_mut().unwrap().place_at(1500);
     h.step();
@@ -367,13 +388,13 @@ fn a_finger_takes_a_cursor_by_its_tag_and_pans_by_its_line() {
         h.event(Event::PointerGone);
         rest(h);
     };
-    let line = on(&h, 1500, 0);
+    let line = on(&h, 1500, 1);
     swipe(&mut h, line, 100.0);
     assert_eq!(ticks(&h)[0], Some(1500));
     let panned = window(&h);
     assert!(panned.start < WIDE.start, "{panned:?}");
-    let flag = tag(&h, "A") + vec2(0.0, 12.0);
-    swipe(&mut h, flag, 100.0);
+    let beside = flag(&h, "A") + vec2(18.0, 0.0);
+    swipe(&mut h, beside, 100.0);
     assert!(ticks(&h)[0].unwrap() > 1550, "{:?}", ticks(&h));
     assert_eq!(window(&h), panned);
 }

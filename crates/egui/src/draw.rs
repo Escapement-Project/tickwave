@@ -268,6 +268,8 @@ impl TraceRow<'_> {
 
 /// What a frame draws from.
 pub(crate) struct Frame<'a> {
+    /// The graph's part of what the host shows; the painter reaches the rows alone.
+    pub visible: Rect,
     pub layout: &'a Layout,
     pub view: &'a View,
     pub traces: &'a [TraceRow<'a>],
@@ -1202,11 +1204,14 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     let p = f.palette;
     let px = 1.0 / ui.ctx().pixels_per_point();
     let field = f.field();
-    let painter = ui.painter().with_clip_rect(l.rect);
+    let painter = ui.painter();
+    // The time axis and the key, which lie past the rows.
+    let mut under = painter.clone();
+    under.set_clip_rect(f.visible);
     painter.rect_filled(field, 0.0, p.surface);
-    let axis = {
+    let (times, names) = {
         let _span = tracing::debug_span!("axes").entered();
-        axes(ui, f, field)
+        (time_labels(f, field, &under), axes(ui, f, painter))
     };
     if let Some(notes) = &f.notes {
         let foot = (l.traces.iter().chain(&l.lanes)).map(|r| r.bottom());
@@ -1269,16 +1274,17 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
         let _span = tracing::debug_span!("notes").entered();
         notes.lane(ui, p);
     }
-    for (text, pos, align, font, ink) in axis {
+    let write = |painter: &egui::Painter, (text, pos, align, font, ink): Label| {
         let galley = painter.layout_no_wrap(text, font, ink);
         let at = align.anchor_size(pos, galley.size());
-        if f.live.is_some_and(|r| r.intersects(at)) {
-            continue;
+        if !f.live.is_some_and(|r| r.intersects(at)) {
+            painter.galley(at.min, galley, ink);
         }
-        painter.galley(at.min, galley, ink);
-    }
+    };
+    names.into_iter().for_each(|label| write(painter, label));
+    times.into_iter().for_each(|label| write(&under, label));
     if let Some(rect) = l.key {
-        key(ui, f, rect);
+        key(&under, f, rect);
     }
 }
 
@@ -1387,9 +1393,9 @@ pub(crate) fn swatch(painter: &egui::Painter, at: Pos2, length: f32, pen: &Pen) 
 
 /// The key: every role the sidecar declares, in its order, right-aligned along `rect`, each a
 /// short line drawn as the role's lines are, then its label.
-fn key(ui: &Ui, f: &Frame, rect: Rect) {
+fn key(painter: &egui::Painter, f: &Frame, rect: Rect) {
     let p = f.palette;
-    let painter = ui.painter().with_clip_rect(rect);
+    let painter = painter.with_clip_rect(rect);
     let middle = rect.center().y;
     let mut right = rect.right();
     for role in f.roles.iter().rev() {
@@ -1410,14 +1416,12 @@ fn key(ui: &Ui, f: &Frame, rect: Rect) {
     }
 }
 
-/// The rules across the field, and the labels of both axes and the lanes for drawing last: each
-/// in `ink_2`, but the name of the lane the probe reads, in `ink`.
-fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<Label> {
+/// The time axis's line, a rule across the field at each of its ticks, and the ticks' labels for
+/// drawing last. `painter` reaches the axis, under the rows.
+fn time_labels(f: &Frame, field: Rect, painter: &egui::Painter) -> Vec<Label> {
     let l = f.layout;
     let p = f.palette;
-    let painter = ui.painter().with_clip_rect(l.rect);
     let hair = Stroke::new(1.0, p.hair);
-    let mut labels = Vec::new();
     let w = &f.view.window;
     let axis = time_axis(
         w.start as f64,
@@ -1432,21 +1436,41 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<Label> {
         },
         AXIS_GAP,
     );
-    painter.line_segment([l.axis.left_top(), l.axis.right_top()], hair);
-    for t in &axis.ticks {
-        let x = l.plot.left() + t.x as f32;
-        painter.line_segment([pos2(x, field.top()), pos2(x, field.bottom())], hair);
-        painter.line_segment(
-            [pos2(x, l.axis.top()), pos2(x, l.axis.top() + 4.0)],
-            Stroke::new(1.0, p.ink_2),
-        );
-        labels.push((
-            t.label.clone(),
-            pos2(x, l.axis.top() + 5.0),
-            Align2::CENTER_TOP,
-            p.figures.clone(),
-            p.ink_2,
-        ));
+    painter.line_segment([l.gutter.left_bottom(), l.axis.right_top()], hair);
+    (axis.ticks.iter())
+        .map(|t| {
+            let x = l.plot.left() + t.x as f32;
+            painter.line_segment([pos2(x, field.top()), pos2(x, field.bottom())], hair);
+            painter.line_segment(
+                [pos2(x, l.axis.top()), pos2(x, l.axis.top() + 4.0)],
+                Stroke::new(1.0, p.ink_2),
+            );
+            (
+                t.label.clone(),
+                pos2(x, l.axis.top() + 5.0),
+                Align2::CENTER_TOP,
+                p.figures.clone(),
+                p.ink_2,
+            )
+        })
+        .collect()
+}
+
+/// The lines that part the rows, across the names column and the plot, and the names column's
+/// edge; the value scales' rules; and the labels of the scales and the lanes for drawing last:
+/// each in `ink_2`, but the name of the lane the probe reads, in `ink`.
+fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
+    let l = f.layout;
+    let p = f.palette;
+    let hair = Stroke::new(1.0, p.hair);
+    let mut labels = Vec::new();
+    painter.line_segment([l.gutter.right_top(), l.gutter.right_bottom()], hair);
+    for (place, &r) in l.order.iter().enumerate() {
+        let head = l.heads.iter().find(|h| h.place == place);
+        let top = head.map_or_else(|| l.row(r).top(), |h| h.rect.top());
+        if top > l.plot.top() {
+            painter.line_segment([pos2(l.rect.left(), top), pos2(l.plot.right(), top)], hair);
+        }
     }
     for (i, row) in f.traces.iter().enumerate() {
         let rect = row.rect;
@@ -1458,15 +1482,12 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<Label> {
         }
         let info = f.facts.channels.get(row.channel);
         let right = l.gutter.right() - 6.0;
-        if l.order.first() != Some(&crate::probe::Row::Trace(i)) {
-            painter.line_segment([rect.left_top(), rect.right_top()], hair);
-        }
         let read = matches!(f.probed, Some((crate::probe::Row::Trace(j), _)) if j == i);
         let mut name = None;
         if let Some(o) = l.overlaid_of(i) {
-            overlay_key(f, o, rect, read, &painter, &mut labels);
+            overlay_key(f, o, rect, read, painter, &mut labels);
             if !o.shared {
-                stacked_marks(f, o, rect, &painter, &mut labels);
+                stacked_marks(f, o, rect, painter, &mut labels);
                 continue;
             }
         } else if f.named_traces && info.is_some() {

@@ -81,8 +81,8 @@ struct Laid {
 }
 
 impl<'a> Graph<'a> {
-    /// The least height the table `id` needs, once its viewer has read it: its rows at their
-    /// least, the time axis and the key; 0 before.
+    /// The least height the table `id` needs, once its viewer has read it: the cursors' strip, its
+    /// rows at their least, the time axis and the key; 0 before.
     pub(super) fn table_least(&self, ctx: &egui::Context, id: &str, facts: &Facts) -> f32 {
         let label_row = (ctx.fonts_mut(|f| f.row_height(&self.palette.labels)) + 2.0).ceil();
         let figure_row = ctx.fonts_mut(|f| f.row_height(&self.palette.figures));
@@ -90,7 +90,7 @@ impl<'a> Graph<'a> {
         match folding.table.as_ref().filter(|t| t.id() == id) {
             Some(table) => {
                 let t = self.laid_table(table, &folding, facts);
-                least(&t, label_row, figure_row) + key_height(&t, label_row)
+                self.strip() + least(&t, label_row, figure_row) + key_height(&t, label_row)
             }
             None => 0.0,
         }
@@ -128,12 +128,13 @@ impl<'a> Graph<'a> {
         let least = table
             .as_ref()
             .map_or(0.0, |t| least(t, label_row, figure_row))
+            + self.strip()
             + key;
         let width = ui.available_width().max(gutter + 40.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, rows_height.max(least)), Sense::hover());
         let mut response = ui.interact(rect, id, Sense::click_and_drag());
         let plot = Rect::from_min_max(
-            pos2(rect.left() + gutter, rect.top()),
+            pos2(rect.left() + gutter, rect.top() + self.strip()),
             pos2(rect.right(), rect.bottom() - key - AXIS_HEIGHT),
         );
         let axis = Rect::from_min_max(
@@ -225,8 +226,8 @@ impl<'a> Graph<'a> {
                 &painter, t, &laid, &marks, rect, plot, label_row, figure_row,
             );
             draw_axis(&painter, p, plot, axis, window.clone(), facts.timebase);
-            let bounds = Rect::from_min_max(plot.min, axis.max);
-            paint_ticks(ui, view.cursors, &shown_view, bounds, axis.top(), p);
+            let strip = Rect::from_min_max(rect.min, pos2(rect.right(), plot.top()));
+            paint_ticks(ui, view.cursors, &shown_view, strip, axis.top(), None, p);
             if exact && refused.is_none() {
                 reading = self.reading(
                     ui,

@@ -803,8 +803,8 @@ pub(crate) fn place(
                     .all(|&(a, b)| y > b + GAP || y + size.y < a - GAP)
             };
             let (lo, hi) = (
-                row.top().max(visible.top()) + GAP,
-                row.bottom().min(visible.bottom()) - GAP - size.y,
+                row.top().max(visible.top()).max(plot.top()) + GAP,
+                row.bottom().min(visible.bottom()).min(plot.bottom()) - GAP - size.y,
             );
             let at = (p.y - size.y / 2.0).clamp(lo, hi.max(lo));
             (0..)

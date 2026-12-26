@@ -334,31 +334,35 @@ fn the_panel_leaves_the_plots_rows_in_sight() {
     assert_eq!(most, MOST * 2000.0);
 }
 
-/// In the app's own type and spacing the plot's axis, its last row, shows whole above the panel.
+/// In the app's own type and spacing the plot's time axis shows whole over the panel, in a window of
+/// 1440 by 900 and in one too short for the plot's rows, which run on under it.
 #[test]
 fn the_panel_cuts_nothing_off_the_plots_axis() {
-    let size = egui::vec2(1400.0, 900.0);
-    let mut capture = Scene::desktop(fixture("energy.tickwave"), None, size);
-    capture.measurements.open = true;
-    capture.cursors.place_at(48_000);
-    capture.cursors.place_at(96_000);
-    capture.state.selection = Some(0..96_000);
-    for _ in 0..4 {
-        capture.settled();
-    }
-    let output = capture.frame(vec![]);
-    let mut labels = 0;
-    for s in &output.shapes {
-        if let egui::Shape::Text(t) = &s.shape
-            && t.galley.text().ends_with("\u{a0}ms")
-        {
-            let label = t.visual_bounding_rect();
-            assert!(s.clip_rect.contains_rect(label), "{label:?} is cut off");
-            labels += 1;
+    for height in [900.0, 817.0, 560.0] {
+        let size = egui::vec2(1400.0, height);
+        let mut capture = Scene::desktop(fixture("energy.tickwave"), None, size);
+        capture.measurements.open = true;
+        capture.cursors.place_at(48_000);
+        capture.cursors.place_at(96_000);
+        capture.state.selection = Some(0..96_000);
+        for _ in 0..4 {
+            capture.settled();
         }
+        let output = capture.frame(vec![]);
+        let mut labels = 0;
+        for s in &output.shapes {
+            if let egui::Shape::Text(t) = &s.shape
+                && t.galley.text().ends_with("\u{a0}ms")
+            {
+                let label = t.visual_bounding_rect();
+                let whole = s.clip_rect.contains_rect(label);
+                assert!(whole, "at {height} {label:?} is cut off");
+                labels += 1;
+            }
+        }
+        assert!(labels > 10, "at {height} {labels}");
+        output.drop_without_applying_deltas();
     }
-    assert!(labels > 10, "{labels}");
-    output.drop_without_applying_deltas();
 }
 
 /// In a window too short for the plot's rows and the panel, its lines take `LEAST` of the room
@@ -920,12 +924,14 @@ fn the_panels_figures_stay_until_the_next_are_in_while_a_cursor_is_dragged() {
     let shown = scene.frame(vec![]);
     let x = (shown.shapes.iter())
         .filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == "A" => Some(t.pos.x),
+            egui::Shape::Text(t) if t.galley.text() == "A" => {
+                Some(t.visual_bounding_rect().center().x)
+            }
             _ => None,
         })
         .fold(0.0, f32::max);
     shown.drop_without_applying_deltas();
-    let from = egui::pos2(x + 10.0, plot.center().y);
+    let from = egui::pos2(x, plot.center().y);
     let mut waited = vec![];
     let mut events = click(from);
     let release = events.pop().unwrap();

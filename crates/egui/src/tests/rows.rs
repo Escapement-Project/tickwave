@@ -4,13 +4,13 @@
 
 use std::path::PathBuf;
 
-use egui::{Key, Modifiers, Rect, vec2};
+use egui::{Key, Modifiers, Rangef, Rect, pos2, vec2};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 use super::*;
-use crate::Window;
 use crate::draw::UNAVAILABLE;
 use crate::graph::AXIS_HEIGHT;
+use crate::{Cursors, Window};
 
 /// The DIO lanes' channels, from DIO0.
 const DIO: [usize; 4] = LANES;
@@ -635,4 +635,84 @@ fn an_unavailable_channels_row_keeps_its_place_and_says_so() {
     h.event(egui::Event::PointerMoved(l.lanes[0].center()));
     h.run_steps(2);
     assert_eq!(drawn(&h).reading, None, "nothing to read");
+}
+
+/// A graph taller than what shows of it keeps the cursors' flags at the top and the time axis at
+/// the foot, its labels whole; the rows scroll between them, each as tall as before.
+#[test]
+fn the_strip_and_the_time_axis_stay_in_sight_as_the_rows_scroll() {
+    let (mut h, _gate) = drawing();
+    h.state_mut().cursors = Some(Cursors::default());
+    h.state_mut().height = Some(600.0);
+    h.run_steps(2);
+    let whole = drawn(&h).layout;
+    let heights = |h: &Harness<'_, Host>| -> Vec<Rect> { rows(h) };
+    let (laid, top) = (heights(&h), whole.rect.top());
+    assert_eq!(whole.strip.unwrap().top(), top);
+    assert_eq!(whole.axis.bottom(), whole.rect.bottom());
+    // Scrolled by 40, the last lanes out of sight; then with the top alone showing.
+    for seen in [
+        Rangef::new(top + 40.0, top + 440.0),
+        Rangef::new(0.0, 420.0),
+    ] {
+        h.state_mut().seen = Some(seen);
+        h.run_steps(2);
+        let l = drawn(&h).layout;
+        assert_eq!(l.rect, whole.rect, "the graph itself stays");
+        assert_eq!(heights(&h), laid, "and its rows");
+        assert_eq!(l.strip.unwrap().top(), seen.min.max(top), "{seen:?}");
+        assert_eq!(l.axis.bottom(), seen.max, "{seen:?}");
+        let times = |r: &Rect| l.axis.contains_rect(*r);
+        let labels = texts(&h).into_iter().filter(|(_, r)| times(r)).count();
+        assert!(
+            labels > 2,
+            "{labels} whole labels on the axis over {seen:?}"
+        );
+        // Nothing else is painted over the axis, a name or a trace that scrolls under it.
+        let host = |s: &ClippedShape| s.shape.visual_bounding_rect().contains_rect(l.rect);
+        for s in shapes(&h).iter().filter(|s| !host(s)) {
+            let at = s.shape.visual_bounding_rect().intersect(s.clip_rect);
+            let over = at.is_positive() && at.top() < l.axis.top() - 1.0;
+            let into = at.bottom() - l.axis.top();
+            assert!(!over || into <= 4.0, "{into} into the axis: {:?}", s.shape);
+        }
+    }
+}
+
+/// The pointer on the axis, or on the strip, is on no row that runs on under it.
+#[test]
+fn what_scrolls_under_the_axis_takes_no_pointer_there() {
+    let (mut h, _gate) = drawing();
+    h.state_mut().cursors = Some(Cursors::default());
+    h.state_mut().height = Some(600.0);
+    h.run_steps(2);
+    let l = drawn(&h).layout;
+    let lane = l.lanes[1];
+    // The axis over DIO1's row, DIO0's foot under the axis's top.
+    let foot = lane.top() + AXIS_HEIGHT - 2.0;
+    h.state_mut().seen = Some(Rangef::new(0.0, foot));
+    h.run_steps(2);
+    let axis = drawn(&h).layout.axis;
+    let at = pos2(l.plot.center().x, lane.center().y);
+    assert!(axis.contains(at) && lane.contains(at));
+    h.event(egui::Event::PointerMoved(at));
+    h.run_steps(2);
+    assert_eq!(drawn(&h).reading, None, "DIO1 read through the axis");
+    button(&mut h, at, true);
+    button(&mut h, at, false);
+    h.run_steps(2);
+    assert_eq!(h.state().cursors.as_ref().unwrap().ticks(), [None, None]);
+    // The edge between DIO0 and DIO1, a point under the axis's top.
+    let before = rows(&h);
+    let edge = pos2(l.gutter.center().x, lane.top());
+    assert!(edge.y > axis.top());
+    drag(&mut h, edge, vec2(0.0, 40.0), 4);
+    h.run_steps(2);
+    assert_eq!(rows(&h), before, "a height dragged through the axis");
+    // In sight, the same drag moves it.
+    h.state_mut().seen = None;
+    h.run_steps(2);
+    drag(&mut h, edge, vec2(0.0, 40.0), 4);
+    h.run_steps(2);
+    assert_ne!(rows(&h), before, "the edge in sight");
 }

@@ -27,7 +27,7 @@ use crate::pairs::{EveryPair, PairSteps, Reads, Went};
 pub const MOST: f32 = 0.45;
 
 /// What it may take of that height where the plot's rows, at their least, leave it less.
-pub const LEAST: f32 = 0.25;
+pub const LEAST: f32 = 0.2;
 
 #[derive(Default)]
 pub struct Measurements {
