@@ -317,3 +317,41 @@ fn a_window_that_goes_past_the_recording_is_said_to() {
         assert_eq!((code, err.contains(cut)), (0, goes_past), "{window}: {err}");
     }
 }
+
+/// `decode` holds a stretch to the recording as the others do.
+#[test]
+fn a_stretch_outside_the_recording_is_refused_by_decode() {
+    let dir = recording();
+    let decode = |args: &[&str]| {
+        let all = [
+            &[
+                "decode",
+                "rec.tickwave",
+                "-d",
+                "uart:line=top.TX,baud=115200",
+                "--json",
+            ],
+            args,
+        ];
+        run(dir.path(), &all.concat())
+    };
+    for args in [
+        &["--from", "2ms", "--to", "3ms"][..],
+        &["--from", "1000000"],
+        &["--to", "0"],
+        &["--from=-5", "--to=-1"],
+    ] {
+        let (code, out, err) = decode(args);
+        assert_eq!((code, &*out), (1, ""), "{args:?}: {err}");
+        let why = "none of the recording is in it. It runs from 0 to 0.001000000 s";
+        assert!(err.contains(why), "{args:?}: {err}");
+    }
+    for args in [
+        &["--from", "999999"][..],
+        &["--to", "1"],
+        &["--from=-1ms", "--to", "9s"],
+    ] {
+        let (code, _, err) = decode(args);
+        assert_eq!(code, 0, "{args:?}: {err}");
+    }
+}

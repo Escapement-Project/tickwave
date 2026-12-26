@@ -300,7 +300,8 @@ pub fn source_seconds(ticks: i64, timebase: Ratio) -> String {
     seconds_at(ticks, timebase, &[])
 }
 
-fn seconds_at(ticks: i64, timebase: Ratio, sources: &[SourceHeader]) -> String {
+/// `seconds` of a recording that ticks at `timebase` and has these `sources`.
+pub fn seconds_at(ticks: i64, timebase: Ratio, sources: &[SourceHeader]) -> String {
     let (num, den) = (u128::from(timebase.num()), u128::from(timebase.den()));
     let ticks = ticks.max(0) as u128;
     let step = finest_step(timebase, sources);
