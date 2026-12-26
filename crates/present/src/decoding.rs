@@ -2763,7 +2763,7 @@ pub fn not_bound(now: &Recipe, added: &Recipe, registry: &Registry) -> Result<Re
 /// whose it is for one from a module: a citation's parts end at a slash.
 pub fn table_of(d: &Definition, inputs: Vec<(String, recipe::Input)>) -> Planned {
     Planned {
-        id: d.name.rsplit('/').next().unwrap_or_default().to_owned(),
+        id: given::own_name(d).to_owned(),
         decoder: d.name.to_string(),
         version: d.version,
         label: None,
