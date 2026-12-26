@@ -106,7 +106,13 @@ takes](viewer.md#opening-a-recording), and converts a capture first. A few thing
   there's a sidecar, give its address too, because the app doesn't look for one. You only download
   the parts you look at, if the server can send parts of a file.
 
-For two recordings side by side, choose New window (Ctrl+N).
+### Several windows
+
+For two recordings side by side, choose New window (Ctrl+N) and open the other one there.
+
+Open a recording from your file manager or a terminal, and it goes to the window that has it open
+already. With none, it goes to an empty window, and otherwise it gets a new one. It also gets a new
+one if the file or its notes have changed on your disk since that window read them.
 
 ### From the command line
 
@@ -125,6 +131,7 @@ also say what to open on:
 | `--window '377.09 ms..377.25 ms'` | opens on that stretch |
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
 | `--sidecar notes.toml` | takes that sidecar, a file or an address, and not the one beside the recording |
+| `--new-window` | opens a new window, even if another has the recording |
 
 If you have the `tickwave` command too, `tickwave open --native` starts the app and takes the same
 options. The app has to be beside `tickwave`, or on your `PATH`.

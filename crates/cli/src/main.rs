@@ -754,6 +754,10 @@ struct OpenArgs {
     /// Start the installed tickwave-viewer app.
     #[arg(long, conflicts_with_all = ["port", "no_browser"])]
     native: bool,
+    /// With --native: open a window of its own. Without it, the window that has the recording open
+    /// comes to the front, else an empty window takes it.
+    #[arg(long, requires = "native")]
+    new_window: bool,
     /// The sidecar's hand-written TOML file; with --native, a file or an address. Defaults
     /// to `<name>.annotations.toml` beside the recording if it exists.
     #[arg(long, value_name = "FILE")]
