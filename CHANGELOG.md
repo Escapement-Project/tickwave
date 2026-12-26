@@ -82,6 +82,10 @@ recording of a capture, and `saleae.record` one of a capture that Saleae's autom
 channels' names. The release has a wheel for Linux, macOS on Apple silicon and Windows, for Python 3.11
 and later.
 
+A folder of a Logic 2 export can hold digital files that start at different times, as those of a Logic
+MSO's two ports do when they're exported one by one. They're lined up, the later one has nothing
+recorded until it starts, and a warning says so. They were refused.
+
 `tickwave decode` no longer says that a `clock` decoder found nothing when it found its sessions.
 
 In the native viewer, a file that a sidecar includes and that can't be read costs its own notes alone. The
