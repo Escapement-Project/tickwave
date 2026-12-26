@@ -108,6 +108,19 @@ such as the first ones of a capture that starts inside a byte. The panel's Text 
 as text, with a tab character as `\t`. The preset "UART, both directions" adds one for TX and one
 for RX. In the list of decoders to add, each preset says what it is: "a stack", or "2 decoders".
 
+`tickwave decode --module FILE` runs decoders that somebody else built, from a WASM module. `-d` or a
+recipe names each as `<whose>/<decoder>`. A module's code reaches nothing but the edges and items
+it's given, and one that never comes back is stopped (DECODING.md, "Decoders from WASM modules").
+
+`escapement-tickwave-kit` is a shorter way to write a decoder: one function reads a frame and says
+what it means (DECODING.md, "A decoder as one function").
+
+Both viewers load decoders from a WASM module too. Press Load a module… under Add decoder…'s list and
+choose the file. The decoders lead the list, and stay for every recording you open until you close
+the viewer. A recording that names a decoder you don't have decodes the rest, and that one too once
+you load its module. For page authors, `loadDecoders` loads a module. For Rust hosts,
+`DecodeState::enable_modules` shows the button and `Decode::set_registry` takes the decoders.
+
 In both viewers, cursors move. Drag one by its line or its flag, and it snaps to edges as it goes.
 With the plot focused, full stop and comma take cursor A to the next edge and the one before, and
 `>` and `<` do it for cursor B, however far away the edge is. Click a cursor's time in the readout

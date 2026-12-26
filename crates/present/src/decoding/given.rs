@@ -194,6 +194,12 @@ pub fn recipe(
     Ok((recipe, chose))
 }
 
+/// The name of `def` without whose it is, which a decoder from a module's says before a slash: an
+/// analysis's id holds none.
+pub fn own_name(def: &Definition) -> &str {
+    def.name.rsplit('/').next().unwrap_or_default()
+}
+
 /// The analysis `text`, a `-d`, gives after those of `before`.
 fn analysis(
     registry: &Registry,
@@ -220,8 +226,8 @@ fn analysis(
         Some(id) => id.to_owned(),
         None => (1..)
             .map(|n| match n {
-                1 => def.name.to_string(),
-                n => format!("{}-{n}", def.name),
+                1 => own_name(def).to_owned(),
+                n => format!("{}-{n}", own_name(def)),
             })
             .find(|id| !taken(id))
             .ok_or("a free name")?,

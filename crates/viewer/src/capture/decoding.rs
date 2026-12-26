@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use eframe::egui;
-use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Analysis;
@@ -40,6 +40,8 @@ pub(super) struct Decoding {
     pub(super) recipe: Recipe,
     /// The sidecar's `[[decode]]` tables as the capture opened with it, until the editor reads it.
     pub(super) opened: Arc<Vec<Analysis>>,
+    /// The decoders they may name.
+    registry: Arc<Registry>,
     /// The shape the decode's opener reads the recording with each time it opens it, by channel
     /// index: the shaped capture's, once it settles (`take_shape`). A name typed in the list
     /// renames nothing in the recording, so a channel keeps its shape.
@@ -55,7 +57,19 @@ impl Decoding {
         Self {
             problem,
             opened: Arc::new(opened),
+            registry: Arc::new(registry()),
             ..Self::default()
+        }
+    }
+
+    /// The decoders the recording's tables may name are `registry`'s.
+    pub(super) fn take_registry(&mut self, registry: &Arc<Registry>) {
+        if Arc::ptr_eq(&self.registry, registry) {
+            return;
+        }
+        self.registry = Arc::clone(registry);
+        if let Some((decode, state)) = &mut self.decode {
+            decode.set_registry(state, (**registry).clone());
         }
     }
 
@@ -81,7 +95,7 @@ impl Decoding {
         let decode = Decode::start(
             ctx,
             DecodeOptions::default(),
-            registry(),
+            (*self.registry).clone(),
             recipe,
             move || {
                 let recording = Recording::open(source.bytes()?, Cache::new(DECODE_CACHE_BYTES))?;
@@ -100,7 +114,9 @@ impl Decoding {
                 }))
             },
         );
-        self.decode = Some((decode, DecodeState::default()));
+        let mut state = DecodeState::default();
+        state.enable_modules(true);
+        self.decode = Some((decode, state));
         self.record_shown = false;
     }
 

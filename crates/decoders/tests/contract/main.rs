@@ -44,6 +44,13 @@ const WHOLE: Span = Span {
     end: Tick::MAX,
 };
 
+/// The decoder that a test runs in `f`'s place: itself. `crates/external` runs these tests too, with
+/// each decoder in a WASM module.
+#[allow(dead_code, reason = "there, its own stands for this one")]
+pub fn through(f: Factory) -> Factory {
+    f
+}
+
 fn host(w: &Few<Wires>, stack: Stack, keep: Vec<Span>) -> (Host, Vec<AnalysisId>) {
     let mut h = Host::default();
     let mut ids: Vec<AnalysisId> = vec![];
@@ -53,7 +60,13 @@ fn host(w: &Few<Wires>, stack: Stack, keep: Vec<Span>) -> (Host, Vec<AnalysisId>
             Some(up) => InputSpec::Upstream(ids[up]),
         };
         let n = l.factory.definition().name.clone();
-        let a = h.add(n, l.factory, input, &l.settings, keep.clone());
+        let a = h.add(
+            n,
+            crate::through(l.factory),
+            input,
+            &l.settings,
+            keep.clone(),
+        );
         let a = a.unwrap();
         ids.push(a);
     }

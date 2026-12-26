@@ -29,3 +29,7 @@ recipe = ["escapement-tickwave-decode/recipe"]
 [[test]]
 name = "definitions"
 required-features = ["recipe"]
+
+[[test]]
+name = "expected"
+required-features = ["recipe"]
