@@ -1,4 +1,4 @@
-//! View's "Save a picture…": which frame it takes, and which part of it.
+//! File's "Save a picture…": which frame it takes, and which part of it.
 
 use egui::{Color32, ColorImage};
 
@@ -27,9 +27,9 @@ struct Taken {
     texts: Vec<(String, egui::Rect)>,
 }
 
-/// View's item taken with the pointer on it, over the plot, and the frame it asked the window for.
+/// File's entry taken with the pointer on it, over the plot, and the frame it asked the window for.
 fn taken(scene: &mut Scene) -> Taken {
-    for label in ["View", "Save a picture…"] {
+    for label in ["File", "Save a picture…"] {
         scene.press(label);
     }
     assert!(scene.ctx.pointer_hover_pos().is_some());
@@ -86,7 +86,7 @@ fn a_picture_is_the_plot_alone_once_the_menu_has_closed() {
     for name in ["SWCLK", "SWDIO", "200 ms"] {
         assert_eq!(t.holds(name), Some(true), "{name} in {:?}", t.of);
     }
-    for around in ["View", "Clear", "Measurements"] {
+    for around in ["File", "Clear", "Measurements"] {
         assert_eq!(t.holds(around), Some(false), "{around} in {:?}", t.of);
     }
     assert_eq!(t.holds("Save a picture…"), None, "the menu has closed");
@@ -135,7 +135,7 @@ fn no_picture_without_a_plot() {
         egui::vec2(1200.0, 700.0),
     );
     scene.lanes.clear();
-    scene.press("View");
+    scene.press("File");
     let (nodes, _) = scene.seen();
     let item = nodes.iter().find(|n| n.label == "Save a picture…").unwrap();
     assert!(item.off);

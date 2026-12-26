@@ -1,4 +1,4 @@
-//! View → Export…'s form, which writes what the view shows as a VCD or a sigrok session file: the
+//! File → Export…'s form, which writes what the view shows as a VCD or a sigrok session file: the
 //! web view's form, in its words (web/src/elements/export.ts).
 
 use std::io::{self, BufWriter, Write};

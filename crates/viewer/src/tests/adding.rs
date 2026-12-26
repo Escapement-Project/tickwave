@@ -366,32 +366,24 @@ fn a_cancelled_add_leaves_what_was_shown() {
     }
 }
 
-/// Add… and its ▾ sit after Open annotations… and before the capture's controls: off with
-/// nothing shown and on a recording read by its address, on for one from this computer, the
-/// toolbar's controls where they were either way; off while Save converts a capture. With
-/// annotations not saved, Add asks first in Open's words, and Keep editing adds nothing.
+/// Add a recording… is off with nothing shown and on a recording read by its address, on for one
+/// from this computer; off while Save converts a capture. With annotations not saved, it asks first
+/// in Open's words, and Keep editing adds nothing.
 #[test]
-fn add_sits_after_opens_controls_and_asks_where_it_loses_notes() {
+fn a_recording_is_added_to_one_of_this_computer_and_asks_where_it_loses_notes() {
     let ctx = desktop_context();
-    let toolbar = |app: &mut App| {
+    let off = |app: &mut App| {
+        press(app, &ctx, "File");
         let out = frame(app, &ctx, vec![], false, None);
         let nodes = crate::testing::nodes_of(&out);
         out.drop_without_applying_deltas();
-        nodes
+        press(app, &ctx, "File");
+        ["Add a recording…", "Add an export's folder…"]
+            .map(|entry| nodes.iter().find(|n| n.label == entry).unwrap().off)
     };
-    let at = |nodes: &[crate::testing::Node], label: &str| {
-        (nodes.iter())
-            .filter(|n| n.label == label)
-            .min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
-            .map(|n| (n.rect, n.off))
-            .unwrap_or_else(|| panic!("{label}"))
-    };
-    let mut empty = app(None);
-    let none = toolbar(&mut empty);
-    let local = toolbar(&mut showing(
-        &ctx,
-        &crate::testing::fixture("identify-swd.tickwave"),
-    ));
+    assert_eq!(off(&mut app(None)), [true; 2], "nothing shown");
+    let here = crate::testing::fixture("identify-swd.tickwave");
+    assert_eq!(off(&mut showing(&ctx, &here)), [false; 2], "a file");
     let server = site(vec![(
         "identify-swd.tickwave".into(),
         crate::testing::fixture_bytes("identify-swd.tickwave"),
@@ -404,23 +396,7 @@ fn add_sits_after_opens_controls_and_asks_where_it_loses_notes() {
         OpenAt::default(),
     );
     settled(&mut linked, &ctx, "the address");
-    let address = toolbar(&mut linked);
-    for (nodes, on, what) in [
-        (&none, false, "nothing shown"),
-        (&local, true, "a recording from this computer"),
-        (&address, false, "a recording by its address"),
-    ] {
-        let (add, off) = at(nodes, "Add a capture or recording to merge with this one");
-        assert_eq!(off, !on, "{what}");
-        let (annotations, _) = at(nodes, "Open annotations…");
-        let (channels, _) = at(nodes, "Channels");
-        assert!(
-            annotations.right() < add.left() && add.right() < channels.left(),
-            "{what}"
-        );
-        let first = at(&none, "Add a capture or recording to merge with this one").0;
-        assert_eq!(add, first, "{what}");
-    }
+    assert_eq!(off(&mut linked), [true; 2], "an address");
 
     // Off while Save converts a capture shaped.
     let mut shaped = app(None);
@@ -435,25 +411,13 @@ fn add_sits_after_opens_controls_and_asks_where_it_loses_notes() {
     run_until(&mut shaped, &ctx, SIZE, "the Save's first pass", |_| {
         gate.reached.load(Ordering::Relaxed) > 0
     });
-    let (_, off) = at(
-        &toolbar(&mut shaped),
-        "Add a capture or recording to merge with this one",
-    );
-    assert!(off, "off while Save runs");
+    assert_eq!(off(&mut shaped), [true; 2], "while Save runs");
     press(&mut shaped, &ctx, "Cancel");
     gate.open();
-    let (_, off) = at(
-        &toolbar(&mut shaped),
-        "Add a capture or recording to merge with this one",
-    );
-    assert!(!off, "on once Save is cancelled");
+    assert_eq!(off(&mut shaped), [false; 2], "once Save is cancelled");
 
     let (_dir, ctx, mut app) = shown(true);
-    press(
-        &mut app,
-        &ctx,
-        "Add a capture or recording to merge with this one",
-    );
+    from_menu(&mut app, &ctx, "File", "Add a recording…");
     assert!(matches!(
         app.leaving,
         Some(Leave::Open(Next::Add { folder: false }))

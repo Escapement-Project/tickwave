@@ -722,9 +722,9 @@ fn save_keeps_the_view_and_reopens_nothing() {
     );
 }
 
-/// A copy of the recording with its notes opens as the view stands while the editor is open.
+/// A copy of the recording with its notes opens as the view stands.
 #[test]
-fn a_copy_saved_from_the_editor_opens_as_the_view_stands() {
+fn a_copy_saved_with_the_notes_opens_as_the_view_stands() {
     let (dir, recording) = identify_copy(false);
     let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
@@ -733,8 +733,8 @@ fn a_copy_saved_from_the_editor_opens_as_the_view_stands() {
     capture.state.window = window.clone();
     let to = dir.path().join("copy.tickwave");
     crate::testing::set_save_to(&capture.ctx, to.clone());
-    capture.press("▾");
-    capture.press("Copy of the recording with the notes…");
+    capture.press("File");
+    capture.press("Save a copy of the recording with the notes…");
     capture.landed();
     let copy = Capture::open(&capture.ctx, to, None).ok().unwrap();
     assert_eq!(copy.rows(), [1]);

@@ -20,6 +20,7 @@ mod http;
 mod keys;
 mod lines;
 mod measurements;
+mod menus;
 mod merge;
 mod merge_settings;
 mod navigation;
@@ -46,8 +47,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
+use annotation_edit::{Elsewhere, NOTHING_TO_SAVE};
 use asked::Asking;
-use capture::{Capture, Stage};
+use capture::{Capture, Saves, Stage};
 use capture_list::Pressed as BarPressed;
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
@@ -63,23 +65,23 @@ use explain::Failure;
 use files::{Added, Set, Shown, Taken};
 use http::Http;
 use keys::VIEWS;
+use menus::{Menus, Pressed};
 use navigation::{OpenAt, parse_window};
 use settings::Settings;
 use source::{At, Hand, Item, Source, filename};
 use std::ops::Range;
-use toolbar::Pressed;
 
 #[cfg(not(test))]
 use escapement_tickwave_desktop::picker;
 #[cfg(test)]
-use testing::picker;
+use testing::{new_window, picker};
 
 const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
 /// The most the empty window's words and errors take across.
 const EMPTY_WIDTH: f32 = 560.0;
 /// What the empty window says opens: the Open page's words.
-const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
+const HINT: &str = "Choose File, then Open…, or drop files here: a .tickwave recording, with its sidecar's \
                     .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
                     export's folder, a sigrok .sr file, or a .vcd or .csv file. A folder or a \
                     .zip of any of these opens too.";
@@ -360,6 +362,7 @@ struct App {
     leaving: Option<Leave>,
     /// The reader chose to close without saving: the next close goes through.
     closing: bool,
+    menus: Menus,
     /// What a program asking what the viewer shows is told, and the reader of it.
     asking: Asking,
     #[cfg(feature = "figures")]
@@ -404,6 +407,7 @@ impl App {
             address: None,
             leaving: None,
             closing: false,
+            menus: Menus::default(),
             asking: Asking::default(),
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
@@ -1159,6 +1163,28 @@ impl App {
         self.ask(picked.map(Dialog::ExportAs));
     }
 
+    /// Saves the notes, or the capture shaped, whichever Save writes now, or the notes where `to`
+    /// says. A Save that can't, though there is something to save, says why.
+    fn save(&mut self, ctx: &Context, frame: &eframe::Frame, to: Option<Elsewhere>) {
+        let asked = self.asked();
+        let Some(capture) = &mut self.capture else {
+            return;
+        };
+        let saves = match to {
+            Some(_) => capture.uncopied().map_or(Ok(Saves::Notes), Err),
+            None => capture.to_save(),
+        };
+        match asked.map_or(saves, Err) {
+            Ok(Saves::Capture) => self.save_capture(ctx, frame),
+            Ok(Saves::Notes) => {
+                capture.save_notes(ctx, Some(frame), to);
+                self.error = None;
+            }
+            Err(NOTHING_TO_SAVE) => {}
+            Err(why) => self.error = Some(why.into()),
+        }
+    }
+
     /// Save on the capture bar: where the list can be saved, asks where, offering where the last
     /// Save wrote, `<stem>.tickwave` beside the capture or a merge's name beside its first
     /// recording; where it can't, the toolbar says why.
@@ -1235,6 +1261,22 @@ impl App {
             again.carry_view(shown);
         }
         self.capture = Some(again);
+    }
+
+    /// Why nothing more can be asked of the reader, where a dialog waits for its answer.
+    fn asked(&self) -> Option<&'static str> {
+        let asks = self.dialog.is_some()
+            || self.exporting()
+            || self.address.is_some()
+            || self.leaving.is_some();
+        asks.then_some("Answer the dialog that's open first")
+    }
+
+    /// Why no other file can open, where none can; one that is opening is replaced.
+    fn busy(&self) -> Option<&'static str> {
+        (self.asked())
+            .or((self.repairing.is_some()).then_some("A copy is still being repaired"))
+            .or((self.unzipping.is_some()).then_some("A zip is still being unzipped"))
     }
 
     /// Export…'s form is open.
@@ -1538,6 +1580,18 @@ impl App {
         addressed
     }
 
+    /// Opens another window or closes this one, as `pressed` has it.
+    fn window_asked(&mut self, ctx: &Context, pressed: &Pressed) {
+        if pressed.new_window
+            && let Err(why) = new_window()
+        {
+            self.error = Some(format!("Could not open a new window: {why}"));
+        }
+        if pressed.close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
     /// Opens the repaired copy once it is written; where the repair failed, says why.
     fn poll_repair(&mut self, ctx: &Context) {
         let Some((repairing, done)) = landed(&mut self.repairing, |r| &r.result) else {
@@ -1768,16 +1822,17 @@ impl eframe::App for App {
                 .map(|file| file.path().to_owned())
                 .collect()
         });
-        // No other file can open while a dialog is open or an ask waits; one opening is replaced.
-        let idle = self.dialog.is_none()
-            && !self.exporting()
-            && self.address.is_none()
-            && self.leaving.is_none()
-            && self.repairing.is_none()
-            && self.unzipping.is_none();
+        let idle = self.busy().is_none();
         let unsaved = self.capture.as_ref().is_some_and(Capture::unsaved);
-        let shortcut = keys::APP.take(ui.ctx(), keys::ANYWHERE, keys::OPEN);
-        let address_key = keys::APP.take(ui.ctx(), keys::ANYWHERE, keys::ADDRESS);
+        let key = |press| keys::APP.take_once(ui.ctx(), keys::ANYWHERE, press);
+        let keyed = Pressed {
+            pick: key(keys::OPEN),
+            address: key(keys::ADDRESS),
+            save: key(keys::SAVE),
+            new_window: key(keys::NEW),
+            close: key(keys::CLOSE),
+            ..Pressed::default()
+        };
         let now = ui.input(|i| i.time);
         let ctx = ui.ctx().clone();
         // The window's close asks first where it would lose the annotations' changes.
@@ -1786,10 +1841,8 @@ impl eframe::App for App {
             self.leaving = Some(Leave::Close);
         }
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
-        let mut pressed = self.toolbar(ui, idle, now, theme);
+        let pressed = self.toolbar(ui, keyed, now, theme);
         let bar = self.capture.as_mut().and_then(|c| c.capture_bar(ui));
-        pressed.pick |= shortcut;
-        pressed.address |= address_key;
         if let Some(capture) = &mut self.capture {
             capture.sidecar_problems(ui);
         }
@@ -1802,6 +1855,10 @@ impl eframe::App for App {
         if pressed.setup && idle {
             self.pick_setup(&ctx, frame);
         }
+        if pressed.save || pressed.save_to.is_some() {
+            self.save(&ctx, frame, pressed.save_to);
+        }
+        self.window_asked(&ctx, &pressed);
         match bar {
             Some(BarPressed::Save) if self.dialog.is_none() => self.save_capture(&ctx, frame),
             Some(BarPressed::ShapeAgain) => {
@@ -1844,7 +1901,7 @@ impl eframe::App for App {
         let mut listed = None;
         if let Some(capture) = &mut self.capture {
             listed = capture.capture_list(ui, &self.palettes[theme], converting);
-            capture.editor_panel(ui, Some(frame), &self.palettes[theme]);
+            capture.editor_panel(ui, &self.palettes[theme]);
             capture.annotation_panel(ui, &self.palettes[theme]);
             capture.details_panel(ui, &self.palettes[theme], &self.asking.line());
         }
@@ -1915,6 +1972,17 @@ impl eframe::App for App {
     }
 }
 
+/// The program started again, with nothing open.
+#[cfg(not(test))]
+fn new_window() -> io::Result<()> {
+    let mut window = std::process::Command::new(std::env::current_exe()?).spawn()?;
+    // Waited for, as Unix keeps a process that ended until its parent asks.
+    std::thread::Builder::new()
+        .name("tickwave window".into())
+        .spawn(move || window.wait())?;
+    Ok(())
+}
+
 /// tickwave's app icon, the design tokens' 128 px rendering.
 fn icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../icons/tickwave-128.png"))
@@ -1945,7 +2013,7 @@ fn main() -> eframe::Result {
 mod tests {
     use super::*;
     use crate::testing::{NOBODY, generated, labelled};
-    use crate::toolbar::{ADD, MORE_TO_ADD, STILL_LOADING, Said};
+    use crate::toolbar::{STILL_LOADING, Said};
 
     /// A capture read with a sidecar Open annotations chose over the shown one takes its place
     /// where the sidecar opened, and not where none of it is the recording's; a capture opened
@@ -2017,6 +2085,7 @@ mod tests {
             address: None,
             leaving: None,
             closing: false,
+            menus: Menus::default(),
             asking: Asking::default(),
             #[cfg(feature = "figures")]
             figures: None,
@@ -2077,6 +2146,16 @@ mod tests {
             .1
             .center();
         click(app, ctx, at);
+    }
+
+    /// Chooses `entry` of `menu`, which its key follows where it has one.
+    fn from_menu(app: &mut App, ctx: &Context, menu: &str, entry: &str) {
+        press(app, ctx, menu);
+        let nodes = quiet(app, ctx);
+        let (_, at) = (nodes.iter())
+            .find(|(l, _)| l == entry || l.starts_with(&format!("{entry} ")))
+            .unwrap_or_else(|| panic!("{entry} in {nodes:?}"));
+        click(app, ctx, at.center());
     }
 
     /// Frames until `done`, each with a moment for the workers.
@@ -2207,7 +2286,7 @@ mod tests {
         assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
         press(&mut app, &ctx, "Keep editing");
         assert!(app.leaving.is_none() && app.opening.is_none());
-        press(&mut app, &ctx, "Open annotations…");
+        from_menu(&mut app, &ctx, "File", "Open annotations…");
         assert!(matches!(app.leaving, Some(Leave::Open(Next::Annotations))));
         assert!(app.dialog.is_none(), "no file dialog");
         press(&mut app, &ctx, "Keep editing");
@@ -2283,7 +2362,7 @@ mod tests {
         let (_dir, ctx, mut app) = shown(false);
         dropped(&mut app, &ctx);
         add_a_note(&mut app, &ctx);
-        press(&mut app, &ctx, "Open annotations…");
+        from_menu(&mut app, &ctx, "File", "Open annotations…");
         for _ in 0..100 {
             std::thread::sleep(std::time::Duration::from_millis(2));
             eframe::App::logic(&mut app, &ctx, &mut eframe::Frame::_new_kittest());
@@ -2837,7 +2916,7 @@ mod tests {
         assert!(!is_address("http:/"));
     }
 
-    /// Ctrl+L (Cmd+L on macOS), and ▾ → Open an address…, show the form; an Open with something
+    /// Ctrl+L (Cmd+L on macOS), and File → Open an address…, show the form; an Open with something
     /// that isn't an address says so and keeps the form; Cancel puts it away.
     #[test]
     fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
@@ -2876,9 +2955,7 @@ mod tests {
         }
         press(&mut app, &ctx, "Cancel");
         assert!(app.address.is_none());
-        press(&mut app, &ctx, "▾");
-        let item = format!("Open an address… {}", crate::keys::ADDRESS.text(&ctx));
-        press(&mut app, &ctx, &item);
+        from_menu(&mut app, &ctx, "File", "Open an address…");
         assert!(app.address.is_some());
     }
 
@@ -2983,13 +3060,15 @@ mod tests {
                 .any(|(l, _)| l.starts_with("Opening swd-long.tickwave: ") && l.contains(" of ")),
             "{nodes:?}"
         );
-        // Open… and ▾ stay ready while it opens.
+        // What opens another stays ready while it opens.
+        press(&mut app, &ctx, "File");
         let out = frame(&mut app, &ctx, vec![], false, None);
         let ready = crate::testing::nodes_of(&out);
         out.drop_without_applying_deltas();
-        for label in ["Open…", "▾"] {
-            let node = ready.iter().find(|n| n.label == label).unwrap();
-            assert!(!node.off, "{label}");
+        press(&mut app, &ctx, "File");
+        for entry in ["Open…", "Open a folder…", "Open an address…"] {
+            let node = ready.iter().find(|n| n.label.starts_with(entry)).unwrap();
+            assert!(!node.off, "{entry}");
         }
         let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
         app.open(
@@ -3497,8 +3576,8 @@ mod tests {
         // The box under the row says it too, whole.
         let said = after.iter().filter(|(l, _)| *l == error).map(|(_, r)| *r);
         let line = said.min_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
-        let open = at(&after, "Open…");
-        assert_eq!(line.center().y, open.center().y, "on the controls' row");
+        let file = at(&after, "File");
+        assert_eq!(line.center().y, file.center().y, "on the controls' row");
         assert!(line.right() <= size.x, "cut to the window: {line:?}");
         assert_eq!(at(&after, "Plot."), at(&before, "Plot."), "the plot stays");
     }
@@ -3776,7 +3855,7 @@ mod tests {
         );
     }
 
-    /// View → Recording details stays as the reader set it when another recording opens: the
+    /// File → Recording details stays as the reader set it when another recording opens: the
     /// panel shows the new recording's details.
     #[test]
     fn recording_details_stay_shown_across_an_open() {
@@ -3786,8 +3865,7 @@ mod tests {
         ctx.enable_accesskit();
         let shown = Capture::open(&ctx, fixtures.join("identify-swd.tickwave"), None).unwrap();
         let mut app = app(Some(shown));
-        press(&mut app, &ctx, "View");
-        press(&mut app, &ctx, "Recording details");
+        from_menu(&mut app, &ctx, "File", "Recording details");
         let said = |app: &mut App, words: &str| quiet(app, &ctx).iter().any(|(l, _)| l == words);
         assert!(said(&mut app, "identify-swd.tickwave"), "the panel is on");
         app.open(
@@ -3851,8 +3929,8 @@ mod tests {
     }
 
     /// The toolbar's groups each keep to one row as it wraps, at 1280 points wide, where the
-    /// stepper reached the row's end, and narrower: Open… and its ▾, Add… and its ▾, and the
-    /// stepper's kind, ‹, place and ›. The controls on a row line up.
+    /// stepper reached the row's end, and narrower: the menus, and the stepper's kind, ‹, place
+    /// and ›. The controls on a row line up.
     #[test]
     fn the_toolbars_groups_keep_together_as_it_wraps() {
         let (_dir, ctx, mut app) = shown(false);
@@ -3871,11 +3949,8 @@ mod tests {
                     .1
             };
             let labelled = |label: &str| at(nodes.iter().find(|(l, _)| l == label), label);
-            let open_more = (nodes.iter().filter(|(l, _)| l == "▾"))
-                .min_by(|a, b| a.1.left().total_cmp(&b.1.left()));
             let groups = [
-                vec![labelled("Open…"), at(open_more, "Open's ▾")],
-                vec![labelled(ADD), labelled(MORE_TO_ADD)],
+                vec![labelled("File"), labelled("View")],
                 vec![
                     labelled("Step through"),
                     labelled("‹"),
@@ -3883,16 +3958,8 @@ mod tests {
                     labelled("›"),
                 ],
             ];
-            let controls = (groups.iter().flatten().copied()).chain(
-                [
-                    "Open annotations…",
-                    "Channels",
-                    "Decoders",
-                    "Select",
-                    "View",
-                ]
-                .map(labelled),
-            );
+            let controls = (groups.iter().flatten().copied())
+                .chain(["Channels", "Decoders", "Annotations", "Edit", "Select"].map(labelled));
             let controls: Vec<egui::Rect> = controls.collect();
             for a in &controls {
                 let row = (controls.iter()).filter(|b| b.y_range().intersects(a.y_range()));
@@ -3936,6 +4003,7 @@ mod tests {
     mod deriving;
     mod exporting;
     mod keys;
+    mod menus;
     mod merging;
     mod saving;
     mod setup;

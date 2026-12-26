@@ -162,6 +162,7 @@ impl Scene {
         }
         seen.push(format!("dialog {}", self.app.dialog.is_some()));
         seen.push(format!("zoom {}", self.ctx.zoom_factor()));
+        seen.push(format!("windows {}", crate::testing::WINDOWS.get()));
         out.drop_without_applying_deltas();
         seen.join("\n")
     }
@@ -292,6 +293,10 @@ fn scene(place: Place, press: Press) -> Scene {
     let a = |role, name| Control(Some(role), name);
     let any = |name| Control(None, name);
     match place {
+        ANYWHERE if press == crate::keys::SAVE => {
+            let (dir, ctx, app) = shown(true);
+            Scene::new(ctx, app, Some(dir))
+        }
         ANYWHERE => {
             let mut scene = swd();
             if press == Press::Command(Key::Num0) {

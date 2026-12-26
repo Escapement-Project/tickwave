@@ -3,54 +3,29 @@
 use std::sync::atomic::Ordering;
 
 use eframe::egui::{self, Context, Ui};
-use escapement_tickwave_desktop::FaceChoice;
-use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 
-use crate::capture::{Capture, MERGE_UNEDITED};
-use crate::files::{CAPTURE_SIDECAR, Shown};
-use crate::row::{group, line, rest_of_row};
+use crate::capture::Capture;
+use crate::menus::{NOTHING_OPEN, On, Pressed};
+use crate::row::{line, rest_of_row};
 use crate::source::filename;
 use crate::{App, STALL, keys, lines};
 
-/// What Use the setup of a recording… does, and when it does nothing.
-const SETUP: &str =
-    "Take the channels' names and order, and the decoders, of a recording you saved";
-const NO_SETUP: &str = "A capture you've just opened takes one, before you save it";
-/// What Add… does, on hover and for a screen reader: the page's words for its control.
-pub(crate) const ADD: &str = "Add a capture or recording to merge with this one";
-pub(crate) const MORE_TO_ADD: &str = "More ways to add";
 pub(crate) const STILL_LOADING: &str = "Still loading after 5 s.";
 const REPAIR: &str = "Repair a copy…";
 
 impl App {
-    /// Day, night, or the desktop's: one dropdown, kept across launches.
-    fn face_choice(&mut self, ui: &mut Ui) {
-        let mut chosen = self.face.choice();
-        let words = |choice| {
-            FaceChoice::ALL
-                .iter()
-                .find(|(c, _)| *c == choice)
-                .map_or("", |(_, words)| *words)
-        };
-        egui::ComboBox::from_id_salt("face")
-            .selected_text(words(chosen))
-            .show_ui(ui, |ui| {
-                for (choice, words) in FaceChoice::ALL {
-                    ui.selectable_value(&mut chosen, choice, words);
-                }
-            })
-            .response
-            .on_hover_text("Day or night: as the desktop is set, or always one of them");
-        if chosen != self.face.choice() {
-            self.face.choose(chosen);
-        }
-    }
-
-    /// The toolbar: the ways to open, the capture's controls, the face, and what is under way at
-    /// input time `now`. What was pressed.
-    pub(crate) fn toolbar(&mut self, ui: &mut Ui, idle: bool, now: f64, theme: usize) -> Pressed {
-        let mut pressed = Pressed::default();
+    /// The toolbar: the menus, the capture's controls, what is under way at input time `now`, and
+    /// Save while the notes have something to save. What was pressed, with what `pressed` has from
+    /// the keys.
+    pub(crate) fn toolbar(
+        &mut self,
+        ui: &mut Ui,
+        mut pressed: Pressed,
+        now: f64,
+        theme: usize,
+    ) -> Pressed {
+        let idle = self.busy().is_none();
         let ctx = ui.ctx().clone();
         let mut cut = false;
         let bar = egui::Panel::top("capture controls")
@@ -62,69 +37,42 @@ impl App {
             .show(ui, |ui| {
                 self.asking.mark(ui, 16.0);
                 ui.horizontal_wrapped(|ui| {
-                    group(ui, "open", |ui| {
-                        pressed.pick = ui
-                            .add_enabled(idle, egui::Button::new("Open…"))
-                            .on_hover_text(keys::OPEN.text(&ctx))
-                            .clicked();
-                        // The web's split control, "Choose files ▾": the other ways to open.
-                        ui.add_enabled_ui(idle, |ui| {
-                            ui.menu_button("▾", |ui| {
-                                pressed.folder =
-                                    menu_item(ui, true, egui::Button::new("Open a folder…"));
-                                let key = keys::ADDRESS.text(&ctx);
-                                let address =
-                                    egui::Button::new("Open an address…").shortcut_text(key);
-                                pressed.address = menu_item(ui, true, address);
-                                ui.separator();
-                                let shaped = matches!(self.shown(), Shown::Capture);
-                                let setup = |ui: &mut egui::Ui| {
-                                    ui.button("Use the setup of a recording…")
-                                        .on_hover_text(SETUP)
-                                        .on_disabled_hover_text(NO_SETUP)
-                                };
-                                pressed.setup = menu_item(ui, shaped, setup);
-                            })
-                            .response
-                            .on_hover_text("More ways to open");
-                        });
-                    });
-                    let shown = self.shown();
-                    let annotations = ui.add_enabled(
-                        matches!(shown, Shown::Recording) && idle,
-                        egui::Button::new("Open annotations…"),
-                    );
-                    pressed.annotations = match shown {
-                        Shown::Capture => annotations.on_disabled_hover_text(CAPTURE_SIDECAR),
-                        Shown::Merge => annotations.on_disabled_hover_text(MERGE_UNEDITED),
-                        _ => annotations,
-                    }
-                    .clicked();
-                    (pressed.add, pressed.add_folder) = self.add_buttons(ui, idle);
+                    let (asked, busy, shown) = (self.asked(), self.busy(), self.shown());
+                    let on = On {
+                        capture: self.capture.as_mut(),
+                        shown,
+                        face: &mut self.face,
+                        asked,
+                        busy,
+                        opening: self.opening.is_some(),
+                    };
+                    self.menus.show(ui, on, &mut pressed);
                     ui.separator();
                     if let Some(capture) = &mut self.capture {
                         capture.controls(ui, &self.palettes[theme]);
-                        if capture.fitted() != self.settings.keep_values_fitted {
-                            self.settings.keep_values_fitted = capture.fitted();
+                        let fitted = capture.fitted();
+                        if fitted != self.settings.keep_values_fitted {
+                            self.settings.keep_values_fitted = fitted;
                             self.keep_settings();
                         }
                     } else {
-                        ui.add_enabled_ui(false, |ui| {
-                            let _ = ui.button("Channels");
-                            let _ = ui.button("Decoders");
-                            let _ = ui.button("Annotations");
-                            let _ = ui.button("Select");
-                            let _ = ui.button("View");
-                        });
+                        // As they stand with a recording open, so opening one moves none.
+                        for (words, framed) in [
+                            ("Channels", true),
+                            ("Decoders", true),
+                            ("Annotations", false),
+                            ("Edit", false),
+                            ("Select", true),
+                        ] {
+                            let button =
+                                egui::Button::selectable(false, words).frame_when_inactive(framed);
+                            ui.add_enabled(false, button)
+                                .on_disabled_hover_text(NOTHING_OPEN);
+                        }
                     }
-                    ui.separator();
-                    self.face_choice(ui);
-                    // Last, after the face chooser: as it comes and goes with the sidecar's
-                    // tables, no control moves.
-                    if let Some(capture) = &mut self.capture {
-                        capture.picker(ui);
-                    }
-                    rest_of_row(ui, |ui| {
+                    let saves = self.capture.as_ref().filter(|c| c.notes_changed());
+                    let save = saves.map(|c| c.to_save().err().or(asked));
+                    pressed.save |= at_the_end(ui, save, |ui| {
                         let said = self.toolbar_says(now);
                         cut = matches!(&said, Some(Said::Problem(text)) if self.cuts(ui, text));
                         if !cut {
@@ -139,31 +87,6 @@ impl App {
         if cut && self.whole_problem(&ctx, bar.response.rect, idle, &mut pressed) {
             self.error = None;
         }
-        pressed
-    }
-
-    /// Add…, the page's "Add a capture or recording", and its ▾, which holds Add an export's
-    /// folder…: on while what is shown can take another to merge with and nothing is opening,
-    /// and off, in its place, otherwise. Whether each was pressed.
-    fn add_buttons(&self, ui: &mut Ui, idle: bool) -> (bool, bool) {
-        let takes = (self.capture.as_ref()).is_some_and(Capture::takes_another);
-        let on = idle && takes && self.opening.is_none();
-        let mut pressed = (false, false);
-        group(ui, "add", |ui| {
-            ui.add_enabled_ui(on, |ui| {
-                let add = ui.button("Add…");
-                ui.ctx()
-                    .accesskit_node_builder(add.id, |node| node.set_label(ADD));
-                pressed.0 = add.on_hover_text(ADD).clicked();
-                let more = ui.menu_button("▾", |ui| {
-                    pressed.1 = menu_item(ui, true, egui::Button::new("Add an export's folder…"));
-                });
-                // Its own name, where Open's ▾ is ▾ alone.
-                ui.ctx()
-                    .accesskit_node_builder(more.response.id, |node| node.set_label(MORE_TO_ADD));
-                more.response.on_hover_text(MORE_TO_ADD);
-            });
-        });
         pressed
     }
 
@@ -284,23 +207,41 @@ impl App {
     }
 }
 
-/// What the toolbar was pressed for this frame.
-#[derive(Default)]
-pub(crate) struct Pressed {
-    /// Open…, or its key.
-    pub(crate) pick: bool,
-    pub(crate) folder: bool,
-    /// Open an address…, or its key.
-    pub(crate) address: bool,
-    pub(crate) annotations: bool,
-    /// Use the setup of a recording….
-    pub(crate) setup: bool,
-    /// Add…, and its ▾'s Add an export's folder….
-    pub(crate) add: bool,
-    pub(crate) add_folder: bool,
-    pub(crate) repair: bool,
-    /// Stop, while an address opens, or Cancel, while a capture converts.
-    pub(crate) stop: bool,
+/// `add` in the room left on the toolbar's row, before Save's place at its end, which is kept while
+/// there is no Save, so nothing moves as it comes. `save` is why it is off, where there is one.
+/// Whether it was pressed.
+pub(crate) fn at_the_end(
+    ui: &mut Ui,
+    save: Option<Option<&str>>,
+    add: impl FnOnce(&mut Ui),
+) -> bool {
+    // egui sets a button's words in Body.
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let words = ui
+        .painter()
+        .layout_no_wrap("Save".into(), font, egui::Color32::BLACK);
+    let button = words.size() + 2.0 * ui.spacing().button_padding;
+    let wide = button.x;
+    if ui.available_size_before_wrap().x < wide {
+        ui.end_row();
+    }
+    rest_of_row(ui, button.y, |ui| {
+        let whole = ui.available_rect_before_wrap();
+        let (mut rest, mut end) = (whole, whole);
+        end.min.x = whole.max.x - wide;
+        rest.max.x = (end.min.x - ui.spacing().item_spacing.x).max(whole.min.x);
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rest).layout(layout), add);
+        let from_right = egui::Layout::right_to_left(egui::Align::Center);
+        let builder = egui::UiBuilder::new().max_rect(end).layout(from_right);
+        let Some(off) = save else { return false };
+        let key = keys::SAVE.text(ui.ctx());
+        let button = |ui: &mut Ui| ui.add_enabled(off.is_none(), egui::Button::new("Save"));
+        let save = ui.scope_builder(builder, button).inner;
+        save.on_hover_text(key)
+            .on_disabled_hover_text(off.unwrap_or_default())
+            .clicked()
+    })
 }
 
 /// What the toolbar's line says, and how.

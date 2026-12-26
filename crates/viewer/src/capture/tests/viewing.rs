@@ -294,8 +294,14 @@ fn the_view_menus_shortcuts_draw_in_the_desktop_face() {
         ctx.run_ui(egui::RawInput::default(), |_| {})
             .drop_without_applying_deltas();
         let font = egui::TextStyle::Button.resolve(&ctx.global_style());
-        VIEW.iter()
-            .all(|&(_, key)| ctx.fonts_mut(|f| f.has_glyphs(&font, &Press::Key(key).text(ctx))))
+        VIEW.iter().all(|&(_, key)| {
+            ctx.fonts_mut(|f| {
+                f.has_glyphs(
+                    &font,
+                    &escapement_tickwave_egui::keys::Press::Key(key).text(ctx),
+                )
+            })
+        })
     };
     let ctx = egui::Context::default();
     assert!(!drawn(&ctx), "egui's own fonts draw ↑ and ↓");
@@ -344,7 +350,6 @@ channels = ["I", "range", "under_range", "DIO0"]
             ctx.run_ui(input, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     capture.controls(ui, &palette);
-                    capture.picker(ui);
                 });
                 capture.show(ui, &palette);
                 capture.home(ui.ctx());
@@ -406,10 +411,10 @@ channels = ["I", "range", "under_range", "DIO0"]
     }
 }
 
-/// View → Recording details shows the Open page's rows for the recording under the plot
+/// File → Recording details shows the Open page's rows for the recording under the plot
 /// (testdata/view/facts.json holds them to site/facts.ts), and pressed again, hides them.
 #[test]
-fn view_recording_details_shows_the_open_pages_rows_and_hides_them_again() {
+fn recording_details_shows_the_open_pages_rows_and_hides_them_again() {
     let mut capture = Scene::open(
         fixture("identify-swd.tickwave"),
         None,
@@ -428,7 +433,7 @@ fn view_recording_details_shows_the_open_pages_rows_and_hides_them_again() {
         .count()
     };
     assert_eq!(rows(&capture.whole(vec![])), 0, "closed at first");
-    capture.view_item("Recording details");
+    capture.choose("File", "Recording details");
     let nodes = capture.whole(vec![]);
     assert_eq!(rows(&nodes), 5, "{nodes:?}");
     // Below the plot, which keeps the rest of the window.
@@ -437,7 +442,7 @@ fn view_recording_details_shows_the_open_pages_rows_and_hides_them_again() {
         .unwrap()
         .1;
     assert!(at(&nodes, "Length").top() > plot.bottom(), "{nodes:?}");
-    capture.view_item("Recording details");
+    capture.choose("File", "Recording details");
     assert_eq!(rows(&capture.whole(vec![])), 0, "closed again");
 }
 

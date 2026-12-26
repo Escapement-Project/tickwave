@@ -571,7 +571,7 @@ fn shape_again_stands_where_save_did_in_a_narrow_window() {
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
     edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
     press(&mut app, &ctx, "Edit");
-    let narrow = egui::vec2(1280.0, 800.0);
+    let narrow = egui::vec2(640.0, 800.0);
     let at = |app: &mut App, label: &str| {
         let mut nodes = Vec::new();
         for _ in 0..3 {
@@ -581,11 +581,8 @@ fn shape_again_stands_where_save_did_in_a_narrow_window() {
         found.unwrap_or_else(|| panic!("{label} in {nodes:?}")).1
     };
     let save = at(&mut app, "Save swd50-cut.tickwave");
-    let face = at(
-        &mut app,
-        "Day or night: as the desktop is set, or always one of them",
-    );
-    assert!(face.top() > 40.0, "on the toolbar's second row: {face:?}");
+    let last = at(&mut app, "›");
+    assert!(last.top() > 40.0, "on the toolbar's second row: {last:?}");
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
     edit(&mut app, &ctx, note(1, "since", (5000, 6000), &[]));

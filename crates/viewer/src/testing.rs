@@ -64,25 +64,29 @@ pub fn labelled(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
     })
 }
 
-/// A node's role, words, whether it is off, and where.
+/// A node's role, words, what is said of it, whether it is off or has the focus, and where.
 pub struct Node {
     pub role: accesskit::Role,
     pub label: String,
     pub value: String,
+    pub says: String,
     pub off: bool,
+    pub focused: bool,
     pub rect: egui::Rect,
 }
 
 pub fn nodes_of(output: &egui::FullOutput) -> Vec<Node> {
     let update = output.platform_output.accesskit_update.as_ref().unwrap();
     (update.nodes.iter())
-        .filter_map(|(_, n)| {
+        .filter_map(|(id, n)| {
             Some(Node {
                 rect: rect(n.bounds()?),
                 role: n.role(),
                 label: n.label().unwrap_or_default().replace('\u{a0}', " "),
                 value: n.value().unwrap_or_default().replace('\u{a0}', " "),
+                says: n.description().unwrap_or_default().to_owned(),
                 off: n.is_disabled(),
+                focused: *id == update.focus,
             })
         })
         .collect()
@@ -152,6 +156,18 @@ pub mod picker {
     pub fn pick_folder(ctx: &Context, _: AsyncFileDialog) -> io::Result<Pending<Option<PathBuf>>> {
         unanswered(ctx)
     }
+}
+
+thread_local! {
+    /// How many windows a test's app has opened.
+    pub static WINDOWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// In place of the program started again.
+#[expect(clippy::unnecessary_wraps, reason = "as the program's own")]
+pub fn new_window() -> std::io::Result<()> {
+    WINDOWS.set(WINDOWS.get() + 1);
+    Ok(())
 }
 
 /// A gate a worker waits at while it is shut, for a test to catch it part way.

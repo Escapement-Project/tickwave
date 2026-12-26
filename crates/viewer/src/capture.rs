@@ -15,8 +15,7 @@ use std::sync::Arc;
 use eframe::egui;
 use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
-use escapement_tickwave_egui::keys::Press;
-use escapement_tickwave_egui::panel::{Export, Panel, menu_item};
+use escapement_tickwave_egui::panel::{Export, Panel};
 use escapement_tickwave_egui::view::format::annotations;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
@@ -35,7 +34,7 @@ use self::folding::Folding;
 use self::navigating::Navigating;
 pub use self::showing::Showing;
 pub use self::stage::Stage;
-use crate::annotation_edit::{self, EDITOR_WIDTH, Editing, Landed};
+use crate::annotation_edit::{self, Document, EDITOR_WIDTH, Editing, Elsewhere, Landed};
 use crate::asked::READ_BY;
 use crate::capture_list::{self, Adding, First, Listed, Pressed, Shaping, TableFields, TakenSetup};
 use crate::carry::{self, Axis, Carried, Opens};
@@ -61,16 +60,30 @@ const READOUT_BUTTONS: [&str; 4] = ["Clear", "Copy", "Measurements", "Every pair
 /// for its rate.
 const TIME_SLOT: std::ops::RangeInclusive<f32> = 136.0..=164.0;
 const STRIP_HEIGHT: f32 = 64.0;
-/// The View menu's items, each with the key of the plot it presses.
-const VIEW: [(&str, egui::Key); 3] = [
+/// The View menu's entries that each do what a key of the plot does.
+pub const VIEW: [(&str, egui::Key); 3] = [
     ("Fit the whole capture", egui::Key::Home),
     ("Zoom in", egui::Key::ArrowUp),
     ("Zoom out", egui::Key::ArrowDown),
 ];
-/// Why Export… is off on a capture that no file holds yet.
-const UNSAVED: &str = "Save it as a recording first";
-/// The Fit item's words while a persistence view shows: the web view's.
+/// The Fit entry's words while a persistence view shows: the web view's.
 const FIT_AROUND: &str = "Fit the window around each occurrence";
+/// Why an entry of the menus is off.
+const UNSAVED: &str = "Save it as a recording first";
+const NO_CHANNEL: &str = "Choose a channel to display first";
+const SAVING: &str = "It's being saved";
+const BY_ADDRESS: &str =
+    "A recording opened by its address can't be merged: download it, then open the file";
+const UNREAD: &str = "Press Edit first, which reads the notes";
+
+/// What Save writes.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Saves {
+    /// The notes, where they are kept.
+    Notes,
+    /// A capture, or a merge, as a recording.
+    Capture,
+}
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -106,7 +119,7 @@ pub struct Capture {
     folding: Folding,
     length: i64,
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
-    press: Option<egui::Key>,
+    pub press: Option<egui::Key>,
     pub picture: Picture,
     /// Export…'s form, while it is open.
     pub exporting: Option<export_form::Form>,
@@ -117,8 +130,8 @@ pub struct Capture {
     fitted: bool,
     /// The recording's details, a label and a value a row, worked out as it opened.
     details: Vec<(String, String)>,
-    /// View → Recording details: the details' panel is shown.
-    details_open: bool,
+    /// File → Recording details: the details' panel is shown.
+    pub details_open: bool,
     /// What the graph drew last, for the timing log: the window, each trace's value range and
     /// where the plot lies.
     #[cfg(feature = "figures")]
@@ -467,12 +480,7 @@ impl Capture {
     /// decode binds again where the decoded items' aliases changed. The decoders as the reader
     /// changed them go into the document, read first where it isn't. Called every frame, the
     /// editor open or not.
-    pub fn editor_panel(
-        &mut self,
-        ui: &mut egui::Ui,
-        frame: Option<&eframe::Frame>,
-        palette: &Palette,
-    ) {
+    pub fn editor_panel(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         self.take_recipe(ui.ctx());
         if let Some(shaping) = self.stage.shaping() {
             let moves = (shaping.shape.moves().into_iter())
@@ -519,10 +527,6 @@ impl Capture {
         if !self.annotating.editor_open {
             return;
         }
-        if matches!(self.stage, Stage::Recording | Stage::Saved(_)) {
-            let opens = self.opens();
-            self.annotating.editing.viewed(opens);
-        }
         let plot = annotation_edit::Plot {
             selection: self.state.selection.clone(),
             cursors: self.cursors.resolved_ticks(),
@@ -530,9 +534,7 @@ impl Capture {
         egui::Panel::right("annotation editor")
             .resizable(false)
             .exact_size(EDITOR_WIDTH)
-            .show(ui, |ui| {
-                self.annotating.editing.show(ui, frame, &plot, palette)
-            });
+            .show(ui, |ui| self.annotating.editing.show(ui, &plot, palette));
     }
 
     /// Where the decoders differ from those last bound or written, their tables go into the
@@ -752,16 +754,22 @@ impl Capture {
     }
 
     /// The toolbar's status line where no problem shows: what the navigation is under way with,
-    /// else, with the editor closed (open, it says so itself), the save state while there are
-    /// changes not saved or why the decoders' change didn't go into the sidecar, else what
-    /// reading the annotations left out.
+    /// else, with the editor closed (open, it says so itself), where a copy of the notes went, or
+    /// the save state while there are changes not saved or why the decoders' change didn't go into
+    /// the sidecar, else what reading the annotations left out.
     pub fn status_line(&self) -> Option<String> {
-        let unsaved = (self.annotating.editing.document())
-            .filter(|d| !self.annotating.editor_open && (d.changed() || d.unwritten().is_some()))
-            .map(|d| d.state());
+        let notes = self.unseen().and_then(|d| {
+            let state = (d.changed() || d.unwritten().is_some()).then(|| d.state());
+            d.notice().map(str::to_owned).or(state)
+        });
         (self.navigating.status())
-            .or(unsaved)
+            .or(notes)
             .or_else(|| self.navigating.left_out_line())
+    }
+
+    /// The annotation document while the editor, which says how it stands, is closed.
+    fn unseen(&self) -> Option<&Document> {
+        (self.annotating.editing.document()).filter(|_| !self.annotating.editor_open)
     }
 
     pub fn annotation_panel(&mut self, ui: &mut egui::Ui, palette: &Palette) {
@@ -878,45 +886,19 @@ impl Capture {
                 .menu(ui, &self.source, &self.annotating.viewed);
         });
         ui.toggle_value(&mut self.navigating.navigation.open, "Annotations");
-        let edit = ui.add_enabled_ui(self.stage.merging().is_none(), |ui| {
-            ui.toggle_value(&mut self.annotating.editor_open, "Edit")
-        });
-        if edit.inner.on_disabled_hover_text(MERGE_UNEDITED).clicked() {
+        let editable = self.stage.merging().is_none();
+        let edit = egui::Button::selectable(self.annotating.editor_open, "Edit");
+        if (ui.add_enabled(editable, edit))
+            .on_disabled_hover_text(MERGE_UNEDITED)
+            .clicked()
+        {
+            self.annotating.editor_open = !self.annotating.editor_open;
             self.toggle_editor(ui.ctx());
         }
         let select =
             egui::Button::selectable(self.state.select_mode, "Select").frame_when_inactive(true);
         if ui.add(select).clicked() {
             self.state.select_mode = !self.state.select_mode;
-        }
-        let export = ui.menu_button("View", |ui| {
-            // Each does what its key does on the focused plot, which the graph takes as it draws.
-            for (words, key) in VIEW {
-                let shows = Press::Key(key).text(ui.ctx());
-                let words = match (key, &self.folding.persistence) {
-                    (egui::Key::Home, Some(_)) => FIT_AROUND,
-                    _ => words,
-                };
-                if menu_item(ui, true, egui::Button::new(words).shortcut_text(shows)) {
-                    self.press = Some(key);
-                }
-            }
-            ui.separator();
-            let picture = egui::Button::new("Save a picture…");
-            if menu_item(ui, !self.nothing_shown(), picture) {
-                self.picture = Picture::Asked;
-            }
-            let export = self.export_item(ui);
-            ui.separator();
-            let mut fitted = self.fitted;
-            if ui.checkbox(&mut fitted, "Keep values fitted").clicked() {
-                self.keep_fitted(fitted);
-            }
-            ui.checkbox(&mut self.details_open, "Recording details");
-            export
-        });
-        if export.inner == Some(true) {
-            self.exporting = Some(self.export_form(export.response.id));
         }
         let decoded = self.decoding.selected();
         let window = self.state.window.resolve(Some(&(0..self.length)), None);
@@ -940,6 +922,8 @@ impl Capture {
             })
             .inner
         });
+        // Last: as it comes and goes with the sidecar's tables, no control moves.
+        self.folding.picker(ui);
         match go {
             Some(Go::Annotation { id, span }) => self.navigating.show(
                 &mut self.state,
@@ -978,16 +962,59 @@ impl Capture {
         self.navigating.stepper.show_pairs();
     }
 
-    /// The persistence view's picker, where the sidecar declares any.
-    pub fn picker(&mut self, ui: &mut egui::Ui) {
-        self.folding.picker(ui);
+    /// The View menu's entries that press a key of the plot, each with its words.
+    pub fn view_entries(&self) -> [(&'static str, egui::Key); 3] {
+        VIEW.map(|(words, key)| match (key, &self.folding.persistence) {
+            (egui::Key::Home, Some(_)) => (FIT_AROUND, key),
+            _ => (words, key),
+        })
     }
 
-    /// Whether another recording can be added to merge with this one: not one read by its
-    /// address, nor while Save writes the capture.
-    pub fn takes_another(&self) -> bool {
-        let saving = self.stage.shaping().is_some_and(Shaping::saving);
-        !matches!(self.source, Source::Url(_)) && !saving
+    /// Why no other recording can be added to merge with this one, where none can.
+    pub fn unmergeable(&self) -> Option<&'static str> {
+        if matches!(self.source, Source::Url(_)) {
+            return Some(BY_ADDRESS);
+        }
+        (self.stage.shaping())
+            .is_some_and(Shaping::saving)
+            .then_some(SAVING)
+    }
+
+    /// The notes have changes that a Save of their own writes: a capture's go into the recording
+    /// its own Save writes.
+    pub fn notes_changed(&self) -> bool {
+        (self.annotating.editing.document()).is_some_and(|d| d.changed() && !d.held())
+    }
+
+    /// What Save writes now, or why it writes nothing.
+    pub fn to_save(&self) -> Result<Saves, &'static str> {
+        match (self.stage.shaping(), self.annotating.editing.document()) {
+            (Some(shaping), _) if shaping.saving() => Err(SAVING),
+            (Some(_), _) => Ok(Saves::Capture),
+            (None, Some(notes)) => notes.unsaved().map_or(Ok(Saves::Notes), Err),
+            (None, None) => Err(annotation_edit::NOTHING_TO_SAVE),
+        }
+    }
+
+    /// Why the notes can't be saved elsewhere now, where they can't.
+    pub fn uncopied(&self) -> Option<&'static str> {
+        match (&self.stage, self.annotating.editing.document()) {
+            (Stage::Merge { .. }, _) => Some(MERGE_UNEDITED),
+            (Stage::Shaped(_), _) => Some(annotation_edit::HELD),
+            (_, None) => Some(UNREAD),
+            (_, Some(notes)) => notes.uncopied(),
+        }
+    }
+
+    /// Saves the notes, or where `to` says.
+    pub fn save_notes(
+        &mut self,
+        ctx: &egui::Context,
+        frame: Option<&eframe::Frame>,
+        to: Option<Elsewhere>,
+    ) {
+        let opens = self.opens();
+        self.annotating.editing.save(ctx, frame, to, opens);
     }
 
     /// The recordings a merge with this one starts from: the merge's own, or this recording alone,
@@ -1527,7 +1554,7 @@ impl Capture {
         (self.details.first()).map_or("", |(_, title)| title.as_str())
     }
 
-    /// The recording's details under the plot while View → Recording details is on: a label and
+    /// The recording's details under the plot while File → Recording details is on: a label and
     /// a value a row, the figures in the figures font. The last says when a program `read` what the
     /// viewer shows.
     pub fn details_panel(&mut self, ui: &mut egui::Ui, palette: &Palette, read: &str) {
@@ -1594,6 +1621,7 @@ impl Capture {
                     .map(|why| format!("Data did not load: {why}"))
             })
             .or_else(|| self.navigating.problem.clone())
+            .or_else(|| Some(self.unseen()?.problem()?.to_owned()))
             .or_else(|| self.folding.problem.clone())
             .or_else(|| {
                 self.decoding
@@ -1681,22 +1709,22 @@ impl Capture {
         (height - self.plot_least).clamp(LEAST * height, MOST * height)
     }
 
-    /// Export… in the View menu: whether it was pressed.
-    fn export_item(&self, ui: &mut egui::Ui) -> bool {
-        let saved = self.stage.shaping().is_none();
-        let some = !(self.traces.is_empty() && self.lanes.is_empty());
-        let mut item = ui.add_enabled(saved && some, egui::Button::new("Export…"));
-        if !saved {
-            item = item.on_disabled_hover_text(UNSAVED);
+    /// Why there's nothing to take a picture of, where there isn't.
+    pub fn unpictured(&self) -> Option<&'static str> {
+        self.nothing_shown().then_some(NO_CHANNEL)
+    }
+
+    /// Why Export… has nothing to write, where it hasn't.
+    pub fn unexported(&self) -> Option<&'static str> {
+        if self.stage.shaping().is_some() {
+            Some(UNSAVED)
+        } else {
+            (self.traces.is_empty() && self.lanes.is_empty()).then_some(NO_CHANNEL)
         }
-        if item.clicked() {
-            ui.close();
-        }
-        item.clicked()
     }
 
     /// Export…'s form for what the view shows, opened by `opener`.
-    fn export_form(&self, opener: egui::Id) -> export_form::Form {
+    pub fn export_form(&self, opener: egui::Id) -> export_form::Form {
         let shown: Vec<String> = (self.order.iter())
             .filter(|&&c| self.lanes.contains(&c) || self.traces.iter().any(|t| t.channel == c))
             .map(|&c| self.channels[c].name.clone())

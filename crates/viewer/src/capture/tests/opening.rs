@@ -248,6 +248,7 @@ fn a_zipped_recording_decodes_and_edits_through_its_bytes() {
     let capture = Capture::open_source(&ctx, source, hand).unwrap();
     let mut scene = Scene {
         capture,
+        menus: Menus::default(),
         ctx: ctx.clone(),
         size: egui::vec2(1000.0, 600.0),
     };
@@ -301,7 +302,14 @@ fn by_address(
     let ctx = context(false);
     let source = crate::source::Source::Url(Arc::new(http));
     let capture = Capture::open_source(&ctx, source, None).map_err(|f| f.words())?;
-    Ok((server, Scene { capture, ctx, size }))
+    let menus = Menus::default();
+    let scene = Scene {
+        capture,
+        menus,
+        ctx,
+        size,
+    };
+    Ok((server, scene))
 }
 
 /// Frames of `scene` until its viewer has answered and the server has taken no request for

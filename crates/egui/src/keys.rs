@@ -109,6 +109,14 @@ impl Keys {
     }
 }
 
+/// A key taken from the input.
+struct Taken {
+    key: Key,
+    shift: bool,
+    /// It was held down since before.
+    repeat: bool,
+}
+
 /// Keys and what they do. What a view asks of it gives only what it holds for the place asked.
 pub struct Table(pub &'static [Keys]);
 
@@ -128,7 +136,9 @@ impl Table {
     /// arrow taken stays the focused widget's: egui moves the focus on an arrow no lock filter
     /// claimed as the frame began, and a filter set now counts from the next frame.
     pub fn taken(&self, ctx: &Context, place: Place) -> Vec<(Key, bool)> {
-        self.taken_where(ctx, place, |_, _| true)
+        (self.taken_where(ctx, place, |_, _| true).into_iter())
+            .map(|t| (t.key, t.shift))
+            .collect()
     }
 
     /// Whether `press`, one of `place`'s, came this frame: taken from the input.
@@ -137,25 +147,46 @@ impl Table {
         !(self.taken_where(ctx, place, |key, held| press.is(key, held))).is_empty()
     }
 
+    /// `take`, for what a key held down is to do once: its repeats are taken, and don't count.
+    pub fn take_once(&self, ctx: &Context, place: Place, press: impl Into<Press>) -> bool {
+        let press = press.into();
+        (self
+            .taken_where(ctx, place, |key, held| press.is(key, held))
+            .iter())
+        .any(|t| !t.repeat)
+    }
+
     fn taken_where(
         &self,
         ctx: &Context,
         place: Place,
         wanted: impl Fn(Key, Modifiers) -> bool,
-    ) -> Vec<(Key, bool)> {
+    ) -> Vec<Taken> {
         let taken = ctx.input_mut(|i| {
             let mut taken = Vec::new();
-            i.events.retain(|e| match *e {
-                Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers: held,
-                    ..
-                } if wanted(key, held) && self.gives(place, key, held) => {
-                    taken.push((key, held.shift));
-                    false
+            // With Alt a letter comes as text as well, right after it, which a field would type.
+            let mut typed = false;
+            i.events.retain(|e| {
+                let beside = std::mem::take(&mut typed);
+                match *e {
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers: held,
+                        repeat,
+                        ..
+                    } if wanted(key, held) && self.gives(place, key, held) => {
+                        typed = held.alt;
+                        taken.push(Taken {
+                            key,
+                            shift: held.shift,
+                            repeat,
+                        });
+                        false
+                    }
+                    Event::Text(_) => !beside,
+                    _ => true,
                 }
-                _ => true,
             });
             taken
         });
@@ -165,7 +196,7 @@ impl Table {
             Key::ArrowLeft,
             Key::ArrowRight,
         ];
-        if taken.iter().any(|(k, _)| arrows.contains(k)) {
+        if taken.iter().any(|t| arrows.contains(&t.key)) {
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         }
         taken

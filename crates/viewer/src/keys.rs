@@ -2,7 +2,7 @@
 //! every key there is, which the Keys window and the menus read.
 
 use eframe::egui::Key;
-pub use escapement_tickwave_egui::keys::{CHOICES, FORM, KEYS as VIEWS, Place};
+pub use escapement_tickwave_egui::keys::{CHOICES, FORM, KEYS as VIEWS, MENU, Place};
 use escapement_tickwave_egui::keys::{Keys, Press, Table};
 
 /// Whatever has the focus.
@@ -15,6 +15,10 @@ pub const SEARCH: Place = Place("The annotations' search box");
 pub const OPEN: Press = Press::Command(Key::O);
 /// The desktop's open-location key.
 pub const ADDRESS: Press = Press::Command(Key::L);
+pub const SAVE: Press = Press::Command(Key::S);
+pub const NEW: Press = Press::Command(Key::N);
+/// Taken before a text field reads it, where it would drop a word.
+pub const CLOSE: Press = Press::Command(Key::W);
 /// Taken after the views have had their pick: a plot, a scale or a list with the focus has its own.
 pub const WHOLE: Press = Press::Key(Key::Home);
 
@@ -28,6 +32,26 @@ pub static APP: Table = Table(&[
         place: ANYWHERE,
         presses: &[ADDRESS],
         does: "open an address",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &[SAVE],
+        does: "save",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &[NEW],
+        does: "open a new window",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &[CLOSE, Press::Command(Key::Q)],
+        does: "close the window",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &[Press::Alt(Key::F), Press::Alt(Key::V)],
+        does: "open the File or the View menu",
     },
     Keys {
         place: ANYWHERE,
@@ -55,9 +79,9 @@ pub static APP: Table = Table(&[
         does: "make the window's words and controls larger, smaller, as they were",
     },
     Keys {
-        place: ANYWHERE,
-        presses: &[Press::Command(Key::Q)],
-        does: "close the window",
+        place: MENU,
+        presses: &[Press::Key(Key::ArrowLeft), Press::Key(Key::ArrowRight)],
+        does: "from File or View, go to the menu beside it",
     },
     Keys {
         place: TIME,

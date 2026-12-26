@@ -1,4 +1,4 @@
-//! View's "Save a picture…": the plot as the window shows it, taken from a frame drawn after the menu
+//! File's "Save a picture…": the plot as the window shows it, taken from a frame drawn after the menu
 //! has closed and with the pointer gone, so it holds nothing either adds.
 
 use std::sync::Arc;

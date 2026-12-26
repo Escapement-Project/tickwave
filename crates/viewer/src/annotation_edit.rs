@@ -53,6 +53,11 @@ pub const ASK: &str = "The form has changes that aren't applied.";
 /// The editor's head on a capture shaped, in place of the sidecar's path: the page's words.
 pub const HELD: &str = "Save puts the notes in the recording it writes.";
 
+/// Why Save, or another way to save the notes, does nothing.
+pub const NOTHING_TO_SAVE: &str = "There's nothing to save";
+const FORM_FIRST: &str = "The form in Edit has changes: press its Add or Apply first";
+const UNDER_WAY: &str = "The notes' last change is still under way";
+
 /// The Channels picker's words for an annotation on every channel.
 const EVERY: &str = "Every channel";
 
@@ -184,6 +189,16 @@ pub struct Document {
     then: Option<Picked>,
     /// An annotation for the plot to show, which the capture takes.
     show: Option<Show>,
+}
+
+/// Another way to save the notes than Save's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Elsewhere {
+    /// The sidecar as a file of its own, which Save writes from then on where the notes were in
+    /// the recording.
+    Sidecar,
+    /// A copy of the recording with the notes in it.
+    Copy,
 }
 
 /// What a write leaves, and where Save then writes.
@@ -325,13 +340,6 @@ impl Editing {
         }
     }
 
-    /// The view changed: a recording saved with the notes in it is to open as `opens` says.
-    pub fn viewed(&mut self, opens: Opens) {
-        if let Self::Ready(doc) = self {
-            doc.opens = opens;
-        }
-    }
-
     /// `op` applied to the document once it is read: false while it isn't, or while a change is
     /// under way.
     #[cfg(test)]
@@ -353,15 +361,27 @@ impl Editing {
         }
     }
 
+    /// Saves the notes, or where `to` says, once `opens` says how a recording saved with them in it
+    /// is to open.
+    pub fn save(
+        &mut self,
+        ctx: &egui::Context,
+        frame: Option<&eframe::Frame>,
+        to: Option<Elsewhere>,
+        opens: Opens,
+    ) {
+        if let Self::Ready(doc) = self {
+            doc.opens = opens;
+            match to {
+                None => doc.save(ctx, frame),
+                Some(to) => doc.save_elsewhere(ctx, frame, to),
+            }
+        }
+    }
+
     /// The editor's panel: its head and its save state, then the document's controls, form and
     /// list.
-    pub fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        frame: Option<&eframe::Frame>,
-        plot: &Plot,
-        palette: &Palette,
-    ) {
+    pub fn show(&mut self, ui: &mut egui::Ui, plot: &Plot, palette: &Palette) {
         ui.label(text(Role::Title, "Edit annotations"));
         match self {
             Self::Idle | Self::Loading { .. } => {
@@ -370,7 +390,7 @@ impl Editing {
             Self::Failed(error) => {
                 ui.colored_label(ui.visuals().error_fg_color, error.as_str());
             }
-            Self::Ready(doc) => doc.show(ui, frame, plot, palette),
+            Self::Ready(doc) => doc.show(ui, plot, palette),
         }
     }
 }
@@ -539,8 +559,29 @@ impl Document {
         self.unwritten.as_deref()
     }
 
+    /// Why the notes can't be saved elsewhere now, where they can't.
+    pub fn uncopied(&self) -> Option<&'static str> {
+        if self.held {
+            Some(HELD)
+        } else if self.pending.is_some() || self.dialog.is_some() {
+            Some(UNDER_WAY)
+        } else {
+            let dirty = self.draft.as_ref().is_some_and(Draft::differs);
+            dirty.then_some(FORM_FIRST)
+        }
+    }
+
+    /// Why Save writes nothing now, where it doesn't.
+    pub fn unsaved(&self) -> Option<&'static str> {
+        (self.uncopied()).or((!self.changed()).then_some(NOTHING_TO_SAVE))
+    }
+
+    /// What the last change that wrote a copy says of it.
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
     /// What the last change said went wrong.
-    #[cfg(test)]
     pub fn problem(&self) -> Option<&str> {
         self.problem.as_deref()
     }
@@ -598,14 +639,7 @@ impl Document {
         })
     }
 
-    fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        frame: Option<&eframe::Frame>,
-        plot: &Plot,
-        palette: &Palette,
-    ) {
-        self.poll_dialog(ui.ctx());
+    fn show(&mut self, ui: &mut egui::Ui, plot: &Plot, palette: &Palette) {
         // The file's name, which a long path would push out of the panel.
         match &self.home {
             _ if self.held => {
@@ -627,20 +661,13 @@ impl Document {
         egui::ScrollArea::vertical()
             .id_salt("editor body")
             .auto_shrink([false, false])
-            .show(ui, |ui| self.body(ui, frame, plot, palette, room));
+            .show(ui, |ui| self.body(ui, plot, palette, room));
         self.ask(ui.ctx());
     }
 
     /// The editor under its head: the controls, the form, what the last change said, and the list,
     /// which takes the rest of the panel's `room`.
-    fn body(
-        &mut self,
-        ui: &mut egui::Ui,
-        frame: Option<&eframe::Frame>,
-        plot: &Plot,
-        palette: &Palette,
-        room: f32,
-    ) {
+    fn body(&mut self, ui: &mut egui::Ui, plot: &Plot, palette: &Palette, room: f32) {
         let top = ui.cursor().top();
         let dirty = self.draft.as_ref().is_some_and(Draft::differs);
         let idle = self.pending.is_none() && self.dialog.is_none();
@@ -652,15 +679,10 @@ impl Document {
                 {
                     self.new_draft(None, plot);
                 }
-                // A capture's notes go into the recording Save writes: no file of their own.
+                // A capture's notes go into the recording Save writes: none are saved to go back to.
                 if self.held {
                     return;
                 }
-                let save = ui.add_enabled(!dirty && self.changed(), egui::Button::new("Save"));
-                if save.clicked() {
-                    self.save(ui.ctx(), frame);
-                }
-                ui.add_enabled_ui(!dirty, |ui| self.save_elsewhere(ui, frame));
                 if ui
                     .add_enabled(self.changed(), egui::Button::new("Discard changes…"))
                     .clicked()
@@ -933,23 +955,18 @@ impl Document {
         }
     }
 
-    /// The menu beside Save: the sidecar as a file of its own, where Save writes from then on if the
-    /// notes were in the recording, or a copy of the recording with the notes in it.
-    fn save_elsewhere(&mut self, ui: &mut egui::Ui, frame: Option<&eframe::Frame>) {
-        let sidecar = match self.home {
-            Home::File { placed: true } => Output::SidecarCopy,
-            _ => Output::Sidecar,
+    fn save_elsewhere(
+        &mut self,
+        ctx: &egui::Context,
+        frame: Option<&eframe::Frame>,
+        to: Elsewhere,
+    ) {
+        let output = match (to, &self.home) {
+            (Elsewhere::Sidecar, Home::File { placed: true }) => Output::SidecarCopy,
+            (Elsewhere::Sidecar, _) => Output::Sidecar,
+            (Elsewhere::Copy, _) => Output::RecordingCopy,
         };
-        let menu = ui.menu_button("▾", |ui| {
-            let mut item = |says| menu_item(ui, true, egui::Button::new(says));
-            let sidecar = item("Sidecar on its own…").then_some(sidecar);
-            let copy = item("Copy of the recording with the notes…");
-            sidecar.or(copy.then_some(Output::RecordingCopy))
-        });
-        menu.response.on_hover_text("More ways to save the notes");
-        if let Some(output) = menu.inner.flatten() {
-            self.save_where(ui.ctx(), frame, output);
-        }
+        self.save_where(ctx, frame, output);
     }
 
     /// Asks where `output` goes: a file dialog that starts beside the recording, or the sidecar it
@@ -1342,6 +1359,7 @@ impl Document {
     }
 
     fn poll(&mut self, ctx: &egui::Context) -> Option<Landed> {
+        self.poll_dialog(ctx);
         let (pending, after) = self.pending.as_ref()?;
         let outcome = pending.poll()?;
         let after = *after;
