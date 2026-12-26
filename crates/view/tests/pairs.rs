@@ -295,8 +295,9 @@ fn cmp(a: (i128, i128), b: (i128, i128)) -> std::cmp::Ordering {
     (a.0 * b.1).cmp(&(b.0 * a.1))
 }
 
-/// Every pair, the edges left out at each end, and those that can't be told.
-type Told = (Vec<(i64, i64, i64)>, [Vec<i64>; 2], Vec<i64>);
+/// Every pair in order, the edges left out at each end, those that can't be told, and how many edges
+/// there are of each kind.
+type Told = (Vec<(i64, i64, i64)>, [Vec<i64>; 2], Vec<i64>, [u64; 2]);
 
 /// The rule as written, over every edge: each edge looks at the one before it and the one after.
 fn by_the_rule(lines: &[Line], sources: &[Source], ends: [PairEnd; 2], span: &Range<i64>) -> Told {
@@ -377,7 +378,8 @@ fn by_the_rule(lines: &[Line], sources: &[Source], ends: [PairEnd; 2], span: &Ra
             }
         }
     }
-    (pairs, alone, unsure)
+    let edges = [0, 1].map(|k| events.iter().filter(|e| e.kinds[k]).count() as u64);
+    (pairs, alone, unsure, edges)
 }
 
 /// Random channels, on one source or two, moved, trimmed, with gaps: every rule over them, over the whole
@@ -463,10 +465,13 @@ fn pair_random_captures(seed: u64, rounds: u32, slower: u64, stretches: &[(u64, 
                     let ends = [end(a, first), end(b, second)];
                     let from = d.roll(60 * slower);
                     for span in [i64::MIN..i64::MAX, from..from + d.roll(90 * slower)] {
-                        let (mut pairs, alone, unsure) = by_the_rule(&lines, &sources, ends, &span);
+                        let (in_order, alone, unsure, edges) =
+                            by_the_rule(&lines, &sources, ends, &span);
+                        let mut pairs = in_order.clone();
                         pairs.sort_unstable();
+                        let key = |p: &Pair| (p.ticks, p.from, p.to);
                         let said = |p: Pairs| {
-                            let key = |p: &Pair| (p.ticks, p.from, p.to);
+                            assert_eq!(p.edges, edges);
                             let listed: Vec<_> = p.shortest.iter().map(key).collect();
                             assert_eq!(p.count, listed.len() as u64);
                             let median = pairs.get(pairs.len().saturating_sub(1) / 2);
@@ -483,10 +488,13 @@ fn pair_random_captures(seed: u64, rounds: u32, slower: u64, stretches: &[(u64, 
                         );
                         let mut reader = PairReader::new(&rec, ends, span.clone(), &NEVER).unwrap();
                         let mut to = span.start.max(-20);
-                        while !reader.read(&rec, to, &NEVER).unwrap() {
+                        let mut each = vec![];
+                        let mut take = |p: Pair| each.push(key(&p));
+                        while !reader.read_each(&rec, to, &NEVER, &mut take).unwrap() {
                             to += 1 + d.roll(20 * slower);
                             to = if to > 700 * longer { i64::MAX } else { to };
                         }
+                        assert_eq!(each, in_order, "{why}, each");
                         let stretches = reader.pairs();
                         assert_eq!(
                             said(stretches),
