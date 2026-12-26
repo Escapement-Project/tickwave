@@ -16,11 +16,13 @@ mod info;
 mod input;
 mod interrupt;
 mod look;
+mod measure;
 mod merge;
 mod open;
 mod output;
 mod persistence;
 mod progress;
+mod question;
 mod record;
 mod recording;
 mod recut;
@@ -38,6 +40,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
+use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
 use escapement_tickwave_import::convert::{Keep, KeepAll};
 use escapement_tickwave_import::derive::{Derive, Rule};
@@ -70,6 +73,7 @@ Examples:
   tickwave info capture.sr
   tickwave look capture.sr
   tickwave edges capture.sr CLK --at 8.6ms --around -1us..1us
+  tickwave measure capture.sr DATA --after CLK:rise
   tickwave verify capture.tickwave --against capture.sr
   tickwave merge capture.tickwave dump.tickwave -o both.tickwave
   tickwave bundle capture.tickwave --sidecar notes.toml -o shared.tickwave
@@ -152,6 +156,26 @@ enum Command {
     /// where a channel has no edges to list, as an analog one, or can't be read. Any other problem
     /// exits with status 1, or 2 where it's in the arguments.
     Edges(EdgesArgs),
+    /// Measure periods, delays, and an analog channel's rises and falls.
+    ///
+    /// CHANNEL alone is timed from each rise to the next, as a clock's periods are, and CHANNEL:fall
+    /// from fall to fall. With --after, each of the channel's edges is timed from the other channel's
+    /// edge before it, by the rule of a viewer's "Edge to edge": the two are a pair where no other edge
+    /// of either kind lies between them. With --between, an analog channel is timed from its last sample
+    /// at one value to its first at the other. One that turns back on the way is counted apart, with how
+    /// far it got.
+    ///
+    /// It says how many lengths there are, the shortest, the median and the longest, from where to
+    /// where the middle nine tenths of them lie, and the mean of them all, pauses with them. Where no
+    /// one figure stands for them, as for a clock that changes speed, it says so. Then comes each
+    /// length, with where the first of it begins. Nothing is measured across lost samples, and what
+    /// was left out is counted. In the text, a line that isn't a row starts with a #.
+    ///
+    /// Exits with status 5 where a CHANNEL or a note isn't there, saying what is, and with status 6
+    /// where a channel can't be read, or is analog without --between or digital with it. Any other
+    /// problem exits with status 1, or 2 where it's in the arguments. Nothing to measure is an
+    /// answer, and exits with 0.
+    Measure(MeasureArgs),
     /// Check a recording against its source, or on its own.
     ///
     /// It compares the recording with the source it was converted from, edge by edge and sample by
@@ -367,6 +391,40 @@ struct EdgesArgs {
     /// text and all in the JSON.
     #[arg(long, value_name = "N|all", value_parser = edges::parse_limit)]
     limit: Option<edges::Limit>,
+    /// Print it as JSON, an object a line: the question, each row, and last the `closing`, which only
+    /// a whole answer has. Its times are in the recording's ticks.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct MeasureArgs {
+    /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
+    /// Saleae export. A capture is converted in memory, and nothing is written.
+    recording: PathBuf,
+    /// The channel, by its whole name. With :rise, :fall or :edge after it, those of its edges.
+    /// Without, its rises, or all its edges with --after.
+    #[arg(value_name = "CHANNEL[:rise|:fall|:edge]")]
+    channel: String,
+    #[command(flatten)]
+    window: NotedWindow,
+    /// Time each edge from the last of these before it, such as CLK:rise.
+    #[arg(
+        long,
+        value_name = "CHANNEL:rise|:fall|:edge",
+        allow_hyphen_values = true,
+        conflicts_with = "between"
+    )]
+    after: Option<String>,
+    /// Time an analog channel from one value to the other and back, such as 0.5V..2.8V. Each has its
+    /// unit, that of the channel, with a prefix or without.
+    #[arg(
+        long,
+        value_name = "LOW..HIGH",
+        value_parser = measure::parse_between,
+        allow_hyphen_values = true
+    )]
+    between: Option<measure::Between>,
     /// Print it as JSON, an object a line: the question, each row, and last the `closing`, which only
     /// a whole answer has. Its times are in the recording's ticks.
     #[arg(long)]
@@ -1232,6 +1290,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
         Command::Info { file, json, drift } => info::run(&file, json, drift),
         Command::Look(args) => look::run(&args),
         Command::Edges(args) => edges::run(&args),
+        Command::Measure(args) => measure::run(&args),
         Command::Verify { file, against } => verify::verify_file(&file, &against, max),
         Command::Merge(args) => merge::run(args),
         Command::Bundle {
@@ -1270,20 +1329,12 @@ fn execute(command: Command, max: usize) -> Result<()> {
             )
         }
         Command::Decode(args) => decode::run(args),
-        Command::Decoders { name } => decoders::list(
-            &escapement_tickwave_decoders::recipe::registry(),
-            name.as_deref(),
-            &mut std::io::stdout().lock(),
-        ),
-        Command::Render(args) => {
-            render::run(&escapement_tickwave_decoders::recipe::registry(), args)
+        Command::Decoders { name } => {
+            decoders::list(&registry(), name.as_deref(), &mut std::io::stdout().lock())
         }
+        Command::Render(args) => render::run(&registry(), args),
         Command::Export(args) => export::run(args),
-        Command::Chart { recipe, check } => chart::run(
-            &escapement_tickwave_decoders::recipe::registry(),
-            &recipe,
-            check,
-        ),
+        Command::Chart { recipe, check } => chart::run(&registry(), &recipe, check),
         Command::Repair {
             file,
             output,
@@ -1336,7 +1387,7 @@ mod tests {
             .to_string();
         let long: Vec<&str> = page.lines().filter(|l| l.chars().count() > 80).collect();
         assert!(long.is_empty(), "{long:#?}");
-        assert!(page.lines().count() <= 54, "{page}");
+        assert!(page.lines().count() <= 56, "{page}");
         let mut shown: Vec<String> = Vec::new();
         for line in page.lines().filter_map(|l| l.strip_prefix("  tickwave ")) {
             let args = std::iter::once("tickwave").chain(line.split_whitespace());

@@ -63,9 +63,10 @@ fn recording() -> tempfile::TempDir {
 }
 
 /// Each command that reads a part of a recording, and what comes after the options.
-const COMMANDS: [(&[&str], &[&str]); 4] = [
+const COMMANDS: [(&[&str], &[&str]); 5] = [
     (&["look", "--json"], &[]),
     (&["edges", "--json"], &["top.TX"]),
+    (&["measure", "--json"], &["top.TX"]),
     (&["export"], &[]),
     (&["render"], &[]),
 ];
@@ -74,8 +75,8 @@ fn ask<'a>(command: (&[&'a str], &[&'a str]), args: &[&'a str], file: &'a str) -
     [command.0, args, &[file], command.1].concat()
 }
 
-/// The span that `args` ask of `file`, which each command has to agree on: `look` and `edges` say it,
-/// and the others write what they do for those ticks. `render` draws what lies past the recording's
+/// The span that `args` ask of `file`, which each command has to agree on: the first three say it, and
+/// the others write what they do for those ticks. `render` draws what lies past the recording's
 /// ends too, so it's held to the window that `edges` says it cut.
 fn span(dir: &Path, args: &[&str], file: &str) -> [i64; 2] {
     let asked = |command| {
@@ -83,19 +84,21 @@ fn span(dir: &Path, args: &[&str], file: &str) -> [i64; 2] {
         let first: Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
         first["asked"].clone()
     };
-    let (look, edges) = (asked(COMMANDS[0]), asked(COMMANDS[1]));
+    let [look, edges, measure] = [0, 1, 2].map(|k| asked(COMMANDS[k]));
     assert_eq!(look["span"], edges["span"], "{args:?}");
+    let window = |of: &Value| (of["span"].clone(), of["window"].clone());
+    assert_eq!(window(&measure), window(&edges), "{args:?}");
     let whole = match &edges["window"] {
         Value::Null => &edges["span"],
         window => window,
     };
     let sidecar = args.iter().position(|a| *a == "--sidecar");
     let sidecar = sidecar.map_or(&[][..], |k| &args[k..]);
-    for (command, wanted) in [(COMMANDS[2], &edges["span"]), (COMMANDS[3], whole)] {
+    for (command, wanted) in [(COMMANDS[3], &edges["span"]), (COMMANDS[4], whole)] {
         let ticks = format!("{}..{}", wanted[0], wanted[1]);
         let mut plain = vec!["--window", &ticks];
         // `export` takes no sidecar it has no use for, and `render` draws the one it's given.
-        if command == COMMANDS[3] {
+        if command == COMMANDS[4] {
             plain.extend(sidecar);
         }
         let wrote = says(dir, &ask(command, args, file));
@@ -259,7 +262,7 @@ fn every_command_refuses_the_same_and_says_why() {
         assert!(err.contains("--sidecar <FILE>"), "{args:?}: {err}");
     }
     // `render` draws the sidecar's notes. The others have no other use for it.
-    for command in &COMMANDS[..3] {
+    for command in &COMMANDS[..4] {
         let args = ask(*command, &["--sidecar", "other.toml"], "rec.tickwave");
         let (code, _, err) = run(dir.path(), &args);
         assert_eq!(code, 1, "{args:?}: {err}");
