@@ -1055,3 +1055,118 @@ fn view_makes_a_table_of_one_written_otherwise() {
     let why = refused(&format!("{HEAD}view = 3\n"), r#"{"op": "view", "end": 9}"#);
     assert_eq!(why, "`view` is not a table");
 }
+
+/// `rec.agent.jsonl` added to `text`'s includes, and added again, which changes nothing.
+fn with_include(text: &str) -> String {
+    let op = r#"{"op": "include", "file": "rec.agent.jsonl"}"#;
+    let out = ok(text, op);
+    assert_eq!(ok(&out, op), out, "again");
+    out
+}
+
+/// The included file goes last, so the view still opens at the annotation it did, and the sidecar
+/// checks with both files.
+#[test]
+fn include_adds_a_file_after_those_the_file_has() {
+    const AGENT: &str = r#"{"format": "tickwave-annotations/1", "source": "agent", "recording_id": "blake3:00ff000000000000000000000000000000000000000000000000000000000000"}
+{"id": "runt/7", "start": 7}
+"#;
+    let text = fixture();
+    let out = with_include(&text);
+    assert_eq!(
+        out,
+        text.replace(
+            "[ \"rec.wire_swd.jsonl\" ]",
+            "[ \"rec.wire_swd.jsonl\", \"rec.agent.jsonl\" ]"
+        )
+    );
+    let included = [
+        ("rec.wire_swd.jsonl", GENERATED),
+        ("rec.agent.jsonl", AGENT),
+    ]
+    .map(|(name, text)| Included { name, text });
+    let all = resolve(&out, &included, &header(), Some("rec.tickwave")).unwrap();
+    let ids: Vec<_> = all.annotations.iter().map(|a| &*a.id).collect();
+    assert_eq!(
+        ids[3..],
+        ["wire_swd/misread/412000", "agent/runt/7"],
+        "{ids:?}"
+    );
+}
+
+/// One line changes or one is added, whatever the list's layout, the line ends and the last line's
+/// end. Every other byte stays.
+#[test]
+fn include_changes_one_line_of_the_file() {
+    let head = HEAD.replace("include = [ \"rec.wire_swd.jsonl\" ]\n", "");
+    let crlf = |s: &str| s.replace('\n', "\r\n");
+    let new = "include = [\"rec.agent.jsonl\"]\n";
+    let rest = [A, B, C, TAIL].concat();
+    // Without a list, on a line of its own below the recording's id.
+    assert_eq!(
+        with_include(&(head.clone() + &rest)),
+        head.clone() + new + &rest
+    );
+    assert_eq!(
+        with_include(&crlf(&(head.clone() + &rest))),
+        crlf(&(head.clone() + new + &rest))
+    );
+    let commented = format!("{}  # its id\nlater = 1", head.trim_end());
+    assert_eq!(
+        with_include(&commented),
+        commented.replace("later", &format!("{new}later"))
+    );
+    let unended = head.trim_end();
+    assert_eq!(
+        with_include(unended),
+        format!("{unended}\n{}", new.trim_end())
+    );
+    // With one, after its last name.
+    for (list, with) in [
+        ("[]", "[\"rec.agent.jsonl\"]"),
+        (
+            "[\n  # none yet\n]",
+            "[\"rec.agent.jsonl\"\n  # none yet\n]",
+        ),
+        (
+            "['a.jsonl',]  # c",
+            "['a.jsonl', \"rec.agent.jsonl\",]  # c",
+        ),
+        (
+            "[\n  'a.jsonl',  # a\n  'b.jsonl'   # b\n]",
+            "[\n  'a.jsonl',  # a\n  'b.jsonl', \"rec.agent.jsonl\"   # b\n]",
+        ),
+    ] {
+        let file = |list: &str| format!("{head}include={list}\n{rest}");
+        assert_eq!(with_include(&file(list)), file(with));
+        assert_eq!(with_include(&crlf(&file(list))), crlf(&file(with)));
+    }
+    // A file whose annotations the editor can't edit takes one too.
+    let inline = format!("{head}annotation = [{{ id = \"a\", start = 1 }}]\n");
+    assert_eq!(
+        with_include(&inline),
+        inline.replace("annotation =", &format!("{new}annotation ="))
+    );
+}
+
+#[test]
+fn include_leaves_a_file_listed_already_and_refuses_what_it_cannot_add_to() {
+    let op = r#"{"op": "include", "file": "rec.agent.jsonl"}"#;
+    for list in [
+        "['rec.agent.jsonl', 'a.jsonl']",
+        "[\"rec\\u002eagent.jsonl\"]",
+    ] {
+        let text = format!("include = {list}\n");
+        assert_eq!(ok(&text, op), text);
+    }
+    for text in ["include = 'rec.agent.jsonl'\n", "[[include]]\n"] {
+        assert_eq!(refused(text, op), "`include` is not a list");
+    }
+    // A line below the header of a `[recording_id]` table would be that table's.
+    for text in ["", "format = 'x'\n", "format = 'x'\n[recording_id]\n"] {
+        assert_eq!(
+            refused(text, op),
+            "the file has no `recording_id` for `include` to follow"
+        );
+    }
+}

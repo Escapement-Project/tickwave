@@ -207,6 +207,9 @@ the recording. The commands that work on recordings alone, such as `verify`, `me
 what a capture is and give that line too, where they called it a recording cut off. For Rust hosts,
 `Capture::at` in the import crate tells what a file or folder holds.
 
+A sigrok session that gives two sizes for one of its files is refused when it's opened. It ended the
+command, or every recording on the page, with a crash.
+
 `tickwave decode` and `render` take a decoder on the command line, with no recipe file:
 `tickwave decode x.sr -d uart:line=D5,baud=115200`. Give `-d` once for each decoder; one that reads
 another's output reads the one before it. `tickwave decoders` lists them, and `tickwave decoders
