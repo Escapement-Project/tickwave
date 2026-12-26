@@ -122,6 +122,8 @@ for RX. In the list of decoders to add, each preset says what it is: "a stack", 
 `tickwave decode --module FILE` runs decoders that somebody else built, from a WASM module. `-d` or a
 recipe names each as `<whose>/<decoder>`. A module's code reaches nothing but the edges and items
 it's given, and one that never comes back is stopped (DECODING.md, "Decoders from WASM modules").
+`render`, `chart`, `annotations check` and `merge --anchor` take the flag too, and `tickwave decoders
+--module FILE` lists what a module has.
 
 `escapement-tickwave-kit` is a shorter way to write a decoder: one function reads a frame and says
 what it means (DECODING.md, "A decoder as one function").

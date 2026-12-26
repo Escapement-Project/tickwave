@@ -61,10 +61,7 @@ pub fn run(args: DecodeArgs) -> Result<()> {
         check,
         full,
     } = args;
-    let mut registry = escapement_tickwave_decoders::recipe::registry();
-    for module in &modules {
-        load(&mut registry, module)?;
-    }
+    let registry = modules.registry()?;
     let tables = match (&recipe, &sidecar) {
         (Some(r), _) => record::Tables::Recipe(r),
         (None, Some(s)) => record::Tables::Sidecar(s),
@@ -133,14 +130,6 @@ fn open(path: &Path, file: Data) -> Result<Arc<Recording>> {
     let rec = Recording::open(Arc::new(file), Cache::new(CACHE));
     rec.map(Arc::new)
         .with_context(|| format!("reading {}", path.display()))
-}
-
-/// Adds the decoders of the WASM module at `path` to `registry`.
-fn load(registry: &mut Registry, path: &Path) -> Result<()> {
-    let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
-    let hear = |decoder: &str, words: &str| warn!("{decoder} failed: {words}");
-    escapement_tickwave_external::add(registry, &bytes, Arc::new(hear))
-        .with_context(|| format!("{}: no decoders to load", path.display()))
 }
 
 /// A line of `--json` that is no item's, told by its one key.
