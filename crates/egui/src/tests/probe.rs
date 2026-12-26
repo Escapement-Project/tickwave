@@ -687,17 +687,17 @@ fn a_measured_pulse_is_marked_on_its_lane_from_edge_to_edge_and_over_its_period(
 fn with_the_probe_off_nothing_is_read_drawn_or_named_and_the_graph_keeps_its_rect() {
     let (mut h, _gate) = lanes("identify-swd.tickwave", 376_719_200..376_721_000);
     at(&mut h, 376_719_700, 0);
-    let on = drawn(&h).layout.rect;
+    let (on, rows) = (drawn(&h).layout.rect, drawn(&h).layout.rows());
     assert!(drawn(&h).reading.is_some());
     assert!(
-        !rects_of(&h, on, palette().wash).is_empty(),
+        !rects_of(&h, rows, palette().wash).is_empty(),
         "the row is washed"
     );
     h.state_mut().probe = false;
     let r = at(&mut h, 376_719_700, 0);
     assert_eq!(r, None);
     assert_eq!(drawn(&h).layout.rect, on);
-    assert!(rects_of(&h, on, palette().wash).is_empty());
+    assert!(rects_of(&h, rows, palette().wash).is_empty());
     use egui_kittest::kittest::Queryable;
     assert!(h.query_by_label_contains("SWCLK: ").is_none());
     // Nor is a marker under the pointer lit, though its tooltip shows.
@@ -1303,9 +1303,9 @@ fn in_a_scroll_area_the_reading_stays_in_the_part_of_the_graph_on_screen() {
         );
     h.state_mut().viewer = Some(gated(&h.ctx, cap.write(), &Arc::new(Gate::default()), true));
     stepped_scrolled(&mut h, &window);
-    // Near the bottom of what shows, in the trace's row, which runs on below.
+    // Near the bottom of what shows, in the trace's row, which runs on under the time axis there.
     let clip = h.state().clip;
-    let p = Pos2::new(clip.center().x, clip.bottom() - 4.0);
+    let p = Pos2::new(clip.center().x, clip.bottom() - 28.0);
     h.event(egui::Event::PointerMoved(p));
     h.step();
     h.step();
@@ -2080,7 +2080,7 @@ fn a_tall_row_isnt_washed_while_it_is_read_and_a_lane_is() {
         Capture::new(1000, 20_000, noisy),
         4 * SECOND..4 * SECOND + 50 * MS,
     );
-    let (plot, rect) = (drawn(&h).layout.traced(), drawn(&h).layout.rect);
+    let (plot, rect) = (drawn(&h).layout.traced(), drawn(&h).layout.rows());
     assert!(trace_at(&mut h, 4025 * MS, 0.5).is_some());
     let washed = |h: &Harness<'_, Host>, row: Rect| {
         (rects_of(h, rect, palette().wash).into_iter()).any(|r| r == row)
@@ -2291,7 +2291,7 @@ fn a_trace_between_its_readings_heights_keeps_its_wash_and_its_readings_side_as_
     // Its tallest reading, a value and the host's word, is 2 lines: a trace shorter than three of
     // those is short for every reading, the 1-line ones too.
     let mut h = short_trace(true);
-    let (plot, rect) = (drawn(&h).layout.traced(), drawn(&h).layout.rect);
+    let (plot, rect) = (drawn(&h).layout.traced(), drawn(&h).layout.rows());
     let washed =
         |h: &Harness<'_, Host>| (rects_of(h, rect, palette().wash).into_iter()).any(|r| r == plot);
     // Pair 4,025, a value; pair 4,023, under range, a value and the word.
@@ -2326,7 +2326,7 @@ fn a_hosts_word_for_a_flag_without_the_flag_channel_leaves_the_trace_tall_for_on
     // No reading carries the word without the channel, so the tallest is a value alone: the trace,
     // three 1-line readings tall, is tall, unwashed and read inside.
     let mut h = short_trace(false);
-    let (plot, rect) = (drawn(&h).layout.traced(), drawn(&h).layout.rect);
+    let (plot, rect) = (drawn(&h).layout.traced(), drawn(&h).layout.rows());
     let r = trace_at(&mut h, 4023 * MS, 0.5).expect("a reading");
     assert_eq!(r.lines.len(), 1, "{r:?}");
     let placed = drawn(&h).placed.unwrap();
@@ -2451,7 +2451,9 @@ fn placing() -> crate::graph::Layout {
             crate::probe::Row::Lane(0),
             crate::probe::Row::Lane(1),
         ],
+        strip: None,
         axis: r(100.0, 360.0, 1000.0, 384.0),
+        room: None,
         label_row: 0.0,
         figure_row: 0.0,
         notes: None,
@@ -2626,7 +2628,9 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
             Pos2::new(1000.0, 30.0),
         )],
         order: vec![Row::Lane(0)],
+        strip: None,
         axis: Rect::from_min_max(Pos2::new(100.0, 30.0), Pos2::new(1000.0, 54.0)),
+        room: None,
         label_row: 0.0,
         figure_row: 0.0,
         notes: None,

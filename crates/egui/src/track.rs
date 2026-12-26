@@ -25,6 +25,7 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shade;
 
 use crate::graph::Shown;
+use crate::grip;
 use crate::palette::Palette;
 
 pub use escapement_tickwave_present::{
@@ -40,6 +41,8 @@ const PAD: f32 = 3.0;
 const HATCH: f32 = 6.0;
 /// Room in the gutter at either side of its names, and between a track's name and its rows'.
 const GUTTER_PAD: f32 = 6.0;
+/// The room at the left of a track's name for its grip's dots, there whether or not it has one.
+const NAME_LEFT: f32 = grip::DOTS;
 /// How near a column the pointer finds it, in points: a crowded track's columns are a few wide.
 const COLUMN_PT: f32 = 3.0;
 const NAME_GAP: f32 = 12.0;
@@ -86,7 +89,7 @@ pub fn gutter(ui: &Ui, palette: &Palette, name: &str, schema: &Schema) -> f32 {
     let bits = (schema.bits.iter())
         .map(|row| measure(row.name.to_string()))
         .fold(0.0, f32::max);
-    (2.0 * GUTTER_PAD + (measure(name.to_owned()) + widest).max(bits)).ceil()
+    (2.0 * GUTTER_PAD + (NAME_LEFT + measure(name.to_owned()) + widest).max(bits)).ceil()
 }
 
 /// Where a track drawn at `rect` draws its analysis's name, `name`: at the gutter's left, across
@@ -94,7 +97,7 @@ pub fn gutter(ui: &Ui, palette: &Palette, name: &str, schema: &Schema) -> f32 {
 pub(crate) fn name_rect(ui: &Ui, palette: &Palette, rect: Rect, name: &str) -> Rect {
     let galley =
         (ui.painter()).layout_no_wrap(name.to_owned(), palette.labels.clone(), palette.ink);
-    let at = pos2(rect.left() + GUTTER_PAD, rect.top() + ROW / 2.0);
+    let at = pos2(rect.left() + NAME_LEFT + GUTTER_PAD, rect.top() + ROW / 2.0);
     Align2::LEFT_CENTER.anchor_size(at, galley.size())
 }
 

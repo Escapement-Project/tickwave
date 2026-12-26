@@ -34,6 +34,7 @@ use crate::capture_words::time_of;
 use crate::carry::Opens;
 use crate::keys::{self, VIEWS};
 use crate::lines::live;
+use crate::look;
 use crate::navigation::Destination;
 use crate::sidecar::Sidecar;
 use crate::source::{Source, filename};
@@ -833,12 +834,15 @@ impl Document {
         let hand = self.entries.len();
         let mut picked = None;
         let mut moved = None;
-        egui::ScrollArea::vertical()
+        // Its edge is drawn in its height.
+        let inside = height - 2.0;
+        let scroll = egui::ScrollArea::vertical()
             .id_salt("annotation list")
-            .max_height(height)
-            .min_scrolled_height(height)
-            .auto_shrink([false, false])
-            .show_rows(ui, row, self.list.rows.len(), |ui, rows| {
+            .max_height(inside)
+            .min_scrolled_height(inside)
+            .auto_shrink([false, false]);
+        look::list(ui, |ui| {
+            scroll.show_rows(ui, row, self.list.rows.len(), |ui, rows| {
                 for k in rows {
                     let r = &self.list.rows[k];
                     ui.horizontal(|ui| {
@@ -880,7 +884,8 @@ impl Document {
                         }
                     });
                 }
-            });
+            })
+        });
         if let Some(k) = picked {
             let r = &self.list.rows[k];
             self.pick(Picked {

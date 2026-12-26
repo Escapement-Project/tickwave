@@ -7,9 +7,9 @@ use escapement_tickwave_egui::view::readouts::format_bytes;
 
 use crate::capture::Capture;
 use crate::menus::{NOTHING_OPEN, On, Pressed};
-use crate::row::{line, rest_of_row};
+use crate::row::{drags, line, rest_of_row};
 use crate::source::filename;
-use crate::{App, STALL, keys, lines};
+use crate::{App, STALL, keys, lines, look};
 
 pub(crate) const STILL_LOADING: &str = "Still loading after 5 s.";
 const REPAIR: &str = "Repair a copy…";
@@ -58,18 +58,15 @@ impl App {
                         }
                     } else {
                         // As they stand with a recording open, so opening one moves none.
-                        for (words, framed) in [
-                            ("Channels", true),
-                            ("Decoders", true),
-                            ("Annotations", false),
-                            ("Edit", false),
-                            ("Select", true),
-                        ] {
-                            let button =
-                                egui::Button::selectable(false, words).frame_when_inactive(framed);
+                        let off = |ui: &mut Ui, button: egui::Button<'_>| {
                             ui.add_enabled(false, button)
                                 .on_disabled_hover_text(NOTHING_OPEN);
-                        }
+                        };
+                        off(ui, look::opens("Channels"));
+                        off(ui, look::opens("Decoders"));
+                        off(ui, egui::Button::new("Annotations"));
+                        off(ui, egui::Button::new("Edit"));
+                        drags(ui, Err(NOTHING_OPEN));
                     }
                     let saves = self.capture.as_ref().filter(|c| c.notes_changed());
                     let save = saves.map(|c| c.to_save().err().or(asked));

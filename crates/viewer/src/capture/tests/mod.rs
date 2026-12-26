@@ -4,6 +4,7 @@
 mod annotations_panel;
 mod decoding;
 mod editing;
+mod grounds;
 mod navigating;
 mod opening;
 mod pairs;
@@ -102,6 +103,7 @@ fn context(desktop: bool) -> egui::Context {
     let ctx = egui::Context::default();
     if desktop {
         escapement_tickwave_desktop::install(&ctx);
+        crate::look::install(&ctx);
     }
     ctx.enable_accesskit();
     ctx
@@ -191,6 +193,11 @@ impl Scene {
     /// Annotations panel, the capture.
     fn whole_output(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
         let palette = Palette::from_visuals(&self.ctx.style_of(egui::Theme::Light).visuals);
+        self.whole_in(&palette, events)
+    }
+
+    /// A frame as `whole_output` draws one, in `palette`.
+    fn whole_in(&mut self, palette: &Palette, events: Vec<egui::Event>) -> egui::FullOutput {
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
             events,
@@ -201,12 +208,12 @@ impl Scene {
         annotation_edit::tests::as_frame(|| {
             capture.poll_navigation();
             ctx.run_ui(input, |ui| {
-                row(menus, capture, ui, &palette);
+                row(menus, capture, ui, palette);
                 capture.sidecar_problems(ui);
-                capture.editor_panel(ui, &palette);
-                capture.annotation_panel(ui, &palette);
-                capture.details_panel(ui, &palette, "");
-                capture.show(ui, &palette);
+                capture.editor_panel(ui, palette);
+                capture.annotation_panel(ui, palette);
+                capture.details_panel(ui, palette, "");
+                capture.show(ui, palette);
             })
         })
     }

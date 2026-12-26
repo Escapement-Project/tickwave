@@ -273,7 +273,7 @@ fn a_groups_grips_keys_move_it_a_points_worth_ten_with_shift_and_give_the_moves_
 }
 
 /// Tab takes a group's grip after the rows above it and before its own rows' grips, and the grip
-/// draws as a channel's does: three dots, a wash under the pointer and an ink ring with the keys'
+/// draws as a channel's does: six dots, a wash under the pointer and an ink ring with the keys'
 /// focus.
 #[test]
 fn a_groups_grip_comes_before_its_rows_and_draws_as_a_rows_grip() {
@@ -305,9 +305,9 @@ fn a_groups_grip_comes_before_its_rows_and_draws_as_a_rows_grip() {
     let p = palette();
     let grip = head_grip(&h, SECOND);
     let dots = (shapes(&h).iter())
-        .filter(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill == p.ink_2 && (c.center.x - grip.x).abs() < 0.01 && (c.center.y - grip.y).abs() <= 6.01))
+        .filter(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill == p.grip && (c.center.x - grip.x).abs() < 3.0 && (c.center.y - grip.y).abs() <= 6.01))
         .count();
-    assert_eq!(dots, 3);
+    assert_eq!(dots, 6);
     let band = (drawn(&h).layout.heads.iter().find(|x| x.group == SECOND))
         .map(|x| x.rect)
         .unwrap();

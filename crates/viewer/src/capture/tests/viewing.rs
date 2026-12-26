@@ -595,7 +595,7 @@ fn home_on_a_focused_value_scale_is_the_scales() {
 /// leaves; over the plot it zooms time and moves no row.
 #[test]
 fn the_wheel_over_a_lanes_name_scrolls_the_rows_and_over_a_scale_or_the_plot_zooms() {
-    let size = egui::vec2(1000.0, 330.0);
+    let size = egui::vec2(1000.0, 372.0);
     let mut capture = Scene::energy(size);
     // One trace, so the first lane's name is in sight under its scale, the rows still running
     // past the window.

@@ -269,3 +269,45 @@ fn a_loss_far_narrower_than_a_strip_column_stays_visible() {
         bands[0]
     );
 }
+
+/// Each end of the window shows a grip at rest, whole at the strip's own ends too, on the surface;
+/// under the pointer it is in ink, and longer.
+#[test]
+fn the_windows_ends_show_their_grips_at_rest() {
+    let (mut h, _gate) = with_strip(fixture().write(), at(2 * SECOND..4 * SECOND));
+    let answer = answered(&mut h, 2 * SECOND..4 * SECOND);
+    let extent = answer.extent.clone().unwrap();
+    let p = palette();
+    let bars = |h: &Harness<'_, Host>, ink: egui::Color32| -> Vec<egui::Rect> {
+        (shapes(h).iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == ink => Some(r.rect),
+                _ => None,
+            })
+            .filter(|r| r.width() <= 6.0 && r.height() > 10.0 && strip(h).contains(r.center()))
+            .collect()
+    };
+    let x = [2 * SECOND, 4 * SECOND].map(|t| x_at(&h, &extent, t));
+    let rest = bars(&h, p.grip);
+    assert_eq!(rest.len(), 2);
+    for (r, x) in rest.iter().zip(x) {
+        assert!((r.center().x - x).abs() < 0.01, "{r:?} at {x}");
+    }
+    // Each on the surface, which the window's wash would else be under.
+    let under = bars(&h, p.surface);
+    assert!(
+        rest.iter()
+            .all(|r| under.iter().any(|u| u.shrink(1.0).contains_rect(*r)))
+    );
+    h.event(egui::Event::PointerMoved(rest[0].center()));
+    h.run_steps(2);
+    assert_eq!(bars(&h, p.grip), rest[1..]);
+    let lit = bars(&h, p.ink)[0];
+    assert!(lit.height() > rest[0].height() && lit.center() == rest[0].center());
+    h.event(egui::Event::PointerMoved(Pos2::ZERO));
+    h.state_mut().state.window = Window::At(extent.clone());
+    h.run_steps(2);
+    let whole = bars(&h, p.grip);
+    let inside = |r: &egui::Rect| strip(&h).contains_rect(*r);
+    assert!(whole.len() == 2 && whole.iter().all(inside), "{whole:?}");
+}

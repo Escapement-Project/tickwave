@@ -22,6 +22,7 @@ mod http;
 mod keys;
 mod left;
 mod lines;
+mod look;
 mod markup;
 mod measurements;
 mod menus;
@@ -395,6 +396,7 @@ struct App {
 impl App {
     fn new(ctx: &Context, mut args: Args) -> Self {
         desktop::install(ctx);
+        look::install(ctx);
         desktop::follow_desktop_face(ctx);
         desktop::follow_desktop_motion(ctx);
         // Spool files a run that stopped left behind, off the window's thread.
@@ -2094,7 +2096,11 @@ impl eframe::App for App {
         let mut chosen = None;
         let palette = &self.palettes[theme];
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(palette.surface).inner_margin(16))
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(16),
+            )
             .show(ui, |ui| {
                 if let Some(capture) = &mut self.capture {
                     capture.enable_export(can_export);

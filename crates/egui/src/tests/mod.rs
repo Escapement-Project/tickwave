@@ -540,8 +540,10 @@ pub fn palette() -> Palette {
         series: BTreeMap::new(),
         dashes: BTreeMap::new(),
         surface: Color32::from_rgb(250, 250, 250),
+        raised: Color32::from_rgb(240, 240, 240),
         hair: Color32::from_rgb(220, 220, 220),
         rule: Color32::from_rgb(130, 130, 130),
+        grip: Color32::from_rgb(120, 120, 120),
         ink: Color32::from_rgb(10, 10, 10),
         ink_2: Color32::from_rgb(90, 90, 90),
         attention_fill: Color32::from_rgb(240, 160, 0),
@@ -609,6 +611,8 @@ pub struct Host {
     pub order: Vec<usize>,
     /// Whether the rows have height handles (`Graph::row_handles`).
     pub handles: bool,
+    /// Whether the grips are drawn (`Graph::grips`).
+    pub grips: bool,
     /// Whether the value scales take their gestures (`Graph::value_gestures`).
     pub value_gestures: bool,
     /// The graph's height, where the host gives one.
@@ -625,6 +629,8 @@ pub struct Host {
     pub note_rules: bool,
     /// Where a menu lies over the graph.
     pub covered: Option<Rect>,
+    /// From where to where down the screen the graph shows, as in a scroll area shorter than it.
+    pub seen: Option<egui::Rangef>,
     /// The overlays the graph draws, where a test chooses them (`Graph::overlays`).
     pub overlays: Option<Vec<Overlay>>,
     /// A decoded item's span the graph zooms to in the next frame (`Graph::frame`).
@@ -703,6 +709,7 @@ pub fn harness_sized(
         press: None,
         order: Vec::new(),
         handles: true,
+        grips: true,
         value_gestures: true,
         height: None,
         lanes_fill: None,
@@ -711,6 +718,7 @@ pub fn harness_sized(
         empty_notes: None,
         note_rules: false,
         covered: None,
+        seen: None,
         overlays: None,
         frame: None,
         shape: None,
@@ -773,6 +781,9 @@ pub fn harness_sized(
             if !host.handles {
                 graph = graph.row_handles(false);
             }
+            if !host.grips {
+                graph = graph.grips(false);
+            }
             if !host.value_gestures {
                 graph = graph.value_gestures(false);
             }
@@ -808,7 +819,12 @@ pub fn harness_sized(
                 graph = graph.persistence(Some(table));
             }
             host.least = graph.least_height(ui.ctx());
+            let whole = ui.clip_rect();
+            if let Some(seen) = host.seen {
+                ui.set_clip_rect(Rect::from_x_y_ranges(whole.x_range(), seen));
+            }
             let response = ui.add(graph);
+            ui.set_clip_rect(whole);
             host.rect = response.rect;
             host.scroll_left += ui.input(|i| i.smooth_scroll_delta);
             host.changed |= response.changed();

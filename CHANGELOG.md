@@ -160,6 +160,15 @@ For Rust hosts, `Shown::menu_row`, `Shown::menu_note` and `DecodeState::take_men
 click was on. `Decode::set_recorded` says which decoders the recording has, where a decode started with
 others.
 
+In the native viewer, the capture stands apart from what's round it, and a button looks like one. What
+you can drag has a grip you can see: a row's height, a decoder's place, each end of the stretch shown in
+the overview, and the edge of a panel. The cursors' flags have a strip over the rows, clear of every
+label. Where the rows don't all fit, the time axis stays in sight as they scroll.
+
+For Rust hosts, the graph draws the grips, and `Graph::grips(false)` leaves them out. `Palette` has
+`grip` and `raised`, `Shown::ground` is where the capture is drawn, and the `grip` module draws one on an
+edge of your own.
+
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
 value wraps inside the panel.
 

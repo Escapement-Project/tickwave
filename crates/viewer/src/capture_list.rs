@@ -38,6 +38,7 @@ use crate::convert::{Converting, Progress};
 use crate::derive_form;
 use crate::files::Kind;
 use crate::lines::{live, named, text_width};
+use crate::look;
 use crate::merge::Merging;
 use crate::merge_settings::{Landing, MergingInput, MergingRow, merge_settings};
 use crate::save::{Carry, Chosen, MergePlan, Origin, Written};
@@ -45,7 +46,7 @@ use crate::setup::{self, Setup};
 use crate::source::filename;
 
 /// The list's height until the reader drags it, and the least it takes.
-const LIST_HEIGHT: f32 = 260.0;
+const LIST_HEIGHT: f32 = 268.0;
 const LIST_LEAST: f32 = 120.0;
 
 /// The list as last drawn. One for the window, as egui keeps the height the reader drags it to: a
@@ -1299,7 +1300,9 @@ impl Shaping {
         let drawn = Drawn::load(ui.ctx());
         let whole = drawn.height + drawn.lent;
         let lent = lend.min(whole - LIST_LEAST).max(0.0);
-        let panel = egui::Panel::bottom("capture list").resizable(true);
+        let panel = egui::Panel::bottom("capture list")
+            .frame(look::paged(ui))
+            .resizable(true);
         // The height given for the frame it changes in is the one egui keeps from then on.
         let panel = if lent == drawn.lent {
             panel
@@ -1309,20 +1312,22 @@ impl Shaping {
             panel.exact_size(whole - lent)
         };
         let shown = panel.show(ui, |ui| {
+            let bands = look::Bands::new(ui);
             egui::ScrollArea::vertical()
                 .id_salt("capture list")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     // While Save runs it converts what the list said when it was pressed.
-                    ui.add_enabled_ui(idle, |ui| listed = self.draw(ui, palette));
+                    ui.add_enabled_ui(idle, |ui| listed = self.draw(ui, palette, &bands));
                 });
         });
+        look::panel_grip(ui, palette, "capture list", shown.response.rect);
         let height = shown.response.rect.height();
         ui.data_mut(|d| d.insert_temp(Drawn::id(), Drawn { height, lent }));
         listed
     }
 
-    fn draw(&mut self, ui: &mut egui::Ui, palette: &Palette) -> Listed {
+    fn draw(&mut self, ui: &mut egui::Ui, palette: &Palette, bands: &look::Bands) -> Listed {
         ui.label(egui::RichText::new(&self.name).strong());
         let facts = ui.add(egui::Label::new(&self.facts).wrap());
         live(ui, facts.id);
@@ -1373,6 +1378,7 @@ impl Shaping {
         let naming = self.naming.take().filter(|_| ui.is_enabled());
         let (mut take_times, mut take_align, mut remove) = (None, None, None);
         let (mut take_away, mut add) = (None, None);
+        bands.head_ends(ui);
         match &mut self.of {
             Of::Capture { .. } => {
                 for (r, row) in rows.iter_mut().enumerate() {
@@ -1382,6 +1388,7 @@ impl Shaping {
                         None => {}
                     }
                 }
+                bands.foot_starts(ui);
             }
             Of::Merge { heads } => {
                 let body = egui::TextStyle::Body.resolve(ui.style());
@@ -1408,6 +1415,7 @@ impl Shaping {
                         }
                     }
                 }
+                bands.foot_starts(ui);
                 ui.add_space(8.0);
                 ui.add(egui::Label::new(egui::RichText::new(MERGE_NOTE).weak()).wrap());
             }

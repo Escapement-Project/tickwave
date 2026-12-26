@@ -17,6 +17,7 @@ mod decode;
 mod dialog;
 mod draw;
 mod graph;
+pub mod grip;
 mod keyboard;
 pub mod keys;
 mod notes;

@@ -204,7 +204,7 @@ fn a_selection_started_straight_after_a_zoom_keeps_the_zoom() {
     // no row.
     h.event(egui::Event::PointerGone);
     h.step();
-    let field = drawn(&h).layout.rect;
+    let field = drawn(&h).layout.rows();
     let wash = rects_of(&h, field, palette().wash);
     assert_eq!(wash.len(), 1, "{wash:?}");
     assert!((wash[0].left() - p.x).abs() < 1.0 && (wash[0].right() - (p.x + 60.0)).abs() < 1.0);

@@ -25,6 +25,16 @@ struct Taken {
     of: egui::Rect,
     /// What the frame it was taken from wrote, and where.
     texts: Vec<(String, egui::Rect)>,
+    /// How many grips it drew.
+    grips: usize,
+}
+
+/// The grips `out` drew: a height's or an edge's bars, in the palette's own colour at rest.
+fn grips(scene: &Scene, out: &egui::FullOutput) -> usize {
+    let palette = Palette::from_visuals(&scene.ctx.style_of(egui::Theme::Light).visuals);
+    (out.shapes.iter())
+        .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == palette.grip))
+        .count()
 }
 
 /// File's entry taken with the pointer on it, over the plot, and the frame it asked the window for.
@@ -49,6 +59,7 @@ fn taken(scene: &mut Scene) -> Taken {
                 _ => None,
             })
             .collect();
+        let grips = grips(scene, &out);
         out.drop_without_applying_deltas();
         let Some(callback) = asked else { continue };
         assert_eq!(scene.ctx.pointer_hover_pos(), None, "the pointer is gone");
@@ -60,7 +71,7 @@ fn taken(scene: &mut Scene) -> Taken {
         let ends = [picture.pixels[0], *picture.pixels.last().unwrap()].map(place);
         let of = egui::Rect::from_min_max(ends[0], ends[1] + egui::vec2(1.0, 1.0));
         assert_eq!([of.width(), of.height()], picture.size.map(|n| n as f32));
-        return Taken { of, texts };
+        return Taken { of, texts, grips };
     }
     panic!("no picture asked for");
 }
@@ -90,6 +101,28 @@ fn a_picture_is_the_plot_alone_once_the_menu_has_closed() {
         assert_eq!(t.holds(around), Some(false), "{around} in {:?}", t.of);
     }
     assert_eq!(t.holds("Save a picture…"), None, "the menu has closed");
+}
+
+/// What only the pointer needs is no part of a picture: the frame it is taken from leaves the plot's
+/// grips out, and the frame after it has them again.
+#[test]
+fn a_picture_has_no_grips() {
+    let mut scene = Scene::open(
+        fixture("identify-swd.tickwave"),
+        None,
+        egui::vec2(1200.0, 700.0),
+    );
+    scene.settled();
+    let shown = |scene: &mut Scene| {
+        let out = scene.whole_output(vec![]);
+        let grips = grips(scene, &out);
+        out.drop_without_applying_deltas();
+        grips
+    };
+    let before = shown(&mut scene);
+    assert!(before >= 2, "{before} grips, two rows' heights");
+    assert_eq!(taken(&mut scene).grips, 0);
+    assert_eq!(shown(&mut scene), before);
 }
 
 #[test]

@@ -11,6 +11,7 @@ use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
 
 use crate::keys;
+use crate::look;
 use crate::steps::Mark;
 
 #[derive(Default)]
@@ -650,48 +651,52 @@ impl Navigation {
             scroll =
                 scroll.vertical_scroll_offset(row as f32 * (height + ui.spacing().item_spacing.y));
         }
-        let shown = scroll.show_rows(ui, height, self.matching.len(), |ui, rows| {
-            for row in rows.clone() {
-                let index = self.matching[row];
-                let entry = &catalog.entries[index];
-                let mut button =
-                    egui::Button::selectable(self.selected == Some(index), egui::Atoms::default())
-                        .left_text(entry.title())
-                        .truncate();
-                let mut hover = entry.id.clone();
-                if matches!(entry.target, EntryTarget::Alias { .. }) {
-                    if let Some(alias) = entry.decoded() {
-                        match alias.look {
-                            Look::Current => {}
-                            Look::Pending => button = button.right_text("Resolving"),
-                            Look::Missing => button = button.right_text("Unavailable"),
+        let shown = look::list(ui, |ui| {
+            scroll.show_rows(ui, height, self.matching.len(), |ui, rows| {
+                for row in rows.clone() {
+                    let index = self.matching[row];
+                    let entry = &catalog.entries[index];
+                    let mut button = egui::Button::selectable(
+                        self.selected == Some(index),
+                        egui::Atoms::default(),
+                    )
+                    .left_text(entry.title())
+                    .truncate();
+                    let mut hover = entry.id.clone();
+                    if matches!(entry.target, EntryTarget::Alias { .. }) {
+                        if let Some(alias) = entry.decoded() {
+                            match alias.look {
+                                Look::Current => {}
+                                Look::Pending => button = button.right_text("Resolving"),
+                                Look::Missing => button = button.right_text("Unavailable"),
+                            }
+                            hover.push('\n');
+                            hover.push_str(&alias.state);
+                        } else if self.decoder_active {
+                            button = button.right_text("Resolving");
+                        } else {
+                            button = button.right_text("Decoder inactive");
                         }
-                        hover.push('\n');
-                        hover.push_str(&alias.state);
-                    } else if self.decoder_active {
-                        button = button.right_text("Resolving");
-                    } else {
-                        button = button.right_text("Decoder inactive");
+                    }
+                    let row = ui
+                        .add_sized([ui.available_width(), height], button)
+                        .on_hover_text(hover);
+                    if row.clicked() {
+                        pick = Some(index);
+                    }
+                    let at = match row.secondary_clicked() {
+                        true => row.interact_pointer_pos(),
+                        false => (row.has_focus()
+                            && !keys::APP.taken(ui.ctx(), keys::ANNOTATIONS).is_empty())
+                        .then(|| row.rect.left_bottom()),
+                    };
+                    if let Some(at) = at {
+                        let id = entry.id.clone();
+                        menu = Some(DestinationRequest::Menu { id, at });
                     }
                 }
-                let row = ui
-                    .add_sized([ui.available_width(), height], button)
-                    .on_hover_text(hover);
-                if row.clicked() {
-                    pick = Some(index);
-                }
-                let at = match row.secondary_clicked() {
-                    true => row.interact_pointer_pos(),
-                    false => (row.has_focus()
-                        && !keys::APP.taken(ui.ctx(), keys::ANNOTATIONS).is_empty())
-                    .then(|| row.rect.left_bottom()),
-                };
-                if let Some(at) = at {
-                    let id = entry.id.clone();
-                    menu = Some(DestinationRequest::Menu { id, at });
-                }
-            }
-            rows
+                rows
+            })
         });
         let Some(index) = pick else {
             return menu;

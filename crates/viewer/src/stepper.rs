@@ -18,6 +18,7 @@ use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::{Palette, SelectedItem, Step};
 
 use crate::lines::{Line, NONE, Part};
+use crate::look;
 use crate::navigation::{Marks, Navigation};
 use crate::pairs::PairSteps;
 use crate::steps::{self, Mark};
@@ -419,8 +420,12 @@ impl Stepper {
                     listed > 0 && place != listed.checked_sub(1),
                 ],
             };
-            let previous = ui.add_enabled(can[0], egui::Button::new("‹"));
-            let previous = previous.on_hover_text("Previous");
+            let step = |ui: &egui::Ui, words| {
+                egui::Button::new(words).corner_radius(look::end(ui, words == "‹"))
+            };
+            let ground = ui.painter().add(egui::Shape::Noop);
+            let button = step(ui, "‹");
+            let previous = ui.add_enabled(can[0], button).on_hover_text("Previous");
             let widest = [self.room.as_str(), LEAST]
                 .into_iter()
                 .max_by_key(|w| w.chars().count())
@@ -440,8 +445,10 @@ impl Stepper {
                 widest: widest.to_owned(),
             };
             Line(vec![held]).show(ui, palette);
-            let next = ui.add_enabled(can[1], egui::Button::new("›"));
-            let next = next.on_hover_text("Next");
+            let button = step(ui, "›");
+            let next = ui.add_enabled(can[1], button).on_hover_text("Next");
+            let between = look::between(ui, palette, previous.rect, next.rect);
+            ui.painter().set(ground, between);
             // A step button the step turned off hands its focus to the dropdown, as the web
             // view's does, rather than dropping it.
             if (0..2).any(|i| self.focused[i] && !can[i]) {

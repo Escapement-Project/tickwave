@@ -48,11 +48,13 @@ use crate::facts;
 use crate::keys;
 use crate::left::Left;
 use crate::lines::{Line, NONE, figures, live, words};
+use crate::look;
 use crate::measurements::{self, LEAST, MOST, Measurements};
 use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, Destination, DestinationRequest, OpenAt};
 use crate::pairs::Went;
 use crate::picture::Picture;
+use crate::row::drags;
 use crate::save::{Carry, Carrying, MergePlan, Written};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
@@ -539,6 +541,7 @@ impl Capture {
             cursors: self.cursors.resolved_ticks(),
         };
         egui::Panel::right("annotation editor")
+            .frame(look::panel(ui))
             .resizable(false)
             .exact_size(EDITOR_WIDTH)
             .show(ui, |ui| self.annotating.editing.show(ui, &plot, palette));
@@ -804,8 +807,9 @@ impl Capture {
         if !self.navigating.navigation.open {
             return;
         }
-        egui::Panel::bottom("annotation navigation")
-            .default_size(190.0)
+        let panel = egui::Panel::bottom("annotation navigation")
+            .frame(look::panel(ui))
+            .default_size(200.0)
             .resizable(true)
             .size_range(132.0..=(ui.available_height() - 120.0).max(132.0))
             .show(ui, |ui| {
@@ -851,13 +855,16 @@ impl Capture {
                     None => {}
                 }
             });
+        let at = panel.response.rect;
+        look::panel_grip(ui, palette, "annotation navigation", at);
     }
 
     pub fn controls(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
         // The menu stays open as channels are ticked, and takes the window's height where it needs it.
         let stays = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        MenuButton::new("Channels").config(stays).ui(ui, |ui| {
+        let channels = MenuButton::from_button(look::opens("Channels")).config(stays);
+        channels.ui(ui, |ui| {
             let mut names: Vec<String> = self.channels.iter().map(|c| c.name.clone()).collect();
             for (c, name) in typed {
                 names[c] = name;
@@ -912,13 +919,15 @@ impl Capture {
                         .collect();
                 });
         });
-        ui.menu_button("Decoders", |ui| {
+        MenuButton::from_button(look::opens("Decoders")).ui(ui, |ui| {
             self.decoding
                 .menu(ui, &self.source, &self.annotating.viewed);
         });
-        ui.toggle_value(&mut self.navigating.navigation.open, "Annotations");
+        let toggle = |on, words| egui::Button::selectable(on, words).frame_when_inactive(true);
+        let open = &mut self.navigating.navigation.open;
+        *open ^= ui.add(toggle(*open, "Annotations")).clicked();
         let editable = self.stage.merging().is_none();
-        let edit = egui::Button::selectable(self.annotating.editor_open, "Edit");
+        let edit = toggle(self.annotating.editor_open, "Edit");
         if (ui.add_enabled(editable, edit))
             .on_disabled_hover_text(MERGE_UNEDITED)
             .clicked()
@@ -926,11 +935,7 @@ impl Capture {
             self.annotating.editor_open = !self.annotating.editor_open;
             self.toggle_editor(ui.ctx());
         }
-        let select =
-            egui::Button::selectable(self.state.select_mode, "Select").frame_when_inactive(true);
-        if ui.add(select).clicked() {
-            self.state.select_mode = !self.state.select_mode;
-        }
+        drags(ui, Ok(&mut self.state.select_mode));
         let decoded = self.decoding.selected();
         let window = self.state.window.resolve(Some(&(0..self.length)), None);
         // Under a persistence view the stepper keeps its room and takes nothing: it steps the
@@ -1592,12 +1597,15 @@ impl Capture {
         if !self.details_open {
             return;
         }
-        egui::Panel::bottom("recording details")
-            .default_size(220.0)
+        let panel = egui::Panel::bottom("recording details")
+            .frame(look::paged(ui))
+            .default_size(228.0)
             .resizable(true)
             .size_range(96.0..=(ui.available_height() - 120.0).max(96.0))
             .show(ui, |ui| {
+                let bands = look::Bands::new(ui);
                 ui.label(egui::RichText::new("Recording details").strong());
+                bands.head_ends(ui);
                 egui::ScrollArea::vertical()
                     .id_salt("recording details")
                     .auto_shrink([false, true])
@@ -1616,6 +1624,8 @@ impl Capture {
                             });
                     });
             });
+        let at = panel.response.rect;
+        look::panel_grip(ui, palette, "recording details", at);
     }
 
     /// Whether every trace keeps its values fitted (View → Keep values fitted).
@@ -1828,6 +1838,8 @@ impl Capture {
             0.0
         };
         let height = (ui.available_height() - strip_space - readout_space).max(0.0);
+        let ground = ui.painter().add(egui::Shape::Noop);
+        let mut panelled = false;
         // The graph takes the wheel over its plot for time; over the names column the wheel
         // scrolls the rows (`scroll_names`), and so does the scrollbar.
         let plot = egui::ScrollArea::both()
@@ -1855,6 +1867,7 @@ impl Capture {
                     }
                     _ => 0.0,
                 };
+                panelled = under > 0.0;
                 let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
                 let names: Vec<(usize, &str)> =
                     typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
@@ -1867,7 +1880,8 @@ impl Capture {
                         .motion(escapement_tickwave_desktop::motion(ui.ctx()))
                         .window_statistics(false)
                         .value_gestures(!self.fitted)
-                        .persistence(self.folding.persistence.as_deref());
+                        .persistence(self.folding.persistence.as_deref())
+                        .grips(!self.picture.next());
                 if let Some(shaping) = self.stage.shaping_mut() {
                     graph = graph.shaping(&mut shaping.shape).names(&names);
                 }
@@ -1929,7 +1943,11 @@ impl Capture {
         // Under a persistence view the strip keeps its room: it moves the timeline's window.
         match (has_trace, self.folding.persistence.is_some()) {
             (true, false) => {
-                ui.add(Strip::new(&self.viewer, &mut self.state, palette).height(STRIP_HEIGHT));
+                let overview =
+                    ui.add(Strip::new(&self.viewer, &mut self.state, palette).height(STRIP_HEIGHT));
+                let edge = egui::Stroke::new(1.0, palette.hair);
+                ui.painter()
+                    .rect_stroke(overview.rect, 0.0, edge, egui::StrokeKind::Inside);
             }
             (true, true) => {
                 ui.allocate_space(egui::vec2(ui.available_width(), STRIP_HEIGHT));
@@ -1945,6 +1963,17 @@ impl Capture {
             .filter(|s| s.persistence.is_none())
             .map_or(plot.inner.rect, |s| s.picture);
         drawn.max.y += tracks;
+        if let Some(shown) = Graph::shown(&plot.inner) {
+            // Down to the panel's edge where that is under the tracks, else to the foot.
+            let foot = plot.inner_rect.bottom();
+            let foot = if panelled {
+                drawn.max.y.min(foot)
+            } else {
+                foot
+            };
+            let at = shown.ground.with_max_y(foot);
+            ui.painter().set(ground, look::sheet(palette, at));
+        }
         (self.picture).drawn(ui.ctx(), drawn.intersect(plot.inner_rect));
         self.cursor_readout(ui, palette, readout_height, most, Some(&plot.inner));
         self.right_click_menu(ui.ctx());
@@ -2188,7 +2217,11 @@ impl Capture {
                 .on_hover_text("Copy the readout's lines")
                 .clicked();
             if ui
-                .add(egui::Button::selectable(open, toggle).min_size(egui::vec2(0.0, height)))
+                .add(
+                    egui::Button::selectable(open, toggle)
+                        .frame_when_inactive(true)
+                        .min_size(egui::vec2(0.0, height)),
+                )
                 .clicked()
             {
                 measurements.open = !open;

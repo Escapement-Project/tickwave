@@ -14,6 +14,7 @@ use crate::capture::{Capture, MERGE_UNEDITED, VIEW};
 use crate::files::{CAPTURE_SIDECAR, Shown};
 use crate::help::{DOCUMENTATION, Page};
 use crate::keys::{self, APP};
+use crate::look;
 use crate::picture::Picture;
 use crate::recent::{Chosen, Recent};
 use crate::row::group;
@@ -88,17 +89,12 @@ impl Menus {
     pub fn show(&mut self, ui: &mut Ui, mut on: On<'_>, pressed: &mut Pressed) {
         let ctx = ui.ctx().clone();
         let was = self.open;
-        let wash = ui.visuals().widgets.open.weak_bg_fill;
         let mut k = 0;
         let buttons = group(ui, "menus", |ui| {
             MENUS.map(|(name, key)| {
                 let open = was == Some(k);
                 k += 1;
-                let mut button = Button::new(name).frame_when_inactive(open);
-                if open {
-                    button = button.fill(wash);
-                }
-                let button = ui.add(button);
+                let button = ui.add(look::menu(ui, name, open));
                 let key = Press::Alt(key).text(&ctx);
                 ctx.accesskit_node_builder(button.id, |node| {
                     node.set_keyboard_shortcut(key);
