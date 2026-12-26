@@ -244,10 +244,10 @@ export abstract class TickwaveElement extends HTMLElement {
 
   protected abstract update(): void;
 
-  /** Sets attribute `name`, or removes it for null, and for undefined, which a framework sets for a
-   * property its page no longer gives. */
+  /** Sets attribute `name`, or removes it for null, and for what a framework sets in null's place:
+   * undefined, or an empty text. */
   protected reflect(name: string, value: string | null | undefined): void {
-    if (value === null || value === undefined) this.removeAttribute(name);
+    if (value === null || value === undefined || value === "") this.removeAttribute(name);
     else this.setAttribute(name, value);
   }
 

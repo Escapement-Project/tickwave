@@ -179,6 +179,12 @@ analyses in place of the bundled sidecar's.
 `tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, and for
 the others an item a line, with its start, its kind and its label. Several decoders share one list,
 in the order of time. For Rust hosts, `present::Lines` joins items' text into lines without a store.
+Lines that repeat, one or several together, are written once, with how often they came and when the
+last began: a debug probe that asks a chip that isn't there takes five lines, not thousands.
+
+`tickwave decode` says which items it missed when a decoder finds none, such as "found no byte in the
+1,256 edges it read". It said that it found nothing, though it may have found transfers. On an I2C bus
+where nobody answers, it doesn't ask you to check the channels.
 
 `--keep` without a channel's name keeps that part of the whole capture, on `tickwave convert` and
 `merge`: `--keep ..2.6s`. A channel you also name keeps its own part. `tickwave info` says in seconds
@@ -275,11 +281,19 @@ under it. The names ran one letter to a line.
 
 Pages built with React, Vue or Solid can write every attribute the documentation lists. In React, a
 page with an inset came out blank. A script can set a view's properties before `tickwave.js` has
-loaded, and they hold.
+loaded, and they hold. It can give a view another recording with its `shape`, `recipe` or
+`selectedItem`, in any order.
+
+On a page that LiveView, Turbo or htmx updates in place, the Tab key still reaches every reference and
+chart after an update, and a screen reader still says what they are.
 
 A view stays where the page or the reader has put it. It went back to the sidecar's span as a slow
 sidecar arrived, and to the whole recording when the page showed other channels. A view that shows
-another recording and comes back opens at the sidecar's span again.
+another recording and comes back opens at the sidecar's span again. A window asked of one recording is
+never shown on the next.
+
+In a view that shapes its recording, a note on a moved channel stays with it when the sidecar arrives
+later, and when the view goes elsewhere and comes back.
 
 A reference, an inset and a chart work in a shadow root. A chart on a page that the server rendered
 draws again if the page's framework takes the drawing out, and an inset's `settled()` waits for the

@@ -459,7 +459,9 @@ struct DecodeArgs {
     json: bool,
     /// Write a line for each item, in the order they start in: its start, its kind and its label.
     /// A decoder of text, such as UART, gives the lines of its text instead, unless --kinds asks
-    /// for its items. Where several decoders run, each line names its own. The counts go to stderr
+    /// for its items. Where several decoders run, each line names its own. Lines that come three
+    /// times or more in a row, one or several together, are written once, with how often they came
+    /// and when the last began: --json writes each. The counts go to stderr
     #[arg(long, conflicts_with_all = ["json", "record", "check"])]
     list: bool,
     /// Decode the whole recording and write its decode record into it, in place: its
