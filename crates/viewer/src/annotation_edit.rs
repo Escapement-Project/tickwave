@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_desktop::{Pending, Role, Stopped, picker, text};
+use escapement_tickwave_desktop::{Pending, Role, Stopped, text};
 use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::panel::pick::{self, Choice, Pick};
 use escapement_tickwave_egui::view::readouts::{finest_step, format_interval};
@@ -31,6 +31,7 @@ use escapement_tickwave_present::rank;
 use crate::annotation_bundle;
 use crate::capture_words::time_of;
 use crate::carry::Opens;
+use crate::keys::{self, VIEWS};
 use crate::lines::live;
 use crate::navigation::Destination;
 use crate::sidecar::Sidecar;
@@ -988,7 +989,7 @@ impl Document {
         {
             dialog = dialog.set_directory(folder);
         }
-        match picker::save_file(ctx, dialog) {
+        match crate::picker::save_file(ctx, dialog) {
             Ok(picked) => self.dialog = Some((picked, output)),
             Err(error) => self.problem = Some(format!("Could not show the file dialog: {error}")),
         }
@@ -2136,14 +2137,13 @@ fn kind_field(
         o.open = true;
         o.lit = 0;
     }
-    let (down, up, enter, escape) = ui.input(|i| {
-        (
-            i.key_pressed(egui::Key::ArrowDown),
-            i.key_pressed(egui::Key::ArrowUp),
-            i.key_pressed(egui::Key::Enter),
-            i.key_pressed(egui::Key::Escape),
-        )
-    });
+    let [down, up, enter, escape] = [
+        egui::Key::ArrowDown,
+        egui::Key::ArrowUp,
+        egui::Key::Enter,
+        egui::Key::Escape,
+    ]
+    .map(|key| VIEWS.pressed(ui.ctx(), keys::CHOICES, key));
     let mut taken = None;
     if o.open && !matches.is_empty() {
         if field.has_focus() && down {

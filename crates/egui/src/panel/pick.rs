@@ -11,6 +11,7 @@ use egui::{
 };
 use escapement_tickwave_present::rank;
 
+use crate::keys::{self, KEYS};
 use crate::palette::Palette;
 
 /// A choice in a filtered list: its words, whether it is ticked in a list of several choices at
@@ -179,13 +180,8 @@ pub(crate) fn filtered(
         shown.splice(0..0, led);
     }
     t.lit = t.lit.min(shown.len().saturating_sub(1));
-    let (down, up, enter) = ui.input(|i| {
-        (
-            i.key_pressed(Key::ArrowDown),
-            i.key_pressed(Key::ArrowUp),
-            i.key_pressed(Key::Enter),
-        )
-    });
+    let [down, up, enter] = [Key::ArrowDown, Key::ArrowUp, Key::Enter]
+        .map(|key| KEYS.pressed(ui.ctx(), keys::CHOICES, key));
     if !shown.is_empty() {
         if down {
             t.lit = (t.lit + 1) % shown.len();

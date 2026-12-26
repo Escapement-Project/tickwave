@@ -11,7 +11,7 @@ use crate::capture::{Capture, MERGE_UNEDITED};
 use crate::files::{CAPTURE_SIDECAR, Shown};
 use crate::row::{group, line, rest_of_row};
 use crate::source::filename;
-use crate::{ADDRESS, App, OPEN, STALL, lines};
+use crate::{App, STALL, keys, lines};
 
 /// What Use the setup of a recording… does, and when it does nothing.
 const SETUP: &str =
@@ -65,14 +65,14 @@ impl App {
                     group(ui, "open", |ui| {
                         pressed.pick = ui
                             .add_enabled(idle, egui::Button::new("Open…"))
-                            .on_hover_text(ctx.format_shortcut(&OPEN))
+                            .on_hover_text(keys::OPEN.text(&ctx))
                             .clicked();
                         // The web's split control, "Choose files ▾": the other ways to open.
                         ui.add_enabled_ui(idle, |ui| {
                             ui.menu_button("▾", |ui| {
                                 pressed.folder =
                                     menu_item(ui, true, egui::Button::new("Open a folder…"));
-                                let key = ctx.format_shortcut(&ADDRESS);
+                                let key = keys::ADDRESS.text(&ctx);
                                 let address =
                                     egui::Button::new("Open an address…").shortcut_text(key);
                                 pressed.address = menu_item(ui, true, address);

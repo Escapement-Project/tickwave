@@ -15,8 +15,9 @@ use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::shape::{held_keep, key_step, snap};
 use escapement_tickwave_view::{ChannelKind, Drawn};
 
-use super::{Graph, Head, Layout, Memory, ShapeChange, View, shown_name, take_keys};
+use super::{Graph, Head, Layout, Memory, ShapeChange, View, shown_name};
 use crate::keyboard;
+use crate::keys::{self, KEYS};
 use crate::palette::Palette;
 use crate::probe::Row;
 use crate::viewer::{Facts, Held};
@@ -41,15 +42,6 @@ pub(super) const BAR: f32 = 8.0;
 /// The opacity of a bar's line while nothing points at it and it hasn't the keys' focus, as the
 /// web view's.
 const BAR_REST: f32 = 0.55;
-/// A grip's keys, and a bar's.
-const GRIP_KEYS: [Key; 4] = [
-    Key::ArrowLeft,
-    Key::ArrowRight,
-    Key::ArrowUp,
-    Key::ArrowDown,
-];
-const BAR_KEYS: [Key; 4] = [Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End];
-const HEAD_KEYS: [Key; 2] = [Key::ArrowLeft, Key::ArrowRight];
 /// Where a group's alignment is said, from the pointer: right of it and above, as the web view's.
 const SAYS_OFF: egui::Vec2 = vec2(14.0, 28.0);
 /// The room around those words in their box.
@@ -543,7 +535,7 @@ impl Graph<'_> {
                 .accesskit_node_builder(g.id, |node| node.set_role_description("move grip"));
             if g.has_focus() {
                 let mut now = offset;
-                for (key, shift) in take_keys(ui, &GRIP_KEYS) {
+                for (key, shift) in KEYS.taken(ui.ctx(), keys::GRIP) {
                     let by = key_step(view.per, shift, self.own_step(c));
                     match key {
                         Key::ArrowLeft | Key::ArrowRight => {
@@ -642,7 +634,7 @@ impl Graph<'_> {
                     .filter(|t| (t.channel, t.end) == (c, bar.end))
                     .map_or_else(|| self.kept(c), |t| t.was.clone());
                 if b.has_focus() {
-                    for (key, shift) in take_keys(ui, &BAR_KEYS) {
+                    for (key, shift) in KEYS.taken(ui.ctx(), keys::BAR) {
                         let by = key_step(view.per, shift, Ratio::ONE);
                         let now = to.unwrap_or(bar.own);
                         to = match (key, bar.end) {
@@ -745,7 +737,7 @@ impl Graph<'_> {
     /// `left` the focus for it.
     fn escaped(&mut self, ui: &Ui, left: bool) -> bool {
         let host = self.press.take_if(|k| *k == Key::Escape).is_some();
-        host || left && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        host || left && KEYS.take(ui.ctx(), keys::DRAG, Key::Escape)
     }
 
     /// Each group's first head band, from the top: the one its grip goes on.
@@ -838,7 +830,7 @@ impl Graph<'_> {
             .accesskit_node_builder(r.id, |node| node.set_role_description("move grip"));
         let mut to = None;
         if r.has_focus() {
-            for (key, shift) in take_keys(ui, &HEAD_KEYS) {
+            for (key, shift) in KEYS.taken(ui.ctx(), keys::HEAD) {
                 let by = key_step(f.view.per, shift, Ratio::ONE);
                 let at = to.unwrap_or(now);
                 to = Some(match key {

@@ -114,6 +114,46 @@ pub fn right_click(at: egui::Pos2) -> Vec<Vec<egui::Event>> {
     events
 }
 
+/// In place of the desktop's file dialogs, which would open on the screen of whoever runs the
+/// tests: each stays unanswered until the app lets go of it.
+pub mod picker {
+    use std::io;
+    use std::path::PathBuf;
+    use std::sync::atomic::Ordering;
+
+    use eframe::egui::Context;
+    use escapement_tickwave_desktop::Pending;
+    use escapement_tickwave_desktop::rfd::AsyncFileDialog;
+
+    fn unanswered<T: Send + 'static>(ctx: &Context) -> io::Result<Pending<Option<T>>> {
+        Pending::cancellable(ctx, "file dialog", |dropped| {
+            while !dropped.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            None
+        })
+    }
+
+    pub fn pick_file(ctx: &Context, _: AsyncFileDialog) -> io::Result<Pending<Option<PathBuf>>> {
+        unanswered(ctx)
+    }
+
+    pub fn save_file(ctx: &Context, _: AsyncFileDialog) -> io::Result<Pending<Option<PathBuf>>> {
+        unanswered(ctx)
+    }
+
+    pub fn pick_files(
+        ctx: &Context,
+        _: AsyncFileDialog,
+    ) -> io::Result<Pending<Option<Vec<PathBuf>>>> {
+        unanswered(ctx)
+    }
+
+    pub fn pick_folder(ctx: &Context, _: AsyncFileDialog) -> io::Result<Pending<Option<PathBuf>>> {
+        unanswered(ctx)
+    }
+}
+
 /// A gate a worker waits at while it is shut, for a test to catch it part way.
 #[derive(Default)]
 pub struct Gate {

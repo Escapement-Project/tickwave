@@ -17,6 +17,7 @@ mod figures;
 mod files;
 mod folders;
 mod http;
+mod keys;
 mod lines;
 mod measurements;
 mod merge;
@@ -53,7 +54,7 @@ use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_decode::recipe::{Entry, Registry};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_desktop::{self as desktop, KeptFace, Pending, Role, Stopped, picker};
+use escapement_tickwave_desktop::{self as desktop, KeptFace, Pending, Role, Stopped};
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
@@ -61,11 +62,17 @@ use escapement_tickwave_viewing::Places;
 use explain::Failure;
 use files::{Added, Set, Shown, Taken};
 use http::Http;
+use keys::VIEWS;
 use navigation::{OpenAt, parse_window};
 use settings::Settings;
 use source::{At, Hand, Item, Source, filename};
 use std::ops::Range;
 use toolbar::Pressed;
+
+#[cfg(not(test))]
+use escapement_tickwave_desktop::picker;
+#[cfg(test)]
+use testing::picker;
 
 const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
@@ -83,11 +90,6 @@ const PICK_HEIGHT: f32 = 160.0;
 const PICKED: [&str; 10] = [
     "tickwave", "toml", "jsonl", "zip", "sr", "vcd", "csv", "bin", "sal", "dsl",
 ];
-const OPEN: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
-/// Open an address…: the desktop's open-location key.
-const ADDRESS: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::L);
 /// Seconds of input time an open, or the plot's data, may take before the toolbar says it is
 /// still loading: the web's `STALL_MS`.
 const STALL: f64 = 5.0;
@@ -1375,7 +1377,8 @@ impl App {
                         .desired_width(f32::INFINITY),
                 );
                 let edit = edit.labelled_by(said.id);
-                let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let entered =
+                    edit.lost_focus() && VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
                 (edit, entered)
             };
             let (first_field, first) = field(
@@ -1773,8 +1776,8 @@ impl eframe::App for App {
             && self.repairing.is_none()
             && self.unzipping.is_none();
         let unsaved = self.capture.as_ref().is_some_and(Capture::unsaved);
-        let shortcut = ui.input_mut(|input| input.consume_shortcut(&OPEN));
-        let address_key = ui.input_mut(|input| input.consume_shortcut(&ADDRESS));
+        let shortcut = keys::APP.take(ui.ctx(), keys::ANYWHERE, keys::OPEN);
+        let address_key = keys::APP.take(ui.ctx(), keys::ANYWHERE, keys::ADDRESS);
         let now = ui.input(|i| i.time);
         let ctx = ui.ctx().clone();
         // The window's close asks first where it would lose the annotations' changes.
@@ -2874,7 +2877,7 @@ mod tests {
         press(&mut app, &ctx, "Cancel");
         assert!(app.address.is_none());
         press(&mut app, &ctx, "▾");
-        let item = format!("Open an address… {}", ctx.format_shortcut(&ADDRESS));
+        let item = format!("Open an address… {}", crate::keys::ADDRESS.text(&ctx));
         press(&mut app, &ctx, &item);
         assert!(app.address.is_some());
     }
@@ -3932,6 +3935,7 @@ mod tests {
     mod converting;
     mod deriving;
     mod exporting;
+    mod keys;
     mod merging;
     mod saving;
     mod setup;

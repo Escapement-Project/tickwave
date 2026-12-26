@@ -18,6 +18,7 @@ mod dialog;
 mod draw;
 mod graph;
 mod keyboard;
+pub mod keys;
 mod notes;
 mod palette;
 #[cfg(feature = "decode")]

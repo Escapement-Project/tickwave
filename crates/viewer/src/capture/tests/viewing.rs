@@ -295,7 +295,7 @@ fn the_view_menus_shortcuts_draw_in_the_desktop_face() {
             .drop_without_applying_deltas();
         let font = egui::TextStyle::Button.resolve(&ctx.global_style());
         VIEW.iter()
-            .all(|(_, _, shows)| ctx.fonts_mut(|f| f.has_glyphs(&font, shows)))
+            .all(|&(_, key)| ctx.fonts_mut(|f| f.has_glyphs(&font, &Press::Key(key).text(ctx))))
     };
     let ctx = egui::Context::default();
     assert!(!drawn(&ctx), "egui's own fonts draw ↑ and ↓");

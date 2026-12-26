@@ -15,6 +15,7 @@ use std::sync::Arc;
 use eframe::egui;
 use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
+use escapement_tickwave_egui::keys::Press;
 use escapement_tickwave_egui::panel::{Export, Panel, menu_item};
 use escapement_tickwave_egui::view::format::annotations;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
@@ -42,6 +43,7 @@ use crate::convert::{Again, Progress};
 use crate::explain::Failure;
 use crate::export_form;
 use crate::facts;
+use crate::keys;
 use crate::lines::{Line, NONE, figures, live, words};
 use crate::measurements::{self, LEAST, MOST, Measurements};
 use crate::merge::{Input, Merging, stem_of};
@@ -59,11 +61,11 @@ const READOUT_BUTTONS: [&str; 4] = ["Clear", "Copy", "Measurements", "Every pair
 /// for its rate.
 const TIME_SLOT: std::ops::RangeInclusive<f32> = 136.0..=164.0;
 const STRIP_HEIGHT: f32 = 64.0;
-/// The View menu's items: each with the key it presses for the plot, and how the menu shows it.
-const VIEW: [(&str, egui::Key, &str); 3] = [
-    ("Fit the whole capture", egui::Key::Home, "Home"),
-    ("Zoom in", egui::Key::ArrowUp, "↑"),
-    ("Zoom out", egui::Key::ArrowDown, "↓"),
+/// The View menu's items, each with the key of the plot it presses.
+const VIEW: [(&str, egui::Key); 3] = [
+    ("Fit the whole capture", egui::Key::Home),
+    ("Zoom in", egui::Key::ArrowUp),
+    ("Zoom out", egui::Key::ArrowDown),
 ];
 /// Why Export… is off on a capture that no file holds yet.
 const UNSAVED: &str = "Save it as a recording first";
@@ -889,7 +891,8 @@ impl Capture {
         }
         let export = ui.menu_button("View", |ui| {
             // Each does what its key does on the focused plot, which the graph takes as it draws.
-            for (words, key, shows) in VIEW {
+            for (words, key) in VIEW {
+                let shows = Press::Key(key).text(ui.ctx());
                 let words = match (key, &self.folding.persistence) {
                     (egui::Key::Home, Some(_)) => FIT_AROUND,
                     _ => words,
@@ -1577,9 +1580,7 @@ impl Capture {
     /// called after the capture is drawn, so a focused value scale or plot takes it first, and the
     /// graph takes it for the next frame. A text field with the focus keeps it for its caret.
     pub fn home(&mut self, ctx: &egui::Context) {
-        if !ctx.text_edit_focused()
-            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Home))
-        {
+        if !ctx.text_edit_focused() && keys::APP.take(ctx, keys::ANYWHERE, keys::WHOLE) {
             self.press = Some(egui::Key::Home);
             ctx.request_repaint();
         }
