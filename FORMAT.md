@@ -82,6 +82,31 @@ source's ticks to the axis exactly. A channel stores its source's ticks, so a ch
 source compares them directly. A recording converted whole has the source's timebase, an origin of
 0 and no offset or stretch: `T = k`, and it starts where the source does.
 
+## Tracks and levels
+
+A **track** is a row of items along the axis: a channel's edges or samples, a derived channel's
+samples, or one row of what a decoder found. An item's tick is the axis tick its place maps to, and
+a decoded item's the one its start maps to.
+
+A **level** of shift `s` cuts the axis into `ceil(length / 2^s)` buckets of `2^s` ticks, from tick
+0. A bucket sums up the items whose ticks lie in it. A coarser level's bucket says of the finer ones
+inside it what they say together: counts and sums add up, and the least minimum and the greatest
+maximum stand. Where a bucket holds a rounded figure, every level's comes from the exact ones, never
+from another level's rounded figure.
+
+So a reader can draw a track in two ways: from its items, or from a level where there are more items
+than there is room for. A writer sets a track's finest level where reading the items themselves gets
+cheap.
+
+| Track | Its items | A reader gets them from | A bucket holds | Levels in the file |
+| --- | --- | --- | --- | --- |
+| a digital channel | edges | its blocks | how many edges and how much time high, both rounded | the finest, and every fourth shift above it |
+| an analog channel | samples | its blocks | the least, the greatest and the sum | the same |
+| a derived channel | samples it computes | its operands' blocks | the same, of its own samples | the same |
+| a row of decoded items | decoded items | decoding on from a checkpoint | how many start there, and how many are incomplete or not known | the finest alone: a reader adds up the others |
+
+Overview has the levels of channels, and DECODE-RECORD.md those of decoded items.
+
 ## Settled
 
 A channel is **settled** to an axis tick once every item it has before that tick is in the file. Its
@@ -757,9 +782,7 @@ the block that holds its last break's sample, so no page written holds an entry 
 ## Overview
 
 The overview lets a reader draw a view without decoding blocks. Each channel and each derived
-channel has an overview of its own: levels of buckets of `2^shift` axis ticks, each summarising
-that channel alone. A level has `ceil(length / 2^shift)` buckets. An item counts in the bucket that
-holds the axis tick it maps to.
+channel has levels of its own (see Tracks and levels), which sum up that channel alone.
 
 A channel's finest level's shift is its `overview_shift`, or the recording's where it states none,
 at most 62. A derived channel's is the coarser of its operands'. A channel's levels go from it in
@@ -780,8 +803,7 @@ from its start to its `end`, over its edge count. A channel with no item takes 6
 has no data yet takes the interval it expects between the channel's items, such as its sample
 period, and a channel whose rate it can't know ahead, such as a digital pin, takes the recording's
 shift. Since `t` is in axis ticks, the same data at a finer timebase gets a larger shift and about
-as many buckets. A view whose column is narrower than a channel's finest bucket reads the channel's
-items, about 64 to a bucket.
+as many buckets.
 
 A channel's level decodes to, for its `n` buckets:
 
@@ -814,13 +836,11 @@ A channel's level decodes to, for its `n` buckets:
   recorder stops moves the channel's `end` back over such buckets. A reader shows gaps from the
   channel's gap list, and the span past its `end` as not known, instead.
 
-  A bucket of the finest level counts its edges and ticks. A bucket of a coarser level takes the
-  sums of the 16 buckets of the level below it that it covers, edges, `K` and `H` alike, and
-  computes its density and duty from them, never from theirs, so every writer gives the same
+  A coarser level's density and duty come from the sums of `e`, `K` and `H` over the 16 buckets of
+  the level below that it covers, never from their density and duty, so every writer gives the same
   bytes. A writer keeps those sums while it builds; the file doesn't store them.
 - **Analog.** n minimum values, then n maximum values, then n sums of its samples: an `int`
-  channel's codes, and every other channel's values. A sample counts in the bucket that holds the
-  axis tick its place maps to.
+  channel's codes, and every other channel's values.
 
   | Coding | Minimum and maximum | Sum |
   | --- | --- | --- |
