@@ -53,6 +53,8 @@ export interface ShapingHost {
   /** The recording as the view draws it, and giving it another: the editor moves it while it
    * shapes. */
   loaded(): Loaded | null;
+  /** The same, while it is the recording the attributes name. */
+  current(): Loaded | null;
   setLoaded(l: Loaded): void;
   hideProbe(): void;
   /** A pointer event's place in the plot's box. */
@@ -163,7 +165,7 @@ export class ShapingEditor {
 
   set shape(v: Record<string, ChannelShape>) {
     const l = this.#asLoaded;
-    if (!l || !this.#shaped) {
+    if (!l || !this.#shaped || !this.#host.current()) {
       this.#pendingShape = { ...this.#pendingShape, ...v };
       return;
     }
@@ -195,7 +197,7 @@ export class ShapingEditor {
   }
 
   set aligns(v: Record<string, number>) {
-    if (!this.#asLoaded || !this.#shaped) {
+    if (!this.#asLoaded || !this.#shaped || !this.#host.current()) {
       this.#pendingAligns = { ...this.#pendingAligns, ...v };
       return;
     }
@@ -304,6 +306,13 @@ export class ShapingEditor {
     const channels = this.#asLoaded?.info.channels ?? [];
     const name = channels[i]?.name;
     return channels.flatMap((c, j) => (c.kind === "analog" && c.derived?.operands[0] === name ? [j] : []));
+  }
+
+  /** Another recording is asked for: what waited was for the last one, and only what the page gave
+   * beside it is for this one. */
+  otherRecording(shape: Record<string, ChannelShape> | null, aligns: Record<string, number> | null): void {
+    this.#pendingShape = shape;
+    this.#pendingAligns = aligns;
   }
 
   /** Alignments and shapes asked for before the recording was here to shape. */
@@ -549,6 +558,7 @@ export class ShapingEditor {
         const x = this.#host.plot.xAt(ends[j]);
         h.hidden = x < l.plotLeft - 1 || x > l.plotRight + 1;
         h.style.left = `${x}px`;
+        h.style.setProperty("--room", `${l.width - x}px`);
         h.style.top = `${r.top}px`;
         h.style.height = `${r.height}px`;
         h.setAttribute("aria-valuetext", formatInterval(ends[j], own.timebase, readingStep(own, [i])));

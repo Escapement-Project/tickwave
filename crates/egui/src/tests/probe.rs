@@ -19,7 +19,7 @@ use escapement_tickwave_format::model::{Gap, Ratio};
 use escapement_tickwave_format::writer::{Bundle, Finish, WriteOptions, Writer};
 
 use super::*;
-use crate::{Reading, Window};
+use crate::{Flag, Reading, Window};
 use escapement_tickwave_view::Drawn;
 use escapement_tickwave_view::columns::State;
 use escapement_tickwave_view::format::snapshot::Snapshot;
@@ -51,7 +51,7 @@ fn lanes_of(file: Vec<u8>, window: Range<i64>, keep: bool) -> (Harness<'static, 
     let (mut h, gate) = showing(file, state, keep);
     let n = viewer(&h).recording(|r| r.channels().len());
     let host = h.state_mut();
-    (host.trace, host.flag, host.lanes) = (None, None, (0..n).collect());
+    (host.trace, host.flags, host.lanes) = (None, vec![], (0..n).collect());
     answered(&mut h, window);
     (h, gate)
 }
@@ -437,17 +437,17 @@ fn a_flagged_sample_reads_the_hosts_word_under_its_value_and_a_range_over_any_fl
     let mut cap = Capture::new(1000, 20_000, noisy);
     cap.under = |i| i % 10 == 3;
     let (mut h, _gate) = energy(cap, 4 * SECOND..4 * SECOND + 50 * MS);
-    h.state_mut().flag_word = Some("under range");
+    h.state_mut().flags[0].word = Some("under range");
     let flagged = lines(&trace_at(&mut h, 4023 * MS, 0.5));
     assert_eq!(flagged.len(), 2, "{flagged:?}");
     assert_eq!(flagged[1], "under range");
     assert_eq!(lines(&trace_at(&mut h, 4025 * MS, 0.5)).len(), 1);
     // Without the host's word, no line: nothing in the recording names what the flag means.
-    h.state_mut().flag_word = None;
+    h.state_mut().flags[0].word = None;
     assert_eq!(lines(&trace_at(&mut h, 4023 * MS, 0.5)).len(), 1);
     // Zoomed out to two pairs a column: a column holding a flagged sample reads the word.
     let w = 4 * SECOND..4 * SECOND + 2 * drawn(&h).layout.traced().width() as i64 * MS;
-    h.state_mut().flag_word = Some("under range");
+    h.state_mut().flags[0].word = Some("under range");
     h.state_mut().state.window = Window::At(w.clone());
     answered(&mut h, w);
     let l = lines(&trace_at(&mut h, 4023 * MS, 0.5));
@@ -455,6 +455,56 @@ fn a_flagged_sample_reads_the_hosts_word_under_its_value_and_a_range_over_any_fl
         l.len() == 2 && l[0].contains(" to ") && l[1] == "under range",
         "{l:?}"
     );
+}
+
+/// Every twentieth pair from the 13th over 1 mA, which DIO3 marks.
+fn spiked(i: u64) -> u64 {
+    if i % 20 == 13 { 2_000_000 } else { 340_000 }
+}
+
+#[test]
+fn each_trace_reads_the_word_of_its_own_flag() {
+    let mut cap = Capture::new(1000, 20_000, spiked);
+    (cap.dio, cap.under) = (true, |i| i % 20 == 3);
+    let window = 4 * SECOND..4 * SECOND + 50 * MS;
+    let (mut h, _gate) = showing(
+        cap.write(),
+        ViewState {
+            window: Window::At(window.clone()),
+            ..ViewState::default()
+        },
+        true,
+    );
+    let flag = |trace, channel, word| Flag {
+        trace,
+        channel,
+        word: Some(word),
+    };
+    // No lane shows, so the flags' columns come to the answer for the probe alone.
+    h.state_mut().lanes.clear();
+    let power = viewer(&h).recording(|r| r.channel("P").unwrap());
+    h.state_mut().traces = [0, I, power].map(TraceState::new).into();
+    h.state_mut().flags = vec![flag(I, UNDER, "under range"), flag(0, DIO3, "clipped")];
+    answered(&mut h, window);
+    let said = |h: &mut Harness<'_, Host>, i: usize, tick: i64| {
+        let p = Pos2::new(x_of(h, tick), drawn(h).layout.traces[i].center().y);
+        lines(&point(h, p)).split_off(1)
+    };
+    // V, I and P, over a sample under range, one of the spikes, and one neither marks.
+    let samples = [4023, 4033, 4028].map(|ms| ms * MS);
+    let words = |h: &mut Harness<'_, Host>| [0, 1, 2].map(|i| samples.map(|t| said(h, i, t)));
+    let (none, under, clipped) = (vec![], vec!["under range"], vec!["clipped"]);
+    let each = [
+        [none.clone(), clipped.clone(), none.clone()],
+        [under.clone(), none.clone(), none.clone()],
+        [none.clone(), none.clone(), none.clone()],
+    ];
+    assert_eq!(words(&mut h), each);
+    // Two pairs a column, where the word comes from the flag's columns.
+    let w = 4 * SECOND..4 * SECOND + 2 * drawn(&h).layout.traced().width() as i64 * MS;
+    h.state_mut().state.window = Window::At(w.clone());
+    answered(&mut h, w);
+    assert_eq!(words(&mut h), each);
 }
 
 #[test]
@@ -1755,7 +1805,7 @@ fn a_range_over_a_flag_column_with_several_edges_is_flagged() {
     cap.under = |i| i % 10 == 3;
     let state = ViewState::default();
     let (mut h, _gate) = showing(cap.write(), state, true);
-    h.state_mut().flag_word = Some("under range");
+    h.state_mut().flags[0].word = Some("under range");
     let w = 4 * SECOND..4 * SECOND + 5 * drawn_width(&mut h) * MS;
     h.state_mut().state.window = Window::At(w.clone());
     answered(&mut h, w);
@@ -2118,7 +2168,7 @@ fn a_graph_of_one_tall_row_with_no_place_clear_of_the_trace_reads_over_the_time_
         window: Window::Follow { span: 5 * SECOND },
         ..ViewState::default()
     });
-    (h.state_mut().flag, h.state_mut().lanes) = (None, Vec::new());
+    (h.state_mut().flags, h.state_mut().lanes) = (vec![], Vec::new());
     h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
     stepped(&mut h, "the first answer", |h| {
         viewer(h).answer().is_some() && !viewer(h).busy()
@@ -2228,9 +2278,9 @@ fn short_trace(flag: bool) -> Harness<'static, Host> {
         false,
     );
     h.state_mut().viewer = Some(gated(&h.ctx, cap.write(), &Arc::new(Gate::default()), true));
-    h.state_mut().flag_word = Some("under range");
+    h.state_mut().flags[0].word = Some("under range");
     if !flag {
-        h.state_mut().flag = None;
+        h.state_mut().flags.clear();
     }
     answered(&mut h, window);
     h
@@ -2706,7 +2756,7 @@ fn a_trace_of_an_overlaid_row_with_no_value_reads_a_dash() {
     let (mut h, gate) = showing(late_second(), state, true);
     gate.open();
     let host = h.state_mut();
-    (host.trace, host.flag, host.lanes) = (None, None, Vec::new());
+    (host.trace, host.flags, host.lanes) = (None, vec![], Vec::new());
     host.traces = [0, 1].map(TraceState::new).into();
     wait(&mut h);
     h.step();

@@ -55,12 +55,13 @@ test("every code block in the docs keeps its text exactly", () => {
     "../ANNOTATIONS.md",
     "../CHARTS.md",
     "../README.md",
+    "../web/README.md",
     "../DECODING.md",
     "../crates/egui/README.md",
   ];
   let blocks = 0;
   for (const f of sources) {
-    for (const m of readFileSync(new URL(`../${f}`, import.meta.url), "utf8").matchAll(/^```(sh|toml|json|html|rust)(?: \w+)?\n([\s\S]*?)^```/gm)) {
+    for (const m of readFileSync(new URL(`../${f}`, import.meta.url), "utf8").matchAll(/^```(sh|toml|json|html|markdown|rust)(?: \w+)?\n([\s\S]*?)^```/gm)) {
       assert.equal(text(highlight(m[2], m[1])), m[2], `a ${m[1]} block in ${f}`);
       blocks++;
     }

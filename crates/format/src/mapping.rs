@@ -1,15 +1,7 @@
 //! Where a channel's source ticks lie on the recording's axis (FORMAT.md, "Times"):
 //! `T = origin + floor((k + offset) × m)`, `m = stretch × R / rate`, exact.
 
-use crate::header::JSON_SAFE;
-use crate::model::Ratio;
-
-pub(crate) fn gcd(mut a: u64, mut b: u64) -> u64 {
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a
-}
+use crate::model::{JSON_SAFE, Ratio, gcd};
 
 /// A source's `m`, `stretch × recording / rate`, in lowest terms: each of the three terms on top
 /// cancelled against each of the three below before multiplying. None unless both terms lie
@@ -252,6 +244,9 @@ impl Spacing {
     }
 }
 
+/// The coarsest shift a level can have.
+pub const MAX_SHIFT: u8 = 62;
+
 /// The items a bucket of a channel's finest overview level aims to hold.
 pub const ITEMS_A_BUCKET: u128 = 64;
 
@@ -259,7 +254,7 @@ pub const ITEMS_A_BUCKET: u128 = 64;
 /// number nearest `log2(64 × t)`, held to `0..=62`. That is the `s` for which `(64 t)²` lies
 /// between `2^(2s − 1)` and `2^(2s + 1)`; no ratio falls on either bound. With no item at all, 62.
 pub fn finest_shift(spacing: Option<Spacing>) -> u8 {
-    const MAX: i32 = crate::overview::MAX_SHIFT as i32;
+    const MAX: i32 = MAX_SHIFT as i32;
     let Some(t) = spacing else {
         return MAX as u8;
     };

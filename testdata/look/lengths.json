@@ -1,0 +1,40 @@
+{
+  "about": "A channel's pulse lengths by class. Expected: each class as [count, least, most, median, total, first].",
+  "tests": [
+    {
+      "name": "a clock with one short half-period in it: the short one is a class of its own",
+      "channels": {"CLK": {"from": 100, "wave": [[10, 250, 250], 39, 461, [10, 250, 250]]}},
+      "expect": {"CLK": {
+        "high": [[1, 39, 39, 39, 39, 5100], [20, 250, 250, 250, 5000, 100]],
+        "low": [[20, 250, 250, 250, 5000, 350], [1, 461, 461, 461, 461, 5139]],
+        "all": [[1, 39, 39, 39, 39, 5100], [40, 250, 250, 250, 10000, 100], [1, 461, 461, 461, 461, 5139]]
+      }}
+    },
+    {
+      "name": "lengths a tick or 4 % apart are one class, and further apart two",
+      "channels": {"A": {"from": 0, "wave": [3, 10, 4, 10, 6, 10, 1000, 10, 1040, 10, 1084, 10]}},
+      "expect": {"A": {
+        "high": [[2, 3, 4, 3.5, 7, 0], [1, 6, 6, 6, 6, 27], [2, 1000, 1040, 1020, 2040, 43], [1, 1084, 1084, 1084, 1084, 2103]],
+        "low": [[6, 10, 10, 10, 60, 3]]
+      }}
+    },
+    {
+      "name": "no length goes over lost samples, nor to the start or the end",
+      "channels": {"A": {"from": 5000, "wave": [20, 30, 20, {"lost": [40, 7000, 60], "then": "high"}, 30, 20]}},
+      "expect": {"A": {
+        "high": [[3, 20, 20, 20, 60, 5000]],
+        "low": [[2, 30, 30, 30, 60, 5020]]
+      }}
+    },
+    {
+      "name": "a channel's lengths are its source's ticks, two of which can share one of the recording's",
+      "channels": {"A": {"ticks": 2, "from": 300, "wave": [[4, 1, 7]]}, "B": {"from": 0, "wave": []}},
+      "expect": {"A": {"high": [[4, 1, 1, 1, 4, 150]], "low": [[4, 7, 7, 7, 28, 150]]}}
+    },
+    {
+      "name": "one edge has no length",
+      "channels": {"A": {"from": 5000, "wave": []}},
+      "expect": {"A": {"high": [], "low": [], "all": []}}
+    }
+  ]
+}

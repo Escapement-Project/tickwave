@@ -88,7 +88,7 @@ pub fn run(from: Source) -> Result<()> {
 
 pub fn report_skipped(skipped: &[Skipped]) {
     for s in skipped {
-        warn!(target: TARGET, "left out {}: {}", s.name, s.reason);
+        warn!(target: TARGET, "{s}");
     }
 }
 

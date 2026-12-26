@@ -122,3 +122,46 @@ test("without motion, the page, the chart and the view turn at once, with no cov
   expect(frames.slice(1).every((f) => f.face === "night" && f.cover === -1)).toBe(true);
   for (const key of KEYS) expect(changes(frames, key), key).toEqual([1]);
 });
+
+test("a dark page prints its plots in the page's light colours, whole, and shows them as before afterwards", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium prints from a test");
+  await page.setViewportSize({ width: 1280, height: 300 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
+  // Colours of the browser's own, which it turns light for a print. The inset is under the window's
+  // foot, so its trace hasn't swept in.
+  const body = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><script type="module" src="/dist/tickwave.js"></script>
+    <tickwave-view src="/fixtures/identify-swd.tickwave" open></tickwave-view><div style="height: 400px"></div>
+    <tickwave-inset src="/fixtures/identify-swd.tickwave" annotations="/fixtures/identify-swd.annotations.toml" annotation="dpidr-read"></tickwave-inset>`;
+  await page.route("**/e2e/pages/print.html", (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.goto("/e2e/pages/print.html");
+  await page.locator("tickwave-view").evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+  await expect(page.locator("tickwave-inset .measure")).toContainText("SWCLK");
+  await page.evaluate(() => {
+    // How light the ink of each canvas is, whether it covers its background, and how far it runs past
+    // its element's right.
+    const read = () =>
+      ["tickwave-view", "tickwave-inset"].map((name) => {
+        const element = document.querySelector(name)!;
+        const canvas = element.shadowRoot!.querySelector("canvas")!;
+        const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+        let [ink, inked] = [0, 0];
+        for (let i = 0; i < data.length; i += 4) {
+          // The traces' own colour is the furthest from the middle; a filled background is the corner's.
+          if (data[i + 3] !== 255 || data[i] === (data[3] === 255 ? data[0] : -1)) continue;
+          if (inked === 0 || Math.abs(data[i] - 128) > Math.abs(ink - 128)) ink = data[i];
+          inked++;
+        }
+        const over = canvas.getBoundingClientRect().right - element.getBoundingClientRect().right;
+        return { name, ink: inked === 0 ? "none" : ink < 128 ? "dark" : "light", behind: data[3] === 0 ? "clear" : data[0] < 128 ? "dark" : "light", whole: over < 1 };
+      });
+    const w = window as unknown as { read: typeof read; printed: ReturnType<typeof read> };
+    w.read = read;
+    matchMedia("print").addEventListener("change", (e) => {
+      if (e.matches) w.printed = read();
+    });
+  });
+  await page.pdf();
+  const each = (what: object) => ["tickwave-view", "tickwave-inset"].map((name) => ({ name, ...what }));
+  expect(await page.evaluate(() => (window as unknown as { printed: unknown }).printed)).toEqual(each({ ink: "dark", behind: "light", whole: true }));
+  await expect.poll(() => page.evaluate(() => (window as unknown as { read(): unknown }).read())).toEqual(each({ ink: "light", behind: "clear", whole: true }));
+});

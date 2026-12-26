@@ -10,6 +10,7 @@ import { anchorRule, foldRatio, type PersistenceRow } from "../persistence.ts";
 import { formatMarks, widestMark } from "../readouts.ts";
 import type { Ratio } from "../source.ts";
 import { timeAxis } from "./axis.ts";
+import { clear } from "./canvas.ts";
 import { fitName } from "./fit.ts";
 import { drawMarks, flagsOf, type Flag } from "./marks.ts";
 import { swatchLength } from "./overlay.ts";
@@ -296,8 +297,7 @@ export class PersistencePlot {
     if (!l || !p) return;
     const ctx = this.#ctx;
     const d = this.#dpr;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    clear(ctx);
     ctx.setTransform(d, 0, 0, d, 0, 0);
     this.#drawImage(l);
     this.#drawRules(l, p);

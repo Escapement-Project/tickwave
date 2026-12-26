@@ -17,7 +17,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::mapping::Mapping;
-use crate::model::{Break, Gap, Ratio};
+use crate::model::{Break, Gap, Ratio, pair, significant};
+pub use crate::model::{
+    Derived, Exact, IntCoding, JSON_SAFE, Kept, MAX_SIGNIFICANT, Offset, Op, RateOrigin, Scale,
+    Shaping, SourceFormat,
+};
 
 pub const MAGIC: [u8; 8] = *b"\x89TKW\r\n\x1a\n";
 pub const TRAILER_MAGIC: [u8; 8] = *b"\x89TKWEND\n";
@@ -28,23 +32,6 @@ pub const MINOR: u16 = 1;
 pub const PREAMBLE_LEN: usize = 12;
 pub const TRAILER_LEN: usize = 24;
 pub const LEVEL_BIT: u32 = 1 << 31;
-
-/// Every integer in the header stays below this, so a JavaScript reader parses it exactly.
-pub const JSON_SAFE: u64 = 1 << 53;
-
-/// The most significant figures a channel states: the digits an f64 holds.
-pub const MAX_SIGNIFICANT: u8 = 17;
-
-/// A `significant` read as an integer of any size a u64 holds, so a value past
-/// `MAX_SIGNIFICANT` is refused for what it is rather than for its type.
-fn significant<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
-    match Option::<u64>::deserialize(d)? {
-        Some(n) if n > u64::from(MAX_SIGNIFICANT) => Err(serde::de::Error::custom(format!(
-            "{n} significant figures; a channel states at most {MAX_SIGNIFICANT}"
-        ))),
-        n => Ok(n.map(|n| n as u8)),
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preamble {
@@ -58,7 +45,7 @@ impl Preamble {
     pub fn stating(derived: &[Derived]) -> Self {
         Self {
             major: MAJOR,
-            minor: derived.iter().map(|d| d.op.minor()).max().unwrap_or(0),
+            minor: derived.iter().map(Derived::minor).max().unwrap_or(0),
         }
     }
 
@@ -280,277 +267,6 @@ impl DeclaredChannel {
     }
 }
 
-/// A derived channel's operation. It reads and writes as its name, and keeps a name this
-/// version doesn't know, which makes the channel unavailable.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(from = "String", into = "String")]
-pub enum Op {
-    /// `a × b`.
-    Multiply,
-    /// `a − b`.
-    Subtract,
-    /// `(a − zero) × factor`, of `Scale`'s terms.
-    Scale,
-    /// `a ×` what `Scale` makes of `b`.
-    MultiplyScaled,
-    Other(String),
-}
-
-impl Op {
-    pub fn as_str(&self) -> &str {
-        match self {
-            Op::Multiply => "multiply",
-            Op::Subtract => "subtract",
-            Op::Scale => "scale",
-            Op::MultiplyScaled => "multiply-scaled",
-            Op::Other(name) => name,
-        }
-    }
-
-    /// The minor version that defines it; 0 for one this version doesn't know.
-    fn minor(&self) -> u16 {
-        match self {
-            Op::Multiply | Op::Subtract | Op::Other(_) => 0,
-            Op::Scale | Op::MultiplyScaled => 1,
-        }
-    }
-
-    /// How many operands it takes, for one this version defines.
-    pub fn takes(&self) -> Option<usize> {
-        match self {
-            Op::Scale => Some(1),
-            Op::Multiply | Op::Subtract | Op::MultiplyScaled => Some(2),
-            Op::Other(_) => None,
-        }
-    }
-}
-
-impl From<String> for Op {
-    fn from(name: String) -> Self {
-        match name.as_str() {
-            "multiply" => Op::Multiply,
-            "subtract" => Op::Subtract,
-            "scale" => Op::Scale,
-            "multiply-scaled" => Op::MultiplyScaled,
-            _ => Op::Other(name),
-        }
-    }
-}
-
-impl From<Op> for String {
-    fn from(op: Op) -> Self {
-        match op {
-            Op::Other(name) => name,
-            known => known.as_str().to_owned(),
-        }
-    }
-}
-
-impl fmt::Display for Op {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// What `"scale"` does to an operand: `(x − zero) × factor`, as a sensor's output in volts gives
-/// the current it measures. Both are in lowest terms of magnitudes below 2^53, and neither is 0.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Scale {
-    factor: Exact,
-    zero: Option<Exact>,
-}
-
-const FACTOR: &str = "factor";
-const ZERO: &str = "zero";
-
-impl Scale {
-    /// None where `factor` is 0, or a term passes 2^53 in lowest terms. A `zero` of 0 is none.
-    pub fn new(factor: Exact, zero: Exact) -> Option<Self> {
-        let of = |e: Exact| Exact::lowest(e.num.into(), e.den.into());
-        let (factor, zero) = (of(factor)?, of(zero)?);
-        (factor.num != 0).then_some(Self {
-            factor,
-            zero: (zero.num != 0).then_some(zero),
-        })
-    }
-
-    /// The result's unit for one of the operand's; negative where they run opposite ways.
-    pub fn factor(&self) -> Exact {
-        self.factor
-    }
-
-    /// The operand's value that gives 0, in its unit.
-    pub fn zero(&self) -> Exact {
-        self.zero.unwrap_or(Exact::ZERO)
-    }
-
-    /// The terms `params` state; None where one is missing, malformed or not `"scale"`'s.
-    fn read(params: &BTreeMap<String, String>) -> Option<Self> {
-        let known = params.keys().all(|k| k == FACTOR || k == ZERO);
-        let factor = Exact::read(params.get(FACTOR)?)?;
-        let zero = params.get(ZERO).map(|z| Exact::read(z).ok_or(()));
-        known.then_some(Self {
-            factor,
-            zero: zero.transpose().ok()?,
-        })
-    }
-
-    fn params(&self) -> BTreeMap<String, String> {
-        let text = |e: Exact| format!("{}/{}", e.num, e.den);
-        let zero = self.zero.map(|z| (ZERO.to_owned(), text(z)));
-        ([(FACTOR.to_owned(), text(self.factor))]
-            .into_iter()
-            .chain(zero))
-        .collect()
-    }
-
-    /// `x`, an operand's value, scaled: each step in f64, rounded once.
-    #[inline]
-    pub fn value(&self, x: f64) -> f64 {
-        self.factor.times(match self.zero {
-            Some(z) => x - z.num as f64 / z.den as f64,
-            None => x,
-        })
-    }
-
-    /// An `int` channel's codes under the scaled channel's scale and offset, exactly; None where a
-    /// term passes 2^53.
-    pub fn of_codes(&self, int: IntCoding) -> Option<IntCoding> {
-        let wide = |e: Exact| (i128::from(e.num), i128::from(e.den));
-        let ((p, q), (o, od), (z, zd)) = (wide(self.factor), wide(int.offset()), wide(self.zero()));
-        let (s, sd) = wide(int.scale());
-        let from_zero = lowest(o * zd - z * od, od * zd);
-        let offset = times((from_zero.0, from_zero.1), (p, q))?;
-        Some(IntCoding {
-            scale: Some(times((s, sd), (p, q))?),
-            offset: (offset.num != 0).then_some(offset),
-            ..int
-        })
-    }
-}
-
-/// `num / den`, `den` positive, in lowest terms.
-fn lowest(num: i128, den: i128) -> (i128, i128) {
-    let (mut a, mut b) = (num.unsigned_abs(), den.unsigned_abs());
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    (num / a as i128, den / a as i128)
-}
-
-/// The product of two ratios, reduced across before it is multiplied, since the terms' own product
-/// can pass 128 bits; None where a term of the result passes 2^53.
-fn times((a, b): (i128, i128), (c, d): (i128, i128)) -> Option<Exact> {
-    let ((a, d), (c, b)) = (lowest(a, d), lowest(c, b));
-    Exact::lowest(a.checked_mul(c)?, b.checked_mul(d)?)
-}
-
-/// A channel computed from analog channels, which blocks do not store: FORMAT.md's derived
-/// channels.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct Derived {
-    pub name: String,
-    #[serde(default)]
-    pub unit: String,
-    pub op: Op,
-    /// The channels it is computed from, by name, in order: as many as `Op::takes`.
-    pub operands: Vec<String>,
-    /// An operation's further terms: `Scale`'s, for one that takes them.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub params: BTreeMap<String, String>,
-    #[serde(
-        default,
-        deserialize_with = "significant",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub significant: Option<u8>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub requires: Vec<String>,
-}
-
-impl Derived {
-    /// `a × b`, as power is current times voltage.
-    pub fn multiply(name: &str, unit: &str, a: &str, b: &str) -> Self {
-        Self::of(Op::Multiply, name, unit, &[a, b])
-    }
-
-    /// `a − b`, as a differential probe's two inputs give one signal.
-    pub fn subtract(name: &str, unit: &str, a: &str, b: &str) -> Self {
-        Self::of(Op::Subtract, name, unit, &[a, b])
-    }
-
-    /// `a` through `scale`, as a sensor's output gives what it measures.
-    pub fn scale(name: &str, unit: &str, a: &str, scale: Scale) -> Self {
-        Self {
-            params: scale.params(),
-            ..Self::of(Op::Scale, name, unit, &[a])
-        }
-    }
-
-    /// `a × b` with `b` through `scale` first, as power is a voltage times the current a sensor
-    /// gives as another voltage.
-    pub fn multiply_scaled(name: &str, unit: &str, a: &str, b: &str, scale: Scale) -> Self {
-        Self {
-            params: scale.params(),
-            ..Self::of(Op::MultiplyScaled, name, unit, &[a, b])
-        }
-    }
-
-    fn of(op: Op, name: &str, unit: &str, operands: &[&str]) -> Self {
-        Self {
-            name: name.into(),
-            unit: unit.into(),
-            op,
-            operands: operands.iter().map(|&o| o.into()).collect(),
-            params: BTreeMap::new(),
-            significant: None,
-            requires: Vec::new(),
-        }
-    }
-
-    /// At most `significant` significant figures in a reading.
-    #[must_use]
-    pub fn with_significant(mut self, significant: Option<u8>) -> Self {
-        self.significant = significant;
-        self
-    }
-
-    /// Whether this version knows how to compute it, from its own entry: an operation it
-    /// defines, given the `params` it takes and no other, and no `requires`. Its operands must be
-    /// available too.
-    pub fn known(&self) -> bool {
-        self.requires.is_empty()
-            && match self.op {
-                Op::Multiply | Op::Subtract => self.params.is_empty(),
-                Op::Scale | Op::MultiplyScaled => self.terms().is_some(),
-                Op::Other(_) => false,
-            }
-    }
-
-    /// The terms its `params` state, for an operation that takes `Scale`'s.
-    pub fn terms(&self) -> Option<Scale> {
-        match self.op {
-            Op::Scale | Op::MultiplyScaled => Scale::read(&self.params),
-            Op::Multiply | Op::Subtract | Op::Other(_) => None,
-        }
-    }
-
-    /// Its operands, for an operation this version defines: one alone is both, as a channel
-    /// multiplied by itself is.
-    pub fn pair(&self) -> Option<[&str; 2]> {
-        pair(&self.op, &self.operands)
-    }
-}
-
-fn pair<'a>(op: &Op, operands: &'a [String]) -> Option<[&'a str; 2]> {
-    match (op.takes()?, operands) {
-        (1, [a]) => Some([a, a]),
-        (2, [a, b]) => Some([a, b]),
-        _ => None,
-    }
-}
-
 /// A derived channel as the footer's header states it: the declaration's entry, and the levels
 /// of its overview that go in overview blocks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -590,81 +306,6 @@ impl DerivedHeader {
             significant: self.significant,
             requires: self.requires.clone(),
         }
-    }
-}
-
-/// What a converter did to a channel that the instrument did not: FORMAT.md's moved and trimmed
-/// channels. A channel as the source recorded it states neither, and its entry has no key for
-/// them.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-#[non_exhaustive]
-pub struct Shaping {
-    #[serde(flatten)]
-    pub offset: Option<Offset>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub kept: Option<Kept>,
-}
-
-impl Shaping {
-    /// The ticks it was moved by, and why.
-    #[must_use]
-    pub fn with_offset(mut self, offset: Option<Offset>) -> Self {
-        self.offset = offset;
-        self
-    }
-
-    /// Where it holds what the source recorded.
-    #[must_use]
-    pub fn with_kept(mut self, kept: Option<Kept>) -> Self {
-        self.kept = kept;
-        self
-    }
-
-    /// Whether the channel states neither: it is as the source recorded it.
-    pub fn is_whole(&self) -> bool {
-        self.offset.is_none() && self.kept.is_none()
-    }
-}
-
-/// The ticks a channel was moved by, positive later, and why: `offset` and `offset_kind`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[non_exhaustive]
-pub struct Offset {
-    #[serde(rename = "offset")]
-    pub ticks: i64,
-    #[serde(rename = "offset_kind")]
-    pub kind: String,
-}
-
-impl Offset {
-    /// A move of `ticks`, positive later, for the reason `kind` names.
-    pub fn new(ticks: i64, kind: String) -> Self {
-        Self { ticks, kind }
-    }
-
-    /// A known delay in the channel's path.
-    pub const DELAY: &str = "delay";
-}
-
-/// The source ticks `from..to` where a channel holds what the source recorded, before its move:
-/// the ticks its items are stored in. It reads
-/// and writes as `[from, to]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "(i64, i64)", into = "(i64, i64)")]
-pub struct Kept {
-    pub from: i64,
-    pub to: i64,
-}
-
-impl From<(i64, i64)> for Kept {
-    fn from((from, to): (i64, i64)) -> Self {
-        Self { from, to }
-    }
-}
-
-impl From<Kept> for (i64, i64) {
-    fn from(k: Kept) -> Self {
-        (k.from, k.to)
     }
 }
 
@@ -762,6 +403,26 @@ pub struct Header {
     pub auxiliary: Option<Auxiliary>,
 }
 
+/// Where a header's `auxiliary` places the decode record: its offset in the file, its length with
+/// its framing, and its bytes from its start to the end of its density frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Place {
+    pub offset: u64,
+    pub length: u64,
+    pub head: u64,
+}
+
+impl Place {
+    pub const fn new(offset: u64, length: u64, head: u64) -> Self {
+        Self {
+            offset,
+            length,
+            head,
+        }
+    }
+}
+
 /// A header's `auxiliary` object: where its auxiliary records are. `decode` places the decode
 /// record, None where the key is missing or isn't an object of three whole numbers: a reader then
 /// decodes as without a record, and still reads the file. A reader leaves out every other key.
@@ -769,13 +430,13 @@ pub struct Header {
 #[non_exhaustive]
 pub struct Auxiliary {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub decode: Option<crate::decode_record::Place>,
+    pub decode: Option<Place>,
 }
 
 impl Auxiliary {
     /// Where its decode record is.
     #[must_use]
-    pub fn with_decode(mut self, decode: Option<crate::decode_record::Place>) -> Self {
+    pub fn with_decode(mut self, decode: Option<Place>) -> Self {
         self.decode = decode;
         self
     }
@@ -822,7 +483,7 @@ enum Lenient {
 }
 
 enum Read {
-    Place(crate::decode_record::Place),
+    Place(Place),
     Whole(u64),
 }
 
@@ -878,13 +539,11 @@ impl<'de> serde::de::Visitor<'de> for Lenient {
             }
         }
         Ok(match at {
-            [Some(offset), Some(length), Some(head)] => {
-                Some(Read::Place(crate::decode_record::Place {
-                    offset,
-                    length,
-                    head,
-                }))
-            }
+            [Some(offset), Some(length), Some(head)] => Some(Read::Place(Place {
+                offset,
+                length,
+                head,
+            })),
             _ => None,
         })
     }
@@ -1002,179 +661,6 @@ impl ChannelKind {
             Self::Digital { gap_count, .. } => gap_count.is_some(),
             Self::Analog { break_count, .. } => break_count.is_some(),
             Self::Other { .. } => false,
-        }
-    }
-}
-
-/// An exact ratio of signed integers with a positive denominator: an `int` coding's scale and
-/// offset. It reads and writes as `[num, den]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "[i64; 2]", into = "[i64; 2]")]
-pub struct Exact {
-    num: i64,
-    den: i64,
-}
-
-impl Exact {
-    pub const ONE: Exact = Exact { num: 1, den: 1 };
-    pub const ZERO: Exact = Exact { num: 0, den: 1 };
-
-    /// None unless `den` is positive.
-    pub const fn new(num: i64, den: i64) -> Option<Self> {
-        if den > 0 {
-            Some(Self { num, den })
-        } else {
-            None
-        }
-    }
-
-    pub const fn num(self) -> i64 {
-        self.num
-    }
-
-    /// Positive.
-    pub const fn den(self) -> i64 {
-        self.den
-    }
-
-    /// Whether it is in lowest terms, as the header holds every ratio: 0 only as `[0, 1]`.
-    pub fn is_lowest(self) -> bool {
-        crate::mapping::gcd(self.num.unsigned_abs(), self.den as u64) == 1
-    }
-
-    /// `num / den` in lowest terms; None unless `den` is positive and both terms' magnitudes are
-    /// below 2^53.
-    pub fn lowest(num: i128, den: i128) -> Option<Self> {
-        if den <= 0 {
-            return None;
-        }
-        let (num, den) = lowest(num, den);
-        let safe = |t: i128| t.unsigned_abs() < u128::from(JSON_SAFE);
-        (safe(num) && safe(den)).then_some(Self {
-            num: num as i64,
-            den: den as i64,
-        })
-    }
-
-    /// A ratio as `params` hold one, `"p/q"`: decimal integers in lowest terms and below 2^53,
-    /// neither 0 nor with a leading zero, and no sign but `p`'s `-`.
-    fn read(text: &str) -> Option<Self> {
-        let (p, q) = text.split_once('/')?;
-        let term = |t: &str| {
-            let digits = t.bytes().all(|b| b.is_ascii_digit()) && !t.starts_with('0');
-            digits.then(|| t.parse::<i64>().ok()).flatten()
-        };
-        let num = match p.strip_prefix('-') {
-            Some(p) => -term(p)?,
-            None => term(p)?,
-        };
-        let read = Self::new(num, term(q)?)?;
-        (Self::lowest(num.into(), read.den.into()) == Some(read)).then_some(read)
-    }
-
-    /// `x × num / den` in f64, each step rounded once: multiplied by the numerator, then divided
-    /// by the denominator.
-    #[inline]
-    pub fn times(self, x: f64) -> f64 {
-        (x * self.num as f64) / self.den as f64
-    }
-}
-
-impl TryFrom<[i64; 2]> for Exact {
-    type Error = String;
-
-    fn try_from([num, den]: [i64; 2]) -> Result<Self, String> {
-        Self::new(num, den)
-            .ok_or_else(|| format!("[{num}, {den}]: the denominator is not positive"))
-    }
-}
-
-impl From<Exact> for [i64; 2] {
-    fn from(e: Exact) -> Self {
-        [e.num, e.den]
-    }
-}
-
-/// An `int` coding: integer samples, each a value exactly, `offset + code × scale`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[non_exhaustive]
-pub struct IntCoding {
-    /// 1 to 64.
-    pub bits: u8,
-    pub signed: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub scale: Option<Exact>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub offset: Option<Exact>,
-}
-
-impl IntCoding {
-    /// `bits` wide, with no scale or offset.
-    pub const fn new(bits: u8, signed: bool) -> Self {
-        Self {
-            bits,
-            signed,
-            scale: None,
-            offset: None,
-        }
-    }
-
-    /// Its codes scaled by `scale`; None for 1.
-    #[must_use]
-    pub const fn with_scale(mut self, scale: Option<Exact>) -> Self {
-        self.scale = scale;
-        self
-    }
-
-    /// Its codes offset by `offset`; None for 0.
-    #[must_use]
-    pub const fn with_offset(mut self, offset: Option<Exact>) -> Self {
-        self.offset = offset;
-        self
-    }
-
-    #[inline]
-    pub fn scale(&self) -> Exact {
-        self.scale.unwrap_or(Exact::ONE)
-    }
-
-    pub fn offset(&self) -> Exact {
-        self.offset.unwrap_or(Exact::ZERO)
-    }
-
-    /// Whether `code` lies in the coding's range: `0..2^bits`, or `−2^(bits−1)..2^(bits−1)`.
-    pub fn holds(&self, code: i128) -> bool {
-        let bits = u32::from(self.bits);
-        if self.signed {
-            let half = 1i128 << (bits - 1);
-            (-half..half).contains(&code)
-        } else {
-            (0..1i128 << bits).contains(&code)
-        }
-    }
-
-    /// The bytes each code is stored in.
-    pub fn planes(&self) -> usize {
-        usize::from(self.bits).div_ceil(8)
-    }
-
-    /// A code's value in f64 (FORMAT.md, "Codings"): the code as an f64, times the scale's
-    /// numerator, over its denominator, plus the offset's numerator over its denominator where
-    /// there is one, each step rounded once. For an ADC's counts this is the f64 nearest the
-    /// value: 3300 at a scale of 1/1000 is 3.3. The browser draws with these, and the f64 product
-    /// of a derived channel multiplies them.
-    #[inline]
-    pub fn value(&self, code: i128) -> f64 {
-        self.scaled(code as f64)
-    }
-
-    /// `x`, a code or a mean of them, as `value` takes a code.
-    #[inline]
-    pub fn scaled(&self, x: f64) -> f64 {
-        let scaled = self.scale().times(x);
-        match self.offset {
-            Some(o) => scaled + o.num as f64 / o.den as f64,
-            None => scaled,
         }
     }
 }
@@ -1972,61 +1458,6 @@ impl SourceHeader {
     }
 }
 
-/// The kind of capture a recording was converted from. It reads and writes as its name.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "String", into = "String")]
-pub enum SourceFormat {
-    /// `saleae-binary-0`: Saleae Logic 2's binary export, version 0.
-    SaleaeBinary0,
-    /// `saleae-binary-1`: the same, version 1.
-    SaleaeBinary1,
-    /// `sigrok-sr`: a sigrok session file.
-    SigrokSr,
-    /// `vcd`: a value change dump.
-    Vcd,
-    /// A name this version doesn't know, as a newer converter may write.
-    Other(String),
-}
-
-impl SourceFormat {
-    pub fn as_str(&self) -> &str {
-        match self {
-            SourceFormat::SaleaeBinary0 => "saleae-binary-0",
-            SourceFormat::SaleaeBinary1 => "saleae-binary-1",
-            SourceFormat::SigrokSr => "sigrok-sr",
-            SourceFormat::Vcd => "vcd",
-            SourceFormat::Other(name) => name,
-        }
-    }
-}
-
-impl From<String> for SourceFormat {
-    fn from(name: String) -> Self {
-        match name.as_str() {
-            "saleae-binary-0" => SourceFormat::SaleaeBinary0,
-            "saleae-binary-1" => SourceFormat::SaleaeBinary1,
-            "sigrok-sr" => SourceFormat::SigrokSr,
-            "vcd" => SourceFormat::Vcd,
-            _ => SourceFormat::Other(name),
-        }
-    }
-}
-
-impl From<SourceFormat> for String {
-    fn from(format: SourceFormat) -> Self {
-        match format {
-            SourceFormat::Other(name) => name,
-            known => known.as_str().to_owned(),
-        }
-    }
-}
-
-impl fmt::Display for SourceFormat {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 /// A recording's content id: `blake3:` and the hex BLAKE3 digest of its decoded content (see
 /// `hash`). It reads and writes in that form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2076,16 +1507,6 @@ impl fmt::Display for ContentId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "blake3:{}", self.0.to_hex())
     }
-}
-
-/// How the converter came by the sample rate, where the source doesn't record it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RateOrigin {
-    /// The lowest rate on whose grid all the source's edges sit.
-    Inferred,
-    /// Given to the converter.
-    Given,
 }
 
 /// A block's row in its channel's index pages, 28 bytes: where it starts, where its frame is,
@@ -2173,35 +1594,6 @@ mod tests {
 
     fn parse(json: &str) -> Result<ChannelHeader, serde_json::Error> {
         serde_json::from_str(json)
-    }
-
-    #[test]
-    fn a_ratio_reads_and_writes_as_two_positive_integers() {
-        let r = Ratio::new(3, 2).unwrap();
-        assert_eq!(serde_json::to_string(&r).unwrap(), "[3,2]");
-        assert_eq!(serde_json::from_str::<Ratio>("[3,2]").unwrap(), r);
-        for bad in ["[0,1]", "[1,0]", "[1]", "[1,2,3]"] {
-            assert!(serde_json::from_str::<Ratio>(bad).is_err(), "{bad}");
-        }
-        assert_eq!(Ratio::new(1, 0), None);
-    }
-
-    #[test]
-    fn a_source_format_reads_and_writes_as_its_name_and_keeps_one_it_does_not_know() {
-        for name in [
-            "saleae-binary-0",
-            "saleae-binary-1",
-            "sigrok-sr",
-            "vcd",
-            "logic-99",
-        ] {
-            let json = format!("\"{name}\"");
-            let format: SourceFormat = serde_json::from_str(&json).unwrap();
-            assert_eq!(serde_json::to_string(&format).unwrap(), json);
-        }
-        let read = |json| serde_json::from_str::<SourceFormat>(json).unwrap();
-        assert_eq!(read("\"vcd\""), SourceFormat::Vcd);
-        assert_eq!(read("\"logic-99\""), SourceFormat::Other("logic-99".into()));
     }
 
     #[test]
