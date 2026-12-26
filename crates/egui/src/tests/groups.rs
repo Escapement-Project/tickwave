@@ -258,7 +258,7 @@ fn an_aligned_rows_bars_and_grip_count_its_groups_alignment() {
     cap.under = |i| (500..520).contains(&(i % 1000));
     let (mut h, _gate) = shaped(cap.write(), true);
     let host = h.state_mut();
-    (host.flag, host.lanes) = (None, vec![UNDER, DIO0, DIO1, DIO2, DIO3]);
+    (host.flags, host.lanes) = (vec![], vec![UNDER, DIO0, DIO1, DIO2, DIO3]);
     let s = host.shape.as_mut().unwrap();
     s.set_groups(vec![
         ("first".into(), vec![UNDER, DIO0]),

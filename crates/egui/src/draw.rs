@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use egui::epaint::{CircleShape, PathShape, Tessellator};
-use egui::{Align2, Color32, Mesh, Pos2, Rect, Shape, Stroke, Ui, pos2};
+use egui::{Align2, Color32, Mesh, Pos2, Rangef, Rect, Shape, Stroke, Ui, pos2};
 use escapement_tickwave_view::axis::time_axis;
 use escapement_tickwave_view::columns::{
     DigitalColumns, Grid, State, line_fit, line_runs, line_values,
@@ -1462,6 +1462,7 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<Label> {
             painter.line_segment([rect.left_top(), rect.right_top()], hair);
         }
         let read = matches!(f.probed, Some((crate::probe::Row::Trace(j), _)) if j == i);
+        let mut name = None;
         if let Some(o) = l.overlaid_of(i) {
             overlay_key(f, o, rect, read, &painter, &mut labels);
             if !o.shared {
@@ -1469,6 +1470,8 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<Label> {
                 continue;
             }
         } else if f.named_traces && info.is_some() {
+            let half = painter.fonts_mut(|f| f.row_height(&p.labels)) / 2.0;
+            name = Some(Rangef::new(rect.center().y - half, rect.center().y + half));
             labels.push((
                 f.name(row.channel).to_owned(),
                 pos2(right, rect.center().y),
@@ -1489,17 +1492,16 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<Label> {
         // The top one's label under its rule, the bottom one's over it; one where they meet, on
         // the side that keeps it in the row.
         for (value, under) in mark_places(range, &m) {
-            let (text, align, nudge) = match under {
-                true => (texts.as_ref().map(|t| &t.0), Align2::RIGHT_TOP, 1.0),
-                false => (texts.as_ref().map(|t| &t.1), Align2::RIGHT_BOTTOM, -1.0),
-            };
             let y = row.y_at(value);
             painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], hair);
-            if let Some(text) = text {
+            let text = texts.as_ref().map(|t| if under { &t.0 } else { &t.1 });
+            let height = painter.fonts_mut(|f| f.row_height(&p.figures));
+            let top = if under { y + 1.0 } else { y - 1.0 - height };
+            if let (Some(text), Some(top)) = (text, clear_of(name, top, height, rect.y_range())) {
                 labels.push((
                     text.clone(),
-                    pos2(right, y + nudge),
-                    align,
+                    pos2(right, top),
+                    Align2::RIGHT_TOP,
                     p.figures.clone(),
                     p.ink_2,
                 ));
@@ -1522,6 +1524,20 @@ fn axes(ui: &Ui, f: &Frame, field: Rect) -> Vec<Label> {
         }
     }
     labels
+}
+
+/// The top of a label `height` tall, wanted at `top`, moved to the nearer side of the `name` it
+/// would cover in `row`; None where the row has no room for it there.
+fn clear_of(name: Option<Rangef>, top: f32, height: f32, row: Rangef) -> Option<f32> {
+    let Some(name) = name.filter(|n| top < n.max && top + height > n.min) else {
+        return Some(top);
+    };
+    let moved = if top + height / 2.0 < name.center() {
+        name.min - height
+    } else {
+        name.max
+    };
+    (row.min <= moved && moved + height <= row.max).then_some(moved)
 }
 
 /// A label for drawing last: its words, where and how it is anchored, its font and its colour.

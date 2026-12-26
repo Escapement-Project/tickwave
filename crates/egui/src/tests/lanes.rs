@@ -98,7 +98,7 @@ impl Pins {
 
 fn lanes_only(h: &mut Harness<'_, Host>) {
     let host = h.state_mut();
-    (host.trace, host.flag, host.lanes) = (None, None, vec![0, 1, 2, 3]);
+    (host.trace, host.flags, host.lanes) = (None, vec![], vec![0, 1, 2, 3]);
 }
 
 /// Lane `k`'s marks: its meshes' corners in the trace's colour at any opacity, as a run's band

@@ -404,10 +404,11 @@ frame waits on a query.
 - **The trace.** A pixel holding one sample reads that sample's value. One holding several reads
   the range it draws, "1.21 mA to 1.36 mA". Values carry the digits one code step supports, and
   a range whose ends read alike in them reads as one value. Over samples the instrument lost,
-  the reading is "unmeasured". A host can give a word with
-  `Graph::flag_word`, "under range" say. A reading over samples the `flag` channel is high at
-  then carries that word as a second line, and a range carries it where any of its samples is
-  flagged. Nothing in a recording says what a flag means, so without the word there is no line.
+  the reading is "unmeasured". A host can name a digital channel that flags some of a trace's
+  samples, with a word for them, "under range" say, in `Graph::flags`. A reading over samples that
+  channel is high at then carries the word as a second line, and a range carries it where any of its
+  samples is flagged. Each trace has a flag of its own. Nothing in a recording says what a flag
+  means, so without the word there is no line.
   The point read is marked on the trace at the pointer's x in `ink`: a dot on one value, a bar
   over a range. "Unmeasured" marks nothing.
 - **A lane.** The pulse under the pointer reads its level and width, then its period, duty,
