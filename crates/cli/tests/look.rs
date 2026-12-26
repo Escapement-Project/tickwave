@@ -941,6 +941,67 @@ fn odd_pulses_after_an_edge_lead_to_how_long_after() {
     assert_eq!(after(more), None, "beside the fewer of them");
 }
 
+/// Edges of a channel that switches all the time, those at `at` among them, and none other near those.
+fn switching(at: &[u64], end: u64) -> Vec<u64> {
+    let others = (0..)
+        .map(|k| 100_000 + 97_000 * k + 7919 * k % 31_000)
+        .take_while(|&t| t < end)
+        .filter(|&t| at.iter().all(|a| a.abs_diff(t) > 40_000));
+    let mut edges: Vec<u64> = others.chain(at.iter().copied()).collect();
+    edges.sort_unstable();
+    edges
+}
+
+/// A pulse on a line at rest is where it begins, however long it lasts: whose edge set it off lies there.
+#[test]
+fn what_sets_off_a_pulse_at_rest_is_named_however_long_it_lasts() {
+    for lasts in [300, 13_000, 30_000, 56_000] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut log, mut begin) = (Vec::new(), Vec::new());
+        for k in 0..12u64 {
+            log.extend(uart(TEXT, 1_000_000 + 9_000_000 * k, 8681));
+            let at = 8_200_000 + 9_000_000 * k + 12_347 * k;
+            log.extend([at, at + lasts]);
+            begin.push(at);
+        }
+        let sets_off: Vec<u64> = begin.iter().map(|t| t - 700).collect();
+        let pwm = switching(&sets_off, 110_000_000);
+        let file = dump(&dir, &[("LOG", true, log), ("PWM", false, pwm)]);
+        let told = answer(&[&file]);
+        let odd = &told["unlike"][0];
+        assert_eq!(odd["at"], json!(begin), "{lasts}");
+        assert_eq!(odd["no_nearer"], json!([]), "{lasts}");
+        let text = said(&[&file]);
+        let beside =
+            "All 12 lie within 700 ns of an edge of top.PWM, 700 ns after it at the median";
+        assert!(line(&text, beside).is_some(), "{text}");
+    }
+}
+
+/// What makes a burst unlike the rest may be anywhere in it: here a channel's edge ends it.
+#[test]
+fn what_ends_a_burst_early_is_not_said_to_be_nowhere_near() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut clock, mut ends, mut t) = (Vec::new(), Vec::new(), 1_000_000);
+    for k in 0..80u64 {
+        let edges = if k % 11 == 5 { 30 + 20 * (k / 11) } else { 200 };
+        clock.extend((0..edges).map(|e| t + 250 * e));
+        if edges < 200 {
+            ends.push(t + 250 * edges - 350);
+        }
+        t += 200_000;
+    }
+    let stop = switching(&ends, t);
+    let file = dump(&dir, &[("CLK", false, clock), ("STOP", false, stop)]);
+    let told = answer(&[&file]);
+    let odd = &told["unlike"][0];
+    assert_eq!(
+        (&odd["what"], &odd["alike"]),
+        (&json!("bursts"), &json!(73))
+    );
+    assert_eq!(odd["no_nearer"], json!([]));
+}
+
 /// Where a clock runs at two speeds, the answer leads to its periods. Not where it pauses, nor for a
 /// line that has several lengths and is no clock.
 #[test]

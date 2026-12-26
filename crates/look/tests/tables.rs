@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_look::{
-    Analog, Back, Beside, Channel, Class, Digital, Lengths, Look, Unseen, beside, look, swings,
+    Analog, Back, Beside, Channel, Class, Digital, Lengths, Look, Place, Unseen, beside, look,
+    swings,
 };
 use escapement_tickwave_view::{Cache, Recording};
 use serde_json::{Map, Value, json};
@@ -190,7 +191,12 @@ fn stretches_and_pauses() {
 
 fn unit(d: &Digital) -> Value {
     d.unit.as_ref().map_or(Value::Null, |u| {
-        json!({"ticks": u.ticks, "pulses": u.pulses, "odd": u.odd, "places": u.places, "at": u.at})
+        let at: Value = u.at.iter().map(|p| p.at).collect();
+        let sure: Value = u.at.iter().map(|p| p.sure).collect();
+        json!({
+            "ticks": u.ticks, "pulses": u.pulses, "odd": u.odd, "places": u.places, "at": at,
+            "sure": sure,
+        })
     })
 }
 
@@ -232,7 +238,11 @@ fn which_channel_follows_which() {
 #[test]
 fn beside_whose_edges() {
     check("beside", |test, rec| {
-        let places: Vec<i64> = list(&test["places"]).iter().map(int).collect();
+        let of = |key: &str, sure| {
+            let ticks = test[key].as_array().into_iter().flatten().map(int);
+            ticks.map(move |at| Place { at, sure }).collect::<Vec<_>>()
+        };
+        let places = [of("places", true), of("unsure", false)].concat();
         let all = 0..rec.length();
         let told = beside(rec, &[places], &all, &AtomicBool::new(false)).unwrap();
         let named = |answer: fn(&Digital) -> Value| each_digital(rec, answer);

@@ -7,9 +7,29 @@
       "expect": {"TX": {"ticks": 100, "pulses": 90, "odd": 0, "places": 0, "at": []}}
     },
     {
-      "name": "a spike in a bit makes three odd pulses in one place, where it begins; a cut bit makes another",
+      "name": "a spike in a burst's first bit makes three odd pulses in one place, where it begins; a cut bit after a rest makes another",
       "channels": {"TX": {"starts": "high", "from": 1000, "wave": [[10, 100, 100, 200, 300, 100, 400, 5000], 30, 8, 62, 5000, [10, 100, 100, 200, 300, 100, 400, 5000], 50, 5000]}},
-      "expect": {"TX": {"pulses": 124, "odd": 4, "places": 2, "at": [63030, 130150]}}
+      "expect": {"TX": {"pulses": 124, "odd": 4, "places": 2, "at": [63030, 130100], "sure": [false, true]}}
+    },
+    {
+      "name": "a pulse on a line at rest is where it begins, long or short, with a burst soon after it or soon before",
+      "channels": {"TX": {"starts": "high", "from": 1000, "wave": [[10, 100, 100, 200, 300, 100, 400, 5000], 8, 5000, [10, 100, 100, 200, 300, 100, 400, 5000], 350, 5000, [10, 100, 100, 200, 300, 100, 400, 5000], 8, 1050, [10, 100, 100, 200, 300, 100, 400, 5000], 100, 330, 8, 5000]}},
+      "expect": {"TX": {"pulses": 247, "odd": 6, "places": 4, "at": [63000, 130008, 197358, 260846], "sure": [true, true, true, true]}}
+    },
+    {
+      "name": "a spike inside a burst is where it begins, and so it is where the part before it is nearly whole bits",
+      "channels": {"TX": {"starts": "high", "from": 1000, "wave": [[10, 100, 100, 200, 300, 100, 400, 5000], 100, 230, 8, 62, 200, 5000, [10, 100, 100, 200, 300, 100, 400, 5000], 100, 215, 8, 77, 200, 5000]}},
+      "expect": {"TX": {"pulses": 130, "odd": 5, "places": 2, "at": [63330, 130915], "sure": [true, true]}}
+    },
+    {
+      "name": "a bounce on a line at rest, whose first three parts come to nearly nothing",
+      "channels": {"TX": {"starts": "high", "from": 1000, "wave": [[10, 100, 100, 200, 300, 100, 400, 5000], [10, 100, 100, 200, 300, 100, 400, 5000], 3, 3, 3, 6, 3, 5000]}},
+      "expect": {"TX": {"pulses": 125, "odd": 5, "places": 1, "at": [125000], "sure": [true]}}
+    },
+    {
+      "name": "an edge late, a last bit long, a spike up to where a bit could end, and a pulse whole bits before a burst's second edge: none is sure",
+      "channels": {"TX": {"starts": "high", "from": 1000, "wave": [[10, 100, 100, 200, 300, 100, 400, 5000], 100, 130, 170, 200, 5000, [10, 100, 100, 200, 300, 100, 400, 5000], 100, 140, 5000, [10, 100, 100, 200, 300, 100, 400, 5000], 100, 23, 77, 200, 5000, [10, 100, 100, 200, 300, 100, 400, 5000], 150, 250, [10, 100, 100, 200, 300, 100, 400, 5000]]}},
+      "expect": {"TX": {"pulses": 312, "odd": 7, "places": 4, "at": [63230, 130700, 197940, 265240], "sure": [false, false, false, false]}}
     },
     {
       "name": "a clock at a whole, a half, a third and a quarter of its speed, one after another",

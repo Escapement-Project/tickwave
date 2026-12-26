@@ -681,7 +681,7 @@ pub fn drain(recording: escapement_tickwave_format::model::Recording) {
 /// What `look` tells of a recording, and whose edges lie beside each channel's first lengths and its
 /// odd pulses.
 pub fn look_at(file: std::sync::Arc<[u8]>) {
-    use escapement_tickwave_look::{Channel, beside, look};
+    use escapement_tickwave_look::{Channel, Place, beside, look};
     use escapement_tickwave_view::{Cache, Recording};
     let Ok(rec) = Recording::open(std::sync::Arc::new(file), Cache::new(1 << 20)) else {
         return;
@@ -693,11 +693,15 @@ pub fn look_at(file: std::sync::Arc<[u8]>) {
     let places = |c: &Channel| match c {
         Channel::Digital(d) => {
             let odd = d.unit.iter().flat_map(|u| u.at.iter().copied());
-            odd.chain(d.all.iter().map(|c| c.first)).collect()
+            let first = |c: &escapement_tickwave_look::Class| Place {
+                at: c.first,
+                sure: true,
+            };
+            odd.chain(d.all.iter().map(first)).collect()
         }
         _ => Vec::new(),
     };
-    let sets: Vec<Vec<i64>> = told.channels.iter().take(16).map(places).collect();
+    let sets: Vec<Vec<Place>> = told.channels.iter().take(16).map(places).collect();
     let _ = beside(&rec, &sets, &span, &cancel);
 }
 
