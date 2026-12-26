@@ -269,16 +269,7 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
         recording_id,
     } = op
     {
-        if !text.trim().is_empty() {
-            return Err(Error(
-                "start makes a new file, and this one is not empty".into(),
-            ));
-        }
-        let mut doc = DocumentMut::new();
-        doc.insert("format", FORMAT.into());
-        doc.insert("recording", recording.as_str().into());
-        doc.insert("recording_id", recording_id.as_str().into());
-        return Ok(doc.to_string());
+        return start(text, recording, recording_id);
     }
     let parsed = Document::parse(text).map_err(|e| Error(e.to_string()))?;
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
@@ -440,6 +431,20 @@ fn rendered(
         region.push_str(eol);
     }
     region + &newlines(body.to_owned(), eol)
+}
+
+/// `Op::Start`: a new file, where `text` is none yet.
+fn start(text: &str, recording: &str, recording_id: &str) -> Result<String, Error> {
+    if !text.trim().is_empty() {
+        return Err(Error(
+            "start makes a new file, and this one is not empty".into(),
+        ));
+    }
+    let mut doc = DocumentMut::new();
+    doc.insert("format", FORMAT.into());
+    doc.insert("recording", recording.into());
+    doc.insert("recording_id", recording_id.into());
+    Ok(doc.to_string())
 }
 
 /// `Op::Include`: one insertion into `text`, whose TOML is `parsed`.
