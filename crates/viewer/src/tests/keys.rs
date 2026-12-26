@@ -17,7 +17,7 @@ use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
 use super::*;
-use crate::keys::{ANYWHERE, APP, SEARCH, TIME};
+use crate::keys::{ANYWHERE, APP, HELP, SEARCH, TIME};
 
 /// The app with one place's keys to try, the focus there.
 struct Scene {
@@ -155,8 +155,8 @@ impl Scene {
         for shape in &out.shapes {
             painted(&shape.shape, &mut seen);
         }
-        let asked = |v: &egui::ViewportOutput| format!("{:?}", v.commands);
-        seen.extend(out.viewport_output.values().map(asked));
+        let asked = out.viewport_output.values().flat_map(|v| &v.commands);
+        seen.extend(asked.map(|c| format!("asked {c:?}")));
         if let Some(capture) = &self.app.capture {
             seen.push(format!("{:?} {:?}", capture.window(), capture.placed()));
         }
@@ -404,6 +404,14 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.click(a(Role::Button, "A  "));
             scene
         }
+        // Its page, not at its start nor its end.
+        HELP => {
+            let mut scene = swd();
+            scene.send(event(crate::keys::EVERY));
+            scene.still();
+            scene.press_key(Key::PageDown);
+            scene
+        }
         SEARCH => {
             let mut scene = swd();
             scene.click(a(Role::Button, "Annotations"));
@@ -438,7 +446,7 @@ fn wrong<T: Sync>(all: &[T], test: impl Fn(&T) -> Option<String> + Sync) -> Vec<
 fn idle(scene: &mut Scene, keys: &Keys, press: Press) -> Option<String> {
     let before = scene.still();
     // What closes the window says so in the press's frame alone.
-    let closes = scene.frame(vec![event(press)]).contains("Close");
+    let closes = scene.frame(vec![event(press)]).contains("asked Close");
     (!closes && scene.still() == before).then(|| {
         format!(
             "{press:?} at {:?} did nothing, which the table says does this: {}",

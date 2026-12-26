@@ -1,4 +1,4 @@
-//! File and View: what each offers, by the pointer and by the keys, and what it says of an entry
+//! File, View and Help: what each offers, by the pointer and by the keys, and what it says of an entry
 //! that is off.
 
 use egui::accesskit::Role;
@@ -143,7 +143,8 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Day",
         "Night",
     ];
-    // How many of each are off.
+    let help = ["Keys F1", "The documentation", "About tickwave"];
+    // How many of File's and of View's are off.
     let of = [
         (app(None), [10, 4], "nothing"),
         (recording, [4, 0], "a recording"),
@@ -151,7 +152,12 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         (merge, [5, 0], "a merge"),
     ];
     for (mut app, off, what) in of {
-        for ((menu, words), off) in [("File", &file[..]), ("View", &view[..])].iter().zip(off) {
+        let menus = [
+            ("File", &file[..]),
+            ("View", &view[..]),
+            ("Help", &help[..]),
+        ];
+        for ((menu, words), off) in menus.iter().zip([off[0], off[1], 0]) {
             let entries = entries(&mut app, &ctx, menu);
             assert_eq!(&labels(&entries), words, "{menu} with {what} open");
             let unsaid: Vec<&str> = (entries.iter())
@@ -193,7 +199,9 @@ fn the_menus_are_worked_from_the_keys() {
     assert_eq!(focused(&nodes), "View");
     find(&nodes, "Zoom in");
     assert!(!labels(&nodes).contains(&"Open a folder…"), "File is shut");
+    assert_eq!(focused(&keys(vec![plain(Key::ArrowRight)])), "Help");
     assert_eq!(focused(&keys(vec![plain(Key::ArrowRight)])), "File");
+    assert_eq!(focused(&keys(vec![plain(Key::ArrowLeft)])), "Help");
     assert_eq!(focused(&keys(vec![plain(Key::ArrowLeft)])), "View");
     let nodes = keys(vec![plain(Key::Escape)]);
     assert!(!labels(&nodes).contains(&"Zoom in ↑"), "shut");
@@ -413,4 +421,104 @@ fn closing_goes_the_windows_own_way() {
     let out = frame(&mut app, &ctx, vec![key(Key::W, CTRL)], false, None);
     assert!(commands(out).contains(&egui::ViewportCommand::Close));
     assert_eq!(app.address.as_ref().unwrap().recording, "some words");
+}
+
+/// F1, or Help's Keys, opens every key by place, with what each does, over what is there, and shuts
+/// it: the focus goes to it, and back where it was. A dialog open keeps it shut.
+#[test]
+fn every_key_is_listed_by_place() {
+    let ctx = desktop_context();
+    let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
+    let f1 = || vec![tapped(Key::F1, Modifiers::NONE)];
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    let plot = find(&nodes, "Plot.").rect;
+    after(&mut app, &ctx, WIDE, crate::testing::click(plot.center()));
+    let open = after(&mut app, &ctx, WIDE, f1());
+    assert_eq!(focused(&open), "Every key");
+    assert_eq!(find(&open, "Plot.").rect, plot, "nothing moves");
+    let said: Vec<&str> = open.iter().map(|n| &*n.value).collect();
+    for words in ["Anywhere", "Ctrl+O", "open files", "The plot", "← →"] {
+        assert!(said.contains(&words), "{words} in {said:?}");
+    }
+    let shut = after(&mut app, &ctx, WIDE, f1());
+    assert!(!labels(&shut).contains(&"Every key"));
+    assert!(focused(&shut).starts_with("Plot."), "{}", focused(&shut));
+    let open = after(&mut app, &ctx, WIDE, f1());
+    let cross = find(&open, "Close window").rect.center();
+    let shut = after(&mut app, &ctx, WIDE, crate::testing::click(cross));
+    assert!(!labels(&shut).contains(&"Every key"));
+
+    let all = |app: &mut App, size: egui::Vec2| {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut events = f1();
+        for _ in 0..60 {
+            let nodes = after(app, &ctx, size, events);
+            let window = find(&nodes, "Every key").rect;
+            assert!(window.right() <= size.x && window.bottom() <= size.y);
+            let shown = nodes.iter().filter(|n| window.contains_rect(n.rect));
+            seen.extend(shown.map(|n| n.value.clone()));
+            events = vec![tapped(Key::PageDown, Modifiers::NONE)];
+        }
+        seen
+    };
+    let seen = all(&mut app, LEAST);
+    for line in (crate::keys::APP.0.iter()).chain(crate::keys::VIEWS.0) {
+        assert!(seen.contains(line.does), "{:?} in {seen:?}", line.does);
+        assert!(seen.contains(line.place.0) && seen.contains(&line.text(&ctx)));
+    }
+    let escape = vec![tapped(Key::Escape, Modifiers::NONE)];
+    let shut = after(&mut app, &ctx, LEAST, escape);
+    assert!(!labels(&shut).contains(&"Every key"));
+
+    after(&mut app, &ctx, WIDE, vec![vec![key(Key::L, CTRL)]]);
+    let asked = after(&mut app, &ctx, WIDE, f1());
+    assert!(!labels(&asked).contains(&"Every key"));
+}
+
+/// About says the version and shows each licence of what is in the program: the crates', which a
+/// program from source hasn't, and the fonts'. Keys in its place, and About again shuts it.
+#[test]
+fn about_shows_the_version_and_the_licences() {
+    let ctx = desktop_context();
+    let mut app = app(None);
+    let said = |nodes: &[Node], words: &str| nodes.iter().any(|n| n.value.contains(words));
+    from_menu(&mut app, &ctx, "Help", "About tickwave");
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    assert!(said(&nodes, concat!("Version ", env!("CARGO_PKG_VERSION"))));
+    assert!(said(&nodes, "isn't beside this program"));
+    let licence = nodes.iter().find(|n| n.role == Role::ComboBox).unwrap();
+    after(
+        &mut app,
+        &ctx,
+        WIDE,
+        crate::testing::click(licence.rect.center()),
+    );
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    let font = find(&nodes, "Hanken Grotesk").rect.center();
+    let nodes = after(&mut app, &ctx, WIDE, crate::testing::click(font));
+    assert!(said(&nodes, "Copyright") && said(&nodes, "Hanken"));
+    let nodes = after(&mut app, &ctx, WIDE, vec![tapped(Key::F1, Modifiers::NONE)]);
+    find(&nodes, "Every key");
+    assert!(!labels(&nodes).contains(&"The licence"));
+    from_menu(&mut app, &ctx, "Help", "About tickwave");
+    from_menu(&mut app, &ctx, "Help", "About tickwave");
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    assert!(!labels(&nodes).contains(&"The licence"));
+}
+
+/// The documentation opens in the reader's browser.
+#[test]
+fn the_documentation_opens_in_the_browser() {
+    let ctx = desktop_context();
+    let mut app = app(None);
+    let nodes = after(&mut app, &ctx, SIZE, vec![alt(Key::H)]);
+    let at = find(&nodes, "The documentation").rect.center();
+    let mut asked = Vec::new();
+    for events in crate::testing::click(at) {
+        let out = frame(&mut app, &ctx, events, false, None);
+        asked.extend(out.platform_output.commands.clone());
+        out.drop_without_applying_deltas();
+    }
+    let page = egui::OpenUrl::new_tab(crate::help::DOCUMENTATION);
+    assert_eq!(asked, [egui::OutputCommand::OpenUrl(page)]);
 }

@@ -16,6 +16,7 @@ mod facts;
 mod figures;
 mod files;
 mod folders;
+mod help;
 mod http;
 mod keys;
 mod lines;
@@ -63,6 +64,7 @@ use escapement_tickwave_import::repair;
 use escapement_tickwave_viewing::Places;
 use explain::Failure;
 use files::{Added, Set, Shown, Taken};
+use help::{Help, Page};
 use http::Http;
 use keys::VIEWS;
 use menus::{Menus, Pressed};
@@ -363,6 +365,7 @@ struct App {
     /// The reader chose to close without saving: the next close goes through.
     closing: bool,
     menus: Menus,
+    help: Help,
     /// What a program asking what the viewer shows is told, and the reader of it.
     asking: Asking,
     #[cfg(feature = "figures")]
@@ -408,6 +411,7 @@ impl App {
             leaving: None,
             closing: false,
             menus: Menus::default(),
+            help: Help::default(),
             asking: Asking::default(),
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
@@ -1580,7 +1584,7 @@ impl App {
         addressed
     }
 
-    /// Opens another window or closes this one, as `pressed` has it.
+    /// Opens another window, closes this one, or opens or shuts Help's, as `pressed` has it.
     fn window_asked(&mut self, ctx: &Context, pressed: &Pressed) {
         if pressed.new_window
             && let Err(why) = new_window()
@@ -1589,6 +1593,11 @@ impl App {
         }
         if pressed.close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if let Some(page) = pressed.help
+            && ctx.memory(|m| m.top_modal_layer().is_none())
+        {
+            self.help.toggle(ctx, page);
         }
     }
 
@@ -1831,6 +1840,7 @@ impl eframe::App for App {
             save: key(keys::SAVE),
             new_window: key(keys::NEW),
             close: key(keys::CLOSE),
+            help: key(keys::EVERY).then_some(Page::Keys),
             ..Pressed::default()
         };
         let now = ui.input(|i| i.time);
@@ -1947,6 +1957,7 @@ impl eframe::App for App {
                     });
                 }
             });
+        self.help.show(&ctx);
         desktop::focus_ring(&ctx);
         if self.saving.is_none()
             && self.dialog.is_none()
@@ -2086,6 +2097,7 @@ mod tests {
             leaving: None,
             closing: false,
             menus: Menus::default(),
+            help: Help::default(),
             asking: Asking::default(),
             #[cfg(feature = "figures")]
             figures: None,

@@ -1,7 +1,8 @@
-//! File and View, at the start of the toolbar's row.
+//! File, View and Help, at the start of the toolbar's row.
 
 use eframe::egui::{
-    self, Button, Checkbox, Context, Frame, Id, Key, Popup, RadioButton, Response, Ui, Widget,
+    self, Button, Checkbox, Context, Frame, Id, Key, OpenUrl, Popup, RadioButton, Response, Ui,
+    Widget,
 };
 use escapement_tickwave_desktop::{FaceChoice, KeptFace};
 use escapement_tickwave_egui::keys::Press;
@@ -10,12 +11,13 @@ use escapement_tickwave_egui::panel::menu_item;
 use crate::annotation_edit::Elsewhere;
 use crate::capture::{Capture, MERGE_UNEDITED, VIEW};
 use crate::files::{CAPTURE_SIDECAR, Shown};
+use crate::help::{DOCUMENTATION, Page};
 use crate::keys::{self, APP};
 use crate::picture::Picture;
 use crate::row::group;
 
 /// Each menu, and the letter that opens it with Alt.
-const MENUS: [(&str, Key); 2] = [("File", Key::F), ("View", Key::V)];
+const MENUS: [(&str, Key); 3] = [("File", Key::F), ("View", Key::V), ("Help", Key::H)];
 
 /// What Add a recording… does.
 const ADD: &str = "Add a capture or recording to merge with this one";
@@ -43,6 +45,8 @@ pub(crate) struct Pressed {
     pub(crate) save_to: Option<Elsewhere>,
     pub(crate) new_window: bool,
     pub(crate) close: bool,
+    /// The page of Help's window to open, or to shut.
+    pub(crate) help: Option<Page>,
     pub(crate) repair: bool,
     /// Stop, while an address opens, or Cancel, while a capture converts.
     pub(crate) stop: bool,
@@ -112,7 +116,8 @@ impl Menus {
                     .min_scrolled_height(most)
                     .show(ui, |ui| match k {
                         0 => file(ui, &mut on, button.id, pressed),
-                        _ => view(ui, &mut on),
+                        1 => view(ui, &mut on),
+                        _ => help(ui, pressed),
                     });
             });
             if shown.is_some() {
@@ -293,5 +298,19 @@ fn view(ui: &mut Ui, on: &mut On<'_>) {
         if told(ui, RadioButton::new(choice == worn, words), None, None) {
             on.face.choose(choice);
         }
+    }
+}
+
+fn help(ui: &mut Ui, pressed: &mut Pressed) {
+    if entry(ui, "Keys", Some(keys::EVERY), None, None) {
+        pressed.help = Some(Page::Keys);
+    }
+    let says = format!("Opens {DOCUMENTATION} in your browser");
+    if entry(ui, "The documentation", None, Some(&says), None) {
+        ui.ctx().open_url(OpenUrl::new_tab(DOCUMENTATION));
+    }
+    ui.separator();
+    if entry(ui, "About tickwave", None, None, None) {
+        pressed.help = Some(Page::About);
     }
 }

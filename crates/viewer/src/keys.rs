@@ -9,6 +9,7 @@ use escapement_tickwave_egui::keys::{Keys, Press, Table};
 pub const ANYWHERE: Place = Place("Anywhere");
 /// Where a cursor's time, or the limit of the pairs, is typed.
 pub const TIME: Place = Place("A time you're typing");
+pub const HELP: Place = Place("The Keys and About windows");
 /// Where an annotation is looked for, or its ID given.
 pub const SEARCH: Place = Place("The annotations' search box");
 
@@ -19,6 +20,8 @@ pub const SAVE: Press = Press::Command(Key::S);
 pub const NEW: Press = Press::Command(Key::N);
 /// Taken before a text field reads it, where it would drop a word.
 pub const CLOSE: Press = Press::Command(Key::W);
+/// The Keys window's.
+pub const EVERY: Press = Press::Key(Key::F1);
 /// Taken after the views have had their pick: a plot, a scale or a list with the focus has its own.
 pub const WHOLE: Press = Press::Key(Key::Home);
 
@@ -50,8 +53,13 @@ pub static APP: Table = Table(&[
     },
     Keys {
         place: ANYWHERE,
-        presses: &[Press::Alt(Key::F), Press::Alt(Key::V)],
-        does: "open the File or the View menu",
+        presses: &[Press::Alt(Key::F), Press::Alt(Key::V), Press::Alt(Key::H)],
+        does: "open the File, the View or the Help menu",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &[EVERY],
+        does: "list every key",
     },
     Keys {
         place: ANYWHERE,
@@ -81,7 +89,7 @@ pub static APP: Table = Table(&[
     Keys {
         place: MENU,
         presses: &[Press::Key(Key::ArrowLeft), Press::Key(Key::ArrowRight)],
-        does: "from File or View, go to the menu beside it",
+        does: "from File, View or Help, go to the menu beside it",
     },
     Keys {
         place: TIME,
@@ -92,6 +100,23 @@ pub static APP: Table = Table(&[
         place: TIME,
         presses: &[Press::Key(Key::Escape)],
         does: "leave it as it was",
+    },
+    Keys {
+        place: HELP,
+        presses: &[
+            Press::Key(Key::ArrowUp),
+            Press::Key(Key::ArrowDown),
+            Press::Key(Key::PageUp),
+            Press::Key(Key::PageDown),
+            Press::Key(Key::Home),
+            Press::Key(Key::End),
+        ],
+        does: "scroll it a line, a page, to its start or end",
+    },
+    Keys {
+        place: HELP,
+        presses: &[Press::Key(Key::Escape)],
+        does: "close it",
     },
     Keys {
         place: SEARCH,
