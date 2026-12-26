@@ -1,7 +1,7 @@
 //! `tickwave`: convert captures into tickwave's recording format and recordings into other tools',
-//! describe a recording, check one against its source, repair one cut off before its end, re-cut
-//! one into full-size blocks, run protocol decoders over one, open one in a viewer, and say what the
-//! viewers open show.
+//! describe a recording, say what its channels do, check one against its source, repair one cut off
+//! before its end, re-cut one into full-size blocks, run protocol decoders over one, open one in a
+//! viewer, and say what the viewers open show.
 
 mod annotations;
 mod bundle;
@@ -14,6 +14,7 @@ mod export;
 mod info;
 mod input;
 mod interrupt;
+mod look;
 mod merge;
 mod open;
 mod output;
@@ -63,6 +64,7 @@ Examples:
   tickwave convert sigrok capture.sr -o capture.tickwave
   tickwave convert saleae export --channel digital_0=CLK -o export.tickwave
   tickwave info capture.sr
+  tickwave look capture.sr
   tickwave verify capture.tickwave --against capture.sr
   tickwave merge capture.tickwave dump.tickwave -o both.tickwave
   tickwave bundle capture.tickwave --sidecar notes.toml -o shared.tickwave
@@ -120,6 +122,19 @@ enum Command {
         #[arg(long)]
         drift: bool,
     },
+    /// Say what each channel of a recording does, and what stands out.
+    ///
+    /// For a first look at a recording nothing is known of: each channel's edges, how long its
+    /// pulses last and its bursts, or an analog one's levels; which channel follows which; what is
+    /// unlike the rest, and whose edges it lies beside; the protocols the lines carry, each with the
+    /// command that decodes it; and what it didn't look at.
+    ///
+    /// Every time it prints can be given to --window as it stands. What it can't tell, it leaves
+    /// out: a recording in which nothing stands out can have a fault still.
+    ///
+    /// Exits with status 5 where a CHANNEL isn't there, saying which there are. Any other problem
+    /// exits with status 1.
+    Look(LookArgs),
     /// Check a recording against its source, or on its own.
     ///
     /// It compares the recording with the source it was converted from, edge by edge and sample by
@@ -290,6 +305,24 @@ enum Command {
     /// recording open in it; and 4 that this program may not look, as in a sandbox, which doesn't
     /// say that none is open. Any other problem exits with status 1.
     Viewing(ViewingArgs),
+}
+
+#[derive(Args)]
+struct LookArgs {
+    /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
+    /// Saleae export. A capture is converted in memory, and nothing is written.
+    recording: PathBuf,
+    /// Only these channels, each by its whole name, with all their bursts and all the lengths of
+    /// their pulses in place of the first few.
+    #[arg(value_name = "CHANNEL")]
+    channels: Vec<String>,
+    /// The window to look at, as START..END: both ends whole numbers of the recording's ticks or both
+    /// decimals with a unit, such as 8ms..27ms. Without it, the whole recording.
+    #[arg(long, value_name = "START..END", value_parser = parse_window)]
+    window: Option<(String, String)>,
+    /// Print it as one JSON object, its times in the recording's ticks.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -1150,6 +1183,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
     match command {
         Command::Convert { from } => convert::run(from),
         Command::Info { file, json, drift } => info::run(&file, json, drift),
+        Command::Look(args) => look::run(&args),
         Command::Verify { file, against } => verify::verify_file(&file, &against, max),
         Command::Merge(args) => merge::run(args),
         Command::Bundle {
@@ -1253,7 +1287,7 @@ mod tests {
             .to_string();
         let long: Vec<&str> = page.lines().filter(|l| l.chars().count() > 80).collect();
         assert!(long.is_empty(), "{long:#?}");
-        assert!(page.lines().count() <= 50, "{page}");
+        assert!(page.lines().count() <= 52, "{page}");
         let mut shown: Vec<String> = Vec::new();
         for line in page.lines().filter_map(|l| l.strip_prefix("  tickwave ")) {
             let args = std::iter::once("tickwave").chain(line.split_whitespace());
