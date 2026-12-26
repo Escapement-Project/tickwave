@@ -1629,6 +1629,7 @@ dependencies = [
  "serde",
  "serde_json",
  "signal-hook",
+ "strsim",
  "tempfile",
  "tokio",
  "tokio-tungstenite",

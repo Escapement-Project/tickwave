@@ -8,12 +8,14 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_format::annotations::{self, Included};
+use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::Capture;
 use tracing::warn;
 
-use crate::input::needs_recording;
-use crate::{TARGET, record};
+use crate::input::{Data, needs_recording};
+use crate::words::there_are;
+use crate::{Exit, NOT_THERE, NOT_TOLD, TARGET, record};
 
 /// A sidecar's files: the hand-written TOML file's name and text, then each file it includes.
 pub type SidecarFiles = Vec<(String, String)>;
@@ -76,6 +78,93 @@ pub fn say_later_merged(recording: &Path, bundled: bool, files: &BTreeMap<String
     };
     say_later(&name, &[(hand.to_owned(), files[hand].clone())]);
 }
+
+/// Where a note of a sidecar is: from `start` to `end`, or one place where it has no end.
+#[derive(Clone, Copy, Debug)]
+pub struct Note {
+    pub start: i64,
+    pub end: Option<i64>,
+}
+
+impl Note {
+    pub fn of(notes: &annotations::Checked, id: &str) -> Option<Self> {
+        let note = notes.annotations.iter().find(|a| a.id == id)?;
+        Some(Self {
+            start: note.start,
+            end: note.end,
+        })
+    }
+}
+
+/// The notes of the recording at `path`, and the name of the sidecar they're from: the one `given`,
+/// with its files, or else the one it bundles. None where it bundles none.
+pub fn notes_of(
+    path: &Path,
+    file: &mut Data,
+    footer: &Footer,
+    given: Option<(&Path, &SidecarFiles)>,
+) -> Result<Option<(PathBuf, annotations::Checked)>> {
+    let (name, checked) = match given {
+        Some((name, files)) => (name.to_owned(), resolve_files(&footer.header, path, files)),
+        None => match record::bundled(path, file, footer)? {
+            Some((name, files)) => (name, resolve_bundled(&footer.header, &files)),
+            None => return Ok(None),
+        },
+    };
+    let checked = reported(&name, checked)?;
+    Ok(Some((name, checked)))
+}
+
+/// The note that `@id` names, one of `notes_of`'s.
+pub fn note(
+    path: &Path,
+    file: &mut Data,
+    footer: &Footer,
+    given: Option<(&Path, &SidecarFiles)>,
+    id: &str,
+) -> Result<Note> {
+    if let Some((sidecar, notes)) = notes_of(path, file, footer, given)? {
+        return note_in(&sidecar, &notes, id);
+    }
+    eprintln!(
+        "Error: {}: no note {id:?}; the recording bundles no sidecar and has none beside it. Name one \
+         with --sidecar <FILE>",
+        path.display()
+    );
+    Err(Exit(NOT_THERE).into())
+}
+
+fn note_in(sidecar: &Path, notes: &annotations::Checked, id: &str) -> Result<Note> {
+    if let Some(note) = Note::of(notes, id) {
+        return Ok(note);
+    }
+    let sidecar = sidecar.display();
+    if let Some((_, item)) = notes.pending.iter().find(|(_, p)| p.id == id) {
+        eprintln!(
+            "Error: {sidecar}: {id:?} names a decoded item, {}, and only a decode finds where that \
+             is. Give its times instead",
+            item.citation
+        );
+        return Err(Exit(NOT_TOLD).into());
+    }
+    let ids: Vec<&str> = notes.annotations.iter().map(|a| &*a.id).collect();
+    let mut near: Vec<(f64, &str)> = (ids.iter())
+        .map(|has| (strsim::jaro_winkler(id, has), *has))
+        .filter(|(alike, _)| *alike > ALIKE)
+        .collect();
+    near.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let near: Vec<&str> = near.iter().take(3).map(|(_, id)| *id).collect();
+    let has = match (&ids[..], &near[..]) {
+        ([], _) => "it has none".to_owned(),
+        (_, []) => format!("it has {}", there_are(&ids)),
+        (_, near) => format!("the nearest are {near:?}"),
+    };
+    eprintln!("Error: {sidecar}: no note {id:?}; {has}");
+    Err(Exit(NOT_THERE).into())
+}
+
+/// How alike two ids are, from 0 to 1, for one to be offered for the other.
+const ALIKE: f64 = 0.7;
 
 /// Reads a sidecar and checks it against the recording whose header is `header`. Says what a later
 /// version's holds that this one leaves out, prints every problem, and fails if there is any.

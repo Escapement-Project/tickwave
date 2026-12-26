@@ -37,6 +37,7 @@ want a quick picture of what's on your screen, the viewer [saves one](viewer.md#
 | Option | What it draws |
 |---|---|
 | `--window 377ms..378ms` | that stretch. Both ends need a unit. Without one they're ticks, the recording's own unit of time |
+| `--at 377ms --around -1us..2us` | from 1 us before that time to 2 us after it |
 | `--annotation the-first-read` | the note with that id, its label over it, and the notes inside its stretch |
 | `--annotation swd/transfer/377095057` | an item that a decoder found, by its [citation](viewer.md#citing-a-decoded-item), which the viewer's panel gives you to copy |
 | neither | what the viewer would open at. That's the whole recording, unless whoever made it chose a part |
