@@ -34,6 +34,19 @@ pub fn check<'a>(output: &Path, inputs: impl IntoIterator<Item = &'a Path>) -> R
     escapement_tickwave_files::check(output).with_context(|| writing(output))
 }
 
+/// `check` for a command that writes to standard output without -o, which it says of a stream.
+pub fn check_or_standard<'a>(
+    output: &Path,
+    inputs: impl IntoIterator<Item = &'a Path>,
+) -> Result<()> {
+    check(output, inputs).map_err(|e| match e.downcast_ref::<std::io::Error>() {
+        Some(io) if io.kind() == std::io::ErrorKind::InvalidInput => {
+            anyhow!("{e:#}. Leave out -o to write to standard output")
+        }
+        _ => e,
+    })
+}
+
 fn writing(path: &Path) -> String {
     format!("writing {}", path.display())
 }

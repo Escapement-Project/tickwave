@@ -1,0 +1,123 @@
+{
+  "about": "Which channel follows which. Expected: every such statement.",
+  "tests": [
+    {
+      "name": "data that changes 4 to 8 ticks after a clock's falls",
+      "channels": {
+        "CLK": {"from": 1000, "wave": [[12, [25, 100, 100], 100, {"any": [900, 9000]}]]},
+        "DATA": {"after": "CLK", "edges": "falls", "by": [4, 8], "one_in": 3}
+      },
+      "expect": [{"channel": "DATA", "leader": "CLK", "picks_up": null, "after": [{"edges": "falls", "share": 1, "lag": [4, 8]}]}]
+    },
+    {
+      "name": "a clock in bursts and its buffered copy: the copy follows, not the clock",
+      "channels": {
+        "BUF": {"from": 1012, "wave": [[12, [20, 100, 100], 100, {"any": [5000, 5000]}]]},
+        "CLK": {"from": 1000, "wave": [[12, [20, 100, 100], 100, {"any": [5000, 5000]}]]}
+      },
+      "expect": [{"channel": "BUF", "leader": "CLK", "after": [{"edges": "rises", "lag": [12, 12]}, {"edges": "falls", "lag": [12, 12]}]}]
+    },
+    {
+      "name": "a loose lead beside a clock: short pulses of many lengths after its rises",
+      "channels": {
+        "CLK": {"from": 1000, "wave": [[12, [33, 124, 126], 124, {"any": [900, 9000]}]]},
+        "NC": {"after": "CLK", "edges": "rises", "by": [2, 8], "one_in": 3, "lasts": [6, 18]}
+      },
+      "expect": [{"channel": "NC", "leader": "CLK", "picks_up": [6, 18], "after": [{"edges": "rises", "share": 1, "lag": [2, 8]}]}]
+    },
+    {
+      "name": "a strobe of one length after a clock's rises: something drives it, and it has two lags",
+      "channels": {
+        "CLK": {"from": 1000, "wave": [[12, [33, 124, 126], 124, {"any": [900, 9000]}]]},
+        "STB": {"after": "CLK", "edges": "rises", "by": [2, 8], "one_in": 3, "lasts": [30, 30]}
+      },
+      "expect": [{"channel": "STB", "leader": "CLK", "picks_up": null, "after": [{"edges": "rises", "share": 0.5, "lag": [32, 38]}, {"edges": "rises", "share": 0.5, "lag": [2, 8]}]}]
+    },
+    {
+      "name": "two clocks of one rate that never pause: nothing tells whether they have to do with each other",
+      "channels": {
+        "A": {"from": 1000, "wave": [[400, 100, 100]]},
+        "B": {"from": 1020, "wave": [[400, 100, 100]]}
+      },
+      "expect": []
+    },
+    {
+      "name": "two clocks of one rate that pause at times of their own",
+      "channels": {
+        "A": {"from": 1000, "wave": [[40, [20, 100, 100], 100, {"any": [900, 9000]}]]},
+        "B": {"from": 1020, "wave": [[40, [20, 100, 100], 100, {"any": [900, 9000]}]]}
+      },
+      "expect": []
+    },
+    {
+      "name": "a UART whose bits keep step with a clock that never pauses, as two outputs of one chip may",
+      "channels": {
+        "CLK": {"from": 1000, "wave": [[900, 100, 100]]},
+        "TX": {"from": 1030, "wave": [[20, 800, 1600, 800, 800, 2400, 1600, 800, 24000]]}
+      },
+      "expect": []
+    },
+    {
+      "name": "a UART in step with a PWM whose duty jumps back now and then: a longer pulse is no pause",
+      "channels": {
+        "PWM": {"from": 1000, "wave": [[60, 40, 160, 60, 140, 80, 120, 100, 100, 120, 80, 140, 60, 160, 40]]},
+        "TX": {"from": 1030, "wave": [[20, 800, 1600, 800, 800, 2400, 1600, 800, 24000]]}
+      },
+      "expect": []
+    },
+    {
+      "name": "two lines of data at one rate, each its own",
+      "channels": {
+        "A": {"from": 1000, "wave": [[400, {"any": [1, 5]}, 100]]},
+        "B": {"from": 1020, "wave": [[400, {"any": [100, 500]}, 100]]}
+      },
+      "expect": []
+    },
+    {
+      "name": "half of the edges follow, and the others come when they like",
+      "channels": {
+        "CLK": {"from": 1000, "wave": [[12, [33, 500, 500], 500, {"any": [2000, 9000]}]]},
+        "X": {"after": "CLK", "edges": "falls", "by": [4, 8], "one_in": 3, "lasts": [600, 900]}
+      },
+      "expect": []
+    },
+    {
+      "name": "a dozen edges are too few",
+      "channels": {
+        "CLK": {"from": 1000, "wave": [[12, [5, 100, 100], 100, 900]]},
+        "DATA": {"from": 1104, "wave": [[11, 2000]]}
+      },
+      "expect": []
+    },
+    {
+      "name": "one edge in 32 comes at another time: it is left out",
+      "channels": {
+        "CLK": {"from": 1000, "wave": [[12, [33, 100, 100], 100, 900]]},
+        "DATA": {"from": 1106, "wave": [[12, [30, 200], 244, 1356]]}
+      },
+      "expect": [{"channel": "DATA", "leader": "CLK", "after": [{"edges": "falls", "lag": [6, 6]}]}]
+    },
+    {
+      "name": "a clock, its copy, data that follows the copy and data that follows the clock: of two leaders the one that is followed sooner",
+      "channels": {
+        "A": {"from": 1000, "wave": [[12, [20, 100, 100], 100, {"any": [900, 5000]}]]},
+        "B": {"after": "A", "by": [12, 12]},
+        "C": {"after": "B", "edges": "falls", "by": [8, 8], "one_in": 3},
+        "D": {"after": "A", "edges": "falls", "by": [4, 4], "one_in": 3}
+      },
+      "expect": [
+        {"channel": "B", "leader": "A", "after": [{"edges": "rises", "lag": [12, 12]}, {"edges": "falls", "lag": [12, 12]}]},
+        {"channel": "C", "leader": "B", "after": [{"edges": "falls", "share": 1, "lag": [8, 8]}]},
+        {"channel": "D", "leader": "A", "after": [{"edges": "falls", "share": 1, "lag": [4, 4]}]}
+      ]
+    },
+    {
+      "name": "edges ten ticks after another channel's lost samples end: that isn't after its edge",
+      "channels": {
+        "A": {"from": 1000, "wave": [[24, {"lost": [5, 10, 900], "then": "high"}, {"lost": [5, 10, 90], "then": "high"}]]},
+        "B": {"from": 1025, "wave": [[24, 915, 105]]}
+      },
+      "expect": []
+    }
+  ]
+}

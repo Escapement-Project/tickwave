@@ -894,7 +894,7 @@ fn verge_live(options: WriteOptions, seconds: u64) -> Vec<u8> {
     file
 }
 
-/// FORMAT.md, "tickwave's writer", Compression: no call compresses a whole block. A second of
+/// WRITER.md, Compression: no call compresses a whole block. A second of
 /// verge's samples is a 400,000-byte block a channel, 48 slices of 8 KiB and one of 6,784 bytes.
 /// Each call from the flush that closes them on compresses one slice, so V's block leaves on the
 /// 49th call counting the flush; I's slices start on a call of their own, the 50th, after V's

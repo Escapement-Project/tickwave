@@ -256,7 +256,7 @@ fn body<R: Read>(text: &mut Text<R>) -> Result<String, Error> {
 }
 
 /// A `$timescale` unit and how many make a second.
-const UNITS: [(&str, u64); 6] = [
+pub(crate) const UNITS: [(&str, u64); 6] = [
     ("s", 1),
     ("ms", 1_000),
     ("us", 1_000_000),

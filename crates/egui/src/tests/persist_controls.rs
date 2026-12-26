@@ -576,7 +576,7 @@ fn a_resting_pointers_reading_follows_the_fold_to_its_end() {
     v.annotate(Some((&hand, &[]))).unwrap();
     let host = h.state_mut();
     host.viewer = Some(v);
-    (host.trace, host.flag, host.include_zero) = (None, None, false);
+    (host.trace, host.flags, host.include_zero) = (None, vec![], false);
     (host.lanes, host.traces) = (vec![1], vec![]);
     super::wait(&mut h);
     gate.slow(2000);

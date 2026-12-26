@@ -1,10 +1,12 @@
-//! The decode record (FORMAT.md, "Decode record"): what decoding a recording gives, kept beside it
+//! The decode record (DECODE-RECORD.md): what decoding a recording gives, kept beside it
 //! in an auxiliary record of kind 192. Its payload's prefix, its head, its density overview and its
 //! checkpoint frames, written and read, every tick on its analysis's timeline. This module holds
 //! the record to its own rules: lengths, bounds, order and ranges. What an item means, its kind,
 //! fields and values against its analysis's schema, the decode crate holds it to.
 
-use crate::decode::{DecodeError, inflate_limited};
+use crate::error::DecodeError;
+pub use crate::header::Place;
+use crate::inflate::inflate_limited;
 use crate::record::{self, CHECK_LEN, compress_bound};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::ops::Range;
@@ -65,26 +67,6 @@ fn check(holds: bool, why: &str) -> Result<(), RecordError> {
 impl From<DecodeError> for RecordError {
     fn from(e: DecodeError) -> Self {
         Self(e.to_string())
-    }
-}
-
-/// Where a header's `auxiliary` places the decode record: its offset in the file, its length with
-/// its framing, and its bytes from its start to the end of its density frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct Place {
-    pub offset: u64,
-    pub length: u64,
-    pub head: u64,
-}
-
-impl Place {
-    pub const fn new(offset: u64, length: u64, head: u64) -> Self {
-        Self {
-            offset,
-            length,
-            head,
-        }
     }
 }
 
@@ -1788,7 +1770,7 @@ pub fn head_length(payload: &[u8]) -> Option<u64> {
     Some(record::PAYLOAD_AT as u64 + p.frames_at as u64)
 }
 
-/// A record's result (FORMAT.md, "Payload"): its version, and its head, density overview and
+/// A record's result (DECODE-RECORD.md, "Payload"): its version, and its head, density overview and
 /// checkpoint frames decoded. Two records hold the same result where these are equal, whatever
 /// their frames' compressed bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]

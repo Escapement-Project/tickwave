@@ -207,7 +207,7 @@ fn pulsed_under() -> (Harness<'static, Host>, Arc<Gate>) {
     cap.under = |i| (500..520).contains(&(i % 1000));
     let (mut h, gate) = shaped(cap.write(), true);
     let host = h.state_mut();
-    (host.flag, host.lanes) = (None, vec![UNDER, 3, 4, 5, DIO3]);
+    (host.flags, host.lanes) = (vec![], vec![UNDER, 3, 4, 5, DIO3]);
     super::shape::align(&mut h, PER);
     (h, gate)
 }
@@ -269,7 +269,7 @@ fn a_grip_snaps_an_edge_it_brings_onto_the_views_last_whole_tick() {
     cap.under = |i| (1001..1011).contains(&i);
     let (mut h, _gate) = shaped(cap.write(), true);
     let host = h.state_mut();
-    (host.flag, host.lanes) = (None, vec![UNDER, DIO3]);
+    (host.flags, host.lanes) = (vec![], vec![UNDER, DIO3]);
     h.run_steps(2);
     let columns = drawn(&h).layout.plot.width().round() as i64;
     let end = SECOND + 998;
@@ -682,7 +682,7 @@ fn a_derived_or_overlaid_row_and_one_this_version_cant_read_have_no_grip_or_bars
             .collect()
     });
     let host = h.state_mut();
-    (host.trace, host.flag) = (None, None);
+    (host.trace, host.flags) = (None, vec![]);
     host.lanes = names.iter().map(|n| n.0).collect();
     host.viewer = Some(opened);
     host.shape = Some(ShapeState::default());

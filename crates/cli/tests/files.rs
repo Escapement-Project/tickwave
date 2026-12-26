@@ -146,6 +146,12 @@ fn cases() -> Vec<Case> {
             )
         },
         case("render", "out.svg", &["render", &swd, "-o", "DIR/out.svg"]),
+        case("export", "out.vcd", &["export", &swd, "-o", "DIR/out.vcd"]),
+        case(
+            "export --rate",
+            "out.sr",
+            &["export", &swd, "--rate", "10M", "-o", "DIR/out.sr"],
+        ),
         Case {
             given: [
                 "clock.tickwave",
@@ -299,7 +305,7 @@ fn a_command_refuses_to_write_over_a_file_it_reads() {
             "testdata/saleae/identify-swd/digital_3_0.bin",
         ),
     ];
-    let cases: [(&str, &[&str]); 11] = [
+    let cases: [(&str, &[&str]); 12] = [
         ("a.vcd", &["convert", "vcd", "DIR/a.vcd"]),
         ("a.sr", &["convert", "sigrok", "DIR/a.sr"]),
         (
@@ -341,6 +347,10 @@ fn a_command_refuses_to_write_over_a_file_it_reads() {
         (
             "a.tickwave",
             &["render", "DIR/a.tickwave", "--format", "svg"],
+        ),
+        (
+            "a.tickwave",
+            &["export", "DIR/a.tickwave", "--format", "vcd"],
         ),
         (
             "a.annotations.toml",
@@ -390,7 +400,11 @@ fn an_output_that_is_a_stream_is_refused_and_keeps_what_it_holds() {
     let log = dir.path().join("log");
     let (swd, energy) = (from(SWD), from("web/fixtures/energy.tickwave"));
     let hint = ". Leave out -o to write to standard output";
-    for (args, hint) in [(["render", &swd], hint), (["recut", &energy], "")] {
+    for (args, hint) in [
+        (["render", &swd], hint),
+        (["export", &swd], hint),
+        (["recut", &energy], ""),
+    ] {
         fs::write(&log, "day 1\n").unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_tickwave"))
             .args(args)
@@ -533,8 +547,8 @@ fn a_recording_in_a_folder_that_takes_no_file_says_so() {
     assert!(fs::read(rec).unwrap() == fs::read(root().join(SWD)).unwrap());
 }
 
-/// `-o -`: `render` writes to standard output, as it does without -o. Every other command refuses
-/// it, saying how to name such a file, and none makes a file called `-`.
+/// `-o -`: `render` and `export` write to standard output, as they do without -o. Every other
+/// command refuses it, saying how to name such a file, and none makes a file called `-`.
 #[test]
 fn a_dash_is_standard_output_or_refused() {
     let read = |file: &str| fs::read(root().join(file)).unwrap();
@@ -551,9 +565,14 @@ fn a_dash_is_standard_output_or_refused() {
             .unwrap()
     };
     let (swd, energy) = (from(SWD), from("web/fixtures/energy.tickwave"));
-    for format in ["svg", "png"] {
-        let image = ["render", &swd, "--format", format];
-        let (bare, dash) = (run(&image), run(&[&image[..], &["-o", "-"]].concat()));
+    for (command, recording, format) in [
+        ("render", &swd, "svg"),
+        ("render", &swd, "png"),
+        ("export", &swd, "vcd"),
+        ("export", &energy, "sr"),
+    ] {
+        let args = [command, recording, "--format", format];
+        let (bare, dash) = (run(&args), run(&[&args[..], &["-o", "-"]].concat()));
         assert!(dash.status.success(), "{format}: {dash:?}");
         assert!(
             !bare.stdout.is_empty() && dash.stdout == bare.stdout,

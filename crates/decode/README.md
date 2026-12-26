@@ -80,7 +80,7 @@ what the pass would.
   a recipe from a sidecar's or a recipe file's tables, and `Recipe::to_tables` writes one back as
   tables, as a host does to put a reader's decoder changes into a sidecar. `recipe::reading` takes a
   kind's measure over an item's span on the channel its port is bound to.
-- `record`: the decode record (FORMAT.md, "Decode record"), with `recipe`. `record::write` runs
+- `record`: the decode record (DECODE-RECORD.md), with `recipe`. `record::write` runs
   the forward pass that writes a recipe's record over a recording. `record::Reading` takes what a
   reader uses of a record, as "Using a record" says: each analysis's summaries and density
   overview, and the checkpoints a window is derived from. `summary_store` holds an analysis's

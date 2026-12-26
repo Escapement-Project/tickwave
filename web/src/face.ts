@@ -10,6 +10,7 @@ let queued = false;
 /** The tokens every element draws with, read on <html>. */
 const TOKENS = ["--ink", "--ink-2", "--page", "--surface", "--raised", "--hair", "--rule", "--wash", "--font-text", "--font-figures"];
 let face = "";
+let paper = false;
 
 /** The face as <html> gives it: its colour scheme, its text colour and the tokens. */
 function currentFace(): string {
@@ -57,6 +58,14 @@ function install(): void {
     attributeFilter: ["data-face", "class", "style"],
   });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", fire);
+  // At once, not in the next frame: a browser may give a page its light colours for a print, and
+  // paints the paper before any frame.
+  const print = matchMedia("print");
+  print.addEventListener("change", () => {
+    paper = print.matches;
+    face = currentFace();
+    for (const f of faceListeners) f();
+  });
   document.fonts?.addEventListener("loadingdone", () => {
     for (const f of fontListeners) f();
   });
@@ -73,5 +82,8 @@ export function onFontsLoaded(f: () => void): () => void {
   fontListeners.add(f);
   return () => fontListeners.delete(f);
 }
+
+/** Whether what is drawn is for paper: the page is being printed. */
+export const onPaper = (): boolean => paper;
 
 export const reducedMotion = (): boolean => matchMedia("(prefers-reduced-motion: reduce)").matches;
