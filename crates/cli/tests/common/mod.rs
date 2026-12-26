@@ -68,3 +68,31 @@ pub fn uart(bytes: &[u8], at: u64, bit: u64) -> Vec<u64> {
     }
     edges
 }
+
+/// An I2C bus at 100 kHz whose controller sends each of `asked`, an address and whether it reads, a
+/// millisecond apart, and gets no answer.
+pub fn polls(asked: &[u8]) -> String {
+    let (mut scl, mut sda) = (vec![], vec![]);
+    for (byte, start) in asked.iter().zip((1..).map(|k| k * 1_000_000)) {
+        // Nobody pulls the line down after it.
+        let bits = (0..8).map(|k| byte >> (7 - k) & 1 == 1).chain([true]);
+        sda.push(start);
+        scl.push(start + 5_000);
+        let (mut level, mut at) = (false, start + 5_000);
+        // The line goes low again for the stop.
+        for (k, bit) in bits.chain([false]).enumerate() {
+            if bit != level {
+                sda.push(at + 1_000);
+                level = bit;
+            }
+            scl.push(at + 5_000);
+            at += 10_000;
+            if k < 9 {
+                scl.push(at);
+            }
+        }
+        sda.push(at);
+    }
+    let end = (asked.len() as u64 + 1) * 1_000_000;
+    vcd(&[("SCL", true, scl), ("SDA", true, sda)], end)
+}
