@@ -624,13 +624,17 @@ test("a page that decodes nothing loads neither the decode worker nor its module
 test("a window derived ahead of the pass finds a cited item but doesn't resolve its alias: the pass does, and its push gives the item's label", async ({ page }) => {
   await open(page);
   // swd-long without its record, SWD and its sessions: a stretch the pass hasn't reached as the
-  // windows are asked, found as an inset's find finds it.
+  // windows are asked, found as an inset's find finds it. The pass reads the file from its start and
+  // waits at these bytes, which hold blocks before the stretch, until they're let through.
+  const { tag, src } = tagged("/fixtures/swd-long.tickwave");
+  const refuse = (ranges: string) => fetch(`http://127.0.0.1:8124/__refuse?tag=${tag}&ranges=${ranges}`);
+  await refuse("100000-150000");
   const tables: Analysis[] = [
     ...WIRE,
     { id: "sessions", decoder: "swd-sessions", version: 1, label: null, inputs: { transfers: { analysis: "wire" } }, settings: {} },
   ];
   const cited = "sessions/stretch/23039953";
-  const bound = await bind(page, "a", "/fixtures/swd-long.tickwave", tables, [alias(1, cited)]);
+  const bound = await bind(page, "a", src, tables, [alias(1, cited)]);
   expect(bound.aliases.markers.map((m) => m.look)).toEqual(["pending"]);
   const last = async () => (await aliasesOf(page, "a", bound.aliases)).annotations[0];
   const shown = { start: 23_000_000, end: 23_100_000, width: 1200 };
@@ -645,6 +649,7 @@ test("a window derived ahead of the pass finds a cited item but doesn't resolve 
   expect(provisional, "the windows asked for it").toEqual([true]);
   // An inset that found it there waits on the pass for its caption.
   expect((await last()).look, "the alias as pushed when the stretch was found").toBe("pending");
+  await refuse("");
   await expect.poll(async () => (await last()).look, { timeout: 20_000 }).toBe("current");
   // As the pass gives it, from as the stretch closes, while its group, which its fuller label
   // reads, is still open.
