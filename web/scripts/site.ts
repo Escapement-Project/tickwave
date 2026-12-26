@@ -210,7 +210,7 @@ const versioned = (markdown: string) => markdown.replaceAll(`${ADDRESS}vX.Y.Z/`,
 
 /** tickwave's docs in groups, as Verge's are: on the docs' index, in the rail and on the overview. */
 const GROUPS: { id: string; title: string; about: string }[] = [
-  { id: "using-it", title: "Using it", about: "Reading a recording in the browser or in the native viewer, converting a capture into one in the browser or on the command line, and drawing a window of one as a figure." },
+  { id: "using-it", title: "Using it", about: "Reading a recording in the browser or in the native viewer, converting a capture into one in the browser or on the command line, drawing a window of one as a figure, and reading one from Python." },
   { id: "in-your-page", title: "In your page", about: "The elements that put a capture in a page's text, and the charts that draw measurements." },
   { id: "the-files", title: "The files", about: "The recording format, and the sidecar of annotations that sits beside a recording." },
   { id: "for-authors", title: "For program and decoder authors", about: "How protocol decoding works and the rules a decoder keeps, and the Rust crate that draws recordings and their decoded tracks in an egui program." },
@@ -266,6 +266,14 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     markdown: readFileSync(join(site, "docs/render.md"), "utf8"),
     description: "A part of a recording as a picture, for a README, a paper or a slide: the command for each, choosing what it shows, and drawing them from a build script.",
     source: "site/docs/render.md",
+  },
+  {
+    href: "docs/python.html",
+    group: "using-it",
+    name: "Python",
+    markdown: readFileSync(join(site, "docs/python.md"), "utf8"),
+    description: "A recording as numpy arrays: edges, samples, notes and decoded items by name, straight from a capture file or from Saleae's automation API.",
+    source: "site/docs/python.md",
   },
   {
     href: "docs/worked-example.html",
