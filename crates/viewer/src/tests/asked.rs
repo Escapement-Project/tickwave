@@ -12,7 +12,9 @@ use crate::asked::{READ, READ_BY};
 /// The app of `ctx` listening in a folder of its own.
 fn listening(ctx: &Context, app: &mut App) -> (tempfile::TempDir, Places) {
     let dir = tempfile::tempdir().unwrap();
-    let places = Places::only(&dir.path().join("viewing"));
+    // On Windows the last part of the path alone tells it from another test's.
+    let name = dir.path().file_name().unwrap();
+    let places = Places::only(&dir.path().join(name));
     app.asking.start(ctx, places.clone()).unwrap();
     until(app, ctx, "listening", |app| app.asking.listens());
     (dir, places)
