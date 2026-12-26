@@ -1,5 +1,5 @@
-//! Where the decode record's pass takes a checkpoint, and what it leaves out (FORMAT.md, "Writing
-//! the record"): none before the wire analysis has taken any input, however many operations its
+//! Where the decode record's pass takes a checkpoint, and what it leaves out
+//! (DECODE-RECORD.md, "Writing the record"): none before the wire analysis has taken any input, however many operations its
 //! chain admitted first, and one the record can't hold left out with the rest of the record kept.
 //! And that the record is the same however its recording is cut into blocks, and a cut as too dense
 //! reads back.
@@ -199,23 +199,30 @@ fn a_checkpoint_the_record_cant_hold_is_left_out_and_the_record_kept() {
     assert_eq!(w.chains[0].checkpoints.len(), 0, "{:?}", w.stats);
 }
 
-/// The writer's checkpoint spacing is the one FORMAT.md's "Writing the record" states.
+/// The writer's checkpoint spacing is the one DECODE-RECORD.md's "Writing the record" states.
 #[test]
-fn the_writers_spacing_is_the_one_format_md_states() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../FORMAT.md");
+fn the_writers_spacing_is_the_one_its_document_states() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../DECODE-RECORD.md");
     let text = std::fs::read_to_string(path).unwrap();
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let said = "once the chain has done at least 2^";
-    let at = flat.find(said).expect("FORMAT.md states the spacing") + said.len();
+    let at = flat
+        .find(said)
+        .expect("DECODE-RECORD.md states the spacing")
+        + said.len();
     let power: u32 = flat[at..].split(' ').next().unwrap().parse().unwrap();
-    assert_eq!(record::SPACING, 1 << power, "FORMAT.md says 2^{power}");
+    assert_eq!(
+        record::SPACING,
+        1 << power,
+        "DECODE-RECORD.md says 2^{power}"
+    );
     assert_eq!(Options::default().spacing, record::SPACING);
 }
 
-/// The steps, the units and the checkpoints between them as FORMAT.md's "Writing the record" says,
+/// The steps, the units and the checkpoints between them as DECODE-RECORD.md's "Writing the record" says,
 /// worked out here from the edges alone, for `Spans` on `recording`.
 #[test]
-fn checkpoints_come_where_format_md_says() {
+fn checkpoints_come_where_the_document_says() {
     let edges: Vec<Tick> = (100..LENGTH).step_by(100).collect();
     // The second is what the mark and two frames come to, in edges and operations.
     for spacing in [1, 2 + 2 * (300 + 2), 2_000] {

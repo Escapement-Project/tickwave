@@ -100,7 +100,7 @@ accesses reach memory. When the pass gets there, the window is decoded again, ex
 A recording can also carry its checkpoints with it, in a decode record. Then every window is exact
 as soon as it's opened, and there's no pass to wait for.
 [Checkpoints and windows](../../DECODING.md#checkpoints-and-windows) has the rules, and [Decode
-record](../../FORMAT.md#decode-record) what a file holds.
+record](../../DECODE-RECORD.md) what a file holds.
 
 ## Where the figures' data comes from
 

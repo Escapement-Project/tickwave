@@ -1,4 +1,4 @@
-//! The decode record of a recipe over a recording (FORMAT.md, "Decode record"): written the same
+//! The decode record of a recipe over a recording (DECODE-RECORD.md): written the same
 //! byte for byte, read back within its bounds, and used as "Using a record" says: a window derived
 //! from a checkpoint holds the items an unbroken pass does, the summaries are the pass's, each
 //! matching rule takes or leaves its part, and a broken record is left, never a panic.

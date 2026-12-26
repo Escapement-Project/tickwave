@@ -584,7 +584,7 @@ test("the docs sit in the project's doc frame: every doc in a rail, this one's s
   // the reader is in their section.
   await expect(rail.locator("summary")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   expect(await rail.locator("details").evaluateAll((ds) => ds.map((d) => (d as HTMLDetailsElement).open))).toEqual([false, false, true, false, false]);
-  await expect(rail.locator('a:not([href^="#"])')).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "How it works", "Format", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
+  await expect(rail.locator('a:not([href^="#"])')).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "How it works", "Format", "Decode record", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
   const sections = await page.locator(".doc :is(h2, h3)[id]").evaluateAll((hs) => hs.map((h) => `#${h.id}`));
   expect(sections).toContain("#blocks");
   expect(await rail.locator('a[href^="#"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual(sections);
@@ -609,7 +609,7 @@ test("the docs' index lists each doc under its group, and leads to it", async ({
   // Five groups, each under its heading.
   await expect(page.locator(".doc-groups > div h2.group")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   const items = page.locator(".doc-groups li");
-  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "How it works", "Format", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
+  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "How it works", "Format", "Decode record", "Sidecar", "Decoding", "egui crate", "Architecture", "Building"]);
   await items.getByRole("link", { name: "Format" }).click();
   await expect(page).toHaveURL(/docs\/format\.html$/);
 });
@@ -682,7 +682,7 @@ test("the search's index holds each doc's sections, as the project defines one",
   const index = (await (await request.get(`${SITE}docs/search.json`)).json()) as { docs: [string, string][]; sections: [number, string, string, string][] };
   const format = index.sections.filter(([d]) => d === index.docs.findIndex(([name]) => name === "Format"));
   // The text before the first heading, under the doc's name; then each h2 and h3 in page order.
-  expect(format.slice(0, 3).map(([, id, heading]) => [id, heading])).toEqual([["", "Format"], ["times", "Times"], ["layout", "Layout"]]);
+  expect(format.slice(0, 3).map(([, id, heading]) => [id, heading])).toEqual([["", "Format"], ["times", "Times"], ["tracks-and-levels", "Tracks and levels"]]);
   expect(format[0][3]).toMatch(/^A tickwave recording holds digital and analog channels/);
   // Plain text, with no doubled spaces.
   for (const [, , , text] of index.sections) expect(text).not.toMatch(/\s{2}/);
@@ -858,6 +858,7 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     "docs/building.html",
     "docs/charts.html",
     "docs/converter.html",
+    "docs/decode-record.html",
     "docs/decoding.html",
     "docs/egui.html",
     "docs/elements.html",
@@ -1148,13 +1149,14 @@ test("How it works: a still stands in for each figure without scripts, or where 
   await expect(page.locator(stills).first()).toBeVisible();
 });
 
-test("the docs carry FORMAT.md's and ANNOTATIONS.md's headings", async ({ page }) => {
+test("the docs carry FORMAT.md's, DECODE-RECORD.md's and ANNOTATIONS.md's headings", async ({ page }) => {
   for (const [file, path] of [
     ["../FORMAT.md", "docs/format.html"],
+    ["../DECODE-RECORD.md", "docs/decode-record.html"],
     ["../ANNOTATIONS.md", "docs/annotations.html"],
   ]) {
     const headings = [...readFileSync(file, "utf8").matchAll(/^(#{1,4}) (.*)$/gm)].map((m) => [m[1].length, m[2].replace(/`/g, "")] as const);
-    expect(headings.length).toBeGreaterThan(8);
+    expect(headings.length).toBeGreaterThan(6);
     await page.goto(`${SITE}${path}`);
     const shown = await page.locator("main :is(h1, h2, h3, h4)").evaluateAll((hs) => hs.map((h) => [Number(h.tagName[1]), h.textContent!.replace(/\s*#$/, "")] as const));
     expect(shown, path).toEqual(headings);
@@ -1169,6 +1171,7 @@ const PAGES = [
   ["elements", "docs/elements.html"],
   ["how-it-works", "docs/how-it-works.html"],
   ["format", "docs/format.html"],
+  ["decode-record", "docs/decode-record.html"],
   ["sidecar", "docs/annotations.html"],
   ["converter", "docs/converter.html"],
   ["render", "docs/render.html"],

@@ -2,8 +2,9 @@
 //! record written or replaced just before the annotation bundle or the footer, and a file's
 //! auxiliary-free form, which `tickwave bundle --check` compares (FORMAT.md, "Decode record").
 
-use crate::decode::{DecodeError, Footer, corrupt};
+use crate::decode::Footer;
 use crate::decode_record::{self, Place};
+use crate::error::{DecodeError, corrupt};
 use crate::header::{Auxiliary, Trailer};
 use crate::record::{self, Kind};
 
