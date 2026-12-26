@@ -5,7 +5,7 @@ use std::path::Path;
 
 mod common;
 
-use common::{tickwave, uart, vcd};
+use common::{polls, tickwave, uart, vcd};
 
 /// 115200 baud, in ns a bit.
 const BIT: u64 = 8681;
@@ -140,6 +140,36 @@ fn items_are_listed_by_start_kind_and_label() {
         lines[lines.len() - 2..],
         ["3.000000 ms  uart  OK\\n", "7.000000 ms  uart  v1.2\\t"]
     );
+}
+
+/// What repeats is written once, from the transfer it starts with, and counted.
+#[test]
+fn what_repeats_is_written_once() {
+    let dir = tempfile::tempdir().unwrap();
+    // The first ends as those after it do.
+    let [read, write] = [0x51 << 1 | 1, 0x51 << 1];
+    let asked = [&[read][..], &[write; 40], &[read]].concat();
+    let capture = dir.path().join("polls.vcd");
+    fs::write(&capture, polls(&asked)).unwrap();
+    let capture = capture.to_str().unwrap();
+    let kinds = ["--kinds", "transfer,address,no-answer"];
+    let (out, err) = decode(capture, &[&["-d", "i2c", "--list"], &kinds[..]].concat());
+    assert_eq!(
+        out,
+        "1.000000 ms  transfer  Read 0x51, 0 bytes\n\
+         1.005000 ms  address  Read 0x51, NACK\n\
+         1.005000 ms  no-answer  No answer from 0x51\n\
+         2.000000 ms  transfer  Write 0x51, 0 bytes\n\
+         2.005000 ms  address  Write 0x51, NACK\n\
+         2.005000 ms  no-answer  No answer from 0x51\n\
+         # the 3 lines above come 39 times more, the last from 41.000000 ms\n\
+         42.000000 ms  transfer  Read 0x51, 0 bytes\n\
+         42.005000 ms  address  Read 0x51, NACK\n\
+         42.005000 ms  no-answer  No answer from 0x51\n"
+    );
+    assert!(err.contains("i2c/no-answer: 42\n"), "{err}");
+    let (out, _) = decode(capture, &[&["-d", "i2c", "--json"], &kinds[..]].concat());
+    assert_eq!(out.lines().count(), 3 * 42);
 }
 
 /// A start is a time `--from` takes, to its last digit.

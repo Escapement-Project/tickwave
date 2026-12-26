@@ -426,7 +426,9 @@ struct DecodeArgs {
     json: bool,
     /// Write a line for each item, in the order they start in: its start, its kind and its label.
     /// A decoder of text, such as UART, gives the lines of its text instead, unless --kinds asks
-    /// for its items. Where several decoders run, each line names its own. The counts go to stderr
+    /// for its items. Where several decoders run, each line names its own. Lines that come three
+    /// times or more in a row, one or several together, are written once, with how often they came
+    /// and when the last began: --json writes each. The counts go to stderr
     #[arg(long, conflicts_with_all = ["json", "record", "check"])]
     list: bool,
     /// Decode the whole recording and write its decode record into it, in place: its
@@ -481,7 +483,8 @@ struct RenderArgs {
     /// A sidecar's hand-written TOML file to draw the recording with, in place of the one it
     /// bundles, as a viewer takes one: its annotations, roles, overlays, decoders and stored
     /// view apply, and --annotation looks in it. Its includes are read from beside it. It is
-    /// checked against the recording first, and a problem stops the render.
+    /// checked against the recording first, and a problem stops the render. Defaults to
+    /// `<name>.annotations.toml` beside a recording if it exists.
     #[arg(long)]
     sidecar: Option<PathBuf>,
     /// A channel to draw, by name. Give it once for each, in the order they draw. Without it,

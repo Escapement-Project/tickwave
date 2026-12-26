@@ -1738,7 +1738,7 @@ impl<'a> Panel<'a> {
                             Some(_) => Sense::click(),
                             None => Sense::hover(),
                         };
-                        let link = ui.add(egui::Label::new(named).sense(sense));
+                        let link = ui.add(egui::Label::new(named).sense(sense).wrap());
                         let link = link.on_hover_text(l.citation.clone());
                         if link.hovered() {
                             *lit = held.map(span_of).or(*lit);
@@ -1755,7 +1755,8 @@ impl<'a> Panel<'a> {
                             .collect();
                         ui.label("");
                         let link = ui.add(
-                            egui::Label::new(self.text(r.title.clone())).sense(Sense::click()),
+                            (egui::Label::new(self.text(r.title.clone())).sense(Sense::click()))
+                                .wrap(),
                         );
                         let link = link.on_hover_text(fields.join("\n"));
                         if link.hovered() {
@@ -1786,7 +1787,8 @@ impl<'a> Panel<'a> {
         Grid::new(salt).num_columns(2).show(ui, |ui| {
             for (name, value) in fields {
                 ui.label(self.quiet(name.clone()));
-                ui.label(self.figures(value.clone()));
+                // A grid's cells don't wrap of themselves.
+                ui.add(egui::Label::new(self.figures(value.clone())).wrap());
                 ui.end_row();
             }
         });

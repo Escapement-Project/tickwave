@@ -81,6 +81,9 @@ In the native viewer, a right click on a row opens a menu for its channel: Renam
 reading from it…, Fit its values and Hide. For Rust hosts, `Shown::menu_row` says which row was
 clicked.
 
+In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
+value wraps inside the panel.
+
 A note's text shows to whoever opens the recording. In both viewers it's there when you point at the
 note, and on a page a click also opens the panel on it. New annotation covers the span between
 cursors A and B where nothing is selected, and in the native viewer it writes times, not ticks. A
@@ -148,6 +151,10 @@ as it opened, which over http fetched the whole file. It reads what it draws. Fo
 `Graph::window_statistics(false)` does the same for a host whose panel doesn't show the window's
 statistics.
 
+For Rust hosts, each trace of a `Graph` can have a flag of its own: `Graph::flags` takes a `Flag` a
+trace, with the digital channel that marks its samples and the word the pointer gives over them. It
+takes the place of `Graph::flag` and `Graph::flag_word`, which marked every trace alike.
+
 In both viewers, the List finds decoded items. Type what they say in its Find box, and it shows each
 place that says so in the whole capture, or in the span it lists, while the decoder reads on.
 `0x1A 0x20` finds a 0x1A with a 0x20 right after it on the same row, and `"login"` the five bytes
@@ -171,6 +178,12 @@ analyses in place of the bundled sidecar's.
 `tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, and for
 the others an item a line, with its start, its kind and its label. Several decoders share one list,
 in the order of time. For Rust hosts, `present::Lines` joins items' text into lines without a store.
+Lines that repeat, one or several together, are written once, with how often they came and when the
+last began: a debug probe that asks a chip that isn't there takes five lines, not thousands.
+
+`tickwave decode` says which items it missed when a decoder finds none, such as "found no byte in the
+1,256 edges it read". It said that it found nothing, though it may have found transfers. On an I2C bus
+where nobody answers, it doesn't ask you to check the channels.
 
 `--keep` without a channel's name keeps that part of the whole capture, on `tickwave convert` and
 `merge`: `--keep ..2.6s`. A channel you also name keeps its own part. `tickwave info` says in seconds
@@ -291,6 +304,9 @@ view does, and on a page that sets no `--font-text` its axes take the page's fon
 
 On the command line, `-d cjtag -d jtag` decodes JTAG over cJTAG. It was refused, as JTAG was given a
 clock channel of its own.
+
+`tickwave render` draws a recording with the sidecar beside it, as `tickwave open` shows it, and says
+so. It left the sidecar out unless you gave `--sidecar`.
 
 `tickwave merge` and both viewers say how many decoders, overlays and persistence views of each
 recording a merge leaves out.
