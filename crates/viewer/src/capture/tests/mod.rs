@@ -10,6 +10,7 @@ mod pairs;
 mod persistence;
 mod picture;
 mod readout;
+mod right_click;
 mod showing;
 mod viewing;
 

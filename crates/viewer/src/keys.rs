@@ -3,7 +3,7 @@
 
 use eframe::egui::Key;
 pub use escapement_tickwave_egui::keys::{CHOICES, FORM, KEYS as VIEWS, MENU, Place};
-use escapement_tickwave_egui::keys::{Keys, Press, Table};
+use escapement_tickwave_egui::keys::{ITS_MENU, Keys, Press, Table};
 
 /// Whatever has the focus.
 pub const ANYWHERE: Place = Place("Anywhere");
@@ -12,6 +12,7 @@ pub const TIME: Place = Place("A time you're typing");
 pub const HELP: Place = Place("The Keys and About windows");
 /// Where an annotation is looked for, or its ID given.
 pub const SEARCH: Place = Place("The annotations' search box");
+pub const ANNOTATIONS: Place = Place("The annotations' list");
 
 pub const OPEN: Press = Press::Command(Key::O);
 /// The desktop's open-location key.
@@ -122,5 +123,10 @@ pub static APP: Table = Table(&[
         place: SEARCH,
         presses: &[Press::Key(Key::Enter)],
         does: "go to what it finds",
+    },
+    Keys {
+        place: ANNOTATIONS,
+        presses: ITS_MENU,
+        does: "open the annotation's menu",
     },
 ]);

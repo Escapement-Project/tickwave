@@ -206,7 +206,7 @@ fn asked_for(
 
 /// An entry of a menu: its words, the key that does the same, what it does where the words don't
 /// say, and why it is off, where it is. Whether it was chosen.
-fn entry(
+pub fn entry(
     ui: &mut Ui,
     words: &str,
     key: Option<Press>,
