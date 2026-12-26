@@ -557,6 +557,17 @@ impl Document {
         (Arc::clone(&self.baseline), Arc::clone(&self.header))
     }
 
+    /// The sidecar as last saved, where it is a file of its own rather than in the recording.
+    pub fn own_sidecar(&self) -> Option<&Sidecar> {
+        matches!(self.home, Home::File { .. }).then_some(&*self.baseline)
+    }
+
+    /// Annotation `id` is one the sidecar as last saved doesn't hold.
+    pub fn added(&self, id: &str) -> bool {
+        let holds = |entries: &[Fields]| entries.iter().any(|e| e.id.as_deref() == Some(id));
+        holds(&self.entries) && !holds(&self.saved_entries)
+    }
+
     /// How many notes the hand-written file holds.
     pub fn notes(&self) -> usize {
         self.entries.len()

@@ -1,6 +1,7 @@
 //! The menu of what is right-clicked, or has the focus as a menu's key is pressed.
 
 use super::*;
+use crate::capture::right_click::On;
 
 /// identify-swd in a window 1600 points wide, inside the transfer of its first read, SWD decoded,
 /// with a note there on SWCLK alone.
@@ -34,14 +35,12 @@ impl Scene {
         }
     }
 
-    /// The menu that `events` open, from the top: its entries' words, each no-break space a space,
+    /// The menu that `opens` opens, from the top: its entries' words, each no-break space a space,
     /// where they are, and whether they're off.
-    fn menu(&mut self, events: Vec<Vec<egui::Event>>) -> Vec<(String, egui::Rect, bool)> {
+    fn menu(&mut self, opens: impl FnOnce(&mut Self)) -> Vec<(String, egui::Rect, bool)> {
         self.whole(vec![]);
         let was = self.seen().0;
-        for events in events {
-            self.whole(events);
-        }
+        opens(self);
         // The first frame measures it, the next places it.
         self.whole(vec![]);
         let nodes = self.seen().0;
@@ -57,7 +56,20 @@ impl Scene {
     }
 
     fn right_clicked(&mut self, at: egui::Pos2) -> Vec<(String, egui::Rect, bool)> {
-        self.menu(testing::right_click(at))
+        self.menu(|s| {
+            for events in testing::right_click(at) {
+                s.whole(events);
+            }
+        })
+    }
+
+    /// The menu of note `id`, as its row in the Annotations list asks for it.
+    fn asked(&mut self, id: &str) -> Vec<(String, egui::Rect, bool)> {
+        let on = On::Note(id.into());
+        self.menu(|s| {
+            s.right_click.ask(egui::pos2(300.0, 300.0), on);
+            s.whole(vec![]);
+        })
     }
 
     /// Where the plot's middle is across, and the track of `decoder` down.
@@ -130,7 +142,13 @@ fn a_decoded_items_menu_copies_its_value_and_citation() {
     let on = scene.on_track("SWD");
     let menu = scene.right_clicked(on);
     let value = "Read DP 0x00: OK, 0x6BA02477";
-    let entries = [value, "Copy its value", "Copy its citation", "Note this…"];
+    let entries = [
+        value,
+        "Copy its value",
+        "Copy its citation",
+        "Note this…",
+        "Copy for a page",
+    ];
     assert_eq!(words(&menu), entries);
     assert_eq!(scene.chosen(&menu, "Copy its value"), [value]);
     let menu = scene.right_clicked(on);
@@ -259,7 +277,12 @@ fn the_nearest_of_note_selection_and_row_has_the_menu() {
     let menu = scene.right_clicked(note.expect("the note drawn"));
     assert_eq!(
         words(&menu),
-        ["The <ack> & what follows", "Edit…", "Copy its id"]
+        [
+            "The <ack> & what follows",
+            "Edit…",
+            "Copy its id",
+            "Copy for a page"
+        ]
     );
     scene.whole(vec![pressed(egui::Key::Escape)]);
     let menu = scene.right_clicked(on);
@@ -294,7 +317,12 @@ fn a_notes_menu_opens_from_the_list_by_a_click_or_a_key() {
     };
     let on = row(&mut scene);
     let menu = scene.right_clicked(on.center());
-    let entries = ["The <ack> & what follows", "Edit…", "Copy its id"];
+    let entries = [
+        "The <ack> & what follows",
+        "Edit…",
+        "Copy its id",
+        "Copy for a page",
+    ];
     assert_eq!(words(&menu), entries);
     assert_eq!(scene.chosen(&menu, "Copy its id"), ["ack"]);
     let mut focused = false;
@@ -311,11 +339,15 @@ fn a_notes_menu_opens_from_the_list_by_a_click_or_a_key() {
         pressed(egui::Key::Menu),
         pressed_with(egui::Key::F10, shift),
     ] {
-        let menu = scene.menu(vec![vec![key.clone()]]);
+        let menu = scene.menu(|s| {
+            s.whole(vec![key.clone()]);
+        });
         assert_eq!(words(&menu), entries);
+        // Beside its row, or over it where the window ends under it.
+        let (top, bottom) = (menu[0].1.top(), menu.last().unwrap().1.bottom());
         assert!(
-            (menu[0].1.top() - on.bottom()).abs() < 12.0,
-            "under its row"
+            top < on.bottom() + 12.0 && bottom > on.top(),
+            "{menu:?} {on:?}"
         );
         let at = |s: &mut Scene| s.seen().0.into_iter().find(|n| n.focused).map(|n| n.label);
         assert_eq!(at(&mut scene).as_deref(), Some("Edit…"));
@@ -334,6 +366,92 @@ fn a_notes_menu_opens_from_the_list_by_a_click_or_a_key() {
         (scene.title().as_str(), scene.typed("ID").as_str()),
         ("ack", "ack")
     );
+}
+
+/// Copy for a page gives the note, and the item, with the sidecar's name and the words escaped. What
+/// the sidecar doesn't hold as saved, a note added or a decoder set otherwise, a page wouldn't have:
+/// it's off, until it is saved.
+#[test]
+fn a_page_is_given_what_is_saved() {
+    let (_dir, mut scene) = decoded();
+    let page = "Copy for a page";
+    let item = |s: &mut Scene| {
+        let on = s.on_track("SWD");
+        s.right_clicked(on)
+    };
+    let off = |s: &mut Scene, menu: Vec<(String, egui::Rect, bool)>| {
+        s.whole(vec![pressed(egui::Key::Escape)]);
+        menu.iter().find(|(l, ..)| l == page).unwrap().2
+    };
+    let files = r#"src="identify-swd.tickwave" annotations="swd.annotations.toml""#;
+    let read = format!(
+        "<tickwave-ref {files} annotation=\"wire/transfer/377095057\">\
+         Read DP 0x00: OK, 0x6BA02477</tickwave-ref>"
+    );
+    let menu = item(&mut scene);
+    assert_eq!(scene.chosen(&menu, page), [read.as_str()]);
+    let menu = scene.asked("ack");
+    let note = format!(
+        "<tickwave-ref {files} annotation=\"ack\">The &lt;ack&gt; &amp; what follows</tickwave-ref>"
+    );
+    assert_eq!(scene.chosen(&menu, page), [note]);
+
+    let menu = item(&mut scene);
+    scene.chosen(&menu, "Note this…");
+    scene.until("the sidecar read", |s| {
+        s.annotating.editing.document().is_some()
+    });
+    scene.press("Add");
+    scene.landed();
+    let added = "read-dp-0x00-ok-0x6ba02477";
+    scene.quiet();
+    let menu = scene.asked(added);
+    assert!(off(&mut scene, menu), "added");
+    let menu = scene.asked("ack");
+    assert!(!off(&mut scene, menu), "as it was saved");
+    let save = |s: &mut Scene| {
+        s.press("Save");
+        s.until("the save", |s| !s.unsaved());
+    };
+    save(&mut scene);
+    let menu = scene.asked(added);
+    assert!(!off(&mut scene, menu), "saved");
+
+    scene.annotating.editor_open = false;
+    scene.press("SWD");
+    scene.heard_until("the dialog", |said| {
+        said.iter().any(|l| l == "Turnaround cycles")
+    });
+    scene.retype("Turnaround cycles", "2");
+    scene.press("Save");
+    scene.until("the change", |s| {
+        s.decoding.running() != s.decoding.saved_recipe()
+    });
+    scene.quiet();
+    let menu = item(&mut scene);
+    assert!(off(&mut scene, menu), "set otherwise");
+    scene.annotating.editor_open = true;
+    save(&mut scene);
+    let menu = item(&mut scene);
+    assert!(!off(&mut scene, menu), "saved");
+}
+
+/// Notes in the recording leave a page no sidecar to name, the editor open or not.
+#[test]
+fn a_page_is_given_no_sidecar_for_notes_in_the_recording() {
+    if !generated("overlaid.bundle.tickwave") {
+        return;
+    }
+    let bundle = fixture("overlaid.bundle.tickwave");
+    let mut scene = Scene::desktop(bundle, None, egui::vec2(1600.0, 900.0));
+    scene.catalogued();
+    let markup = "<tickwave-ref src=\"overlaid.bundle.tickwave\" annotation=\"load-on\">\
+                  The load is on</tickwave-ref>";
+    for _ in 0..2 {
+        let menu = scene.asked("load-on");
+        assert_eq!(scene.chosen(&menu, "Copy for a page"), [markup]);
+        scene.edit();
+    }
 }
 
 /// The arrows go into a menu a right click opened, whatever had the focus: the plot, which they

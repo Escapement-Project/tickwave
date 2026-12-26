@@ -21,6 +21,7 @@ mod http;
 mod keys;
 mod left;
 mod lines;
+mod markup;
 mod measurements;
 mod menus;
 mod merge;

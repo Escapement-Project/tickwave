@@ -5,20 +5,26 @@
 use std::ops::Range;
 
 use eframe::egui::{self, Align, Button, Id, Layout, Popup, PopupKind, Pos2, SetOpenCommand, Ui};
-use escapement_tickwave_decode::recipe::{Input, Recipe};
+use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
 use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::{Graph, SelectedItem, Shown, Window, Y};
 
-use super::{Capture, MERGE_UNEDITED, analog};
+use super::{Capture, MERGE_UNEDITED, UNSAVED, analog};
 use crate::annotation_edit::NewNote;
 use crate::keys::{self, APP};
+use crate::markup::Files;
 use crate::menus::entry;
 use crate::navigation;
+use crate::source::filename;
 
 /// The most of a name that heads a menu, in characters: the rest is in its hover text.
 const HEADING: usize = 48;
+
+/// A page draws a recording's notes and items by the sidecar as saved, so it has none that isn't.
+const NOTE_FIRST: &str = "Save the notes first, or the page won't have this one";
+const DECODERS_FIRST: &str = "Save the decoders first, or the page won't have this item";
 
 /// What a menu is of, besides the row under it.
 #[derive(Clone, Debug)]
@@ -186,12 +192,16 @@ impl Capture {
             ui.ctx().copy_text(item.citation.clone());
         }
         let decoders = self.decoding.running();
-        let of = Citation::parse(&item.citation).map(|c| c.analysis);
+        let of = Citation::parse(&item.citation).map_or("", |c| c.analysis);
         self.note_entry(ui, || NewNote {
             span: item.start..item.end.unwrap_or(item.start),
-            channels: of.map_or_else(|_| Vec::new(), |of| read_by(&decoders, of)),
+            channels: read_by(&decoders, of),
             label: item.label.clone(),
         });
+        let saved = self.decoding.saved_recipe();
+        let changed = reached(&decoders, of) != reached(&saved, of);
+        let unsaved = changed.then_some(DECODERS_FIRST);
+        self.page_entry(ui, &item.citation, &item.label, unsaved);
     }
 
     fn note_items(&mut self, ui: &mut Ui, id: &str) {
@@ -204,6 +214,28 @@ impl Capture {
         if entry(ui, "Copy its id", None, None, None) {
             ui.ctx().copy_text(id.to_owned());
         }
+        let document = self.annotating.editing.document();
+        let added = document.is_some_and(|d| d.added(id));
+        let title = self.navigating.navigation.title(id).unwrap_or(id);
+        self.page_entry(ui, id, title, added.then_some(NOTE_FIRST));
+    }
+
+    /// "Copy for a page": the phrase `words`, which shows `cited` there. `unsaved` says why a page
+    /// couldn't.
+    fn page_entry(&self, ui: &mut Ui, cited: &str, words: &str, unsaved: Option<&str>) {
+        let off = self.stage.shaping().map(|_| UNSAVED).or(unsaved);
+        if !entry(ui, "Copy for a page", None, None, off) {
+            return;
+        }
+        let sidecar = match self.annotating.editing.document() {
+            Some(document) => document.own_sidecar(),
+            None => self.annotating.sidecar.as_deref(),
+        };
+        let files = Files {
+            recording: self.source.name(),
+            sidecar: sidecar.map(|s| filename(&s.path)),
+        };
+        ui.ctx().copy_text(files.reference(cited, words));
     }
 
     fn selection_items(&mut self, ui: &mut Ui, span: &Range<i64>) {
@@ -296,23 +328,32 @@ fn heading(ui: &mut Ui, name: &str) {
     });
 }
 
-/// The channels analysis `id` of `recipe` reads, through the analyses it reads where it reads any,
-/// in the order it does.
+/// Analysis `id` of `recipe`, then those it reads the items of, each once.
+fn reached<'a>(recipe: &'a Recipe, id: &str) -> Vec<&'a Analysis> {
+    let mut found: Vec<&Analysis> = Vec::new();
+    let mut to_read = vec![id];
+    while let Some(id) = to_read.pop() {
+        let analysis = recipe.analyses.iter().find(|a| a.id == id);
+        let Some(analysis) = analysis.filter(|_| found.iter().all(|a| a.id != id)) else {
+            continue;
+        };
+        found.push(analysis);
+        to_read.extend(analysis.inputs.iter().filter_map(|(_, input)| match input {
+            Input::Analysis(id) => Some(id.as_str()),
+            Input::Channel(_) => None,
+        }));
+    }
+    found
+}
+
+/// The channels analysis `id` of `recipe` reads, through the analyses it reads where it reads any.
 pub(super) fn read_by(recipe: &Recipe, id: &str) -> Vec<String> {
     let mut channels = Vec::new();
-    let (mut to_read, mut read) = (vec![id], Vec::new());
-    while let Some(id) = to_read.pop() {
-        if read.contains(&id) {
-            continue;
-        }
-        read.push(id);
-        let inputs = (recipe.analyses.iter().find(|a| a.id == id)).map(|a| &a.inputs);
-        for (_, input) in inputs.into_iter().flatten() {
-            match input {
-                Input::Channel(name) if !channels.contains(name) => channels.push(name.clone()),
-                Input::Channel(_) => {}
-                Input::Analysis(id) => to_read.push(id),
-            }
+    for (_, input) in reached(recipe, id).iter().flat_map(|a| &a.inputs) {
+        if let Input::Channel(name) = input
+            && !channels.contains(name)
+        {
+            channels.push(name.clone());
         }
     }
     channels
