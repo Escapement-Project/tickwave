@@ -21,6 +21,7 @@ use escapement_tickwave_import::convert::{Error, Keep, Settings};
 use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::merge;
 use escapement_tickwave_import::saleae::SampleRate;
+use escapement_tickwave_import::sidecar;
 
 use crate::annotation_bundle;
 use crate::capture::Capture;
@@ -197,7 +198,7 @@ pub fn save(
     let (sidecar, said) = carried_or_said(carry, &header, &name);
     match sidecar {
         Some(text) => {
-            let sidecar = crate::source::filename(&Sidecar::adjacent(&destination));
+            let sidecar = crate::source::filename(&sidecar::beside(&destination));
             let files = BTreeMap::from([(sidecar, text)]);
             let bundled = with_files(&written, &destination, &header, files)?;
             if cancelled.load(Ordering::Relaxed) {
@@ -326,7 +327,7 @@ pub fn save_merge(
     if ops.is_empty() {
         out.place().map_err(|e| could_not(&e))?;
     } else {
-        let path = Sidecar::adjacent(&destination);
+        let path = sidecar::beside(&destination);
         let sidecar = match files {
             Some(files) => Sidecar::from_bundle(path, files)?,
             None => Sidecar {

@@ -279,7 +279,7 @@ fn a_measure_over_a_gap_sets_the_gap_aside() {
     let recording = dir.path().join("capture.tickwave");
     fs::copy(fixture("middle-gap.tickwave"), &recording).unwrap();
     fs::write(
-        Sidecar::adjacent(&recording),
+        sidecar::beside(&recording),
         format!(
             r#"format = "tickwave-annotations/1"
 recording_id = "{id}"
@@ -314,7 +314,7 @@ fn a_measure_reads_its_rising_edges_from_the_level_at_its_start() {
     let recording = dir.path().join("capture.tickwave");
     fs::copy(fixture("identify-swd.tickwave"), &recording).unwrap();
     fs::write(
-        Sidecar::adjacent(&recording),
+        sidecar::beside(&recording),
         format!(
             r#"format = "tickwave-annotations/1"
 recording_id = "{CONTENT}"
