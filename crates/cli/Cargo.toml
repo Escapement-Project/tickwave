@@ -37,6 +37,7 @@ escapement-tickwave-viewing = { version = "0.3.0", path = "../viewing" }
 escapement-tickwave-render = { version = "0.3.0", path = "../render" }
 tempfile = "3.27.0"
 escapement-tickwave-present = { version = "0.3.0", path = "../present" }
+strsim = "0.11.1"
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"

@@ -10,6 +10,7 @@ mod check;
 mod convert;
 mod decode;
 mod decoders;
+mod edges;
 mod export;
 mod info;
 mod input;
@@ -28,6 +29,7 @@ mod repair;
 mod sidecar;
 mod verify;
 mod viewing;
+mod window;
 mod words;
 
 use std::convert::Infallible;
@@ -51,6 +53,8 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
+use window::{NotedWindow, Window};
+
 /// The most `--block-kib` takes: the writer's largest block size target, in KiB.
 const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
 
@@ -65,6 +69,7 @@ Examples:
   tickwave convert saleae export --channel digital_0=CLK -o export.tickwave
   tickwave info capture.sr
   tickwave look capture.sr
+  tickwave edges capture.sr CLK --at 8.6ms --around -1us..1us
   tickwave verify capture.tickwave --against capture.sr
   tickwave merge capture.tickwave dump.tickwave -o both.tickwave
   tickwave bundle capture.tickwave --sidecar notes.toml -o shared.tickwave
@@ -135,6 +140,18 @@ enum Command {
     /// Exits with status 5 where a CHANNEL isn't there, saying which there are. Any other problem
     /// exits with status 1.
     Look(LookArgs),
+    /// List the edges of digital channels, in the order they come.
+    ///
+    /// Each is a row: its tick and its time, the channel, the level from there on, and how long after
+    /// the channel's edge before it it comes. Where samples were lost, a row says that the level
+    /// isn't known from there, and another where it's known again. No length is measured across
+    /// that. In the text, a line that isn't a row starts with a #, and the last ones say how many
+    /// rows there are. An answer without them was cut off.
+    ///
+    /// Exits with status 5 where a CHANNEL or a note isn't there, saying what is, and with status 6
+    /// where a channel has no edges to list, as an analog one, or can't be read. Any other problem
+    /// exits with status 1, or 2 where it's in the arguments.
+    Edges(EdgesArgs),
     /// Check a recording against its source, or on its own.
     ///
     /// It compares the recording with the source it was converted from, edge by edge and sample by
@@ -216,6 +233,9 @@ enum Command {
     /// tracks of any decode its sidecar's [[decode]] tables give. The decode runs to the
     /// recording's end first, from its decode record where that is current. An SVG follows its
     /// reader's day or night, and keeps its text as text.
+    ///
+    /// Where no window is given, it's the span the recording's stored view opens at (its sidecar's
+    /// `[view]`), or else the whole recording.
     Render(RenderArgs),
     /// Write a recording as a VCD, or as a sigrok session file.
     ///
@@ -317,15 +337,38 @@ struct LookArgs {
     #[arg(value_name = "CHANNEL")]
     channels: Vec<String>,
     /// Say what differs between this recording and another, such as that of a board that works. They're
-    /// lined up by an edge that both have, and their channels go by name.
+    /// lined up by an edge that both have, and their channels go by name. A window is of this
+    /// recording, and then the same stretch of the other.
     #[arg(long, value_name = "OTHER")]
     against: Option<PathBuf>,
-    /// The window to look at, as START..END: both ends whole numbers of the recording's ticks or both
-    /// decimals with a unit, such as 8ms..27ms. Without it, the whole recording. With --against, the
-    /// same stretch of the other once they're lined up.
-    #[arg(long, value_name = "START..END", value_parser = parse_window)]
-    window: Option<(String, String)>,
+    #[command(flatten)]
+    window: NotedWindow,
     /// Print it as one JSON object, its times in the recording's ticks.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct EdgesArgs {
+    /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
+    /// Saleae export. A capture is converted in memory, and nothing is written.
+    recording: PathBuf,
+    /// The channels, each by its whole name. With :rise or :fall after it, only its edges that way,
+    /// each still timed from the edge before it, which goes the other way.
+    #[arg(required = true, value_name = "CHANNEL[:rise|:fall]")]
+    channels: Vec<String>,
+    #[command(flatten)]
+    window: NotedWindow,
+    /// Say with each row what level this channel has just before it. One that changes at the very
+    /// same time changes after it. Give it once for each channel.
+    #[arg(long, value_name = "CHANNEL")]
+    level_of: Vec<String>,
+    /// The most rows to list, or all of them. 0 says only how many there are. Without it, 40 in the
+    /// text and all in the JSON.
+    #[arg(long, value_name = "N|all", value_parser = edges::parse_limit)]
+    limit: Option<edges::Limit>,
+    /// Print it as JSON, an object a line: the question, each row, and last the `closing`, which only
+    /// a whole answer has. Its times are in the recording's ticks.
     #[arg(long)]
     json: bool,
 }
@@ -504,19 +547,15 @@ struct RenderArgs {
         conflicts_with = "sidecar"
     )]
     decoders: Vec<String>,
-    /// The window, as START..END: both ends whole numbers of the recording's ticks or both
-    /// decimals with a unit, as `tickwave open --window` takes it, such as 8ms..27ms. Without it
-    /// or --annotation, the span the recording's stored view opens at (its sidecar's `[view]`),
-    /// else the whole recording.
-    #[arg(long, value_name = "START..END", value_parser = parse_window, conflicts_with = "annotation")]
-    window: Option<(String, String)>,
+    #[command(flatten)]
+    window: Window,
     /// Draw the window an inset shows an annotation over: its span with 6 % of the span either
     /// side, or for a point, the larger of 1,000 ticks and a two-thousandth of the recording
     /// either side. Give an annotation's ID, or a decoded item's citation, such as
     /// swd/transfer/377095057, which the recording's decode record finds where it is current
     /// and a decode from the start finds where it isn't. The figure draws the annotation's own
     /// label over its span, and the annotations that lie inside that span, and no others.
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", conflicts_with_all = ["window", "at"])]
     annotation: Option<String>,
     /// A sidecar's hand-written TOML file to draw the recording with, in place of the one it
     /// bundles, as a viewer takes one: its annotations, roles, overlays, decoders and stored
@@ -590,7 +629,7 @@ struct RenderArgs {
         long,
         value_name = "ID",
         conflicts_with_all = [
-            "window", "annotation", "channels", "no_overlays", "values", "oversample"
+            "window", "at", "annotation", "channels", "no_overlays", "values", "oversample"
         ]
     )]
     persistence: Option<String>,
@@ -604,10 +643,8 @@ struct ExportArgs {
     /// it, every channel.
     #[arg(long = "channel", value_name = "NAME")]
     channels: Vec<String>,
-    /// The window to write, as START..END: both ends whole numbers of the recording's ticks or both
-    /// decimals with a unit, such as 8ms..27ms. Without it, the whole recording.
-    #[arg(long, value_name = "START..END", value_parser = parse_window)]
-    window: Option<(String, String)>,
+    #[command(flatten)]
+    window: NotedWindow,
     /// What to write. Where it isn't given, -o's extension says which, and without either it's a
     /// VCD.
     #[arg(long, value_enum)]
@@ -1117,6 +1154,11 @@ fn with_causes(e: &anyhow::Error) -> String {
     }
 }
 
+/// The exit status where something asked for isn't in the recording.
+const NOT_THERE: u8 = 5;
+/// The exit status where the recording can't say what was asked.
+const NOT_TOLD: u8 = 6;
+
 /// A command that has said what it found, and ends with this exit status.
 #[derive(Debug)]
 pub struct Exit(pub u8);
@@ -1189,6 +1231,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
         Command::Convert { from } => convert::run(from),
         Command::Info { file, json, drift } => info::run(&file, json, drift),
         Command::Look(args) => look::run(&args),
+        Command::Edges(args) => edges::run(&args),
         Command::Verify { file, against } => verify::verify_file(&file, &against, max),
         Command::Merge(args) => merge::run(args),
         Command::Bundle {
@@ -1264,7 +1307,8 @@ fn execute(command: Command, max: usize) -> Result<()> {
     }
 }
 
-/// `--window`'s START..END, each end in ticks or with time units as the viewers read them.
+/// `open --window`'s START..END, each end as the viewers read it, which it is handed on to: they take
+/// both, and no note's id. The other commands' is `Window`.
 fn parse_window(text: &str) -> std::result::Result<(String, String), String> {
     (escapement_tickwave_view::time::parse_span(text))
         .and_then(|_| text.split_once(".."))
@@ -1292,7 +1336,7 @@ mod tests {
             .to_string();
         let long: Vec<&str> = page.lines().filter(|l| l.chars().count() > 80).collect();
         assert!(long.is_empty(), "{long:#?}");
-        assert!(page.lines().count() <= 52, "{page}");
+        assert!(page.lines().count() <= 54, "{page}");
         let mut shown: Vec<String> = Vec::new();
         for line in page.lines().filter_map(|l| l.strip_prefix("  tickwave ")) {
             let args = std::iter::once("tickwave").chain(line.split_whitespace());
@@ -1395,6 +1439,7 @@ mod tests {
         };
         for flags in [
             &["--window", "1..2"][..],
+            &["--at", "1"],
             &["--annotation", "a"],
             &["--channel", "SWCLK"],
             &["--no-overlays"],
