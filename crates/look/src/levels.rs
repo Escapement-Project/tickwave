@@ -10,6 +10,7 @@ use escapement_tickwave_view::cursor::{AnalogCursor, Seen};
 use escapement_tickwave_view::format::model::{Exact, Sample};
 use escapement_tickwave_view::{Error, Recording, Resolution};
 
+use crate::edges::Unseen;
 use crate::lengths::{Bucket, Class, Lengths, quantile};
 use crate::pieces::BATCH;
 use crate::stretches::alike;
@@ -23,11 +24,15 @@ const LEVELS: f64 = 0.25;
 const KINDS: usize = 32;
 
 /// What an analog channel does. Values are in the channel's unit, and places in the recording's ticks.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Levels {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Analog {
     /// How many samples were read.
     pub samples: u64,
-    /// The levels it keeps, the lowest first. Values it only sweeps over are in none.
+    /// The least value, the most and the mean over time, or None where no sample is a number.
+    pub range: Option<(f64, f64, f64)>,
+    pub unseen: Unseen,
+    /// The levels it keeps, the lowest first. Values it only sweeps over are in none, and it may keep
+    /// none.
     pub kept: Vec<Level>,
     pub bursts: Option<Bursts>,
 }
@@ -160,36 +165,62 @@ fn groups(scale: &Scale, buckets: &[Bucket], samples: u64) -> Vec<Group> {
         .collect()
 }
 
-/// Analog channel `channel`'s levels and bursts over axis ticks `span`, or None where it keeps no level.
-pub fn levels(
+/// What analog channel `channel` does over axis ticks `span`.
+pub fn analog(
     rec: &Recording,
     channel: usize,
     span: &Range<i64>,
     cancel: &AtomicBool,
-) -> Result<Option<Levels>, Error> {
-    let range = rec.channel_statistics(channel, span.clone(), cancel)?;
-    let (Some(least), Some(most)) = (range.min, range.max) else {
-        return Ok(None);
-    };
-    let Some(scale) = Scale::new(least, most, range.samples) else {
-        return Ok(None);
-    };
+) -> Result<Analog, Error> {
+    let told = rec.channel_statistics(channel, span.clone(), cancel)?;
+    let range = told
+        .min
+        .zip(told.max)
+        .zip(told.mean())
+        .map(|((least, most), mean)| (least, most, mean));
+    let scale = range.and_then(|(least, most, _)| Scale::new(least, most, told.samples));
     let mut values = Lengths::default();
-    samples(rec, channel, span, cancel, |at, value| {
-        if let Some(v) = value {
+    let unseen = samples(rec, channel, span, cancel, |at, value| {
+        if let (Some(v), Some(scale)) = (value, &scale) {
             values.add(scale.whole(v), at);
         }
     })?;
+    let (kept, bursts) = match (scale, range) {
+        (Some(scale), Some((least, ..))) => {
+            levels(rec, channel, span, cancel, &scale, least, &values)?
+        }
+        _ => Default::default(),
+    };
+    Ok(Analog {
+        samples: told.samples,
+        range,
+        unseen,
+        kept,
+        bursts,
+    })
+}
+
+/// The levels and the bursts of a channel whose samples have the values `values`, `least` the least of
+/// them.
+fn levels(
+    rec: &Recording,
+    channel: usize,
+    span: &Range<i64>,
+    cancel: &AtomicBool,
+    scale: &Scale,
+    least: f64,
+    values: &Lengths,
+) -> Result<(Vec<Level>, Option<Bursts>), Error> {
     let buckets = values.sorted();
     let count: u64 = buckets.iter().map(|b| b.count).sum();
     // By their ratios first. Noise around zero has no level by that, and may by differences.
     let by_range = Scale {
         ratio: false,
-        ..scale
+        ..*scale
     };
     let sum_of = |total: i64, count: u64| total as f64 / scale.per + scale.zero * count as f64;
     let sum: f64 = buckets.iter().map(|b| sum_of(b.total, b.count)).sum();
-    for scale in [scale, by_range] {
+    for scale in [*scale, by_range] {
         let groups = groups(&scale, &buckets, count);
         let kept: Vec<Level> = groups
             .iter()
@@ -212,13 +243,9 @@ pub fn levels(
             Some(over) => bursts(rec, channel, span, cancel, &scale, over)?,
             None => None,
         };
-        return Ok(Some(Levels {
-            samples: count,
-            kept,
-            bursts,
-        }));
+        return Ok((kept, bursts));
     }
-    Ok(None)
+    Ok(Default::default())
 }
 
 /// The middle of the widest step from one group to the next, where it's a quarter at least.
@@ -232,38 +259,109 @@ fn step_of(scale: &Scale, groups: &[Group]) -> Option<f64> {
     (scale.step(a, b) >= 0.25).then_some(middle)
 }
 
+/// Notes where samples are missing, by the samples on each side.
+struct Missing {
+    unseen: Unseen,
+    start: i64,
+    /// The first sample, until it's known whether any are missing before it.
+    first: Option<i64>,
+    last: Option<i64>,
+    /// How long one sample comes after another.
+    step: i64,
+    /// How many samples the instrument says it lost since the last, where any are missing.
+    lost: Option<u64>,
+}
+
+impl Missing {
+    fn new(start: i64) -> Self {
+        Self {
+            unseen: Unseen::default(),
+            start,
+            first: None,
+            last: None,
+            step: i64::MAX,
+            lost: None,
+        }
+    }
+
+    #[inline]
+    fn sample(&mut self, at: i64) {
+        match (self.lost.take(), self.last) {
+            (Some(lost), last) => self.unseen.add(last.unwrap_or(self.start)..at, lost),
+            (None, Some(last)) => {
+                self.step = at.saturating_sub(last);
+                if let Some(first) = self.first.take() {
+                    self.quiet(self.start, first);
+                }
+            }
+            (None, None) => self.first = Some(at),
+        }
+        self.last = Some(at);
+    }
+
+    fn lost(&mut self, count: u64) {
+        self.lost = Some(self.lost.unwrap_or(0).max(count));
+    }
+
+    /// Notes `from..to` if a sample should have come in it. Two samples may lie a tick farther apart
+    /// than two others.
+    fn quiet(&mut self, from: i64, to: i64) {
+        if to.saturating_sub(from) > self.step.saturating_add(1) {
+            self.unseen.add(from..to, 0);
+        }
+    }
+
+    fn finish(mut self, end: i64) -> Unseen {
+        let last = self.last.unwrap_or(self.start);
+        match (self.lost, self.last) {
+            (None, Some(_)) => self.quiet(last, end),
+            (lost, _) => self.unseen.add(last..end, lost.unwrap_or(0)),
+        }
+        self.unseen
+    }
+}
+
 /// Each sample's axis tick and value, and None where samples are missing before the next, in order.
+/// Gives where they are missing.
 fn samples(
     rec: &Recording,
     channel: usize,
     span: &Range<i64>,
     cancel: &AtomicBool,
     mut each: impl FnMut(i64, Option<f64>),
-) -> Result<(), Error> {
+) -> Result<Unseen, Error> {
     let f = |e: Exact| e.num() as f64 / e.den() as f64;
     let (scale, offset) = match rec.channels()[channel].resolution {
         Some(Resolution::Code { scale, offset }) => (f(scale), f(offset)),
         _ => (1.0, 0.0),
     };
     let mut cursor = AnalogCursor::seek(rec, channel, span.start, cancel)?;
+    let mut missing = Missing::new(span.start);
     let mut batch = Vec::new();
     loop {
         batch.clear();
         let read = cursor.next(rec, span.end, &BATCH, cancel, &mut batch)?;
         for seen in &batch {
-            let value = match seen {
-                Seen::Sample(s) => match s.value {
-                    Sample::F32(v) => f64::from(v),
-                    Sample::F64(v) => v,
-                    Sample::U64(code) => code as f64 * scale + offset,
-                    Sample::I64(code) => code as f64 * scale + offset,
-                },
+            let value = match *seen {
+                Seen::Sample(s) => {
+                    missing.sample(s.axis);
+                    match s.value {
+                        Sample::F32(v) => f64::from(v),
+                        Sample::F64(v) => v,
+                        Sample::U64(code) => code as f64 * scale + offset,
+                        Sample::I64(code) => code as f64 * scale + offset,
+                    }
+                }
+                Seen::Break { lost: count, .. } | Seen::Lost { count, .. } => {
+                    missing.lost(count);
+                    f64::NAN
+                }
                 _ => f64::NAN,
             };
             each(seen.axis(), value.is_finite().then_some(value));
         }
         if read.taken == 0 || read.reached >= span.end {
-            return Ok(());
+            return Ok(missing.finish(span.end));
         }
     }
 }

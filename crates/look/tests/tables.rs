@@ -1,217 +1,19 @@
 //! The tables in testdata/look/: what each rule says of a small capture, and what it leaves out.
 //! testdata/look/README.md gives a row's layout.
 
+mod drawn;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_format::header::{
-    AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Kept, Shaping, SourceFormat,
-    SourceHeader,
+use escapement_tickwave_look::{
+    Analog, Beside, Channel, Class, Digital, Look, Unseen, beside, look,
 };
-use escapement_tickwave_format::model::{Gap, Ratio};
-use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_look::{Beside, Channel, Class, Digital, Levels, Look, beside, look};
 use escapement_tickwave_view::{Cache, Recording};
 use serde_json::{Map, Value, json};
 
-/// A channel's edges and gaps in its source's ticks, or its samples and the breaks before some.
-#[derive(Default)]
-struct Wave {
-    edges: Vec<i64>,
-    gaps: Vec<Gap>,
-    samples: Vec<f64>,
-    breaks: Vec<(usize, u64)>,
-}
-
-fn int(v: &Value) -> i64 {
-    v.as_i64().unwrap_or_else(|| panic!("not an integer: {v}"))
-}
-
-fn list(v: &Value) -> &[Value] {
-    v.as_array().unwrap_or_else(|| panic!("not a list: {v}"))
-}
-
-/// Numbers in no order, the same each run and unlike for each seed.
-struct Any(u64);
-
-impl Any {
-    /// A number of `range`, both its ends included.
-    fn of(&mut self, range: &Value) -> i64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let x = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        let x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        let (least, most) = (int(&range[0]), int(&range[1]));
-        least + ((x ^ (x >> 31)) % (most - least + 1) as u64) as i64
-    }
-}
-
-/// Draws a wave from its description, from an edge at `at` on.
-struct Pen {
-    any: Any,
-    at: i64,
-    wave: Wave,
-}
-
-impl Pen {
-    fn level(&mut self, length: i64) {
-        self.at += length;
-        self.wave.edges.push(self.at);
-    }
-
-    fn draw(&mut self, part: &Value) {
-        match part {
-            Value::Number(_) => self.level(int(part)),
-            Value::Array(parts) => {
-                for _ in 0..int(&parts[0]) {
-                    parts[1..].iter().for_each(|p| self.draw(p));
-                }
-            }
-            _ if !part["any"].is_null() => {
-                for _ in 0..part["times"].as_i64().unwrap_or(1) {
-                    let length = self.any.of(&part["any"]);
-                    self.level(length);
-                }
-            }
-            _ if !part["value"].is_null() => {
-                let value = part["value"].as_f64().unwrap();
-                for _ in 0..int(&part["times"]) {
-                    let noise = self.any.of(&json!([-1000, 1000])) as f64 / 1000.0;
-                    let by = part["noise"].as_f64().unwrap_or(0.0);
-                    self.wave.samples.push(value + noise * by);
-                }
-            }
-            _ if !part["missing"].is_null() => {
-                let missing = int(&part["missing"]) as u64;
-                self.wave.breaks.push((self.wave.samples.len(), missing));
-            }
-            _ => {
-                let lost = list(&part["lost"]);
-                let from = self.at + int(&lost[0]);
-                let to = from + int(&lost[1]);
-                let level = part["then"] == "high";
-                self.wave.gaps.push(Gap { from, to, level });
-                self.at = to;
-                self.level(int(&lost[2]));
-            }
-        }
-    }
-}
-
-/// A channel that toggles after another's edges, as `{"after", "edges", "by", "one_in", "lasts"}`.
-fn follower(v: &Value, leader: &Wave, any: &mut Any) -> Wave {
-    let rises = |i: usize| i.is_multiple_of(2);
-    let mut edges = Vec::new();
-    for (i, t) in leader.edges.iter().enumerate() {
-        let wanted = match v["edges"].as_str() {
-            Some("rises") => rises(i),
-            Some("falls") => !rises(i),
-            _ => true,
-        };
-        let one_in = v["one_in"].as_i64().unwrap_or(1);
-        if wanted && any.of(&json!([1, one_in])) == 1 {
-            edges.push(t + any.of(&v["by"]));
-            if !v["lasts"].is_null() {
-                edges.push(edges[edges.len() - 1] + any.of(&v["lasts"]));
-            }
-        }
-    }
-    Wave {
-        edges,
-        ..Wave::default()
-    }
-}
-
-fn wave(v: &Value, seed: u64, leader: Option<&Wave>) -> Wave {
-    let mut any = Any(seed);
-    if let Some(leader) = leader {
-        return follower(v, leader, &mut any);
-    }
-    let from = v["from"].as_i64().unwrap_or(0);
-    let mut pen = Pen {
-        any,
-        at: from,
-        wave: Wave::default(),
-    };
-    if !v["wave"].is_null() {
-        pen.wave.edges.push(from);
-        list(&v["wave"]).iter().for_each(|p| pen.draw(p));
-    } else {
-        list(&v["samples"]).iter().for_each(|p| pen.draw(p));
-    }
-    pen.wave
-}
-
-/// A recording of `test`'s channels, at 1 GHz, that ends 1,000 ticks after the last item. A channel
-/// that gives its `ticks` has a source of its own with that many a nanosecond.
-fn recording(test: &Value) -> Recording {
-    let described = test["channels"].as_object().unwrap();
-    let mut drawn: Vec<(&String, i64, Wave)> = Vec::new();
-    for (i, (name, v)) in described.iter().enumerate() {
-        let leader = drawn.iter().find(|d| v["after"] == **d.0).map(|d| &d.2);
-        let wave = wave(v, i as u64 + 1, leader);
-        drawn.push((name, v["ticks"].as_i64().unwrap_or(1), wave));
-    }
-    let last = drawn.iter().map(|(_, ticks, wave)| {
-        let missing: u64 = wave.breaks.iter().map(|b| b.1).sum();
-        let edge = wave.edges.last().map_or(0, |t| t / ticks);
-        edge.max(wave.samples.len() as i64 + missing as i64)
-    });
-    let length = last.max().unwrap() + 1000;
-    let mut rates: Vec<i64> = drawn.iter().map(|d| d.1).collect();
-    rates.sort_unstable();
-    rates.dedup();
-    let declared = drawn.iter().map(|(name, ticks, wave)| {
-        let kind = match wave.samples.is_empty() {
-            true => DeclaredKind::digital(described[*name]["starts"] == "high"),
-            false => {
-                DeclaredKind::analog("V".into(), Ratio::integer(1).unwrap(), AnalogCoding::F64)
-            }
-        };
-        let kept = (rates.len() > 1).then_some(Kept {
-            from: 0,
-            to: length * ticks,
-        });
-        DeclaredChannel::new((*name).clone(), kind)
-            .with_source(rates.iter().position(|r| r == ticks).unwrap() as u32)
-            .with_shaping(Shaping::default().with_kept(kept))
-    });
-    let ghz = |n: i64| Ratio::integer(n as u64 * 1_000_000_000).unwrap();
-    let source = |r: &i64| SourceHeader::new(SourceFormat::Other("test".into()), ghz(*r));
-    let sources = rates.iter().map(source).collect();
-    let declaration = Declaration::new(ghz(rates[0]), declared.collect(), sources);
-    let mut w = Writer::new(declaration, WriteOptions::default()).unwrap();
-    for (c, (_, _, wave)) in drawn.iter().enumerate() {
-        write(&mut w, c, wave);
-    }
-    let digital = drawn.iter().filter(|d| d.2.samples.is_empty());
-    let ends: Vec<i64> = digital.map(|d| length * d.1).collect();
-    let mut file = w.take_output();
-    file.extend(w.finish(length, &ends, Finish::default()).unwrap().tail);
-    Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap()
-}
-
-fn write(w: &mut Writer, c: usize, wave: &Wave) {
-    let mut gaps = wave.gaps.iter().peekable();
-    for &t in &wave.edges {
-        while let Some(gap) = gaps.next_if(|g| g.to <= t) {
-            w.gap(c, *gap).unwrap();
-        }
-        w.edge(c, t).unwrap();
-    }
-    let mut breaks = wave.breaks.iter().peekable();
-    let mut at = 0;
-    for (i, v) in wave.samples.iter().enumerate() {
-        if let Some((_, lost)) = breaks.next_if(|b| b.0 == i) {
-            at += *lost as i64;
-            w.run(c, at, *lost).unwrap();
-        } else if i == 0 {
-            w.run(c, 0, 0).unwrap();
-        }
-        w.sample(c, *v).unwrap();
-        at += 1;
-    }
-}
+use drawn::{int, list};
 
 fn looked(rec: &Recording) -> Look {
     look(rec, &(0..rec.length()), &AtomicBool::new(false)).unwrap()
@@ -248,7 +50,9 @@ fn check(table: &str, say: impl Fn(&Value, &Recording) -> Value) {
     let read: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path:?}: {e}"));
     let mut wrong = Vec::new();
     for test in list(&read["tests"]) {
-        let got = say(test, &recording(test));
+        let file = Arc::new(drawn::recording(test));
+        let rec = Recording::open(file, Cache::new(1 << 20)).unwrap();
+        let got = say(test, &rec);
         if !matches(&test["expect"], &got) {
             let (name, expect) = (&test["name"], &test["expect"]);
             wrong.push(format!("{name}\n  expected {expect}\n  got      {got}"));
@@ -266,6 +70,36 @@ fn each_digital(rec: &Recording, say: impl Fn(&Digital) -> Value) -> Value {
         _ => None,
     });
     Value::Object(told.collect::<Map<_, _>>())
+}
+
+fn unseen(u: &Unseen) -> Value {
+    let first: Value = u.first.iter().map(|r| json!([r.start, r.end])).collect();
+    json!({"count": u.count, "ticks": u.ticks, "samples": u.samples, "first": first})
+}
+
+#[test]
+fn edges_and_what_was_not_seen() {
+    check("edges", |_, rec| {
+        let told = rec.channels().iter().zip(looked(rec).channels);
+        let told = told.map(|(info, channel)| {
+            let said = match channel {
+                Channel::Digital(d) => {
+                    let e = &d.edges;
+                    json!({
+                        "starts": e.starts, "count": e.count, "first": e.first, "last": e.last,
+                        "low": e.time[0], "high": e.time[1], "unseen": unseen(&d.unseen),
+                    })
+                }
+                Channel::Analog(a) => {
+                    let range = a.range.map(|(least, most, mean)| [least, most, mean]);
+                    json!({"samples": a.samples, "range": range, "unseen": unseen(&a.unseen)})
+                }
+                Channel::Untold => Value::Null,
+            };
+            (info.name.clone(), said)
+        });
+        Value::Object(told.collect::<Map<_, _>>())
+    });
 }
 
 fn classes(classes: &[Class]) -> Value {
@@ -378,7 +212,7 @@ fn beside_whose_edges() {
     });
 }
 
-fn levels(l: &Levels) -> Value {
+fn levels(l: &Analog) -> Value {
     let kept = l.kept.iter().map(|k| {
         json!({"median": k.median, "least": k.least, "most": k.most, "samples": k.samples, "of_sum": k.of_sum})
     });
@@ -401,7 +235,7 @@ fn levels(l: &Levels) -> Value {
 #[test]
 fn levels_an_analog_channel_keeps() {
     check("levels", |_, rec| match &looked(rec).channels[0] {
-        Channel::Analog(l) => levels(l),
+        Channel::Analog(l) if !l.kept.is_empty() => levels(l),
         _ => Value::Null,
     });
 }

@@ -9,6 +9,7 @@
 //! measured across lost samples, nor before a channel's first edge or after its last.
 
 mod beside;
+mod edges;
 mod extra;
 mod follows;
 mod lengths;
@@ -18,10 +19,11 @@ mod stretches;
 mod unit;
 
 pub use beside::{Beside, beside};
+pub use edges::{Edges, Unseen};
 pub use extra::ExtraEdge;
 pub use follows::{After, Follows};
 pub use lengths::{Class, Lengths};
-pub use levels::{Between, Burst, Bursts, Level, Levels, levels};
+pub use levels::{Analog, Between, Burst, Bursts, Level, analog};
 pub use pieces::{Piece, pieces};
 pub use stretches::{Stretch, Stretches};
 pub use unit::Unit;
@@ -31,6 +33,7 @@ use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_view::{ChannelKind, Error, Recording};
 
+use edges::Tally;
 use extra::Extra;
 use follows::{Gather, Leader, Picked, Traits};
 use stretches::{Cutter, Pause};
@@ -48,16 +51,16 @@ pub struct Look {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Channel {
     Digital(Digital),
-    /// An analog channel that keeps some levels.
-    Analog(Levels),
-    /// A channel there is nothing to say of: one worked out from others, one this version can't read, or
-    /// an analog one that keeps no level.
+    Analog(Analog),
+    /// A channel no rule looks at: one worked out from others, or one this version can't read.
     Untold,
 }
 
 /// What a digital channel does. Lengths are its pulses', in its source's ticks.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Digital {
+    pub edges: Edges,
+    pub unseen: Unseen,
     pub low: Vec<Class>,
     pub high: Vec<Class>,
     /// Low and high together.
@@ -99,9 +102,7 @@ pub fn look(rec: &Recording, span: &Range<i64>, cancel: &AtomicBool) -> Result<L
                 )?);
             }
             ChannelKind::Analog => {
-                if let Some(l) = levels(rec, c, span, cancel)? {
-                    channels[c] = Channel::Analog(l);
-                }
+                channels[c] = Channel::Analog(analog(rec, c, span, cancel)?);
             }
             _ => {}
         }
@@ -120,7 +121,7 @@ pub fn look(rec: &Recording, span: &Range<i64>, cancel: &AtomicBool) -> Result<L
     })
 }
 
-/// The first pass over a digital channel: its lengths, and what the rules make of those.
+/// The first pass over a digital channel: its edges and lengths, and what the rules make of those.
 fn first(
     rec: &Recording,
     channel: usize,
@@ -131,7 +132,9 @@ fn first(
     picked: &mut Vec<Picked>,
 ) -> Result<First, Error> {
     let (mut low, mut high) = (Lengths::default(), Lengths::default());
+    let mut tally = Tally::new(span.start);
     pieces(rec, channel, span, cancel, |p| {
+        tally.add(p);
         if p.is_pulse() {
             let lengths = if p.level { &mut high } else { &mut low };
             lengths.add(p.length(), p.from.axis);
@@ -141,7 +144,10 @@ fn first(
     let m = rec.mapping(channel)?.m();
     let scale = m.num() as f64 / m.den() as f64;
     *traits = gather.finish([&low, &high], scale, picked);
+    let (edges, unseen) = tally.finish(span.end);
     let lengths = Digital {
+        edges,
+        unseen,
         low: low.classes(),
         high: high.classes(),
         ..Digital::default()

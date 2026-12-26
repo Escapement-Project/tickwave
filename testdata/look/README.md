@@ -7,6 +7,7 @@ empty list.
 
 | File | Rule | A channel's answer |
 | --- | --- | --- |
+| `edges.json` | the edges by themselves, and where a channel wasn't seen | `starts`, `count`, the `first` twelve as `[tick, whether it rises]` and the `last`, the time `low` and `high`; or the `samples` and the `range`, `[least, most, mean]`; and `unseen`: how often, for how many `ticks`, how many `samples` the capture says were lost, and the `first` twelve |
 | `lengths.json` | pulse lengths by class, low, high and together | `[count, least, most, median, total, first]` for each class |
 | `stretches.json` | bursts, the pauses between them, and which are alike | `count`, the shortest and the longest of the `pauses`, `kinds` and `others`; a kind's `classes` are `[count, median]` |
 | `unit.json` | the unit a line's lengths are whole multiples of | `ticks`, `pulses`, `odd`, `places` and `at` |
@@ -23,9 +24,10 @@ order of their names, so a channel's name has to sort after its leader's. A chan
   `starts` high. A number is one level's length in ticks. `[times, parts...]` is parts repeated, which
   may hold more of the same. `{"any": [least, most], "times": n}` is `n` lengths in no order, the same in
   each run. `{"lost": [known, lost, known], "then": "high"}` is samples lost, with the level known for so
-  long before and after, `high` or `low` when it's known again.
+  long before and after, `high` or `low` when it's known again. With `lost_until`, it isn't known from
+  tick 0 to that tick, and is low then.
 - or `samples`: `{"value": v, "times": n, "noise": by}` is `n` samples, each within `by` of `v`, and
-  `{"missing": n}` samples that are missing.
+  `{"missing": n}` samples that are missing, and `{"paused": n}` ticks for which none were taken.
 - or `after`: it changes after another channel's edges, `by` a range of ticks, after its `rises`, its
   `falls` or all of them, and after one in `one_in` of those, taken in no order. With `lasts`, each
   change is a pulse of a length in that range.
