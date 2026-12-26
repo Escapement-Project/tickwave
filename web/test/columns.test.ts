@@ -25,7 +25,7 @@ import {
   type Grid,
 } from "../src/render/columns.ts";
 import { MemorySource } from "../src/memory-source.ts";
-import { fillRuns, sampleTick, SAMPLES_PER_RUN, type Ratio, type Samples } from "../src/source.ts";
+import { fillRuns, sampleTick, SAMPLES_PER_RUN, type Ratio, type Runs, type Samples } from "../src/source.ts";
 import { ratio, runTable, type Row } from "./tables.ts";
 
 const STATES: Record<number, string> = { [NONE]: "NONE", [LOW]: "LOW", [HIGH]: "HIGH", [BUSY]: "BUSY", [RISE]: "RISE", [FALL]: "FALL" };
@@ -212,4 +212,61 @@ test("line samples: every sample that can reach the grid, and one drawn sample p
       assert.deepEqual(got, want, `tile ${tile}, grid ${grid}`);
     }
   }
+});
+
+/** 40,000 samples 10 ticks apart that wander, some of them NaN, in three runs with time lost
+ * between them; as a channel and the tile that holds them all. */
+function wandering(): { channel: Runs; tile: Samples; end: number } {
+  const values = new Float64Array(40_000);
+  let [seed, v] = [1, 0];
+  for (let k = 0; k < values.length; k++) {
+    seed = (seed * 48271) % 2147483647;
+    v += seed / 2147483647 - 0.5;
+    values[k] = seed % 997 === 0 ? NaN : v;
+  }
+  const breaks = [
+    { index: 15_000, tick: 151_003, lost: 100 },
+    { index: 15_700, tick: 190_000, lost: 0 },
+  ];
+  return { channel: { first: 0, period: { num: 10, den: 1 }, count: values.length, breaks }, tile: { first: 0, values }, end: 190_000 + 24_300 * 10 };
+}
+
+test("a tile's columns through a pan and a zoom, over gaps, are those of the tile reduced afresh", () => {
+  const { channel, tile, end } = wandering();
+  let [x0, per] = [100_000.3, 170];
+  const count = 300;
+  for (let n = 0; n < 400; n++) {
+    // Pans by whole columns, with the rounding a view's start gathers; now and then by a part of
+    // one, or a zoom.
+    if (n % 50 === 49) per *= n % 100 === 99 ? 1.25 : 0.8;
+    else x0 += (n % 100 < 60 ? 7 : -9) * per + (n % 40 === 39 ? per / 3 : 0);
+    const g = { x0, per, count };
+    // The whole tile, then one run of it, as a row draws a piece.
+    for (const [from, to] of n % 3 === 0 ? [[0, end], [190_000, end]] : [[0, end]]) {
+      assert.deepEqual(analogFromSamples(g, tile, channel, from, to), analogFromSamples(g, { ...tile }, channel, from, to), `step ${n}, from ${from}`);
+    }
+  }
+});
+
+test("a pan reads the samples of the columns it brings in alone", () => {
+  const { channel, tile } = wandering();
+  const read = new Set<string>();
+  const values = new Proxy(tile.values, {
+    get(v, k) {
+      if (typeof k === "string" && /^\d+$/.test(k)) read.add(k);
+      return Reflect.get(v, k, v) as unknown;
+    },
+  });
+  const watched = { ...tile, values };
+  // 20 samples a column, too few for a run of them to stand for any.
+  const pan = (columns: number) => {
+    read.clear();
+    analogFromSamples({ x0: 200_000 + columns * 200, per: 200, count: 500 }, watched, channel, 0, 400_000);
+    return read.size;
+  };
+  assert.equal(pan(0), 500 * 20);
+  // And as many more as make up a run, which a tile's runs are built by.
+  const seven = pan(7);
+  assert.ok(seven >= 7 * 20 && seven < 7 * 20 + SAMPLES_PER_RUN, `${seven} samples`);
+  assert.equal(pan(7), 0, "drawn again where it was");
 });

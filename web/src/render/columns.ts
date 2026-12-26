@@ -236,6 +236,11 @@ function tileIndex(s: Samples, runs: Runs, tick: number): number {
   return inTile(s, channelIndexAtOrAfter(runs, tick));
 }
 
+// The columns a tile was last reduced to, before `connect`, kept while the tile lives: column `c`
+// is of its samples `ends[c]` to `ends[c + 1]`. A pan moves most columns onto the samples another
+// had; where rounding puts a sample in the next column instead, that one is reduced again.
+const tileColumns = new WeakMap<Samples, AnalogColumns & { readonly ends: Int32Array }>();
+
 /** Each column's range from the samples in it. For several samples a column. */
 export function analogFromSamples(
   g: Grid,
@@ -253,9 +258,21 @@ export function analogFromSamples(
   const at = (tick: number) => inTile(s, next(tick));
   const skip = g.skip ?? 0;
   let i = at(Math.max(from, g.x0 + (skip + c0) * g.per));
+  const last = tileColumns.get(s);
+  const ends = new Int32Array(c1 - c0 + 1);
+  ends[0] = i;
+  let p = 0;
   const runs = runsOf(s, Math.ceil(i / RUN), Math.floor(tileIndex(s, channel, Math.min(to, g.x0 + (skip + c1) * g.per)) / RUN));
   for (let c = c0; c < c1; c++) {
     const j = Math.max(i, at(Math.min(to, g.x0 + (skip + c + 1) * g.per)));
+    ends[c - c0 + 1] = j;
+    while (last && last.ends[p] < i) p++;
+    if (last && last.ends[p] === i && last.ends[p + 1] === j) {
+      min[c] = last.min[p];
+      max[c] = last.max[p];
+      i = j;
+      continue;
+    }
     // NaN samples are left out, as the overview leaves them out.
     let lo = Infinity;
     let hi = -Infinity;
@@ -281,6 +298,7 @@ export function analogFromSamples(
     max[c] = hi;
     i = j;
   }
+  tileColumns.set(s, { ends, min: min.slice(c0, c1), max: max.slice(c0, c1) });
   connect(cols);
   return cols;
 }
