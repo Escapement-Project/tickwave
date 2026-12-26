@@ -880,7 +880,7 @@ struct AddArgs {
     note: NoteArgs,
     /// Whose note it is, for more than one agent on a recording: `agent`, or a name that starts
     /// with `agent-`. Each has a file of its own.
-    #[arg(long, value_name = "NAME", default_value = notes::AGENT, value_parser = notes::agent_name)]
+    #[arg(long, value_name = "NAME", default_value = sidecar::AGENT, value_parser = notes::agent_name)]
     source: String,
     /// The sidecar's hand-written TOML file, where it isn't `<name>.annotations.toml` beside the
     /// recording.

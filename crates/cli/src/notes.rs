@@ -22,15 +22,13 @@ use serde_json::{Map, Value};
 use crate::input::needs_recording;
 use crate::recording::read_footer;
 use crate::sidecar::{
-    Note, SidecarFiles, note_in, read_sidecar, reported, resolve_bundled, resolve_files,
-    sidecar_beside,
+    AGENT, Note, SidecarFiles, is_agents, note_in, read_sidecar, reported, resolve_bundled,
+    resolve_files, sidecar_beside,
 };
 use crate::window::Place;
 use crate::words::{annotations, as_argument, json, quoted, shown, there_are};
 use crate::{AddArgs, ChangeArgs, Exit, NOT_THERE, NoteArgs, RemoveArgs, record};
 
-/// What an agent's notes go by, alone or with a name after a dash.
-pub const AGENT: &str = "agent";
 /// How long a command starts over for where others write to the same sidecar. It takes milliseconds
 /// where one or two do.
 const WITHIN: Duration = Duration::from_secs(10);
@@ -40,11 +38,6 @@ const REFUSED: u8 = 2;
 const KEYS: [&str; 10] = [
     "id", "start", "end", "channels", "label", "kind", "text", "paint", "measure", "values",
 ];
-
-/// Whether generator `source`'s notes are an agent's.
-pub fn is_agents(source: &str) -> bool {
-    (source.strip_prefix(AGENT)).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-}
 
 /// A `--source`, which is part of a file's name and of each of its notes' ids.
 pub fn agent_name(text: &str) -> Result<String, String> {

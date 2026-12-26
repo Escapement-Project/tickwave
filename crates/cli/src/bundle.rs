@@ -19,11 +19,11 @@ use escapement_tickwave_format::writer::WriteOptions;
 use escapement_tickwave_import::convert::Settings;
 use tracing::{info, warn};
 
-use crate::notes::is_agents;
 use crate::output::{copy_then, write_atomically};
 use crate::recording::{footer_of, read_footer};
 use crate::sidecar::{
-    SidecarFiles, included, load_sidecar, read_sidecar, reported, resolve_bundled, say_later,
+    SidecarFiles, included, is_agents, load_sidecar, read_sidecar, reported, resolve_bundled,
+    say_later,
 };
 use crate::words::{annotations, listed};
 use crate::{Exit, TARGET, record};

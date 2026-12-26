@@ -20,6 +20,14 @@ use crate::input::{Data, needs_recording};
 use crate::words::there_are;
 use crate::{Exit, NOT_THERE, NOT_TOLD, TARGET, record};
 
+/// What an agent's notes go by as a generator's, alone or with a name after a dash.
+pub const AGENT: &str = "agent";
+
+/// Whether generator `source`'s notes are an agent's.
+pub fn is_agents(source: &str) -> bool {
+    (source.strip_prefix(AGENT)).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+}
+
 /// The sidecar `given` for the recording at `path`, else the one beside it, which has to be there.
 pub fn given_or_beside(path: &Path, given: Option<PathBuf>) -> Result<PathBuf> {
     needs_recording(path, "a sidecar goes with a recording")?;
