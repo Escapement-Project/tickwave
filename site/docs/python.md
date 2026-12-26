@@ -10,7 +10,8 @@ import tickwave
 rec = tickwave.open("identify-swd.tickwave")
 clk, dio = rec.edges("SWCLK"), rec.edges("SWDIO")
 
-bits = dio.level_before(clk.rises)          # SWDIO as each rise of SWCLK samples it
+# SWDIO as each rise of SWCLK samples it
+bits = dio.level_before(clk.rises)
 print(len(bits), "bits, the first at", rec.seconds(clk.rises[0]), "s")
 
 reads = rec.items("swd/transfer", recipe="swd")
@@ -53,7 +54,8 @@ table, or the folder of a raw binary export from Logic 2. It writes a recording 
 
 ```python
 rec = tickwave.convert("bench.sr", "bench.tickwave")
-rec = tickwave.convert("export/", "boot.tickwave", {"digital_3_0": "SWCLK", "digital_3_1": "SWDIO"})
+rec = tickwave.convert("export/", "boot.tickwave",
+                       {"digital_3_0": "SWCLK", "digital_3_1": "SWDIO"})
 ```
 
 Name channels and you get only those, under the names you gave. If there's a file at that path
@@ -82,12 +84,12 @@ A `.sal` you load later doesn't say which channels it has, so name the ones you 
 ```python
 from saleae.automation import DigitalInstrumentChannel
 
+channels = {
+    DigitalInstrumentChannel(2, 0): "SWCLK",
+    DigitalInstrumentChannel(2, 1): "SWDIO",
+}
 with manager.load_capture("/home/you/boot.sal") as capture:
-    rec = tickwave.saleae.record(
-        capture,
-        {DigitalInstrumentChannel(2, 0): "SWCLK", DigitalInstrumentChannel(2, 1): "SWDIO"},
-        "boot.tickwave",
-    )
+    rec = tickwave.saleae.record(capture, channels, "boot.tickwave")
 ```
 
 While it works, the raw export lies in a folder beside the recording, so the disk needs room for that.
