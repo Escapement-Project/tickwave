@@ -144,15 +144,7 @@ fn a_right_click_says_which_row_it_was_on() {
         ),
         (pos2(middle, layout.axis.center().y), None),
     ] {
-        for pressed in [true, false] {
-            h.event(egui::Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Secondary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            });
-            h.step();
-        }
+        super::right_click(&mut h, at);
         assert_eq!(drawn(&h).menu_row, row.map(|c| vec![c]), "{at:?}");
         h.step();
         assert_eq!(drawn(&h).menu_row, None);

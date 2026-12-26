@@ -2085,6 +2085,38 @@ fn a_double_click_on_a_decoded_item_zooms_to_it() {
     assert_eq!(h.state().drawn.as_ref().unwrap().0.window, to);
 }
 
+/// A right click on a decoded item's box selects it and gives the host its menu, once, where the
+/// pointer is; one off the items selects none.
+#[test]
+fn a_right_click_on_a_decoded_item_asks_for_its_menu() {
+    let (id, item) = of_kind(escapement_tickwave_decoders::swd::TRANSFER).swap_remove(3);
+    let (start, end) = (item.start, item.end);
+    let window = start - 100_000..end + 100_000;
+    let mut h = framed(window.clone(), false);
+    let (shown, top) = h.state().drawn.clone().unwrap();
+    let per = (window.end - window.start) as f32 / (shown.plot.end - shown.plot.start);
+    let x = |tick: i64| shown.plot.start + (tick - window.start) as f32 / per;
+    let on = egui::pos2(x((start + end) / 2), top + 12.0);
+    super::right_click(&mut h, on);
+    let menu = h.state_mut().decoded.take_menu().expect("its menu");
+    assert_eq!(
+        (menu.at, menu.item.start, menu.item.end),
+        (on, start, Some(end))
+    );
+    let v = h.state();
+    assert_eq!(v.decoded.panel.selected, Some((0, id)));
+    assert_eq!(v.decode.selected(&v.decoded).as_ref(), Some(&menu.item));
+    assert_eq!(h.state_mut().decoded.take_menu(), None);
+    super::right_click(&mut h, on);
+    h.step();
+    assert_eq!(h.state_mut().decoded.take_menu(), None, "a frame later");
+    assert_eq!(h.state().drawn.as_ref().unwrap().0.window, window);
+    h.state_mut().decoded.panel.selected = None;
+    super::right_click(&mut h, egui::pos2(shown.plot.start - 5.0, top + 12.0));
+    assert_eq!(h.state_mut().decoded.take_menu(), None);
+    assert_eq!(h.state().decoded.panel.selected, None);
+}
+
 /// The tracks take the plot's drags and clicks, but Tab from the plot goes on past them to a
 /// control with a name, a row's height handle.
 #[test]
@@ -2346,6 +2378,104 @@ fn enter_in_a_list_with_no_row_marked_takes_its_first() {
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
     assert_eq!(h.state().decoded.panel.selected, Some(first));
+}
+
+/// In the List a right click on a row selects its item and asks for its menu, and so do the Menu key
+/// and Shift+F10 for the row the arrows are at, under that row. Rows of a stretch far from the
+/// window have theirs too, and the window stays.
+#[test]
+fn a_list_row_asks_for_its_items_menu_where_the_window_stands() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let length = open().length();
+    let mut h = configuring(SWD, 0..length);
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    let ends = |k: usize| (transfers[k].1.start, transfers[k].1.end);
+    h.state_mut().state.selection = Some(ends(0).0 - 10..ends(3).1 + 10);
+    h.run_steps(3);
+    items_over(&mut h, "the selection");
+    stepped(&mut h, "listed", |d| listed(d, 0).is_some());
+    h.run_steps(3);
+    let store = listed(&h.state().decode, 0).unwrap();
+    let place = |id| store.iter().position(|i| *i == id).unwrap();
+    let row = |h: &Harness<'_, Configuring>, k: usize| {
+        let mut rows: Vec<_> = h
+            .get_all_by_role(Role::ListBoxOption)
+            .map(|r| r.rect())
+            .collect();
+        rows.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        rows[k]
+    };
+    let second = place(transfers[1].0);
+    let at = row(&h, second).center();
+    super::right_click(&mut h, at);
+    let menu = h.state_mut().decoded.take_menu().expect("a row's menu");
+    let said = |m: &crate::ItemMenu| (m.item.start, m.item.end);
+    assert_eq!((menu.at, said(&menu)), (at, (ends(1).0, Some(ends(1).1))));
+    assert!(!menu.item.label.is_empty());
+    assert_eq!(h.state().decoded.panel.selected, Some((0, transfers[1].0)));
+    h.run_steps(2);
+    h.get(by().role(Role::ListBox)).focus();
+    h.run_steps(2);
+    // The press alone in its frame, whose release would come a frame after the ask.
+    let press = |h: &mut Harness<'_, Configuring>, key, modifiers| {
+        h.input_mut().events.push(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        });
+        h.step();
+    };
+    for (key, held) in [
+        (egui::Key::Menu, egui::Modifiers::NONE),
+        (egui::Key::F10, egui::Modifiers::SHIFT),
+    ] {
+        press(&mut h, egui::Key::ArrowDown, egui::Modifiers::NONE);
+        press(&mut h, key, held);
+        let menu = h.state_mut().decoded.take_menu().expect("the key's menu");
+        let on = (h.state().decoded.panel.selected).expect("selected").1;
+        assert_eq!(menu.at, row(&h, place(on)).left_bottom(), "{key:?}");
+    }
+    let on = h.state().decoded.panel.selected;
+    assert_eq!(on, Some((0, store[second + 2])));
+    // Without Shift, F10 is no key of the List's.
+    press(&mut h, egui::Key::F10, egui::Modifiers::NONE);
+    assert_eq!(h.state_mut().decoded.take_menu(), None);
+    h.run_steps(5);
+    assert_eq!(h.state().state.window, Window::At(0..length));
+}
+
+/// A row the Find box finds has its menu with what the row says, of an item the window doesn't hold.
+#[test]
+fn a_row_the_find_box_finds_asks_for_its_menu() {
+    use egui::accesskit::Role;
+    let mut h = configuring(SWD, 0..open().length());
+    stepped(&mut h, "decoded", finished);
+    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.run_steps(2);
+    h.get_by_label("Find").focus();
+    h.get_by_label("Find").type_text("read dp");
+    let t = Instant::now();
+    while h.query_all_by_role(Role::ListBoxOption).next().is_none() {
+        assert!(t.elapsed() < Duration::from_secs(20), "found");
+        h.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(2);
+    let at = (h
+        .get_all_by_role(Role::ListBoxOption)
+        .next()
+        .unwrap()
+        .rect())
+    .center();
+    super::right_click(&mut h, at);
+    let menu = h.state_mut().decoded.take_menu().expect("its menu");
+    assert!(menu.item.label.starts_with("Read DP"), "{menu:?}");
+    assert!(menu.item.citation.starts_with("swd/"), "{menu:?}");
 }
 
 /// The SWD fixture's items of `kind`, in order: each one's id and span.
@@ -2658,7 +2788,7 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
 
 /// The whole capture, SWD's track crowded: the pointer on a column it counts washes it under a
 /// zoom-in cursor, and a click there zooms in until the track draws boxes, among them the
-/// transfer the column counts.
+/// transfer the column counts. A right click there does nothing.
 #[test]
 fn a_click_on_a_crowded_column_zooms_in_until_its_items_draw_apart() {
     let rec = open();
@@ -2719,6 +2849,10 @@ fn a_click_on_a_crowded_column_zooms_in_until_its_items_draw_apart() {
         h.output().platform_output.cursor_icon,
         egui::CursorIcon::ZoomIn
     );
+    super::right_click(&mut h, at);
+    h.run_steps(5);
+    assert_eq!(h.state().state.window, Window::At(window.clone()));
+    assert_eq!(h.state_mut().decoded.take_menu(), None);
     for pressed in [true, false] {
         h.event(egui::Event::PointerButton {
             pos: at,

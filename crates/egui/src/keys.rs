@@ -241,6 +241,8 @@ const PAGES: &[Press] = &[Press::Key(Key::PageUp), Press::Key(Key::PageDown)];
 const ENDS: &[Press] = &[Press::Key(Key::Home), Press::Key(Key::End)];
 const ENTER: &[Press] = &[Press::Key(Key::Enter)];
 const ESCAPE: &[Press] = &[Press::Key(Key::Escape)];
+/// What opens the menu of what has the focus, as a right click does.
+pub const ITS_MENU: &[Press] = &[Press::Key(Key::Menu), Press::Shift(Key::F10)];
 
 const fn keys(place: Place, presses: &'static [Press], does: &'static str) -> Keys {
     Keys {
@@ -352,6 +354,7 @@ pub static KEYS: Table = Table(&[
     keys(LIST, PAGES, "go through them a page at a time"),
     keys(LIST, ENDS, "go to the first line, the last"),
     keys(LIST, ENTER, "select the item"),
+    keys(LIST, ITS_MENU, "select the item and open its menu"),
     keys(TEXT, UP_DOWN, "scroll by a line"),
     keys(TEXT, PAGES, "scroll by a page"),
     keys(TEXT, ENDS, "scroll to the start, the end"),
