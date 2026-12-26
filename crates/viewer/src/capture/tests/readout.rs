@@ -240,7 +240,8 @@ fn each_figure_waits_in_the_figures_font_until_read() {
         "identify-swd.tickwave",
         [span.start, span.end],
         span,
-        egui::vec2(1400.0, 900.0),
+        // The sidecar's problems take some of it where its other file isn't there.
+        egui::vec2(1400.0, 1200.0),
     );
     capture.settled();
     let places = |scene: &mut Scene| {

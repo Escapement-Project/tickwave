@@ -392,7 +392,9 @@ test("of the windows asked while one is answered, only the newest is answered, t
     const asked = [1, 2, 3, 4].map((k) => d.window({ ...w, start: w.start + k * 100, end: w.end + k * 100 }));
     return Promise.all(asked.map((a) => a.then((l) => l[0].items!.length > 0, (e: Error) => e.name)));
   }, MIDDLE);
-  expect(said).toEqual(["AbortError", "AbortError", "AbortError", true]);
+  // The worker may have begun on the first before the next was asked.
+  expect([true, "AbortError"]).toContain(said[0]);
+  expect(said.slice(1)).toEqual(["AbortError", "AbortError", true]);
 });
 
 test("a server that ignores ranges sends the whole file once, and every read is served from it", async ({ page }) => {
