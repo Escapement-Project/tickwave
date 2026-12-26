@@ -147,6 +147,11 @@ fn cases() -> Vec<Case> {
         },
         case("render", "out.svg", &["render", &swd, "-o", "DIR/out.svg"]),
         case("export", "out.vcd", &["export", &swd, "-o", "DIR/out.vcd"]),
+        case(
+            "export --rate",
+            "out.sr",
+            &["export", &swd, "--rate", "10M", "-o", "DIR/out.sr"],
+        ),
         Case {
             given: [
                 "clock.tickwave",
@@ -560,8 +565,13 @@ fn a_dash_is_standard_output_or_refused() {
             .unwrap()
     };
     let (swd, energy) = (from(SWD), from("web/fixtures/energy.tickwave"));
-    for (command, format) in [("render", "svg"), ("render", "png"), ("export", "vcd")] {
-        let args = [command, &swd, "--format", format];
+    for (command, recording, format) in [
+        ("render", &swd, "svg"),
+        ("render", &swd, "png"),
+        ("export", &swd, "vcd"),
+        ("export", &energy, "sr"),
+    ] {
+        let args = [command, recording, "--format", format];
         let (bare, dash) = (run(&args), run(&[&args[..], &["-o", "-"]].concat()));
         assert!(dash.status.success(), "{format}: {dash:?}");
         assert!(

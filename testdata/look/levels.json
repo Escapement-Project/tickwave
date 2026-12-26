@@ -1,0 +1,97 @@
+{
+  "about": "The levels an analog channel keeps and its bursts above the lower ones, a sample a tick. Expected: the statement, `between` as [count, level, from], or null for none.",
+  "tests": [
+    {
+      "name": "a board that wakes four times, once for longer, and sleeps at ten times the level after that",
+      "channels": {"I": {"samples": [
+        {"value": 3, "times": 5000}, {"value": 800, "times": 100},
+        {"value": 3, "times": 5000}, {"value": 800, "times": 400},
+        {"value": 30, "times": 5000}, {"value": 800, "times": 100},
+        {"value": 30, "times": 5000}, {"value": 800, "times": 100},
+        {"value": 30, "times": 5000}
+      ]}},
+      "expect": {
+        "samples": 25700,
+        "kept": [
+          {"median": 3, "samples": 10000, "of_sum": 0.028846154},
+          {"median": 30, "samples": 15000},
+          {"median": 800, "samples": 700}
+        ],
+        "bursts": {
+          "count": 4, "over": 154.919334, "others": 0,
+          "kinds": [
+            {"count": 3, "first": [5000, 5100], "samples": 100, "mean": 800, "whole": true},
+            {"count": 1, "first": [10100, 10500], "samples": 400, "mean": 800, "whole": true}
+          ],
+          "between": [[2, 3, 0], [3, 30, 10500]]
+        }
+      }
+    },
+    {
+      "name": "0 V and 3.3 V with noise about them: levels by their differences, not their ratios",
+      "channels": {"V": {"samples": [[5, {"value": 0, "times": 1000, "noise": 0.02}, {"value": 3.3, "times": 1000, "noise": 0.02}]]}},
+      "expect": {"samples": 10000, "kept": [{"median": {"near": 0, "by": 0.002}, "samples": 5000, "of_sum": null}, {"median": {"near": 3.3, "by": 0.002}, "samples": 5000, "of_sum": null}], "bursts": {"count": 5, "between": [[5, {"near": 0, "by": 0.002}, 0]]}}
+    },
+    {
+      "name": "a current that is nothing at all most of the time: all of its sum is in the bursts",
+      "channels": {"I": {"samples": [[4, {"value": 0, "times": 900}, {"value": 5, "times": 60}, {"value": 20, "times": 40}]]}},
+      "expect": {"kept": [{"median": 0, "least": 0, "most": 0, "of_sum": {"near": 0, "by": 1e-9}}, {"median": 5, "of_sum": 0.272727273}, {"median": 20, "of_sum": 0.727272727}]}
+    },
+    {
+      "name": "samples missing in a burst: neither part is whole",
+      "channels": {"I": {"samples": [
+        {"value": 1, "times": 1000}, {"value": 100, "times": 50}, {"missing": 700}, {"value": 100, "times": 50},
+        {"value": 1, "times": 1000}, {"value": 100, "times": 50}, {"value": 1, "times": 1000}
+      ]}},
+      "expect": {"bursts": {"count": 3, "kinds": [
+        {"count": 2, "first": [1000, 1050], "samples": 50, "whole": false},
+        {"count": 1, "samples": 50, "whole": true}
+      ]}}
+    },
+    {
+      "name": "values of every size, the smallest of them far apart by their ratios: no level",
+      "channels": {"I": {"samples": [{"value": 1000, "times": 20000, "noise": 990}]}},
+      "expect": null
+    },
+    {
+      "name": "noise of every size close to 0 V, and 3.3 V a tenth of the time: a level by its difference from the other",
+      "channels": {"V": {"samples": [[4, {"value": 0.0105, "times": 900, "noise": 0.01}, {"value": 3.3, "times": 100}]]}},
+      "expect": {"kept": [{"median": {"near": 0.0105, "by": 0.002}, "samples": 3600}, {"median": 3.3, "samples": 400}], "bursts": {"count": 4}}
+    },
+    {
+      "name": "one slow climb from a level to twice that: two levels, and the values on the way are none",
+      "channels": {"I": {"samples": [{"value": 1, "times": 6000}, {"value": 1.030, "times": 1}, {"value": 1.061, "times": 1}, {"value": 1.093, "times": 1}, {"value": 1.126, "times": 1}, {"value": 1.159, "times": 1}, {"value": 1.194, "times": 1}, {"value": 1.230, "times": 1}, {"value": 1.267, "times": 1}, {"value": 1.305, "times": 1}, {"value": 1.344, "times": 1}, {"value": 1.384, "times": 1}, {"value": 1.426, "times": 1}, {"value": 1.469, "times": 1}, {"value": 1.513, "times": 1}, {"value": 1.558, "times": 1}, {"value": 1.605, "times": 1}, {"value": 1.653, "times": 1}, {"value": 1.702, "times": 1}, {"value": 1.754, "times": 1}, {"value": 1.806, "times": 1}, {"value": 1.860, "times": 1}, {"value": 1.916, "times": 1}, {"value": 1.974, "times": 1}, {"value": 2, "times": 6000}]}},
+      "expect": {"samples": 12023, "kept": [{"median": 1, "samples": 6000}, {"median": 2, "samples": 6000}]}
+    },
+    {
+      "name": "values of every size, and one of them a tenth of the time: that is not what the channel does",
+      "channels": {"I": {"samples": [{"value": 50, "times": 9000, "noise": 49}, {"value": 200, "times": 1000}]}},
+      "expect": null
+    },
+    {
+      "name": "ten samples of 20,000 are no level, and once over the step is no pattern of bursts",
+      "channels": {"I": {"samples": [{"value": 1, "times": 10000}, {"value": 5, "times": 10}, {"value": 1, "times": 10000}]}},
+      "expect": {"kept": [{"median": 1, "samples": 20000}], "bursts": null}
+    },
+    {
+      "name": "two levels a tenth apart: no bursts over a step that small",
+      "channels": {"I": {"samples": [[5, {"value": 1, "times": 500}, {"value": 1.1, "times": 500}]]}},
+      "expect": {"kept": [{"median": 1}, {"median": 1.1}], "bursts": null}
+    },
+    {
+      "name": "bursts as long as each other and of two heights",
+      "channels": {"I": {"samples": [[3, {"value": 1, "times": 500}, {"value": 5, "times": 50}, {"value": 1, "times": 500}, {"value": 8, "times": 50}], {"value": 1, "times": 500}]}},
+      "expect": {"bursts": {"count": 6, "kinds": [{"count": 3, "mean": 5}, {"count": 3, "mean": 8}]}}
+    },
+    {
+      "name": "the level between bursts changes each time, 40 times over: no list of them",
+      "channels": {"I": {"samples": [[20, {"value": 1, "times": 100}, {"value": 10, "times": 50}, {"value": 1.5, "times": 100}, {"value": 10, "times": 50}]]}},
+      "expect": {"bursts": {"count": 40, "between": []}}
+    },
+    {
+      "name": "one level and nothing else: no burst",
+      "channels": {"I": {"samples": [{"value": 5, "times": 2000, "noise": 0.1}]}},
+      "expect": {"kept": [{"of_sum": 1}], "bursts": null}
+    }
+  ]
+}

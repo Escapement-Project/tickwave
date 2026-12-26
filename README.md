@@ -26,7 +26,7 @@ reader's computer.
 | Path | What |
 | --- | --- |
 | `crates/format` | the `.tickwave` recording format: encoding, decoding, the block index, and the sidecar annotations' resolver |
-| `crates/import` | readers for Saleae Logic 2's binary export, sigrok session files, VCD and CSV, the conversion and the merge the CLI, the browser and the native viewer share, the repair the CLI and the native viewer share, and a writer of VCDs |
+| `crates/import` | readers for Saleae Logic 2's binary export, sigrok session files, VCD and CSV, the conversion and the merge the CLI, the browser and the native viewer share, the repair the CLI and the native viewer share, and writers of VCDs and sigrok session files |
 | `crates/files` | how the CLI and the native viewer write a file: whole or not at all, through a link, with the permissions of the file it replaces |
 | `crates/cli` | `tickwave`, the command-line converter: convert, merge, describe, open, read an open viewer, verify, check, bundle, decode, render, chart, repair and re-cut |
 | `crates/wasm` | what a page asks of a recording, for the browser: `crates/view`'s reads of a span and the annotations a file bundles, compiled to WASM |
@@ -41,7 +41,8 @@ reader's computer.
 | `crates/decode` | the contract a protocol decoder is written against, and the host that runs protocol decoders over a recording, checks what they emit and stacks one on another's output |
 | `crates/decoders` | the reference protocol decoders, written against `crates/decode`'s contract alone: SWD, JTAG and cJTAG, with JTAG-DP, ADIv5 and MEM-AP stacked on them, SWD's sessions stacked on SWD, a UART's line, I2C, with SMBus stacked on it, a CAN bus, SPI, and a clock's sessions and bursts on any channel |
 | `crates/present` | what a view shows of decoded items, apart from the drawing: an item's labels and heading, its fields' values, conditions, the density a zoomed-out track draws, the side panel's List rows, text lines and the items that read an item, and a decode's analyses as a view runs them: the decode record, the window chains, the sidecar's cited items, a reader's changes and the spans a persistence view walks. `crates/egui` and `crates/render` draw from it, and it builds for wasm32 |
-| `crates/bench` | instruction-count benches, under Callgrind, for the writer, repair, the view, decoding, the native renderer's frames, `tickwave render`'s drawing, and reading zips and sigrok files |
+| `crates/look` | what a recording holds, told in a few statements: each channel's pulse lengths by class, its bursts and pauses, the unit of its line, the levels an analog channel keeps, which channel follows which, whose edges a set of places lies beside, and an edge that was probably not on the wire. A rule that can't tell says nothing |
+| `crates/bench` | instruction-count benches, under Callgrind, for the writer, repair, the view, decoding, the native renderer's frames, `tickwave render`'s drawing, what a recording holds, and reading zips and sigrok files |
 | `web` | the custom elements, the chart, the converter's worker, and the build of the site |
 | `site` | the site's pages: an overview, a viewer that also converts, and the docs |
 | `fuzz` | a fuzz target for each reader, for the writer, for each stack of reference protocol decoders, for the UART's, I2C's and SPI's, for the decoder contract and its host, for the decode record and for a decoder made from its state, in a workspace of its own |

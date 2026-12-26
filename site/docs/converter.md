@@ -12,7 +12,7 @@
 - `bundle` writes a copy of a recording with its sidecar inside.
 - `decode` runs protocol decoders over a recording, and writes their decode record into it.
 - `render` draws a window of a recording, or one of its persistence views, as an SVG or a PNG, which [Rendering a figure](render.md) covers.
-- `export` writes a recording, or a part of one, as a VCD.
+- `export` writes a recording, or a part of one, as a VCD or a sigrok session file.
 - `chart` writes the data that a page's chart draws, from annotations in recordings' sidecars, as [Charts from recordings](../../CHARTS.md#charts-from-recordings) describes.
 - `repair` finishes a recording cut off before its end.
 - `recut` writes a recording that a recorder flushed often again, in blocks of the usual size.
@@ -260,6 +260,56 @@ A channel's move is in its own instrument's ticks, since that's where its edges 
 
 [`tickwave verify`](#checking-a-recording-against-its-capture) checks a merged recording against the recordings it merged. It goes by what the merged recording states, not by the options it was given.
 
+## Looking at a capture you don't know
+
+`tickwave look` says what each channel does and what stands out. Start there when somebody sends you a capture, or when an agent has to find its way in one:
+
+```sh
+tickwave look bench.vcd
+```
+
+```text
+bench.vcd: 142.894399 ms, 3 channels, ticks of 1 ns, blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6
+Times are from the capture's start.
+
+LOG: starts high, 6,576 edges from 1 ms to 141.894399 ms, high 64.6 % of the time
+  pulses, nearly all multiples of 8.681 us: 8.681 us × 3,888, 17.36 us × 1,696, 26.04 us × 608, 34.72 us × 156 and 6 other lengths
+  16 bursts 3.106 ms apart, all alike: 410 edges in 5.894 ms, the first from 1 ms
+RELAY: starts low, rises at 10.714461 ms, falls at 28.714461 ms, rises at 46.714461 ms, falls at 64.714461 ms, rises at 83.05302 ms, falls at 101.05302 ms, rises at 119.05302 ms, falls at 137.05302 ms
+FAN: starts low, 3,458 edges from 0.003 ms to 141.867909 ms, high 49.7 % of the time
+  pulses: 41.04 us × 3,457
+
+Unlike the rest
+  LOG: 24 pulses that last no whole number of 8.681 us, in 8 places: 10.715161 ms, 28.715161 ms, 46.715161 ms, 64.715161 ms, 83.05372 ms, 101.05372 ms, 119.05372 ms, 137.05372 ms
+    All 8 lie within 700 ns of an edge of RELAY, 700 ns after it at the median. RELAY has 8 edges
+    The edges of FAN come no nearer than chance would have them
+
+Reads as
+  UART, LOG, without a decoding error from 0 ms to 80 ms: 612 bytes, at 115,200 baud by its pulses
+    tickwave decode bench.vcd -d uart:line=LOG,baud=115200 --list
+
+What wasn't looked at
+  Protocols other than UART, SWD, I2C and CAN weren't tried. `tickwave decoders` lists what there is
+
+Next
+  every burst and length of one channel:
+    tickwave look bench.vcd LOG
+  a picture of the first odd place:
+    tickwave render bench.vcd --window 10.6ms..10.81ms -o look-1.png
+```
+
+This capture was made for the example. A relay's edges put short spikes on a serial line.
+
+- **Each channel** comes first. `8.681 us × 3,888` is 3,888 pulses of that length. An analog channel has the levels it keeps to and its bursts.
+- **Which follows which** names a channel whose edges come right after another's, as data does after its clock. Nothing does here.
+- **Unlike the rest** has the pulses and bursts that don't fit in with the others, and the channels whose edges are beside them.
+- **Reads as** has each protocol that a decoder read without an error, and the command that lists what it says. It tries a few stretches of a busy channel, so the rest of it can still hold errors.
+- **What wasn't looked at** has what it left out, such as the times for which nothing was recorded.
+
+What it can't tell, it leaves out. If nothing stands out, there can still be a fault.
+
+Name channels after the file to see only those, with every length and burst. `--window 8ms..27ms` looks at a part. The times it prints go into `--window` as they are, for `look` and for `render`. `--json` prints one object for a script, with its times in the recording's ticks. Its `tickwave` key is the version that wrote it, since another version may find other things and name them otherwise.
+
 ## Describing a recording
 
 ```sh
@@ -279,7 +329,7 @@ identify-swd
 
 Times are in seconds to one tick, here a nanosecond, and never have more digits than the recording carries. Where the recording holds only part of a capture, a line below the source says which: `holds 0.250000000 s to 0.400000000 s of the original`. Each channel has an overview of its own, which a view draws from when it's zoomed out: levels of buckets of 2^n ticks, from finer ones in the file to the strip in the footer. Where a channel has gaps, its line says how many and for how long its level is unknown, such as `known to 0.010000 s but for 2 gaps, 0.009800 s in all`. An analog channel's line counts its breaks and the samples lost before the first sample, at the breaks and after the last. `--json` prints the header, each channel's gaps or losses and the block statistics as JSON, for a script. `info` reads the recording's footer, at its end, and its index a page at a time, so it holds little however large the recording.
 
-`info`, `decode` and `render` also take a capture as it is: a sigrok session, a VCD file, a CSV table or the folder of a Saleae export. They convert it in memory as `convert` would with no options, write nothing, and give the `convert` line that keeps the recording:
+`info`, `look`, `decode` and `render` also take a capture as it is: a sigrok session, a VCD file, a CSV table or the folder of a Saleae export. They convert it in memory as `convert` would with no options, write nothing, and give the `convert` line that keeps the recording:
 
 ```sh
 tickwave info capture.sr
@@ -667,6 +717,19 @@ tickwave decode boot.sr -d uart:line=TX --list
 
 Where several decoders run, each line names its own after the start, as in `uart/byte`. A decoder with more than one text, such as SPI's two directions, gives each its own lines, and each line names its kind. The counts go to stderr. Nothing is kept but the lines waiting for an item that started before them, so a list can be of any length; an item that more than 65,536 others wait for comes after them, once it ends.
 
+What repeats is written once. Here a probe asks a chip that doesn't answer, again and again:
+
+```text
+1.030000 ms  transfer  Read DP 0x00: no response
+1.030250 ms  request  Request
+1.030250 ms  no-ack  No acknowledge to a read DP 0x00
+1.034250 ms  ack  Turnaround and acknowledge: no response
+# the 4 lines above come 993 times more, the last from 475.153910 ms
+475.632722 ms  transfer  Read DP 0x00: OK, 0x0BC11477
+```
+
+Up to 64 lines together count as one, where they come three times or more in a row and differ in their times alone. `--json` writes every item.
+
 `--json` writes each item as a line of JSON instead, each analysis's in the order they close: its citation, its kind, its start and end in ticks, its label, its fields, its links, who drives the line, and the measure its kind takes:
 
 ```sh
@@ -750,9 +813,15 @@ identify-swd.bundle.tickwave: its decode record is current for 2 analyses
 
 `--full`, with `--check`, also decodes the whole recording again and compares the result with the record. Where the versions match but the results differ, or a decoder stops before the end, it exits with status 4. That's a fault in tickwave, as a broken record is: a decoder whose output or state changed without a new version, or a decode that came out differently twice. Any other problem exits with status 1.
 
-## Writing a VCD
+## Exporting a recording
 
-`tickwave export` writes a recording as a VCD, for a simulator or any other tool that reads one:
+`tickwave export` writes a recording for another tool: as a VCD, or as a sigrok session file for PulseView and sigrok-cli. The name after `-o` says which, or `--format` does.
+
+`--channel` picks the channels, in the order you name them, and `--window` a part of the recording, such as `--window 376ms..390ms`. Give it a capture instead of a recording, and it's converted first.
+
+Neither file holds the recording's annotations or decoded items, or a channel worked out from others, such as a power. A line names each channel left out.
+
+### As a VCD
 
 ```sh
 tickwave export identify-swd.tickwave -o identify-swd.vcd
@@ -762,18 +831,31 @@ tickwave export identify-swd.tickwave -o identify-swd.vcd
 identify-swd.vcd: 2 channels, 0.523583100 s, timescale 1 ns, 240 kB
 ```
 
-`--channel` picks the channels, in the order you name them, and `--window` a part of the recording, such as `--window 376ms..390ms`. That part's times start at 376 ms, not at 0, so you can find the same moment in both files. Give it a capture instead of a recording, and it's converted first.
+Times are the recording's own. A window from 376 ms starts at 376 ms, not at 0, so you can find the same moment in both files.
 
 Digital channels become wires and analog channels become reals, each value in the channel's own unit. Where samples were lost, or a channel wasn't recorded, a wire is `x` and a real is `nan`.
 
-A VCD can't hold everything a recording does:
+Three more things don't fit:
 
-- **Units, annotations and decoded items** aren't in it.
-- **Channels worked out from others,** such as a power, are left out, and a line names each.
+- **Units** aren't in it.
 - **Names** can't have a space or a character outside ASCII. Those become `_`, and a line gives the new name.
 - **Some clock rates.** A VCD counts time in units from 1 s down to 1 fs. A tick of a 96 MHz clock is no whole number of any of them, so such times are rounded to 1 fs, or to a longer unit in a capture over 9 seconds, and a line says by how much.
 
-sigrok makes a sample for every unit of time in a VCD, so it reads one in nanoseconds but not one in femtoseconds.
+### As a sigrok session
+
+```sh
+tickwave export identify-swd.tickwave -o identify-swd.sr
+```
+
+```text
+identify-swd.sr: 2 channels, 0.523583100 s, 523583100 samples at 1 GHz, 568 kB
+```
+
+A session file has a sample of every channel at one rate, from its start to its end. `export` takes the lowest rate that has a sample at every edge and every analog sample, so nothing moves. Where that comes to more than 4 GB of samples, it stops and says so, with a rate that would do. Give that or any other as `--rate`, such as `--rate 50M`. An edge between two samples then shows at the later one. A pulse between two samples is lost, and a line says how many were.
+
+The file starts at 0, whatever window you give. It has no units either: sigrok shows every analog channel in volts.
+
+Nor can it say that a level isn't known. Where samples were lost, or a channel wasn't recorded, a digital channel keeps the level it had, and an analog one is NaN. A line says in how many places.
 
 ## Repairing a recording
 
@@ -835,6 +917,8 @@ A command that fails says why on its last line, after `Error:`, and exits with a
 | 4 | the decode record is broken, or gives other items than a pass from the start does | a fault in tickwave: [report it](https://github.com/Escapement-Project/tickwave/issues), with the recording and its sidecar |
 
 A page's build can accept status 3 and still stop on the rest.
+
+`look` exits with 5 where the recording has no channel by a name you gave, and lists those it has.
 
 `viewing` has statuses of its own ([Reading what a viewer shows](#reading-what-a-viewer-shows)).
 

@@ -1,7 +1,7 @@
 //! `tickwave`: convert captures into tickwave's recording format and recordings into other tools',
-//! describe a recording, check one against its source, repair one cut off before its end, re-cut
-//! one into full-size blocks, run protocol decoders over one, open one in a viewer, and say what the
-//! viewers open show.
+//! describe a recording, say what its channels do, check one against its source, repair one cut off
+//! before its end, re-cut one into full-size blocks, run protocol decoders over one, open one in a
+//! viewer, and say what the viewers open show.
 
 mod annotations;
 mod bundle;
@@ -14,6 +14,7 @@ mod export;
 mod info;
 mod input;
 mod interrupt;
+mod look;
 mod merge;
 mod open;
 mod output;
@@ -63,6 +64,7 @@ Examples:
   tickwave convert sigrok capture.sr -o capture.tickwave
   tickwave convert saleae export --channel digital_0=CLK -o export.tickwave
   tickwave info capture.sr
+  tickwave look capture.sr
   tickwave verify capture.tickwave --against capture.sr
   tickwave merge capture.tickwave dump.tickwave -o both.tickwave
   tickwave bundle capture.tickwave --sidecar notes.toml -o shared.tickwave
@@ -120,6 +122,19 @@ enum Command {
         #[arg(long)]
         drift: bool,
     },
+    /// Say what each channel of a recording does, and what stands out.
+    ///
+    /// For a first look at a recording nothing is known of: each channel's edges, how long its
+    /// pulses last and its bursts, or an analog one's levels; which channel follows which; what is
+    /// unlike the rest, and whose edges it lies beside; the protocols the lines carry, each with the
+    /// command that decodes it; and what it didn't look at.
+    ///
+    /// Every time it prints can be given to --window as it stands. What it can't tell, it leaves
+    /// out: a recording in which nothing stands out can have a fault still.
+    ///
+    /// Exits with status 5 where a CHANNEL isn't there, saying which there are. Any other problem
+    /// exits with status 1.
+    Look(LookArgs),
     /// Check a recording against its source, or on its own.
     ///
     /// It compares the recording with the source it was converted from, edge by edge and sample by
@@ -202,14 +217,20 @@ enum Command {
     /// recording's end first, from its decode record where that is current. An SVG follows its
     /// reader's day or night, and keeps its text as text.
     Render(RenderArgs),
-    /// Write a recording as a VCD, for a waveform viewer or a simulator.
+    /// Write a recording as a VCD, or as a sigrok session file.
     ///
-    /// Digital channels are wires and analog ones reals. Where a channel wasn't recorded or lost
-    /// samples, a wire is `x` and a real is `nan`. Times are the recording's own, on the coarsest
-    /// timescale that counts every tick exactly. Where there is none, they're rounded, and a line
-    /// says by how much. The dots in a name are scopes. Any other character that a VCD's names
-    /// can't hold is replaced, and a line gives the channel's new name. A derived channel is left
-    /// out.
+    /// In a VCD, digital channels are wires and analog ones reals. Where a channel wasn't recorded
+    /// or lost samples, a wire is `x` and a real is `nan`. Times are the recording's own, on the
+    /// coarsest timescale that counts every tick exactly. Where there is none, they're rounded, and
+    /// a line says by how much. The dots in a name are scopes. Any other character that a VCD's
+    /// names can't hold is replaced, and a line gives the channel's new name.
+    ///
+    /// A session file (.sr), for PulseView or sigrok-cli, is samples at one rate, and starts at 0.
+    /// The rate is the lowest that has a sample at every edge and every analog sample, or --rate.
+    /// Where a channel wasn't recorded or lost samples, a digital one keeps the level before, and
+    /// an analog one is NaN. A line says what else the file couldn't hold.
+    ///
+    /// A derived channel is left out.
     Export(ExportArgs),
     /// Write the chart files a chart recipe describes.
     ///
@@ -284,6 +305,24 @@ enum Command {
     /// recording open in it; and 4 that this program may not look, as in a sandbox, which doesn't
     /// say that none is open. Any other problem exits with status 1.
     Viewing(ViewingArgs),
+}
+
+#[derive(Args)]
+struct LookArgs {
+    /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
+    /// Saleae export. A capture is converted in memory, and nothing is written.
+    recording: PathBuf,
+    /// Only these channels, each by its whole name, with all their bursts and all the lengths of
+    /// their pulses in place of the first few.
+    #[arg(value_name = "CHANNEL")]
+    channels: Vec<String>,
+    /// The window to look at, as START..END: both ends whole numbers of the recording's ticks or both
+    /// decimals with a unit, such as 8ms..27ms. Without it, the whole recording.
+    #[arg(long, value_name = "START..END", value_parser = parse_window)]
+    window: Option<(String, String)>,
+    /// Print it as one JSON object, its times in the recording's ticks.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -420,7 +459,9 @@ struct DecodeArgs {
     json: bool,
     /// Write a line for each item, in the order they start in: its start, its kind and its label.
     /// A decoder of text, such as UART, gives the lines of its text instead, unless --kinds asks
-    /// for its items. Where several decoders run, each line names its own. The counts go to stderr
+    /// for its items. Where several decoders run, each line names its own. Lines that come three
+    /// times or more in a row, one or several together, are written once, with how often they came
+    /// and when the last began: --json writes each. The counts go to stderr
     #[arg(long, conflicts_with_all = ["json", "record", "check"])]
     list: bool,
     /// Decode the whole recording and write its decode record into it, in place: its
@@ -566,6 +607,10 @@ struct ExportArgs {
     /// VCD.
     #[arg(long, value_enum)]
     format: Option<export::Format>,
+    /// The sample rate of a session file, in hertz, with an optional k, M or G, such as 50M. An
+    /// edge between two samples is then at the later one, and a pulse between two is left out.
+    #[arg(long, value_name = "HZ")]
+    rate: Option<SampleRate>,
     /// The file to write, whole once the export is done; standard output without it, or with `-`.
     #[arg(short, long)]
     output: Option<PathBuf>,
@@ -1138,6 +1183,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
     match command {
         Command::Convert { from } => convert::run(from),
         Command::Info { file, json, drift } => info::run(&file, json, drift),
+        Command::Look(args) => look::run(&args),
         Command::Verify { file, against } => verify::verify_file(&file, &against, max),
         Command::Merge(args) => merge::run(args),
         Command::Bundle {
@@ -1241,7 +1287,7 @@ mod tests {
             .to_string();
         let long: Vec<&str> = page.lines().filter(|l| l.chars().count() > 80).collect();
         assert!(long.is_empty(), "{long:#?}");
-        assert!(page.lines().count() <= 50, "{page}");
+        assert!(page.lines().count() <= 52, "{page}");
         let mut shown: Vec<String> = Vec::new();
         for line in page.lines().filter_map(|l| l.strip_prefix("  tickwave ")) {
             let args = std::iter::once("tickwave").chain(line.split_whitespace());

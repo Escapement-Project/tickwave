@@ -41,12 +41,13 @@ function treesOf(el: Element): (Document | ShadowRoot)[] {
   return [...trees, document];
 }
 
-/** The element `id` names for `from`: the nearest tree's, as each has ids of its own. */
-export function byId(from: Element, id: string | null | undefined): HTMLElement | null {
+/** The element `id` names for `from`: the nearest tree's, as each has ids of its own. With `tag`, the
+ * nearest that is one, as a component between may use the id for something else. */
+export function byId(from: Element, id: string | null | undefined, tag?: string): HTMLElement | null {
   if (!id) return null;
   for (const tree of treesOf(from)) {
     const el = tree.getElementById(id);
-    if (el) return el;
+    if (el && (tag === undefined || el.localName === tag)) return el;
   }
   return null;
 }

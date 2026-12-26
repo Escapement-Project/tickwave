@@ -1,4 +1,4 @@
-//! `tickwave export`: what goes in the file, and what it says a VCD couldn't hold.
+//! `tickwave export`: what goes in the file, and what it says the format couldn't hold.
 
 use std::fs;
 use std::path::PathBuf;
@@ -126,8 +126,13 @@ fn what_it_cannot_write_is_refused_and_leaves_no_file() {
     for (args, output, said) in [
         (
             &[][..],
-            "a.sr",
-            "-o ends in .sr: give --format, or name the file .vcd",
+            "a.csv",
+            "-o ends in .csv: give --format, or name the file .vcd or .sr",
+        ),
+        (
+            &["--rate", "50M"],
+            "a.vcd",
+            "--rate is a session file's: a VCD keeps the recording's own times",
         ),
         (
             &["--window", "5..5"],
@@ -153,4 +158,70 @@ fn what_it_cannot_write_is_refused_and_leaves_no_file() {
         let err = refused(args, output);
         assert!(err.contains(said), "{args:?}: {err}");
     }
+}
+
+/// `clk` as `sigrok-cli` would have captured it from 1 us on, at the rate its edges need.
+#[test]
+fn a_session_file_has_a_sample_at_every_edge_or_at_the_rate_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let dump = vcd(&[("clk", false, vec![1200, 1300, 1310, 1900])], 2000);
+    fs::write(path("in.vcd"), dump).unwrap();
+    let export = |args: &[&str], output: &str| {
+        let output = path(output);
+        let args = [&["export", &path("in.vcd"), "--window", "1us..2us"], args];
+        let (_, err) = succeeds(&[&args.concat()[..], &["-o", &output]].concat());
+        let size = fs::metadata(&output).unwrap().len();
+        // Past what is said of the conversion.
+        let (_, said) = err.split_once("\n").unwrap();
+        let (info, _) = succeeds(&["info", &output]);
+        (
+            said.replace(&output, "FILE")
+                .replace(&size.to_string(), "SIZE"),
+            info,
+        )
+    };
+    let (said, info) = export(&[], "out.sr");
+    assert_eq!(
+        said,
+        "FILE: 1 channel, 0.000001000 s, 100 samples at 100 MHz, SIZE bytes\n"
+    );
+    assert!(info.contains("4 edges"), "{info}");
+    let (said, info) = export(&["--rate", "12.5M"], "low.sr");
+    assert_eq!(
+        said,
+        "a change between two samples shows at the later one, up to 80 ns late\n\
+         between two samples, and so left out: 1 pulse\n\
+         FILE: 1 channel, 0.000001000 s, 13 samples at 12.5 MHz, SIZE bytes\n"
+    );
+    assert!(info.contains("2 edges"), "{info}");
+}
+
+#[test]
+fn it_says_what_a_session_file_cannot_hold() {
+    let energy = repo("web/fixtures/energy.tickwave");
+    let (_, err) = succeeds(&["export", &energy, "--format", "sr"]);
+    assert_eq!(
+        err,
+        "Warning: left out P: it is worked out from I and V, not recorded\n\
+         samples were lost or not recorded in 7 places: a digital channel holds the level before, \
+         or else the one after, and an analog one is NaN\n"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("a.sr");
+    let table = dir.path().join("a.csv");
+    fs::write(
+        &table,
+        "Time [s],V\n0,0.1\n0.000001,0.123456789\n0.000002,3.3\n",
+    )
+    .unwrap();
+    let (_, err) = succeeds(&["export", table.to_str().unwrap(), "--format", "sr"]);
+    let said = "\nrounded to a session file's 32-bit floats: 1 analog value\n";
+    assert!(err.ends_with(said), "{err}");
+    let burst = repo("web/fixtures/burst.tickwave");
+    let (ok, _, err) = tickwave(&["export", &burst, "-o", output.to_str().unwrap()]);
+    assert!(!ok && !output.exists());
+    let said = "burst.tickwave: it takes 1 GHz to have a sample at every edge, and that is 3600.0 GB \
+                of samples. Give a lower --rate, such as 1M\n";
+    assert!(err.ends_with(said), "{err}");
 }

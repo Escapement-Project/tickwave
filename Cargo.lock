@@ -1588,6 +1588,7 @@ dependencies = [
  "escapement-tickwave-egui",
  "escapement-tickwave-format",
  "escapement-tickwave-import",
+ "escapement-tickwave-look",
  "escapement-tickwave-present",
  "escapement-tickwave-render",
  "escapement-tickwave-view",
@@ -1613,6 +1614,7 @@ dependencies = [
  "escapement-tickwave-files",
  "escapement-tickwave-format",
  "escapement-tickwave-import",
+ "escapement-tickwave-look",
  "escapement-tickwave-present",
  "escapement-tickwave-render",
  "escapement-tickwave-view",
@@ -1775,6 +1777,15 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "zip",
+]
+
+[[package]]
+name = "escapement-tickwave-look"
+version = "0.3.0"
+dependencies = [
+ "escapement-tickwave-format",
+ "escapement-tickwave-view",
+ "serde_json",
 ]
 
 [[package]]

@@ -2184,7 +2184,7 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{generated, labelled};
+    use crate::testing::{NOBODY, generated, labelled};
 
     /// A capture read with a sidecar Open annotations chose over the shown one takes its place
     /// where the sidecar opened, and not where none of it is the recording's; a capture opened
@@ -3005,13 +3005,8 @@ mod tests {
             "identify-swd.tickwave".into(),
             crate::testing::fixture_bytes("identify-swd.tickwave"),
         )]);
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
         let missing = server.url("/f/missing.annotations.toml");
-        let gone = format!("http://127.0.0.1:{port}/gone.annotations.toml");
+        let gone = format!("{NOBODY}/gone.annotations.toml");
         let ctx = desktop_context();
         for (sidecar, says) in [
             (
@@ -3130,11 +3125,6 @@ mod tests {
     fn an_address_that_fails_says_why_in_the_open_pages_words() {
         let cut = crate::testing::fixture_bytes("swd50-cut.tickwave")[..60_000].to_vec();
         let server = site(vec![("cut.tickwave".into(), cut)]);
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
         let ctx = desktop_context();
         let missing = server.url("/f/missing.tickwave");
         for (url, says) in [
@@ -3143,7 +3133,7 @@ mod tests {
                 format!("There's no file at {missing}: the server answered 404."),
             ),
             (
-                format!("http://127.0.0.1:{port}/gone.tickwave"),
+                format!("{NOBODY}/gone.tickwave"),
                 "gone.tickwave didn't arrive: the server gave no answer.".to_owned(),
             ),
             (

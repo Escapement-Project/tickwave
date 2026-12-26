@@ -21,6 +21,10 @@ left out, with why.
 are `x` and reals `nan` where samples were lost. `--channel` and `--window` pick a part, which keeps
 the recording's times. For Rust hosts, `import::export_vcd` writes one.
 
+`tickwave export` writes a sigrok session file too, for PulseView and sigrok-cli. It takes the lowest
+rate that has a sample at every edge, or the one you give with `--rate`, and says what fell between
+two samples. For Rust hosts, `import::export_sr` writes one.
+
 In both viewers, what was left out of a capture shows above its list of channels, where it came
 after them, and a capture you add to a merge says what was left out of it too.
 
@@ -31,6 +35,9 @@ On the Open page, a recording takes the whole window once it's open, under one b
 Save, its name, Edit annotations, Details and Share. A capture's channels and the notes' editor open
 beside the plot, one at a time, and rows that don't fit scroll. On a phone they stay under it. Press
 elsewhere, or Escape, and what a button of the bar dropped down goes.
+
+On a phone, a page with an unsaved capture no longer slides sideways: the bar that trims a channel's
+end stays on the screen.
 
 In a page that gives a view a height, digital rows share what is left over, up to 84 px each, and
 analog rows up to 320 px. Drag a row's edge, and the rows over it stay as they are. A persistence
@@ -46,6 +53,11 @@ have open shows, in the native viewer and on the pages of `tickwave open`. It gi
 the window, what you selected, the cursors, the channels, and the decoders with the settings they
 run with, saved or not, as tables that `tickwave decode --recipe` takes. It only reads. Once a
 program has asked, an eye on the viewer's toolbar says so.
+
+`tickwave look` says what each channel of a capture does and what stands out, for a first look at one
+you don't know: its edges, the lengths of its pulses, its bursts or levels, which channel follows
+which, and what's unlike the rest, with the channels whose edges are beside it. Where a line reads as
+UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the same to a script.
 
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
@@ -170,6 +182,12 @@ analyses in place of the bundled sidecar's.
 `tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, and for
 the others an item a line, with its start, its kind and its label. Several decoders share one list,
 in the order of time. For Rust hosts, `present::Lines` joins items' text into lines without a store.
+Lines that repeat, one or several together, are written once, with how often they came and when the
+last began: a debug probe that asks a chip that isn't there takes five lines, not thousands.
+
+`tickwave decode` says which items it missed when a decoder finds none, such as "found no byte in the
+1,256 edges it read". It said that it found nothing, though it may have found transfers. On an I2C bus
+where nobody answers, it doesn't ask you to check the channels.
 
 `--keep` without a channel's name keeps that part of the whole capture, on `tickwave convert` and
 `merge`: `--keep ..2.6s`. A channel you also name keeps its own part. `tickwave info` says in seconds
@@ -266,11 +284,19 @@ under it. The names ran one letter to a line.
 
 Pages built with React, Vue or Solid can write every attribute the documentation lists. In React, a
 page with an inset came out blank. A script can set a view's properties before `tickwave.js` has
-loaded, and they hold.
+loaded, and they hold. It can give a view another recording with its `shape`, `recipe` or
+`selectedItem`, in any order.
+
+On a page that LiveView, Turbo or htmx updates in place, the Tab key still reaches every reference and
+chart after an update, and a screen reader still says what they are.
 
 A view stays where the page or the reader has put it. It went back to the sidecar's span as a slow
 sidecar arrived, and to the whole recording when the page showed other channels. A view that shows
-another recording and comes back opens at the sidecar's span again.
+another recording and comes back opens at the sidecar's span again. A window asked of one recording is
+never shown on the next.
+
+In a view that shapes its recording, a note on a moved channel stays with it when the sidecar arrives
+later, and when the view goes elsewhere and comes back.
 
 A reference, an inset and a chart work in a shadow root. A chart on a page that the server rendered
 draws again if the page's framework takes the drawing out, and an inset's `settled()` waits for the

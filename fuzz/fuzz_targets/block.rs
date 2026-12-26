@@ -1,13 +1,15 @@
 //! `decode_block` and `decode_overview` on every block and overview row the index of a footer that
-//! parses lists, its derived channels and strips, and the importer's `recording::read` with every
-//! item it gives, and the VCD it writes of the recording and of its middle half.
+//! parses lists, its derived channels and strips, the importer's `recording::read` with every item
+//! it gives, the VCD and the session files it writes of the recording and of its middle half, and
+//! what `look` and `beside` tell of the recording.
 #![no_main]
 
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use escapement_tickwave_format::decode::{self, BlockRef, Footer, derived_values, from_memory};
-use escapement_tickwave_import::export_vcd;
+use escapement_tickwave_import::saleae::SampleRate;
+use escapement_tickwave_import::{export_sr, export_vcd};
 use libfuzzer_sys::fuzz_target;
 
 /// The frame at `offset`, sliced without a check: the index holds every frame before the page
@@ -18,10 +20,15 @@ fn frame(file: &[u8], offset: u64, length: u32) -> &[u8] {
 
 fuzz_target!(|data: &[u8]| {
     let file = escapement_tickwave_fuzz::file(data);
-    let mut middle = None;
+    let (mut middle, mut thousand) = (None, None);
     if let Ok(mut footer) = Footer::parse_file(&file) {
         let length = footer.header.length;
         middle = Some(length / 4..length / 4 * 3);
+        // The rate that samples the recording about a thousand times.
+        let timebase = footer.header.timebase;
+        let ticks = u128::from(timebase.den()) * length.max(1) as u128;
+        let rate = 1000 * u128::from(timebase.num()) / ticks;
+        thousand = SampleRate::new(u64::try_from(rate).unwrap_or(u64::MAX).max(1));
         // The gaps and breaks `decode_block` checks a block against.
         let _ = footer.load_lists(from_memory(&file));
         let refs: Vec<Vec<BlockRef>> = (0..footer.header.channels.len())
@@ -70,9 +77,19 @@ fuzz_target!(|data: &[u8]| {
         }
     }
     let input: Arc<[u8]> = file.into();
+    escapement_tickwave_fuzz::look_at(input.clone());
     for window in [None, middle] {
         let mut go_on = |_, _| ControlFlow::Continue(());
-        let _ = export_vcd::write(&input, &[], window, std::io::sink(), &mut go_on);
+        let _ = export_vcd::write(&input, &[], window.clone(), std::io::sink(), &mut go_on);
+        for rate in [None, thousand] {
+            // A run stays short, whatever the rate its edges need.
+            let mut go_on = |_, total| match total > 1 << 20 {
+                true => ControlFlow::Break(()),
+                false => ControlFlow::Continue(()),
+            };
+            let (window, out) = (window.clone(), std::io::sink());
+            let _ = export_sr::write(&input, &[], window, rate, out, &mut go_on);
+        }
     }
     if let Ok((_, recording)) = escapement_tickwave_import::recording::read(Arc::new(input)) {
         escapement_tickwave_fuzz::drain(recording);

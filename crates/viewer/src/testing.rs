@@ -4,6 +4,9 @@ use eframe::egui;
 use egui::accesskit;
 use std::path::PathBuf;
 
+/// Where no server answers. A port let go of again can be another test's server a moment later.
+pub const NOBODY: &str = "http://127.0.0.1:1";
+
 /// How long a test waits before it calls a wait a hang. A runner can stand still for half a minute.
 pub const HANGS: std::time::Duration = std::time::Duration::from_secs(120);
 

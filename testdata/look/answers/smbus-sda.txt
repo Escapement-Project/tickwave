@@ -1,0 +1,35 @@
+smbus.tickwave: 81.0785 ms, 1 channel asked for, ticks of 1 ns, blake3:38dbc6a614fbaa3604a9e841fd21f79e964279869177298f264b5f19df17fbf4
+Times are from the capture's start.
+
+SDA: starts low, 1,250 edges from 0.00875 ms to 81.06875 ms, high 23.8 % of the time
+  high pulses: 10 us × 385, 20 us × 106, 30 us × 62, 8.75 us × 34, 40 us × 19, 80 us × 12, 50 us × 3, 60 us × 2, 139 us × 1
+  low pulses: 10 us × 202, 20 us × 118, 36.25 us × 60, 8.75 us × 39, 30 us × 39, 60 us × 39, 40 us × 30, 6.25 us × 24, 50 us × 19, 70 us × 13, 90 us × 13, 80 us × 6, 18.75 us × 5, 100 us × 5, 120 us × 3, 16.25 us × 2, 28.75 us × 2, 110 us × 2
+  5 bursts 7.04 ms to 27.02 ms apart:
+    one has 222 edges in 4.99 ms, from 0.00875 ms, maybe cut off
+      20 us × 50, 10 us × 94, 30 us × 15, 60 us × 7, 70 us × 6, 36.25 us × 10, 50 us × 6, 40 us × 7, 120 us × 2, 80 us × 2, 110 us × 1, 8.75 us × 12
+    one has 3 edges in 30 us, from 16.20875 ms
+      20 us × 1, 10 us × 1
+    one has 7 edges in 86.25 us, from 25.2475 ms
+      10 us × 3, 30 us × 1, 20 us × 1, 6.25 us × 1
+    one has 16 edges in 345 us, from 32.37375 ms
+      120 us × 1, 10 us × 8, 70 us × 1, 20 us × 3, 8.75 us × 1, 6.25 us × 1
+    one has 1,002 edges in 21.33 ms, from 59.73875 ms, maybe cut off
+      10 us × 481, 20 us × 169, 30 us × 85, 60 us × 34, 36.25 us × 50, 40 us × 42, 80 us × 16, 90 us × 13, 50 us × 16, 8.75 us × 60, 70 us × 6, 100 us × 4
+
+Which follows which
+  SDA: about 89 % of its edges come 1 us to 1.25 us after SCL falls, and about 7 % come 5 us after SCL rises
+
+Nothing here stands out from the rest. Something may still be wrong.
+
+Reads as
+  I2C, SCL as scl and SDA as sda, without a decoding error from 0 ms to 74.95 ms: 64 transfers and 151 bytes, 2 not answered
+    tickwave decode ../../testdata/decoders/smbus.tickwave -d i2c:scl=SCL,sda=SDA --list
+
+What wasn't looked at
+  Protocols other than UART, SWD, I2C and CAN weren't tried. `tickwave decoders` lists what there is
+
+Next
+  every channel:
+    tickwave look ../../testdata/decoders/smbus.tickwave
+  a picture of the first burst:
+    tickwave render ../../testdata/decoders/smbus.tickwave --window 0ms..5.4ms -o look-1.png
