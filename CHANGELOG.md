@@ -17,6 +17,18 @@ Both viewers open CSV files. Choose or drop one, and it converts first, as a VCD
 that can't be read says which row and column stopped it, and the list of channels names each column
 left out, with why.
 
+`tickwave export` writes a recording as a VCD, for a simulator or another tool that reads one. Wires
+are `x` and reals `nan` where samples were lost. `--channel` and `--window` pick a part, which keeps
+the recording's times. For Rust hosts, `import::export_vcd` writes one.
+
+`tickwave export` writes a sigrok session file too, for PulseView and sigrok-cli. It takes the lowest
+rate that has a sample at every edge, or the one you give with `--rate`, and says what fell between
+two samples. For Rust hosts, `import::export_sr` writes one.
+
+Both viewers export too: Export… in the web view's ⋯ menu and in the native viewer's View menu. Choose
+the format, and the whole recording, what's on screen or your selection. On a page, it's there where
+the view has `download`.
+
 In both viewers, what was left out of a capture shows above its list of channels, where it came
 after them, and a capture you add to a merge says what was left out of it too.
 
@@ -27,6 +39,9 @@ On the Open page, a recording takes the whole window once it's open, under one b
 Save, its name, Edit annotations, Details and Share. A capture's channels and the notes' editor open
 beside the plot, one at a time, and rows that don't fit scroll. On a phone they stay under it. Press
 elsewhere, or Escape, and what a button of the bar dropped down goes.
+
+On a phone, a page with an unsaved capture no longer slides sideways: the bar that trims a channel's
+end stays on the screen.
 
 In a page that gives a view a height, digital rows share what is left over, up to 84 px each, and
 analog rows up to 320 px. Drag a row's edge, and the rows over it stay as they are. A persistence
@@ -42,6 +57,15 @@ have open shows, in the native viewer and on the pages of `tickwave open`. It gi
 the window, what you selected, the cursors, the channels, and the decoders with the settings they
 run with, saved or not, as tables that `tickwave decode --recipe` takes. It only reads. Once a
 program has asked, an eye on the viewer's toolbar says so.
+
+`tickwave look` says what each channel of a capture does and what stands out, for a first look at one
+you don't know: its edges, the lengths of its pulses, its bursts or levels, which channel follows
+which, and what's unlike the rest, with the channels whose edges are beside it. Where a line reads as
+UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the same to a script.
+
+`tickwave look works.vcd --against fails.vcd` says what differs between two captures, such as those
+of a board that works and one that doesn't: how long one edge comes after another, what a bus
+answers, how fast a clock runs, and what one channel does in only one of them.
 
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
@@ -72,6 +96,9 @@ energy. For Rust hosts, the view crate's `total_name` says which units have such
 In the native viewer, a right click on a row opens a menu for its channel: Rename…, Add a sensor's
 reading from it…, Fit its values and Hide. For Rust hosts, `Shown::menu_row` says which row was
 clicked.
+
+In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
+value wraps inside the panel.
 
 A note's text shows to whoever opens the recording. In both viewers it's there when you point at the
 note, and on a page a click also opens the panel on it. New annotation covers the span between
@@ -105,8 +132,11 @@ viewers it's "Add a channel worked out from these", under the list of a capture'
 voltage by a current and take one channel from another. A recording with a sensor's reading states
 format 1.1: tickwave 0.3 opens it and shows its other channels, but not that one. For Rust hosts,
 `import::derive` has the rules, `import`'s `Settings` takes `derived`, `header::Derived` has `scale`
-and `multiply_scaled`, `Reader::version` gives a file's version, and `Product` and `Op` have
+and `multiply_scaled`, `Reader::version` gives a file's version, `Op` has `Scale`, and `Product` has
 variants for a scaled channel.
+
+A product, such as power from a voltage and a current, reads to as many digits as they carry: 3.301 mW
+where it read 3.300610500 mW.
 
 A channel whose own unit has a prefix, such as mA, reads as 5 µA or 5 A where it read as 5 mmA or
 5 kmA.
@@ -115,6 +145,9 @@ Both viewers save a picture of the plot as it stands, cursors and selection incl
 "Save a picture" in the page's ⋯ menu, and in the native viewer's View menu.
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
+
+On paper, a view or an inset has the colours the browser prints the page in, and fits the paper's
+width. From a dark page the traces printed white on white, and the right of a wide plot was cut off.
 
 Where the plot is narrow, the native viewer puts the buttons below it on a line of
 their own, where the window's edge cut Measurements off. Measurements itself leaves every channel in
@@ -140,6 +173,10 @@ as it opened, which over http fetched the whole file. It reads what it draws. Fo
 `Graph::window_statistics(false)` does the same for a host whose panel doesn't show the window's
 statistics.
 
+For Rust hosts, each trace of a `Graph` can have a flag of its own: `Graph::flags` takes a `Flag` a
+trace, with the digital channel that marks its samples and the word the pointer gives over them. It
+takes the place of `Graph::flag` and `Graph::flag_word`, which marked every trace alike.
+
 In both viewers, the List finds decoded items. Type what they say in its Find box, and it shows each
 place that says so in the whole capture, or in the span it lists, while the decoder reads on.
 `0x1A 0x20` finds a 0x1A with a 0x20 right after it on the same row, and `"login"` the five bytes
@@ -163,6 +200,12 @@ analyses in place of the bundled sidecar's.
 `tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, and for
 the others an item a line, with its start, its kind and its label. Several decoders share one list,
 in the order of time. For Rust hosts, `present::Lines` joins items' text into lines without a store.
+Lines that repeat, one or several together, are written once, with how often they came and when the
+last began: a debug probe that asks a chip that isn't there takes five lines, not thousands.
+
+`tickwave decode` says which items it missed when a decoder finds none, such as "found no byte in the
+1,256 edges it read". It said that it found nothing, though it may have found transfers. On an I2C bus
+where nobody answers, it doesn't ask you to check the channels.
 
 `--keep` without a channel's name keeps that part of the whole capture, on `tickwave convert` and
 `merge`: `--keep ..2.6s`. A channel you also name keeps its own part. `tickwave info` says in seconds
@@ -259,11 +302,21 @@ under it. The names ran one letter to a line.
 
 Pages built with React, Vue or Solid can write every attribute the documentation lists. In React, a
 page with an inset came out blank. A script can set a view's properties before `tickwave.js` has
-loaded, and they hold.
+loaded, and they hold. It can give a view another recording with its `shape`, `recipe` or
+`selectedItem`, in any order.
+
+On a page that LiveView, Turbo or htmx updates in place, the Tab key still reaches every reference
+and chart after an update, and a screen reader still says what they are. A chart or phrase that had
+the focus keeps it, and a chart keeps its caption as its name. A phrase whose view comes later is
+described once it does.
 
 A view stays where the page or the reader has put it. It went back to the sidecar's span as a slow
 sidecar arrived, and to the whole recording when the page showed other channels. A view that shows
-another recording and comes back opens at the sidecar's span again.
+another recording and comes back opens at the sidecar's span again. A window asked of one recording is
+never shown on the next.
+
+In a view that shapes its recording, a note on a moved channel stays with it when the sidecar arrives
+later, and when the view goes elsewhere and comes back.
 
 A reference, an inset and a chart work in a shadow root. A chart on a page that the server rendered
 draws again if the page's framework takes the drawing out, and an inset's `settled()` waits for the
@@ -276,6 +329,9 @@ view does, and on a page that sets no `--font-text` its axes take the page's fon
 On the command line, `-d cjtag -d jtag` decodes JTAG over cJTAG. It was refused, as JTAG was given a
 clock channel of its own.
 
+`tickwave render` draws a recording with the sidecar beside it, as `tickwave open` shows it, and says
+so. It left the sidecar out unless you gave `--sidecar`.
+
 `tickwave merge` and both viewers say how many decoders, overlays and persistence views of each
 recording a merge leaves out.
 
@@ -286,6 +342,10 @@ to 22.
 
 In the native viewer, the decoders you add to a merge before you save it go into the recording Save
 writes. They were lost, and nothing said so.
+
+In the native viewer, a merge of an analog recording and a longer digital one ended where the analog
+samples did, and nothing after that could be reached. It goes on to the end now. The saved files were
+whole.
 
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.

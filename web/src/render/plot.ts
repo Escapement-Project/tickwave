@@ -43,7 +43,7 @@ import {
 } from "./columns.ts";
 import { boxAt, DASH, drawTracks, PALE, sameKey, trackGutter, trackHeight, trackName, NOTHING_DECODED, type Box, type Decoded, type DrawnTrack, type Picked, type TrackRow, type TrackSpec } from "./decoded.ts";
 import { reducedMotion } from "../face.ts";
-import { LONGEST_SIDE, canvasRatio, onColours, tallestCanvas } from "./canvas.ts";
+import { LONGEST_SIDE, canvasRatio, clear, onColours, tallestCanvas } from "./canvas.ts";
 import { fitName } from "./fit.ts";
 import { grown, GROWS_TO } from "./heights.ts";
 import type { Columns } from "../decode/protocol.ts";
@@ -1350,8 +1350,7 @@ export class Plot {
     this.#eased();
     const ctx = this.#ctx;
     const dpr = this.#dpr;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    clear(ctx);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.textBaseline = "alphabetic";
 

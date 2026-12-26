@@ -102,6 +102,9 @@ export interface FileTail {
   readonly versions: readonly Version[];
 }
 
+/** How much of a recording at an address `whole` reads at a time. */
+const PIECE = 8 << 20;
+
 export class WasmSource implements Source {
   readonly #key: string;
   readonly #url: string | null;
@@ -199,6 +202,19 @@ export class WasmSource implements Source {
   async tail(): Promise<FileTail | null> {
     await this.#open();
     return call<FileTail | null>({ op: "tail", key: this.#key });
+  }
+
+  /** The recording's file. One at an address is read whole, `on` told how much of it is here. */
+  async whole(on: (read: number, size: number) => void, signal: AbortSignal): Promise<File> {
+    if (this.#file) return this.#file;
+    const size = (await this.#open()).bytes!;
+    const pieces: Blob[] = [];
+    for (let from = 0; from < size; from += PIECE) {
+      const to = Math.min(size, from + PIECE);
+      pieces.push(new Blob([await call<Uint8Array<ArrayBuffer>>({ op: "read", key: this.#key, from, to }, signal)]));
+      on(to, size);
+    }
+    return new File(pieces, this.fileName ?? "recording.tickwave");
   }
 
   /** Asked for with the open, not after it: the worker fetches the sidecar while the recording's

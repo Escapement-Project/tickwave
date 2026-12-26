@@ -166,6 +166,8 @@ tickwave-view { margin: 12px 0; }
 .overview { --tickwave-role-probe: var(--ink-2); }
 /* How the overview's section does what it shows: a step down from the section's heading. */
 #page .how { font-size: 17px; font-weight: 600; margin: 32px 0 12px; }
+#page pre { margin: 0 0 20px; }
+.console + .console { margin-top: 12px; }
 
 /* The converter. */
 .drop .choose { display: flex; flex-wrap: wrap; gap: 10px; }

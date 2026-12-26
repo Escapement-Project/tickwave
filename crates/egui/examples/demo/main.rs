@@ -44,7 +44,7 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_desktop::{DAY, NIGHT};
 use escapement_tickwave_egui::view::{Cache, ChannelKind, Recording};
 use escapement_tickwave_egui::{
-    BindFailure, Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Strip, ViewState,
+    BindFailure, Decode, DecodeOptions, DecodeState, Flag, Graph, Palette, Place, Strip, ViewState,
     Viewer, Window, Y,
 };
 use tracing::{error, info};
@@ -136,7 +136,7 @@ struct Demo {
     night: bool,
     /// None draws the lanes alone.
     trace: Option<usize>,
-    flag: Option<usize>,
+    flags: Vec<Flag<'static>>,
     lanes: Vec<usize>,
     decode: Option<(Decode, DecodeState)>,
     /// The window to follow when Follow is pressed.
@@ -269,7 +269,13 @@ impl Demo {
             palettes: [Palette::from(&DAY), Palette::from(&NIGHT)],
             night,
             trace,
-            flag,
+            flags: (trace.zip(flag).into_iter())
+                .map(|(trace, channel)| Flag {
+                    trace,
+                    channel,
+                    word: Some("under range"),
+                })
+                .collect(),
             lanes,
             decode,
             follow,
@@ -380,8 +386,7 @@ impl eframe::App for Demo {
                 Some(trace) => Graph::new(&self.viewer, &mut self.state, palette, trace),
                 None => Graph::lanes_only(&self.viewer, &mut self.state, palette),
             }
-            .flag(self.flag)
-            .flag_word("under range")
+            .flags(&self.flags)
             .lanes(&self.lanes)
             .include_zero(true)
             .now(now)

@@ -224,7 +224,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Getting started",
     markdown: readFileSync(join(site, "docs/getting-started.md"), "utf8"),
-    description: "A recording opened, decoded, read and cited in the browser, then a capture of your own converted and opened.",
+    description: "Opening a capture of your own, reading its bus, leaving a note on it, and sending it to somebody or putting it in a page. Then the same from the command line.",
     source: "site/docs/getting-started.md",
   },
   {
@@ -232,15 +232,23 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Viewer",
     markdown: readFileSync(join(site, "docs/viewer.md"), "utf8"),
-    description: "Opening and sharing a recording, moving and zooming, reading its channels, channels in one row, cursors and spans, annotations and decoded items, persistence views, the keys, and what to do when a recording won't open.",
+    description: "Finding your way around a recording: moving, measuring, reading a bus and leaving notes. Then the keys, and what to do when a file won't open.",
     source: "site/docs/viewer.md",
+  },
+  {
+    href: "docs/decoders.html",
+    group: "using-it",
+    name: "Decoders",
+    markdown: readFileSync(join(site, "docs/decoders.md"), "utf8"),
+    description: "Which buses tickwave reads, what to connect and set for each one, what its notes mean, and what to do when a decoder shows nothing.",
+    source: "site/docs/decoders.md",
   },
   {
     href: "docs/native-viewer.html",
     group: "using-it",
     name: "Native viewer",
     markdown: readFileSync(join(site, "docs/native-viewer.md"), "utf8"),
-    description: "tickwave-viewer, the desktop app: getting it, opening recordings, captures and addresses, reading and measuring, annotations and decoders, persistence views, shaping, saving and merging captures, and its command line.",
+    description: "tickwave-viewer, the desktop app: when it's worth having, getting it past macOS and Windows, where things are if you know the page, and what it does that the page doesn't.",
     source: "site/docs/native-viewer.md",
   },
   {
@@ -256,7 +264,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Render",
     markdown: readFileSync(join(site, "docs/render.md"), "utf8"),
-    description: "A window of a recording drawn as an SVG or a PNG for a README or a paper: choosing the window and channels, SVG against PNG and faces, busy channels, overlays, decoded tracks and persistence views.",
+    description: "A part of a recording as a picture, for a README, a paper or a slide: the command for each, choosing what it shows, and drawing them from a build script.",
     source: "site/docs/render.md",
   },
   {
@@ -264,7 +272,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "using-it",
     name: "Worked example",
     markdown: readFileSync(join(site, "docs/worked-example.md"), "utf8"),
-    description: "A published capture's citations, checked from the command line, its decode record written, and the item opened in the viewer.",
+    description: "From a published recording to a page with a measurement in its text: finding it on the wire, reading its time, citing it, and checking that it's still there.",
     source: "site/docs/worked-example.md",
   },
   {
@@ -272,7 +280,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     group: "in-your-page",
     name: "Elements",
     markdown: section("web/README.md", "The elements"),
-    description: "tickwave's elements: attributes, methods, events, parts and custom properties.",
+    description: "Putting a recording in a page you're writing: a page to copy, what to do when nothing shows, and every attribute, style and event.",
     source: "web/README.md#the-elements",
   },
   {
@@ -293,6 +301,14 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
   },
   { href: "docs/format.html", group: "the-files", name: "Format", markdown: readFileSync(join(repo, "FORMAT.md"), "utf8"), description: "The recording format: times in whole ticks, the records a writer streams out, and the footer a reader reads first.", source: "FORMAT.md" },
   {
+    href: "docs/decode-record.html",
+    group: "the-files",
+    name: "Decode record",
+    markdown: readFileSync(join(repo, "DECODE-RECORD.md"), "utf8"),
+    description: "What decoding a recording gave, kept in the file: its summaries, its density overview and its checkpoints.",
+    source: "DECODE-RECORD.md",
+  },
+  {
     href: "docs/annotations.html",
     group: "the-files",
     name: "Sidecar",
@@ -303,7 +319,7 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
   {
     href: "docs/decoding.html",
     group: "for-authors",
-    name: "Decoding",
+    name: "Writing a decoder",
     markdown: readFileSync(join(repo, "DECODING.md"), "utf8"),
     description: "How protocol decoding works: the host, a decoder's turns, what the host checks, checkpoints and windows, and writing a decoder.",
     source: "DECODING.md",
@@ -516,7 +532,8 @@ for (const name of ["index.html", "open.html"]) {
     return m[1];
   };
   const title = /<!-- title: (.*?) -->/.exec(text)?.[1] ?? titled(name === GROUP[0].href ? null : GROUP.find((g) => g.href === name)!.name);
-  const content = highlightBlocks(text, name)
+  // The published version's own address, which never changes, for a page to load tickwave from.
+  const content = highlightBlocks(text.replaceAll("<!-- address -->", `https://escapement-project.github.io/tickwave/v${VERSION}/`), name)
     .replace(/^<!-- \w+: .*? -->\n/gm, "")
     .replace("<!-- mark -->", () => plateMark)
     .replace("<!-- motion -->", () => motion)

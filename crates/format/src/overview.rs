@@ -16,13 +16,12 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::header::{AnalogCoding, DeclaredChannel, DeclaredKind, Derived, Stored};
+pub use crate::mapping::MAX_SHIFT;
 use crate::model::{Gap, Sample};
 use crate::samples::Product;
 
 /// The step between levels, as a shift.
 pub const STEP: u8 = 4;
-/// The coarsest shift a level can have.
-pub const MAX_SHIFT: u8 = 62;
 /// A channel's ladder stops at the first level with at most this many buckets: its strip.
 pub const STRIP_BUCKETS: u64 = 1024;
 /// Buckets in one overview block.
@@ -1836,7 +1835,7 @@ impl Tracks {
             if let Some(i) = waiting.iter().position(|s| s.shift == shift) {
                 return Ok(self.take(o, i));
             }
-            if self.held > crate::decode::HOLD {
+            if self.held > crate::inflate::HOLD {
                 return Err(self.held);
             }
             if !self.step(o) {

@@ -40,6 +40,7 @@ use crate::capture_list::{self, Adding, First, Listed, Pressed, Shaping, TableFi
 use crate::carry::{self, Axis, Carried, Opens};
 use crate::convert::{Again, Progress};
 use crate::explain::Failure;
+use crate::export_form;
 use crate::facts;
 use crate::lines::{Line, NONE, figures, live, words};
 use crate::measurements::{self, LEAST, MOST, Measurements};
@@ -64,6 +65,8 @@ const VIEW: [(&str, egui::Key, &str); 3] = [
     ("Zoom in", egui::Key::ArrowUp, "↑"),
     ("Zoom out", egui::Key::ArrowDown, "↓"),
 ];
+/// Why Export… is off on a capture that no file holds yet.
+const UNSAVED: &str = "Save it as a recording first";
 /// The Fit item's words while a persistence view shows: the web view's.
 const FIT_AROUND: &str = "Fit the window around each occurrence";
 
@@ -103,6 +106,8 @@ pub struct Capture {
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     press: Option<egui::Key>,
     pub picture: Picture,
+    /// Export…'s form, while it is open.
+    pub exporting: Option<export_form::Form>,
     /// The channel whose trim Clear takes back: the one trimmed last, as the graph drew last.
     last_trim: Option<usize>,
     /// View → Keep values fitted: every trace fits the values in view, and no scale takes a
@@ -386,6 +391,7 @@ impl Capture {
             length,
             press: None,
             picture: Picture::default(),
+            exporting: None,
             last_trim: None,
             fitted: false,
             details,
@@ -879,7 +885,7 @@ impl Capture {
         if ui.add(select).clicked() {
             self.state.select_mode = !self.state.select_mode;
         }
-        ui.menu_button("View", |ui| {
+        let export = ui.menu_button("View", |ui| {
             // Each does what its key does on the focused plot, which the graph takes as it draws.
             for (words, key, shows) in VIEW {
                 let words = match (key, &self.folding.persistence) {
@@ -895,13 +901,18 @@ impl Capture {
             if menu_item(ui, !self.nothing_shown(), picture) {
                 self.picture = Picture::Asked;
             }
+            let export = self.export_item(ui);
             ui.separator();
             let mut fitted = self.fitted;
             if ui.checkbox(&mut fitted, "Keep values fitted").clicked() {
                 self.keep_fitted(fitted);
             }
             ui.checkbox(&mut self.details_open, "Recording details");
+            export
         });
+        if export.inner == Some(true) {
+            self.exporting = Some(self.export_form(export.response.id));
+        }
         let decoded = self.decoding.selected();
         let window = self.state.window.resolve(Some(&(0..self.length)), None);
         // Under a persistence view the stepper keeps its room and takes nothing: it steps the
@@ -1648,6 +1659,42 @@ impl Capture {
     /// between two shares of it. It scrolls the rest.
     fn measurements_most(&self, height: f32) -> f32 {
         (height - self.plot_least).clamp(LEAST * height, MOST * height)
+    }
+
+    /// Export… in the View menu: whether it was pressed.
+    fn export_item(&self, ui: &mut egui::Ui) -> bool {
+        let saved = self.stage.shaping().is_none();
+        let some = !(self.traces.is_empty() && self.lanes.is_empty());
+        let mut item = ui.add_enabled(saved && some, egui::Button::new("Export…"));
+        if !saved {
+            item = item.on_disabled_hover_text(UNSAVED);
+        }
+        if item.clicked() {
+            ui.close();
+        }
+        item.clicked()
+    }
+
+    /// Export…'s form for what the view shows, opened by `opener`.
+    fn export_form(&self, opener: egui::Id) -> export_form::Form {
+        let shown: Vec<String> = (self.order.iter())
+            .filter(|&&c| self.lanes.contains(&c) || self.traces.iter().any(|t| t.channel == c))
+            .map(|&c| self.channels[c].name.clone())
+            .collect();
+        let hidden = self.channels.len() - shown.len();
+        // A persistence view shows no one span of the recording.
+        let timeline = self.folding.persistence.is_none();
+        let window = (self.state.window).resolve(Some(&(0..self.length)), None);
+        let selection = (self.state.selection.clone()).filter(|s| timeline && !s.is_empty());
+        let screen = timeline.then_some(window);
+        export_form::Form::new(
+            self.source.clone(),
+            shown,
+            hidden,
+            screen,
+            selection,
+            opener,
+        )
     }
 
     /// No plot is drawn. A persistence view shows its table's channels, whichever the reader chose.

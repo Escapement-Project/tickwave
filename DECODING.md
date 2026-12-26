@@ -236,7 +236,7 @@ whose values it may change, besides who drives each spanned field. Whatever its 
 keeps the same state and emits the same items at the same ticks, but for those fields and drivers.
 cJTAG's `tdo_at_least`, `pad` and `assume_qualified` are such settings. Each changes who drives, and
 `tdo_at_least` and `assume_qualified` also change a Scan Packet's `driver` field. Such a setting can
-change while a decode record's checkpoints still apply (FORMAT.md, "Using a record").
+change while a decode record's checkpoints still apply (DECODE-RECORD.md, "Using a record").
 
 ### Short pulses
 
@@ -407,8 +407,8 @@ comes, so changing an analysis's settings (`rebind`) decodes its whole chain aga
 A decode record's checkpoints (below) still restore a chain whose settings changed only in
 output-only ones, where no analysis downstream reads a field they change.
 
-A recording can carry checkpoints of its own, in its decode record ([FORMAT.md,
-"Decode record"](FORMAT.md#decode-record)). The record also holds the summaries (below), and a
+A recording can carry checkpoints of its own, in its decode record
+([DECODE-RECORD.md](DECODE-RECORD.md)). The record also holds the summaries (below), and a
 density overview of each row: how many of its items start where. Zoomed out, a track draws that
 overview in the row as it would draw a forward pass's tally. `tickwave decode --record` takes all of
 these in a forward pass before the recording is published. Where the record's recipe and versions
@@ -430,7 +430,7 @@ it at once in any window, rather than once the group has closed there.
 A decoder keeps its summary kinds' items few: one for each session or group, never one for each
 transfer. A count that a session holds, such as how many WAITs it saw, is one of its fields. That
 way an error item reads its count from its session, and the error items stay out of the summaries. A
-decode record holds at most 2^20 summary items, fields and links in all (FORMAT.md, "The head").
+decode record holds at most 2^20 summary items, fields and links in all (DECODE-RECORD.md, "The head").
 `tickwave decode --record` refuses a recording whose pass closes more, and a view decodes such a
 recording without a record.
 

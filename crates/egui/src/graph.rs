@@ -116,6 +116,26 @@ pub enum Notes {
     Never,
 }
 
+/// A digital channel that marks some of a trace's samples, as an instrument's "under range" does.
+/// Where it is high at a single sample's tick, the sample draws pale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Flag<'a> {
+    /// The trace whose samples it marks, by its channel.
+    pub trace: usize,
+    /// The digital channel, high at the samples it marks.
+    pub channel: usize,
+    /// What the probe says on a second line where it reads such a sample, "under range" say. It is
+    /// the host's, since nothing in a recording says what a flag means; None for no line.
+    pub word: Option<&'a str>,
+}
+
+impl<'a> Flag<'a> {
+    /// The one of `flags` that marks channel `trace`'s samples.
+    pub(crate) fn of(flags: &'a [Flag<'a>], trace: usize) -> Option<&'a Flag<'a>> {
+        flags.iter().find(|f| f.trace == trace)
+    }
+}
+
 /// One or more analog or derived traces and digital lanes on a shared time axis, the traces first
 /// or in the host's `order`, each row as tall as the reader sets it by the handle on its lower
 /// edge. A graph can also draw digital lanes alone. It draws its `Viewer`'s latest answer, mapped
@@ -151,7 +171,7 @@ pub struct Graph<'a> {
     palette: &'a Palette,
     trace: Option<usize>,
     traces: &'a mut [TraceState],
-    flag: Option<usize>,
+    flags: &'a [Flag<'a>],
     lanes: &'a [usize],
     include_zero: bool,
     extras: Extras,
@@ -176,7 +196,6 @@ pub struct Graph<'a> {
     probe: bool,
     /// The answer holds the window's statistics (`window_statistics`).
     measures_window: bool,
-    flag_word: Option<&'a str>,
     cursors: Option<&'a mut Cursors>,
     wheel_after_press: bool,
     /// The height of a decode's tracks drawn under the graph, which take its wheel as it does.
@@ -282,7 +301,7 @@ impl<'a> Graph<'a> {
             palette,
             trace: Some(trace),
             traces: &mut [],
-            flag: None,
+            flags: &[],
             lanes: &[],
             include_zero: false,
             extras: Extras::default(),
@@ -301,7 +320,6 @@ impl<'a> Graph<'a> {
             gutter: 0.0,
             probe: true,
             measures_window: true,
-            flag_word: None,
             cursors: None,
             wheel_after_press: false,
             tracks: 0.0,
@@ -371,9 +389,10 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// A digital channel: where it is high at a single sample's tick, the sample draws pale.
-    pub fn flag(mut self, flag: Option<usize>) -> Self {
-        self.flag = flag;
+    /// The digital channels that mark some of the traces' samples, one a trace at most: the first
+    /// here that names it. None by default.
+    pub fn flags(mut self, flags: &'a [Flag<'a>]) -> Self {
+        self.flags = flags;
         self
     }
 
@@ -524,14 +543,6 @@ impl<'a> Graph<'a> {
     /// take every sample of the window, so the whole capture is read as it opens.
     pub fn window_statistics(mut self, on: bool) -> Self {
         self.measures_window = on;
-        self
-    }
-
-    /// The word the probe gives as a second line where it reads samples the `flag` channel is
-    /// high at, "under range" say: the host's, since nothing in a recording says what a flag
-    /// means. None by default, and no line.
-    pub fn flag_word(mut self, word: &'a str) -> Self {
-        self.flag_word = Some(word);
         self
     }
 
@@ -2911,14 +2922,16 @@ impl<'a> Graph<'a> {
         let mut channels: Vec<usize> = self.trace_channels().collect();
         let first = channels.first().copied();
         channels.extend_from_slice(self.lanes);
-        // The flag's columns too, undrawn, where the probe gives its word: a column of the
-        // trace too crowded for single samples reads the word where any of its samples is
-        // flagged.
-        if let Some(f) = self.flag.filter(|_| self.probe && self.flag_word.is_some())
-            && first.is_some()
-            && !channels.contains(&f)
-        {
-            channels.push(f);
+        let flags: Vec<&Flag<'_>> = self
+            .trace_channels()
+            .filter_map(|t| Flag::of(self.flags, t))
+            .collect();
+        // The columns of a flag with a word too, undrawn, for the probe: a column of its trace
+        // too crowded for single samples reads the word where any of its samples is flagged.
+        for f in flags.iter().filter(|f| self.probe && f.word.is_some()) {
+            if !channels.contains(&f.channel) {
+                channels.push(f.channel);
+            }
         }
         let following = matches!(self.state.window, Window::Follow { .. });
         let mut markers = MarkerQuery::default();
@@ -2942,10 +2955,7 @@ impl<'a> Graph<'a> {
             now: self.now.filter(|_| following),
             columns,
             channels,
-            flags: self
-                .trace_channels()
-                .filter_map(|t| self.flag.map(|f| (t, f)))
-                .collect(),
+            flags: flags.iter().map(|f| (f.trace, f.channel)).collect(),
             strip: first.map(|t| (t, columns)),
             fallbacks,
             measures_window: self.measures_window,
@@ -3218,7 +3228,6 @@ impl Widget for Graph<'_> {
         }
         let mut probed = (pointer.zip(held.as_ref())).and_then(|(p, h)| {
             let measured = memory.measured.as_ref();
-            let flag = (self.flag, self.flag_word.filter(|_| self.flag.is_some()));
             probe::read(
                 p,
                 &layout,
@@ -3226,7 +3235,7 @@ impl Widget for Graph<'_> {
                 h,
                 (&traces, self.lanes, &shifts),
                 (&facts, self.names),
-                flag,
+                self.flags,
                 measured,
             )
         });
@@ -3282,12 +3291,12 @@ impl Widget for Graph<'_> {
             let one_size = probe::size_of(&one, swatches, true);
             (many, one, size, one_size)
         });
-        let word = self.flag_word.filter(|_| self.flag.is_some());
         let tall = (probed.as_ref()).is_some_and(|probed| {
             let traces = match probed.row {
                 probe::Row::Trace(i) => layout.overlaid_of(i).map_or(1, |o| o.traces.len()),
                 probe::Row::Lane(_) => 1,
             };
+            let word = Flag::of(self.flags, probed.reading.channel).and_then(|f| f.word);
             probe::tall(
                 probed.rect,
                 probe::tallest(ui, probed.row, traces, word, self.palette),

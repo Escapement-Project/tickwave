@@ -367,7 +367,7 @@ fn a_count_of_notes_is_never_cut_off() {
         };
         says(&h, wide);
         // Digital lanes alone, of short names: the names column is no wider than those.
-        (h.state_mut().trace, h.state_mut().flag) = (None, None);
+        (h.state_mut().trace, h.state_mut().flags) = (None, vec![]);
         h.run_steps(3);
         says(&h, narrow);
     }

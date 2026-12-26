@@ -21,7 +21,7 @@ use std::time::Duration;
 use egui::{Pos2, Rect};
 use egui_kittest::Harness;
 use escapement_tickwave_desktop::{DAY, NIGHT};
-use escapement_tickwave_egui::{Graph, Palette, Shown, Strip, ViewState, Viewer, Window};
+use escapement_tickwave_egui::{Flag, Graph, Palette, Shown, Strip, ViewState, Viewer, Window};
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
     SourceHeader,
@@ -47,7 +47,7 @@ struct Host {
     state: ViewState,
     face: Face,
     trace: Option<usize>,
-    flag: Option<usize>,
+    flags: Vec<Flag<'static>>,
     lanes: Vec<usize>,
     /// The graph's rect and what it drew in the last frame.
     rect: Rect,
@@ -89,7 +89,7 @@ fn harness(path: &Path, size: (f32, f32), window: Window) -> Harness<'static, Ho
         },
         face: face(false),
         trace: None,
-        flag: None,
+        flags: Vec::new(),
         lanes: Vec::new(),
         rect: Rect::NOTHING,
         shown: None,
@@ -113,8 +113,7 @@ fn harness(path: &Path, size: (f32, f32), window: Window) -> Harness<'static, Ho
                 let response = ui.add(
                     graph
                         .motion(false)
-                        .flag(host.flag)
-                        .flag_word("under range")
+                        .flags(&host.flags)
                         .lanes(&host.lanes)
                         .include_zero(true),
                 );
@@ -139,7 +138,13 @@ fn harness(path: &Path, size: (f32, f32), window: Window) -> Harness<'static, Ho
     });
     let host = h.state_mut();
     host.trace = names.iter().position(|n| n == "I");
-    host.flag = names.iter().position(|n| n == "under_range");
+    let under = names.iter().position(|n| n == "under_range");
+    let flag = host.trace.zip(under).map(|(trace, channel)| Flag {
+        trace,
+        channel,
+        word: Some("under range"),
+    });
+    host.flags = flag.into_iter().collect();
     host.lanes = match host.trace {
         Some(_) => (0..names.len())
             .filter(|&i| names[i].starts_with("DIO"))

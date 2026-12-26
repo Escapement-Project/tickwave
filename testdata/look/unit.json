@@ -1,0 +1,35 @@
+{
+  "about": "The unit a line's lengths are whole multiples of, and the pulses that are none. Expected: the statement, or null for none.",
+  "tests": [
+    {
+      "name": "bytes of a UART at 100 ticks a bit, a tick off here and there",
+      "channels": {"TX": {"starts": "high", "from": 1000, "wave": [[10, 100, 101, 99, 200, 300, 100, 100, 199, 401, 5000]]}},
+      "expect": {"TX": {"ticks": 100, "pulses": 90, "odd": 0, "places": 0, "at": []}}
+    },
+    {
+      "name": "a spike in a bit makes three odd pulses in one place, where it begins; a cut bit makes another",
+      "channels": {"TX": {"starts": "high", "from": 1000, "wave": [[10, 100, 100, 200, 300, 100, 400, 5000], 30, 8, 62, 5000, [10, 100, 100, 200, 300, 100, 400, 5000], 50, 5000]}},
+      "expect": {"TX": {"pulses": 124, "odd": 4, "places": 2, "at": [63030, 130150]}}
+    },
+    {
+      "name": "a clock at a whole, a half, a third and a quarter of its speed, one after another",
+      "channels": {"CLK": {"from": 100, "wave": [[50, 100, 100], [50, 200, 200], [50, 300, 300], [50, 400, 400]]}},
+      "expect": {"CLK": null}
+    },
+    {
+      "name": "lengths of every size",
+      "channels": {"A": {"from": 100, "wave": [{"any": [90, 1200], "times": 400}]}},
+      "expect": {"A": null}
+    },
+    {
+      "name": "two ticks a bit: any length would do",
+      "channels": {"A": {"from": 100, "wave": [[20, 2, 2, 4, 6, 2, 8]]}},
+      "expect": {"A": null}
+    },
+    {
+      "name": "an I2C data line, whose starts and stops keep other times than its bits",
+      "channels": {"SDA": {"starts": "high", "from": 100, "wave": [[20, 1666, 2500, 5000, 2500, 7500, 2084, 10000, 2500, 2084, 40000]]}},
+      "expect": {"SDA": null}
+    }
+  ]
+}
