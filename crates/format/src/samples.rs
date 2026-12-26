@@ -416,13 +416,13 @@ impl Product {
             _ => None,
         };
         Some(match derived.op {
-            Op::Multiply => Self::of(a, b),
+            Op::Multiply if derived.params.is_empty() => Self::of(a, b),
             Op::Subtract => Self::difference(a, b),
             Op::Scale => {
                 let by = derived.terms()?;
                 scaled(a, by).map_or(Self::F64Scaled { a, by }, Self::Scaled)
             }
-            Op::MultiplyScaled => {
+            Op::Multiply => {
                 let by = derived.terms()?;
                 scaled(b, by).map_or(Self::F64ByScaled { a, b, by }, |int| {
                     Self::of(a, AnalogCoding::Int(int))

@@ -124,7 +124,7 @@ viewers it's "Add a channel worked out from these", under the list of a capture'
 voltage by a current and take one channel from another. A recording with a sensor's reading states
 format 1.1: tickwave 0.3 opens it and shows its other channels, but not that one. For Rust hosts,
 `import::derive` has the rules, `import`'s `Settings` takes `derived`, `header::Derived` has `scale`
-and `multiply_scaled`, `Reader::version` gives a file's version, and `Product` and `Op` have
+and `multiply_scaled`, `Reader::version` gives a file's version, `Op` has `Scale`, and `Product` has
 variants for a scaled channel.
 
 A channel whose own unit has a prefix, such as mA, reads as 5 µA or 5 A where it read as 5 mmA or
