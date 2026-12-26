@@ -120,7 +120,7 @@ fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<A
             channels: asked.channels.clone(),
             span: question::span(&asked_for),
         },
-        channels,
+        in_both: channels,
         lined_up: None,
         compared: length.map(|length| [0, length]),
         differ: Vec::new(),
@@ -130,7 +130,7 @@ fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<A
     if !only.as_ref().all(Vec::is_empty) {
         (answer.not_compared).push(NotCompared::OnlyInOne { channels: only });
     }
-    if answer.channels.is_empty() {
+    if answer.in_both.is_empty() {
         return Ok(answer);
     }
     let whole = Pair::new(by_itself(of.recording)?, by_itself(of.against)?);
@@ -145,7 +145,7 @@ fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<A
     };
     answer.compared = stretch;
     let looked = of.zip(stretch).map(|(o, [from, to])| {
-        let channels = answer.channels.iter().filter_map(|n| o.rec.channel(n));
+        let channels = answer.in_both.iter().filter_map(|n| o.rec.channel(n));
         look(o, &channels.collect::<Vec<_>>(), &(from..to))
     });
     let looked = Pair::new(looked.recording?, looked.against?);

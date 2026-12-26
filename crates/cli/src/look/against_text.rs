@@ -81,9 +81,9 @@ impl Text<'_> {
             format!("against {}: {}", self.name.against, line.against),
             format!(
                 "Both have {}.",
-                match a.channels.is_empty() {
+                match a.in_both.is_empty() {
                     true => "no channel of the same name".to_owned(),
-                    false => names(&a.channels),
+                    false => names(&a.in_both),
                 }
             ),
         ];
@@ -103,7 +103,7 @@ impl Text<'_> {
 
     fn lined_up(&self) -> Vec<String> {
         let a = self.against;
-        if a.channels.is_empty() {
+        if a.in_both.is_empty() {
             return Vec::new();
         }
         let of = a.compared.zip(self.side.as_ref());
@@ -184,7 +184,7 @@ impl Text<'_> {
             return [title, cut(rows, "differences")].concat();
         }
         let ids = [&a.recording, &a.against].map(|r| r.content_id.as_ref());
-        let nothing = if a.channels.is_empty() {
+        let nothing = if a.in_both.is_empty() {
             "So nothing was compared."
         } else if ids[0].is_some() && ids[0] == ids[1] {
             "Nothing differs: both hold the same, by their content id."

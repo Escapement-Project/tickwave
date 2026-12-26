@@ -91,8 +91,8 @@ pub struct Against {
     /// The one it's held against.
     pub against: Recorded,
     pub asked: Asked,
-    /// Those both have, of the ones asked for: what was compared.
-    pub channels: Vec<String>,
+    /// The channels both have, of the ones asked for: what was compared.
+    pub in_both: Vec<String>,
     /// The edge both have that lines them up. None where no edge will do: no times are compared then,
     /// nor how many edges and bursts there are.
     pub lined_up: Option<Event>,
