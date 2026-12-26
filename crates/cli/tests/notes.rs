@@ -569,3 +569,29 @@ fn a_bundle_leaves_an_agents_notes_out_unless_asked() {
     let (_, why) = refused(dir, &["bundle", "rec.tickwave", "-o", "rec.tickwave"]);
     assert!(why.contains("--agent-notes takes them in"), "{why}");
 }
+
+/// A sidecar names files in UTF-8, so notes of one that has another name would go elsewhere.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_name_is_not_utf_8_takes_no_notes() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let (dir, _) = recording();
+    let name = |ends: &str| OsString::from_vec([b"c\xe9", ends.as_bytes()].concat());
+    let (rec, sidecar) = (name(".tickwave"), name(".toml"));
+    fs::copy(dir.path().join("rec.tickwave"), dir.path().join(&rec)).unwrap();
+    let before = fs::read_dir(dir.path()).unwrap().count();
+    let plain = OsString::from("rec.tickwave");
+    for args in [&[&rec][..], &[&plain, &"--sidecar".into(), &sidecar]] {
+        let run = Command::new(env!("CARGO_BIN_EXE_tickwave"))
+            .current_dir(dir.path())
+            .args(["annotations", "add", "--at", "5", "--label", "x"])
+            .args(args)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(1), "{args:?}: {err}");
+        assert!(err.contains("isn't UTF-8"), "{args:?}: {err}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), before);
+    }
+}

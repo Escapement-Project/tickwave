@@ -331,6 +331,12 @@ fn update(
 ) -> Result<()> {
     needs_recording(recording, "a sidecar goes with a recording")?;
     let path = given.map_or_else(|| sidecar_beside(recording), Path::to_owned);
+    if let Some(file) = [recording, &path].iter().find(|p| p.to_str().is_none()) {
+        bail!(
+            "{}: its name isn't UTF-8, as the files a sidecar names have to be. Rename it first",
+            said(file)
+        );
+    }
     // What a try that was overtaken wrote before it was.
     let mut wrote = Vec::new();
     let until = Instant::now() + WITHIN;
