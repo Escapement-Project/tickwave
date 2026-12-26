@@ -1,25 +1,27 @@
 //! A viewer's end: it listens while it's open, and answers whoever asks.
 
 use std::fmt;
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use crate::answer::Reply;
-use crate::ends::Door;
-use crate::places::Places;
+use crate::ends::{Door, Stream};
+use crate::places::{Places, Way};
 use crate::wire;
 
 /// The most askers answered at once. One more waits its turn.
 pub const ASKERS: usize = 4;
 
-/// A viewer listening for a question. Dropped, it stops, and its socket goes.
+/// A viewer listening for a question, or for a recording to open ([`open::listen`](crate::open::listen)). Dropped,
+/// it stops, and its socket goes.
 pub struct Listener {
     door: Arc<Door>,
     stop: Arc<AtomicBool>,
 }
 
-/// Why a viewer can't be asked what it shows.
+/// Why a viewer can't listen.
 #[derive(Debug)]
 pub struct CantListen(pub(crate) String);
 
@@ -40,21 +42,33 @@ impl Listener {
         places: &Places,
         answer: impl Fn() -> Reply + Send + Sync + 'static,
     ) -> Result<Self, CantListen> {
-        let door = Arc::new(Door::open(places)?);
+        Self::at(places, Way::Viewing, move |stream| {
+            wire::serve(stream, &answer)
+        })
+    }
+
+    /// Listens for `way` in the first of `places` that takes it, and has `serve` hear each program
+    /// that connects, on a thread of the listener's.
+    pub(crate) fn at(
+        places: &Places,
+        way: Way,
+        serve: impl Fn(&mut Stream) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Result<Self, CantListen> {
+        let door = Arc::new(Door::open(places, way)?);
         let listener = Self {
             door: Arc::clone(&door),
             stop: Arc::default(),
         };
-        let answer = Arc::new(answer);
+        let serve = Arc::new(serve);
         for _ in 0..ASKERS {
-            let (door, stop, answer) = (
+            let (door, stop, serve) = (
                 Arc::clone(&door),
                 Arc::clone(&listener.stop),
-                Arc::clone(&answer),
+                Arc::clone(&serve),
             );
             thread::Builder::new()
                 .name("tickwave viewing".into())
-                .spawn(move || answer_all(&door, &stop, &*answer))
+                .spawn(move || serve_all(&door, &stop, &*serve))
                 .map_err(|e| CantListen(format!("no thread to answer on: {e}")))?;
         }
         Ok(listener)
@@ -72,14 +86,14 @@ impl Drop for Listener {
     }
 }
 
-fn answer_all(door: &Door, stop: &AtomicBool, answer: &dyn Fn() -> Reply) {
+fn serve_all(door: &Door, stop: &AtomicBool, serve: &dyn Fn(&mut Stream) -> io::Result<()>) {
     let mut failed = 0;
     while !stop.load(Ordering::Relaxed) {
         match door.accept() {
             Ok(Some(mut stream)) if !stop.load(Ordering::Relaxed) => {
                 failed = 0;
-                // An asker that went, or asked nothing this reads, has nobody to tell.
-                let _ = wire::serve(&mut stream, answer);
+                // One that went, or said nothing this reads, has nobody to tell.
+                let _ = serve(&mut stream);
             }
             Ok(_) => {}
             // Out of files, say: wait for some, and give up on a socket that never works again.

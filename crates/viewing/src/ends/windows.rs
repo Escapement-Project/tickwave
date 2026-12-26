@@ -1,5 +1,5 @@
-//! The ends on Windows: a named pipe for each viewer, which only its user can open. Its name gives
-//! the user and a number, the first no other viewer has. The system takes it away with the process,
+//! The ends on Windows: a named pipe for each viewer and each thing it hears there, which only its
+//! user can open. Its name gives the user and a number, the first no other viewer has. The system takes it away with the process,
 //! so no dead one stays.
 
 use std::ffi::OsStr;
@@ -36,7 +36,7 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 
 use crate::ask::CantLook;
 use crate::listen::{ASKERS, CantListen};
-use crate::places::Places;
+use crate::places::{Places, Way};
 
 /// The numbers a viewer's pipe may have, and so the most viewers that can be asked.
 const NUMBERS: u32 = 64;
@@ -51,10 +51,14 @@ pub(crate) fn places() -> Vec<PathBuf> {
     name.into_iter().collect()
 }
 
-/// The pipe numbered `number` of the user `place` names.
-fn pipe(place: &Path, number: u32) -> PathBuf {
+/// The pipe for `way` numbered `number` of the user `place` names.
+fn pipe(place: &Path, way: Way, number: u32) -> PathBuf {
     let name = place.file_name().unwrap_or_default().to_string_lossy();
-    PathBuf::from(format!(r"\\.\pipe\{name}-{number}"))
+    let way = match way {
+        Way::Viewing => "",
+        Way::Open => "-open",
+    };
+    PathBuf::from(format!(r"\\.\pipe\{name}{way}-{number}"))
 }
 
 /// The pipe a viewer listens on: an instance of it for each asker answered at once.
@@ -65,12 +69,12 @@ pub(crate) struct Door {
 }
 
 impl Door {
-    pub fn open(places: &Places) -> Result<Self, CantListen> {
+    pub fn open(places: &Places, way: Way) -> Result<Self, CantListen> {
         let place = (places.0.first())
             .ok_or_else(|| CantListen("the system didn't say which user this is".into()))?;
         let mut why = None;
         for number in 0..NUMBERS {
-            let path = pipe(place, number);
+            let path = pipe(place, way, number);
             match Self::open_at(&path) {
                 Ok(door) => return Ok(door),
                 // Another viewer has it, or another user made one of its name.
@@ -220,15 +224,15 @@ pub(crate) fn may_ask() -> Result<(), CantLook> {
     Ok(())
 }
 
-/// Every viewer's pipe of this user's.
-pub(crate) fn doors(places: &Places) -> Result<Vec<Knocker>, CantLook> {
+/// Every viewer's pipe for `way` of this user's.
+pub(crate) fn doors(places: &Places, way: Way) -> Result<Vec<Knocker>, CantLook> {
     let place = (places.0.first()).ok_or_else(|| CantLook {
         what: "asking the system which user this is failed".into(),
         refused: false,
     })?;
     let mut found = Vec::new();
     for number in 0..NUMBERS {
-        let path = pipe(place, number);
+        let path = pipe(place, way, number);
         // SAFETY: the name ends in a zero.
         let free = unsafe { WaitNamedPipeW(wide(path.as_os_str()).as_ptr(), 1) };
         let error = io::Error::last_os_error();
