@@ -6,8 +6,9 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::annotations::{Carried, Lines, carried_notes};
-use crate::decode::{BlockChannel, DecodeError, Footer, parse_bundle};
+use crate::decode::{BlockChannel, Footer, parse_bundle};
 use crate::encode::spacing;
+use crate::error::DecodeError;
 use crate::header::{ChannelKind, ContentId, Declaration, Header};
 use crate::mapping;
 use crate::model::{Break, Gap};
@@ -334,7 +335,7 @@ impl Recutter {
             Event::Run { channel, run } => self.runs[channel].push_back(run),
             Event::Block(block) => self.block(block)?,
             Event::UnreadBlock(_) | Event::UnreadOverviewBlock(_) => {
-                return Err(crate::decode::corrupt(
+                return Err(crate::error::corrupt(
                     "a block of a channel this version can't read, so it can't write again",
                 )
                 .into());
@@ -377,7 +378,7 @@ impl Recutter {
                 }
             }
             Event::Bundle(payload) => {
-                self.bundled = Some(parse_bundle(&payload, crate::decode::inflate)?);
+                self.bundled = Some(parse_bundle(&payload, crate::inflate::inflate)?);
             }
             Event::Footer(footer) => self.footer = Some(footer),
             Event::Declaration(_)

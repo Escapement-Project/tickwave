@@ -1,6 +1,6 @@
 //! What a writer holds at once, counted by an allocator that tracks the bytes live: its open
 //! blocks, its tables' open pages and the frames waiting to be compressed, none of which grows
-//! with the recording's length (FORMAT.md, "tickwave's writer", Memory); and what the writer,
+//! with the recording's length (WRITER.md, Memory); and what the writer,
 //! repair and verify hold while a long span's overview settles at once.
 
 use std::alloc::{GlobalAlloc, Layout, System};

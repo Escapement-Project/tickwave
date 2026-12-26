@@ -7,9 +7,10 @@
 
 use std::ops::{ControlFlow, Range};
 
+use crate::error::{DecodeError, corrupt};
 use crate::header::{BlockRow, JSON_SAFE, LEVEL_BIT, OverviewRow};
 use crate::model::{Break, Gap};
-use crate::parts::PartRow;
+pub use crate::record::PAGE_HEAD;
 use crate::record::{self, Kind};
 use crate::shared::Chunks;
 
@@ -17,8 +18,48 @@ use crate::shared::Chunks;
 pub const PAGE: usize = 4096;
 /// The most entries the top index holds for one table.
 pub const TOP: usize = 16;
-/// A page record's payload before its entries.
-pub const PAGE_HEAD: usize = 19;
+
+/// A part row, 32 bytes: where the part's frame lies, and the span its annotations cover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartRow {
+    /// The offset of its zstd frame in the file, the frame's length and its decoded length.
+    pub offset: u64,
+    pub length: u32,
+    pub decoded_length: u32,
+    /// The earliest axis tick any of its annotations starts at.
+    pub start: i64,
+    /// The latest any of them ends at, a point ending where it starts.
+    pub end: i64,
+}
+
+impl PartRow {
+    pub const SIZE: usize = 32;
+
+    pub fn write(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.offset.to_le_bytes());
+        out.extend_from_slice(&self.length.to_le_bytes());
+        out.extend_from_slice(&self.decoded_length.to_le_bytes());
+        out.extend_from_slice(&self.start.to_le_bytes());
+        out.extend_from_slice(&self.end.to_le_bytes());
+    }
+
+    /// `bytes` is exactly one row.
+    pub fn parse(bytes: &[u8]) -> Self {
+        Self {
+            offset: u64::from_le_bytes(bytes[0..8].try_into().unwrap()),
+            length: u32::from_le_bytes(bytes[8..12].try_into().unwrap()),
+            decoded_length: u32::from_le_bytes(bytes[12..16].try_into().unwrap()),
+            start: i64::from_le_bytes(bytes[16..24].try_into().unwrap()),
+            end: i64::from_le_bytes(bytes[24..32].try_into().unwrap()),
+        }
+    }
+
+    /// Whether its span meets ticks `span`: it starts before the span's end and ends at or after
+    /// its start.
+    pub fn meets(&self, span: &Range<i64>) -> bool {
+        self.start < span.end && self.end >= span.start
+    }
+}
 
 /// A directory entry, 28 bytes, and a top-index entry: where a page starts, and its record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -562,7 +603,7 @@ impl TableIndex {
     /// The pages at `depth` in order, `entries` of each, through `fetch` for the directories
     /// above: what a reader walks to read every entry. Each page is checked against the entry
     /// that lists it.
-    pub fn pages<E: From<crate::decode::DecodeError>>(
+    pub fn pages<E: From<DecodeError>>(
         &self,
         depth: u8,
         fetch: &mut impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
@@ -587,7 +628,7 @@ impl TableIndex {
     }
 
     /// The entries at depth 0, every page read through `fetch`.
-    pub fn read_all<E: From<crate::decode::DecodeError>>(
+    pub fn read_all<E: From<DecodeError>>(
         &self,
         fetch: &mut impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
     ) -> Result<Vec<Page>, E> {
@@ -604,7 +645,7 @@ impl TableIndex {
     /// `f`; `f` ends the walk early with `Break`. A page holds the entries from its own `first` to
     /// the next page's. The directory pages on the way are read through `fetch`, one a depth at a
     /// time, each checked as `pages` checks it; the pages at depth 0 are not read.
-    pub fn locate<E: From<crate::decode::DecodeError>>(
+    pub fn locate<E: From<DecodeError>>(
         &self,
         keys: Range<i64>,
         fetch: &mut impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
@@ -616,7 +657,7 @@ impl TableIndex {
     /// Every page at depth 0 in order, each read through `fetch` and checked as `read_all` checks
     /// it, given to `f` with where it lies; `f` ends the walk early with `Break`. It holds one
     /// page a depth at a time, so a reader can count a table of any length.
-    pub fn visit<E: From<crate::decode::DecodeError>>(
+    pub fn visit<E: From<DecodeError>>(
         &self,
         fetch: &mut impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
         f: impl FnMut(Located, Page) -> Result<ControlFlow<()>, E>,
@@ -626,7 +667,7 @@ impl TableIndex {
 
     /// As `visit`, for the pages at depth 0 that `keys` reaches, as `locate` finds them: for a
     /// table whose keys are spans (`Table::spans`), those whose span meets `keys`.
-    pub fn visit_in<E: From<crate::decode::DecodeError>>(
+    pub fn visit_in<E: From<DecodeError>>(
         &self,
         keys: Range<i64>,
         fetch: &mut impl FnMut(u64, u32) -> Result<Vec<u8>, E>,
@@ -649,7 +690,7 @@ impl TableIndex {
         leaf: &mut impl FnMut(Located, &mut F) -> Result<ControlFlow<()>, E>,
     ) -> Result<(), E>
     where
-        E: From<crate::decode::DecodeError>,
+        E: From<DecodeError>,
         F: FnMut(u64, u32) -> Result<Vec<u8>, E>,
     {
         // The entries at each depth that no directory lists follow, in the file, those every
@@ -691,7 +732,7 @@ impl TableIndex {
         leaf: &mut impl FnMut(Located, &mut F) -> Result<ControlFlow<()>, E>,
     ) -> Result<ControlFlow<()>, E>
     where
-        E: From<crate::decode::DecodeError>,
+        E: From<DecodeError>,
         F: FnMut(u64, u32) -> Result<Vec<u8>, E>,
     {
         if self.table.spans() {
@@ -737,15 +778,10 @@ impl TableIndex {
 
     /// Refuses `entry`, which lists page `j` at `depth`, where its length isn't the one the
     /// table's shape gives: checked before the page is fetched.
-    fn check_len(
-        &self,
-        depth: u8,
-        j: u64,
-        entry: &Entry,
-    ) -> Result<(), crate::decode::DecodeError> {
+    fn check_len(&self, depth: u8, j: u64, entry: &Entry) -> Result<(), DecodeError> {
         let want = self.page_len(depth, j);
         if u64::from(entry.length) != want {
-            return Err(crate::decode::corrupt(format!(
+            return Err(corrupt(format!(
                 "channel {}: page {j} at depth {depth} of its {} is {} bytes, where its entries \
                  take {want}",
                 self.channel,
@@ -788,8 +824,7 @@ impl TableIndex {
         j: u64,
         entry: &Entry,
         bytes: &[u8],
-    ) -> Result<Page, crate::decode::DecodeError> {
-        use crate::decode::corrupt;
+    ) -> Result<Page, DecodeError> {
         let bad = |what: &str| {
             corrupt(format!(
                 "channel {}: page {j} at depth {depth} of its {}: {what}",
@@ -846,8 +881,8 @@ impl TableIndex {
         &self,
         chunks: std::slice::ChunksExact<'_, u8>,
         entry: &Entry,
-        bad: &dyn Fn(&str) -> crate::decode::DecodeError,
-    ) -> Result<Page, crate::decode::DecodeError> {
+        bad: &dyn Fn(&str) -> DecodeError,
+    ) -> Result<Page, DecodeError> {
         let entries: Vec<Entry> = chunks.map(Entry::parse).collect();
         if self.table.spans() {
             if !entries.windows(2).all(|w| w[0].offset < w[1].offset) {
@@ -887,8 +922,8 @@ impl TableIndex {
         count: u64,
         place: u64,
         entry: &Entry,
-        bad: &dyn Fn(&str) -> crate::decode::DecodeError,
-    ) -> Result<Page, crate::decode::DecodeError> {
+        bad: &dyn Fn(&str) -> DecodeError,
+    ) -> Result<Page, DecodeError> {
         match self.table {
             Table::Blocks => {
                 let rows: Vec<BlockRow> = chunks.map(BlockRow::parse).collect();
@@ -1140,7 +1175,7 @@ mod tests {
         }
         let (depth, entries) = top.unwrap();
         let index = TableIndex::finished(3, Table::Blocks, n, depth, entries);
-        let mut fetch = |offset: u64, len: u32| -> Result<Vec<u8>, crate::decode::DecodeError> {
+        let mut fetch = |offset: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
             Ok(file[offset as usize..][..len as usize].to_vec())
         };
         let pages = index.read_all(&mut fetch).unwrap();
@@ -1598,11 +1633,10 @@ mod tests {
             let index = TableIndex::finished(3, Table::Blocks, n, depth, entries);
             let directories = u64::from(depth) * pages_at(n, 1);
             let fetched = std::cell::Cell::new(0u64);
-            let mut fetch =
-                |offset: u64, len: u32| -> Result<Vec<u8>, crate::decode::DecodeError> {
-                    fetched.set(fetched.get() + 1);
-                    Ok(file[offset as usize..][..len as usize].to_vec())
-                };
+            let mut fetch = |offset: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
+                fetched.set(fetched.get() + 1);
+                Ok(file[offset as usize..][..len as usize].to_vec())
+            };
             let all = index.read_all(&mut fetch).unwrap();
             let pages = pages_at(n, 0);
             // Every page in order, each with where the next starts: block i at tick i, two items
@@ -1730,7 +1764,7 @@ mod tests {
             rows: (per + 2) * per,
             levels: vec![vec![pending(per), pending(per + 1)], vec![first]],
         };
-        let mut fetch = |offset: u64, len: u32| -> Result<Vec<u8>, crate::decode::DecodeError> {
+        let mut fetch = |offset: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
             Ok(file[offset as usize..][..len as usize].to_vec())
         };
         for (index, pages) in [(finished, per + 1), (live, per + 2)] {
@@ -1771,7 +1805,7 @@ mod tests {
             }
         }
         let index = TableIndex::of(&t);
-        let mut fetch = |offset: u64, len: u32| -> Result<Vec<u8>, crate::decode::DecodeError> {
+        let mut fetch = |offset: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
             Ok(file[offset as usize..][..len as usize].to_vec())
         };
         let mut seen = Vec::new();

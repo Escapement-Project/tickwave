@@ -413,14 +413,71 @@ test("a page patched in place keeps what its phrases and charts say of themselve
   }
 });
 
-test("a phrase whose view comes later is described once it's reached", async ({ page }) => {
+test("a page patched in place keeps the reader's place in a chart and a phrase", async ({ page }) => {
+  await host(
+    page,
+    `<tickwave-chart id="c" src="/fixtures/figure1.chart.json"></tickwave-chart>
+    <p><tickwave-ref id="r" for="v" annotation="attach">the attach</tickwave-ref></p>
+    <tickwave-view id="v" src="${SWD}" annotations="/fixtures/identify-swd.annotations.toml"></tickwave-view><a id="a" href="#a">Next</a>`,
+  );
+  const patch = (id: string) => page.locator(id).evaluate((e) => ["role", "tabindex"].forEach((n) => e.removeAttribute(n)));
+  const readout = page.locator("#c .tw-readout");
+  await page.locator("#c").focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(readout).toHaveText(/./);
+  const was = await readout.textContent();
+  await patch("#c");
+  await expect(page.locator("#c")).toHaveAttribute("tabindex", "0");
+  await expect(page.locator("#c")).toBeFocused();
+  expect(await readout.textContent()).toBe(was);
+  await page.locator("#r").focus();
+  await expect(page.locator("#r .pop")).toBeVisible();
+  await patch("#r");
+  await expect(page.locator("#r")).toHaveAttribute("tabindex", "0");
+  await expect(page.locator("#r")).toBeFocused();
+  await expect(page.locator("#r .pop")).toBeVisible();
+  // One that didn't have the focus doesn't take it.
+  await page.locator("#a").focus();
+  await patch("#c");
+  await expect(page.locator("#c")).toHaveAttribute("tabindex", "0");
+  await expect(page.locator("#a")).toBeFocused();
+  // Nor does one that lost it to something else in the same turn, and it closes as it would have.
+  const taken = async (id: string) => {
+    await page.locator(id).evaluate((e) => {
+      e.removeAttribute("tabindex");
+      document.getElementById("a")!.focus();
+    });
+    await expect(page.locator(id)).toHaveAttribute("tabindex", "0");
+    await expect(page.locator("#a")).toBeFocused();
+  };
+  await page.locator("#c").focus();
+  await expect(readout).toHaveText(/./);
+  await taken("#c");
+  await expect(readout).toHaveText("");
+  await page.locator("#r").focus();
+  await expect(page.locator("#r .pop")).toBeVisible();
+  await taken("#r");
+  await expect(page.locator("#r .pop")).toBeHidden();
+});
+
+test("a chart keeps its name when its caption is patched or put there anew", async ({ page }) => {
+  await host(page, `<figure><tickwave-chart id="c" src="/fixtures/figure1.chart.json"></tickwave-chart><figcaption>Clocks</figcaption></figure>`);
+  const chart = page.locator("#c");
+  await chart.evaluate((c) => (c as HTMLElement & { settled(): Promise<void> }).settled());
+  await expect(chart).toHaveAccessibleName("Clocks");
+  await page.locator("figcaption").evaluate((e) => e.removeAttribute("id"));
+  await expect(chart).toHaveAccessibleName("Clocks");
+  await page.locator("figcaption").evaluate((e) => (e.outerHTML = "<figcaption>Clocks by core</figcaption>"));
+  await expect(chart).toHaveAccessibleName("Clocks by core");
+});
+
+test("a phrase whose view comes later is described when it comes", async ({ page }) => {
   await host(page, `<p><tickwave-ref id="r" for="v" annotation="attach">the attach</tickwave-ref></p><div id="w"></div>`);
   const ref = page.locator("#r");
   await expect(ref).toHaveAttribute("role", "button");
   await page.evaluate((src) => {
     document.getElementById("w")!.innerHTML = `<tickwave-view id="v" src="${src}" annotations="/fixtures/identify-swd.annotations.toml"></tickwave-view>`;
   }, SWD);
-  await ref.focus();
   await expect(ref).toHaveAttribute("aria-description", /./);
 });
 

@@ -1,5 +1,5 @@
 //! `tickwave decode --record`, `--check` and `--full`: a recipe's decode record written into the
-//! recording, and whether the one it holds is current (FORMAT.md, "Decode record").
+//! recording, and whether the one it holds is current (DECODE-RECORD.md).
 
 use std::collections::BTreeMap;
 use std::fs;

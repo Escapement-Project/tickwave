@@ -5,7 +5,7 @@ import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/d
 import { escapeHtml } from "../escape.ts";
 import { browserKey } from "../keys.ts";
 import { onFaceChange, onFontsLoaded, reducedMotion } from "../face.ts";
-import { around, byId, takeEarly } from "../host.ts";
+import { around, byId, lostFocus, takeEarly } from "../host.ts";
 import { normalise } from "../palette.ts";
 import { CITE, pointTokens, type CitedPoint, type CitedSetting, type Citing } from "./cite.ts";
 import { parseChart, type ChartData, type Evidence, type Pattern, type Series } from "./data.ts";
@@ -162,6 +162,11 @@ export class TickwaveChart extends HTMLElement {
   #readoutHtml = "";
   #popHeadHtml = "";
   #connected = false;
+  /** The focus went as the page took the chart's tabindex away: it comes back with it. */
+  #patchedOff = false;
+  /** Sees the caption that names the chart patched or replaced. */
+  #captions: MutationObserver | null = null;
+  #caption: Element | null = null;
   /** The URL evidence is relative to: the data's file, or the page for data set directly. */
   #base = document.baseURI;
   #pop: HTMLDivElement | null = null;
@@ -214,13 +219,25 @@ export class TickwaveChart extends HTMLElement {
     });
     this.addEventListener("focusout", (e) => {
       if (this.contains(e.relatedTarget as Node | null)) return;
-      this.#closeEvidence();
-      this.#clear();
+      if (e.target === this && !this.hasAttribute("tabindex")) {
+        this.#patchedOff = true;
+        return;
+      }
+      this.#leave();
     });
+  }
+
+  /** The focus has gone elsewhere. */
+  #leave(): void {
+    this.#closeEvidence();
+    this.#clear();
   }
 
   connectedCallback(): void {
     this.#connected = true;
+    this.#captions = new MutationObserver(() => this.#name());
+    const figure = this.closest("figure");
+    if (figure) this.#captions.observe(figure, { childList: true });
     this.#say();
     this.#build();
     takeEarly(this, (e) => this.#fail(e));
@@ -273,6 +290,10 @@ export class TickwaveChart extends HTMLElement {
     this.#cleanups.push(
       () => resize.disconnect(),
       () => patched.disconnect(),
+      () => {
+        this.#captions?.disconnect();
+        this.#caption = null;
+      },
       () => cancelAnimationFrame(frame),
       () => seen.disconnect(),
       () => document.removeEventListener("pointerdown", outside),
@@ -458,6 +479,11 @@ export class TickwaveChart extends HTMLElement {
    * chart watches these attributes. */
   #say(): void {
     if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
+    if (this.#patchedOff) {
+      this.#patchedOff = false;
+      if (lostFocus(this)) this.focus({ preventScroll: true });
+      else this.#leave();
+    }
     if (this.getAttribute("role") !== "group") this.setAttribute("role", "group");
     if (this.getAttribute("aria-roledescription") !== "chart") this.setAttribute("aria-roledescription", "chart");
     this.#name();
@@ -465,6 +491,10 @@ export class TickwaveChart extends HTMLElement {
 
   #name(): void {
     const caption = this.closest("figure")?.querySelector(":scope > figcaption");
+    if (caption && caption !== this.#caption) {
+      this.#caption = caption;
+      this.#captions?.observe(caption, { attributeFilter: ["id"] });
+    }
     if (caption && !this.hasAttribute("aria-label")) {
       caption.id ||= `tw-caption-${Math.random().toString(36).slice(2, 9)}`;
       if (this.getAttribute("aria-labelledby") !== caption.id) this.setAttribute("aria-labelledby", caption.id);
