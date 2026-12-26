@@ -69,6 +69,9 @@ In the native viewer, a right click on a row opens a menu for its channel: Renam
 reading from it…, Fit its values and Hide. For Rust hosts, `Shown::menu_row` says which row was
 clicked.
 
+In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
+value wraps inside the panel.
+
 A note's text shows to whoever opens the recording. In both viewers it's there when you point at the
 note, and on a page a click also opens the panel on it. New annotation covers the span between
 cursors A and B where nothing is selected, and in the native viewer it writes times, not ticks. A

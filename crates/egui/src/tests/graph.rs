@@ -1876,6 +1876,38 @@ fn a_set_ranges_marks_keep_to_the_channels_digits_one_or_none_where_the_steps_ar
     assert_eq!(marks(1.5003e-6, 1.5008e-6), Vec::<String>::new());
 }
 
+/// A mark's label keeps off the channel's name, which sits in the row's middle, wherever in the
+/// row the mark falls: 1.501 µA, the one mark in a range 1 nA wide, from its top to its foot.
+#[test]
+fn a_marks_label_keeps_off_the_channels_name() {
+    let recording = Capture::new(1000, 10_000, |_| 1500).write();
+    let (mut h, _gate) = showing(recording, at(SECOND..2 * SECOND), true);
+    h.state_mut().traces = vec![TraceState::new(I)];
+    for tenth in 1..10 {
+        let low = 1.501e-6 - 1e-10 * f64::from(tenth);
+        h.state_mut().traces[0].y = Y::Fixed {
+            low,
+            high: low + 1e-9,
+        };
+        wait(&mut h);
+        h.step();
+        let left = plot(&h).left();
+        let label = |want: &str| {
+            let found = texts(&h)
+                .into_iter()
+                .find(|(t, r)| t == want && r.right() <= left);
+            found
+                .unwrap_or_else(|| panic!("no {want} at {tenth} tenths"))
+                .1
+        };
+        let (name, mark) = (label("I"), label("1.501\u{a0}µA"));
+        assert!(
+            mark.bottom() <= name.top() + 0.5 || mark.top() >= name.bottom() - 0.5,
+            "{mark:?} over {name:?} at {tenth} tenths"
+        );
+    }
+}
+
 /// An overlaid trace's own scale labels its set range's ends to its channel's digits: I, read to
 /// a tenth of a milliamp, set 0.1 mA wide, labels 100.1 mA and 100.0 mA, not to the hundredth a
 /// place finer than its marks would give.
