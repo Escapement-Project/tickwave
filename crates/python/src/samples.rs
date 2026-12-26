@@ -217,8 +217,9 @@ impl Samples {
     #[getter]
     fn ticks(&self, py: Python<'_>) -> PyResult<Py<PyArray1<i64>>> {
         let made = self.ticks.get_or_try_init(py, || {
-            let made =
-                (self.held).read(py, |view| ticks(&view.runs(self.channel)?, self.of.clone()))?;
+            let made = (self.held).read(py, |view| {
+                Ok(ticks(&view.runs(self.channel)?, self.of.clone())?)
+            })?;
             Ok::<_, PyErr>(made.into_pyarray(py).unbind())
         })?;
         Ok(made.clone_ref(py))

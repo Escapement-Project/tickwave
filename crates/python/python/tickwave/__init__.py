@@ -5,10 +5,12 @@ from ._tickwave import (
     Annotations,
     Channel,
     Edges,
+    Items,
     NotFound,
     Periods,
     Recording,
     Samples,
+    convert,
     open,
 )
 
@@ -17,9 +19,11 @@ __all__ = [
     "Annotations",
     "Channel",
     "Edges",
+    "Items",
     "NotFound",
     "Periods",
     "Recording",
     "Samples",
+    "convert",
     "open",
 ]

@@ -1806,6 +1806,11 @@ dependencies = [
 name = "escapement-tickwave-python"
 version = "0.3.0"
 dependencies = [
+ "escapement-tickwave-decode",
+ "escapement-tickwave-decoders",
+ "escapement-tickwave-files",
+ "escapement-tickwave-import",
+ "escapement-tickwave-present",
  "escapement-tickwave-view",
  "numpy",
  "pyo3",

@@ -14,6 +14,11 @@ test = false
 doctest = false
 
 [dependencies]
+escapement-tickwave-decode = { version = "0.3.0", path = "../decode" }
+escapement-tickwave-decoders = { version = "0.3.0", path = "../decoders", features = ["recipe"] }
+escapement-tickwave-files = { version = "0.3.0", path = "../files" }
+escapement-tickwave-import = { version = "0.3.0", path = "../import" }
+escapement-tickwave-present = { version = "0.3.0", path = "../present" }
 escapement-tickwave-view = { version = "0.3.0", path = "../view" }
 numpy = "0.30.0"
 pyo3 = { version = "0.30.1", features = ["abi3-py311", "extension-module"] }

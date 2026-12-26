@@ -2,16 +2,19 @@
 //! isn't known.
 //!
 //! It turns a script's arguments into the view crate's and that crate's answers into arrays. The
-//! rules (how a time is read, what a period is, where a channel is known) stay there. Start from
-//! `recording`, which has every call a script makes; `held` is how each of them reads.
+//! rules (how a time is read, what a period is, where a channel is known) stay there, those of
+//! decoding in `present` and those of converting in `import`, where the commands have them too. Start
+//! from `recording`, which has every call a script makes; `held` is how each of them reads.
 //! `python/tickwave/__init__.pyi` types it all for a checker, and is written by hand:
 //! `tests/test_stub.py` holds the two together.
 
 mod annotations;
 mod arrays;
+mod convert;
 mod edges;
 mod error;
 mod held;
+mod items;
 mod recording;
 mod samples;
 mod thresholds;
@@ -25,9 +28,13 @@ mod _tickwave {
     #[pymodule_export]
     use crate::annotations::{Annotation, Annotations};
     #[pymodule_export]
+    use crate::convert::convert;
+    #[pymodule_export]
     use crate::edges::Edges;
     #[pymodule_export]
     use crate::error::NotFound;
+    #[pymodule_export]
+    use crate::items::Items;
     #[pymodule_export]
     use crate::recording::{Channel, Periods, Recording, open};
     #[pymodule_export]

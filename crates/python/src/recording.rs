@@ -16,24 +16,23 @@ use pyo3::types::{PyBytes, PyString, PyTuple};
 use crate::annotations::Annotations;
 use crate::arrays::{array_of, exact, fraction, is_whole, packed};
 use crate::edges::{self, Edges};
+use crate::error::warn;
 use crate::held::{Held, NEVER};
+use crate::items::{self, Items};
 use crate::samples::{self, Samples};
 use crate::thresholds;
 
 /// Opens a recording, from a path or from its `bytes`, which are held and not copied. A capture of
-/// another kind is converted first, with `tickwave convert`.
+/// another kind is converted first, with `convert`.
 ///
-/// Its annotations are the ones inside it.
+/// Its annotations are those of the sidecar beside it, `fault.annotations.toml` for
+/// `fault.tickwave`, else the ones inside it.
 #[pyfunction]
 pub fn open(py: Python<'_>, source: &Bound<'_, PyAny>) -> PyResult<Recording> {
-    let held = match source.cast::<PyBytes>() {
-        Ok(bytes) => Held::open_bytes(py, PyBackedBytes::from(bytes.clone())),
-        Err(_) => Held::open_file(py, source.extract::<PathBuf>()?),
-    }?;
-    Ok(Recording {
-        held: Arc::new(held),
-        annotations: PyOnceLock::new(),
-    })
+    match source.cast::<PyBytes>() {
+        Ok(bytes) => Held::open_bytes(py, PyBackedBytes::from(bytes.clone())).map(Recording::of),
+        Err(_) => Recording::at(py, source.extract()?),
+    }
 }
 
 /// A channel worked out from others reads as any analog one.
@@ -175,6 +174,17 @@ fn source_of(view: &View, c: usize) -> Result<usize, Error> {
 }
 
 impl Recording {
+    fn of(held: Held) -> Self {
+        Self {
+            held: Arc::new(held),
+            annotations: PyOnceLock::new(),
+        }
+    }
+
+    pub fn at(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
+        Held::open_file(py, path).map(Self::of)
+    }
+
     fn span(
         &self,
         start: Option<&Bound<'_, PyAny>>,
@@ -251,8 +261,6 @@ impl Recording {
     /// Its annotations, read the first time they're asked for. One that breaks a rule is left out,
     /// and a warning says which. So is one that names a decoded item, which has no place until the
     /// item is decoded.
-    ///
-    /// They are the ones inside the recording. A sidecar beside it isn't read yet.
     #[getter]
     fn annotations(&self, py: Python<'_>) -> PyResult<Py<Annotations>> {
         let read = self.annotations.get_or_try_init(py, || {
@@ -267,9 +275,11 @@ impl Recording {
                     }));
                     Ok((written, left_out))
                 })?;
+            for why in self.held.beside() {
+                warn(py, why)?;
+            }
             for why in left_out {
-                let text = format!("left out of the annotations: {why}");
-                py.import("warnings")?.call_method1("warn", (text,))?;
+                warn(py, &format!("left out of the annotations: {why}"))?;
             }
             Py::new(py, Annotations::new(py, written)?)
         })?;
@@ -344,7 +354,7 @@ impl Recording {
         let levels = match (kind(info), low, high) {
             ("analog", Some(low), Some(high)) if low <= high => self
                 .held
-                .read(py, |view| thresholds::read(view, c, span, low, high)),
+                .read(py, |view| Ok(thresholds::read(view, c, span, low, high)?)),
             ("analog", Some(low), Some(high)) => refused(format!(
                 "can't rise at {high} and fall at {low}: low is above high"
             )),
@@ -352,7 +362,7 @@ impl Recording {
                 "is analog: its edges need low and high, in {}",
                 info.unit
             )),
-            (_, None, None) => self.held.read(py, |view| edges::read(view, c, span)),
+            (_, None, None) => self.held.read(py, |view| Ok(edges::read(view, c, span)?)),
             _ => refused("isn't analog: its edges take no low or high".into()),
         }?;
         Ok(Edges::new(py, levels))
@@ -371,7 +381,9 @@ impl Recording {
     ) -> PyResult<Samples> {
         let c = self.channel(channel, "analog")?;
         let span = self.span(start, stop)?;
-        let read = self.held.read(py, |view| samples::read(view, c, span))?;
+        let read = self
+            .held
+            .read(py, |view| Ok(samples::read(view, c, span)?))?;
         Ok(Samples::new(py, Arc::clone(&self.held), c, read))
     }
 
@@ -409,6 +421,40 @@ impl Recording {
             least: Some(ticks(stats.source_min)?),
             most: Some(ticks(stats.source_max)?),
         })
+    }
+
+    /// The items of one kind that a decoder finds, in the order they start in: `"swd/transfer"`, or
+    /// `"transfer"` alone. `start` and `stop` are ticks, or times as `"8.6 ms"`; the whole recording
+    /// without them. An item that reaches into the span is in it whole.
+    ///
+    /// `recipe` says what to decode, as `tickwave decode -d` takes it: `"uart:line=TX,baud=115200"`,
+    /// or a list of those where one decoder reads another. A path to a file of `[[decode]]` tables
+    /// does too, or text that ends in `.toml`. Without it, the recording's annotations say.
+    #[pyo3(signature = (kind, start=None, stop=None, recipe=None))]
+    fn items(
+        &self,
+        py: Python<'_>,
+        kind: &str,
+        start: Option<&Bound<'_, PyAny>>,
+        stop: Option<&Bound<'_, PyAny>>,
+        recipe: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Items> {
+        let span = self.span(start, stop)?;
+        let given = items::Given::of(recipe)?;
+        let asked = items::Asked {
+            kind,
+            from: start.map(|_| span.start),
+            to: stop.map(|_| span.end),
+        };
+        if recipe.is_none() {
+            for why in self.held.beside() {
+                warn(py, why)?;
+            }
+        }
+        let rows = self
+            .held
+            .read(py, |view| items::read(view, &given, &asked))?;
+        Items::new(py, rows)
     }
 
     fn __repr__(&self) -> String {

@@ -35,6 +35,7 @@ def test_the_script_runs():
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.startswith("1039 bits, ")
+    assert "55 transfers, 0 parity errors" in done.stdout
     assert "a mean of 1000.0 ns over 1038" in done.stdout
 
 

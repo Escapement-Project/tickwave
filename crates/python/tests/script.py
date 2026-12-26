@@ -16,8 +16,12 @@ rec = tickwave.open(sys.argv[1])
 clk, dio = rec.edges("SWCLK"), rec.edges("SWDIO")
 bits = dio.level_before(clk.rises)  # SWDIO as each SWCLK rise samples it
 print(len(bits), "bits,", np.count_nonzero(bits), "of them high")
+reads = rec.items("swd/transfer", recipe="swd")
+print(len(reads), "transfers,", len(rec.items("swd/parity", recipe="swd")), "parity errors")
 
 assert_type(bits, NDArray[np.int8])
+assert_type(reads.start, Ticks)
+assert_type(reads.label, NDArray[np.str_])
 assert_type(clk.rises, Ticks)
 assert_type(rec.seconds(clk.rises), NDArray[np.float64])
 assert_type(rec.seconds(np.int64(7)), float)
@@ -46,6 +50,10 @@ for note in rec.annotations:
     assert_type(note.end, int | None)
 if "reset" in rec.annotations:
     print(rec.annotations["reset"].start)
+waits = rec.items("transfer", "1 ms", recipe=["swd", "adiv5"])["ack"] == "WAIT"
+print(np.count_nonzero(waits), "of them told to wait")
+if len(sys.argv) > 2:
+    rec = tickwave.convert(sys.argv[2], "b.tickwave", {"digital_0": "SWCLK", "digital_1": "SWDIO"})
 try:
     rec.edges("SWO")
 except tickwave.NotFound as e:

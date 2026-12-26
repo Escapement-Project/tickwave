@@ -12,7 +12,7 @@ use pyo3::sync::PyOnceLock;
 
 use crate::arrays::{spans_array, ticks_of};
 use crate::error::{no_memory, raise};
-use crate::held::{NEVER, look};
+use crate::held::NEVER;
 
 /// From `tick` on, the level is `level` until the edges from number `edge` on change it: where a
 /// read starts, and where the level becomes known or stops being known.
@@ -185,7 +185,7 @@ impl Edges {
         let ends = (turns[1..].iter().map(|t| t.edge)).chain([ticks.len()]);
         let mut out = Vec::new();
         (out.try_reserve_exact(ticks.len() / 2 + turns.len()))
-            .map_err(|e| raise(no_memory(e), None))?;
+            .map_err(|e| raise(no_memory(e).into(), None))?;
         for (turn, end) in turns.iter().zip(ends) {
             let between = ticks.get(turn.edge..end).unwrap_or_default();
             // The first edge leaves the level the turn sets, the one after it comes back to it.
@@ -225,7 +225,7 @@ impl Edges {
         let mut near = (0, 0);
         let mut out = Vec::with_capacity(asked.len());
         for some in asked.as_slice()?.chunks(1 << 20) {
-            look().map_err(|e| raise(e.into(), None))?;
+            py.check_signals()?;
             out.extend(some.iter().map(|&t| number(level(ticks, &mut near, t))));
         }
         match asked.shape() {

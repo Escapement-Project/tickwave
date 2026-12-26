@@ -3,6 +3,7 @@ files. Nothing here reads a recording through the package."""
 
 import json
 import re
+import struct
 import subprocess
 import zipfile
 from fractions import Fraction
@@ -15,14 +16,15 @@ TESTDATA = ROOT / "testdata"
 FEMTO = {"fs": 1, "ps": 10**3, "ns": 10**6, "us": 10**9, "ms": 10**12, "s": 10**15}
 
 
-def cargo(*args):
+def cargo(*args, errors=False):
+    """What it writes, or with `errors` what it writes as errors."""
     done = subprocess.run(["cargo", *map(str, args)], cwd=ROOT, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
-    return done.stdout
+    return done.stderr if errors else done.stdout
 
 
-def tickwave(*args):
-    return cargo("run", "-q", "-p", "escapement-tickwave-cli", "--", *args)
+def tickwave(*args, errors=False):
+    return cargo("run", "-q", "-p", "escapement-tickwave-cli", "--", *args, errors=errors)
 
 
 def info(path):
@@ -75,6 +77,14 @@ def write_sr(path, name, samples, hertz):
             f"total analog=1\nanalog1={name}\n",
         )
         z.writestr("analog-1-1-1", np.asarray(samples, "<f4").tobytes())
+
+
+def write_saleae(path, times, begin=0.0, end=None):
+    """A digital channel of a Saleae export, low at first, its edges at `times` in seconds. It is of
+    version 0, which records no sample rate."""
+    end = times[-1] + 1e-6 if end is None and len(times) else end or 1.0
+    head = struct.pack("<8siiIddQ", b"<SALEAE>", 0, 0, 0, begin, end, len(times))
+    path.write_bytes(head + np.asarray(times, "<f8").tobytes())
 
 
 class Levels:

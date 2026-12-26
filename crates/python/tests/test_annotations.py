@@ -37,6 +37,16 @@ def bundled(tmp_path):
     return tickwave.open(tmp_path / "b.tickwave"), tomllib.loads(toml.read_text())
 
 
+def beside(rec, include=""):
+    """A sidecar beside `rec`, with one annotation of its own."""
+    path = rec.path.with_name("b.annotations.toml")
+    path.write_text(
+        f'format = "tickwave-annotations/1"\nrecording = "b.tickwave"\n{include}'
+        f'recording_id = "{rec.content_id}"\n[[annotation]]\nid = "beside"\nstart = 7\n'
+    )
+    return path
+
+
 def test_annotations_are_found_by_place_and_by_id(bundled):
     rec, written = bundled
     late, reset = written["annotation"]
@@ -78,14 +88,38 @@ def test_what_is_left_out_is_named(example):
     assert {w.filename for w in said} == {__file__}
 
 
-@pytest.mark.xfail(
-    strict=True, reason="only the command line can find a sidecar beside a recording"
-)
 def test_a_sidecar_beside_the_recording_comes_first(bundled):
     rec, _ = bundled
-    beside = rec.path.with_name("b.annotations.toml")
-    beside.write_text(
-        f'format = "tickwave-annotations/1"\nrecording = "b.tickwave"\nrecording_id = "{rec.content_id}"\n'
-        '[[annotation]]\nid = "beside"\nstart = 7\n'
-    )
+    beside(rec)
     assert [a.id for a in tickwave.open(rec.path).annotations] == ["beside"]
+    # From bytes there's no telling what lies beside them.
+    assert [a.id for a in tickwave.open(rec.path.read_bytes()).annotations] == ["reset", "late"]
+
+
+def test_lines_a_sidecar_includes_are_read_with_it(bundled, recwarn):
+    rec, _ = bundled
+    path = beside(rec, include='include = ["runs.jsonl", "gone.jsonl"]\n')
+    path.with_name("runs.jsonl").write_text(
+        '{"format": "tickwave-annotations/1", "source": "verge", '
+        f'"recording_id": "{rec.content_id}"}}\n{{"id": "run/90", "start": 90}}\n'
+    )
+    path.with_name("gone.jsonl").mkdir()
+    again = tickwave.open(rec.path)
+    assert len(recwarn) == 0
+    with pytest.warns(UserWarning, match="b.annotations.toml: the included gone.jsonl: ") as said:
+        assert [a.id for a in again.annotations] == ["beside", "verge/run/90"]
+        assert len(again.annotations) == 2
+    # Why it doesn't read, and what every reader says of one that isn't there; each once.
+    assert len(said) == 2
+    assert {w.filename for w in said} == {__file__}
+
+
+@pytest.mark.parametrize("text", [b"[[annotation", b"\xff", b'format = "tickwave-annotations/9"'])
+def test_a_sidecar_that_doesnt_read_leaves_those_inside(bundled, text):
+    """And says so: an old note shown in silence for a new one is worse than none."""
+    rec, _ = bundled
+    beside(rec).write_bytes(text)
+    again = tickwave.open(rec.path)
+    with pytest.warns(UserWarning, match="b.annotations.toml: .*those inside the recording read"):
+        assert [a.id for a in again.annotations] == ["reset", "late"]
+    assert len(again.edges("SCK").ticks)

@@ -1,8 +1,8 @@
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from fractions import Fraction
 from os import PathLike
 from pathlib import Path
-from typing import Literal, SupportsIndex, TypeAlias, final, overload
+from typing import Any, Literal, SupportsIndex, TypeAlias, final, overload
 
 import numpy as np
 from numpy.typing import NDArray
@@ -12,10 +12,12 @@ __all__ = [
     "Annotations",
     "Channel",
     "Edges",
+    "Items",
     "NotFound",
     "Periods",
     "Recording",
     "Samples",
+    "convert",
     "open",
 ]
 
@@ -26,6 +28,11 @@ _Time: TypeAlias = float | Fraction | _Number
 class NotFound(KeyError): ...
 
 def open(source: str | PathLike[str] | bytes) -> Recording: ...
+def convert(
+    source: str | PathLike[str],
+    path: str | PathLike[str],
+    channels: Mapping[str, str] | None = None,
+) -> Recording: ...
 
 @final
 class Recording:
@@ -68,6 +75,13 @@ class Recording:
         start: _Tick | str | None = None,
         stop: _Tick | str | None = None,
     ) -> Periods: ...
+    def items(
+        self,
+        kind: str,
+        start: _Tick | str | None = None,
+        stop: _Tick | str | None = None,
+        recipe: str | PathLike[str] | Sequence[str] | None = None,
+    ) -> Items: ...
 
 @final
 class Channel:
@@ -124,6 +138,19 @@ class Periods:
     def least(self) -> int | Fraction | None: ...
     @property
     def most(self) -> int | Fraction | None: ...
+
+@final
+class Items:
+    @property
+    def item(self) -> NDArray[np.str_]: ...
+    @property
+    def start(self) -> NDArray[np.int64]: ...
+    @property
+    def end(self) -> NDArray[np.int64]: ...
+    @property
+    def label(self) -> NDArray[np.str_]: ...
+    def __len__(self) -> int: ...
+    def __getitem__(self, field: str, /) -> NDArray[Any]: ...
 
 @final
 class Annotation:
