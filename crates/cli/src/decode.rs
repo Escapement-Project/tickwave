@@ -912,6 +912,7 @@ fn line<'a>(run: &'a Run, rec: &Recording, item: &Item, cancel: &AtomicBool) -> 
     })
 }
 
+mod fold;
 mod list;
 #[cfg(test)]
 mod stops;
