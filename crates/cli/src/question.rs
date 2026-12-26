@@ -23,6 +23,7 @@ use crate::window::NotedWindow;
 use crate::words::{Clock, all_of, as_argument, count, pastes, quoted, shown, there_are};
 use crate::{Exit, NOT_THERE, NOT_TOLD, REFUSED};
 
+/// What an answer's keys are, and what a script may rely on under this name, is in ANSWERS.md.
 pub const FORMAT: &str = "tickwave-answer/1";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// What an error in writing the answer is said to be.

@@ -137,6 +137,7 @@ changing something:
   [`testdata/format`](testdata/format/README.md) has reference vectors for another implementation.
 - [`ANNOTATIONS.md`](ANNOTATIONS.md): the sidecar.
 - [`DECODING.md`](DECODING.md): how decoders run, and how to write one.
+- [`ANSWERS.md`](ANSWERS.md): what `look`, `edges` and `measure` write with `--json`.
 - [`CHARTS.md`](CHARTS.md): `<tickwave-chart>` and its data. [`testdata/charts`](testdata/charts/README.md)
   has the cases its tests share.
 - [`web/README.md`](web/README.md): the web build, its tests, and how the elements work inside.

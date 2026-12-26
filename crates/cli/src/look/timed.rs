@@ -12,13 +12,17 @@ const OTHER_SPEED: u64 = 10;
 /// line's own next edge would, and after at least half of the other's edges.
 pub fn after(answer: &Answer) -> Option<[&str; 2]> {
     answer.unlike.iter().find_map(|u| {
-        let Odd::Pulses { pulse_unit, .. } = &u.what else {
+        let Odd::Pulses {
+            pulse_unit_ticks: unit,
+            ..
+        } = &u.what
+        else {
             return None;
         };
         let near = u
             .beside
             .iter()
-            .find(|n| n.median > 0 && (n.within as f64) < pulse_unit.0 && 2 * n.near >= n.edges)?;
+            .find(|n| n.median > 0 && (n.within as f64) < unit.0 && 2 * n.near >= n.edges)?;
         Some([&*u.channel, &*near.channel])
     })
 }

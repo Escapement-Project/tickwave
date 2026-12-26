@@ -584,7 +584,7 @@ test("the docs sit in the project's doc frame: every doc in a rail, this one's s
   // the reader is in their section.
   await expect(rail.locator("summary")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   expect(await rail.locator("details").evaluateAll((ds) => ds.map((d) => (d as HTMLDetailsElement).open))).toEqual([false, false, true, false, false]);
-  await expect(rail.locator('a:not([href^="#"])')).toHaveText(["Getting started", "Viewer", "Decoders", "Native viewer", "Converter", "Render", "Python", "Worked example", "Elements", "Charts", "How it works", "Format", "Decode record", "Sidecar", "Writing a decoder", "egui crate", "Architecture", "Building"]);
+  await expect(rail.locator('a:not([href^="#"])')).toHaveText(["Getting started", "Viewer", "Decoders", "Native viewer", "Converter", "Render", "Python", "Worked example", "Elements", "Charts", "How it works", "Format", "Decode record", "Sidecar", "Writing a decoder", "JSON answers", "egui crate", "Architecture", "Building"]);
   const sections = await page.locator(".doc :is(h2, h3)[id]").evaluateAll((hs) => hs.map((h) => `#${h.id}`));
   expect(sections).toContain("#blocks");
   expect(await rail.locator('a[href^="#"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual(sections);
@@ -609,7 +609,7 @@ test("the docs' index lists each doc under its group, and leads to it", async ({
   // Five groups, each under its heading.
   await expect(page.locator(".doc-groups > div h2.group")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   const items = page.locator(".doc-groups li");
-  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Decoders", "Native viewer", "Converter", "Render", "Python", "Worked example", "Elements", "Charts", "How it works", "Format", "Decode record", "Sidecar", "Writing a decoder", "egui crate", "Architecture", "Building"]);
+  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Decoders", "Native viewer", "Converter", "Render", "Python", "Worked example", "Elements", "Charts", "How it works", "Format", "Decode record", "Sidecar", "Writing a decoder", "JSON answers", "egui crate", "Architecture", "Building"]);
   await expect(items.first().locator("p")).toHaveText("Opening a capture of your own, reading its bus, leaving a note on it, and sending it to somebody or putting it in a page. Then the same from the command line.");
   await items.getByRole("link", { name: "Format" }).click();
   await expect(page).toHaveURL(/docs\/format\.html$/);
@@ -851,9 +851,10 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     }
   }
   expect(failures).toEqual([]);
-  // The nineteen pages, each reached by a link.
+  // All the pages, each reached by a link.
   expect([...pages.keys()].map((u) => u.slice(u.indexOf(SITE) + SITE.length)).sort()).toEqual([
     "docs/annotations.html",
+    "docs/answers.html",
     "docs/architecture.html",
     "docs/building.html",
     "docs/charts.html",
@@ -1183,6 +1184,7 @@ const PAGES = [
   ["native-viewer", "docs/native-viewer.html"],
   ["decoders", "docs/decoders.html"],
   ["decoding", "docs/decoding.html"],
+  ["answers", "docs/answers.html"],
   ["egui", "docs/egui.html"],
   ["architecture", "docs/architecture.html"],
   ["building", "docs/building.html"],

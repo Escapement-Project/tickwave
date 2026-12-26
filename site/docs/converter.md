@@ -579,8 +579,9 @@ and [the measurement](#measuring-times) says that each comes 700 ns after the re
 
 Name channels after the file to see only those, with every length and burst. `--window 8ms..27ms`
 looks at a part. The times it prints go into `--window` as they are, for `look` and for `render`.
-`--json` prints one object for a script, with its times in the recording's ticks. Its `tickwave` key
-is the version that wrote it, since another version may find other things and name them otherwise.
+`--json` prints one object for a script, with its times in the recording's ticks. [JSON
+answers](../../ANSWERS.md#what-look-writes) says what each key is. Its `tickwave` key is the version
+that wrote it, since another version may find other things.
 
 ### Against one that works
 
@@ -632,6 +633,7 @@ a tenth to be listed as a difference, and something seen often by more than it v
 capture. The bytes on a bus aren't compared, only whether they're answered and how fast they come.
 
 `--window` is a part of the first capture, and the same part of the other once they're lined up.
+`--json` has [keys of its own](../../ANSWERS.md#what-look---against-writes) here.
 
 ## Listing edges
 
@@ -665,7 +667,7 @@ known again. No time is given across that.
 | `LOG:fall`, `LOG:rise` | only those edges of the channel. `after` still counts from the edge before, whichever way that went |
 | `--level-of FAN` | adds what another channel's level was just before each edge, such as a data line at each edge of its clock |
 | `--limit all` | lists every row. Without it you get the first 40, and how many there are |
-| `--json` | writes one object a line for a script, every row of them. The last holds `closing`, and an answer without it was cut off |
+| `--json` | writes [one object a line](../../ANSWERS.md#what-edges-writes) for a script, every row of them. The last holds `closing`, and an answer without it was cut off. Where samples were lost, there are rows that aren't edges |
 
 These say which part of the recording you mean. `look`, `measure`, `render` and `export` take them too:
 
@@ -716,7 +718,8 @@ one of its own before them, not one of the relay's, so they're left out and coun
 - **The list** comes where they aren't all alike. It has each length, how many there are, and where
   the first one starts, which goes into `--window` or `--at` as it is.
 
-Nothing is measured across lost samples. `--json` writes it all for a script, in the recording's ticks.
+Nothing is measured across lost samples. `--json` writes it all for a script, in the recording's ticks,
+and [JSON answers](../../ANSWERS.md#what-measure-writes) says what each key is.
 
 ## Letting an agent write notes
 
@@ -1133,6 +1136,8 @@ Every edge and sample is the same, and so is its content id.
   `export` write a file to standard output.
 - **`-v`** puts the time in front of each line. When it makes a recording, it also gives its content
   id and how long it took.
+- **What `look`, `edges` and `measure` write with `--json`** is in [JSON answers](../../ANSWERS.md), key
+  by key, and [Decoding](../../DECODING.md#from-the-command-line) has the same for `decode`.
 
 The exit status is 0 if it worked, 1 if there's a problem, which the last lines name, and 2 if the
 command line made no sense. [`tickwave viewing`](#reading-what-a-viewer-shows) has its own, and a
