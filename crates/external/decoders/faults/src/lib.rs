@@ -1,12 +1,13 @@
 //! Decoders for the host's tests. `test/faulty` goes wrong: it takes a pulse at a time until the
 //! 100th, where it does what its `fault` setting says, or refuses its input. `test/bus` reads a word
-//! of one line or four at each strobe.
+//! of one line or four at each strobe. `test/mistyped` sets a field that it doesn't declare.
 
 use escapement_tickwave_decode::{
     Bound, Cut, Definition, Edge, EdgeDecoder, Element, ElementType, Factory, FieldId, FieldType,
     KindDecl, KindId, LineSet, LinesDecl, LinesId, Out, PortDecl, Refusal, Schema, SeqId,
     SettingDecl, SettingId, Span, Stop, Tick, Val, Wire, WireDecoder, export_decoders, field, seq,
 };
+use escapement_tickwave_kit::{About, Protocol, Reader, Settings, factory, word};
 
 const PULSE: KindId = KindId(0);
 const FAULTS: [&str; 8] = [
@@ -117,4 +118,32 @@ impl EdgeDecoder for Bus {
     }
 }
 
-export_decoders!(Factory::frames::<Faulty>(), Factory::edges::<Bus>());
+struct Mistyped;
+
+impl Protocol for Mistyped {
+    type State = ();
+
+    fn about() -> About {
+        About::new("test/mistyped", 1)
+            .port("line", "Any line.")
+            .kind("reading", [word("address", 7)], ["{address}"])
+    }
+
+    fn bind(_: &Settings<'_>) -> Result<Self, Refusal> {
+        Ok(Self)
+    }
+
+    fn frame(&self, (): &mut (), wire: &mut Reader<'_, '_>) -> Result<(), Stop> {
+        let pulse = wire.high(0)?;
+        let reading = wire.item("reading", pulse.start);
+        wire.set(reading, "adress", 1);
+        wire.close(reading, pulse.end);
+        Ok(())
+    }
+}
+
+export_decoders!(
+    Factory::frames::<Faulty>(),
+    Factory::edges::<Bus>(),
+    factory::<Mistyped>()
+);
