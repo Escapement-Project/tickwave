@@ -28,7 +28,7 @@ mod _tickwave {
     #[pymodule_export]
     use crate::annotations::{Annotation, Annotations};
     #[pymodule_export]
-    use crate::convert::{convert, ready};
+    use crate::convert::{convert, convert_one_capture, ready};
     #[pymodule_export]
     use crate::edges::Edges;
     #[pymodule_export]
