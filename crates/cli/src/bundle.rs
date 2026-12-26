@@ -8,7 +8,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_files::{Original, same_file};
-use escapement_tickwave_format::annotations::{Annotation, Checked, Pending, resolve_lenient};
+use escapement_tickwave_format::annotations::{
+    Annotation, Checked, Pending, generator_source, resolve_lenient,
+};
 use escapement_tickwave_format::bundle::Tail;
 use escapement_tickwave_format::decode::{DecodeError, FIRST_READ, Footer};
 use escapement_tickwave_format::header::TRAILER_LEN;
@@ -17,6 +19,7 @@ use escapement_tickwave_format::writer::WriteOptions;
 use escapement_tickwave_import::convert::Settings;
 use tracing::{info, warn};
 
+use crate::notes::is_agents;
 use crate::output::{copy_then, write_atomically};
 use crate::recording::{footer_of, read_footer};
 use crate::sidecar::{
@@ -26,13 +29,83 @@ use crate::words::{annotations, listed};
 use crate::{Exit, TARGET, record};
 
 /// Bundles `sidecar` into `recording` at `output`, or, for `--check`, compares `recording` with the
-/// copy that would write.
-pub fn run(recording: &Path, sidecar: &Path, output: Option<&Path>, check: bool) -> Result<()> {
+/// copy that would write. The notes of agents are left out unless `agents`.
+pub fn run(
+    recording: &Path,
+    sidecar: &Path,
+    output: Option<&Path>,
+    agents: bool,
+    check: bool,
+) -> Result<()> {
     match output {
-        Some(output) if !check => bundle_file(recording, sidecar, output),
-        _ => bundle_check(recording, sidecar),
+        Some(output) if !check => bundle_file(recording, sidecar, output, agents),
+        _ => bundle_check(recording, sidecar, agents),
     }
 }
+
+/// Each file of an agent's that had notes, by its name, and how many.
+type Taken = Vec<(String, usize)>;
+
+/// Takes the notes of agents out of a sidecar's `files`, but for each file's first line, as the
+/// hand-written file includes it all the same.
+fn take_agents(files: &mut SidecarFiles) -> Taken {
+    let mut taken = Vec::new();
+    for (name, text) in &mut files[1..] {
+        if !generator_source(text).is_some_and(|source| is_agents(&source)) {
+            continue;
+        }
+        let head = lines(text).next().map(|line| format!("{line}\n"));
+        let notes = lines(text).count().saturating_sub(1);
+        if notes > 0 {
+            *text = head.unwrap_or_default();
+            taken.push((name.clone(), notes));
+        }
+    }
+    taken
+}
+
+/// The lines of a generator's file: a blank one is none.
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter(|line| !line.trim().is_empty())
+}
+
+/// Whether `bundle`, what a recording bundles, is the sidecar `files` as a bundle has it, with the
+/// notes of agents or without.
+pub fn alike(bundle: &SidecarFiles, files: &SidecarFiles) -> bool {
+    let same = |files: &SidecarFiles| {
+        let of = |name| files[1..].iter().find(|(n, _)| n == name);
+        bundle.len() == files.len()
+            && bundle[0].1 == files[0].1
+            && (bundle[1..].iter())
+                .all(|(name, text)| of(name).is_some_and(|(_, t)| lines(t).eq(lines(text))))
+    };
+    let mut without = files.clone();
+    take_agents(&mut without);
+    same(files) || same(&without)
+}
+
+/// The sidecar at `sidecar` as it's to be bundled, checked, and what was taken out of it.
+fn sidecar_to_bundle(
+    head: &Footer,
+    recording: &Path,
+    sidecar: &Path,
+    agents: bool,
+) -> Result<(Checked, SidecarFiles, Taken)> {
+    let (checked, mut files) = load_sidecar(&head.header, recording, sidecar)?;
+    let taken = match agents {
+        true => Vec::new(),
+        false => take_agents(&mut files),
+    };
+    if taken.is_empty() {
+        return Ok((checked, files, taken));
+    }
+    let checked = reported(sidecar, resolve_bundled(&head.header, &files)).context(LEANS)?;
+    Ok((checked, files, taken))
+}
+
+/// Why a sidecar that checks doesn't without the notes of agents.
+const LEANS: &str = "without the notes of agents, which bundle leaves out, the sidecar doesn't check. \
+                     --agent-notes takes them in";
 
 /// The copy bundling a sidecar's files into a recording writes, to compare: the recording's first
 /// `keep` bytes, then `tail`; or, where the recording is written again, a file of its own and its
@@ -155,12 +228,12 @@ fn ids<'a>(
 
 /// Bundles `sidecar` into `recording` at `output`, which can be `recording` itself. Then it is an
 /// error, and stays, where another recording took its place meanwhile.
-pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()> {
+pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path, agents: bool) -> Result<()> {
     crate::output::check(output, [sidecar])?;
     let in_place = same_file(output, recording);
     let mut id = None;
     let mut tries = 0..crate::output::TRIES;
-    let (resolved, replaced) = loop {
+    let (resolved, replaced, taken) = loop {
         if tries.next().is_none() {
             return Err(crate::output::changing(recording));
         }
@@ -169,7 +242,7 @@ pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()
         if *id.get_or_insert(head.header.content_id) != head.header.content_id {
             return Err(crate::output::replaced(recording));
         }
-        let (resolved, files) = load_sidecar(&head.header, recording, sidecar)?;
+        let (resolved, files, taken) = sidecar_to_bundle(&head, recording, sidecar, agents)?;
         let replaced = replaced_ids(recording, &mut file, &head, &resolved)?;
         let tail = bundled_tail(&mut file, &head, files)?;
         let bundle = |out: &mut fs::File| {
@@ -186,10 +259,10 @@ pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()
         };
         if !in_place {
             write_atomically(output, bundle)?;
-            break (resolved, replaced);
+            break (resolved, replaced, taken);
         }
         if crate::output::update(output, &original, bundle)? {
-            break (resolved, replaced);
+            break (resolved, replaced, taken);
         }
     };
     info!(
@@ -199,6 +272,14 @@ pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()
         recording.display(),
         annotations((resolved.annotations.len() + resolved.pending.len()) as u64)
     );
+    for (name, notes) in taken {
+        info!(
+            target: TARGET,
+            "{}: without {} of an agent's, in {name}. --agent-notes takes them in",
+            output.display(),
+            annotations(notes as u64)
+        );
+    }
     if !replaced.is_empty() {
         warn!(
             target: TARGET,
@@ -216,12 +297,15 @@ pub fn bundle_file(recording: &Path, sidecar: &Path, output: &Path) -> Result<()
 /// the copy bundling the sidecar into it would write (FORMAT.md, "Files alike but for their
 /// auxiliary records"). Fails with `record::STALE_EXIT` where they differ, saying where. The
 /// recording is a bundle of the one the sidecar names, so its name isn't held against it.
-fn bundle_check(recording: &Path, sidecar: &Path) -> Result<()> {
+fn bundle_check(recording: &Path, sidecar: &Path, agents: bool) -> Result<()> {
     use escapement_tickwave_format::auxiliary::{Segment, auxiliary_free};
     let (mut file, _, head) = read_footer(recording)?;
-    let files = read_sidecar(sidecar)?;
+    let mut files = read_sidecar(sidecar)?;
     say_later(sidecar, &files);
     reported(sidecar, resolve_bundled(&head.header, &files))?;
+    if !agents && !take_agents(&mut files).is_empty() {
+        reported(sidecar, resolve_bundled(&head.header, &files)).context(LEANS)?;
+    }
     // A copy written again goes to a file of its own, as a recorder's file runs to gigabytes.
     let mut copy = match bundled_tail(&mut file, &head, files)? {
         Tail::Append { keep, tail } => Bundled::Append { keep, tail },
@@ -418,7 +502,7 @@ mod tests {
         fs::write(&sidecar, &hand).unwrap();
         fs::write(dir.path().join("energy.notes.jsonl"), &notes).unwrap();
         let output = dir.path().join("shared.tickwave");
-        bundle_file(&recording, &sidecar, &output).unwrap();
+        bundle_file(&recording, &sidecar, &output, false).unwrap();
         let bytes = fs::read(&output).unwrap();
         let footer = Footer::parse_file(&bytes).unwrap();
         assert_eq!(footer.header.content_id, id);

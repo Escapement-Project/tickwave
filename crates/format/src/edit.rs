@@ -8,7 +8,8 @@
 //!
 //! An edit checks no meaning: channels, times and ids are the resolver's to check. The one that
 //! puts a recipe's `[[decode]]` tables in holds them to ANNOTATIONS.md's rules for tables first.
-//! One more sets how a view of the recording starts, in the `[view]` table.
+//! One more sets how a view of the recording starts, in the `[view]` table, and another adds a
+//! generator's file to `include`.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -85,6 +86,11 @@ pub enum Op {
         start: Option<Time>,
         #[serde(default)]
         end: Option<Time>,
+    },
+    /// `file` goes last in the file's `include`, or in a new `include` on a line of its own below
+    /// `recording_id`. Every other byte stays, and one that's listed already changes nothing.
+    Include {
+        file: String,
     },
 }
 
@@ -263,25 +269,20 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
         recording_id,
     } = op
     {
-        if !text.trim().is_empty() {
-            return Err(Error(
-                "start makes a new file, and this one is not empty".into(),
-            ));
-        }
-        let mut doc = DocumentMut::new();
-        doc.insert("format", FORMAT.into());
-        doc.insert("recording", recording.as_str().into());
-        doc.insert("recording_id", recording_id.as_str().into());
-        return Ok(doc.to_string());
+        return start(text, recording, recording_id);
     }
     let parsed = Document::parse(text).map_err(|e| Error(e.to_string()))?;
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    // Before the layout, which a file whose annotations aren't `[[annotation]]` tables has none of.
+    if let Op::Include { file } = op {
+        return include(text, &parsed, eol, file);
+    }
     let layout = Layout::of(&parsed, text)?;
     let n = layout.groups.len();
     let has = match n {
         1 => "the file has 1 annotation".to_owned(),
         n => format!("the file has {n} annotations"),
     };
-    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let in_range = |index: usize| {
         if index < n {
             Ok(())
@@ -295,7 +296,7 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
         eol,
     };
     match op {
-        Op::Start { .. } => unreachable!("handled above"),
+        Op::Start { .. } | Op::Include { .. } => unreachable!("handled above"),
         Op::Insert { index, fields } => {
             if *index > n {
                 return Err(Error(format!(
@@ -430,6 +431,50 @@ fn rendered(
         region.push_str(eol);
     }
     region + &newlines(body.to_owned(), eol)
+}
+
+/// `Op::Start`: a new file, where `text` is none yet.
+fn start(text: &str, recording: &str, recording_id: &str) -> Result<String, Error> {
+    if !text.trim().is_empty() {
+        return Err(Error(
+            "start makes a new file, and this one is not empty".into(),
+        ));
+    }
+    let mut doc = DocumentMut::new();
+    doc.insert("format", FORMAT.into());
+    doc.insert("recording", recording.into());
+    doc.insert("recording_id", recording_id.into());
+    Ok(doc.to_string())
+}
+
+/// `Op::Include`: one insertion into `text`, whose TOML is `parsed`.
+fn include(text: &str, parsed: &Document<&str>, eol: &str, file: &str) -> Result<String, Error> {
+    let span = |item: Option<Range<usize>>| item.expect("a parsed value has a span");
+    let root = parsed.as_table();
+    let name = Value::from(file);
+    let (at, new) = if let Some(item) = root.get("include") {
+        let list = (item.as_array()).ok_or_else(|| Error("`include` is not a list".into()))?;
+        if list.iter().any(|v| v.as_str() == Some(file)) {
+            return Ok(text.to_owned());
+        }
+        match list.iter().last() {
+            Some(last) => (span(last.span()).end, format!(", {name}")),
+            None => (span(list.span()).start + 1, name.to_string()),
+        }
+    } else {
+        let Some(id) = root.get("recording_id").and_then(Item::as_value) else {
+            return Err(Error(
+                "the file has no `recording_id` for `include` to follow".into(),
+            ));
+        };
+        let id_end = span(id.span()).end;
+        let line = format!("include = [{name}]");
+        match text[id_end..].find('\n') {
+            Some(n) => (id_end + n + 1, line + eol),
+            None => (text.len(), eol.to_owned() + &line),
+        }
+    };
+    Ok(text[..at].to_owned() + &new + &text[at..])
 }
 
 /// `Op::View`: `parsed`, the file `text`, with its `[view]` table's keys `given`, and without the

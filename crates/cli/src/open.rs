@@ -24,7 +24,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -36,11 +36,12 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{FromRequestParts, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use escapement_tickwave_files::Staged;
+use escapement_tickwave_files::Update;
 use escapement_tickwave_format::annotations::include_order;
 use escapement_tickwave_format::header::Header;
+use escapement_tickwave_import::sidecar::is_beside;
 use escapement_tickwave_viewing::{Listener, Places};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
@@ -363,6 +364,32 @@ impl Served {
         let at = self.page.rfind("&local").unwrap_or(self.page.len());
         self.page.insert_str(at, &query);
     }
+
+    /// The file `name`, where the sidecar includes it as it is on disk now: a program may have added
+    /// one since this began.
+    fn included(&self, name: &str) -> Option<PathBuf> {
+        let hand = self.files.get(self.hand.as_ref()?)?;
+        let includes = is_beside(name) && includes_of(hand).iter().any(|has| has == name);
+        includes.then(|| hand.with_file_name(name))
+    }
+
+    /// Where the page at `at` is to go instead: it was opened with no sidecar, to start one, and a
+    /// program has written one since, which its reload would otherwise miss.
+    fn with_sidecar(&self, at: &Uri) -> Option<String> {
+        let query = at.query().filter(|_| at.path() == "/open.html")?;
+        let parts = || query.split('&');
+        let sidecar = parts().find_map(|part| part.strip_prefix("save="))?;
+        let hand = self.files.get(self.hand.as_ref()?)?;
+        let missed = !parts().any(|part| part.starts_with("annotations=")) && hand.is_file();
+        missed.then(|| format!("/open.html?annotations={sidecar}&{query}"))
+    }
+}
+
+/// The files that the sidecar at `hand` includes, as it is on disk.
+fn includes_of(hand: &Path) -> Vec<String> {
+    let text = fs::read_to_string(hand).ok();
+    text.and_then(|text| include_order(&text))
+        .unwrap_or_default()
 }
 
 /// A Host or Origin authority's host and port. The port is 80 when none is given.
@@ -449,15 +476,15 @@ async fn route(served: &Served, req: Request) -> Response {
         return listen(served, req).await;
     }
     if let Some(name) = path.strip_prefix(&served.files_at) {
-        let Some((name, file)) = percent_decode_str(name)
-            .decode_utf8()
-            .ok()
-            .and_then(|name| served.files.get_key_value(&*name))
-        else {
+        let Ok(name) = percent_decode_str(name).decode_utf8() else {
             return StatusCode::NOT_FOUND.into_response();
         };
-        if served.hand.as_ref() == Some(name) {
-            return serve_hand(file.clone()).await;
+        let named = served.files.get(&*name).cloned();
+        let Some(file) = named.or_else(|| served.included(&name)) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        if served.hand.as_deref() == Some(&*name) {
+            return serve_hand(file).await;
         }
         return match ServeFile::new(file).try_call(req).await {
             Ok(response) => response.map(Body::new),
@@ -479,6 +506,9 @@ async fn route(served: &Served, req: Request) -> Response {
             )
                 .into_response()
         };
+    }
+    if let Some(at) = served.with_sidecar(req.uri()) {
+        return (StatusCode::SEE_OTHER, [(header::LOCATION, at)]).into_response();
     }
     let Ok(file) = percent_decode_str(&path[1..]).decode_utf8() else {
         return StatusCode::NOT_FOUND.into_response();
@@ -613,21 +643,11 @@ impl Save {
     }
 
     /// Writes `new` over the file whose ETag is `expected`, or where there's none, as a new one.
-    /// False, and the file as it is, where an editor has saved another meanwhile.
+    /// False, and the file as it is, where an editor has saved another meanwhile, or a program has
+    /// changed a file it includes so that `new` doesn't check any more.
     fn write(&self, new: &str, expected: Option<&str>) -> io::Result<bool> {
-        // A link to a file that isn't there yet is something there to `creating`.
-        let staged = match expected.is_none() && !self.path.is_symlink() {
-            true => Staged::creating(&self.path),
-            false => Staged::replacing(&self.path),
-        };
-        let written = staged.and_then(|mut staged| {
-            staged.write_all(new.as_bytes())?;
-            staged.place_if(|| Ok(self.current()?.as_deref() == expected))
-        });
-        match written {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-            written => written,
-        }
+        let update = Update::new(&self.path, expected.is_some(), new.as_bytes())?;
+        update.place_if(|| Ok(self.current()?.as_deref() == expected && (self.check)(new).is_ok()))
     }
 
     fn put(&self, new: &str, if_match: Option<&str>, if_none_match: Option<&str>) -> Response {
@@ -786,7 +806,7 @@ fn sidecar_for(header: &Header, recording: &Path, given: Option<&Path>) -> Resul
             recording.display(),
             path.display()
         );
-        let check = save_check(header.clone(), recording.to_owned(), path, Vec::new());
+        let check = save_check(header.clone(), recording.to_owned(), path);
         return Ok(Some(Sidecar {
             hand,
             included: Vec::new(),
@@ -825,34 +845,29 @@ fn sidecar_for(header: &Header, recording: &Path, given: Option<&Path>) -> Resul
             path: dir.join(name),
         })
         .collect();
-    let served = included.iter().map(|n| n.name.clone()).collect();
     Ok(Some(Sidecar {
         hand,
         included,
         exists,
-        check: checks.then(|| save_check(header.clone(), recording.to_owned(), path, served)),
+        check: checks.then(|| save_check(header.clone(), recording.to_owned(), path)),
     }))
 }
 
 /// Checks a text the page saves as the sidecar at `sidecar` as `annotations check` does, with its
-/// includes read from disk. It must include the files in `served`, which the page reads from this
-/// server, and no others.
-fn save_check(
-    header: Header,
-    recording: PathBuf,
-    sidecar: PathBuf,
-    mut served: Vec<String>,
-) -> Check {
-    served.sort();
-    served.dedup();
+/// includes read from disk. It must include the files that the one on disk does and no others, as
+/// this server gives the page whatever that one includes.
+fn save_check(header: Header, recording: PathBuf, sidecar: PathBuf) -> Check {
     Box::new(move |text| {
         if let Some(mut names) = include_order(text) {
-            names.sort();
-            names.dedup();
-            if names != served {
+            let mut there = includes_of(&sidecar);
+            for names in [&mut names, &mut there] {
+                names.sort();
+                names.dedup();
+            }
+            if names != there {
                 return Err(vec![format!(
-                    "the sidecar includes {names:?}, but tickwave open serves {served:?}: \
-                     restart it to serve other files"
+                    "it includes {names:?}, and the sidecar on disk {there:?}, which the page can't \
+                     change. Change that in the file itself, then reload the page"
                 )]);
             }
         }
@@ -958,12 +973,7 @@ mod tests {
             fs::write(path.join(name), swd()).unwrap();
         }
         let included = if exists { vec![swd_file] } else { Vec::new() };
-        let check = save_check(
-            header(),
-            recording.path.clone(),
-            path.join(name),
-            included.iter().map(|n| n.name.clone()).collect(),
-        );
+        let check = save_check(header(), recording.path.clone(), path.join(name));
         let files = Files {
             recording,
             sidecar: Some(Sidecar {
@@ -1644,7 +1654,7 @@ mod tests {
     }
 
     #[test]
-    fn a_save_keeps_the_include_list_it_was_served_with() {
+    fn a_save_keeps_the_include_list_on_disk() {
         let (_dir, router) = writable(true);
         run(async {
             let etag = current(&router).await.1;
@@ -1664,10 +1674,116 @@ mod tests {
                 )
                 .await;
                 assert!(
-                    why.contains("but tickwave open serves [\"rec 1.swd.jsonl\"]"),
+                    why.contains("the sidecar on disk [\"rec 1.swd.jsonl\"]"),
                     "{why}"
                 );
             }
+        });
+    }
+
+    /// What an agent's first note leaves: its file, and the person's with a line that includes it.
+    fn agent_adds(dir: &Path, includes: &str) -> String {
+        fs::write(dir.join("rec 1.agent.jsonl"), generated("agent")).unwrap();
+        let hand = hand(includes, "id = \"first\"\nstart = 10\nend = 20");
+        fs::write(dir.join("rec 1.annotations.toml"), &hand).unwrap();
+        hand
+    }
+
+    #[test]
+    fn a_save_and_a_programs_notes_are_both_kept() {
+        let (dir, router) = writable(true);
+        let agents = format!("/{TOKEN}/rec%201.agent.jsonl");
+        run(async {
+            // There, and not the page's to read until the sidecar includes it.
+            fs::write(dir.path().join("rec 1.agent.jsonl"), generated("agent")).unwrap();
+            assert_eq!(get(&router, &agents, &[]).await.0, StatusCode::NOT_FOUND);
+            let etag = current(&router).await.1;
+            let with = agent_adds(dir.path(), r#""rec 1.swd.jsonl", "rec 1.agent.jsonl""#);
+            let headers = page_headers(&[("if-match", &etag)]);
+            let (status, ..) = put(&router, HAND_AT, &headers, swd()).await;
+            assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+
+            let (text, etag) = current(&router).await;
+            assert_eq!(text, with);
+            assert_eq!(get(&router, &agents, &[]).await.0, StatusCode::OK);
+            // The program's next note is in its own file alone.
+            let more = generated("agent") + "{\"id\": \"runt/7\", \"start\": 7}\n";
+            fs::write(dir.path().join("rec 1.agent.jsonl"), &more).unwrap();
+            let headers = page_headers(&[("if-match", &etag)]);
+            let alias = |id| format!("{with}\n[[annotation]]\nid = \"it\"\nref = \"agent/{id}\"\n");
+            let gone = alias("runt/8");
+            refused(&router, HAND_AT, &headers, gone, StatusCode::BAD_REQUEST).await;
+            let (status, ..) = put(&router, HAND_AT, &headers, alias("runt/7")).await;
+            assert_eq!(status, StatusCode::OK);
+            let agent = fs::read_to_string(dir.path().join("rec 1.agent.jsonl")).unwrap();
+            assert_eq!(agent, more);
+        });
+    }
+
+    /// A sidecar can come from anyone: what it names is served from beside it or not at all.
+    #[test]
+    fn an_include_elsewhere_is_not_served() {
+        let (dir, router) = writable(true);
+        let folder = dir.path().join("sub");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("x.jsonl"), "secret").unwrap();
+        agent_adds(
+            dir.path(),
+            r#""rec 1.swd.jsonl", "sub/x.jsonl", "rec 1.agent.jsonl""#,
+        );
+        run(async {
+            let at = |name: &str| format!("/{TOKEN}/{name}");
+            let status = get(&router, &at("rec%201.agent.jsonl"), &[]).await.0;
+            assert_eq!(status, StatusCode::OK);
+            for name in ["sub/x.jsonl", "sub%2Fx.jsonl"] {
+                let status = get(&router, &at(name), &[]).await.0;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{name}");
+            }
+        });
+    }
+
+    /// A program can take out a note that a save refers to after `put` has checked the save.
+    #[test]
+    fn a_save_is_checked_again_as_it_takes_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rec.annotations.toml");
+        fs::write(&path, "old").unwrap();
+        for (checks, holds) in [(false, "old"), (true, "new")] {
+            let save = Save {
+                name: String::new(),
+                path: path.clone(),
+                check: Box::new(move |_| if checks { Ok(()) } else { Err(Vec::new()) }),
+                lock: Mutex::new(()),
+            };
+            assert_eq!(save.write("new", Some(&etag(b"old"))).unwrap(), checks);
+            assert_eq!(fs::read_to_string(&path).unwrap(), holds);
+        }
+    }
+
+    #[test]
+    fn a_page_opened_with_no_sidecar_reloads_with_the_one_there_since() {
+        let (dir, router) = writable(false);
+        run(async {
+            let at = get(&router, LAUNCH, &[]).await.1[header::LOCATION].clone();
+            let at = at.to_str().unwrap();
+            assert_eq!(get(&router, at, &[]).await.0, StatusCode::OK);
+            agent_adds(dir.path(), r#""rec 1.agent.jsonl""#);
+            let headers = page_headers(&[("if-none-match", "*")]);
+            let (status, ..) = put(
+                &router,
+                HAND_AT,
+                &headers,
+                hand("", "id = \"mine\"\nstart = 1"),
+            )
+            .await;
+            assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+            let (status, headers, _) = get(&router, at, &[]).await;
+            assert_eq!(status, StatusCode::SEE_OTHER);
+            let to = headers[header::LOCATION].to_str().unwrap();
+            let sidecar = format!("{TOKEN}/rec%25201.annotations.toml");
+            assert!(to.contains(&format!("annotations={sidecar}&src=")), "{to}");
+            assert!(to.contains(&format!("&save={sidecar}&local")), "{to}");
+            assert_eq!(get(&router, to, &[]).await.0, StatusCode::OK);
         });
     }
 
