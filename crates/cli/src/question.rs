@@ -21,14 +21,12 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 use crate::input::Data;
 use crate::window::NotedWindow;
 use crate::words::{Clock, acts, all_of, as_argument, count, quoted, shown, there_are};
-use crate::{Exit, NOT_THERE, NOT_TOLD};
+use crate::{Exit, NOT_THERE, NOT_TOLD, REFUSED};
 
 pub const FORMAT: &str = "tickwave-answer/1";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// What an error in writing the answer is said to be.
 pub const WRITING: &str = "writing the answer";
-/// The exit status of an argument that can't be taken, as clap has it.
-pub const REFUSED: u8 = 2;
 /// The most names a line lists, and the most places.
 pub const NAMED: usize = 8;
 /// What the decoded blocks may hold, in bytes. Each command reads a block once, a pass, and leaves it out.
@@ -109,8 +107,8 @@ impl<'a> Opened<'a> {
     pub fn no_channel(&self, name: &str, hint: &str) -> anyhow::Error {
         let has: Vec<&str> = self.rec.channels().iter().map(|c| &*c.name).collect();
         let (file, has) = (self.path.display(), there_are(&has));
-        eprintln!("Error: {file}: no channel {name:?}; the recording has {has}{hint}");
-        Exit(NOT_THERE).into()
+        let why = format!("{file}: no channel {name:?}; the recording has {has}{hint}");
+        Exit::saying(NOT_THERE, why)
     }
 }
 
@@ -186,14 +184,12 @@ pub fn as_picked(name: &str, which: Which) -> String {
 
 /// Says why an argument can't be taken.
 pub fn refused(of: &Opened, why: &str) -> anyhow::Error {
-    eprintln!("Error: {}: {why}", of.path.display());
-    Exit(REFUSED).into()
+    Exit::saying(REFUSED, format!("{}: {why}", of.path.display()))
 }
 
 /// Says why the recording at `path` can't tell what was asked.
 pub fn not_told(path: &Path, why: &str) -> anyhow::Error {
-    eprintln!("Error: {}: {why}", path.display());
-    Exit(NOT_TOLD).into()
+    Exit::saying(NOT_TOLD, format!("{}: {why}", path.display()))
 }
 
 /// Channel `c` of `rec`, which is at `path`, where it has edges.

@@ -1315,6 +1315,8 @@ fn with_causes(e: &anyhow::Error) -> String {
     }
 }
 
+/// The exit status of an argument that can't be taken, as clap has it.
+const REFUSED: u8 = 2;
 /// The exit status where something asked for isn't in the recording.
 const NOT_THERE: u8 = 5;
 /// The exit status where the recording can't say what was asked.
@@ -1323,6 +1325,14 @@ const NOT_TOLD: u8 = 6;
 /// A command that has said what it found, and ends with this exit status.
 #[derive(Debug)]
 pub struct Exit(pub u8);
+
+impl Exit {
+    /// Says `why`, for the command to end with `status`.
+    pub fn saying(status: u8, why: impl std::fmt::Display) -> anyhow::Error {
+        eprintln!("Error: {why}");
+        Self(status).into()
+    }
+}
 
 impl std::fmt::Display for Exit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
