@@ -81,22 +81,148 @@ fn spi(dir: &Path, out: &[u8], back: &[u8]) -> String {
     path.to_str().unwrap().to_owned()
 }
 
-/// The two directions of an SPI bus go at once, and are two texts: neither's bytes come in the
-/// other's lines, and each line says whose it is.
+/// The bytes of a bus are parts of its transfers, whatever they say as text: its list has the
+/// transfers, and what went wrong in them. The kinds asked for by name have their items, as ever.
 #[test]
-fn two_texts_of_one_decoder_are_listed_apart() {
+fn a_bus_is_listed_by_its_transfers() {
     let dir = tempfile::tempdir().unwrap();
     let capture = spi(dir.path(), b"AT+GMR\nAT\n", b"ok\nv1.2.3\n");
-    let (out, _) = decode(&capture, &["-d", "spi", "--list"]);
+    let (out, err) = decode(&capture, &["-d", "spi", "--list"]);
     assert_eq!(
         out,
-        "1.000000 ms  mosi  AT+GMR\\n\n\
-         1.000000 ms  miso  ok\\n\n\
-         1.024000 ms  miso  v1.2.3\\n\n\
-         1.056000 ms  mosi  AT\\n\n"
+        "999.500 µs  transaction  0x41, 10 bytes\n\
+         999.500 µs  mode  Mode 0, measured\n"
     );
-    let (out, _) = decode(&capture, &["-d", "flash=spi", "-d", "clock", "--list"]);
-    assert!(out.contains("  flash/miso  ok\\n\n"), "{out}");
+    assert!(err.contains("spi/mosi: 10\nspi/miso: 10\n"), "{err}");
+    let (out, _) = decode(&capture, &["-d", "spi", "--list", "--kinds", "miso"]);
+    assert!(out.starts_with("1.000000 ms  miso  0x6F\n"), "{out}");
+}
+
+/// `*` is what no `--kinds` is, and `i2c/*` each kind of it by its name, the bytes too.
+#[test]
+fn a_star_lists_as_no_kinds_do_and_an_analysis_s_star_every_kind() {
+    let path = "../../testdata/decoders/i2c.tickwave";
+    let list = |kinds: &[&str]| decode(path, &[&["-d", "i2c", "--list"], kinds].concat()).0;
+    assert_eq!(list(&["--kinds", "*"]), list(&[]));
+    let every = list(&["--kinds", "i2c/*"]);
+    for kind in ["transfer", "address", "byte", "no-answer"] {
+        assert!(every.contains(&format!("  {kind}  ")), "{kind}: {every}");
+    }
+}
+
+/// The kinds each fixture's list has, as `analysis/kind`, and that none of its rows is a string of
+/// bytes that say nothing.
+#[test]
+fn what_a_list_leaves_out_is_the_bytes_and_what_lies_beside_them() {
+    let recipe = "../../web/fixtures/jtag-dap.recipe.toml";
+    for (fixture, given, has, not) in [
+        (
+            "i2c",
+            ["-d", "i2c", "-d", "clock:clock=SCL"],
+            &["i2c/transfer", "i2c/no-answer", "i2c/refused", "i2c/held"][..],
+            &["i2c/address", "i2c/byte"][..],
+        ),
+        (
+            "can",
+            ["-d", "can:RX=CAN", "-d", "clock:clock=CAN"],
+            &["can/frame", "can/fault", "can/error-flag", "can/overload"],
+            &["can/byte"],
+        ),
+        (
+            "smbus",
+            ["-d", "i2c", "-d", "smbus"],
+            &[
+                "i2c/transfer",
+                "smbus/message",
+                "smbus/wrong-pec",
+                "smbus/timeout",
+            ],
+            &["i2c/byte", "smbus/command", "smbus/block", "smbus/data"],
+        ),
+        // A read of memory is part of nothing, but it reads another's items.
+        (
+            "jtag-dap",
+            ["--recipe", recipe, "--from", "0"],
+            &["jtag/dr-scan", "jtag/data", "adi/dp-write", "mem/mem-read"],
+            &[],
+        ),
+    ] {
+        let path = format!("../../testdata/decoders/{fixture}.tickwave");
+        let (out, err) = decode(&path, &[&given[..], &["--list"]].concat());
+        let listed: Vec<&str> = out.lines().filter_map(|l| l.split("  ").nth(1)).collect();
+        for kind in has {
+            assert!(listed.contains(kind), "{fixture}: {kind} in {out}");
+        }
+        for kind in not {
+            assert!(!listed.contains(kind), "{fixture}: {kind} in {out}");
+            assert!(err.contains(&format!("{kind}: ")), "{fixture}: {err}");
+        }
+        assert!(
+            !out.contains("\\x") && !out.contains("\u{b7}"),
+            "{fixture}: {out}"
+        );
+    }
+}
+
+/// A line with many bytes that aren't text gives them in hex, all of them; one with a few stays text.
+#[test]
+fn a_line_that_is_hardly_text_is_given_in_hex() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mixed.vcd");
+    let sent: [&[u8]; 3] = [b"\x00\xffboot\r\n", b"\x01\x83\x02AB\r\n", b"\x02AT\x03\n"];
+    let edges = |at| {
+        let lines = sent.iter().zip([1_000_000u64, 3_000_000, 5_000_000]);
+        lines
+            .flat_map(move |(bytes, t)| uart(bytes, t + at, BIT))
+            .collect()
+    };
+    let channels = [("TX", true, edges(0)), ("RX", true, edges(1_000_000))];
+    fs::write(&path, vcd(&channels, 9_000_000)).unwrap();
+    let path = path.to_str().unwrap();
+    let (out, _) = decode(path, &["-d", "uart:line=TX", "--list"]);
+    assert_eq!(
+        out,
+        "1.000000 ms  \\x00\\xffboot\\n\n\
+         3.000000 ms  byte  01 83 02 41 42 0D 0A\n\
+         5.000000 ms  \\x02AT\\x03\\n\n"
+    );
+    let both = ["-d", "tx=uart:line=TX", "-d", "rx=uart:line=RX", "--list"];
+    let (out, _) = decode(path, &both);
+    assert!(
+        out.contains("  tx/byte  01 83 02 41 42 0D 0A\n4.000000 ms  rx/byte  01 83"),
+        "{out}"
+    );
+}
+
+/// A long line is cut, and each part has its own bytes. A carriage return that ends one is only known to
+/// be its last once the next part has begun.
+#[test]
+fn a_cut_line_in_hex_has_its_own_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cut.vcd");
+    let sent = [&[1; 29][..], b"\t\r", &[2; 3], b"\n"].concat();
+    fs::write(
+        &path,
+        vcd(&[("TX", true, uart(&sent, 1_000_000, BIT))], 9_000_000),
+    )
+    .unwrap();
+    let (out, _) = decode(path.to_str().unwrap(), &["-d", "uart:line=TX", "--list"]);
+    let bytes: Vec<_> = out
+        .lines()
+        .map(|l| l.split("  byte  ").nth(1).unwrap())
+        .collect();
+    assert_eq!(
+        bytes,
+        [&*format!("{}09 0D", "01 ".repeat(29)), "02 02 02 0A"]
+    );
+}
+
+/// A byte that isn't known has its place among those that are.
+#[test]
+fn a_byte_that_is_not_known_has_its_place_in_hex() {
+    let path = "../../testdata/decoders/uart.tickwave";
+    let (out, _) = decode(path, &["-d", "uart:line=TX", "--list"]);
+    assert!(out.ends_with("ms  byte  E9 FF ??\n"), "{out}");
 }
 
 /// A line of text comes where it starts, though another analysis's line ends before it does.

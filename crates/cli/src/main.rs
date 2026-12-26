@@ -569,10 +569,12 @@ struct DecodeArgs {
     #[arg(long)]
     json: bool,
     /// Write a line for each item, in the order they start in: its start, its kind and its label.
-    /// A decoder of text, such as UART, gives the lines of its text instead, unless --kinds asks
-    /// for its items. Where several decoders run, each line names its own. Lines that come three
-    /// times or more in a row, one or several together, are written once, with how often they came
-    /// and when the last began: --json writes each. The counts go to stderr
+    /// A decoder of text, such as UART, gives the lines of its text instead, or their bytes in hex
+    /// where they are hardly text. A bus whose bytes belong to its transfers, such as I2C, gives
+    /// the transfers and what went wrong in them. --kinds lists the items of any kind. Where
+    /// several decoders run, each line names its own. Lines that come three times or more in a row,
+    /// one or several together, are written once, with how often they came and when the last began:
+    /// --json writes each. The counts go to stderr
     #[arg(long, conflicts_with_all = ["json", "record", "check"])]
     list: bool,
     /// Decode the whole recording and write its decode record into it, in place: its
