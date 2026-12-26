@@ -400,6 +400,49 @@ fn a_line_that_is_no_uart_is_not_read_as_one() {
     }
 }
 
+/// A log that floods the wire, captured from the midst of a byte on. It's read from where a byte is found.
+#[test]
+fn a_line_that_never_rests_is_read_from_its_first_whole_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    let scattered = |k: u32| (k.wrapping_mul(0x9E37_79B9) >> 21) as u8;
+    let plain = |b: u8| (0..8).map(|k| b >> k & 1 == 1).collect::<Vec<bool>>();
+    // From `bits` after the first start bit on, which is no edge's place.
+    let from = |edges: &[u64], bits: u64| {
+        let cut = edges[0] + bits * 8681 + 3000;
+        let before = edges.iter().filter(|t| **t < cut).count();
+        let left = edges[before..].iter().map(|t| t - cut).collect();
+        dump(&dir, &[("L", before % 2 == 0, left)])
+    };
+    let frames = || (0..400).map(|k| plain(scattered(k)));
+    let flood = serial(frames(), 8681);
+    for bits in 0..60 {
+        let told = answer(&[&from(&flood, bits)]);
+        let read = &told["reads_as"][0];
+        assert_eq!(read["recipe"], "uart:line=top.L,baud=115200", "{bits}");
+        let [start, _] = [0, 1].map(|i| read["read"][0]["span"][i].as_u64().unwrap());
+        // On a start bit, within twenty bytes, and every byte from there on.
+        let at = start + bits * 8681 + 3000;
+        assert!(at % 86_810 < 2 && at < 21 * 86_810, "{bits}: from {start}");
+        let bytes = read["read"][0]["bytes"].as_u64().unwrap();
+        assert!(bytes + at / 86_810 >= 399, "{bits}: {bytes} bytes");
+    }
+    // A stop bit is low in the midst of it, and one line only has a UART's lengths.
+    let wrong = frames().enumerate().map(|(k, mut f)| {
+        f.extend(if k == 200 { &[false, true][..] } else { &[] });
+        f
+    });
+    let lengths = (0..2000).scan(1_000_000, |t, k| {
+        *t += (u64::from(scattered(k)) % 5 + 1) * 8681;
+        Some(*t)
+    });
+    for (what, edges) in [
+        ("a wrong stop bit", serial(wrong, 8681)),
+        ("no bytes", lengths.collect()),
+    ] {
+        assert_eq!(reads_as(&[&from(&edges, 4)]), [""; 0], "{what}");
+    }
+}
+
 #[test]
 fn can_is_read_where_every_frame_is_whole() {
     let clean = [CAN, "--window", "2400us..3500us"];
@@ -429,6 +472,39 @@ fn can_is_read_where_every_frame_is_whole() {
     let few = "2400us..2650us";
     let text = said(&[CAN, "--window", few]);
     assert!(line(&text, "CAN, CAN").is_none(), "{text}");
+}
+
+/// A bus with no room left has eleven bits between two frames, and may be captured from the midst of one.
+#[test]
+fn a_full_bus_is_read_from_its_first_whole_frame() {
+    let spec = "can:rx=CAN,bitrate=500000,data_bitrate=2000000";
+    let (_, frames, _) = tickwave(&["decode", CAN, "-d", spec, "--kinds", "frame", "--json"]);
+    // Those without the faster bits of CAN FD.
+    let frames: Vec<Value> = (frames.lines().filter(|l| l.contains("\"0x30")))
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let edges = times(CAN, "CAN");
+    let mut line: Vec<u64> = vec![0];
+    for frame in &frames {
+        let [start, end] = ["start", "end"].map(|k| frame[k].as_u64().unwrap());
+        let next = line[line.len() - 1] + 22_000;
+        let within = edges.iter().filter(|t| (start..end).contains(t));
+        line.extend(within.map(|t| next + t - start));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for skipped in [2, 5, 10] {
+        let left = line[skipped..].iter().map(|t| t - line[skipped] + 900);
+        let file = dump(&dir, &[("CAN", skipped % 2 == 1, left.collect())]);
+        let told = answer(&[&file]);
+        let read = &told["reads_as"][0];
+        assert_eq!(read["recipe"], "can:rx=top.CAN,bitrate=500000", "{skipped}");
+        let whole = read["read"][0]["frames"].as_u64();
+        assert_eq!(whole, Some(frames.len() as u64 - 1), "{skipped}");
+        // The frame it begins in isn't in the reading.
+        let second = line.windows(2).filter(|w| w[1] - w[0] == 22_000).nth(1);
+        let begins = second.unwrap()[1] - line[skipped] + 900;
+        assert_eq!(read["read"][0]["span"][0], begins, "{skipped}");
+    }
 }
 
 /// The recording's end cuts off what is on the bus then, and that is no fault in it.

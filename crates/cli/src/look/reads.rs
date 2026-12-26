@@ -33,6 +33,9 @@ const NEARLY_ALL: f64 = 0.95;
 const CLOCKS_A_CHANGE: u64 = 64;
 /// A line idles where it keeps a level for so many bits.
 const IDLE: f64 = 12.0;
+/// How many bits a decoder gets to find its footing on a line that never idles: a frame of CAN, or twenty
+/// bytes of a UART.
+const FOOTING: f64 = 200.0;
 
 /// The rates serial lines usually run at, and those of CAN.
 const SERIAL: [u32; 23] = [
@@ -109,6 +112,27 @@ enum Says {
     /// It may be: nothing is wrong, and there is too little to tell by.
     Maybe(Counts),
     Not,
+}
+
+/// A stretch of a line to try. Where it doesn't begin while the line idles, it may in the midst of a byte or
+/// a frame, and a decoder's errors before `footing` say nothing of the line.
+struct Try {
+    over: Range<i64>,
+    footing: Option<i64>,
+}
+
+impl Try {
+    /// Where the reading begins, and what of `found` is in it: without `footing`, all.
+    fn read(&self, mut found: Vec<Found>, errors: &[KindId]) -> (i64, Vec<Found>) {
+        let mut start = self.over.start;
+        if let Some(footing) = self.footing {
+            let before = |f: &&Found| errors.contains(&f.item.id.kind) && f.at[0] < footing;
+            let sure = found.iter().rfind(before).map_or(start, |f| f.at[1]);
+            found.retain(|f| f.at[0] >= sure.max(start));
+            start = found.first().map_or(start, |f| f.at[0]);
+        }
+        (start, found)
+    }
 }
 
 /// A reading, the channels it takes up, and the share of their edges it accounts for.
@@ -422,11 +446,12 @@ impl Tries<'_> {
         // A UART and CAN idle high, unless they are inverted.
         for idle in [true, false] {
             let mut not_so = Vec::new();
-            for over in self.for_one(c, idle, bit)? {
+            for on in self.for_one(c, idle, bit)? {
+                let over = &on.over;
                 let edges = self.edges(c, over.start, over.end, 2 * EDGES)?;
                 let line = Line { edges };
-                let read = match self.can(c, idle, rate, &over, &line)? {
-                    None => self.uart(c, idle, rate, &over)?,
+                let read = match self.can(c, idle, rate, &on, &line)? {
+                    None => self.uart(c, idle, rate, &on)?,
                     read => read,
                 };
                 if let Some(mut reading) = read {
@@ -444,11 +469,12 @@ impl Tries<'_> {
     }
 
     /// The stretches to try `c` on by itself, each begun while it idles at `idle`: from the first time it
-    /// does, and the commonest and the longest of its bursts.
-    fn for_one(&self, c: usize, idle: bool, bit: f64) -> Result<Vec<Range<i64>>> {
+    /// does, and the commonest and the longest of its bursts. One that never does is tried from the start.
+    fn for_one(&self, c: usize, idle: bool, bit: f64) -> Result<Vec<Try>> {
         let long = IDLE * bit;
         let start = self.span.start;
         let mut edges = self.edges(c, start, self.span.end, EDGES)?;
+        let pause = self.pause_near(&edges);
         if self.digital(c).edges.starts == Some(idle) {
             edges.insert(0, (start, idle));
         }
@@ -460,10 +486,23 @@ impl Tries<'_> {
             let after = f64::from(from > start as f64);
             (to as i64, [from + after, to - long / 2.0])
         });
-        let (bursts, pause) = self.bursts(c);
-        let bursts = bursts.iter().filter(|_| pause >= long);
-        let bursts = bursts.map(|&b| (b, [b as f64 - pause, b as f64 - long / 2.0]));
-        self.stretches(c, first.into_iter().chain(bursts).collect())
+        let (bursts, half) = self.bursts(c);
+        let bursts = bursts.iter().filter(|_| half >= long);
+        let bursts = bursts.map(|&b| (b, [b as f64 - half, b as f64 - long / 2.0]));
+        let stretches = self.stretches(c, first.into_iter().chain(bursts).collect())?;
+        let never = stretches
+            .is_empty()
+            .then_some(pause)
+            .flatten()
+            .map(|end| Try {
+                over: start..end,
+                footing: Some(start.saturating_add((FOOTING * bit) as i64)),
+            });
+        let idling = stretches.into_iter().map(|over| Try {
+            over,
+            footing: None,
+        });
+        Ok(idling.chain(never).collect())
     }
 
     fn can(
@@ -471,7 +510,7 @@ impl Tries<'_> {
         c: usize,
         idle: bool,
         rate: f64,
-        over: &Range<i64>,
+        on: &Try,
         line: &Line,
     ) -> Result<Option<Reading>> {
         let Some(bitrate) = nearest(&CAN, rate, 0.01) else {
@@ -488,11 +527,12 @@ impl Tries<'_> {
                 port: "rx",
                 channel: name.clone(),
             }];
-            let Some(found) = self.decode(&spec, &channels, over)? else {
+            let Some(found) = self.decode(&spec, &channels, &on.over)? else {
                 continue;
             };
+            let (start, found) = on.read(found, &CAN_ERRORS);
             if let Some(counts) = can(&found, line) {
-                let span = [over.start, over.end];
+                let span = [start, on.over.end];
                 return Ok(Some(Reading {
                     decoder: "can",
                     channels: channels.into(),
@@ -507,7 +547,7 @@ impl Tries<'_> {
         Ok(None)
     }
 
-    fn uart(&self, c: usize, idle: bool, rate: f64, over: &Range<i64>) -> Result<Option<Reading>> {
+    fn uart(&self, c: usize, idle: bool, rate: f64, on: &Try) -> Result<Option<Reading>> {
         let name = self.teller.name(c);
         let inverted = if idle { "" } else { ",inverted=on" };
         let measured = (rate * 100.0).round() / 100.0;
@@ -526,18 +566,23 @@ impl Tries<'_> {
                     port: "line",
                     channel: name.clone(),
                 }];
-                let found = self.decode(&spec, &channels, over)?;
-                if let Some(counts) = found.and_then(|found| uart(&found)) {
-                    good.push((spec, channels, counts));
+                let Some(found) = self.decode(&spec, &channels, &on.over)? else {
+                    continue;
+                };
+                let (start, found) = on.read(found, &UART_ERRORS);
+                // Where the reading begins was picked, so it has to hold for longer.
+                let fewest = if on.footing.is_some() { 32 } else { 16 };
+                if let Some(counts) = uart(&found, fewest) {
+                    let span = [start, on.over.end];
+                    good.push((spec, channels, Stretch { span, counts }));
                 }
             }
             let mut good = good.into_iter();
-            if let Some((recipe, channels, counts)) = good.next() {
-                let span = [over.start, over.end];
+            if let Some((recipe, channels, read)) = good.next() {
                 return Ok(Some(Reading {
                     decoder: "uart",
                     channels: channels.into(),
-                    read: vec![Stretch { span, counts }],
+                    read: vec![read],
                     not_so: Vec::new(),
                     measured_rate: Some(figures(rate, 4)),
                     recipe,
@@ -559,32 +604,28 @@ fn any(found: &[Found], kinds: &[KindId]) -> bool {
     found.iter().any(|f| kinds.contains(&f.item.id.kind))
 }
 
+const CAN_ERRORS: [KindId; 2] = [can::FAULT, can::ERROR_FLAG];
+const UART_ERRORS: [KindId; 4] = [uart::FRAMING, uart::PARITY_WRONG, uart::BREAK, uart::GLITCH];
+
 /// CAN's frames, three or more, where nothing is wrong with any, the CRC included. By chance one in 32,768
 /// has the CRC it should.
 fn can(found: &[Found], line: &Line) -> Option<Counts> {
     let frames = of(found, can::FRAME);
-    let is = frames.len() >= 3
-        && !any(found, &[can::FAULT, can::ERROR_FLAG])
-        && line.mostly_in(&frames, NEARLY_ALL);
+    let is = frames.len() >= 3 && !any(found, &CAN_ERRORS) && line.mostly_in(&frames, NEARLY_ALL);
     is.then(|| Counts {
         frames: Some(frames.len() as u64),
         ..Counts::default()
     })
 }
 
-/// A UART's bytes, sixteen or more, where nothing is wrong with any. An edge outside them would be an
+/// A UART's bytes, `fewest` or more, where nothing is wrong with any. An edge outside them would be an
 /// error. A line that is no UART has a stop bit where one is due half the time, so it passes sixteen
 /// bytes once in 65,536 times. That holds for bytes that differ: the same few over and over prove no more
 /// than one does.
-fn uart(found: &[Found]) -> Option<Counts> {
+fn uart(found: &[Found], fewest: usize) -> Option<Counts> {
     let bytes = of(found, uart::BYTE);
     let differ: HashSet<_> = bytes.iter().filter_map(|b| b.field(uart::DATA)).collect();
-    let is = bytes.len() >= 16
-        && differ.len() >= 8
-        && !any(
-            found,
-            &[uart::FRAMING, uart::PARITY_WRONG, uart::BREAK, uart::GLITCH],
-        );
+    let is = bytes.len() >= fewest && differ.len() >= 8 && !any(found, &UART_ERRORS);
     is.then(|| Counts {
         bytes: Some(bytes.len() as u64),
         ..Counts::default()
