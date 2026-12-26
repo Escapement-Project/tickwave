@@ -1040,10 +1040,14 @@ async function insetOfStretch(page: Page, anchor: number): Promise<{ drawn: bool
           if (m?.op === "window") asked.set(m.id, m.window?.drawn !== false);
           return (post as (...a: unknown[]) => void)(m, ...rest);
         };
+        type Item = { start: number; lane: number | null; row: number };
+        let items: Item[] = [];
         this.addEventListener("message", (e: MessageEvent) => {
-          const m = e.data as { id?: number; value?: { analysis: number; items?: { start: number; lane: number | null; row: number }[] }[] };
-          if (m.id === undefined || !asked.has(m.id) || !Array.isArray(m.value)) return;
-          const items = m.value.find((l) => l.analysis === 1)?.items ?? [];
+          const m = e.data as { id?: number; lanes?: { analysis: number; items?: (Item | number)[] }[] };
+          // An item as it was in the answer before is its place there.
+          const before = items;
+          items = m.lanes?.find((l) => l.analysis === 1)?.items?.map((i) => (typeof i === "number" ? before[i] : i)) ?? before;
+          if (m.id === undefined || !asked.has(m.id) || !m.lanes) return;
           const stretches = items.filter((i) => i.row === 5 && i.lane !== null).map((i) => [i.start, i.lane!] as [number, number]);
           answers.push({ drawn: asked.get(m.id)!, stretches: stretches.sort((a, b) => a[0] - b[0]) });
         });

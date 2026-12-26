@@ -5,6 +5,7 @@ import type { Analysis, DeclaredPersistence, Waiting } from "../annotations.ts";
 import { aborted } from "../source.ts";
 import type { FileTail } from "../wasm/client.ts";
 import { startWorker } from "../wasm/start.ts";
+import { Posted } from "./posted.ts";
 import type {
   AliasState,
   Analyses,
@@ -37,20 +38,23 @@ let nextId = 1;
 let nextKey = 1;
 const pending = new Map<number, { resolve(v: unknown): void; reject(e: unknown): void }>();
 const listeners = new Map<string, (p: DecodePush) => void>();
+const posted = new Posted();
 
 function start(): Worker {
   if (worker) return worker;
   const w = startWorker("tickwave-decode-worker.js", "tickwave decode");
   w.onmessage = (e: MessageEvent<FromDecodeWorker>) => {
     const m = e.data;
+    // Whether or not anything still waits for it: the next one is packed against it.
+    const lanes = "lanes" in m ? posted.unpack(m.key, m.lanes) : [];
     if ("push" in m) {
-      listeners.get(m.key)?.(m);
+      listeners.get(m.key)?.(m.push === "window" ? { ...m, lanes } : m);
       return;
     }
     const p = pending.get(m.id);
     if (!p) return;
     pending.delete(m.id);
-    if (m.ok) p.resolve(m.value);
+    if (m.ok) p.resolve("lanes" in m ? lanes : m.value);
     else p.reject(m.name === "AbortError" ? aborted() : Object.assign(new Error(m.message), { name: m.name }));
   };
   w.onerror = (e) => {
@@ -288,6 +292,7 @@ export class Decoding {
   async close(): Promise<void> {
     listeners.delete(this.key);
     await call({ op: "close", key: this.key });
+    posted.forget(this.key);
   }
 }
 
