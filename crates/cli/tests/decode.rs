@@ -336,6 +336,25 @@ fn a_span_gives_the_items_of_the_whole_pass_that_meet_it() {
     );
 }
 
+/// With no id of its own, one takes its name without whose it is: an id holds no slash.
+#[test]
+fn a_decoder_from_a_module_is_named_with_d() {
+    let f = fixture();
+    let module = f.rec.with_file_name("reference.wasm");
+    std::fs::write(&module, modules::module("reference", "reference.wasm")).unwrap();
+    let given = |swd: &str, adiv5: &str| {
+        let mut args = vec!["decode", f.rec.to_str().unwrap(), "--json"];
+        args.extend(["--module", module.to_str().unwrap(), "-d", swd, "-d", adiv5]);
+        let (ok, out, err) = tickwave(&args);
+        assert!(ok, "{err}");
+        out
+    };
+    let built_in = given("swd", "adiv5");
+    assert!(built_in.contains("adiv5/"), "{built_in}");
+    assert_eq!(given("ref/swd", "ref/adiv5"), built_in);
+    assert_eq!(given("swd=ref/swd", "adiv5=ref/adiv5"), built_in);
+}
+
 /// Tickwave's own SWD and ADIv5 decoders, loaded from a WASM module, give what those built in do,
 /// and a record they write is theirs alone: neither another build's nor the built-in decoders'.
 #[test]
