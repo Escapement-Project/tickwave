@@ -555,8 +555,9 @@ struct DecodeArgs {
     /// and items it decodes.
     #[arg(long = "module", value_name = "FILE")]
     modules: Vec<PathBuf>,
-    /// Only these kinds of item, separated by commas, each `<kind>` of any analysis or
-    /// `<analysis>/<kind>`. Analyses that none of them needs are not run.
+    /// Only these kinds of item, separated by commas, each `<kind>` of any analysis,
+    /// `<analysis>/<kind>`, or `<analysis>/*` for every kind of one. Analyses that none of them
+    /// needs are not run.
     #[arg(long, value_delimiter = ',', value_name = "KINDS")]
     kinds: Vec<String>,
     /// Only items that end after this time on the recording's axis: a whole number of its
@@ -574,10 +575,12 @@ struct DecodeArgs {
     #[arg(long)]
     json: bool,
     /// Write a line for each item, in the order they start in: its start, its kind and its label.
-    /// A decoder of text, such as UART, gives the lines of its text instead, unless --kinds asks
-    /// for its items. Where several decoders run, each line names its own. Lines that come three
-    /// times or more in a row, one or several together, are written once, with how often they came
-    /// and when the last began: --json writes each. The counts go to stderr
+    /// A decoder of text, such as UART, gives the lines of its text instead, or their bytes in hex
+    /// where they are hardly text. A bus whose bytes belong to its transfers, such as I2C, gives
+    /// the transfers, each with its first 16 bytes in hex, and what went wrong in them. --kinds
+    /// lists the items of any kind. Where several decoders run, each line names its own. Lines that
+    /// come three times or more in a row, one or several together, are written once, with how often
+    /// they came and when the last began: --json writes each. The counts go to stderr
     #[arg(long, conflicts_with_all = ["json", "record", "check"])]
     list: bool,
     /// Decode the whole recording and write its decode record into it, in place: its
@@ -882,7 +885,7 @@ struct AddArgs {
     note: NoteArgs,
     /// Whose note it is, for more than one agent on a recording: `agent`, or a name that starts
     /// with `agent-`. Each has a file of its own.
-    #[arg(long, value_name = "NAME", default_value = notes::AGENT, value_parser = notes::agent_name)]
+    #[arg(long, value_name = "NAME", default_value = sidecar::AGENT, value_parser = notes::agent_name)]
     source: String,
     /// The sidecar's hand-written TOML file, where it isn't `<name>.annotations.toml` beside the
     /// recording.
@@ -1317,6 +1320,8 @@ fn with_causes(e: &anyhow::Error) -> String {
     }
 }
 
+/// The exit status of an argument that can't be taken, as clap has it.
+const REFUSED: u8 = 2;
 /// The exit status where something asked for isn't in the recording.
 const NOT_THERE: u8 = 5;
 /// The exit status where the recording can't say what was asked.
@@ -1325,6 +1330,14 @@ const NOT_TOLD: u8 = 6;
 /// A command that has said what it found, and ends with this exit status.
 #[derive(Debug)]
 pub struct Exit(pub u8);
+
+impl Exit {
+    /// Says `why`, for the command to end with `status`.
+    pub fn saying(status: u8, why: impl std::fmt::Display) -> anyhow::Error {
+        eprintln!("Error: {why}");
+        Self(status).into()
+    }
+}
 
 impl std::fmt::Display for Exit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1409,40 +1422,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
             let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
             bundle::run(&recording, &sidecar, output.as_deref(), agent_notes, check)
         }
-        Command::Annotations {
-            command:
-                AnnotationsCommand::Check {
-                    recording,
-                    sidecar,
-                    json,
-                    decode,
-                    cite,
-                    full,
-                    persistence,
-                    ..
-                },
-        } => {
-            let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
-            annotations::check_annotations(
-                &recording,
-                &sidecar,
-                json,
-                decode || full,
-                full,
-                &cite,
-                &persistence,
-                &mut std::io::stdout(),
-            )
-        }
-        Command::Annotations {
-            command: AnnotationsCommand::Add(args),
-        } => notes::add(&args),
-        Command::Annotations {
-            command: AnnotationsCommand::Change(args),
-        } => notes::change(&args),
-        Command::Annotations {
-            command: AnnotationsCommand::Remove(args),
-        } => notes::remove(&args),
+        Command::Annotations { command } => annotate(command),
         Command::Decode(args) => decode::run(args),
         Command::Decoders { name } => {
             decoders::list(&registry(), name.as_deref(), &mut std::io::stdout().lock())
@@ -1470,6 +1450,37 @@ fn execute(command: Command, max: usize) -> Result<()> {
         ),
         Command::Open(args) => open::run(args),
         Command::Viewing(args) => viewing::run(&args),
+    }
+}
+
+/// Runs a command of `tickwave annotations`.
+fn annotate(command: AnnotationsCommand) -> Result<()> {
+    match command {
+        AnnotationsCommand::Check {
+            recording,
+            sidecar,
+            json,
+            decode,
+            cite,
+            full,
+            persistence,
+            ..
+        } => {
+            let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
+            annotations::check_annotations(
+                &recording,
+                &sidecar,
+                json,
+                decode || full,
+                full,
+                &cite,
+                &persistence,
+                &mut std::io::stdout(),
+            )
+        }
+        AnnotationsCommand::Add(args) => notes::add(&args),
+        AnnotationsCommand::Change(args) => notes::change(&args),
+        AnnotationsCommand::Remove(args) => notes::remove(&args),
     }
 }
 

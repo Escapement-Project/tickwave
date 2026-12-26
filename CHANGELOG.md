@@ -247,11 +247,13 @@ another's output reads the one before it. `tickwave decoders` lists them, and `t
 uart` says what one takes and gives a line to copy. For Rust hosts, `Recording::with_analyses` puts
 analyses in place of the bundled sidecar's.
 
-`tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, and for
-the others an item a line, with its start, its kind and its label. Several decoders share one list,
-in the order of time. For Rust hosts, `present::Lines` joins items' text into lines without a store.
-Lines that repeat, one or several together, are written once, with how often they came and when the
-last began: a debug probe that asks a chip that isn't there takes five lines, not thousands.
+`tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, a transfer
+at a time with its bytes for a bus such as I2C or SPI, and for the others an item a line, with its
+start, its kind and its label. Several decoders share one list, in the order of time. Lines that
+repeat, one or several together, are written once, with how often they came and when the last began:
+a debug probe that asks a chip that isn't there takes five lines, not thousands. `--kinds 'swd/*'`
+lists every kind of one decoder. For Rust hosts, `present::Lines` joins items' text into lines without
+a store.
 
 `tickwave decode` says which items it missed when a decoder finds none, such as "found no byte in the
 1,256 edges it read". It said that it found nothing, though it may have found transfers. On an I2C bus

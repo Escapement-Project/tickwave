@@ -20,33 +20,22 @@ use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::input::needs_recording;
-use crate::look::words::shown;
-use crate::look::{as_argument, json};
 use crate::recording::read_footer;
 use crate::sidecar::{
-    Note, SidecarFiles, note_in, read_sidecar, reported, resolve_bundled, resolve_files,
-    sidecar_beside,
+    AGENT, Note, SidecarFiles, is_agents, note_in, read_sidecar, reported, resolve_bundled,
+    resolve_files, sidecar_beside,
 };
 use crate::window::Place;
-use crate::words::{annotations, quoted, there_are};
-use crate::{AddArgs, ChangeArgs, Exit, NOT_THERE, NoteArgs, RemoveArgs, record};
+use crate::words::{annotations, as_argument, json, quoted, shown, there_are};
+use crate::{AddArgs, ChangeArgs, Exit, NOT_THERE, NoteArgs, REFUSED, RemoveArgs, record};
 
-/// What an agent's notes go by, alone or with a name after a dash.
-pub const AGENT: &str = "agent";
 /// How long a command starts over for where others write to the same sidecar. It takes milliseconds
 /// where one or two do.
 const WITHIN: Duration = Duration::from_secs(10);
-/// The exit status of an argument that can't be taken, as clap has it.
-const REFUSED: u8 = 2;
 /// A note's keys in the order ANNOTATIONS.md gives them.
 const KEYS: [&str; 10] = [
     "id", "start", "end", "channels", "label", "kind", "text", "paint", "measure", "values",
 ];
-
-/// Whether generator `source`'s notes are an agent's.
-pub fn is_agents(source: &str) -> bool {
-    (source.strip_prefix(AGENT)).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-}
 
 /// A `--source`, which is part of a file's name and of each of its notes' ids.
 pub fn agent_name(text: &str) -> Result<String, String> {
@@ -494,11 +483,9 @@ fn channels(named: &[String], h: &Header) -> Result<Option<Vec<String>>> {
     let stored = h.channels.iter().map(|c| &*c.name);
     let has: Vec<&str> = stored.chain(h.derived.iter().map(|d| &*d.name)).collect();
     if let Some(name) = named.iter().find(|name| !has.contains(&name.as_str())) {
-        eprintln!(
-            "Error: no channel {name:?}; the recording has {}",
-            there_are(&has)
-        );
-        return Err(Exit(NOT_THERE).into());
+        let has = there_are(&has);
+        let why = format!("no channel {name:?}; the recording has {has}");
+        return Err(Exit::saying(NOT_THERE, why));
     }
     let of = |has: &&str| named.iter().any(|name| name == has);
     Ok(Some(has.into_iter().filter(of).map(Into::into).collect()))
@@ -527,16 +514,11 @@ fn put(note: &mut Map<String, Value>, edits: Edits, values: &[(String, String)])
     }
 }
 
-/// Says why an argument can't be taken.
-fn refused(why: &str) -> anyhow::Error {
-    eprintln!("Error: {why}");
-    Exit(REFUSED).into()
-}
-
 /// Runs `tickwave annotations add`.
 pub fn add(asked: &AddArgs) -> Result<()> {
     if !asked.place.is_given() {
-        return Err(refused(
+        return Err(Exit::saying(
+            REFUSED,
             "a note says where: give --window START..END, or --at TIME for one place",
         ));
     }
@@ -597,7 +579,8 @@ pub fn change(asked: &ChangeArgs) -> Result<()> {
         !value.is_empty(),
     ];
     if !given.contains(&true) {
-        return Err(refused(
+        return Err(Exit::saying(
+            REFUSED,
             "nothing to change: give what's to be different, such as --label",
         ));
     }

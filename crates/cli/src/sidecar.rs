@@ -20,6 +20,14 @@ use crate::input::{Data, needs_recording};
 use crate::words::there_are;
 use crate::{Exit, NOT_THERE, NOT_TOLD, TARGET, record};
 
+/// What an agent's notes go by as a generator's, alone or with a name after a dash.
+pub const AGENT: &str = "agent";
+
+/// Whether generator `source`'s notes are an agent's.
+pub fn is_agents(source: &str) -> bool {
+    (source.strip_prefix(AGENT)).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+}
+
 /// The sidecar `given` for the recording at `path`, else the one beside it, which has to be there.
 pub fn given_or_beside(path: &Path, given: Option<PathBuf>) -> Result<PathBuf> {
     needs_recording(path, "a sidecar goes with a recording")?;
@@ -110,12 +118,12 @@ pub fn note(
     if let Some((sidecar, notes)) = notes_of(path, file, footer, given)? {
         return note_in(&sidecar, &notes, id);
     }
-    eprintln!(
-        "Error: {}: no note {id:?}; the recording bundles no sidecar and has none beside it. Name one \
-         with --sidecar <FILE>",
+    let why = format!(
+        "{}: no note {id:?}; the recording bundles no sidecar and has none beside it. Name one with \
+         --sidecar <FILE>",
         path.display()
     );
-    Err(Exit(NOT_THERE).into())
+    Err(Exit::saying(NOT_THERE, why))
 }
 
 /// The note `id` of `notes`, the sidecar `sidecar` resolved.
@@ -125,12 +133,12 @@ pub fn note_in(sidecar: &Path, notes: &annotations::Checked, id: &str) -> Result
     }
     let sidecar = sidecar.display();
     if let Some((_, item)) = notes.pending.iter().find(|(_, p)| p.id == id) {
-        eprintln!(
-            "Error: {sidecar}: {id:?} names a decoded item, {}, and only a decode finds where that \
-             is. Give its times instead",
+        let why = format!(
+            "{sidecar}: {id:?} names a decoded item, {}, and only a decode finds where that is. Give \
+             its times instead",
             item.citation
         );
-        return Err(Exit(NOT_TOLD).into());
+        return Err(Exit::saying(NOT_TOLD, why));
     }
     let ids: Vec<&str> = notes.annotations.iter().map(|a| &*a.id).collect();
     let mut near: Vec<(f64, &str)> = (ids.iter())
@@ -144,8 +152,8 @@ pub fn note_in(sidecar: &Path, notes: &annotations::Checked, id: &str) -> Result
         (_, []) => format!("it has {}", there_are(&ids)),
         (_, near) => format!("the nearest are {near:?}"),
     };
-    eprintln!("Error: {sidecar}: no note {id:?}; {has}");
-    Err(Exit(NOT_THERE).into())
+    let why = format!("{sidecar}: no note {id:?}; {has}");
+    Err(Exit::saying(NOT_THERE, why))
 }
 
 /// How alike two ids are, from 0 to 1, for one to be offered for the other.

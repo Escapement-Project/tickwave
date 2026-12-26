@@ -19,10 +19,11 @@ use serde::{Serialize, Serializer};
 use tracing::{info, info_span};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use crate::look::answer::{Span, Ticks, Unknown, known};
-use crate::look::{Opened, json};
-use crate::question::{Last, WRITING, Which, bytes, digital, past, picked};
+use crate::question::{
+    self, Last, Opened, Span, Ticks, Unknown, WRITING, Which, bytes, digital, known, past, picked,
+};
 use crate::window::within;
+use crate::words::json;
 use crate::{EdgesArgs, TARGET};
 
 /// How much is read at a time. Its blocks are left out of the cache, as each is read once.
@@ -51,7 +52,7 @@ pub fn parse_limit(text: &str) -> Result<Limit, String> {
     }
 }
 
-type Question = crate::question::Question<Asked>;
+type Question = question::Question<Asked>;
 
 #[derive(Serialize)]
 struct Asked {
@@ -166,7 +167,7 @@ pub fn run(asked: &EdgesArgs) -> Result<()> {
     let asked_for = Asked {
         channels: wants.iter().map(|w| name(w.0)).collect(),
         edges: wants.iter().map(|w| w.1).collect(),
-        span: [span.start, span.end],
+        span: question::span(&span),
         window: past(window, &span),
         level_of: level_of.iter().map(|&c| name(c)).collect(),
     };

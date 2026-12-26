@@ -532,7 +532,7 @@ Unlike the rest
     The edges of FAN come no nearer than chance would have them
 
 Reads as
-  UART, LOG, without a decoding error from 0 ms to 80 ms: 612 bytes, at 115,200 baud by its pulses
+  UART, LOG: 612 bytes from 0 ms to 80 ms, the stretch that was tried, none with a decoding error, at 115,200 baud by its pulses
     tickwave decode bench.vcd -d uart:line=LOG,baud=115200 --list
 
 What wasn't looked at
@@ -543,6 +543,8 @@ Next
     tickwave look bench.vcd LOG
   a picture of how long the pulses of LOG last:
     tickwave render bench.vcd --window 0ms..142.894399ms --lengths=LOG -o look-1.png
+  how long after an edge of RELAY the next of LOG comes:
+    tickwave measure bench.vcd LOG --after=RELAY:edge
 ```
 
 This capture was made for the example. A relay's edges put short spikes on a serial line. If you'd like
@@ -560,7 +562,8 @@ to try the commands on it, it's `testdata/look/relay.tickwave` in tickwave's rep
 
 What it can't tell, it leaves out. If nothing stands out, there can still be a fault.
 
-[The picture it suggests](render.md#how-long-the-pulses-last) shows those eight places at a glance.
+[The picture it suggests](render.md#how-long-the-pulses-last) shows those eight places at a glance,
+and [the measurement](#measuring-times) says that each comes 700 ns after the relay switches.
 
 Name channels after the file to see only those, with every length and burst. `--window 8ms..27ms`
 looks at a part. The times it prints go into `--window` as they are, for `look` and for `render`.
@@ -821,9 +824,9 @@ What you get depends on what you ask for:
 | Option | What it prints |
 |---|---|
 | none | how many of each kind of item it found |
-| `--list` | a line for each item, with its time, its kind and its label. A UART gives its text |
+| `--list` | a line for each item, with its time, its kind and its label. A UART gives its text, and a bus its transfers with their bytes |
 | `--json` | [a line of JSON](../../DECODING.md#from-the-command-line) for each item, with its fields and its citation |
-| `--kinds dp-read,dp-write` | only those kinds, by the names the counts have |
+| `--kinds dp-read,dp-write` | only those kinds, by the names the counts have. `'mem-ap/*'` is every kind of one decoder |
 | `--from 377ms --to 378ms` | only what's in that stretch |
 
 `--list` writes what repeats once. Here a probe asks a chip that doesn't answer, a thousand times:
