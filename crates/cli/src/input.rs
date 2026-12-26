@@ -1,5 +1,5 @@
-//! What `info`, `decode` and `render` read: a recording, or a capture converted in memory for the
-//! one command.
+//! What `info`, `decode`, `render` and `export` read: a recording, or a capture converted in memory
+//! for the one command.
 
 use std::fs;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};

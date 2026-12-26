@@ -11,9 +11,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use escapement_tickwave_decode::recipe::Registry;
+use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::decode::Footer;
+use escapement_tickwave_format::header::Header;
+use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_render::{Ask, Background, Colours, Decode, Scene, render_with};
 use escapement_tickwave_view::notes::{Pad, inset_window};
 use escapement_tickwave_view::persistence::Persistence;
@@ -210,10 +213,28 @@ fn format_of(asked: Option<Format>, output: Option<&Path>) -> Result<Format> {
 
 /// A time on the recording's axis as the viewers read one (`time::parse_time`): a whole number of
 /// its ticks, or a decimal with a unit.
-fn axis_time(t: &str, timebase: escapement_tickwave_format::model::Ratio) -> Result<i64> {
+fn axis_time(t: &str, timebase: Ratio) -> Result<i64> {
     let at = time::parse_time(t)
         .with_context(|| format!("--window: {t:?}: neither ticks nor a time with a unit"))?;
     time::to_ticks(&at, timebase).with_context(|| format!("--window: {t:?}: out of range"))
+}
+
+/// `--window`'s two ends, as `parse_window` splits them, on the axis of the recording `h` describes.
+pub fn window_of((from, to): &(String, String), h: &Header) -> Result<Range<i64>> {
+    let (from, to) = (axis_time(from, h.timebase)?, axis_time(to, h.timebase)?);
+    if from == to {
+        bail!("--window {from}..{to}: the window holds no time, both its ends at tick {from}");
+    }
+    if from > to {
+        bail!("--window {from}..{to}: it ends before it starts, in ticks");
+    }
+    if to <= 0 || from >= h.length {
+        bail!(
+            "--window: none of the recording is in it. It runs from 0 to {}",
+            seconds(h.length, h)
+        );
+    }
+    Ok(from..to)
 }
 
 /// An annotation's span, a point where it has no end.
@@ -451,15 +472,36 @@ fn fold(
     Ok(())
 }
 
-/// `output::check`, which says of a stream how to write to one.
-fn check_output(output: &Path, reads: [Option<&PathBuf>; 2]) -> Result<()> {
-    let reads = reads.into_iter().flatten().map(PathBuf::as_path);
-    crate::output::check(output, reads).map_err(|e| match e.downcast_ref::<std::io::Error>() {
-        Some(io) if io.kind() == std::io::ErrorKind::InvalidInput => {
-            anyhow!("{e:#}. Leave out -o to write to standard output")
+/// The files of the sidecar `sidecar`, found beside the recording at `path`: what of it resolves is
+/// drawn, as a viewer shows it, and the rest is said. None where none of it is this recording's.
+fn beside(path: &Path, sidecar: &Path, footer: &Footer) -> Option<SidecarFiles> {
+    let without = |why: &dyn std::fmt::Display| {
+        warn!("{}: {why}", sidecar.display());
+        warn!("{}: drawn without the sidecar beside it", path.display());
+    };
+    let files = match crate::sidecar::read_sidecar(sidecar) {
+        Ok(files) => files,
+        Err(e) => {
+            without(&format!("{e:#}"));
+            return None;
         }
-        _ => e,
-    })
+    };
+    let included = crate::sidecar::included(&files);
+    let resolved = annotations::resolve_lenient(&files[0].1, &included, &footer.header, None);
+    if resolved.refused {
+        without(&resolved.problems.join("; "));
+        return None;
+    }
+    crate::sidecar::say_later(sidecar, &files);
+    info!(
+        "{}: drawn with the sidecar beside it, {}",
+        path.display(),
+        sidecar.display()
+    );
+    for problem in &resolved.problems {
+        warn!("{}: {problem}", sidecar.display());
+    }
+    Some(files)
 }
 
 /// Runs `tickwave render`.
@@ -484,21 +526,23 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         _ => Colours::Day,
     };
     let size = Size::of(asked.width, asked.scale, asked.dpi)?;
+    let found = asked.sidecar.is_none() && crate::recording::is_recording(&asked.recording);
+    if found {
+        let beside = crate::sidecar::sidecar_beside(&asked.recording);
+        asked.sidecar = Some(beside).filter(|b| b.is_file());
+    }
     let path = &asked.recording;
     if let Some(output) = &asked.output {
-        check_output(output, [Some(path), asked.sidecar.as_ref()])?;
+        let reads = [Some(path), asked.sidecar.as_ref()];
+        crate::output::check_or_standard(output, reads.into_iter().flatten().map(|p| &**p))?;
     }
     let (mut file, _, footer) = crate::input::open(path)?;
     let sidecar = match &asked.sidecar {
-        Some(s) => {
-            let files = crate::sidecar::read_sidecar(s)?;
-            crate::sidecar::say_later(s, &files);
-            crate::sidecar::reported(
-                s,
-                crate::sidecar::resolve_files(&footer.header, path, &files),
-            )?;
-            Some((s.as_path(), files))
-        }
+        Some(s) if found => beside(path, s, &footer).map(|files| (s.as_path(), files)),
+        Some(s) => Some((
+            s.as_path(),
+            crate::sidecar::load_sidecar(&footer.header, path, s)?.1,
+        )),
         None => {
             record::say_later(path, &mut file, &footer);
             None
@@ -533,28 +577,10 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         let table = table_of(path, &mut file, &footer, sidecar, &rec, id)?;
         return fold(registry, &asked, &rec, table, size, format, colours);
     }
-    let tb = rec.timebase();
     // A sidecar that doesn't read stores no view: the whole recording and every channel.
     let stored = rec.stored_view().ok().flatten();
     let window = match (&asked.window, &asked.annotation) {
-        (Some((from, to)), None) => {
-            let (from, to) = (axis_time(from, tb)?, axis_time(to, tb)?);
-            if from == to {
-                bail!(
-                    "--window {from}..{to}: the window holds no time, both its ends at tick {from}"
-                );
-            }
-            if from > to {
-                bail!("--window {from}..{to}: it ends before it starts, in ticks");
-            }
-            if to <= 0 || from >= rec.length() {
-                bail!(
-                    "--window: none of the recording is in it. It runs from 0 to {}",
-                    seconds(rec.length(), &footer.header)
-                );
-            }
-            Window::Given(from..to, None)
-        }
+        (Some(given), None) => Window::Given(window_of(given, &footer.header)?, None),
         (None, Some(id)) if cites(id) => Window::Decoded {
             sidecar: path.clone(),
             id: id.clone(),

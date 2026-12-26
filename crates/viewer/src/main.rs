@@ -2320,7 +2320,7 @@ mod tests {
     fn until(app: &mut App, ctx: &Context, what: &str, done: impl Fn(&App) -> bool) {
         let t = std::time::Instant::now();
         while !done(app) {
-            assert!(t.elapsed() < std::time::Duration::from_secs(20), "{what}");
+            assert!(t.elapsed() < crate::testing::HANGS, "{what}");
             quiet(app, ctx);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -3767,10 +3767,7 @@ mod tests {
             if done(app) {
                 return nodes;
             }
-            assert!(
-                t.elapsed() < std::time::Duration::from_secs(20),
-                "{what}: {nodes:?}"
-            );
+            assert!(t.elapsed() < crate::testing::HANGS, "{what}: {nodes:?}");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
