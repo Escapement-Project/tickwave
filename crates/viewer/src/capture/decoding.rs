@@ -72,6 +72,16 @@ impl Decoding {
         Recipe::from_tables(&self.saved).unwrap_or_default()
     }
 
+    pub(super) fn panel_shut(&self) -> bool {
+        (self.decode.as_ref()).is_some_and(|(_, state)| state.panel.collapsed)
+    }
+
+    pub(super) fn shut_panel(&mut self, shut: bool) {
+        if let Some((_, state)) = &mut self.decode {
+            state.panel.collapsed = shut;
+        }
+    }
+
     /// The decoders the recording's tables may name are `registry`'s.
     pub(super) fn take_registry(&mut self, registry: &Arc<Registry>) {
         if Arc::ptr_eq(&self.registry, registry) {

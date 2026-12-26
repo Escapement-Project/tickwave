@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui;
+use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{Pending, Role, Stopped, text};
 use escapement_tickwave_egui::panel::menu_item;
@@ -1248,16 +1249,28 @@ impl Document {
         let header = Arc::clone(&self.header);
         let hand = self.hand.clone();
         let decoders = matches!(after, After::Decoders);
+        let notes_changed = self.notes_changed();
         self.run(ctx, "apply annotations", after, move || {
-            // The decoders' tables take the place of the file's, and one the viewer left out isn't
-            // among them: it would be gone, and the file then check.
-            if decoders {
-                let (_, problems) = annotations::analyses(&hand, &baseline.included(), &header);
-                if !problems.is_empty() {
-                    return Err(problems.join("; "));
+            let edited = match &op {
+                Op::Decode {
+                    recipe: Some(recipe),
+                    ..
+                } if !notes_changed && has_decoders(&baseline, recipe, &header) => {
+                    baseline.hand.clone()
                 }
-            }
-            let edited = edit::edit(&hand, &op).map_err(message)?;
+                _ => {
+                    // The decoders' tables take the place of the file's, and one the viewer left
+                    // out isn't among them: it would be gone, and the file then check.
+                    if decoders {
+                        let included = baseline.included();
+                        let (_, problems) = annotations::analyses(&hand, &included, &header);
+                        if !problems.is_empty() {
+                            return Err(problems.join("; "));
+                        }
+                    }
+                    edit::edit(&hand, &op).map_err(message)?
+                }
+            };
             // The decoders' own tables coming back, or an Apply that changes nothing.
             if edited == hand {
                 return Ok(Outcome::Unchanged);
@@ -2364,6 +2377,13 @@ fn time_value(text: &str, original: Option<&Time>) -> Option<Time> {
 
 fn message(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+/// Whether the decoders of `sidecar` are those of `recipe`, their tables' TOML: with its notes as
+/// they are too, the document takes its text back, which an edit there and back needn't give.
+fn has_decoders(sidecar: &Sidecar, recipe: &str, header: &Header) -> bool {
+    let (tables, _) = annotations::analyses(&sidecar.hand, &sidecar.included(), header);
+    Recipe::parse(recipe).is_ok_and(|r| Recipe::from_tables(&tables).is_ok_and(|t| t == r))
 }
 
 /// `hand` with its includes resolved against the capture's header, as a change and a write check

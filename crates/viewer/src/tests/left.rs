@@ -423,6 +423,107 @@ fn decoders_that_cannot_be_kept_are_asked_about() {
     assert!(asks(&mut app, &ctx), "nowhere");
 }
 
+/// What `entry` in the File menu says where it's off; none where it's on, and is then pressed.
+fn from_file(app: &mut App, ctx: &Context, entry: &str) -> Option<String> {
+    let nodes = after(app, ctx, WIDE, vec![vec![]; 10]);
+    let nodes = after(app, ctx, WIDE, clicked(find(&nodes, "File").rect.center()));
+    let at = find(&nodes, entry);
+    let (off, place) = (at.off, at.rect.center());
+    if !off {
+        after(app, ctx, WIDE, clicked(place));
+        return None;
+    }
+    let mut over = vec![vec![]; 10];
+    over.push(vec![egui::Event::PointerMoved(place)]);
+    let nodes = after(app, ctx, WIDE, over);
+    let says = (nodes.iter()).find(|n| n.value.starts_with("Nothing") || n.value.contains("first"));
+    let says = says.map(|n| n.value.clone());
+    let away = egui::pos2(WIDE.x - 5.0, WIDE.y - 5.0);
+    after(app, ctx, WIDE, clicked(away));
+    Some(says.unwrap_or_default())
+}
+
+/// As it was saved puts the stretch, the channels and the decoders back, with the notes, the
+/// cursors and the panel where they are, and nothing is unsaved then; pressed again, as I had it. It
+/// says why it's off where nothing differs, and on a capture.
+#[test]
+fn as_it_was_saved_goes_back_and_again() {
+    let ctx = desktop_context();
+    ctx.global_style_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let sidecar = dir.path().join("swd.annotations.toml");
+    let hand = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{SWD}\"\n\n\
+         [view]\nchannels = [\"SWDIO\"]\nstart = 1000\nend = 9000\n"
+    );
+    std::fs::write(&sidecar, hand).unwrap();
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    let nothing = Some("Nothing differs from how it was saved".to_owned());
+    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), nothing);
+
+    add_decoder(&mut app, &ctx, "Clock");
+    tick(&mut app, &ctx, &["SWCLK"]);
+    press(&mut app, &ctx, "⇥");
+    let shown = capture(&mut app);
+    shown.set_window(2_000..5_000);
+    let row = shown.rows()[0];
+    shown.rows_mut().0.insert(row, 80.0);
+    let mine = view(&mut app);
+    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), None);
+    assert_eq!(view(&mut app), (names(&["SWDIO"]), Some(1_000..9_000)));
+    let shown = capture(&mut app);
+    assert!(shown.rows_mut().0.is_empty());
+    assert_eq!(shown.decoders(), (names(&[]), true));
+    until(&mut app, &ctx, "the text as saved", |app| {
+        !app.capture.as_ref().unwrap().editing_changed()
+    });
+
+    assert_eq!(from_file(&mut app, &ctx, "As I had it"), None);
+    assert_eq!(view(&mut app), mine);
+    let shown = capture(&mut app);
+    assert_eq!(shown.rows_mut().0.get(&row), Some(&80.0));
+    assert_eq!(shown.decoders(), (names(&["clock"]), true));
+    unsaved(&mut app, &ctx);
+    add_a_note(&mut app, &ctx);
+    until(&mut app, &ctx, "the note", |app| {
+        (app.capture.as_ref().unwrap().document()).is_some_and(|d| d.notes() == 1)
+    });
+    let placed = capture(&mut app).placed();
+    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), None);
+    until(&mut app, &ctx, "the decoder gone", |app| {
+        let document = app.capture.as_ref().unwrap().document().unwrap();
+        !document.carrying().0.contains("[[decode]]")
+    });
+    let shown = capture(&mut app);
+    assert_eq!(shown.document().unwrap().notes(), 1);
+    assert!(shown.editing_changed(), "the note");
+    assert_eq!(shown.placed(), placed);
+    drop(app);
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    assert_eq!(view(&mut app), (names(&["SWDIO"]), Some(1_000..9_000)));
+    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), nothing);
+
+    // Saved as it is, there is nothing to go back to.
+    capture(&mut app).set_window(3_000..4_000);
+    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), None);
+    add_decoder(&mut app, &ctx, "SWD");
+    press(&mut app, &ctx, "Save");
+    until(&mut app, &ctx, "the save", |app| {
+        !app.capture.as_ref().unwrap().editing_changed()
+    });
+    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), nothing);
+
+    let mut app = keeping(dir.path());
+    dropping(&mut app, &ctx, &[data().join("import/demo-logic.vcd")]);
+    super::converting::settled(&mut app, &ctx, "the conversion");
+    let first = Some("Save it as a recording first".to_owned());
+    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), first);
+}
+
 /// Two windows on one recording: the last to write has it, and each leaves the other's recordings.
 #[test]
 fn two_windows_keep_each_others() {

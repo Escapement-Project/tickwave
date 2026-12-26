@@ -126,6 +126,8 @@ pub struct Capture {
     had: Left,
     /// Nothing is kept of it.
     forgotten: bool,
+    /// How the reader had it before `go_back` put it back as it was saved.
+    before: Option<Left>,
     length: i64,
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     pub press: Option<egui::Key>,
@@ -401,6 +403,7 @@ impl Capture {
             stored,
             had: Left::default(),
             forgotten: false,
+            before: None,
             length,
             press: None,
             picture: Picture::default(),
@@ -517,6 +520,7 @@ impl Capture {
             }) => {
                 self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_ref()));
                 self.decoding.saved = Arc::new(tables);
+                self.before = None;
                 self.annotating.sidecar = Some(sidecar);
                 self.annotating.placed = placed;
                 *self.annotating.viewed() = self.annotating.read_sidecar();

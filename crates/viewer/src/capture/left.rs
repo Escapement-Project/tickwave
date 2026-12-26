@@ -9,9 +9,11 @@ use escapement_tickwave_egui::view::format::annotations::{Analysis, View};
 use escapement_tickwave_egui::view::{ChannelInfo, Recording};
 use escapement_tickwave_egui::{TraceState, Window, Y};
 
-use super::{Capture, Stage, analog, bundled_hand, lane};
+use super::{Capture, Stage, UNSAVED, analog, bundled_hand, lane};
 use crate::carry;
 use crate::left::{Changed, Leaving, Left};
+
+const AS_SAVED: &str = "As it was saved";
 
 /// What the recording's stored view says of the rows and the stretch, by the recording it is of.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -106,7 +108,7 @@ impl Capture {
     /// The recording as it stands, to be kept; none for a capture or a merge, which has no content
     /// id until it's saved.
     pub fn leaving(&self) -> Option<Leaving> {
-        if self.forgotten || !matches!(self.stage, Stage::Recording | Stage::Saved(_)) {
+        if self.forgotten || !self.recorded() {
             return None;
         }
         Some(Leaving {
@@ -114,6 +116,46 @@ impl Capture {
             now: self.stands(),
             had: self.had.clone(),
         })
+    }
+
+    fn recorded(&self) -> bool {
+        matches!(self.stage, Stage::Recording | Stage::Saved(_))
+    }
+
+    /// The File menu's entry that puts the view and the decoders back as they were saved, and pressed
+    /// again, as the reader had them: its words, and why it's off.
+    pub fn back_entry(&self) -> (&'static str, Option<&'static str>) {
+        if !self.recorded() {
+            return (AS_SAVED, Some(UNSAVED));
+        }
+        match (self.changes() == Left::default(), &self.before) {
+            (false, _) => (AS_SAVED, None),
+            (true, Some(_)) => ("As I had it", None),
+            (true, None) => (AS_SAVED, Some("Nothing differs from how it was saved")),
+        }
+    }
+
+    /// What that entry does. The notes, the cursors and whether the panel is shut stay.
+    pub fn go_back(&mut self, ctx: &egui::Context) {
+        let changes = self.changes();
+        let to = match changes == Left::default() {
+            true => self.before.take().unwrap_or_default(),
+            false => {
+                self.before = Some(changes);
+                Left::default()
+            }
+        };
+        self.stand(&to);
+        self.decode_as(ctx, &to);
+    }
+
+    /// How it stands, in what `go_back` takes back.
+    fn changes(&self) -> Left {
+        Left {
+            cursors: [None; 2],
+            panel_shut: false,
+            ..self.stands()
+        }
     }
 
     /// The file has `left` of the recording `id` now.
@@ -179,7 +221,7 @@ impl Capture {
                 saved: self.decoding.saved.to_vec(),
                 mine: mine.to_tables(),
             }),
-            panel_shut: (self.decoding.decode.as_ref()).is_some_and(|(_, s)| s.panel.collapsed),
+            panel_shut: self.decoding.panel_shut(),
         }
     }
 
@@ -187,9 +229,7 @@ impl Capture {
     pub fn open_as(&mut self, ctx: &egui::Context, left: Left) {
         self.stand(&left);
         self.decode_as(ctx, &left);
-        if let Some((_, state)) = &mut self.decoding.decode {
-            state.panel.collapsed = left.panel_shut;
-        }
+        self.decoding.shut_panel(left.panel_shut);
         let [a, b] = left.cursors;
         if let Some(a) = a {
             self.cursors.place_a_at(a);
@@ -255,8 +295,10 @@ impl Capture {
         let recipe = recipe.unwrap_or(saved);
         if recipe != self.decoding.running() {
             let written = self.decoding.recipe.clone();
+            let shut = self.decoding.panel_shut();
             (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
             self.decoding.recipe = written;
+            self.decoding.shut_panel(shut);
         }
     }
 
