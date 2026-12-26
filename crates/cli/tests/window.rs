@@ -90,9 +90,10 @@ fn span(dir: &Path, args: &[&str], file: &str) -> [i64; 2] {
         first["asked"].clone()
     };
     let [look, edges, measure] = [0, 1, 2].map(|k| asked(COMMANDS[k]));
-    assert_eq!(look["span"], edges["span"], "{args:?}");
     let window = |of: &Value| (of["span"].clone(), of["window"].clone());
-    assert_eq!(window(&measure), window(&edges), "{args:?}");
+    for other in [&look, &measure] {
+        assert_eq!(window(other), window(&edges), "{args:?}");
+    }
     let whole = match &edges["window"] {
         Value::Null => &edges["span"],
         window => window,
@@ -285,5 +286,34 @@ fn every_command_refuses_the_same_and_says_why() {
         let (code, _, err) = run(dir.path(), &args);
         assert_eq!(code, 1, "{args:?}: {err}");
         assert!(err.contains("neither --window nor --at has one"), "{err}");
+    }
+}
+
+/// The text says so too, of a window that has all of the recording in it as of one that has a part.
+#[test]
+fn a_window_that_goes_past_the_recording_is_said_to() {
+    let dir = recording();
+    let cut = "which is all the recording has of the window";
+    for (window, goes_past) in [("2us..5s", true), ("-1us..5s", true), ("2us..5us", false)] {
+        for command in [&["look"][..], &["edges"], &["measure"]] {
+            let on = if command == ["look"] {
+                &[][..]
+            } else {
+                &["top.TX"]
+            };
+            let args = [command, &["--window", window, "rec.tickwave"], on].concat();
+            let said = says(dir.path(), &args);
+            assert_eq!(said.contains(cut), goes_past, "{args:?}: {said}");
+        }
+        let args = [
+            "export",
+            "rec.tickwave",
+            "-o",
+            "cut.vcd",
+            "--window",
+            window,
+        ];
+        let (code, _, err) = run(dir.path(), &args);
+        assert_eq!((code, err.contains(cut)), (0, goes_past), "{window}: {err}");
     }
 }

@@ -753,9 +753,12 @@ fn a_window_and_channels_are_what_it_looks_at() {
         json!([]),
         "what stands out is another channel's"
     );
-    // Past the recording's end, it's what there is.
-    let whole = said(&[SWD]);
-    assert_eq!(said(&[SWD, "--window", "0ms..9s"]), whole);
+    // Past the recording's end, it's what there is, and it says so.
+    let cut =
+        " Only 0 us to 1040.01 us was looked at, which is all the recording has of the window.";
+    let past = said(&[SWD, "--window", "0ms..9s"]);
+    assert!(past.contains(cut), "{past}");
+    assert_eq!(past.replacen(cut, "", 1), said(&[SWD]));
 }
 
 #[test]

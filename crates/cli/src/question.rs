@@ -354,11 +354,14 @@ pub fn from_to(clock: &Clock, [from, to]: Span) -> String {
     format!("{} to {}", at(from), at(to))
 }
 
+/// What a line says after a span that a window going past the recording was cut to.
+pub const ALL_IT_HAS: &str = "which is all the recording has of the window";
+
 /// Where the text says an answer is from. `window` is the one that was given, where it goes `past`.
 pub fn over(clock: &Clock, span: Span, window: Option<Span>) -> String {
     let cut = match window {
-        Some(_) => ", which is all the recording has of the window",
-        None => "",
+        Some(_) => format!(", {ALL_IT_HAS}"),
+        None => String::new(),
     };
     format!("from {}{cut}", from_to(clock, span))
 }

@@ -5,7 +5,9 @@ use super::answer::{
     Near, NotLooked, Odd, Port, Reading, Steady, Stretch, Unlike, around,
 };
 use super::timed;
-use crate::question::{Class, NAMED, Span, Unknown, Which, as_picked, from_to, look_at};
+use crate::question::{
+    ALL_IT_HAS, Class, NAMED, Span, Unknown, Which, as_picked, from_to, look_at,
+};
 use crate::words::{Clock, all_of, count, many, pastes, percent, quoted, shown};
 use escapement_tickwave_format::model::Ratio;
 
@@ -262,9 +264,13 @@ impl Text<'_> {
             r.id()
         ));
         let span = self.answer.question.asked.span;
-        let window = match span == [0, r.length] {
-            true => String::new(),
-            false => format!(" Only {} was looked at.", self.start_to_end(span)),
+        let window = match self.answer.question.asked.window {
+            Some(_) => format!(
+                " Only {} was looked at, {ALL_IT_HAS}.",
+                self.start_to_end(span)
+            ),
+            None if span == [0, r.length] => String::new(),
+            None => format!(" Only {} was looked at.", self.start_to_end(span)),
         };
         self.line(&format!("Times are from the capture's start.{window}"));
         self.line("");

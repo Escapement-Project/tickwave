@@ -36,6 +36,9 @@ pub struct Asked {
     /// Empty for every channel.
     pub channels: Vec<String>,
     pub span: Span,
+    /// The window that was given, where it goes past the recording: `span` is what that has of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<Span>,
 }
 
 #[derive(Debug, Serialize)]
