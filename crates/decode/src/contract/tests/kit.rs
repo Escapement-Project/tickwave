@@ -270,9 +270,10 @@ impl Stacked {
 }
 
 fn room(room: usize) -> Batch {
-    let mut batch = Batch::default();
-    batch.room = room;
-    batch
+    Batch {
+        room,
+        ..Batch::default()
+    }
 }
 
 /// What `make`'s run gives of `lines`, cut into reads `how`.
