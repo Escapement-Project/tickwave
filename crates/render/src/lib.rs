@@ -280,20 +280,15 @@ fn place_in(ask: &Ask, c: usize) -> usize {
     ask.channels.iter().position(|&a| a == c).unwrap_or(0)
 }
 
-/// A row as the render lays it out: a channel's, over its whole range where it is analog, or an
-/// overlay's.
+/// A row as the render lays it out: a channel's, over its whole range where it is analog and with
+/// the lengths of its pulses under it where they were asked for, or an overlay's.
 enum Planned {
     Channel {
         channel: usize,
         range: Option<analog::Values>,
+        lengths: Option<lengths::Row>,
     },
     Overlay(Overlaid),
-    /// The lengths of the pulses of the channel whose row it lies under; no scale where the window has
-    /// none.
-    Lengths {
-        channel: usize,
-        scale: Option<lengths::Scale>,
-    },
 }
 
 impl Planned {
@@ -303,8 +298,6 @@ impl Planned {
         match self {
             Planned::Channel { channel, .. } => name(*channel).into_iter().collect(),
             Planned::Overlay(o) => o.traces.iter().filter_map(|t| name(t.channel)).collect(),
-            // A note about its channel lies over the channel's own row.
-            Planned::Lengths { .. } => vec![],
         }
     }
 
@@ -314,12 +307,14 @@ impl Planned {
             Planned::Channel { channel, .. } if is_analog(infos, *channel) => {
                 (analog::ABOVE, analog::ROW)
             }
-            Planned::Channel { .. } => (0.0, plot::ROW),
+            Planned::Channel { lengths, .. } => {
+                let under = lengths.as_ref().map_or(0.0, |_| lengths::ROW);
+                (0.0, plot::ROW + under)
+            }
             Planned::Overlay(o) => {
                 let least = overlaid::least(o.traces.len(), o.shared);
                 (analog::ABOVE, analog::ROW.max(least))
             }
-            Planned::Lengths { .. } => (0.0, lengths::ROW),
         }
     }
 }
@@ -546,7 +541,7 @@ fn plan(
     let mut colours = Vec::new();
     let mut planned = Vec::with_capacity(rows.len());
     for row in &rows {
-        match row {
+        planned.push(match row {
             RowOf::Channel(c) => {
                 let range = (is_analog(infos, *c))
                     .then(|| {
@@ -554,18 +549,20 @@ fn plan(
                         analog::whole(lo, hi, resolution(infos, *c))
                     })
                     .flatten();
-                planned.push(Planned::Channel { channel: *c, range });
-                if ask.lengths.contains(c) {
-                    let scale = lengths::scale(rec, *c, window, cancel)?;
-                    planned.push(Planned::Lengths { channel: *c, scale });
+                let lengths = (ask.lengths.contains(c))
+                    .then(|| lengths::Row::of(rec, *c, window, cancel))
+                    .transpose()?;
+                Planned::Channel {
+                    channel: *c,
+                    range,
+                    lengths,
                 }
             }
             RowOf::Overlay { overlay, traces } => {
                 let overlay = &overlays[*overlay];
-                let row = Overlaid::of(overlay, traces, infos, held, &mut colours)?;
-                planned.push(Planned::Overlay(row));
+                Planned::Overlay(Overlaid::of(overlay, traces, infos, held, &mut colours)?)
             }
-        }
+        });
     }
     Ok((planned, colours))
 }
@@ -583,18 +580,22 @@ fn gutter(
     let mut gutter: f64 = 0.0;
     for row in planned {
         let width = match row {
-            Planned::Channel { channel, range } => {
+            Planned::Channel {
+                channel,
+                range,
+                lengths,
+            } => {
                 let ch = info(infos, *channel)?;
                 let name = text.width(Face::Text500, plot::LABEL_PX as f32, &ch.name);
                 let marks = range.map_or(0.0, |r| marks_width(&r, &ch.unit));
-                f64::from(name).max(marks)
+                let lengths = lengths.as_ref().map_or(0.0, |row| row.gutter(text));
+                f64::from(name).max(marks).max(lengths)
             }
             Planned::Overlay(o) => {
                 let wholes: Vec<_> = o.traces.iter().map(|t| t.range).collect();
                 let keys = keys(o, &wholes, infos);
                 overlaid::gutter(text, &o.label, &keys, o.shared, &marks_width)
             }
-            Planned::Lengths { scale, .. } => lengths::gutter(text, scale.as_ref()),
         };
         gutter = gutter.max(width);
     }
@@ -698,19 +699,23 @@ impl Rows<'_> {
     }
 
     /// Channel `c`'s row at `rect`, over `range` where it is analog: its name, then a lane, an
-    /// analog trace with its marks, or what a channel this version can't read says. Gives where a lane's
-    /// level wasn't known.
+    /// analog trace with its marks, or what a channel this version can't read says. The row of its
+    /// pulses' `lengths` is the lower part of a lane's.
     fn channel(
         &self,
         reader: &Reader,
         c: usize,
         range: Option<&analog::Values>,
-        rect: (f64, f64),
+        lengths: Option<&lengths::Row>,
+        mut rect: (f64, f64),
         items: &mut Vec<Item>,
-    ) -> Result<Vec<Range<i64>>, Error> {
+    ) -> Result<(), Error> {
         let (text, v, s) = (self.text, self.v, self.s);
         let l = v.layout;
         let ch = info(self.infos, c)?;
+        if lengths.is_some() {
+            rect.1 = plot::ROW;
+        }
         plot::name(text, l, rect, &ch.name, s, items);
         match ch.kind {
             ChannelKind::Unavailable => plot::unavailable(text, l, rect.0, s, items),
@@ -730,11 +735,14 @@ impl Rows<'_> {
                 plot::lane(
                     v, rect.0, &cols, self.per, tb, &known, extent, &gaps, s, items,
                 );
-                return Ok(gaps);
+                if let Some(lengths) = lengths {
+                    let under = (rect.0 + plot::ROW, lengths::ROW);
+                    lengths.draw(reader.rec, text, v, under, &gaps, s, reader.cancel, items)?;
+                }
             }
             ChannelKind::Analog | ChannelKind::Derived { .. } => {
                 let Some(whole) = range else {
-                    return Ok(vec![]);
+                    return Ok(());
                 };
                 let a = reader.analog(c, self.infos)?;
                 let r = match self.fit {
@@ -761,27 +769,6 @@ impl Rows<'_> {
                 analog::washes(v, rect, &a.lost, s, items);
             }
         }
-        Ok(vec![])
-    }
-
-    /// The lengths of channel `c`'s pulses, at `rect` over `scale`, and its `gaps` washed as in its own
-    /// row.
-    fn lengths(
-        &self,
-        reader: &Reader,
-        c: usize,
-        scale: Option<&lengths::Scale>,
-        gaps: &[Range<i64>],
-        rect: (f64, f64),
-        items: &mut Vec<Item>,
-    ) -> Result<(), Error> {
-        let (v, s) = (self.v, self.s);
-        lengths::names(self.text, v.layout, rect, scale, s, items);
-        if let Some(scale) = scale {
-            let grid = lengths::Grid::read(reader.rec, c, v, scale, reader.cancel)?;
-            grid.draw(v.layout, rect.0, s, items);
-        }
-        analog::washes(v, rect, gaps, s, items);
         Ok(())
     }
 }
@@ -899,16 +886,16 @@ pub fn render_with(
         s,
         fit,
     };
-    // Where the last digital channel drawn wasn't known.
-    let mut gaps = vec![];
     for (row, &rect) in planned.iter().zip(&l.rows) {
         match row {
             Planned::Overlay(o) => rows.overlay(&reader, o, rect, &mut items)?,
-            Planned::Channel { channel, range } => {
-                gaps = rows.channel(&reader, *channel, range.as_ref(), rect, &mut items)?;
-            }
-            Planned::Lengths { channel, scale } => {
-                rows.lengths(&reader, *channel, scale.as_ref(), &gaps, rect, &mut items)?;
+            Planned::Channel {
+                channel,
+                range,
+                lengths,
+            } => {
+                let (range, lengths) = (range.as_ref(), lengths.as_ref());
+                rows.channel(&reader, *channel, range, lengths, rect, &mut items)?;
             }
         }
     }

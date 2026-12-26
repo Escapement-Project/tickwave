@@ -30,7 +30,7 @@ const LABEL_STEP: f64 = AXIS_PX + 1.0;
 
 /// What the lowest and the highest line of dots stand for, as powers of ten of a second.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Scale {
+struct Scale {
     lo: f64,
     hi: f64,
 }
@@ -79,51 +79,87 @@ fn ticks(p: &Piece) -> i64 {
     p.length().max(1)
 }
 
-/// The scale for channel `c`'s pulses that begin in `window`; None where none does.
-pub(crate) fn scale(
-    rec: &Recording,
-    c: usize,
-    window: &Range<i64>,
-    cancel: &AtomicBool,
-) -> Result<Option<Scale>, Error> {
-    let (mut shortest, mut longest) = (i64::MAX, 0);
-    pulses(rec, c, window, cancel, |p| {
-        shortest = shortest.min(ticks(p));
-        longest = longest.max(ticks(p));
-    })?;
-    let tick = tick(rec, c)?;
-    let seconds = |ticks: i64| ticks as f64 * tick;
-    Ok((longest > 0).then(|| Scale::over(seconds(shortest), seconds(longest))))
+/// The row of a channel's pulse lengths.
+pub(crate) struct Row {
+    channel: usize,
+    /// None where no pulse begins in the window.
+    scale: Option<Scale>,
 }
 
-/// The width of the marks' labels.
-fn labels_width(text: &Text, scale: &Scale) -> f64 {
-    (scale.labels())
-        .map(|(_, label)| f64::from(text.width(Face::Text400, AXIS_PX as f32, &label)))
-        .fold(0.0, f64::max)
+impl Row {
+    /// For channel `c`'s pulses that begin in `window`.
+    pub fn of(
+        rec: &Recording,
+        c: usize,
+        window: &Range<i64>,
+        cancel: &AtomicBool,
+    ) -> Result<Self, Error> {
+        let (mut shortest, mut longest) = (i64::MAX, 0);
+        pulses(rec, c, window, cancel, |p| {
+            shortest = shortest.min(ticks(p));
+            longest = longest.max(ticks(p));
+        })?;
+        let tick = tick(rec, c)?;
+        let seconds = |ticks: i64| ticks as f64 * tick;
+        Ok(Self {
+            channel: c,
+            scale: (longest > 0).then(|| Scale::over(seconds(shortest), seconds(longest))),
+        })
+    }
+
+    /// The width the names column needs for it.
+    pub fn gutter(&self, text: &Text) -> f64 {
+        let name = f64::from(text.width(Face::Text500, LABEL_PX as f32, NAME));
+        name + self.marks_width(text)
+    }
+
+    /// The width of its marks' labels, and the space before them.
+    fn marks_width(&self, text: &Text) -> f64 {
+        let Some(scale) = &self.scale else {
+            return 0.0;
+        };
+        let widths = (scale.labels())
+            .map(|(_, label)| f64::from(text.width(Face::Text400, AXIS_PX as f32, &label)));
+        GAP + widths.fold(0.0, f64::max)
+    }
+
+    /// Draws it at `rect`, with the channel's `gaps` washed as in its own row.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the window, the place, what to draw and where to"
+    )]
+    pub fn draw(
+        &self,
+        rec: &Recording,
+        text: &Text,
+        v: &View,
+        rect: (f64, f64),
+        gaps: &[Range<i64>],
+        s: f64,
+        cancel: &AtomicBool,
+        out: &mut Vec<Item>,
+    ) -> Result<(), Error> {
+        let l = v.layout;
+        plot::name_in(
+            text,
+            l.left - 10.0 - self.marks_width(text),
+            rect,
+            NAME,
+            s,
+            out,
+        );
+        if let Some(scale) = &self.scale {
+            marks(text, l, rect.0, scale, s, out);
+            Grid::read(rec, self.channel, v, scale, cancel)?.draw(l, rect.0, s, out);
+        }
+        analog::washes(v, rect, gaps, s, out);
+        Ok(())
+    }
 }
 
-/// The width the names column needs for the row.
-pub(crate) fn gutter(text: &Text, scale: Option<&Scale>) -> f64 {
-    let name = f64::from(text.width(Face::Text500, LABEL_PX as f32, NAME));
-    name + scale.map_or(0.0, |scale| GAP + labels_width(text, scale))
-}
-
-/// The row's names column at `rect`, and a hairline across the plot at each mark.
-pub(crate) fn names(
-    text: &Text,
-    l: &Layout,
-    rect: (f64, f64),
-    scale: Option<&Scale>,
-    s: f64,
-    out: &mut Vec<Item>,
-) {
-    let marks = scale.map_or(0.0, |scale| GAP + labels_width(text, scale));
-    plot::name_in(text, l.left - 10.0 - marks, rect, NAME, s, out);
-    let Some(scale) = scale else {
-        return;
-    };
-    let y = |power: i32| rect.0 + INSET + (scale.down(f64::from(power)) + 0.5) * DOT;
+/// Each mark's label, in a row at `top`, and a hairline across the plot at each mark.
+fn marks(text: &Text, l: &Layout, top: f64, scale: &Scale, s: f64, out: &mut Vec<Item>) {
+    let y = |power: i32| top + INSET + (scale.down(f64::from(power)) + 0.5) * DOT;
     for (power, label) in scale.labels() {
         analog::right_aligned(text, l.left - 6.0, y(power) + 4.0, &label, s, out);
     }
@@ -134,14 +170,14 @@ pub(crate) fn names(
 }
 
 /// Which cells have a dot, line by line from the longest pulses down.
-pub(crate) struct Grid {
+struct Grid {
     across: usize,
     filled: Vec<bool>,
 }
 
 impl Grid {
     /// The cells that channel `c`'s pulses begin in, over `v`'s window.
-    pub fn read(
+    fn read(
         rec: &Recording,
         c: usize,
         v: &View,
@@ -163,7 +199,7 @@ impl Grid {
     }
 
     /// The dots of a row at `top`, each at least a device px either way.
-    pub fn draw(&self, l: &Layout, top: f64, s: f64, out: &mut Vec<Item>) {
+    fn draw(&self, l: &Layout, top: f64, s: f64, out: &mut Vec<Item>) {
         let px = |css: f64| (css * s).round();
         let left = px(l.left);
         let x = |cell: usize| (px((l.left + cell as f64 * DOT).min(l.right)) - left) as usize;
