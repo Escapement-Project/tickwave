@@ -343,7 +343,8 @@ fn say_from_start(asked: &RenderArgs, name: &str) {
         .iter()
         .map(|s| format!(" --sidecar {}", s.display()));
     let decoders = (asked.decoders.iter()).map(|d| format!(" -d {}", crate::words::quoted(d)));
-    let given: String = sidecar.chain(decoders).collect();
+    let modules = [asked.modules.flags()];
+    let given: String = modules.into_iter().chain(sidecar).chain(decoders).collect();
     info!(
         "{path}: decoding {name} from the start, as no current decode record gives it; \
          `tickwave decode {path} --record{given}` writes one"

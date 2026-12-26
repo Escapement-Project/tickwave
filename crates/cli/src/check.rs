@@ -1883,6 +1883,7 @@ ref = "groups/group/100"
             let check = |decode| {
                 let mut out = vec![];
                 crate::annotations::check_annotations(
+                    &registry(),
                     &case.rec,
                     &case.sidecar,
                     true,
@@ -1899,12 +1900,13 @@ ref = "groups/group/100"
             assert!(without.contains("by hand"));
             assert!(case.decoded(&[]).problems.is_empty(), "{format}");
         }
-        // With a table, through the decoders `check` runs: --decode decodes, and finds no record.
+        // With a table, --decode decodes, and finds no record.
         let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
                    inputs = { SWCLK = \"other\", SWDIO = \"other\" }\n";
         let case = Case::new("tickwave-annotations/1.1", &format!("{swd}{body}"));
         let check = |decode| {
             crate::annotations::check_annotations(
+                &swd_registry(),
                 &case.rec,
                 &case.sidecar,
                 true,

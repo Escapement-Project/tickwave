@@ -1,18 +1,54 @@
 //! Decoders given on the command line: `-d`, which makes the recipe a file would, and
-//! `tickwave decoders`, which says what each decoder reads and takes.
+//! `tickwave decoders`, which says what each decoder reads and takes; and those of a WASM module.
 
 use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::{Definition, InputDecl, LinesDecl};
 use escapement_tickwave_format::header::{ChannelKind, Header};
 use escapement_tickwave_present::decoding::given::{self, decoder, givers};
 use escapement_tickwave_present::decoding::settings::{default_of, named, said, takes};
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::TARGET;
 use crate::words::quoted;
+
+/// The decoders a command knows: those built in, and those of the modules it's given.
+#[derive(clap::Args)]
+pub struct Modules {
+    /// A WASM module of decoders that may be named beside those built in, each as
+    /// `<whose>/<decoder>`. Give it again for more modules. Its code reaches nothing but the lines
+    /// and items it decodes.
+    #[arg(long = "module", value_name = "FILE")]
+    modules: Vec<PathBuf>,
+}
+
+impl Modules {
+    /// The flags that name them again.
+    pub fn flags(&self) -> String {
+        let flag = |m: &PathBuf| format!(" --module {}", quoted(&m.display().to_string()));
+        self.modules.iter().map(flag).collect()
+    }
+
+    pub fn registry(&self) -> Result<Registry> {
+        let mut registry = escapement_tickwave_decoders::recipe::registry();
+        for module in &self.modules {
+            load(&mut registry, module)?;
+        }
+        Ok(registry)
+    }
+}
+
+/// Adds the decoders of the WASM module at `path` to `registry`.
+fn load(registry: &mut Registry, path: &Path) -> Result<()> {
+    let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
+    let hear = |decoder: &str, words: &str| warn!("{decoder} failed: {words}");
+    escapement_tickwave_external::add(registry, &bytes, Arc::new(hear))
+        .with_context(|| format!("{}: no decoders to load", path.display()))
+}
 
 /// The recording's digital channels, each with its edges.
 fn digital(header: &Header) -> (Vec<String>, Vec<u64>) {
@@ -52,12 +88,13 @@ fn counts(run: &LinesDecl, least: usize) -> String {
     }
 }
 
-/// `tickwave decoders`: a line for each decoder, saying what it reads; or of the one `name` names,
-/// what it takes.
-pub fn list(registry: &Registry, name: Option<&str>, out: &mut dyn Write) -> Result<()> {
+/// `tickwave decoders`: a line for each decoder, those of `modules` too, saying what it reads; or of
+/// the one `name` names, what it takes.
+pub fn list(modules: &Modules, name: Option<&str>, out: &mut dyn Write) -> Result<()> {
+    let registry = &modules.registry()?;
     if let Some(name) = name {
         let def = decoder(registry, name).map_err(anyhow::Error::msg)?;
-        return describe(registry, def, out);
+        return describe(registry, def, &modules.flags(), out);
     }
     let wide = (registry.decoders.iter()).map(|e| e.definition().name.len());
     let wide = wide.max().unwrap_or(0);
@@ -90,8 +127,8 @@ pub fn list(registry: &Registry, name: Option<&str>, out: &mut dyn Write) -> Res
     Ok(())
 }
 
-/// What `def` reads and takes, and a `-d` line to copy.
-fn describe(registry: &Registry, def: &Definition, out: &mut dyn Write) -> Result<()> {
+/// What `def` reads and takes, and a `-d` line to copy, with the `flags` that `registry` took.
+fn describe(registry: &Registry, def: &Definition, flags: &str, out: &mut dyn Write) -> Result<()> {
     let label = (registry.find(&def.name, def.version)).map_or("", |e| e.label.as_str());
     writeln!(out, "{}: {label}, version {}", def.name, def.version)?;
     if !def.ports.is_empty() {
@@ -135,10 +172,17 @@ fn describe(registry: &Registry, def: &Definition, out: &mut dyn Write) -> Resul
     for s in &def.settings {
         let default = default_of(s).map_or(String::new(), |v| said(s, &v));
         writeln!(out, "  {}={default}", s.name)?;
-        let about = s.about.as_deref().unwrap_or_default();
-        writeln!(out, "      {}. {about} {}", named(s), takes(s))?;
+        write!(out, "      {}. ", named(s))?;
+        if let Some(about) = &s.about {
+            write!(out, "{}. ", about.trim_end_matches('.'))?;
+        }
+        writeln!(out, "{}", takes(s))?;
     }
-    writeln!(out, "\ntickwave decode capture.sr{}", line(registry, def))?;
+    writeln!(
+        out,
+        "\ntickwave decode capture.sr{flags}{}",
+        line(registry, def)
+    )?;
     Ok(())
 }
 
