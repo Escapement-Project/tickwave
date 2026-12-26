@@ -1,8 +1,12 @@
 //! `tickwave decode --list`: a line for each item, or for each line of an analysis's text, in the
 //! order they start in, those that repeat written once.
 
+use std::collections::BTreeMap;
+
 use escapement_tickwave_decode::recipe::Binding;
-use escapement_tickwave_present::{Labels, Line as TextLine, Row};
+use escapement_tickwave_decode::{Host, Id, Schema};
+use escapement_tickwave_present::pass::{bind, faults_of, past};
+use escapement_tickwave_present::{Labels, Line as TextLine, Lines, Row};
 
 use super::fold::{Folded, Line};
 use super::*;
@@ -294,11 +298,10 @@ mod tests {
         let (file, ..) = crate::input::open(&path).unwrap();
         let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(CACHE)).unwrap());
         let (registry, recipe) = (groups_registry(), Recipe::parse(GROUPS).unwrap());
-        let wanted = wanted_kinds(&registry, &recipe, &[]).unwrap();
+        let wanted = pass::wanted_kinds(&registry, &recipe, &[]).unwrap();
         let asking = Asking {
             from: None,
             to: None,
-            json: false,
             wanted: &wanted,
         };
         let lines = |held: usize| {
