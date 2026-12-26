@@ -119,7 +119,7 @@ pub const MAX_CHANNELS: usize = 4096;
 /// The most generators a recording's annotations have.
 pub const MAX_GENERATORS: usize = 256;
 /// The most bytes of gaps a channel holds waiting for the blocks that hold their ends, at 17
-/// bytes each (FORMAT.md, "tickwave's writer").
+/// bytes each (WRITER.md).
 pub const MAX_WAITING_GAPS: usize = 4 << 20;
 /// The most gaps that fit in `MAX_WAITING_GAPS`, 246,723: the most a block lists when it closes,
 /// and the most a reader in order takes behind a page due (FORMAT.md, "Limits").
@@ -135,9 +135,12 @@ pub const fn compress_bound(n: usize) -> usize {
     n + (n >> 8) + margin
 }
 
+/// A page record's payload before its entries.
+pub const PAGE_HEAD: usize = 19;
+
 /// The most a page record's payload holds: its head and 4,096 entries of the largest size, a
 /// part row's 32 bytes. A page's exact length follows from its table's shape.
-const MAX_PAGE: usize = crate::index::PAGE_HEAD + 4096 * 32;
+const MAX_PAGE: usize = PAGE_HEAD + 4096 * 32;
 
 /// The payload's length a record of `kind` may have: an exact length where the kind has one, and
 /// otherwise the most it holds. A kind from 128 up can be any length; one this version doesn't
@@ -467,7 +470,7 @@ impl Annotation {
             return Err("its line holds a newline before its end".into());
         }
         let line = std::str::from_utf8(line).map_err(|_| "its line is not UTF-8".to_owned())?;
-        match crate::parts::line_object(line) {
+        match crate::json::line_object(line) {
             Err(_) => return Err("its line is not a JSON object".into()),
             Ok(Some(key)) => return Err(format!("its line names key {key:?} twice")),
             Ok(None) => {}

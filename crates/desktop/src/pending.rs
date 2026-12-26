@@ -5,6 +5,7 @@ use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 use egui::Context;
 
@@ -78,7 +79,19 @@ impl<T> Pending<T> {
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
+
+    /// Cancels the job and waits for it, a few seconds at most, so that what it undoes as it stops
+    /// is undone before the process ends.
+    pub fn stop(&self) {
+        self.cancel();
+        let waited = Instant::now();
+        while self.poll().is_none() && waited.elapsed() < STOP_WAIT {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
+
+const STOP_WAIT: Duration = Duration::from_secs(5);
 
 impl<T> Drop for Pending<T> {
     fn drop(&mut self) {
@@ -105,7 +118,6 @@ impl Drop for Repaint {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
-    use std::time::Duration;
 
     use super::*;
 
@@ -172,6 +184,22 @@ mod tests {
         assert_eq!(pending.poll(), None, "the job runs until it is cancelled");
         pending.cancel();
         assert_eq!(ended(&pending), Ok("cancelled"));
+    }
+
+    #[test]
+    fn stopping_waits_for_what_the_job_does_last() {
+        let undone = Arc::new(AtomicBool::new(false));
+        let last = Arc::clone(&undone);
+        let pending = Pending::cancellable(&Context::default(), "stopped job", move |cancel| {
+            while !cancel.load(Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            last.store(true, Ordering::Relaxed);
+        })
+        .unwrap();
+        pending.stop();
+        assert!(undone.load(Ordering::Relaxed));
     }
 
     #[test]

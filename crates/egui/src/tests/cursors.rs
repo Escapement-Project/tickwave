@@ -43,7 +43,7 @@ fn open(window: Range<i64>) -> (Harness<'static, Host>, Opens) {
     };
     let (mut h, gate) = showing(bursts(), state, false);
     let host = h.state_mut();
-    (host.trace, host.flag, host.lanes) = (None, None, vec![0, 1]);
+    (host.trace, host.flags, host.lanes) = (None, vec![], vec![0, 1]);
     host.cursors = Some(Cursors::default());
     wait(&mut h);
     (h, Opens(gate))
@@ -486,7 +486,7 @@ fn eight_steps_wait_at_most_and_escape_or_another_recording_drops_them() {
 fn a_graph_of_no_digital_row_says_so() {
     let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
     let host = h.state_mut();
-    (host.flag, host.lanes) = (None, Vec::new());
+    (host.flags, host.lanes) = (vec![], Vec::new());
     host.cursors = Some(Cursors::default());
     wait(&mut h);
     focus_plot(&mut h);

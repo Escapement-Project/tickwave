@@ -1,6 +1,6 @@
 //! The decode record's pass with checkpoints a unit or two apart, over JTAG, whose decoder opens
 //! its TAP's state before it reads any input: no checkpoint comes before the wire analysis has
-//! taken input, and the record is written (FORMAT.md, "Writing the record").
+//! taken input, and the record is written (DECODE-RECORD.md, "Writing the record").
 
 #![cfg(feature = "recipe")]
 

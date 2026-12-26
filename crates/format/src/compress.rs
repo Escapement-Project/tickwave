@@ -5,6 +5,8 @@
 //! own makes.
 
 use std::cell::RefCell;
+#[cfg(feature = "encode")]
+use std::collections::BTreeMap;
 use std::io;
 #[cfg(feature = "encode")]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +14,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use zstd::zstd_safe::{self, CCtx, CParameter, InBuffer, OutBuffer, ResetDirective};
+
+#[cfg(feature = "encode")]
+use crate::error::{DecodeError, corrupt};
+#[cfg(feature = "encode")]
+use crate::record::MAX_BUNDLE;
 
 /// The decoded bytes one slice compresses: what a writer's call does at most.
 pub const SLICE: usize = 8 << 10;
@@ -111,6 +118,27 @@ pub fn compress(raw: &[u8], level: i32) -> io::Result<Vec<u8>> {
     })
 }
 
+/// The annotation bundle record's payload for `files`: their decoded length, then one zstd frame
+/// of their JSON, at `level`. Files past what a reader decodes are refused.
+#[cfg(feature = "encode")]
+pub fn bundle_payload(
+    files: &BTreeMap<String, String>,
+    level: i32,
+) -> Result<Vec<u8>, DecodeError> {
+    let json = serde_json::to_vec(files).expect("a map of strings serialises");
+    if json.len() > MAX_BUNDLE {
+        return Err(corrupt(format!(
+            "the sidecar's files take {} bytes, more than the {MAX_BUNDLE} an annotation bundle holds",
+            json.len()
+        )));
+    }
+    let frame = compress(&json, level).map_err(|e| DecodeError::Zstd(e.to_string()))?;
+    let mut out = Vec::with_capacity(4 + frame.len());
+    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    out.extend_from_slice(&frame);
+    Ok(out)
+}
+
 /// A frame another thread compresses: the writer waits on it in file order.
 #[cfg(feature = "encode")]
 pub(crate) struct Slot {
@@ -203,12 +231,15 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(out, whole);
-        assert_eq!(crate::decode::inflate(&whole, raw.len()).unwrap(), raw);
+        assert_eq!(crate::inflate::inflate(&whole, raw.len()).unwrap(), raw);
         // On another thread.
         let slot = Slot::spawn(Arc::new(raw.clone()), 3);
         assert_eq!(slot.wait().unwrap(), whole);
         // Nothing at all is a frame too.
         let empty = compress(&[], 19).unwrap();
-        assert_eq!(crate::decode::inflate(&empty, 0).unwrap(), Vec::<u8>::new());
+        assert_eq!(
+            crate::inflate::inflate(&empty, 0).unwrap(),
+            Vec::<u8>::new()
+        );
     }
 }

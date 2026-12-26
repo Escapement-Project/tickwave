@@ -33,6 +33,8 @@ export type Request =
   /** A copy of the file's end as the open read it, for the decode worker: `{ from, bytes, size }`,
    * or null for a local file. */
   | { id: number; op: "tail"; key: string }
+  /** A copy of the file's bytes [from, to). */
+  | { id: number; op: "read"; key: string; from: number; to: number }
   | { id: number; op: "resolve"; key: string; hand: string; names: string[]; texts: string[]; recordingFile: string | null }
   | { id: number; op: "sidecarText"; key: string; hand: string; base: string | null; recordingFile: string | null }
   /** The names a hand-written file includes, in its order: the file at `url`, else `hand`, which

@@ -581,7 +581,7 @@ fn finished() -> Vec<u8> {
     let mut file = rec.file.bytes.lock().unwrap().clone();
     file.extend(
         rec.w
-            .finish(4000, &[4000, 1600], Finish::default())
+            .finish(4000, &rec.edge, Finish::default())
             .unwrap()
             .tail,
     );

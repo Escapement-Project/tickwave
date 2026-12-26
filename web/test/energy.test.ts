@@ -27,7 +27,8 @@ test("its channels: integer readings to four figures, power after them, the runs
   const [v, i, , , dio, p] = r.info.channels;
   assert.ok(v.kind === "analog" && i.kind === "analog" && p.kind === "analog" && dio.kind === "digital");
   assert.deepEqual([v.resolution, i.resolution, p.resolution], [1 / 1000, 1 / 1e9, 1 / 1e12]);
-  assert.deepEqual([v.significant, i.significant, p.unit], [4, 4, "W"]);
+  // Power states no figures: it takes its operands'.
+  assert.deepEqual([v.significant, i.significant, p.significant, p.unit], [4, 4, 4, "W"]);
   // 1,000 pairs from tick 0 every 960 ticks, 50 lost, 800 from 1,008,000, a pause, 800 from 2,000,000.
   assert.deepEqual(v.breaks, [
     { index: 1000, tick: 1_008_000, lost: 50 },

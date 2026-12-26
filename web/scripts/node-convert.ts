@@ -3,8 +3,8 @@
 
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { basename } from "node:path";
-import { initSync, convert, describe, merge } from "../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
-import { DEFAULTS, request, type Described, type Pass, type Settings, type SourceKind } from "../src/convert/protocol.ts";
+import { initSync, convert, describe, exportAs, merge } from "../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import { DEFAULTS, request, type Described, type ExportAsk, type Pass, type Settings, type SourceKind } from "../src/convert/protocol.ts";
 
 let memory: WebAssembly.Memory | null = null;
 
@@ -14,6 +14,7 @@ export const memoryBytes = () => memory?.buffer.byteLength ?? 0;
 export interface Hooks {
   start?: (pass: Pass, channel: string, total: number) => void;
   step?: (n: number) => void;
+  exported?: (chunk: Uint8Array) => void;
 }
 
 /** Opens `paths` for the module's reads while `run` runs. */
@@ -31,6 +32,8 @@ function withFiles<T>(paths: string[], hooks: Hooks, run: (files: { id: number; 
     },
     start: hooks.start ?? (() => {}),
     step: hooks.step ?? (() => {}),
+    exported: hooks.exported ?? (() => {}),
+    exporting() {},
     panicked(message: string) {
       panic = message;
     },
@@ -70,4 +73,12 @@ export function mergeFiles(paths: string[], request: (files: { id: number; name:
       out.free();
     }
   });
+}
+
+/** Exports the recording at `path` with the request the browser's worker sends: the file, and what the
+ * module answers. */
+export function exportFile(path: string, ask: ExportAsk): { file: Uint8Array; answer: { missing: string[] } | { why: string; rate: string } } {
+  const chunks: Uint8Array[] = [];
+  const answer = withFiles([path], { exported: (chunk) => void chunks.push(chunk.slice()) }, ([file]) => JSON.parse(exportAs(JSON.stringify({ file, ...ask }))));
+  return { file: Buffer.concat(chunks), answer };
 }

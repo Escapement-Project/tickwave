@@ -1,0 +1,54 @@
+{
+  "about": "Captures with nothing wrong in them, which every rule reads. Expected: the statements made, each a channel and a rule.",
+  "tests": [
+    {
+      "name": "a clock that changes speed",
+      "channels": {"CLK": {"from": 1000, "wave": [[200, 500, 500], [900, 62, 62], [300, 125, 125]]}},
+      "expect": []
+    },
+    {
+      "name": "a host that pauses at random, once as long as a period",
+      "channels": {
+        "CLK": {"from": 1000, "wave": [[60, [7, 250, 250], 250, {"any": [300, 4000]}], 250, 500, [20, 250, 250]]},
+        "DATA": {"after": "CLK", "edges": "falls", "by": [5, 5], "one_in": 3}
+      },
+      "expect": ["DATA: follows CLK"]
+    },
+    {
+      "name": "a slow start",
+      "channels": {"CLK": {"from": 1000, "wave": [[5, 4000, 4000], [5, 2000, 2000], [5, 1000, 1000], [900, 250, 250]]}},
+      "expect": []
+    },
+    {
+      "name": "a clock that is high for a tenth of its period, and one that is low for it",
+      "channels": {
+        "A": {"from": 1000, "wave": [[900, 25, 225]]},
+        "B": {"from": 1100, "wave": [[900, 225, 25]]}
+      },
+      "expect": []
+    },
+    {
+      "name": "short half-periods by the thousand, and long ones",
+      "channels": {"CLK": {"from": 1000, "wave": [[2000, 250, 250, 39, 211, 250, 250, 250, 250, 500, 250]]}},
+      "expect": []
+    },
+    {
+      "name": "a jittery clock",
+      "channels": {"CLK": {"from": 1000, "wave": [{"any": [220, 280], "times": 5000}]}},
+      "expect": []
+    },
+    {
+      "name": "two channels of one rate that have nothing to do with each other",
+      "channels": {
+        "PWM": {"from": 1000, "wave": [[900, 100, 400]]},
+        "CLK": {"from": 1017, "wave": [[900, 250, 250]]}
+      },
+      "expect": []
+    },
+    {
+      "name": "a PWM whose duty wanders",
+      "channels": {"PWM": {"from": 1000, "wave": [[40, [10, 113, 887], [10, 229, 771], [10, 318, 682], [10, 407, 593]]]}},
+      "expect": []
+    }
+  ]
+}

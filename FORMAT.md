@@ -82,6 +82,84 @@ source's ticks to the axis exactly. A channel stores its source's ticks, so a ch
 source compares them directly. A recording converted whole has the source's timebase, an origin of
 0 and no offset or stretch: `T = k`, and it starts where the source does.
 
+## Tracks and levels
+
+A **track** is a row of items along the axis: a channel's edges or samples, a derived channel's
+samples, or one row of what a decoder found. An item's tick is the axis tick its place maps to, and
+a decoded item's the one its start maps to.
+
+A **level** of shift `s` cuts the axis into `ceil(length / 2^s)` buckets of `2^s` ticks, from tick
+0. A bucket sums up the items whose ticks lie in it. A coarser level's bucket says of the finer ones
+inside it what they say together: counts and sums add up, and the least minimum and the greatest
+maximum stand. Where a bucket holds a rounded figure, every level's comes from the exact ones, never
+from another level's rounded figure.
+
+So a reader can draw a track in two ways: from its items, or from a level where there are more items
+than there is room for. A writer sets a track's finest level where reading the items themselves gets
+cheap.
+
+| Track | Its items | A reader gets them from | A bucket holds | Levels in the file |
+| --- | --- | --- | --- | --- |
+| a digital channel | edges | its blocks | how many edges and how much time high, both rounded | the finest, and every fourth shift above it |
+| an analog channel | samples | its blocks | the least, the greatest and the sum | the same |
+| a derived channel | samples it computes | its operands' blocks | the same, of its own samples | the same |
+| a row of decoded items | decoded items | decoding on from a checkpoint | how many start there, and how many are incomplete or not known | the finest alone: a reader adds up the others |
+
+Overview has the levels of channels, and DECODE-RECORD.md those of decoded items.
+
+## Settled
+
+A channel is **settled** to an axis tick once every item it has before that tick is in the file. Its
+blocks settle it to the end of the last one, and a known-through record settles every channel to its
+tick, so a channel is settled to the later of the two. A derived channel is settled as far as both
+its operands are. No later record holds an item before that tick. Finishing a file settles every
+channel to the length.
+
+Two rules follow, and the rest of this document leans on them:
+
+- An overview bucket is settled once its channel is settled to the bucket's end, and a level's last
+  bucket once it is settled to the length. A writer writes an overview block once its buckets are
+  settled, never sooner, so it never has to take one back.
+- A gap isn't an item. A recorder can learn of a loss after it wrote the ticks around it, so a gap
+  record can start before the tick its channel is settled to. It can't end before it.
+
+## Facts and results
+
+Every record holds one of three things, and most of what a reader or a tool does with it follows
+from which:
+
+| | Facts | Results | Auxiliary records |
+| --- | --- | --- | --- |
+| What they are | what the instruments and the generators gave: the declaration, blocks, gap, run and known-through records, annotation records and the annotation bundle | what follows from the facts: overview blocks, index and list pages, and annotation parts that cover annotation records | what a program worked out from the recording: the decode record |
+| Can one be out of date? | no | no: one that isn't what the facts give is damage | yes, once the program changes |
+| A reader in order | reads them | may skip them | may skip them |
+| A full check | reads them | compares each with what the facts give | leaves them alone |
+| A tool that writes the recording again | keeps what they say, in blocks of its own size where it re-cuts | works them out again, or keeps those the facts give | drops them |
+
+An annotation part that covers no annotation record is a fact, since its lines are nowhere else. The
+footer holds both: its index, its strips and most of its header are results. The facts only it has
+are what a writer learns at the end, such as a digital channel's `end` or the samples lost after an
+analog channel's last one.
+
+A tool that writes a recording again is one that re-cuts, repairs, merges or bundles it.
+
+## What a reader doesn't know
+
+A later version can add to a recording. What a reader does with something it doesn't know follows
+from what it would get wrong without it:
+
+| It doesn't know | A reader | A tool that writes the recording again |
+| --- | --- | --- |
+| the major version, a record of a kind from 1 to 127, or a feature in the recording's `requires` | refuses the recording, since anything in it may mean something else | refuses it |
+| a channel's `kind` or `codec`, a feature in a channel's `requires`, or a derived channel's `op` or `params` | shows that channel as unavailable, and reads the rest (see Unavailable channels) | refuses the recording, if it would have to read the channel |
+| a later minor version's header field, or a record of a kind from 128 to 191 | skips it, since nothing else depends on it | refuses the recording: it would leave out what that version adds, and the content id would stay the same |
+| an auxiliary record, of a kind from 192 to 255 | ignores it | drops it |
+| a source's `format`, an `offset_kind`, or a key of `meta` or `extra` | keeps it as it stands | keeps it |
+
+So a version puts what it adds where an older reader does the right thing with it. What that reader
+can leave out makes a minor version. A change to how existing data reads goes behind a feature name
+in `requires`, the recording's or one channel's. A change to the layout makes a major version.
+
 ## Layout
 
 All numbers are little-endian, and an f32 is an IEEE 754 binary32.
@@ -103,27 +181,19 @@ still being written (see Reading in order, and Repairing a cut-off file).
 | 8 | u16 | major version, 1 |
 | 10 | u16 | minor version, 0 or 1 |
 
-A minor version adds header fields that older readers ignore, optional records (see Records), which
-they skip, and channel kinds and derived channels' operations, which make a channel they show as
-unavailable (see Header). It adds only what an older reader can leave out and still read everything
-else as the writer meant: a field whose absence changes nothing else's meaning, a record nothing
-else depends on, a channel no stored channel needs. A field or record it adds is never content: a
-reader of an earlier minor version computes the content id without it (see Content id). A channel of
-a kind it adds is content that an earlier reader can't hash, as with a channel whose `codec` or
-`requires` it doesn't know: its full check refuses the recording, and so it does for a derived
-channel of an operation it adds. A change to how existing data reads goes behind a feature name in
-`requires` (see Header), which a reader that doesn't know the name refuses, for the recording or for
-one channel. Any other change is a major version: it changes the layout, and a reader refuses a
-major version it does not know.
+A minor version adds only what an older reader can leave out and still read everything else as the
+writer meant: a header field whose absence changes nothing else's meaning, an optional record
+nothing else depends on (see Records), and a channel kind, or a derived channel's operation or
+terms, whose channel no stored channel needs. A field or record it adds is never content: a reader
+of an earlier minor version computes the content id without it (see Content id). A channel of a kind
+it adds, or of an operation or with terms, is content, which that reader can't hash.
 
-Version 1.1 adds two operations, `"scale"` and `"multiply-scaled"` (see Derived channels), and
-nothing else. A writer states the least minor version that defines what the recording holds, so one
-without either is a 1.0 recording, the same bytes as a writer of 1.0 gives.
+Version 1.1 adds the operation `"scale"`, and its terms for `"multiply"`'s second operand (see
+Derived channels), and nothing else. A writer states the least minor version that defines what the
+recording holds, so one without either is a 1.0 recording, the same bytes as a writer of 1.0 gives.
 
-A tool that writes a recording again from one it reads, as re-cutting, repair, merging and bundling
-do, writes only what its own version defines. So it refuses an input of a later minor version than
-its own, and one holding an optional record of a kind it doesn't know, because it would leave out
-what that version adds while the content id stayed the same. It drops every auxiliary record.
+A tool that writes a recording again (see Facts and results) writes only what its own version
+defines, so it refuses an input of a later minor version than its own.
 
 ### Records
 
@@ -157,12 +227,9 @@ Kind 0 is never a record, so a tail of zeros, which a power cut can leave, stops
 refuses a record of a kind it does not know from 1 to 127, kind 9 included. Kinds from 128 up are
 for later versions, except the decode record's, and a reader skips one it doesn't know:
 
-- **128 to 191, optional records:** what a later minor version adds. A tool that writes the
-  recording again refuses one it doesn't know (see Preamble).
-- **192 to 255, auxiliary records:** only what can be computed again from the rest of the file,
-  such as a cache or an index. An auxiliary record is not content: no content id covers it, and a
-  full check doesn't check it. A reader that knows its kind and finds it doesn't fit the file
-  ignores it rather than refusing the file. A tool that writes the recording again drops it. A
+- **128 to 191, optional records:** what a later minor version adds.
+- **192 to 255, auxiliary records** (see Facts and results): no content id covers one. A reader that
+  knows its kind and finds it doesn't fit the file ignores it rather than refusing the file. A
   writer may add one without raising the minor version. The header's `auxiliary` says where
   auxiliary records are, for a reader with random access. This version defines one, the decode
   record, kind 192.
@@ -236,18 +303,14 @@ the level's overview blocks and `r` its index rows (see Overview and Index). An 
 state `significant`, an integer from 1 to 17: its readings carry at most that many significant
 figures, as an instrument whose step changes with its range does.
 
-`requires` names features a later version adds that change how data reads. This version defines
-none, so its writers state none. A reader refuses a recording whose `requires` names one it doesn't
-know. A channel entry, and a derived entry, can state `requires` too: a reader that doesn't know a
-name there reads the recording without that channel. It shows the channel as unavailable, by name,
-skips its blocks, overview and strip, shows every derived channel over it as unavailable too, and
-leaves out every annotation that names it, saying which (see Unavailable channels). A channel entry
-can state `codec`, how its blocks are stored. This version defines none, and a channel without one
-stores its blocks as Blocks says. A reader treats a channel with a `codec` it doesn't know as
-unavailable. No `requires`, `codec` or operation changes a channel's entries in the top index or
-the headers of its records, so a reader finds and skips an unavailable channel's tables and records
-by their layout alone. Nor does one change the JSON type of a field this version defines, so a
-reader that doesn't know it still parses the entry.
+`requires` names features a later version adds that change how data reads: the header's for the
+whole recording, and a channel entry's or a derived entry's for that channel alone. A channel entry
+can state `codec`, how its blocks are stored, and one without it stores them as Blocks says. This
+version defines no feature and no codec, so its writers state neither (see What a reader doesn't
+know). No `requires`, `codec` or operation changes a channel's entries in the top index or the
+headers of its records, so a reader finds and skips an unavailable channel's tables and records by
+their layout alone. Nor does one change the JSON type of a field this version defines, so a reader
+that doesn't know it still parses the entry.
 
 - `"digital"`: `initial` (the level at the channel's start before any edge there, a boolean), `end`
   (a source tick: the level is known from the channel's start to `end`; a source can stop knowing
@@ -263,10 +326,9 @@ reader that doesn't know it still parses the entry.
   `period` (source ticks from one sample to the next, `[num, den]`), `count`, its breaks where the
   samples stopped for a while and its losses at either end (see Gaps), and `coding` (see Codings).
 
-A channel's `kind` can be one a later version defines. A reader shows a channel of a kind it doesn't
-know as unavailable, as it does one whose `requires` it doesn't know. Such an entry has `name`,
-`source_name`, `source`, `kind`, `blocks` and `overview_blocks`, as every channel's does, its
-`offset`, `offset_kind` and `kept` where it states them (see Moved and trimmed channels), and the
+A channel's `kind` can be one a later version defines. Such an entry has `name`, `source_name`,
+`source`, `kind`, `blocks` and `overview_blocks`, as every channel's does, its `offset`,
+`offset_kind` and `kept` where it states them (see Moved and trimmed channels), and the
 `overview_shift` and `requires` its version gives it. A reader reads only those, and checks them,
 its source and its levels; it never parses the entry's other keys, whatever their type. Its tables
 in the top index are its blocks and its overview levels, in that order. Its block records keep the
@@ -432,39 +494,42 @@ The operations:
   operand, sample i is `(f64(a_i) − z) × p / q`: `z` is `zero`'s numerator over its denominator,
   `p/q` is `factor`, and each step is in f64, rounded once, in that order. Without `zero` there is
   no subtraction.
-- `"multiply-scaled"`, of two operands, `a_i × (b_i − zero) × factor`, as power is a voltage times
-  the current a sensor gives as another voltage. It is `"multiply"`'s rule applied to `a` and to the
-  channel `"scale"` makes of `b` with these terms. So of two `int` operands it is an integer where
-  neither has an `offset` by then. With a `zero` it is an f64, unless the `zero` is `b`'s own
-  `offset`.
+
+`"multiply"` can take `"scale"`'s terms for its second operand: `a_i × (b_i − zero) × factor`, as
+power is a voltage times the current a sensor gives as another voltage. It is then the same rule,
+applied to `a` and to the channel `"scale"` makes of `b`. So of two `int` operands it is an integer
+where neither has an `offset` by then. With a `zero` it is an f64, unless the `zero` is `b`'s own
+`offset`.
 
 In all of them, a `scale` a channel doesn't state is 1, and an `offset` it doesn't state is 0.
 
-`"scale"` and `"multiply-scaled"` are version 1.1's, and state their terms in `params` as exact
-ratios. Each is a string `"p/q"` of two decimal integers in lowest terms, with `q` positive, no
-leading zero, no `+`, and both magnitudes below 2^53. `factor` is required and not 0; it can be
-negative. `zero` is optional, in the unit of the operand it is taken from; a `zero` of 0 is left out,
-so no ratio here is 0. A reader treats an entry with a term missing, malformed (a ratio of 0
-included) or not named here as unavailable.
+The terms are version 1.1's, stated in `params` as exact ratios. Each is a string `"p/q"` of two
+decimal integers in lowest terms, with `q` positive, no leading zero, no `+`, and both magnitudes
+below 2^53. `factor` is required and not 0; it can be negative. `zero` is optional, in the unit of
+the operand it is taken from; a `zero` of 0 is left out, so no ratio here is 0. A `"multiply"`
+without them gives no `params`. A reader treats an entry with a term missing, malformed (a ratio of
+0 included) or not named here as unavailable.
 
 An `int` operand's f64 follows the rule for an `int` channel. An integer result's value as an f64
 follows that rule too. A result of two `int` operands has a step, whether it is an integer or an
 f64: a product's is the magnitude of the product of their scales, where neither states an `offset`,
 and a difference's is `s`. A scaled `int` operand has the step `|s × factor|`, integer or f64, and
-so has a scaled `codes` operand, of its own `scale`. A scaled product has the step `"multiply"`
-gives it: `|s_a × s_b × factor|` where neither has an `offset`, else none. A reading of such a
+so has a scaled `codes` operand, of its own `scale`. A product with a scaled operand has the step
+`|s_a × s_b × factor|` where neither has an `offset`, else none. A reading of such a
 channel keeps to one step and to `significant` where stated, whichever is coarser, as a reading of
-an `int` channel does. A reading of any other f64 result follows the rule for a float. A derived
+an `int` channel does. A product of two channels that states no `significant` takes that of the
+operand that states the fewer figures, and an operand that states none counts as four: one step of a
+product is finer than what either operand carries. A reading of any other f64 result follows the rule for a float. A derived
 entry can state `significant`, as an analog channel can.
 
 A later version can add operations, and an operation's further terms go in `params`, an object of
 strings, so a reader that doesn't know the operation can still check the content id (see Content
-id). `"multiply"` and `"subtract"` take no `params`, and a reader treats an entry of one of them
-that gives some as unavailable, as it does an entry whose `op` it doesn't know (see Unavailable
-channels). For such an entry it checks only that its name is unique, that it names at least one
-operand and each names a channel, and that `params`, where stated, is an object of strings. It can
-still find the channel's tables and strip, since a derived channel's finest level follows from its
-operands' whatever its operation (see Overview), and skip them.
+id). `"subtract"` takes no `params`, and a reader treats an entry of it that gives some as
+unavailable, as it does an entry whose `op` it doesn't know (see Unavailable channels). For such an
+entry it checks only that its name is unique, that it names at least one operand and each names a
+channel, and that `params`, where stated, is an object of strings. It can still find the channel's
+tables and strip, since a derived channel's finest level follows from its operands' whatever its
+operation (see Overview), and skip them.
 
 Blocks hold nothing for a derived channel. It has an overview of its own, so a reader draws it
 zoomed out from the overview alone, and measures a span decoding only the operands' blocks at the
@@ -649,16 +714,13 @@ A block's decoded payload is its channel's section, laid out as below for a chan
 
 ## Known-through records
 
-A known-through record's payload is one i64, `tick`: every item of every channel before axis tick
-`tick` is in a block record before this record. So a channel whose last block ends before `tick`
-holds no item from that end to `tick`. A gap is not an item: a gap record after a known-through
-record may start before its tick, as a recorder that learns of a loss after a flush writes one, but
-its `to` maps to that tick or after it, since the overview before it may already be written. Each
+A known-through record's payload is one i64, `tick`. It settles every channel to that tick (see
+Settled): every item of every channel before it is in a block record before this record. So a
+channel whose last block ends before `tick` holds no item from that end to `tick`. Each
 known-through record's tick is later than the one before it, and no later than the length. Every
 block record before it ends at or before its tick, so a file cut just after it holds nothing past
 its tick (see Repairing a cut-off file). A reader refuses a known-through record that a block record
-before it ends after, a block record after it that holds an item before its tick, and a gap record
-after it whose `to` maps before its tick.
+before it ends after, and a block record after it that holds an item before its tick.
 
 A live recorder writes one at each flush, after that flush's block records (see Writing), so a
 channel with nothing new needs no record of its own, and repair cuts every channel to the same tick.
@@ -681,7 +743,7 @@ one's `from` lies past the `to` of the one before it, and no edge of the channel
 channel's blocks before that one may already be written when the writer learns of the gap. They
 stay as they are, because a block's level bit carries the level from before a gap until the gap's
 `to`. A reader refuses a gap record out of order, one that an edge contradicts, and one whose `to`
-maps before the end of the channel's last block record before it.
+maps before the tick its channel is settled to.
 
 A run record:
 
@@ -720,9 +782,7 @@ the block that holds its last break's sample, so no page written holds an entry 
 ## Overview
 
 The overview lets a reader draw a view without decoding blocks. Each channel and each derived
-channel has an overview of its own: levels of buckets of `2^shift` axis ticks, each summarising
-that channel alone. A level has `ceil(length / 2^shift)` buckets. An item counts in the bucket that
-holds the axis tick it maps to.
+channel has levels of its own (see Tracks and levels), which sum up that channel alone.
 
 A channel's finest level's shift is its `overview_shift`, or the recording's where it states none,
 at most 62. A derived channel's is the coarser of its operands'. A channel's levels go from it in
@@ -743,8 +803,7 @@ from its start to its `end`, over its edge count. A channel with no item takes 6
 has no data yet takes the interval it expects between the channel's items, such as its sample
 period, and a channel whose rate it can't know ahead, such as a digital pin, takes the recording's
 shift. Since `t` is in axis ticks, the same data at a finer timebase gets a larger shift and about
-as many buckets. A view whose column is narrower than a channel's finest bucket reads the channel's
-items, about 64 to a bucket.
+as many buckets.
 
 A channel's level decodes to, for its `n` buckets:
 
@@ -777,13 +836,11 @@ A channel's level decodes to, for its `n` buckets:
   recorder stops moves the channel's `end` back over such buckets. A reader shows gaps from the
   channel's gap list, and the span past its `end` as not known, instead.
 
-  A bucket of the finest level counts its edges and ticks. A bucket of a coarser level takes the
-  sums of the 16 buckets of the level below it that it covers, edges, `K` and `H` alike, and
-  computes its density and duty from them, never from theirs, so every writer gives the same
+  A coarser level's density and duty come from the sums of `e`, `K` and `H` over the 16 buckets of
+  the level below that it covers, never from their density and duty, so every writer gives the same
   bytes. A writer keeps those sums while it builds; the file doesn't store them.
 - **Analog.** n minimum values, then n maximum values, then n sums of its samples: an `int`
-  channel's codes, and every other channel's values. A sample counts in the bucket that holds the
-  axis tick its place maps to.
+  channel's codes, and every other channel's values.
 
   | Coding | Minimum and maximum | Sum |
   | --- | --- | --- |
@@ -909,25 +966,17 @@ once it has read every part.
 ## Decode record
 
 A decode record holds what decoding the recording gives, so a reader shows it without decoding the
-recording first. For each analysis of a recipe (DECODING.md, "The parts") it holds the summaries,
-every item of its decoder's summary kinds (DECODING.md, "Summaries"). It also holds a density
-overview of each row the analysis's other items take: how many of them start where, which a track
-draws in that row zoomed out. For each chain it holds checkpoints, from which a reader decodes a
-span exactly without decoding what comes before it (DECODING.md, "Checkpoints and windows"). It is
-an auxiliary record: everything in it follows from the recording and the recipe it states, no
-content id covers it, and a full check doesn't check it. `tickwave decode --record` writes it.
+recording first. [`DECODE-RECORD.md`](DECODE-RECORD.md) says what is in it, when a reader may use it
+and how tickwave writes it. This section says only what a reader or a tool needs that doesn't look
+inside. It is an auxiliary record: a reader can ignore it, and then decodes as it would without one.
 
 A file holds at most one. The header's `auxiliary` places it, as `decode`, an object of three
 integers: `offset`, the record's offset in the file; `length`, its length, framing included; and
-`head`, its bytes from its start to the end of its density frame (below), which a reader with random
-access fetches first. A reader takes the record the header places and no other. It ignores it where
-those bytes are not a whole record of kind 192 of that length, ending before the footer starts,
-where `head` is not the record's bytes to its density frame's end, and wherever this section says it
-ignores it. It then decodes as it would without one, and says so.
-
-Every tick in the record is on its analysis's timeline, its source's ticks moved by the channel's
-offset, as a decoded item's anchor is (ANNOTATIONS.md, "Decoded items"). The density overview's
-buckets are the exception: they lie on the recording's axis, where a track draws them.
+`head`, its bytes from its start to the end of its density frame (DECODE-RECORD.md, "Payload"),
+which a reader with random access fetches first. A reader takes the record the header places and no
+other. It ignores it where those bytes are not a whole record of kind 192 of that length, ending
+before the footer starts, where `head` is not the record's bytes to its density frame's end, and
+wherever DECODE-RECORD.md says it ignores it. It then says so.
 
 ### Placement
 
@@ -939,330 +988,8 @@ bundle's offset in its top index, and then the trailer. Nothing else is compress
 kept in git stores the file, decoded again, as a change about the size of the record.
 `tickwave decode --record` refuses a file whose decode record lies anywhere else.
 
-A tool that writes the recording again, as re-cutting, repair, merging and bundling do, drops the
-record (see Preamble). So a recording is bundled, re-cut or repaired first, and decoded last.
-
-### Payload
-
-| Offset | Type | Field |
-| --- | --- | --- |
-| 0 | u16 | version, 3 |
-| 2 | u32 | `f`, the number of checkpoint frames |
-| 6 | u32 | the head's decoded length |
-| 10 | u32 | `h`, the head frame's length |
-| 14 | u32 | the density overview's decoded length |
-| 18 | u32 | `d`, the density frame's length |
-| 22 | `f` × u32 | each checkpoint frame's length, in order |
-| 22 + 4`f` | `h` bytes | the head frame |
-| after it | `d` bytes | the density frame |
-| after it | the rest | the checkpoint frames, back to back, in order, to the payload's end |
-
-Each frame is one zstd frame with a content checksum and nothing else, as Blocks says of a block's.
-It states its decoded size, which is the decoded length the record gives it. A reader refuses a
-frame that breaks either, or that is longer than zstd's bound for its decoded length. A refused
-density frame leaves every analysis without a density overview, and the rest of the record stands. A
-reader ignores a record of a version it doesn't know. Any change to this section makes a new
-version: a reader that ignores the record only decodes as it would without one.
-
-The version, the head, the density overview and the checkpoints, decoded, are the record's result.
-Compression gives the frames' bytes and their lengths, and nothing else in the record. Two records
-hold the same result where their versions are equal and their heads, density overviews and
-checkpoints, decoded, are equal byte for byte, whatever their frames' bytes. Whether a record is
-current, and whether a writer replaces it, is decided on its result, never on its compressed bytes.
-
-### Encoding
-
-The head, the density overview and the checkpoints are encoded as postcard 1 encodes the fields
-below, in order, with nothing between them. These are its types:
-
-- **u8**: one byte.
-- **u16**, **u32**, **u64**: an unsigned integer in LEB128, as a digital block's numbers are, of at
-  most 3, 5 or 10 bytes, and below 2^16, 2^32 or 2^64.
-- **i64**: the u64 of its zigzag form, `(n << 1) ^ (n >> 63)`.
-- **bool**: a byte, 0 for false or 1 for true.
-- **option**: a byte 0 for none, or a byte 1 and then the value.
-- **list**: a count, then that many entries. A count is below 2^32, in at most 5 bytes, as postcard
-  writes a length on a 32-bit machine. On a 64-bit machine postcard also takes longer forms of it.
-- **string**: a count, then that many bytes of UTF-8.
-- **bytes**: a count, then that many bytes.
-- **choice**: a u32, the index of the one chosen among those its table gives, then its fields.
-
-A writer writes each integer in its shortest form, whose last byte is 0 only where it is the only
-byte. A reader takes any form within the lengths above. Two records hold the same result only where
-their decoded bytes are equal, so one that spells a number otherwise compares unequal to a fresh
-record, and `tickwave decode --record` writes it again. Each entry of a list takes at least one
-byte, so a reader refuses a count larger than the bytes left, and allocates for no more entries
-than those bytes hold. A reader refuses bytes left after the last field of a head, a density
-overview or a checkpoint. Every list goes in the order given below, so one result has one spelling.
-
-A **tick** is an i64, a difference from another tick, its base, which the place it is used names.
-The tick and its base each lie in `−2^62..2^62`. A **maybe tick** is an option of a tick: none
-stands where a host has had nothing yet, such as a frontier before the first. An **id** names
-another item: u16, its kind; a tick, its anchor, against the start of the item that names it; u32,
-its discriminator.
-
-An item, as an analysis's store holds it (DECODING.md, "Items"):
-
-| Field | Encoding |
-| --- | --- |
-| start | tick, against the base its list gives |
-| kind | u16, its index in its analysis's schema |
-| anchor | u64, its distance after the start |
-| discriminator | u32 |
-| parent | option of an id |
-| state | choice: 0, open, then u64, how far after its start the latest of its spans, elements and closed children ends, and a list of u32, one for each sequence its kind declares, in order, the elements it has had; or 1, closed, then u64, the extent after the start, and an option of u16, the close code below |
-| fields | list, each: u16, the field; its value; an option of its span, as u64, its start after the item's start, and u64, its length; an option of u16, the role that drives it |
-| links | list, each: u16, the link; bool, false for an item of its own analysis and true for one of the analysis it reads; that item's id |
-
-For an observed end, the close code is absent for a complete item or the schema's cause index (0 to
-255) for an incomplete one. An item that its input was cut off under has no observed end, and its
-extent says how far to draw it. Its code is 0x1000 where a gap cut it off, 0x2000 where the
-recording ended, or 0x3000 where its decoder needed more edges for one frame than it may hold
-(DECODING.md, "What the host checks"), plus zero for a complete item or one plus the cause index for
-an incomplete one. A reader refuses any other code, and a cause the schema doesn't declare. It
-checks the decoder's output version before it interprets these codes.
-
-Fields go in the order the decoder set them, and links in the order it made them. An item holds no
-elements: the pass that writes the record keeps none (see Writing the record).
-
-A value is a choice:
-
-| Choice | Value | Then |
-| --- | --- | --- |
-| 0 | a part with no value | nothing |
-| 1 | a flag | bool |
-| 2 | a word | u8, its bits, 1 to 64; then u64, below 2^bits |
-| 3 | a name | u16, its index in the field's names |
-| 4 | text | string |
-| 5 | a bit string | u32, its length in bits; then bytes, as many as its bits fill, the first bit in the lowest bit of the first byte, and the last byte's unused bits 0 |
-| 6 | not known | u16, the reason; then an option of u16, the need |
-
-A reader holds every item to its analysis's schema as the host holds one a decoder gives it
-(DECODING.md, "What the host checks"). Its kind, each field and the value's type and bounds, each
-link's role and the kinds it may name, its parent's kind, and every role, reason, need and cause it
-names are ones the schema declares. No field is set twice. Its anchor lies at or after its start.
-Each span starts at or after the item's start. A closed item ends at or after every span's end, and
-an open item's latest end, as its state gives it, lies at or after every span's end too.
-A list of items goes in order of id: anchor, then kind, then discriminator, and holds no id twice.
-
-### The head
-
-In order:
-
-1. The recording's content id: the 32 bytes of its digest, each a u8, with no count. A reader
-   ignores a record whose id is not the header's `content_id`.
-2. u32, the host version: the version of a checkpoint's host part and of where tickwave's writer
-   takes checkpoints (see Writing the record). A reader takes no checkpoint of a host version it
-   doesn't run.
-3. The analyses: a list of 1 to 64, each as its `[[decode]]` table gives it (ANNOTATIONS.md,
-   "Decoding"), in the recipe's order with each analysis after every analysis it reads: of those
-   left, the first the recipe lists whose inputs are all in the list comes next. So an input names
-   an earlier analysis, and tables listed after what they read keep their order. Its label is left
-   out, since it changes no result. Each is:
-   - string, its id; string, its decoder; u32, the decoder's major version; u32, its output
-     version; u32, its state version (DECODING.md, "Versions and state as data"). Ids are unique.
-   - Its inputs: a list, in the byte order of their names, each: string, the input's name; then a
-     choice: 0, a channel, then string, its name; or 1, an analysis, then u32, its index in this
-     list, which is earlier.
-   - Its settings: a list of each setting its decoder declares, in the order it declares them, as
-     the analysis was bound with it. After them comes `pulse_at_least`, a time that the host adds to
-     a decoder of the wire (DECODING.md, "Short pulses"), left out where it's 0. Each is string,
-     its name, then a choice: 0, a flag, then bool; 1, a whole number, then i64; 2, a choice of
-     names, then string, the name chosen; 3, a list of whole numbers, then a list of i64; 4, a time,
-     then i64, the time in the analysis's ticks; 5, a decimal, then u8, its places, then i64, its
-     value in units of its last place (0.5 with 2 places is 50).
-   - Its summaries: a list of every item of its summary kinds that the pass closed, in order of
-     id. Each item's start is a tick against the start of the item before it, the first's against
-     0. A summary item that breaks a rule leaves its analysis without summaries, and the rest of
-     the record stands.
-
-   The analyses' summaries hold at most 2^20 items, fields and links in all. A reader refuses a head
-   that holds more, so what it holds of the summaries stays bounded however few bytes they take.
-4. The checkpoint frames: a list of `f` as the payload gives it, each: u32, the index of the wire
-   analysis of the chain whose checkpoints it holds; then a list of its checkpoints, at least 1,
-   each: `consumed`, a tick against the one before it in its chain, the first's against 0; u64, the
-   edges its wire analysis took since the one before, or since its start for the first (see Writing
-   the record); and u32, its decoded length. A chain's checkpoints come in consecutive frames, the
-   chains in the order of their wire analyses, and its `consumed` ticks strictly increase. A frame's
-   decoded length is the sum of its checkpoints'.
-
-A chain is a wire analysis and every analysis that reads it, near or far, in the order of the
-analyses. A frame names a wire analysis, one with no input from another analysis.
-
-### Density overview
-
-The density frame holds, for each analysis, how many of its items start where along the recording's
-axis, a row at a time, so a view draws each row of the analysis's track zoomed out before anything
-is decoded. A row is one its schema puts kinds in (DECODING.md, "Items"), and a track draws its
-items in that row's lanes. Zoomed in past the overview's finest buckets, a view derives the window
-it shows from a checkpoint instead.
-
-Each row counts the items of its kinds that are not summary kinds three ways: the starts of those
-with no parent, the starts of those with one, and its conditions, the items that closed incomplete
-or hold a value not known. An item counts in the bucket that holds the axis tick its start maps to:
-the first bucket for a start before tick 0, and the last for one at or past the length. A level of
-shift `s` has a bucket for every `2^s` of the axis's ticks from tick 0, `ceil(length / 2^s)`
-buckets in all. Bucket `j` of the level of shift `s + 1` holds buckets `2j` and `2j + 1` of the
-level of shift `s`. The overview stores each count at its row's finest level alone, and a reader
-adds pairs of buckets to make each coarser level. Each row states its finest shift, so a reader
-builds its levels from the record, never the other way round. These levels are the record's: a
-change to them is a new version of it.
-
-A row's starts, both counts together, are what its track draws in that row, and its conditions
-what it marks there. The starts of items with no parent, every row's together, are what tells a
-view where items would crowd: a part lies within its item, so counting parts there would turn a
-decoder that emits them to density sooner than one that doesn't.
-
-It is a list of one entry for each analysis, in the head's order, each a list of its rows'
-overviews, in order of row, each:
-
-- u8, the row, as its schema numbers it;
-- u8, the finest level's shift, from 0 to 62;
-- a list of its counts, in the order above, each: u8, what it counts, 0 for the starts of items
-  with no parent, 1 for the starts of items with one and 2 for conditions; then a list of the
-  level's buckets that aren't 0, in order, each a u64, how many buckets of 0 come before it since
-  the one before, or since bucket 0, and a u64, its count.
-
-A count with no item is left out, and so is a row with no count, so an analysis whose kinds are all
-summary kinds has none: a view draws it from its summaries. An entry with rows out of order or a
-row twice, counts out of order or one twice, a count of anything but the three, a shift past 62, a
-bucket past its row's level's last or a bucket's count of 0 leaves its analysis without a density
-overview, and so does a row its schema puts no kind in that isn't a summary kind.
-
-### Checkpoints
-
-A frame's decoded bytes are its checkpoints' decoded bytes, back to back. A checkpoint holds what a
-host restores of each analysis of its chain as it was between two of the host's steps, once the wire
-analysis had taken its input up to `consumed`. Every analysis stacked on it had taken all that the
-one it reads had given. A frame still under way isn't in it: its input lies from `consumed` on, so a
-host reads it again. A checkpoint is a list of one entry for each analysis of its chain, in the
-order of the analyses, each:
-
-1. Its run, every tick against `consumed`: maybe ticks for its start frontier, its settled frontier
-   and where it finished; its losses not yet settled, a list, each a tick for its start and u64 for
-   its length, at least 1; and u64, how many losses it has had. A host restores the wire analysis's
-   run as having taken its input up to `consumed`, with the edges the head gives its chain's
-   checkpoints up to this one, summed. A stacked analysis's run has taken none.
-2. Its items: a list of each item open at the checkpoint and each closed item that ends past
-   `consumed`, each item's start against `consumed`.
-3. Its recent ids: a list of the id of each closed item whose anchor is at or past its start
-   frontier, the anchor against `consumed`, in order of anchor and then of id. The host refuses an
-   item that opens again with one of them.
-4. Its decoder's state: bytes, as its decoder wrote them (DECODING.md, "Versions and state as
-   data").
-
-A reader holds a checkpoint's items to the rules above and these: an open item's parent is an open
-item of the same analysis, no more items are open than its schema allows, and no more recent ids
-are held than the host holds. Its decoder makes a decoder from the state's bytes, or refuses them.
-A checkpoint that breaks any rule, whose frame doesn't decode, or whose state its decoder refuses,
-leaves its chain without checkpoints from then on. A reader fetches a checkpoint when a window
-needs it, so it stops using the chain's checkpoints at the first that fails, decodes the chain as
-it would without a record from then on, and says so. A window it derived from an earlier one was
-exact. The summaries and the density overview still stand.
-
-### Using a record
-
-A reader runs the analyses its sidecar's `[[decode]]` tables give, through its own decoders. It
-finds each in the record by its id, whatever order the tables come in. It uses an analysis's
-summaries and density overview where the record holds that analysis, and each analysis it reads,
-near or far, as the reader runs them: with the same id, decoder, major version, inputs and settings
-once bound, and with its own decoder's output version. It uses a chain's checkpoints where the
-record holds the chain's analyses, no more and no fewer, each as it runs them, with its own
-decoders' state versions as well, and where the head's host version is its own. An analysis's
-settings may differ from the record's in those its decoder declares output-only (DECODING.md,
-"Settings"), where no analysis that reads it directly reads a field those settings name. The reader
-then uses the chain's checkpoints, though not that analysis's summaries or density overview, nor
-those of any analysis that reads it. It decodes a chain whose checkpoints it doesn't use as it would
-without a record: a window at once, provisional, with the forward pass behind it (DECODING.md,
-"Checkpoints and windows"). It says which, and why.
-
-A view draws each row of an analysis's track zoomed out from that row's density overview, and
-derives a window of a chain from the latest of its checkpoints whose `consumed` is at or before the
-window's start. It holds the summaries as items of their analyses whatever window it derives, so a
-label that reads a summary item through a link reads it at once.
-
-`tickwave decode --check` takes a record as current for a recipe where a reader with tickwave's
-decoders would use all of it: the record holds the recipe's analyses, each by its id, no more and no
-fewer, whatever order the tables come in, with tickwave's output and state versions, its host
-version and its version of the record. So reordering a sidecar's tables leaves a record current.
-With `--full` it also decodes the recording again and compares the two results. A missing record, or
-one that is not current, fails the check.
-
-### Writing the record
-
-`tickwave decode --record` runs the recipe's forward pass from the recording's start to its end,
-keeping no items, with the host's default bounds. The pass keeps every item of a summary kind as the
-item closes.
-
-The pass goes by **steps**. A step reads the lines of one chain's wire analysis on from where its
-last step ended, gives its decoder the edges, and gives each analysis stacked on it what comes of
-them. It reads up to the tick after the next `n` at which one of those lines becomes known, changes
-or stops being known. `n` is 256, or twice as many as the edges the host has at hand if that's more,
-but no more than bring those to 65,537: one past the most a frame holds. The edges at hand are those
-read and not yet taken, as below. Where some line isn't known the host has none, so `n` is 256. A
-step reads a stretch in which nothing changes whole, however long it is.
-
-A unit of **work** is one of two things:
-
-- **An edge that the chain's wire analysis took.** The changes on one tick are one edge, whichever
-  lines they are on. Where a line changes more than once there, they are more: the host goes through
-  the tick's changes a line at a time in the order of the decoder's ports, each line's in the order
-  it made them, and begins another edge with a change of a line that the last one changes already.
-  An edge is taken with the frame that it's part of, or once the decoder's read lets go of it on the
-  way to a frame. So these are no units: a change while one of the lines isn't known, and the edges
-  of a frame that a gap or the recording's end cuts off, or that has too many.
-- **An operation that the host admitted from one of the chain's analyses.** An item opened is one,
-  and so is an item closed, by its decoder or by the host where its input is cut. Each field set and
-  each link made is one. Elements added to a sequence are one, however many the decoder adds at
-  once.
-
-It counts every item the pass closes in the density overview, in its kind's row. A row's finest
-shift is the coarser of two. The first is its chain's: the coarsest shift at which no 1,024 buckets
-in a row take more than 2^18 units of the chain's work, which is the spacing of its checkpoints. So
-a view zoomed in past it, a screen of columns each narrower than a bucket, derives its window at
-about the cost of a checkpoint's replay. A step's units count in the bucket that holds the axis tick
-the chain's wire analysis had taken its input to after it, and the shift is never finer than the one
-at which the length takes 2^24 buckets. The second is the finest shift at which the row's counts,
-together, have at most 2^21 buckets that aren't 0, which bounds what a reader decodes. Each row has
-a budget of its own, so a busy row never makes a quiet one coarser. Where the overview would decode
-past its limit, it coarsens the rows' finest levels, the finest first, until the overview fits.
-
-It takes checkpoints of each chain whose decoders all write their state, and one of whose kinds is
-not a summary kind. A chain whose items are all summaries, as a clock's are, needs none. It takes
-one between two steps, once the chain has done at least 2^18 units of work since the one before, or
-since its start. Replaying a stretch costs about the same for each unit, whatever the protocol, so
-the work from a checkpoint to any window is about the same everywhere.
-
-A checkpoint's `consumed` is the tick the wire analysis took its input to: every edge before it is
-taken, and none after it. That is a tick past the last edge taken, or that edge's own tick where
-more edges lie on it, and further where the last frame looked further along its lines. Where the
-decoder is given each edge by itself, or its read looks for an edge and finds none, it is where the
-last step's reading ended. It is past that of the checkpoint before, and the first's is past the
-start: one due where the wire analysis has taken no input since waits for a step after which it has.
-The writer takes none once the wire analysis has finished. It leaves out a checkpoint whose bytes
-would pass 4 MiB, or that holds a tick or a base outside `−2^62..2^62`, and takes the next a full
-2^18 units later, as after one it keeps.
-
-It puts a chain's checkpoints in frames in order, a frame closing once its checkpoints' decoded
-bytes reach 32 KiB, and at the chain's last. It compresses each frame of the record, the head's, the
-density overview's and each checkpoint frame, whole, in one call, on one thread and with no
-dictionary, at zstd level 19 with a window log of 17, which zstd lowers for a smaller frame. It
-writes the content size and the content checksum, and leaves every other parameter at the level's
-default. tickwave raises the host version when it changes a host's part of a checkpoint or where
-checkpoints go: how far a step reads, what a unit is, the spacing, when a checkpoint is due or left
-out, and the frames' size included. It raises it too when it changes how it picks the density
-overview's finest shifts. So `tickwave decode --check` finds a record written by the old rule stale.
-
-Nothing in the record depends on the time, the machine, threads, hash-map order, how the recording
-is cut into blocks or tickwave's release, beyond its decoders' versions and the host version. So the
-same recording, recipe and decoders give the same result, and the same libzstd gives the same bytes.
-tickwave pins libzstd's version in its lock file. Its changelog notes a release that moves to a
-libzstd that compresses these frames into other bytes: decoding a file that has no record then gives
-other bytes for the same result.
-
-Where the file already has a record that holds the result it would write, it leaves the file as it
-is, byte for byte, whatever libzstd compressed that record. Otherwise it writes the record as
-Placement says.
+A tool that writes the recording again drops the record, so a recording is bundled, re-cut or
+repaired first, and decoded last.
 
 ### Files alike but for their auxiliary records
 
@@ -1524,7 +1251,7 @@ any of them, as an error it reports, before it fetches or allocates for the part
 - A decode record's head decodes to at most 64 MiB, its density overview to at most 64 MiB, a
   checkpoint to at most 4 MiB, and a checkpoint frame to at most 8 MiB. A reader that finds a decode
   record past these ignores the record rather than refusing the file, as it ignores one that doesn't
-  fit (see Decode record).
+  fit (DECODE-RECORD.md, "Payload").
 - A frame is no longer than zstd's bound for its decoded length, `ZSTD_COMPRESSBOUND`: no writer
   needs more, so a reader refuses a row or a record whose frame length passes it before fetching
   the frame.
@@ -1548,25 +1275,21 @@ A writer:
 - Closes a channel's block at an axis tick before which it has every item of the channel, and
   writes it.
 - Closes a derived channel's operands' blocks together, at one tick, or else writes known-through
-  records, which say how far each channel goes. A file cut off with neither keeps only the samples
-  both operands hold (see Repairing a cut-off file).
+  records, which settle both. A file cut off with neither keeps only the samples both operands hold
+  (see Repairing a cut-off file).
 - Writes a gap or a run before the channel's block that needs it.
 - Reports a loss it knows is still running at each flush, as a gap up to the flush's tick. The next
   flush's gap, or the one that ends the loss, starts at the tick after, since a gap's `from` lies
   past the `to` before it, so one tick between them reads as known. A recorder that learns of a loss
-  only once it's over reports it then, with a gap that may start before the latest known-through
-  tick (see Known-through records). In a file cut off before its recorder reports a loss, nothing
-  says there was one, and the level reads as known.
+  only once it's over reports it then (see Settled). In a file cut off before its recorder reports a
+  loss, nothing says there was one, and the level reads as known.
 - Writes annotation records as it generates them, and each generator's annotation part once its
   lines since the last one reach the size it picks (see Annotations).
-- Writes a known-through record at a tick before which every item of every channel is in a block
-  record before it.
-- Writes overview blocks as their buckets settle, each channel's whatever the others have written.
-  Block k of a channel's level settles once the channel is known to axis tick
-  `4,096 (k + 1) × 2^shift`: one of its blocks ends there or past it, or a known-through record's
-  tick lies there or past it. A level's last block settles once the channel's last block ends, at
-  the length. A run of alike blocks is written when it ends, and never sooner: when a block with
-  other bytes settles, or the level's last block.
+- Writes a known-through record only at a tick to which its block records already hold every item.
+- Writes each overview block once its buckets are settled, each channel's whatever the others have
+  written: block k of a level once the channel is settled to axis tick `4,096 (k + 1) × 2^shift`,
+  and a level's last block at the length. A run of alike blocks is written when it ends, and never
+  sooner: when a block with other bytes settles, or the level's last block.
 - Writes each table's pages as they fill (see Index).
 - At the end, closes every channel's last block at the length. Then it writes a known-through record
   at the length if it has written any, each overview level's last block and its open run, each
@@ -1582,94 +1305,8 @@ A writer refuses, as an error, any tick, count or length that a reader would ref
 an item maps to included, and anything past the limits (see Limits), rather than write a file no
 reader opens.
 
-### tickwave's writer
-
-**Output.** It hands its output to the caller as bytes, and counts every offset it writes, in rows
-and pages, from its first output byte, so the caller writes the output from the start of the file.
-
-**Order and promise.** It takes each channel's items in that channel's order, and refuses an item
-before the start of its channel's open block. A promise, `promise(before)`, says every item of every
-channel before axis tick `before` is in; `promise_channel(c, before)` says it of channel `c` alone.
-It refuses an item before the latest promise to its channel. A channel's open block closes once its
-items before the latest promise to it and to its partners reach the target size, counting the gaps
-it has taken that end before that tick at 17 bytes each. Those items go in the closed block, and
-those at or after that tick stay in the open one. A derived channel's operands are partners: they
-close their blocks together, at one tick. So a producer can write a channel ahead of what it has
-promised, as a probe's samples come ahead of the pin edges that lie among them. Without a promise, a
-block closes only at a flush or the finish. Promises and flushes go forward: each is at or after the
-one before, so every block a writer closes before a flush ends at or before the flush's tick, which
-repair relies on. A promise to one channel can close its block ahead of the others, so the writer
-refuses a flush at a tick before the end of any block it has closed. The encoder, which takes items
-in axis order across channels, promises with each item, so its blocks close as they reach the
-target, and a sparse channel's one block at the finish.
-
-**Limits.** Its target is at most 2 MiB, half the most a block can hold, 1 MiB unless it is given
-another. It refuses an item that would take a channel's open block past 4 MiB where the block can't
-close first: where closing at the latest promise to the channel and its partners would still leave
-too much, because the items lie at one axis tick or no promise has come past them. The producer then
-promises or flushes, and the item can go in. A flush always closes at its own tick, so a flush never
-meets this limit. It refuses a sample of a derived channel's operand that would leave more than 4
-MiB of that operand's samples, in its coding, waiting for the other operand's: an operand can run
-ahead of its partner by at most that much.
-
-**Copied blocks.** `copy_block(c, span, frame, decoded_length)` takes a block of channel `c`
-whole from another recording of the channel's source, for a merge. The frame goes in as the block's
-payload as it is, so neither the level nor the target applies to it. The writer decodes the frame
-and takes its items as it takes any channel's, so the content id, the overview and every check are
-what the items would give. The open block closes at `span`'s start, and the copied block at its end.
-A gap goes in before the block that lists it, and a run before its first sample. So a block that
-lists a gap ending after its first edge, or holds a run starting after its first sample, has to go
-in as items: the writer refuses the first, and can't tell the second, whose samples would go on the
-run before. The encoder refuses both. It copies the blocks it is given for a channel, each at its
-start in axis order, and copies no item between them. A merge gives it a channel's blocks where the
-channel isn't cut, stretched or moved by part of one of its recording's ticks, holds no gap or
-break, and its recording's ticks are a whole number of the merged recording's.
-
-**Flush.** `flush(before)` promises `before`, closes at `before` every channel's open block that
-holds an item, or the end of a gap it has taken, before it, and then writes one known-through record
-at `before`, after every block record that flush closed. Items at or after `before` stay in the open
-blocks. A channel with nothing before `before` in its open block writes no record; the known-through
-record says it holds nothing new before `before`. A flush at the latest known-through tick writes
-nothing. A live recorder flushes at least every second and syncs the file to disk after each, so how
-often it flushes, and the compression still pending, bound what a crash loses.
-
-**Compression.** It compresses blocks at the level it is given, and overview blocks at zstd level 3,
-whatever that level is. Annotation parts are compressed at the level it is given, strips and the
-annotation bundle at the finish. By default the compression of every other frame is spread over the
-calls after its record is made, on the caller's thread. A frame is cut into slices of 8 KiB of
-decoded bytes from its start. While any frame is pending, every call, `take_output` included,
-compresses the next slice, and the slices after it while they fit in 8 KiB together, so no call does
-much work however large a block is. Each slice ends a zstd block inside the frame, so the frame's
-bytes depend on the data, the level and the slice, never on how the calls fall. Its records leave in
-file order: a record waits behind the frames before it, so a flush's known-through record leaves
-only after the bytes of that flush's blocks. A closed block reaches the output within one call for
-each slice still to compress of the frames up to and including its own. A ready-made option
-compresses on other threads instead, channels in parallel, and gives the same bytes. `finish`
-compresses whatever is still pending.
-
-**Memory.** It holds each channel's open block, at most 4 MiB; each table's open pages at each depth
-(at most 4,096 entries each) and the top index's entries; each overview level's open block and open
-run with their sums; each derived channel's waiting samples, at most 4 MiB; each generator's lines
-since its last annotation part, under 64 KiB and one line; each channel's gaps whose blocks are
-still open, at most 4 MiB of them; the frames waiting for compression; and the content id's running
-digests. Each of those is bounded whatever the recording's length, so a month-long recording holds a
-few open pages of index, not every block's row, gap or annotation. Some fill slowly: a coarse
-level's open block over days, a directory's open page over months, so the writer's memory rises
-toward that bound for a long while.
-
-**Gaps and runs.** It writes a run's record with the run's first sample, so it leaves out no run.
-It hashes a gap, and adds it to its list's open page, once the channel's block that holds the gap's
-`to` closes. It refuses a gap that would leave more than 4 MiB of gaps waiting, at 17 bytes each,
-as it refuses an item past its limit; the producer then promises or flushes. So no block it closes
-lists more gaps than a reader takes behind a page (see Limits). At the finish it hashes a gap still
-waiting unless the channel's end leaves it out, and refuses an end that would leave out a gap it
-has hashed.
-
-**Annotations.** It writes a generator's annotation part once that generator's lines since its last
-part reach 64 KiB, after the record whose line takes them there. Before a line that would take them
-past 4 MiB, it writes the lines it holds as a part first. At the finish it writes each generator's
-rest, then the bundle record, whose hand-written file includes the generator files. It doesn't check
-a generator's ids for duplicates. Nothing it does at the finish reads back what it wrote.
+[`crates/format/WRITER.md`](crates/format/WRITER.md) says how tickwave's own writer does this: what
+it promises, what it refuses, how it compresses, and what it holds in memory.
 
 ## Reading
 
@@ -1717,26 +1354,26 @@ version's rules all the same, its mapping into `0..length` included (see Header)
 changes how a source's ticks map to the axis goes in the `requires` of every channel of that source,
 and states an `origin` and a `stretch` that place each channel's kept span and `end` inside the axis
 by this version's rule too. A full check, which compares every item with what the file states, can't
-check a channel it can't read, so it refuses a recording that has one and says which.
+check a channel it can't read, so it refuses a recording that has one and says which. So do repair
+and re-cutting, which can't write it again. Bundling leaves the channel's records where they are, so
+it refuses only one of a `kind` it doesn't know, as it can't write that entry whole.
 
 ### In order
 
 A reader takes the records from the start. Each block record carries its channel, its span and its
 word, so the reader decodes a channel's blocks without the footer, and each known-through record
-extends every channel to its tick. It may skip pages, and annotation parts that cover records, whose
-contents follow from the records it reads; tickwave's reader checks each against them instead, and
-refuses one that differs by a byte from what the records before it give. A part that stands alone,
-and the annotation bundle, follow from no record: the bundle holds the hand-written file and each
-generator file's first line. The reader refuses each record that breaks a rule this document gives
-for records in order. It stops at the first record that runs past the end of the file, whose `n`
-passes its kind's limit, or whose check does not match, and keeps every record before it. What
-follows a crash can be any bytes, which can claim any kind and length, so a reader that can't hold a
-record says so only once the record is whole and its check matches. A file that stops before its
-trailer is cut off, not finished: a full check refuses it, and repair can finish it. A file that
-ends with a trailer whose footer ends where the trailer starts is finished; if its records stop
-before that footer, it is damaged, not cut off. A reader with random access may still read it, and
-repair and re-cutting refuse it, since finishing it again would drop what follows the stop. After
-the footer record come exactly the trailer's 24 bytes.
+settles every channel to its tick. It may skip the results (see Facts and results). tickwave's
+reader checks each page, and each annotation part that covers records, against the records before it
+instead, and refuses one that differs by a byte. The reader refuses each record that breaks a rule
+this document gives for records in order. It stops at the first record that runs past the end of the
+file, whose `n` passes its kind's limit, or whose check does not match, and keeps every record
+before it. What follows a crash can be any bytes, which can claim any kind and length, so a reader
+that can't hold a record says so only once the record is whole and its check matches. A file that
+stops before its trailer is cut off, not finished: a full check refuses it, and repair can finish
+it. A file that ends with a trailer whose footer ends where the trailer starts is finished; if its
+records stop before that footer, it is damaged, not cut off. A reader with random access may still
+read it, and repair and re-cutting refuse it, since finishing it again would drop what follows the
+stop. After the footer record come exactly the trailer's 24 bytes.
 
 A viewer reading a file that is still being written meets a last record cut off where the writer
 has got to. It reads that record again once the file grows. The declaration fixes each channel's
@@ -1750,7 +1387,7 @@ A cut-off file is repaired by appending what a finished file has after its last 
 1. Take the records up to the first bad one. Refuse a file with no declaration, or with no block,
    no known-through record and no annotation record.
 2. Where they hold a known-through record, cut the file just after the latest one: every channel is
-   then known to its tick, and none holds more. Keep the annotation records that came after it, to
+   then settled to its tick, and none holds more. Keep the annotation records that came after it, to
    write again after the cut. An annotation part after the cut that covers records goes, and its
    lines come back from the records; one that stands alone is kept, to write again. Note, too, each
    gap record after the cut whose `from` maps before the known-through tick: a loss the recorder had
@@ -1802,7 +1439,7 @@ where:
 - A gap record before the cut reaches its channel's `end` (step 4) while its `to` maps before the
   length (step 3): the header can't leave the gap out (see Gap and run records).
 - An auxiliary record lies before the cut, since a tool that writes a recording again drops every
-  one (see Preamble).
+  one (see Facts and results).
 - An overview block before the cut isn't the one the content gives, or comes before the content
   settles it. With no known-through record, a file cut off inside its finish is re-cut where a mark
   past its last data makes it longer than that finish had it.

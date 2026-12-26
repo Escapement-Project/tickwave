@@ -9,16 +9,15 @@ use std::collections::BTreeMap;
 
 use crate::annotations::{self, Carried, Lines, carried_notes};
 use crate::compress::compress;
-use crate::decode::{
-    BlockChannel, DecodeError, MAX_DECODED, check_header, corrupt, gaps_ending_in, inflate_limited,
-    level_after, parse_bundle,
-};
+use crate::decode::{BlockChannel, check_header, gaps_ending_in, level_after, parse_bundle};
+use crate::error::{DecodeError, corrupt};
 use crate::hash::{self, ChannelHasher};
 use crate::header::{
     BlockRow, Declaration, DeclaredKind, DerivedHeader, Header, INLINE_LIST, LEVEL_BIT, MAJOR,
     OverviewLevel, OverviewRow, TRAILER_LEN, Trailer,
 };
 use crate::index::{Row, Table};
+use crate::inflate::{MAX_DECODED, inflate_limited};
 use crate::mapping::Mapping;
 use crate::model::{Break, Gap};
 use crate::overview::{self, Column, Level, Pair, Tracks};
@@ -100,7 +99,7 @@ fn finish_only(event: &Event) -> bool {
     }
 }
 
-pub use crate::decode::HOLD;
+pub use crate::inflate::HOLD;
 
 /// The bytes of a file fed so far, and the last `TRAILER_LEN` of them: whether a file a reader in
 /// order found cut off ends as a finished one does, so that it is damaged rather than cut off.
@@ -1084,7 +1083,7 @@ impl Repairer {
                     part, covers: 0, ..
                 } => again.push(Again::Part(part)),
                 Event::Bundle(payload) => {
-                    let files = parse_bundle(&payload, crate::decode::inflate)?;
+                    let files = parse_bundle(&payload, crate::inflate::inflate)?;
                     self.hand_written = held_by_hand(&files);
                 }
                 Event::Gap { channel, gap } => {
