@@ -1,0 +1,206 @@
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import automation
+import made
+import pytest
+from automation import (
+    ChannelConfiguration,
+    DigitalInstrumentChannel,
+    InstrumentConfiguration,
+    LogicChannel,
+    LogicDeviceConfiguration,
+    MsoDeviceConfiguration,
+    ScopeChannel,
+    ScopeChannelType,
+)
+
+import tickwave
+import tickwave.saleae
+
+PORT = made.TESTDATA / "saleae/identify-swd"
+SCOPE = made.TESTDATA / "saleae/session50-cut"
+
+
+@pytest.fixture
+def capture():
+    """A Logic MSO's: three channels of a port, both scope inputs, and one of those as digital."""
+    holds = {file.stem: file for file in [*PORT.glob("*.bin"), *SCOPE.glob("*.bin")]}
+    return automation.Capture(holds | {"digital_0": holds["digital_4_0"]})
+
+
+def same_as_the_command(rec, source, names, tmp_path):
+    """The file is what `tickwave convert saleae` makes of the export's `names`."""
+    folder = tmp_path / "export"
+    folder.mkdir()
+    for stem, file in source.items():
+        shutil.copy(file, folder / f"{stem}.bin")
+    named = [f"--channel={stem}={name}" for stem, name in names.items()]
+    made.tickwave("convert", "saleae", folder, "-o", tmp_path / "theirs.tickwave", *named)
+    assert rec.path.read_bytes() == (tmp_path / "theirs.tickwave").read_bytes()
+    assert [c.name for c in rec.channels] == list(names.values())
+
+
+def test_a_mapping_takes_its_channels_alone(capture, tmp_path):
+    (tmp_path / "out").mkdir()
+    channels = {
+        DigitalInstrumentChannel(2, 1): "SWDIO",
+        DigitalInstrumentChannel(2, 0): "SWCLK",
+    }
+    rec = tickwave.saleae.record(capture, channels, tmp_path / "out/a.tickwave")
+    assert capture.asked == [["digital_3_1"], ["digital_3_0"]]
+    assert os.listdir(tmp_path / "out") == ["a.tickwave"]
+    names = {"digital_3_1": "SWDIO", "digital_3_0": "SWCLK"}
+    same_as_the_command(rec, capture.holds, names, tmp_path)
+    assert "saleae" not in sys.modules
+
+
+def test_an_msos_configuration_names_each_channel(capture, tmp_path):
+    """One without a name takes its file's."""
+    device = MsoDeviceConfiguration(
+        analog_channels=[ChannelConfiguration(1, "VBUS"), ChannelConfiguration(0)],
+        derived_digital_channels=[ChannelConfiguration(0, "RX")],
+        instruments=[InstrumentConfiguration(3, [ChannelConfiguration(0, "TX")])],
+    )
+    rec = tickwave.saleae.record(capture, device, str(tmp_path / "a.tickwave"))
+    names = {"analog_1": "VBUS", "analog_0": "analog_0", "digital_0": "RX", "digital_4_0": "TX"}
+    same_as_the_command(rec, capture.holds, names, tmp_path)
+    assert [c.kind for c in rec.channels] == ["analog", "analog", "digital", "digital"]
+
+
+def test_a_logic_devices_configuration_takes_indexes_and_names(tmp_path):
+    """A plain tuple is as good as their `LogicChannel`."""
+    holds = {f"digital_{k}": PORT / f"digital_3_{k}.bin" for k in range(3)}
+    capture = automation.Capture(holds)
+    device = LogicDeviceConfiguration([], [LogicChannel(0, "SCL"), (1, "SDA"), 2])
+    rec = tickwave.saleae.record(capture, device, tmp_path / "a.tickwave")
+    names = {"digital_0": "SCL", "digital_1": "SDA", "digital_2": "digital_2"}
+    same_as_the_command(rec, holds, names, tmp_path)
+
+    device = LogicDeviceConfiguration([1], [0])
+    with pytest.raises(tickwave.NotFound, match="refused to export analog channel 1"):
+        tickwave.saleae.record(capture, device, tmp_path / "b.tickwave")
+    assert capture.asked[-1] == ["analog_1"]
+
+
+def test_a_relative_path_is_this_programs(capture, tmp_path, monkeypatch):
+    """The server's folder is another, so it's given a whole path."""
+    monkeypatch.chdir(tmp_path)
+    channels = {DigitalInstrumentChannel(2, 0): "SWCLK"}
+    tickwave.saleae.record(capture, channels, "a.tickwave")
+    assert os.listdir(tmp_path) == ["a.tickwave"]
+
+
+def test_a_channel_the_capture_doesnt_hold_is_named(capture, tmp_path):
+    channels = {
+        DigitalInstrumentChannel(2, 0): "SWCLK",
+        DigitalInstrumentChannel(1, 5): "SWO",
+        DigitalInstrumentChannel(2, 1): "SWDIO",
+    }
+    with pytest.raises(tickwave.NotFound) as e:
+        tickwave.saleae.record(capture, channels, tmp_path / "a.tickwave")
+    assert "DigitalInstrumentChannel(port_index=1, index=5): a channel isn't in" in str(e.value)
+    assert isinstance(e.value.__cause__, automation.InvalidRequestError)
+    assert os.listdir(tmp_path) == []
+
+
+VBUS = {ScopeChannel(0, kind): "VBUS" for kind in ScopeChannelType}
+
+
+@pytest.mark.parametrize(
+    "channels, error, text",
+    [
+        (
+            VBUS,
+            ValueError,
+            "ScopeChannel(index=0, type=<ScopeChannelType.ANALOG: 1>) and ScopeChannel(index=0, "
+            'type=<ScopeChannelType.DIGITAL: 2>) would both be named "VBUS"',
+        ),
+        (
+            LogicDeviceConfiguration([(3, "SDA")], [(3, "SDA")]),
+            ValueError,
+            'analog channel 3 and digital channel 3 would both be named "SDA"',
+        ),
+        ({}, ValueError, "names none"),
+        (MsoDeviceConfiguration(), ValueError, "names none"),
+        ({0: "SCL"}, TypeError, "0 is no DigitalInstrumentChannel or ScopeChannel"),
+        ({"digital_0": "SCL"}, TypeError, "'digital_0' is no DigitalInstrumentChannel"),
+        ([DigitalInstrumentChannel(2, 0)], TypeError, "channels is a list"),
+    ],
+)
+def test_what_cant_be_recorded_isnt_exported(capture, tmp_path, channels, error, text):
+    with pytest.raises(error, match=re.escape(text)):
+        tickwave.saleae.record(capture, channels, tmp_path / "a.tickwave")
+    assert capture.asked == [] and os.listdir(tmp_path) == []
+
+
+def test_a_file_there_already_stays_and_nothing_is_exported(capture, tmp_path):
+    (tmp_path / "a.tickwave").write_text("the evidence")
+    channels = {DigitalInstrumentChannel(2, 0): "SWCLK"}
+    with pytest.raises(FileExistsError) as e:
+        tickwave.saleae.record(capture, channels, tmp_path / "a.tickwave")
+    assert e.value.filename == str(tmp_path / "a.tickwave")
+    assert (tmp_path / "a.tickwave").read_text() == "the evidence"
+    assert capture.asked == [] and os.listdir(tmp_path) == ["a.tickwave"]
+
+
+@pytest.mark.parametrize("raised", [KeyboardInterrupt, ConnectionError])
+def test_an_export_that_stops_leaves_nothing(capture, tmp_path, raised):
+    """What isn't the server's refusal comes through as it is. The export goes beside the recording,
+    since a folder for temporary files is often in memory."""
+    export = capture.export_raw_data_binary
+
+    def stopped(directory, **channels):
+        export(directory, **channels)
+        assert os.path.dirname(directory) == str(tmp_path)
+        raise raised
+
+    capture.export_raw_data_binary = stopped
+    channels = {DigitalInstrumentChannel(2, 0): "SWCLK"}
+    with pytest.raises(raised):
+        tickwave.saleae.record(capture, channels, tmp_path / "a.tickwave")
+    assert os.listdir(tmp_path) == []
+
+
+def test_a_server_that_writes_elsewhere_is_an_error(capture, tmp_path):
+    capture.export_raw_data_binary = lambda directory, **channels: None
+    channels = {DigitalInstrumentChannel(2, 0): "SWCLK"}
+    with pytest.raises(FileNotFoundError, match="wrote 0 files for .*has to run on this machine"):
+        tickwave.saleae.record(capture, channels, tmp_path / "a.tickwave")
+    assert os.listdir(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "checker", [("mypy", "--strict"), ("pyright", "--warnings", "--pythonpath", sys.executable)]
+)
+def test_the_type_checkers_take_a_script(checker, tmp_path):
+    """And the module, whose types are in its source."""
+    pytest.importorskip(checker[0])
+    script = tmp_path / "script.py"
+    script.write_text(
+        "from typing import assert_type\n"
+        "import automation as a\n"
+        "import tickwave\n"
+        "import tickwave.saleae\n"
+        "def of(capture: a.Capture, mso: a.MsoDeviceConfiguration) -> tickwave.Recording:\n"
+        "    logic = a.LogicDeviceConfiguration([0], [a.LogicChannel(1, 'SDA')])\n"
+        "    tickwave.saleae.record(capture, logic, 'a.tickwave')\n"
+        "    named = {a.DigitalInstrumentChannel(2, 0): 'SWCLK'}\n"
+        "    tickwave.saleae.record(capture, named, 'b.tickwave')\n"
+        "    rec = tickwave.saleae.record(capture, mso, 'c.tickwave')\n"
+        "    assert_type(rec, tickwave.Recording)\n"
+        "    return rec\n"
+    )
+    shutil.copy(automation.__file__, tmp_path)
+    # The tree's: mypy takes no file of site-packages, where a wheel puts it.
+    module = made.ROOT / "crates/python/python/tickwave/saleae.py"
+    done = subprocess.run(
+        [sys.executable, "-m", *checker, "script.py", module],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr

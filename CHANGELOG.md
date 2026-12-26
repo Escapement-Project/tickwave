@@ -76,6 +76,17 @@ the first 40 rows and says how many there are, and `--json` has them all.
 a note is, from the sidecar beside the recording or the one inside it. `tickwave info` says where a
 channel's gaps are, and `--json` has the place of each.
 
+The `tickwave` Python package opens a recording as numpy arrays: a channel's edges or samples by its name,
+the items a decoder finds, and the notes, with what wasn't recorded said beside each. `convert` makes a
+recording of a capture, and `saleae.record` one of a capture that Saleae's automation API holds, with the
+channels' names. The release has a wheel for Linux, macOS on Apple silicon and Windows, for Python 3.11
+and later.
+
+`tickwave decode` no longer says that a `clock` decoder found nothing when it found its sessions.
+
+In the native viewer, a file that a sidecar includes and that can't be read costs its own notes alone. The
+rest of the sidecar shows, and the list of problems says why.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,

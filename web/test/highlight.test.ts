@@ -24,7 +24,7 @@ test("output and a block with no language stay plain", () => {
 });
 
 test("a block in a language the docs don't list stops the build, naming it", () => {
-  assert.throws(() => highlight("print(1)\n", "python"), /a code block in python: add it/);
+  assert.throws(() => highlight("print(1)\n", "lua"), /a code block in lua: add it/);
 });
 
 test("a TOML block: strings, numbers and operators take their roles, comments the secondary ink, keys the text's", () => {
@@ -51,6 +51,7 @@ test("every code block in the docs keeps its text exactly", () => {
     "../site/docs/getting-started.md",
     "../site/docs/native-viewer.md",
     "../site/docs/converter.md",
+    "../site/docs/python.md",
     "../site/docs/worked-example.md",
     "../ANNOTATIONS.md",
     "../CHARTS.md",

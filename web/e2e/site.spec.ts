@@ -584,7 +584,7 @@ test("the docs sit in the project's doc frame: every doc in a rail, this one's s
   // the reader is in their section.
   await expect(rail.locator("summary")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   expect(await rail.locator("details").evaluateAll((ds) => ds.map((d) => (d as HTMLDetailsElement).open))).toEqual([false, false, true, false, false]);
-  await expect(rail.locator('a:not([href^="#"])')).toHaveText(["Getting started", "Viewer", "Decoders", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "How it works", "Format", "Decode record", "Sidecar", "Writing a decoder", "egui crate", "Architecture", "Building"]);
+  await expect(rail.locator('a:not([href^="#"])')).toHaveText(["Getting started", "Viewer", "Decoders", "Native viewer", "Converter", "Render", "Python", "Worked example", "Elements", "Charts", "How it works", "Format", "Decode record", "Sidecar", "Writing a decoder", "egui crate", "Architecture", "Building"]);
   const sections = await page.locator(".doc :is(h2, h3)[id]").evaluateAll((hs) => hs.map((h) => `#${h.id}`));
   expect(sections).toContain("#blocks");
   expect(await rail.locator('a[href^="#"]').evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual(sections);
@@ -609,7 +609,7 @@ test("the docs' index lists each doc under its group, and leads to it", async ({
   // Five groups, each under its heading.
   await expect(page.locator(".doc-groups > div h2.group")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
   const items = page.locator(".doc-groups li");
-  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Decoders", "Native viewer", "Converter", "Render", "Worked example", "Elements", "Charts", "How it works", "Format", "Decode record", "Sidecar", "Writing a decoder", "egui crate", "Architecture", "Building"]);
+  await expect(items.locator("a")).toHaveText(["Getting started", "Viewer", "Decoders", "Native viewer", "Converter", "Render", "Python", "Worked example", "Elements", "Charts", "How it works", "Format", "Decode record", "Sidecar", "Writing a decoder", "egui crate", "Architecture", "Building"]);
   await expect(items.first().locator("p")).toHaveText("Opening a capture of your own, reading its bus, leaving a note on it, and sending it to somebody or putting it in a page. Then the same from the command line.");
   await items.getByRole("link", { name: "Format" }).click();
   await expect(page).toHaveURL(/docs\/format\.html$/);
@@ -669,7 +669,7 @@ test("a doc's headings link to themselves from h2 down, and its source line name
   await expect(times).not.toHaveAttribute("aria-hidden", /./);
   // Every doc's source line links a file that is in the repository, at the published address.
   const REPO = "https://github.com/Escapement-Project/tickwave/blob/HEAD/";
-  for (const path of ["getting-started", "viewer", "decoders", "native-viewer", "converter", "worked-example", "elements", "charts", "format", "annotations", "decoding", "egui", "architecture", "building"]) {
+  for (const path of ["getting-started", "viewer", "decoders", "native-viewer", "converter", "python", "worked-example", "elements", "charts", "format", "annotations", "decoding", "egui", "architecture", "building"]) {
     const html = await (await request.get(`${SITE}docs/${path}.html`)).text();
     const href = /<p class="doc-source">From <a href="([^"]+)">tickwave<\/a>, where changes to this page go\.<\/p><\/article>/.exec(html)?.[1];
     expect(href, path).toMatch(new RegExp(`^${REPO.replace(/[./]/g, "\\$&")}`));
@@ -868,6 +868,7 @@ test("every internal link resolves, fragments included", async ({ request, baseU
     "docs/how-it-works.html",
     "docs/index.html",
     "docs/native-viewer.html",
+    "docs/python.html",
     "docs/render.html",
     "docs/viewer.html",
     "docs/worked-example.html",
@@ -1177,6 +1178,7 @@ const PAGES = [
   ["sidecar", "docs/annotations.html"],
   ["converter", "docs/converter.html"],
   ["render", "docs/render.html"],
+  ["python", "docs/python.html"],
   ["worked-example", "docs/worked-example.html"],
   ["native-viewer", "docs/native-viewer.html"],
   ["decoders", "docs/decoders.html"],

@@ -25,6 +25,7 @@ use escapement_tickwave_format::edit::{self, Fields, MeasureField, Op};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::record::MAX_BUNDLE;
+use escapement_tickwave_import::sidecar;
 use escapement_tickwave_present::rank;
 
 use crate::annotation_bundle;
@@ -391,7 +392,7 @@ impl Document {
         let baseline = match sidecar {
             Some(sidecar) => sidecar,
             None => Arc::new(viewer.recording(|r| {
-                let path = Sidecar::adjacent(&capture.path());
+                let path = sidecar::beside(&capture.path());
                 if let Some(bundled) = r.bundled_sidecar(MAX_BUNDLE).map_err(message)? {
                     return Sidecar::from_bundle(path, bundled.files);
                 }
@@ -965,7 +966,7 @@ impl Document {
         };
         let recording = self.capture.path();
         let offered = match output {
-            Output::Sidecar => Sidecar::adjacent(&recording),
+            Output::Sidecar => sidecar::beside(&recording),
             Output::SidecarCopy => self.baseline.path.clone(),
             Output::Recording => recording,
             Output::RecordingCopy => {
@@ -1287,7 +1288,7 @@ impl Document {
                     // As the next save reads the disk to check it: its includes in the file's
                     // order, which a bundle's need not be. The file itself isn't read back, as what
                     // an editor has saved there since isn't what this wrote.
-                    let saved = Sidecar::including(path, hand)?;
+                    let saved = Sidecar::including(path, hand);
                     Ok(Outcome::Saved(saved, Home::File { placed: true }))
                 }
                 Output::SidecarCopy => {
@@ -2414,7 +2415,7 @@ pub(crate) mod tests {
         let ctx = egui::Context::default();
         let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
         let id = viewer.recording(|r| r.content_id()).unwrap();
-        let path = Sidecar::adjacent(&capture);
+        let path = sidecar::beside(&capture);
         let hand = format!(
             r#"format = "tickwave-annotations/1"
 recording_id = "{id}"
@@ -2434,7 +2435,7 @@ values = {{ evidence = "17" }}
         );
         fs::write(&path, &hand).unwrap();
         fs::write(dir.path().join("events.jsonl"), &generated).unwrap();
-        let sidecar = Sidecar::load(path.clone(), true).unwrap().map(Arc::new);
+        let sidecar = Some(Arc::new(Sidecar::load(path.clone()).unwrap().0));
         let mut document = Document::open(
             capture.clone(),
             Arc::clone(&viewer),
@@ -2537,13 +2538,13 @@ values = {{ evidence = "17" }}
         let ctx = egui::Context::default();
         let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
         let id = viewer.recording(|r| r.content_id()).unwrap();
-        let path = Sidecar::adjacent(&capture);
+        let path = sidecar::beside(&capture);
         let hand = format!(
             "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n[view]\n\
              channels = ['SWDIO']  # alone\nend = \"0.4 s\"\ncolour = \"#d9480f\"\n"
         );
         fs::write(&path, &hand).unwrap();
-        let sidecar = Sidecar::load(path.clone(), true).unwrap().map(Arc::new);
+        let sidecar = Some(Arc::new(Sidecar::load(path.clone()).unwrap().0));
         let mut document = Document::open(
             capture,
             Arc::clone(&viewer),
@@ -2660,7 +2661,7 @@ values = {{ evidence = "17" }}
         };
         add(&mut document, "first");
         add(&mut document, "second");
-        let saved = fs::read_to_string(Sidecar::adjacent(&capture)).unwrap();
+        let saved = fs::read_to_string(sidecar::beside(&capture)).unwrap();
         assert!(saved.contains("\"second\""), "{saved}");
     }
 
@@ -2682,7 +2683,7 @@ values = {{ evidence = "17" }}
         };
         let path = dir.path().join("identify-swd.annotations.toml");
         fs::write(&path, text).unwrap();
-        let sidecar = Sidecar::load(path.clone(), true).unwrap().map(Arc::new);
+        let sidecar = Some(Arc::new(Sidecar::load(path.clone()).unwrap().0));
         let ctx = egui::Context::default();
         let opener = {
             let source = source.clone();
@@ -2894,7 +2895,7 @@ values = {{ evidence = "17" }}
         let ctx = egui::Context::default();
         let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
         let id = viewer.recording(|r| r.content_id()).unwrap();
-        let path = Sidecar::adjacent(&capture);
+        let path = sidecar::beside(&capture);
         let hand = format!(
             r#"format = "tickwave-annotations/1"
 recording_id = "{id}"
@@ -2911,7 +2912,7 @@ end = 376700000
 "#
         );
         fs::write(&path, &hand).unwrap();
-        let sidecar = Sidecar::load(path.clone(), true).unwrap().map(Arc::new);
+        let sidecar = Some(Arc::new(Sidecar::load(path.clone()).unwrap().0));
         let mut document =
             Document::open(capture, viewer, sidecar, Vec::new(), None, placed(true)).unwrap();
         let words = "annotation 1: no channel \"NOPE\"\nannotation 2: ends before it starts";
@@ -3092,7 +3093,7 @@ end = 376700000
                     .contains(&format!("[view]\nchannels = [\"{shown}\"]"))
             );
         }
-        assert!(!Sidecar::adjacent(&capture).exists());
+        assert!(!sidecar::beside(&capture).exists());
 
         insert(&mut document, "third");
         document.discard(&ctx);
@@ -3231,7 +3232,7 @@ end = 376700000
              [[annotation]]\nid = \"all\"\nstart = 2000\nend = 3000\n"
         );
         let sidecar = Arc::new(Sidecar {
-            path: Sidecar::adjacent(&capture),
+            path: sidecar::beside(&capture),
             hand,
             files: Vec::new(),
         });
@@ -3350,9 +3351,9 @@ end = 376700000
             "{{\"format\":\"tickwave-annotations/1\",\"source\":\"gen\",\"recording_id\":\"{id}\"}}\n\
              {{\"id\":\"read\",\"start\":5000,\"end\":6000,\"channels\":[\"SWCLK\"]}}\n"
         );
-        fs::write(Sidecar::adjacent(&capture), [&head, own, alias].concat()).unwrap();
+        fs::write(sidecar::beside(&capture), [&head, own, alias].concat()).unwrap();
         fs::write(dir.path().join("capture.gen.jsonl"), generated).unwrap();
-        let sidecar = Sidecar::load(Sidecar::adjacent(&capture), true).unwrap();
+        let sidecar = Some(Sidecar::load(sidecar::beside(&capture)).unwrap().0);
         let mut document = Document::open(
             capture,
             viewer,

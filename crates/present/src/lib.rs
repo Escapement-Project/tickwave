@@ -13,6 +13,8 @@
 //!   the forward pass, the window chains a view derives, the sidecar's aliases of decoded items,
 //!   a persistence view's walk over a span, and a reader's changes. The host runs it on a thread
 //!   or in a worker of its own.
+//! - `pass`: a recipe's analyses run over a recording once, each item handed on as it closes, as
+//!   `tickwave decode` writes them.
 //! - Layout: the lanes a track lays its items on (`Lanes`), and the stretches of a wire a decode
 //!   paints by who drives them (`driver_paint`).
 //! - `selected`: the side panel's Selected tab, as text.
@@ -32,6 +34,7 @@ mod density;
 pub mod find;
 mod index;
 mod layout;
+pub mod pass;
 mod rank;
 pub mod selected;
 mod text;

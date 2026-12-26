@@ -1,21 +1,15 @@
 //! `tickwave decode`: a recipe's analyses run over a recording from its start, each item written
 //! out as it closes.
 
-use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry, Stop};
-use escapement_tickwave_decode::{
-    AnalysisId, Host, HostOptions, Id, Item, KindId, LabelPiece, LinkTo, Measure, Ref, Schema,
-    Status, Tick, Value, citation,
-};
-use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_decode::{HostOptions, Item, Ref, Status, Tick, Value, citation};
 use escapement_tickwave_format::times::{Time, ticks};
-use escapement_tickwave_present::Lines;
-use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_present::pass::{self, Asking, Closed, Faults, Left, Pass, Run};
 use escapement_tickwave_view::readouts::format_count;
 use escapement_tickwave_view::{Cache, Recording};
 use serde::Serialize;
@@ -134,243 +128,74 @@ fn open(path: &Path, file: Data) -> Result<Arc<Recording>> {
         .with_context(|| format!("reading {}", path.display()))
 }
 
-/// An analysis as the pass reads it.
-struct Run {
-    id: AnalysisId,
-    name: String,
-    schema: Schema,
-    map: Mapping,
-    /// The analysis it reads, by name, and its schema.
-    upstream: Option<(String, Schema)>,
-    /// Each kind's measure and the channel it reads, by kind.
-    measures: Vec<Option<(Measure, usize, String)>>,
-    /// Whether each kind is written out, by kind.
-    written: Vec<bool>,
-    /// Items written out, by kind.
-    counts: Vec<u64>,
-    /// The kinds a label reads a field of through a link, and their items once closed.
-    targets: Vec<KindId>,
-    closed: BTreeMap<Id, Item>,
-    /// The channels it reads off the wire, and what its settings are set to.
-    channels: Vec<String>,
-    settings: String,
-    /// The kinds the analysis is run for: those with text where it has any, else all but its
-    /// summaries. Whether any item of theirs came, asked for or not.
-    sought: Vec<bool>,
-    found: bool,
-}
-
-impl Run {
-    /// Whether `item` is one of those asked for, which it then counts.
-    fn takes(&mut self, asking: &Asking<'_>, item: &Item) -> bool {
-        let k = usize::from(item.id.kind.0);
-        let is = |kinds: &[bool]| kinds.get(k).copied().unwrap_or(false);
-        self.found |= is(&self.sought);
-        let takes = is(&self.written) && asking.meets(self, item);
-        if takes {
-            self.counts[k] += 1;
-        }
-        takes
-    }
-
-    /// How many items of the kind `name` it counted.
-    fn count(&self, name: &str) -> Option<u64> {
-        let k = usize::from(self.schema.kind_id(name)?.0);
-        self.written[k].then_some(self.counts[k])
-    }
-
-    /// Whether it read addresses, and none of them was answered.
-    fn unanswered(&self) -> bool {
-        (self.count("address")).is_some_and(|n| n > 0 && self.count("no-answer") == Some(n))
-    }
-
-    /// Why its channels or settings may be wrong: it found nothing it was run for where there are
-    /// edges, or many of the bytes it counted have framing errors. An I2C bus on which nobody answers
-    /// was read as it should be.
-    fn doubt(&self, host: &Host) -> Option<String> {
-        let edges = host.edges_taken(self.id);
-        let found = match (self.count("byte"), self.count("framing")) {
-            _ if !self.written.contains(&true) || self.channels.is_empty() || edges == 0 => {
-                return None;
-            }
-            _ if !self.found && self.unanswered() => return None,
-            _ if !self.found => {
-                let s = if edges == 1 { "" } else { "s" };
-                let edges = format_count(edges as i64);
-                let on = self.channels.join(" and ");
-                let text = Lines::of(&self.schema);
-                let text = text.iter().filter_map(|l| self.schema.kind(l.kind()));
-                let what = match &text.map(|k| k.name.as_ref()).collect::<Vec<&str>>()[..] {
-                    [] => "nothing".into(),
-                    kinds => format!("no {}", kinds.join(" or ")),
-                };
-                format!("found {what} in the {edges} edge{s} it read of {on}")
-            }
-            (Some(bytes), Some(wrong)) if wrong > 0 && wrong >= bytes.div_ceil(MISFRAMED) => {
-                let [bytes, wrong] = [bytes, wrong].map(|n| format_count(n as i64));
-                format!("{wrong} of the {bytes} bytes it found have a framing error")
-            }
-            _ => return None,
-        };
-        let s = if self.channels.len() == 1 { "" } else { "s" };
-        Some(format!(
-            "{}: {found}. Check the channel{s} and the settings: {}",
-            self.name, self.settings
-        ))
-    }
-}
-
-/// One byte in this many with a framing error says the settings may be wrong. It isn't half of them,
-/// since a line read at another rate than its own still gives many bytes that frame by chance.
-const MISFRAMED: u64 = 4;
-
-/// The kinds `schema`'s labels read a field of through a link.
-fn label_targets(schema: &Schema) -> Vec<KindId> {
-    let mut out = vec![];
-    for k in &schema.kinds {
-        for l in &k.labels {
-            for p in &l.0 {
-                let LabelPiece::Linked { link, .. } = p else {
-                    continue;
-                };
-                let to = k.links.get(usize::from(link.0)).map(|l| &l.to[..]);
-                if let Some([LinkTo::Own(n)]) = to
-                    && let Some(t) = schema.kind_id(n)
-                    && !out.contains(&t)
-                {
-                    out.push(t);
-                }
-            }
-        }
-    }
-    out
-}
-
-/// The items a decoder left open where its input ended, which the host closed there.
-#[derive(Serialize)]
-struct Left {
-    analysis: String,
-    count: u64,
-    /// The first of them, as many as the host names.
-    items: Vec<LeftItem>,
-    #[serde(skip)]
-    first: String,
-}
-
-#[derive(Serialize)]
-struct LeftItem {
-    citation: String,
-    at: i64,
-}
-
-impl Left {
-    fn of(host: &Host, run: &Run, timebase: Ratio) -> Option<Self> {
-        let (named, count) = host.left_open(run.id);
-        let first = named.first()?;
-        let items = named.iter().map(|l| LeftItem {
-            citation: host.id_text(run.id, &l.id),
-            at: run.map.axis_saturating(l.at),
-        });
-        Some(Self {
-            analysis: run.name.clone(),
-            count,
-            items: items.collect(),
-            first: recipe::place(first.at, &run.map, timebase),
-        })
-    }
-}
-
-impl std::fmt::Display for Left {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (what, was) = match self.count {
-            1 => ("1 item".to_owned(), "it was closed there:"),
-            n => (
-                format!("{} items", format_count(n as i64)),
-                "they were closed there: the first is",
-            ),
-        };
-        let citation = self.items.first().map_or("?", |i| &i.citation);
-        write!(
-            f,
-            "{} left {what} open where its input ended, so {was} {citation}, at {}",
-            self.analysis, self.first
-        )
-    }
-}
-
-/// What a decoder did that it shouldn't, over a pass.
-#[derive(Default)]
-struct Faults {
-    /// Those that broke a rule, so that items asked for are missing.
-    stops: Vec<Stop>,
-    left: Vec<Left>,
-    /// Why an analysis's channels or settings may be wrong. No fault of its decoder.
-    doubts: Vec<String>,
-}
-
 /// A line of `--json` that is no item's, told by its one key.
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum FaultLine<'a> {
     Stopped(&'a Stop),
-    LeftOpen(&'a Left),
+    LeftOpen {
+        analysis: &'a str,
+        count: u64,
+        items: Vec<LeftLine<'a>>,
+    },
 }
 
-impl Faults {
-    fn lines(&self) -> impl Iterator<Item = FaultLine<'_>> {
-        let stopped = self.stops.iter().map(FaultLine::Stopped);
-        self.left.iter().map(FaultLine::LeftOpen).chain(stopped)
+#[derive(Serialize)]
+struct LeftLine<'a> {
+    citation: &'a str,
+    at: i64,
+}
+
+impl<'a> FaultLine<'a> {
+    fn left(left: &'a Left) -> Self {
+        let items = left.items.iter().map(|i| LeftLine {
+            citation: &i.citation,
+            at: i.at,
+        });
+        Self::LeftOpen {
+            analysis: &left.analysis,
+            count: left.count,
+            items: items.collect(),
+        }
     }
+}
 
-    /// Says each of them of the recording at `path`. Fails where a decoder stopped.
-    fn said(&self, path: &Path) -> Result<()> {
-        for left in &self.left {
-            warn!("{}: {left}", path.display());
-        }
-        for doubt in &self.doubts {
-            warn!("{}: {doubt}", path.display());
-        }
-        for stop in &self.stops {
-            eprintln!("{}: {stop}", path.display());
-        }
-        match self.stops.len() {
-            0 => Ok(()),
-            1 => bail!("1 decoder stopped"),
-            n => bail!("{n} decoders stopped"),
-        }
+/// Says each of `faults`, of the recording at `path`. Fails where a decoder stopped.
+fn say(faults: &Faults, path: &Path) -> Result<()> {
+    for left in &faults.left {
+        warn!("{}: {left}", path.display());
+    }
+    for doubt in &faults.doubts {
+        warn!("{}: {doubt}", path.display());
+    }
+    for stop in &faults.stops {
+        eprintln!("{}: {stop}", path.display());
+    }
+    match faults.stops.len() {
+        0 => Ok(()),
+        1 => bail!("1 decoder stopped"),
+        n => bail!("{n} decoders stopped"),
     }
 }
 
-/// The closed items that labels read, by analysis.
-type Closed = BTreeMap<String, BTreeMap<Id, Item>>;
-
-/// What a pass does with the items handed over.
-enum Pass {
-    /// Keeps the closed items of the kinds labels read through links, and writes nothing.
-    Linked,
-    /// Writes or counts the items asked for, their labels reading the items of `closed`, by
-    /// analysis.
-    Write(Closed),
-}
-
-/// The span, the times asked for and the items asked for, which every pass takes alike.
-struct Asking<'a> {
-    from: Option<i64>,
-    to: Option<i64>,
-    json: bool,
-    wanted: &'a BTreeMap<String, Vec<String>>,
-}
-
-impl Asking<'_> {
-    /// Whether `item` of `run` meets the span asked for.
-    fn meets(&self, run: &Run, item: &Item) -> bool {
-        let start = run.map.axis_saturating(item.start);
-        let end = run.map.axis_saturating(item.end.unwrap_or(item.start));
-        self.to.is_none_or(|t| start < t)
-            && self
-                .from
-                .is_none_or(|f| f < end.max(start.saturating_add(1)))
-    }
+/// `pass::run` under a bar that says `what` it does.
+fn run_pass(
+    what: &'static str,
+    registry: &Registry,
+    rec: &Arc<Recording>,
+    recipe: &Recipe,
+    asking: &Asking<'_>,
+    mode: Pass,
+    each: &mut dyn FnMut(&Run, &Item) -> Result<()>,
+) -> Result<(Vec<Run>, Faults)> {
+    let bar = bar(what, rec);
+    let _entered = bar.enter();
+    let length = rec.length().max(1);
+    let mut reached = |at: i64| {
+        bar.pb_set_position(at.clamp(0, length) as u64);
+        Ok(())
+    };
+    pass::run(registry, rec, recipe, asking, mode, each, &mut reached)
 }
 
 /// Runs `recipe`'s analyses over `rec`, the recording at `path`, through `registry`,
@@ -382,7 +207,7 @@ pub fn decode(
     registry: &Registry,
     path: &Path,
     rec: Arc<Recording>,
-    mut recipe: Recipe,
+    recipe: Recipe,
     asked: &Asked,
     out: &mut dyn Write,
 ) -> Result<()> {
@@ -404,36 +229,18 @@ pub fn decode(
     {
         bail!("--from {f} is not before --to {t}, in ticks");
     }
-    let wanted = wanted_kinds(registry, &recipe, &asked.kinds)?;
-    // Only what the asked kinds need: their analyses and those they read, near or far.
-    let mut needed: Vec<&str> = wanted.keys().map(String::as_str).collect();
-    let mut k = 0;
-    while k < needed.len() {
-        let a = recipe.analyses.iter().find(|a| a.id == needed[k]);
-        for (_, input) in a.map_or(&[][..], |a| &a.inputs[..]) {
-            if let recipe::Input::Analysis(up) = input
-                && !needed.contains(&up.as_str())
-            {
-                needed.push(up);
-            }
-        }
-        k += 1;
-    }
-    let unneeded: Vec<String> = (recipe.analyses.iter())
-        .filter(|a| !needed.contains(&a.id.as_str()))
-        .map(|a| a.id.clone())
-        .collect();
-    for id in unneeded {
-        recipe = recipe.without(&id);
-    }
+    let wanted = pass::wanted_kinds(registry, &recipe, &asked.kinds)
+        .map_err(|k| anyhow!("--kinds {k}: no analysis of the recipe has that kind"))?;
+    let recipe = pass::needed(&recipe, &wanted);
     let asking = Asking {
         from,
         to,
-        json: asked.json,
         wanted: &wanted,
     };
-    let closed = if (asked.json || asked.list) && reads_links(registry, &recipe, &wanted) {
-        let (runs, _) = pass(registry, &rec, &recipe, &asking, Pass::Linked, out)?;
+    let closed = if (asked.json || asked.list) && pass::reads_links(registry, &recipe, &wanted) {
+        let (what, mode) = ("linked items", Pass::Linked);
+        let each = &mut |_: &Run, _: &Item| Ok(());
+        let (runs, _) = run_pass(what, registry, &rec, &recipe, &asking, mode, each)?;
         runs.into_iter().map(|r| (r.name, r.closed)).collect()
     } else {
         Closed::new()
@@ -442,11 +249,19 @@ pub fn decode(
         let (runs, faults) = list::write(registry, &rec, &recipe, &asking, &closed, out)?;
         out.flush()?;
         write_counts(&runs, &mut std::io::stderr().lock())?;
-        return faults.said(path);
+        return say(&faults, path);
     }
-    let (runs, faults) = pass(registry, &rec, &recipe, &asking, Pass::Write(closed), out)?;
+    let never = AtomicBool::new(false);
+    let mut text = vec![];
+    let mut each = |run: &Run, item: &Item| match asked.json {
+        true => write_line(out, &mut text, run, &rec, item, &never),
+        false => Ok(()),
+    };
+    let (what, mode) = ("decode", Pass::Write(closed));
+    let (runs, faults) = run_pass(what, registry, &rec, &recipe, &asking, mode, &mut each)?;
     if asked.json {
-        for line in faults.lines() {
+        let left = faults.left.iter().map(FaultLine::left);
+        for line in left.chain(faults.stops.iter().map(FaultLine::Stopped)) {
             serde_json::to_writer(&mut *out, &line)?;
             out.write_all(b"\n")?;
         }
@@ -454,7 +269,7 @@ pub fn decode(
         write_counts(&runs, out)?;
     }
     out.flush()?;
-    faults.said(path)
+    say(&faults, path)
 }
 
 /// How many items of each kind asked for `runs` had, a line each.
@@ -470,164 +285,6 @@ fn write_counts(runs: &[Run], out: &mut dyn Write) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Whether a label of a kind `wanted` names reads a field of an item it links to.
-fn reads_links(
-    registry: &Registry,
-    recipe: &Recipe,
-    wanted: &BTreeMap<String, Vec<String>>,
-) -> bool {
-    (recipe.analyses.iter()).any(|a| {
-        let (Some(kinds), Some(e)) = (wanted.get(&a.id), registry.find(&a.decoder, a.version))
-        else {
-            return false;
-        };
-        let schema = &e.definition().schema;
-        (schema.kinds.iter().enumerate()).any(|(k, kind)| {
-            let id = KindId(u16::try_from(k).unwrap_or(u16::MAX));
-            (kinds.is_empty() || kinds.iter().any(|n| *n == kind.name)) && schema.reads_links(id)
-        })
-    })
-}
-
-/// `recipe`'s analyses bound to `rec`, each with what to write of it: its items of the kinds asked
-/// for or, to `collect`, of those labels read. The items `closed` holds of an analysis go to it.
-fn bind(
-    registry: &Registry,
-    rec: &Arc<Recording>,
-    recipe: &Recipe,
-    asking: &Asking<'_>,
-    collect: bool,
-    closed: &mut Closed,
-) -> Result<(recipe::Binding, Vec<Run>)> {
-    let mut bound = recipe.bind(registry, rec, &[], HostOptions::default())?;
-    let host = &mut bound.host;
-    let mut runs: Vec<Run> = vec![];
-    for b in &bound.analyses {
-        let name = host.name(b.id).to_owned();
-        let schema = host.definition(b.id).schema.clone();
-        let upstream = host.bound(b.id).map(|up| {
-            let up = up.analysis;
-            (host.name(up).to_owned(), host.definition(up).schema.clone())
-        });
-        let analysis = recipe.analyses.iter().find(|a| a.id == name);
-        // A stacked analysis's measure reads its chain's wire.
-        let measures = (schema.kinds.iter())
-            .map(|kind| {
-                let m = kind.measure.as_ref()?;
-                let c = recipe.chain_channel(&analysis?.id, &m.port)?;
-                Some((m.what, rec.channel(c)?, c.to_owned()))
-            })
-            .collect();
-        let wants = asking.wanted.get(&name);
-        let written: Vec<bool> = (schema.kinds.iter())
-            .map(|k| wants.is_some_and(|w| w.is_empty() || w.iter().any(|n| *n == k.name)))
-            .collect();
-        let targets = label_targets(&schema);
-        let lines = Lines::of(&schema);
-        let sought = schema.kinds.iter().enumerate().map(|(k, kind)| {
-            let id = KindId(u16::try_from(k).unwrap_or(u16::MAX));
-            match lines.is_empty() {
-                true => !kind.summary,
-                false => lines.iter().any(|l| l.kind() == id),
-            }
-        });
-        let sought = sought.collect();
-        let inputs = analysis.map_or(&[][..], |a| &a.inputs[..]);
-        let channels = inputs.iter().filter_map(|(_, input)| match input {
-            recipe::Input::Channel(c) => Some(c.clone()),
-            _ => None,
-        });
-        // The first pass needs only the items labels read; the second, those it writes.
-        let handed = written.contains(&true) && (!collect || !targets.is_empty());
-        if handed {
-            host.hand_over(b.id);
-        }
-        runs.push(Run {
-            id: b.id,
-            counts: vec![0; schema.kinds.len()],
-            targets,
-            sought,
-            found: false,
-            channels: channels.collect(),
-            settings: analysis.map_or(String::new(), |a| {
-                crate::decoders::set(host.definition(b.id), a)
-            }),
-            closed: closed.remove(&name).unwrap_or_default(),
-            name,
-            schema,
-            map: b.map,
-            upstream,
-            measures,
-            written,
-        });
-    }
-    Ok((bound, runs))
-}
-
-/// One pass of `recipe`'s analyses over `rec`, from its start until every item asked for that
-/// starts before `--to` has closed, doing with each item handed over what `mode` says; and what its
-/// decoders did that they shouldn't.
-fn pass(
-    registry: &Registry,
-    rec: &Arc<Recording>,
-    recipe: &Recipe,
-    asking: &Asking<'_>,
-    mode: Pass,
-    out: &mut dyn Write,
-) -> Result<(Vec<Run>, Faults)> {
-    let (collect, mut closed) = match mode {
-        Pass::Linked => (true, Closed::new()),
-        Pass::Write(closed) => (false, closed),
-    };
-    let (mut bound, mut runs) = bind(registry, rec, recipe, asking, collect, &mut closed)?;
-    let host = &mut bound.host;
-    let span = bar(if collect { "linked items" } else { "decode" }, rec);
-    let length = rec.length().max(1);
-    let entered = span.enter();
-    let roots: Vec<usize> = (0..runs.len())
-        .filter(|&k| host.bound(runs[k].id).is_none())
-        .collect();
-    let never = AtomicBool::new(false);
-    let (mut steps, mut text) = (0u64, vec![]);
-    let to = asking.to;
-    loop {
-        let more = host.step()?;
-        for run in &mut runs {
-            for item in host.handed(run.id) {
-                if collect {
-                    if run.targets.contains(&item.id.kind) {
-                        run.closed.insert(item.id, item);
-                    }
-                    continue;
-                }
-                if run.takes(asking, &item) && asking.json {
-                    write_line(out, &mut text, run, rec, &item, &never)?;
-                }
-            }
-        }
-        if !more {
-            break;
-        }
-        let writing = || runs.iter().filter(|r| r.written.contains(&true));
-        if let Some(t) = to
-            && writing().all(|r| past(host, r, t) || host.over(r.id))
-        {
-            break;
-        }
-        steps += 1;
-        if steps.is_multiple_of(STEPS_A_BAR) {
-            let reached = (roots.iter())
-                .map(|&k| runs[k].map.axis_saturating(host.consumed(runs[k].id)))
-                .min()
-                .unwrap_or(0);
-            span.pb_set_position(reached.clamp(0, length) as u64);
-        }
-    }
-    drop(entered);
-    let faults = faults_of(&bound, &runs, rec, to);
-    Ok((runs, faults))
-}
-
 /// The bar of a pass over `rec`, which says `what` it does.
 fn bar(what: &'static str, rec: &Recording) -> tracing::Span {
     let span = info_span!("pass", what);
@@ -639,81 +296,6 @@ fn bar(what: &'static str, rec: &Recording) -> tracing::Span {
     );
     span.pb_set_length(rec.length().max(1) as u64);
     span
-}
-
-/// What the decoders of `bound`, whose analyses are `runs`, did that they shouldn't, where items
-/// were asked for up to `to`.
-fn faults_of(bound: &recipe::Binding, runs: &[Run], rec: &Recording, to: Option<i64>) -> Faults {
-    // A stop is no matter to an analysis that had given every item asked of it by then.
-    let short = |a| {
-        let run = runs.iter().find(|r| r.id == a);
-        run.is_some_and(|r| {
-            r.written.contains(&true) && to.is_none_or(|t| !past(&bound.host, r, t))
-        })
-    };
-    let host = &bound.host;
-    let stops = bound.stops(rec.timebase(), short);
-    let stopped = |r: &Run| stops.iter().any(|s| s.analysis == r.name);
-    Faults {
-        doubts: (runs.iter())
-            .filter(|r| !stopped(r))
-            .filter_map(|r| r.doubt(host))
-            .collect(),
-        left: (runs.iter())
-            .filter_map(|r| Left::of(host, r, rec.timebase()))
-            .collect(),
-        stops,
-    }
-}
-
-/// Whether analysis `r` has handed over every item that starts before axis tick `to`: it has
-/// finished, or promised to start nothing more before it and holds nothing open from before it.
-fn past(host: &Host, r: &Run, to: i64) -> bool {
-    let t = r.map.first_at(to);
-    host.finished(r.id).is_some()
-        || (host.start_frontier(r.id) >= t
-            && (host.store(r.id).earliest_open()).is_none_or(|s| s >= t))
-}
-
-/// The kinds `kinds` names, by the id of the recipe's analysis that has them: none for every
-/// kind of it. Every analysis's every kind where `kinds` is empty.
-fn wanted_kinds(
-    registry: &Registry,
-    recipe: &Recipe,
-    kinds: &[String],
-) -> Result<BTreeMap<String, Vec<String>>> {
-    let mut wanted: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    if kinds.is_empty() {
-        for a in &recipe.analyses {
-            wanted.insert(a.id.clone(), vec![]);
-        }
-        return Ok(wanted);
-    }
-    for asked in kinds {
-        let (analysis, kind) = match asked.split_once('/') {
-            Some((a, k)) => (Some(a), k),
-            None => (None, asked.as_str()),
-        };
-        let mut found = false;
-        for a in &recipe.analyses {
-            if analysis.is_some_and(|n| n != a.id) {
-                continue;
-            }
-            let has = (registry.find(&a.decoder, a.version))
-                .is_some_and(|e| e.definition().schema.kind_id(kind).is_some());
-            if has {
-                found = true;
-                wanted
-                    .entry(a.id.clone())
-                    .or_default()
-                    .push(kind.to_owned());
-            }
-        }
-        if !found {
-            bail!("--kinds {asked}: no analysis of the recipe has that kind");
-        }
-    }
-    Ok(wanted)
 }
 
 /// Writes `item` as a JSON line, whole, so a closed pipe comes back as the write's own error.
@@ -923,7 +505,8 @@ pub(crate) mod tests {
     use escapement_tickwave_decode::recipe::Entry;
     use escapement_tickwave_decode::{
         Bound, Cut, Definition, Factory, FieldId, FieldType, Id, KindDecl, KindId, Label, LinkDecl,
-        LinkId, LinkTo, Notation, Out, Refusal, State, Stop, Val, Wire, WireDecoder, field, name,
+        LinkId, LinkTo, Measure, Notation, Out, Refusal, Schema, State, Stop, Val, Wire,
+        WireDecoder, field, name,
     };
     use escapement_tickwave_format::header::{
         Declaration, DeclaredChannel, DeclaredKind, Kept, Shaping, SourceFormat, SourceHeader,
