@@ -356,7 +356,7 @@ pub fn overlaid_in(
     let viewer = Viewer::open_bytes(&h.ctx, open, ViewerOptions::default(), sidecar).unwrap();
     let host = h.state_mut();
     host.viewer = Some(viewer);
-    (host.trace, host.flag, host.include_zero) = (None, None, false);
+    (host.trace, host.flags, host.include_zero) = (None, vec![], false);
     host.lanes = lanes.to_vec();
     host.traces = traces.iter().copied().map(TraceState::new).collect();
     wait(&mut h);
@@ -571,7 +571,8 @@ pub struct Host {
     /// None for a graph of lanes alone.
     pub trace: Option<usize>,
     pub traces: Vec<TraceState>,
-    pub flag: Option<usize>,
+    /// The channels that mark the traces' samples.
+    pub flags: Vec<crate::Flag<'static>>,
     pub lanes: Vec<usize>,
     pub include_zero: bool,
     pub extras: Extras,
@@ -596,8 +597,6 @@ pub struct Host {
     pub decoded: Vec<PaintSet>,
     /// Whether the probe reads; on, as a graph's is by default.
     pub probe: bool,
-    /// The probe's word for flagged samples.
-    pub flag_word: Option<&'static str>,
     pub cursors: Option<crate::Cursors>,
     /// The plain wheel zooms only after a press in the graph (`Graph::wheel_after_press`).
     pub wheel_after_press: bool,
@@ -678,7 +677,11 @@ pub fn harness_sized(
         palette: palette(),
         trace: Some(I),
         traces: Vec::new(),
-        flag: Some(UNDER),
+        flags: vec![crate::Flag {
+            trace: I,
+            channel: UNDER,
+            word: None,
+        }],
         lanes: LANES.to_vec(),
         include_zero: true,
         extras: Extras::default(),
@@ -694,7 +697,6 @@ pub fn harness_sized(
         decoded: Default::default(),
         lit: None,
         probe: true,
-        flag_word: None,
         cursors: None,
         wheel_after_press: false,
         scroll_left: Vec2::ZERO,
@@ -745,7 +747,7 @@ pub fn harness_sized(
                 None => Graph::lanes_only(viewer, &mut host.state, &host.palette),
             };
             let mut graph = graph
-                .flag(host.flag)
+                .flags(&host.flags)
                 .lanes(&host.lanes)
                 .include_zero(host.include_zero)
                 .extras(host.extras)
@@ -761,9 +763,6 @@ pub fn harness_sized(
             graph = graph.press(host.press.take());
             if host.wheel_after_press {
                 graph = graph.wheel_after_press(true);
-            }
-            if let Some(word) = host.flag_word {
-                graph = graph.flag_word(word);
             }
             if let Some(cursors) = &mut host.cursors {
                 graph = graph.cursors(cursors);

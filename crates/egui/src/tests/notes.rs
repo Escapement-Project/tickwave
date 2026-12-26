@@ -346,6 +346,33 @@ label = "s{k}"
     assert!(texts(&h).iter().any(|(t, _)| t == crate::notes::LEFT_OUT));
 }
 
+/// The count stands whole in a names column with no room for its words: cut off, its first digits
+/// would be missing.
+#[test]
+fn a_count_of_notes_is_never_cut_off() {
+    for (left_out, wide, narrow) in [(690, "690 more", "+690"), (12_000, "12,000 more", "+12k")] {
+        let spans: String = (0..left_out + 3)
+            .map(|k| format!("[[annotation]]\nid = \"s{k}\"\nstart = 4500000\nend = 5500000\n"))
+            .collect();
+        let mut h = annotated(&fixture(), &spans, 4 * SECOND..6 * SECOND);
+        assert_eq!(brackets(&h).len(), 3);
+        let says = |h: &Harness<'_, Host>, words: &str| {
+            let gutter = drawn(h).layout.gutter;
+            let all = texts(h);
+            let (_, at) = all.iter().find(|(t, _)| t == words).expect(words);
+            assert!(
+                gutter.contains_rect(*at),
+                "{words:?} at {at:?} in {gutter:?}"
+            );
+        };
+        says(&h, wide);
+        // Digital lanes alone, of short names: the names column is no wider than those.
+        (h.state_mut().trace, h.state_mut().flags) = (None, vec![]);
+        h.run_steps(3);
+        says(&h, narrow);
+    }
+}
+
 /// Until an answer says whether anything the lane could take lies on the channels shown, the
 /// lane says none of the host's words.
 #[test]

@@ -105,7 +105,7 @@ fn merged_shown(body: &str) -> Harness<'static, Host> {
     .unwrap();
     let host = h.state_mut();
     host.viewer = Some(v);
-    (host.trace, host.flag, host.include_zero) = (None, None, false);
+    (host.trace, host.flags, host.include_zero) = (None, vec![], false);
     (host.lanes, host.traces) = (vec![0, 2], vec![TraceState::new(1)]);
     host.persistence = Some("t");
     h
