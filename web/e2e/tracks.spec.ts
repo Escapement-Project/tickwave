@@ -145,7 +145,8 @@ test("a decoded view lays its tracks out from its first frame, and its height ho
 
 test("panned by half a window at a time, each of cJTAG's frames keeps the lane it took while it stays in view", async ({ page }) => {
   // Each item's lanes, answer after answer, as the decode worker gives them to the tracks: its
-  // replies to a window and the answers it pushes.
+  // replies to a window and the answers it pushes. One as it was in the answer before is a number
+  // there, its lane among the rest.
   await page.addInitScript(() => {
     const laid: Record<string, { lanes: number[]; second: boolean }> = {};
     (window as unknown as { laid: typeof laid }).laid = laid;
@@ -155,12 +156,12 @@ test("panned by half a window at a time, each of cJTAG's frames keeps the lane i
         super(url, options);
         if (!String(url).includes("decode")) return;
         this.addEventListener("message", (e: MessageEvent) => {
-          const answer: unknown = e.data?.push === "window" ? e.data.lanes : e.data?.value;
+          const answer: unknown = e.data?.lanes;
           if (!Array.isArray(answer)) return;
-          for (const l of answer as { analysis?: number; deriving?: boolean; items?: { key: unknown; lane: number | null; row: number }[] }[]) {
+          for (const l of answer as { analysis?: number; deriving?: boolean; items?: ({ key: unknown; lane: number | null; row: number } | number)[] }[]) {
             if (l?.deriving === undefined) continue;
             for (const i of l.items ?? []) {
-              if (i.lane === null) continue;
+              if (typeof i === "number" || i.lane === null) continue;
               const at = (laid[`${l.analysis} ${JSON.stringify(i.key)}`] ??= { lanes: [], second: false });
               if (at.lanes.at(-1) !== i.lane) at.lanes.push(i.lane);
               at.second ||= i.lane > i.row;
@@ -753,3 +754,73 @@ test("quick pans ask the decode worker for each pan's window at once: it drops t
   for (const a of asks.slice(0, -1)) expect(["answered", "AbortError"]).toContain(replyTo(a).reply);
   expect(replyTo(asks.at(-1)!).reply).toBe("answered");
 });
+
+/** The canvas as it is drawn, as a picture's address. */
+const picture = (view: Locator) => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.toDataURL());
+
+/** Pans `view` `steps` wheel events of `dx` px, one a frame. */
+const pan = (view: Locator, steps: number, dx: number) =>
+  view.evaluate(
+    async (v, [steps, dx]) => {
+      const c = v.shadowRoot!.querySelector("canvas")!;
+      const { x, y, width } = c.getBoundingClientRect();
+      for (let k = 0; k < steps; k++) {
+        c.dispatchEvent(new WheelEvent("wheel", { deltaX: dx, clientX: x + width / 2, clientY: y + 20, bubbles: true, cancelable: true, composed: true }));
+        await new Promise(requestAnimationFrame);
+      }
+    },
+    [steps, dx] as const,
+  );
+
+for (const [decode, src] of [
+  ["held by a record", LONG],
+  ["still running", "fixtures/swd-long.bundle.tickwave"],
+] as const) {
+  test(`where a pan stops, with a zoom in the middle of it, the tracks draw what a view opened there draws: the decode ${decode}`, async ({ page, context }) => {
+    // Each worker slice ends after a turn, so a pass outlasts the pan and its windows are pushed
+    // again as it goes.
+    await page.route("**/tickwave-decode-worker.js", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: `let elapsed = 0; performance.now = () => (elapsed += 10);\n${await response.text()}` });
+    });
+    await page.addInitScript(() => {
+      const crossed = ((window as unknown as { crossed: { whole: number; held: number } }).crossed = { whole: 0, held: 0 });
+      const handler = Object.getOwnPropertyDescriptor(Worker.prototype, "onmessage")!;
+      Object.defineProperty(Worker.prototype, "onmessage", {
+        ...handler,
+        set(this: Worker, f: (e: MessageEvent) => void) {
+          handler.set!.call(this, (e: MessageEvent<{ lanes?: { items?: unknown[] }[] }>) => {
+            for (const i of e.data.lanes?.flatMap((l) => l.items ?? []) ?? []) crossed[typeof i === "number" ? "held" : "whole"]++;
+            f(e);
+          });
+        },
+      });
+    });
+    const failed: string[] = [];
+    page.on("pageerror", (e) => failed.push(e.message));
+    const view = await open(page, `src=${src}&window=24000000%2024600000`);
+    const opened = await context.newPage();
+    const other = await open(opened, `src=${src}`);
+    const window = () => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
+    const crossed = () => page.evaluate(() => ({ ...(window as unknown as { crossed: { whole: number; held: number } }).crossed }));
+    await settled(view);
+    const before = await crossed();
+    for (const [steps, dx, key] of [
+      [20, 7, null],
+      [9, -13, "+"],
+      [20, 7, "-"],
+      [30, -7, null],
+    ] as const) {
+      await pan(view, steps, dx);
+      if (key) await view.locator(".plot").press(key);
+      await settled(view);
+      const at = await window();
+      await other.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), at);
+      await settled(other);
+      await expect.poll(async () => (await picture(view)) === (await picture(other)), { message: JSON.stringify(at), timeout: 20_000 }).toBe(true);
+    }
+    const after = await crossed();
+    expect(after.held - before.held, "items the page held").toBeGreaterThan(10 * (after.whole - before.whole));
+    expect(failed).toEqual([]);
+  });
+}

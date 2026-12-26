@@ -34,6 +34,10 @@ export interface ItemKey {
   readonly disc: number;
 }
 
+/** The order an answer's items come in: under 0 where `a` comes before `b`, 0 where they name the
+ * same item. */
+export const byKey = (a: ItemKey, b: ItemKey): number => a.anchor - b.anchor || a.kind - b.kind || a.disc - b.disc;
+
 /** A persistence view's grid as the page lays it out: the window in ticks from the occurrence, its
  * columns, and each row's top and height in device px with each trace's value range, the rows in
  * the order a view lays the table's out (a digital trace's own, then one of the rest). */
@@ -266,7 +270,11 @@ export type DecodeRequest =
 
 export type ToDecodeWorker = DecodeRequest | { op: "abort"; id: number };
 
-export type DecodeReply = { id: number; ok: true; value: unknown } | { id: number; ok: false; name: string; message: string };
+export type DecodeReply =
+  | { id: number; ok: true; value: unknown }
+  /** A window's answer. */
+  | { id: number; ok: true; key: string; lanes: PostedLane[] }
+  | { id: number; ok: false; name: string; message: string };
 
 /** What the worker sends unasked, as a bound recording's passes run. */
 export type DecodePush =
@@ -290,7 +298,11 @@ export type DecodePush =
    * grid's pixels shaded, transferred, null for a grid of none; and where it stands. */
   | ({ push: "persisted"; key: string; bitmap: ImageBitmap | null } & PersistState);
 
-export type FromDecodeWorker = DecodeReply | DecodePush;
+/** An analysis's answer as the worker posts it: an item that was in the answer posted before it is
+ * its place there (`posted.ts`). */
+export type PostedLane = Omit<LaneAnswer, "items"> & { readonly items?: readonly (ItemAnswer | number)[] };
+
+export type FromDecodeWorker = DecodeReply | Exclude<DecodePush, { push: "window" }> | { push: "window"; key: string; gen: number; lanes: PostedLane[] };
 
 /** The default for each read's timeout, ms: a read blocks the worker until it ends. */
 export const READ_TIMEOUT = 20_000;

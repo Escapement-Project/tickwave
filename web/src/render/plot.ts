@@ -170,6 +170,8 @@ interface Stretch {
 
 /** Added to a role's name where a decode's paint from a provisional window gives it. */
 const PROVISIONAL = "\u0001provisional";
+/** What `bitPx` is kept by among a font's text widths. */
+const BIT = "\u0001bit";
 
 /** A digital row's fills: each layer's alpha, a column a device pixel from `left`, and the
  * layer's top and depth in device pixels, the band's and each rail's. */
@@ -523,9 +525,9 @@ export class Plot {
   #frame = 0;
   #dpr = 1;
   #settledWaiters: (() => void)[] = [];
-  /** Text widths by font and text. A frame measures in several fonts, so one cache holds them all;
-   * a new palette, which a face or a web font arriving brings, empties it. */
-  #measureCache = new Map<string, number>();
+  /** Text widths by font, then by text. A new palette, which a face or a web font arriving brings,
+   * empties it. */
+  readonly #measured = new Map<string, Map<string, number>>();
 
   constructor(canvas: HTMLCanvasElement, config: PlotConfig, host: PlotHost) {
     this.canvas = canvas;
@@ -635,7 +637,13 @@ export class Plot {
 
   set palette(p: Palette | null) {
     this.#palette = p;
-    this.#measureCache.clear();
+    this.#measured.clear();
+  }
+
+  #measuredIn(font: string): Map<string, number> {
+    let widths = this.#measured.get(font);
+    if (!widths) this.#measured.set(font, (widths = new Map()));
+    return widths;
   }
 
   /** How wide a decoded track's name draws in the names column, CSS px, as much of it as fits. */
@@ -652,8 +660,8 @@ export class Plot {
    * their advance, and 1 px. */
   bitPx(): number {
     const font = this.#font(this.config.labelPx - 1, 400, this.palette?.fontFigures);
-    const key = `${font}\nbit`;
-    let w = this.#measureCache.get(key);
+    const widths = this.#measuredIn(font);
+    let w = widths.get(BIT);
     if (w === undefined) {
       this.#ctx.font = font;
       const ink = (d: string) => {
@@ -661,20 +669,20 @@ export class Plot {
         return m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
       };
       w = Math.max(ink("0"), ink("1")) + 1;
-      this.#measureCache.set(key, w);
+      widths.set(BIT, w);
     }
     return w;
   }
 
   measure(text: string, font: string): number {
-    const key = `${font}\n${text}`;
-    let w = this.#measureCache.get(key);
+    const widths = this.#measuredIn(font);
+    let w = widths.get(text);
     if (w === undefined) {
       // Eliding probes many prefixes of each label: bounded, so a long session does not grow it.
-      if (this.#measureCache.size > 8192) this.#measureCache.clear();
+      if (widths.size > 8192) widths.clear();
       this.#ctx.font = font;
       w = this.#ctx.measureText(text).width;
-      this.#measureCache.set(key, w);
+      widths.set(text, w);
     }
     return w;
   }
