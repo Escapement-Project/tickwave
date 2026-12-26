@@ -682,7 +682,7 @@ test("the search's index holds each doc's sections, as the project defines one",
   const index = (await (await request.get(`${SITE}docs/search.json`)).json()) as { docs: [string, string][]; sections: [number, string, string, string][] };
   const format = index.sections.filter(([d]) => d === index.docs.findIndex(([name]) => name === "Format"));
   // The text before the first heading, under the doc's name; then each h2 and h3 in page order.
-  expect(format.slice(0, 3).map(([, id, heading]) => [id, heading])).toEqual([["", "Format"], ["times", "Times"], ["layout", "Layout"]]);
+  expect(format.slice(0, 3).map(([, id, heading]) => [id, heading])).toEqual([["", "Format"], ["times", "Times"], ["tracks-and-levels", "Tracks and levels"]]);
   expect(format[0][3]).toMatch(/^A tickwave recording holds digital and analog channels/);
   // Plain text, with no doubled spaces.
   for (const [, , , text] of index.sections) expect(text).not.toMatch(/\s{2}/);
