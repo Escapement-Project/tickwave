@@ -818,6 +818,8 @@ impl Track<'_> {
         let p = self.palette;
         let axis = |t: Tick| self.map.axis_saturating(t) as f64;
         let pointer = ui.input(|i| i.pointer.hover_pos());
+        // On what shows of the track, and not on a menu over it.
+        let pointer = pointer.filter(|_| ui.rect_contains_pointer(ui.clip_rect()));
         let least = Least::new(ui);
         let mut laid = present::Lanes::new(lanes.len(), &self.rows);
         let ticks = |i: &Item| (axis(i.start), axis(i.end.unwrap_or(self.settled)));
