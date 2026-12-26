@@ -400,6 +400,24 @@ fn refuses_stored_member_with_bad_crc() {
     assert!(error.to_string().contains("logic-1-1"), "{error}");
 }
 
+/// The archive's directory calls a deflated member stored, while the member's own header has it right.
+/// It unzips to all its samples, and as stored it is short of them.
+#[test]
+fn refuses_a_stored_member_of_two_sizes() {
+    let mut bytes = std::fs::read(testdata("markers-1000.sr")).unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    let file = zip.by_name("analog-1-7-1").unwrap();
+    let entry = file.central_header_start() as usize;
+    let (held, size) = (file.compressed_size(), file.size());
+    drop(file);
+    bytes[entry + 10..entry + 12].fill(0);
+    let error = sigrok::read_bytes(bytes, "x.sr")
+        .err()
+        .expect("accepted a stored member short of its samples");
+    let says = format!("`analog-1-7-1`: {held} bytes are stored, but the archive says {size}");
+    assert!(error.to_string().contains(&says), "{error}");
+}
+
 fn sigrok_cli(args: &[&str]) -> Vec<u8> {
     let out = std::process::Command::new("sigrok-cli")
         .args(args)
