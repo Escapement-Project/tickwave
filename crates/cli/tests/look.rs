@@ -51,7 +51,10 @@ fn dump(dir: &TempDir, channels: &[(&str, bool, Vec<u64>)]) -> String {
 fn reads_as(args: &[&str]) -> Vec<String> {
     let answer = answer(args);
     let read = answer["reads_as"].as_array().unwrap().iter();
-    let specs = read.flat_map(|r| r["decoders"].as_array().unwrap().clone());
+    let specs = read.flat_map(|r| {
+        let others = r["or_recipes"].as_array().unwrap().iter();
+        std::iter::once(&r["recipe"]).chain(others)
+    });
     specs.map(|s| s.as_str().unwrap().to_owned()).collect()
 }
 
@@ -838,18 +841,71 @@ fn every_command_it_gives_runs() {
     assert!(kinds.iter().all(|&n| n >= 5), "{kinds:?}");
 }
 
-/// The answer is whole where its last key is there, and nothing but the answer is written.
+/// Nothing but the answer is written, and it says which version wrote it.
 #[test]
-fn the_json_is_one_object_that_ends_with_its_closing() {
+fn the_json_is_one_object_on_a_line() {
     let text = said(&[ENERGY, "--json"]);
-    assert!(
-        text.starts_with(r#"{"format":"tickwave-answer/1","command":"look","recording":{"#),
-        "{text}"
+    let version = env!("CARGO_PKG_VERSION");
+    let starts = format!(
+        r#"{{"format":"tickwave-answer/1","tickwave":"{version}","command":"look","recording":{{"#
     );
-    assert!(
-        text.ends_with("\"closing\":{}}\n") && text.lines().count() == 1,
-        "{text}"
+    assert!(text.starts_with(&starts), "{text}");
+    assert!(text.ends_with("}\n"), "{text}");
+    assert_eq!(text.lines().count(), 1, "{text}");
+}
+
+/// Each channel says where it's known, of what was asked for, and where not.
+#[test]
+fn a_channel_says_where_it_is_known() {
+    let known = |args: &[&str]| {
+        let answer = answer(args);
+        let of = |c: &Value| {
+            let unknown = ["count", "ticks", "samples", "first"].map(|k| c["unknown"][k].clone());
+            (c["known"].clone(), Value::from(unknown.to_vec()))
+        };
+        answer["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(of)
+            .collect::<Vec<_>>()
+    };
+    let gap = "../../web/fixtures/middle-gap.tickwave";
+    let all = known(&[gap, "A"]);
+    let length = answer(&[gap])["recording"]["length"].clone();
+    assert_eq!(
+        all,
+        [(
+            json!([0, length]),
+            json!([1, 100_000, 0, [[600_000, 700_000]]])
+        )]
     );
+    // Of a window that begins in the gap.
+    let part = known(&[gap, "A", "--window", "650us..800us"]);
+    assert_eq!(
+        part,
+        [(
+            json!([650_000, 800_000]),
+            json!([1, 50_000, 0, [[650_000, 700_000]]])
+        )]
+    );
+    // One that holds nothing else.
+    let none = known(&[gap, "A", "--window", "610us..620us"]);
+    assert_eq!(none[0].1, json!([1, 10_000, 0, [[610_000, 620_000]]]));
+    assert_eq!(known(&[ENERGY, "P"]), [(json!(null), json!([0, 0, 0, []]))]);
+}
+
+/// Lengths that differ by less than a hundredth are counted together. Their median is a length there
+/// can be: a whole number of the source's ticks.
+#[test]
+fn a_median_is_a_whole_number_of_ticks() {
+    let dir = tempfile::tempdir().unwrap();
+    let wave: Vec<i64> = (0..40).map(|k| 8600 + 7 * (k % 8)).collect();
+    let file = draw(&dir, json!({"A": {"from": 1000, "wave": wave}}));
+    let answer = answer(&[&file]);
+    let class = &answer["channels"][0]["lengths"]["all"][0];
+    assert_ne!(class["least"], class["most"], "{class}");
+    assert!(class["median"].is_i64(), "{class}");
 }
 
 /// 20 million edges, which would take 160 MB if they were held.

@@ -42,6 +42,8 @@ fn span(r: &Range<i64>) -> Span {
 #[derive(Debug, Serialize)]
 pub struct Answer {
     pub format: &'static str,
+    /// The version that wrote it. What `look` finds, and the names it has for that, may change with it.
+    pub tickwave: &'static str,
     pub command: &'static str,
     pub recording: Recorded,
     pub asked: Asked,
@@ -50,12 +52,7 @@ pub struct Answer {
     pub unlike: Vec<Unlike>,
     pub reads_as: Vec<Reading>,
     pub not_looked_at: Vec<NotLooked>,
-    pub closing: Closing,
 }
-
-/// The last thing written, so that an answer cut off shows.
-#[derive(Debug, Serialize)]
-pub struct Closing {}
 
 #[derive(Debug, Serialize)]
 pub struct Recorded {
@@ -75,8 +72,25 @@ pub struct Asked {
 #[derive(Debug, Serialize)]
 pub struct Channel {
     pub name: String,
+    /// From where to where it was recorded, of the span asked for. None where that has none of it, or
+    /// where the channel has no data of its own.
+    pub known: Option<Span>,
+    pub unknown: Unknown,
     #[serde(flatten)]
     pub does: Does,
+}
+
+/// Where a channel isn't known, in the span asked for: samples lost, and before it begins or after it ends.
+#[derive(Debug, Default, Serialize)]
+pub struct Unknown {
+    /// How many such stretches there are.
+    pub count: u64,
+    /// How long they are together.
+    pub ticks: i64,
+    /// How many samples the capture says were lost. It may not say.
+    pub samples: u64,
+    /// The first twelve.
+    pub first: Vec<Span>,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,19 +108,19 @@ pub enum Does {
 
 #[derive(Debug, Serialize)]
 pub struct Digital {
-    /// How long its source's tick is.
-    pub tick: Ticks,
+    /// How far apart two edges are at least: one tick of its source.
+    pub step: Ticks,
     #[serde(skip)]
-    pub step: Ratio,
+    pub source_tick: Ratio,
     pub starts: Option<bool>,
     pub edges: u64,
     /// The first twelve.
     pub first_edges: Vec<Edge>,
     pub last_edge: Option<i64>,
     /// The share of the time its level is known for that it's high.
-    pub high: Option<f64>,
+    pub high_share: Option<f64>,
     pub lengths: Lengths,
-    pub unit: Option<Unit>,
+    pub pulse_unit: Option<PulseUnit>,
     pub bursts: Option<Bursts>,
 }
 
@@ -129,6 +143,7 @@ pub struct Class {
     pub count: u64,
     pub least: Ticks,
     pub most: Ticks,
+    /// Within 1/64 where `least` and `most` differ.
     pub median: Ticks,
     /// How long they last together.
     pub total: Ticks,
@@ -138,7 +153,7 @@ pub struct Class {
 
 /// What its pulses are whole multiples of.
 #[derive(Debug, Serialize)]
-pub struct Unit {
+pub struct PulseUnit {
     pub ticks: Ticks,
     /// How many pulses shorter than twelve units there are, and how many of them are no multiple.
     pub pulses: u64,
@@ -261,7 +276,7 @@ pub struct Unlike {
 pub enum Odd {
     /// Pulses that are no whole multiple of the unit the rest are.
     Pulses {
-        unit: Ticks,
+        pulse_unit: Ticks,
         pulses: u64,
         places: u64,
         /// The first 1,024 places.
@@ -316,8 +331,10 @@ pub struct Reading {
     pub not_so: Vec<Span>,
     /// The rate by the line's own lengths, where the decoder takes one, to four figures.
     pub measured_rate: Option<f64>,
-    /// What `tickwave decode -d` takes. Where there's more than one, they read it equally well.
-    pub decoders: Vec<String>,
+    /// What `tickwave decode -d` takes.
+    pub recipe: String,
+    /// Others that read it equally well.
+    pub or_recipes: Vec<String>,
 }
 
 /// A channel, and what the decoder takes it as.
@@ -356,15 +373,6 @@ pub struct Counts {
 #[derive(Debug, Serialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
 pub enum NotLooked {
-    /// Stretches of a channel that weren't recorded.
-    NotRecorded {
-        channel: String,
-        times: u64,
-        ticks: i64,
-        /// How many samples the capture says were lost.
-        samples: u64,
-        first: Vec<Span>,
-    },
     /// This version can't read the channel.
     CannotRead {
         channel: String,
@@ -417,8 +425,18 @@ impl Teller<'_> {
         self.digital(c).map_or(0, |d| d.edges.count)
     }
 
-    pub fn channel(&self, c: usize) -> Channel {
+    pub fn channel(&self, c: usize, within: &Range<i64>) -> Channel {
         let info = &self.rec.channels()[c];
+        let unseen = match &self.told.channels[c] {
+            rules::Channel::Digital(d) => Some(&d.unseen),
+            rules::Channel::Analog(a) => Some(&a.unseen),
+            rules::Channel::Untold => None,
+        };
+        let known = unseen.and_then(|_| {
+            let place = self.rec.known(c).ok()?;
+            let known = [place.start().max(within.start), place.end().min(within.end)];
+            (known[0] < known[1]).then_some(known)
+        });
         let does = match &self.told.channels[c] {
             rules::Channel::Digital(d) => Does::Digital(digital(d, self.step(c))),
             rules::Channel::Analog(a) => Does::Analog(analog(
@@ -441,6 +459,13 @@ impl Teller<'_> {
         };
         Channel {
             name: info.name.clone(),
+            known,
+            unknown: unseen.map_or_else(Unknown::default, |u| Unknown {
+                count: u.count,
+                ticks: u.ticks,
+                samples: u.samples,
+                first: u.first.iter().map(span).collect(),
+            }),
             does,
         }
     }
@@ -527,7 +552,7 @@ impl Teller<'_> {
         let follows = self.told.follows.iter().any(|f| f.channel == c);
         if let Some(unit) = d.unit.as_ref().filter(|u| u.odd > 0 && !follows) {
             let what = Odd::Pulses {
-                unit: Ticks(unit.ticks * m),
+                pulse_unit: Ticks(unit.ticks * m),
                 pulses: unit.odd,
                 places: unit.places,
                 at: unit.at.clone(),
@@ -553,29 +578,19 @@ impl Teller<'_> {
         odd
     }
 
-    /// What wasn't looked at on channel `c` itself.
-    pub fn unseen(&self, c: usize) -> Option<NotLooked> {
-        let channel = self.name(c);
-        let unseen = match &self.told.channels[c] {
-            rules::Channel::Digital(d) => &d.unseen,
-            rules::Channel::Analog(a) => &a.unseen,
-            rules::Channel::Untold => {
-                let info = &self.rec.channels()[c];
-                return Some(match &info.kind {
-                    ChannelKind::Derived { .. } => NotLooked::WorkedOut { channel },
-                    _ => NotLooked::CannotRead {
-                        channel,
-                        reason: info.unavailable.clone(),
-                    },
-                });
-            }
+    /// Why no rule looked at channel `c`, where none did.
+    pub fn untold(&self, c: usize) -> Option<NotLooked> {
+        let rules::Channel::Untold = self.told.channels[c] else {
+            return None;
         };
-        (unseen.count > 0).then(|| NotLooked::NotRecorded {
-            channel,
-            times: unseen.count,
-            ticks: unseen.ticks,
-            samples: unseen.samples,
-            first: unseen.first.iter().map(span).collect(),
+        let channel = self.name(c);
+        let info = &self.rec.channels()[c];
+        Some(match &info.kind {
+            ChannelKind::Derived { .. } => NotLooked::WorkedOut { channel },
+            _ => NotLooked::CannotRead {
+                channel,
+                reason: info.unavailable.clone(),
+            },
         })
     }
 
@@ -635,7 +650,7 @@ fn class(c: &rules::Class, m: f64) -> Class {
         count: c.count,
         least: Ticks(c.least as f64 * m),
         most: Ticks(c.most as f64 * m),
-        median: Ticks(c.median * m),
+        median: Ticks(c.median.round() * m),
         total: Ticks(c.total as f64 * m),
         first: c.first,
     }
@@ -646,21 +661,21 @@ fn digital(d: &rules::Digital, step: Ratio) -> Digital {
     let classes = |of: &[rules::Class]| of.iter().map(|c| class(c, m)).collect::<Vec<_>>();
     let [low, high] = d.edges.time.map(|t| t as f64);
     Digital {
-        tick: Ticks(m),
-        step,
+        step: Ticks(m),
+        source_tick: step,
         starts: d.edges.starts,
         edges: d.edges.count,
         first_edges: (d.edges.first.iter())
             .map(|&(at, rises)| Edge { at, rises })
             .collect(),
         last_edge: d.edges.last,
-        high: (low + high > 0.0).then_some(high / (low + high)),
+        high_share: (low + high > 0.0).then_some(high / (low + high)),
         lengths: Lengths {
             all: classes(&d.all),
             high: classes(&d.high),
             low: classes(&d.low),
         },
-        unit: d.unit.as_ref().map(|u| Unit {
+        pulse_unit: d.unit.as_ref().map(|u| PulseUnit {
             ticks: Ticks(u.ticks * m),
             pulses: u.pulses,
             odd: u.odd,

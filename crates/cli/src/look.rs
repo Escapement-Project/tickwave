@@ -20,7 +20,7 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::input::Data;
 use crate::{Exit, LookArgs};
-use answer::{Answer, Asked, Closing, NotLooked, Recorded, Teller};
+use answer::{Answer, Asked, NotLooked, Recorded, Teller};
 
 /// What the decoded blocks may hold, in bytes. The rules read each block once, a pass, and leave it out.
 const CACHE: usize = 16 << 20;
@@ -139,7 +139,7 @@ fn look(
     let (mut reads_as, tried) = reads::read(rec, &teller, channels, &span, &cancel)?;
     // CAN FD changes its rate inside a bit, so a pulse there lasts no whole number of the shorter ones.
     let two_rates = |r: &answer::Reading, name: &String| {
-        r.channels[0].channel == *name && r.decoders[0].contains(",data_bitrate=")
+        r.channels[0].channel == *name && r.recipe.contains(",data_bitrate=")
     };
     unlike.retain(|u| {
         let odd = matches!(u.what, answer::Odd::Pulses { .. });
@@ -147,7 +147,7 @@ fn look(
     });
     reads_as.retain(|r| r.channels.iter().any(|p| is_shown(&p.channel)));
     let mut not_looked_at: Vec<NotLooked> =
-        shown.iter().filter_map(|&c| teller.unseen(c)).collect();
+        shown.iter().filter_map(|&c| teller.untold(c)).collect();
     let mut steady = teller.steady_clocks(&span);
     steady.retain_mut(|n| match n {
         NotLooked::ClockNeverPauses {
@@ -174,6 +174,7 @@ fn look(
     let names = |of: &[usize]| of.iter().map(|&c| teller.name(c)).collect();
     Ok(Answer {
         format: "tickwave-answer/1",
+        tickwave: env!("CARGO_PKG_VERSION"),
         command: "look",
         recording: Recorded {
             name,
@@ -185,11 +186,10 @@ fn look(
             channels: names(channels),
             span: [span.start, span.end],
         },
-        channels: shown.iter().map(|&c| teller.channel(c)).collect(),
+        channels: shown.iter().map(|&c| teller.channel(c, &span)).collect(),
         follows: follows.collect(),
         unlike,
         reads_as,
         not_looked_at,
-        closing: Closing {},
     })
 }

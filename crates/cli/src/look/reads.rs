@@ -392,7 +392,8 @@ impl Tries<'_> {
                             read: std::mem::take(read),
                             not_so: std::mem::take(not_so),
                             measured_rate: None,
-                            decoders: vec![spec],
+                            recipe: spec,
+                            or_recipes: Vec::new(),
                         };
                         return Ok(Some(Read {
                             reading,
@@ -498,7 +499,8 @@ impl Tries<'_> {
                     read: vec![Stretch { span, counts }],
                     not_so: Vec::new(),
                     measured_rate: None,
-                    decoders: vec![spec],
+                    recipe: spec,
+                    or_recipes: Vec::new(),
                 }));
             }
         }
@@ -529,7 +531,8 @@ impl Tries<'_> {
                     good.push((spec, channels, counts));
                 }
             }
-            if let Some((_, channels, counts)) = good.first().cloned() {
+            let mut good = good.into_iter();
+            if let Some((recipe, channels, counts)) = good.next() {
                 let span = [over.start, over.end];
                 return Ok(Some(Reading {
                     decoder: "uart",
@@ -537,7 +540,8 @@ impl Tries<'_> {
                     read: vec![Stretch { span, counts }],
                     not_so: Vec::new(),
                     measured_rate: Some(figures(rate, 4)),
-                    decoders: good.into_iter().map(|g| g.0).collect(),
+                    recipe,
+                    or_recipes: good.map(|g| g.0).collect(),
                 }));
             }
         }

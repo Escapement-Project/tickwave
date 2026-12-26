@@ -308,7 +308,7 @@ This capture was made for the example. A relay's edges put short spikes on a ser
 
 What it can't tell, it leaves out. If nothing stands out, there can still be a fault.
 
-Name channels after the file to see only those, with every length and burst. `--window 8ms..27ms` looks at a part. The times it prints go into `--window` as they are, for `look` and for `render`. `--json` prints one object for a script, with its times in the recording's ticks. The object's last key is `closing`, so a script can tell if the answer was cut off.
+Name channels after the file to see only those, with every length and burst. `--window 8ms..27ms` looks at a part. The times it prints go into `--window` as they are, for `look` and for `render`. `--json` prints one object for a script, with its times in the recording's ticks. Its `tickwave` key is the version that wrote it, since another version may find other things and name them otherwise.
 
 ## Describing a recording
 
