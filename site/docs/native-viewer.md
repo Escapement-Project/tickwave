@@ -137,12 +137,16 @@ Five tabs down the right edge open a panel beside the plot:
 |---|---|
 | Channels | which rows show. For a capture, their names, units and times |
 | Decoders | the decoders and their settings, and what they read |
-| Annotations | your notes, and Edit |
+| Annotations | your notes, and the form you write them in |
 | Measure | the readings at the cursors and of what you've selected |
 | Recording | how long it is, what it was captured with, and where it came from |
 
 Press the open tab to close the panel, and drag the panel's edge to make it wider. In a small window it
 goes under the plot, or over it.
+
+In Decoders and Annotations, click something in the list, and all of it shows under the list. Drag the
+bar between the two to give either more room. If the window is too low for both, what you clicked takes
+the list's place, and Back to the list brings that back.
 
 If you know the Open page, this is where its controls are:
 
@@ -154,7 +158,7 @@ If you know the Open page, this is where its controls are:
 | Export…, in the ⋯ menu | File |
 | Show 2 hidden channels, in the ⋯ menu | Channels |
 | the readout | A, B and Δt are always at the bottom. Measure has the rest |
-| Edit annotations | Annotations, then Edit |
+| Edit annotations | Annotations: New… for a new one, or click a note and press Edit |
 | Details | Recording |
 | Persistence view | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
 | Trim every channel to the selection, beside Save | Channels, then Trim to the selection |
@@ -162,15 +166,15 @@ If you know the Open page, this is where its controls are:
 | Save, and Shape again beside it | the right end of the bottom row |
 | the day and night switch | View. It follows your desktop until you choose Day or Night |
 
-[The keys](viewer.md#keys) are the same, and Home also works if you haven't clicked in the plot. Press
-F1, and the app lists every key it has. Alt+F, Alt+V and Alt+H open the menus.
+[The keys](viewer.md#keys) are the same, except that Decoders has no tabs to go through, and Home also
+works if you haven't clicked in the plot. Press F1, and the app lists every key it has. Alt+F, Alt+V and Alt+H open the menus.
 
 ## Right-clicking
 
 | What you right-click | What you can do |
 |---|---|
-| something decoded, on its track or in the panel's List | Copy its value, Copy its citation, Note this…, Copy for a page |
-| a note, over the plot or in Annotations | Edit…, Copy its id, Copy for a page |
+| something decoded, on its track or in the list in Decoders | Copy its value, Copy its citation, Note this…, Copy for a page |
+| a note, over the plot or in Annotations | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page |
 | what you've selected | Zoom to it, Note this…, Copy for a page, Open in the browser |
 | a channel | Hide, and for an analog one Fit its values. A capture you haven't saved yet has more, such as Rename… |
 
@@ -198,7 +202,8 @@ Channels.
   what's in view, so you can't move its scale by hand. It stays on for the next recording, until you
   turn it off.
 - **Search the notes.** Annotations opens a list of them all. Type part of a label or an id, or
-  choose a kind, and click a note to go to it. If any couldn't be shown, the list says which and why.
+  choose a kind, and click a note to go to it. If any couldn't be shown, it says which and why, and
+  Edit one… opens them all the same.
 - **Copy the measurements.** Copy, at the bottom, gives you the cursors' times as text, and what Measure
   says while it's open.
 - **Measure between two recordings before you've merged them.** [Every pair like
@@ -206,10 +211,11 @@ Channels.
 
 ## Saving your notes
 
-Edit, in Annotations, opens the editor, and it works [as on the
-page](viewer.md#editing-annotations). Once you've changed something, there's a Save button at the right
-end of the bottom row, and Ctrl+S does the same. It writes to your disk. Where depends on where the notes
-are, and the editor names the file at its top:
+New…, in Annotations, writes a note on the stretch you've selected, or at cursor A. For a note that's
+there already, click it and press Edit. The form works [as on the page](viewer.md#editing-annotations),
+and Done closes it. Once you've changed something, there's a Save button at the right end of the bottom
+row, and Ctrl+S does the same. It writes to your disk. Where depends on where the notes are, and the form
+names the file at its top:
 
 | Your notes are | Save writes |
 |---|---|
@@ -221,8 +227,11 @@ The channels in your file stay as they were captured. When the notes go into the
 the stretch you have on the screen, and the recording opens on that the next time. For the whole of
 it, press Home before you save.
 
-If you close the window or open something else before you've saved, the app asks. Discard changes…
-takes you back to the last save.
+If you close the window or open something else before you've saved, the app asks. Discard changes…,
+beside Save, takes you back to the last save.
+
+The list goes by time, and the file keeps an order of its own. To move a note in the file, click it and
+press Alt+↑ or Alt+↓.
 
 A decoder you add or change is saved with the notes. The app doesn't ask about that one, because the
 recording opens with it next time, on this computer. Anybody you send the file to only has it if you
@@ -257,7 +266,7 @@ page](converter.md#adding-another-capture), and Save asks where the merged recor
 [What comes along](converter.md#what-comes-along) says what happens to each one's notes.
 
 - **A decoder you add before you save** goes into the merged recording. On the page you'd save first.
-- **Edit is off** until you've saved.
+- **New… and Edit are off** until you've saved.
 - **A recording you opened by its address** can't be added to. Download it first.
 
 ## When something won't open

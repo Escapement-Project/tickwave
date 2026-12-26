@@ -714,6 +714,9 @@ side panel's head. A window that puts the graph on another colour than `surface`
 `Shown::ground` with that first, as the native viewer does: it's the notes, the rows and the time axis,
 without the names or the cursors' flags.
 
+`backdrop` lies over the window behind a dialog, and is darker than either face: a wash of ink would light
+up a dark window. `title` is the font of a dialog's title.
+
 ## The stored view
 
 A recording's sidecar may store the channels a view shows and the span it opens at. The graph draws
@@ -840,21 +843,24 @@ Whenever the tracks change order, each slides to its new place over 150 ms, quic
 track fades as it is picked up and put down. With `Graph::motion(false)` they move and fade at once.
 With the tracks alone (`Place::Nowhere`), the names are plain text.
 
-The side panel holds the decode's results, in three tabs:
+The side panel holds the decode's results: an analysis's items as a list, or their text, and under it
+the item selected. Items or Text, at its head, says which of the two the list is, and a grip between the
+parts sets how much of the room each has (`PanelState::split`). Where the panel is too low for both, an
+item takes the list's place as the reader selects it, with the way back at its head. With nothing
+selected, a line says how to select something, and the text has all of the room.
 
-- **Selected**: the selected item in full: its label, time, duration where known, status, fields,
+- **The item selected**, in full: its label, time, duration where known, status, fields,
   spanned fields as sections that open to their bits, the values it couldn't know and why, its
   links, each named by its item ("the SWD transfer Read AP 0x0C: OK") with its citation on hover,
   and among them the items stacked on it that read it, by title, each selecting its item; for an
   item its track marks, why, in the ink it marks it with. Previous and next step through its kind
   as `Decode::step` does (below), and an item off screen comes into view, keeping the window's
-  span. Its ⋯ menu copies its citation, or the tab as text, to the clipboard, and Zoom to it fits
+  span. Its ⋯ menu copies its citation, or what is shown of it as text, to the clipboard, and Zoom to it fits
   the window to the item with a quarter of its length either side, no closer than the closest zoom
   and inside the recording, eased as a zoom step is.
-- **List**: an analysis's items as rows in time order, the analysis chosen from a dropdown where
+- **Items**, the List: an analysis's items as rows in time order, the analysis chosen from a dropdown where
   there are several: those that meet the window, from the window's own decode zoomed in, and zoomed
-  out, the summaries the decode record holds or the pass keeps. A second dropdown, Items
-  over, says what it lists: the window, or the graph's selection, the span from the host's cursor A
+  out, the summaries the decode record holds or the pass keeps. A second dropdown says what it lists: the window, or the graph's selection, the span from the host's cursor A
   to its B (`DecodedGraph::cursors`), or the selected session or other item of a summary kind, each
   offered while it exists. A span is decoded for the List alone, exactly, wherever the window is, on
   the decode's worker. The List says how far it has come, or that it waits for the pass to reach the
@@ -865,7 +871,7 @@ The side panel holds the decode's results, in three tabs:
   kinds, filtered as you type and ranked as the web viewer's lists are, each ticked while the List
   shows it, and "marked only" at its top, which shows the items their tracks mark alone: those
   decoding cut short, or that hold a value it couldn't know. The button says how many are shown, as
-  "Kinds: 3 of 12", as wide as the widest it can say. A protocol's own errors, such as SWD's WAIT,
+  "3 of 12 kinds", as wide as the widest it can say. A protocol's own errors, such as SWD's WAIT,
   are kinds of their own. A click selects one. Its ⋯ menu's Copy the rows copies the rows shown as
   text: a line naming each column, then a row a line, its start in milliseconds as a plain number,
   its kind where the List names it, its label, and "!" where its track marks it, tab-separated, as
@@ -879,18 +885,17 @@ characters of an item whose track marks it, or with a field at the name its decl
   wrong (`FieldDecl::with_wrong`), are underlined in the attention ink, and their row marked with
   "!". Where the tracks count the window's items, the window is decoded for the Text alone once it
   has stood still for a frame, as a span is for the List and within the same bound. The two take
-  turns: the List's span is decoded again when its tab comes back. Its ⋯ menu copies the lines, each after its start, with "!" after one that is marked.
+  turns: the List's span is decoded again when the items come back. Its ⋯ menu copies the lines, each after its start, with "!" after one that is marked.
 
-With nothing decoded, Selected says to add a decoder with "Add decoder…".
+With nothing decoded, the panel says to add a decoder with "Add decoder…".
 
-Where you turn saving on (`PanelState::enable_export`), each tab's ⋯ menu saves what it copies too,
+Where you turn saving on (`PanelState::enable_export`), each ⋯ menu saves what it copies too,
 for you to write where the reader picks (`PanelState::take_export`), offering a name after the
 analysis's id, as the web viewer names its downloads: the List's rows as `swd.tsv`, the Text's lines
 as `mem.txt`, with the kind after the id where the analysis has several, the selected item as `swd-item.txt`. An analysis with no id gives `items.tsv`,
 `text.txt` and `item.txt`.
 
-The panel's keys are the web viewer's. The tab row is one Tab stop: ← → choose the tab before or
-after the one shown, wrapping, and Home and End the first and last. The List is one Tab stop, a list
+The panel's keys are the web viewer's. The List is one Tab stop, a list
 box: ↑ ↓ Page Up Page Down Home End move its active row, from the selected item's row where none is
 active, and stop at either end, and Enter selects the active row as a click does. The Text is one
 Tab stop, which the same keys scroll. Escape in the panel gives the plot the focus, unless it closes
@@ -901,9 +906,9 @@ axis ticks. Its `end` is `None` while the item is open. Once the decode finds th
 next call gives `Some(tick)`. If a gap or the recording's end cuts the item short, its
 end stays `None`. With no item selected or held, the call itself returns `None`.
 
-`Decode::step` steps from the selected item as Selected's previous and next do.
+`Decode::step` steps from the selected item as the panel's previous and next do.
 For a stepper of your own, `Decode::can_step` tells you whether a step is available.
-A step shows the item and opens the panel on Selected. Where the window holds no other item
+A step shows the item, and opens the panel. Where the window holds no other item
 of its kind, a step looks past the window over
 the frames that follow: one window after another where its row's counts say items start, 24 at
 most. The one found is selected and centred at the window's width. Where none turns up, the window
@@ -912,9 +917,9 @@ the item until another is selected. The reader moving the window, a window you s
 item selected ends the look where it is, and a step while a look is under way does nothing.
 
 The decoder dialog (`egui::Modal`) holds a decoder's ports and settings, for adding and for editing.
-It is at most 480 points wide, 16 points in from either side of a narrower screen, its top fixed so
-nothing in it moves as it grows or shrinks, and it scrolls inside itself where it is taller than the
-screen. Its first control takes the focus as it opens, and what opened it takes the focus back as it
+It is at most 520 points wide, 16 points in from either side of a narrower screen, and its top is fixed
+so nothing in it moves as it grows or shrinks. A form taller than the screen scrolls between its title and
+its buttons. Its first control takes the focus as it opens, and what opened it takes the focus back as it
 closes. "Add decoder…" opens it on a list, filtered as you type and ranked as the web viewer's lists
 are, of what can be added, the picks made first while nothing is typed: a decoder reading the
 recording's channels, one reading an analysis already there, or a preset, which adds several at once
@@ -925,6 +930,11 @@ where each stands. Taking one shows its form in the same dialog, a section for e
 preset, with each port on the channel of its name, and the clock that no channel is named for on the
 channel with clearly the most edges; one added that is there already is refused, saying so. A track
 added later lies right under the one it reads.
+
+`modal` draws a dialog of your own as this one is: `show` for the dialog, with a `title`, `Rows` for a
+form's names and fields, `inset` for what it says of the thing it's about, and its `buttons`, `primary`
+for the one it's for. `split::Split` puts a grip between a list and what's chosen in it, and
+`panel::either` joins two buttons of which one is on.
 
 The filtered list is yours to use behind a button of your own, from `panel::pick`: `pick` draws
 the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is
@@ -950,7 +960,7 @@ window on screen at once, provisional until the pass reaches it; changed back to
 holds, the chain takes the record again.
 
 A change keeps the selection while its analysis decodes again. Once the decode has settled where
-the window holds the item, and the item isn't there, nothing is selected, and Selected says "The
+the window holds the item, and the item isn't there, nothing is selected, and the panel says "The
 change leaves no such item here." A change that binds the analyses afresh, one removed or a port
 moved, keeps the selection where an analysis of its id is still bound, at its place there.
 
