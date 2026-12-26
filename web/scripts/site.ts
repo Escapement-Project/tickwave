@@ -213,7 +213,7 @@ const GROUPS: { id: string; title: string; about: string }[] = [
   { id: "using-it", title: "Using it", about: "Reading a recording in the browser or in the native viewer, converting a capture into one in the browser or on the command line, drawing a window of one as a figure, and reading one from Python." },
   { id: "in-your-page", title: "In your page", about: "The elements that put a capture in a page's text, and the charts that draw measurements." },
   { id: "the-files", title: "The files", about: "The recording format, and the sidecar of annotations that sits beside a recording." },
-  { id: "for-authors", title: "For program and decoder authors", about: "How protocol decoding works and the rules a decoder keeps, and the Rust crate that draws recordings and their decoded tracks in an egui program." },
+  { id: "for-authors", title: "For program and decoder authors", about: "How protocol decoding works and the rules a decoder keeps, what the commands' JSON says, and the Rust crate that draws recordings and their decoded tracks in an egui program." },
   { id: "building-it", title: "Building it yourself", about: "How tickwave's crates fit together, building tickwave from source, and running its checks." },
 ];
 
@@ -331,6 +331,14 @@ const DOCS: { href: string; group: string; name: string; markdown: string; descr
     markdown: readFileSync(join(repo, "DECODING.md"), "utf8"),
     description: "How protocol decoding works: the host, a decoder's turns, what the host checks, checkpoints and windows, and writing a decoder.",
     source: "DECODING.md",
+  },
+  {
+    href: "docs/answers.html",
+    group: "for-authors",
+    name: "JSON answers",
+    markdown: readFileSync(join(repo, "ANSWERS.md"), "utf8"),
+    description: "Every key that tickwave look, edges and measure write with --json: its type, what it says, and when it's null or missing.",
+    source: "ANSWERS.md",
   },
   {
     href: "docs/egui.html",

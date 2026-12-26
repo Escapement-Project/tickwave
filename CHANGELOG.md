@@ -67,7 +67,8 @@ program has asked, an eye on the viewer's toolbar says so.
 `tickwave look` says what each channel of a capture does and what stands out, for a first look at one
 you don't know: its edges, the lengths of its pulses, its bursts or levels, which channel follows
 which, and what's unlike the rest, with the channels whose edges are beside it. Where a line reads as
-UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the same to a script.
+UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the same to a script, and
+ANSWERS.md says what each key is, for `edges` and `measure` too.
 
 `tickwave look works.vcd --against fails.vcd` says what differs between two captures, such as those
 of a board that works and one that doesn't: how long one edge comes after another, what a bus
