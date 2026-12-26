@@ -238,7 +238,9 @@ fn no_capture_differs_from_itself() {
             continue;
         }
         let table: Value = serde_json::from_slice(&std::fs::read(table).unwrap()).unwrap();
-        for test in table["tests"].as_array().unwrap() {
+        // mixed.json has lengths and no captures.
+        let tests = table["tests"].as_array().unwrap().iter();
+        for test in tests.filter(|t| t["channels"].is_object()) {
             let path = at(&dir, "drawn.tickwave");
             std::fs::write(&path, drawn::recording(test)).unwrap();
             let answer = answer(&[&path, "--against", &path]);
@@ -1062,7 +1064,7 @@ fn a_name_in_a_comparison_does_nothing_to_a_terminal() {
         assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
         assert!(text.contains("D"), "{text:?}");
     }
-    assert_eq!(answer(&[&one, "--against", &two])["channels"][1], name);
+    assert_eq!(answer(&[&one, "--against", &two])["in_both"][1], name);
 }
 
 /// Every command it gives runs as it's written, whatever the names hold.
@@ -1124,11 +1126,11 @@ fn the_json_of_a_comparison() {
         "against",
         "alike",
         "asked",
-        "channels",
         "command",
         "compared",
         "differ",
         "format",
+        "in_both",
         "lined_up",
         "not_compared",
         "recording",

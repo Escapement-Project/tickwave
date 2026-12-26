@@ -3,6 +3,9 @@
 //! before its end, re-cut one into full-size blocks, run protocol decoders over one, open one in a
 //! viewer, and say what the viewers open show.
 
+// They panic where nobody reads what they write.
+#![warn(clippy::print_stderr, clippy::print_stdout)]
+
 mod annotations;
 mod bundle;
 mod chart;
@@ -16,11 +19,14 @@ mod info;
 mod input;
 mod interrupt;
 mod look;
+mod measure;
 mod merge;
+mod notes;
 mod open;
 mod output;
 mod persistence;
 mod progress;
+mod question;
 mod record;
 mod recording;
 mod recut;
@@ -38,12 +44,16 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
+use escapement_tickwave_decode::recipe::RecipeError;
+use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
+use escapement_tickwave_import as import;
 use escapement_tickwave_import::convert::{Keep, KeepAll};
 use escapement_tickwave_import::derive::{Derive, Rule};
 use escapement_tickwave_import::merge::{Anchor, check_mark, parse_stretch};
 use escapement_tickwave_import::saleae::SampleRate;
 use escapement_tickwave_import::shape::{bare_ticks, check_time};
+use escapement_tickwave_present::decoding::given::Refused;
 use tracing_indicatif::IndicatifLayer;
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::{LevelFilter, Targets};
@@ -53,7 +63,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use window::{NotedWindow, Window};
+use window::{NotedWindow, Place, Window};
 
 /// The most `--block-kib` takes: the writer's largest block size target, in KiB.
 const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
@@ -70,6 +80,7 @@ Examples:
   tickwave info capture.sr
   tickwave look capture.sr
   tickwave edges capture.sr CLK --at 8.6ms --around -1us..1us
+  tickwave measure capture.sr DATA --after CLK:rise
   tickwave verify capture.tickwave --against capture.sr
   tickwave merge capture.tickwave dump.tickwave -o both.tickwave
   tickwave bundle capture.tickwave --sidecar notes.toml -o shared.tickwave
@@ -137,8 +148,9 @@ enum Command {
     /// Every time it prints can be given to --window as it stands. What it can't tell, it leaves
     /// out: a recording in which nothing stands out can have a fault still.
     ///
-    /// Exits with status 5 where a CHANNEL isn't there, saying which there are. Any other problem
-    /// exits with status 1.
+    /// Exits with status 5 where a CHANNEL or a note isn't there, saying what is, and with status 6
+    /// where @ID is a decoded item's. Any other problem exits with status 1, or 2 where it's in the
+    /// arguments.
     Look(LookArgs),
     /// List the edges of digital channels, in the order they come.
     ///
@@ -152,6 +164,25 @@ enum Command {
     /// where a channel has no edges to list, as an analog one, or can't be read. Any other problem
     /// exits with status 1, or 2 where it's in the arguments.
     Edges(EdgesArgs),
+    /// Measure periods, delays, and an analog channel's rises and falls.
+    ///
+    /// CHANNEL alone is timed from each rise to the next, as a clock's periods are, and CHANNEL:fall
+    /// from fall to fall. With --after, each of the channel's edges is timed from the other channel's
+    /// edge before it: the two are a pair where no other edge of either kind lies between them. With --between, an analog channel is timed from its last sample
+    /// at one value to its first at the other. One that turns back on the way is counted apart, with how
+    /// far it got.
+    ///
+    /// It says how many lengths there are, the shortest, the median and the longest, from where to
+    /// where the middle nine tenths of them lie, and the mean of them all, pauses with them. Where no
+    /// one figure stands for them, as for a clock that changes speed, it says so. Then comes each
+    /// length, with where the first of it begins. Nothing is measured across lost samples, and what
+    /// was left out is counted. In the text, a line that isn't a row starts with a #.
+    ///
+    /// Exits with status 5 where a CHANNEL or a note isn't there, saying what is, and with status 6
+    /// where a channel can't be read, or is analog without --between or digital with it. Any other
+    /// problem exits with status 1, or 2 where it's in the arguments. Nothing to measure is an
+    /// answer, and exits with 0.
+    Measure(MeasureArgs),
     /// Check a recording against its source, or on its own.
     ///
     /// It compares the recording with the source it was converted from, edge by edge and sample by
@@ -198,6 +229,10 @@ enum Command {
             conflicts_with = "check"
         )]
         output: Option<PathBuf>,
+        /// Take in the notes of agents too, those that `tickwave annotations add` wrote. Without it
+        /// they're left out, and a line says how many.
+        #[arg(long)]
+        agent_notes: bool,
         /// Write nothing: compare the recording with the copy bundling it with the sidecar would
         /// write, leaving out both files' auxiliary records, such as a decode record. Exits with
         /// status 0 where they are alike, and 3 where they differ, saying where. Any other
@@ -374,6 +409,40 @@ struct EdgesArgs {
 }
 
 #[derive(Args)]
+struct MeasureArgs {
+    /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
+    /// Saleae export. A capture is converted in memory, and nothing is written.
+    recording: PathBuf,
+    /// The channel, by its whole name. With :rise, :fall or :edge after it, those of its edges.
+    /// Without, its rises, or all its edges with --after.
+    #[arg(value_name = "CHANNEL[:rise|:fall|:edge]")]
+    channel: String,
+    #[command(flatten)]
+    window: NotedWindow,
+    /// Time each edge from the last of these before it, such as CLK:rise.
+    #[arg(
+        long,
+        value_name = "CHANNEL:rise|:fall|:edge",
+        allow_hyphen_values = true,
+        conflicts_with = "between"
+    )]
+    after: Option<String>,
+    /// Time an analog channel from one value to the other and back, such as 0.5V..2.8V. Each has its
+    /// unit, that of the channel, with a prefix or without.
+    #[arg(
+        long,
+        value_name = "LOW..HIGH",
+        value_parser = measure::parse_between,
+        allow_hyphen_values = true
+    )]
+    between: Option<measure::Between>,
+    /// Print it as JSON, an object a line: the question, each row, and last the `closing`, which only
+    /// a whole answer has. Its times are in the recording's ticks.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
 struct ViewingArgs {
     /// Only the viewers on this recording: its file, a copy of it, or its content id.
     recording: Option<PathBuf>,
@@ -492,8 +561,9 @@ struct DecodeArgs {
     /// and items it decodes.
     #[arg(long = "module", value_name = "FILE")]
     modules: Vec<PathBuf>,
-    /// Only these kinds of item, separated by commas, each `<kind>` of any analysis or
-    /// `<analysis>/<kind>`. Analyses that none of them needs are not run.
+    /// Only these kinds of item, separated by commas, each `<kind>` of any analysis,
+    /// `<analysis>/<kind>`, or `<analysis>/*` for every kind of one. Analyses that none of them
+    /// needs are not run.
     #[arg(long, value_delimiter = ',', value_name = "KINDS")]
     kinds: Vec<String>,
     /// Only items that end after this time on the recording's axis: a whole number of its
@@ -511,10 +581,12 @@ struct DecodeArgs {
     #[arg(long)]
     json: bool,
     /// Write a line for each item, in the order they start in: its start, its kind and its label.
-    /// A decoder of text, such as UART, gives the lines of its text instead, unless --kinds asks
-    /// for its items. Where several decoders run, each line names its own. Lines that come three
-    /// times or more in a row, one or several together, are written once, with how often they came
-    /// and when the last began: --json writes each. The counts go to stderr
+    /// A decoder of text, such as UART, gives the lines of its text instead, or their bytes in hex
+    /// where they are hardly text. A bus whose bytes belong to its transfers, such as I2C, gives
+    /// the transfers, each with its first 16 bytes in hex, and what went wrong in them. --kinds
+    /// lists the items of any kind. Where several decoders run, each line names its own. Lines that
+    /// come three times or more in a row, one or several together, are written once, with how often
+    /// they came and when the last began: --json writes each. The counts go to stderr
     #[arg(long, conflicts_with_all = ["json", "record", "check"])]
     list: bool,
     /// Decode the whole recording and write its decode record into it, in place: its
@@ -574,6 +646,10 @@ struct RenderArgs {
     /// channels don't choose them, as they don't choose an inset's.
     #[arg(long = "channel", value_name = "NAME")]
     channels: Vec<String>,
+    /// Draw the lengths of a channel's pulses under it: a dot for each pulse, where it begins across
+    /// and how long it lasts up, on a scale of decades. Give it once for each channel.
+    #[arg(long, value_name = "CHANNEL")]
+    lengths: Vec<String>,
     /// The width the image is shown at: in CSS px, such as 720, or on paper in millimetres, such
     /// as 85mm. Names, axis labels and how crowded a channel reads are decided at it. On paper a
     /// name is set at 9 pt and an axis label at 8.25 pt, whatever the width.
@@ -634,7 +710,7 @@ struct RenderArgs {
         long,
         value_name = "ID",
         conflicts_with_all = [
-            "window", "at", "annotation", "channels", "no_overlays", "values", "oversample"
+            "window", "at", "annotation", "channels", "lengths", "no_overlays", "values", "oversample"
         ]
     )]
     persistence: Option<String>,
@@ -785,6 +861,97 @@ enum AnnotationsCommand {
         #[arg(long, value_name = "ID")]
         persistence: Vec<String>,
     },
+    /// Write a note of what a program found, where a person sees it in either viewer.
+    ///
+    /// It's for a program, such as a coding agent. A person's notes are made in a viewer. The note
+    /// goes in `<name>.agent.jsonl` beside the recording, a file that `<name>.annotations.toml`
+    /// includes: what a person wrote there stays as it was. Where the recording has no sidecar
+    /// beside it, the one it bundles is put there, or else a new one. The note's id is its --kind
+    /// and the tick it starts at. The same note twice changes nothing. Nothing is written where the
+    /// sidecar wouldn't check.
+    Add(AddArgs),
+    /// Change a note that `add` wrote: what is given is set, and the rest of it stays.
+    ///
+    /// An empty one, as --text "", takes that out of the note. Its id stays too.
+    Change(ChangeArgs),
+    /// Remove a note that `add` wrote.
+    Remove(RemoveArgs),
+}
+
+#[derive(Args)]
+struct AddArgs {
+    /// The recording.
+    recording: PathBuf,
+    #[command(flatten)]
+    place: Place,
+    /// What it says: a short text, drawn at the note.
+    #[arg(long, value_name = "TEXT", value_parser = notes::label)]
+    label: String,
+    #[command(flatten)]
+    note: NoteArgs,
+    /// Whose note it is, for more than one agent on a recording: `agent`, or a name that starts
+    /// with `agent-`. Each has a file of its own.
+    #[arg(long, value_name = "NAME", default_value = sidecar::AGENT, value_parser = notes::agent_name)]
+    source: String,
+    /// The sidecar's hand-written TOML file, where it isn't `<name>.annotations.toml` beside the
+    /// recording.
+    #[arg(long, value_name = "FILE")]
+    sidecar: Option<PathBuf>,
+}
+
+/// What `add` and `change` both take of a note.
+#[derive(Args)]
+struct NoteArgs {
+    /// A channel it's about, by its whole name. Give it once for each. Without it, it's about them
+    /// all.
+    #[arg(long, value_name = "NAME")]
+    channel: Vec<String>,
+    /// What kind of thing it is, in a word, such as runt.
+    #[arg(long, value_name = "WORD", value_parser = notes::kind)]
+    kind: Option<String>,
+    /// More than the label has room for.
+    #[arg(long, value_name = "TEXT")]
+    text: Option<String>,
+    /// A figure of it by name, a decimal and its unit, such as low="6 ns". Give it once for each.
+    #[arg(long, value_name = "NAME=FIGURE", value_parser = notes::value)]
+    value: Vec<(String, String)>,
+}
+
+#[derive(Args)]
+struct ChangeArgs {
+    /// The recording.
+    recording: PathBuf,
+    /// The note's id, as `add` said it, such as agent/runt/8603640.
+    id: String,
+    #[command(flatten)]
+    place: Place,
+    /// What it says: a short text, drawn at the note.
+    #[arg(long, value_name = "TEXT", value_parser = notes::label)]
+    label: Option<String>,
+    #[command(flatten)]
+    note: NoteArgs,
+    /// Change a note that a person wrote, in their file.
+    #[arg(long)]
+    hand_written: bool,
+    /// The sidecar's hand-written TOML file, where it isn't `<name>.annotations.toml` beside the
+    /// recording.
+    #[arg(long, value_name = "FILE")]
+    sidecar: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct RemoveArgs {
+    /// The recording.
+    recording: PathBuf,
+    /// The note's id, as `add` said it, such as agent/runt/8603640.
+    id: String,
+    /// Remove a note that a person wrote, from their file.
+    #[arg(long)]
+    hand_written: bool,
+    /// The sidecar's hand-written TOML file, where it isn't `<name>.annotations.toml` beside the
+    /// recording.
+    #[arg(long, value_name = "FILE")]
+    sidecar: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -1139,10 +1306,26 @@ fn main() -> std::process::ExitCode {
             std::process::ExitCode::from(status)
         }
         Err(e) => {
-            eprintln!("Error: {}", with_causes(&e));
-            std::process::ExitCode::FAILURE
+            words::complain(format_args!("Error: {}", with_causes(&e)));
+            std::process::ExitCode::from(if no_channel(&e) { NOT_THERE } else { FAILED })
         }
     }
+}
+
+/// Whether `e` is for a channel that isn't there.
+fn no_channel(e: &anyhow::Error) -> bool {
+    e.chain().any(|e| {
+        e.downcast_ref()
+            .is_some_and(import::convert::Error::no_channel)
+            || e.downcast_ref()
+                .is_some_and(import::merge::Error::no_channel)
+            || matches!(
+                e.downcast_ref(),
+                Some(import::export_vcd::Error::NoChannel { .. })
+            )
+            || matches!(e.downcast_ref(), Some(RecipeError::NoChannel { .. }))
+            || matches!(e.downcast_ref(), Some(Refused::NoChannel(_)))
+    })
 }
 
 /// `e` and its causes, but for a cause the message before it ends with.
@@ -1159,6 +1342,9 @@ fn with_causes(e: &anyhow::Error) -> String {
     }
 }
 
+const FAILED: u8 = 1;
+/// The exit status of an argument that can't be taken, as clap has it.
+const REFUSED: u8 = 2;
 /// The exit status where something asked for isn't in the recording.
 const NOT_THERE: u8 = 5;
 /// The exit status where the recording can't say what was asked.
@@ -1167,6 +1353,14 @@ const NOT_TOLD: u8 = 6;
 /// A command that has said what it found, and ends with this exit status.
 #[derive(Debug)]
 pub struct Exit(pub u8);
+
+impl Exit {
+    /// Says `why`, for the command to end with `status`.
+    pub fn saying(status: u8, why: impl std::fmt::Display) -> anyhow::Error {
+        words::complain(format_args!("Error: {why}"));
+        Self(status).into()
+    }
+}
 
 impl std::fmt::Display for Exit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1237,58 +1431,28 @@ fn execute(command: Command, max: usize) -> Result<()> {
         Command::Info { file, json, drift } => info::run(&file, json, drift),
         Command::Look(args) => look::run(&args),
         Command::Edges(args) => edges::run(&args),
+        Command::Measure(args) => measure::run(&args),
         Command::Verify { file, against } => verify::verify_file(&file, &against, max),
         Command::Merge(args) => merge::run(args),
         Command::Bundle {
             recording,
             sidecar,
             output,
+            agent_notes,
             check,
             ..
         } => {
             let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
-            bundle::run(&recording, &sidecar, output.as_deref(), check)
+            bundle::run(&recording, &sidecar, output.as_deref(), agent_notes, check)
         }
-        Command::Annotations {
-            command:
-                AnnotationsCommand::Check {
-                    recording,
-                    sidecar,
-                    json,
-                    decode,
-                    cite,
-                    full,
-                    persistence,
-                    ..
-                },
-        } => {
-            let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
-            annotations::check_annotations(
-                &recording,
-                &sidecar,
-                json,
-                decode || full,
-                full,
-                &cite,
-                &persistence,
-                &mut std::io::stdout(),
-            )
-        }
+        Command::Annotations { command } => annotate(command),
         Command::Decode(args) => decode::run(args),
-        Command::Decoders { name } => decoders::list(
-            &escapement_tickwave_decoders::recipe::registry(),
-            name.as_deref(),
-            &mut std::io::stdout().lock(),
-        ),
-        Command::Render(args) => {
-            render::run(&escapement_tickwave_decoders::recipe::registry(), args)
+        Command::Decoders { name } => {
+            decoders::list(&registry(), name.as_deref(), &mut std::io::stdout().lock())
         }
+        Command::Render(args) => render::run(&registry(), args),
         Command::Export(args) => export::run(args),
-        Command::Chart { recipe, check } => chart::run(
-            &escapement_tickwave_decoders::recipe::registry(),
-            &recipe,
-            check,
-        ),
+        Command::Chart { recipe, check } => chart::run(&registry(), &recipe, check),
         Command::Repair {
             file,
             output,
@@ -1309,6 +1473,37 @@ fn execute(command: Command, max: usize) -> Result<()> {
         ),
         Command::Open(args) => open::run(args),
         Command::Viewing(args) => viewing::run(&args),
+    }
+}
+
+/// Runs a command of `tickwave annotations`.
+fn annotate(command: AnnotationsCommand) -> Result<()> {
+    match command {
+        AnnotationsCommand::Check {
+            recording,
+            sidecar,
+            json,
+            decode,
+            cite,
+            full,
+            persistence,
+            ..
+        } => {
+            let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
+            annotations::check_annotations(
+                &recording,
+                &sidecar,
+                json,
+                decode || full,
+                full,
+                &cite,
+                &persistence,
+                &mut std::io::stdout(),
+            )
+        }
+        AnnotationsCommand::Add(args) => notes::add(&args),
+        AnnotationsCommand::Change(args) => notes::change(&args),
+        AnnotationsCommand::Remove(args) => notes::remove(&args),
     }
 }
 
@@ -1341,7 +1536,7 @@ mod tests {
             .to_string();
         let long: Vec<&str> = page.lines().filter(|l| l.chars().count() > 80).collect();
         assert!(long.is_empty(), "{long:#?}");
-        assert!(page.lines().count() <= 54, "{page}");
+        assert!(page.lines().count() <= 56, "{page}");
         let mut shown: Vec<String> = Vec::new();
         for line in page.lines().filter_map(|l| l.strip_prefix("  tickwave ")) {
             let args = std::iter::once("tickwave").chain(line.split_whitespace());

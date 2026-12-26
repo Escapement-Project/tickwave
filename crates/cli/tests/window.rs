@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 use common::{uart, vcd};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tickwave"));
@@ -53,6 +53,11 @@ fn recording() -> tempfile::TempDir {
     fs::write(path("rec.annotations.toml"), sidecar).unwrap();
     fs::write(path("other.toml"), format!("{head}{other}")).unwrap();
     fs::write(path("none.toml"), &head).unwrap();
+    let made = json!({"format": "tickwave-annotations/1", "recording_id": id, "source": "i2c"});
+    let note = json!({"id": "transfer/5", "start": 5, "label": "made"});
+    fs::write(path("made.jsonl"), format!("{made}\n{note}\n")).unwrap();
+    let includes = head.replacen('\n', "\ninclude = [\"made.jsonl\"]\n", 1);
+    fs::write(path("made.toml"), includes).unwrap();
     says(
         dir.path(),
         &["bundle", "rec.tickwave", "-o", "bundled.tickwave"],
@@ -63,9 +68,10 @@ fn recording() -> tempfile::TempDir {
 }
 
 /// Each command that reads a part of a recording, and what comes after the options.
-const COMMANDS: [(&[&str], &[&str]); 4] = [
+const COMMANDS: [(&[&str], &[&str]); 5] = [
     (&["look", "--json"], &[]),
     (&["edges", "--json"], &["top.TX"]),
+    (&["measure", "--json"], &["top.TX"]),
     (&["export"], &[]),
     (&["render"], &[]),
 ];
@@ -74,8 +80,8 @@ fn ask<'a>(command: (&[&'a str], &[&'a str]), args: &[&'a str], file: &'a str) -
     [command.0, args, &[file], command.1].concat()
 }
 
-/// The span that `args` ask of `file`, which each command has to agree on: `look` and `edges` say it,
-/// and the others write what they do for those ticks. `render` draws what lies past the recording's
+/// The span that `args` ask of `file`, which each command has to agree on: the first three say it, and
+/// the others write what they do for those ticks. `render` draws what lies past the recording's
 /// ends too, so it's held to the window that `edges` says it cut.
 fn span(dir: &Path, args: &[&str], file: &str) -> [i64; 2] {
     let asked = |command| {
@@ -83,19 +89,22 @@ fn span(dir: &Path, args: &[&str], file: &str) -> [i64; 2] {
         let first: Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
         first["asked"].clone()
     };
-    let (look, edges) = (asked(COMMANDS[0]), asked(COMMANDS[1]));
-    assert_eq!(look["span"], edges["span"], "{args:?}");
+    let [look, edges, measure] = [0, 1, 2].map(|k| asked(COMMANDS[k]));
+    let window = |of: &Value| (of["span"].clone(), of["window"].clone());
+    for other in [&look, &measure] {
+        assert_eq!(window(other), window(&edges), "{args:?}");
+    }
     let whole = match &edges["window"] {
         Value::Null => &edges["span"],
         window => window,
     };
     let sidecar = args.iter().position(|a| *a == "--sidecar");
     let sidecar = sidecar.map_or(&[][..], |k| &args[k..]);
-    for (command, wanted) in [(COMMANDS[2], &edges["span"]), (COMMANDS[3], whole)] {
+    for (command, wanted) in [(COMMANDS[3], &edges["span"]), (COMMANDS[4], whole)] {
         let ticks = format!("{}..{}", wanted[0], wanted[1]);
         let mut plain = vec!["--window", &ticks];
         // `export` takes no sidecar it has no use for, and `render` draws the one it's given.
-        if command == COMMANDS[3] {
+        if command == COMMANDS[4] {
             plain.extend(sidecar);
         }
         let wrote = says(dir, &ask(command, args, file));
@@ -238,6 +247,16 @@ fn every_command_refuses_the_same_and_says_why() {
             "names a decoded item, serial/byte/20000",
         ),
         (
+            &["--at", "@i2c/transfer/6", "--sidecar", "made.toml"],
+            5,
+            "the nearest are [\"i2c/transfer/5\"]",
+        ),
+        (
+            &["--window", "@i2c/transfer/78750"],
+            6,
+            "It reads as a decoded item's id, and only a decode finds where that is",
+        ),
+        (
             &["--window", "@reset"],
             1,
             "is one place, at 0.000004000 s, and has no end. To see what's around it: --at @reset \
@@ -257,12 +276,82 @@ fn every_command_refuses_the_same_and_says_why() {
         let (code, _, err) = run(dir.path(), &args);
         assert_eq!(code, 5, "{args:?}: {err}");
         assert!(err.contains("--sidecar <FILE>"), "{args:?}: {err}");
+        let args = ask(command, &["--at", "@uart/byte/20000"], "bare/rec.tickwave");
+        let (code, _, err) = run(dir.path(), &args);
+        assert_eq!(code, 6, "{args:?}: {err}");
     }
     // `render` draws the sidecar's notes. The others have no other use for it.
-    for command in &COMMANDS[..3] {
+    for command in &COMMANDS[..4] {
         let args = ask(*command, &["--sidecar", "other.toml"], "rec.tickwave");
         let (code, _, err) = run(dir.path(), &args);
         assert_eq!(code, 1, "{args:?}: {err}");
         assert!(err.contains("neither --window nor --at has one"), "{err}");
+    }
+}
+
+/// The text says so too, of a window that has all of the recording in it as of one that has a part.
+#[test]
+fn a_window_that_goes_past_the_recording_is_said_to() {
+    let dir = recording();
+    let cut = "which is all the recording has of the window";
+    for (window, goes_past) in [("2us..5s", true), ("-1us..5s", true), ("2us..5us", false)] {
+        for command in [&["look"][..], &["edges"], &["measure"]] {
+            let on = if command == ["look"] {
+                &[][..]
+            } else {
+                &["top.TX"]
+            };
+            let args = [command, &["--window", window, "rec.tickwave"], on].concat();
+            let said = says(dir.path(), &args);
+            assert_eq!(said.contains(cut), goes_past, "{args:?}: {said}");
+        }
+        let args = [
+            "export",
+            "rec.tickwave",
+            "-o",
+            "cut.vcd",
+            "--window",
+            window,
+        ];
+        let (code, _, err) = run(dir.path(), &args);
+        assert_eq!((code, err.contains(cut)), (0, goes_past), "{window}: {err}");
+    }
+}
+
+/// `decode` holds a stretch to the recording as the others do.
+#[test]
+fn a_stretch_outside_the_recording_is_refused_by_decode() {
+    let dir = recording();
+    let decode = |args: &[&str]| {
+        let all = [
+            &[
+                "decode",
+                "rec.tickwave",
+                "-d",
+                "uart:line=top.TX,baud=115200",
+                "--json",
+            ],
+            args,
+        ];
+        run(dir.path(), &all.concat())
+    };
+    for args in [
+        &["--from", "2ms", "--to", "3ms"][..],
+        &["--from", "1000000"],
+        &["--to", "0"],
+        &["--from=-5", "--to=-1"],
+    ] {
+        let (code, out, err) = decode(args);
+        assert_eq!((code, &*out), (1, ""), "{args:?}: {err}");
+        let why = "none of the recording is in it. It runs from 0 to 0.001000000 s";
+        assert!(err.contains(why), "{args:?}: {err}");
+    }
+    for args in [
+        &["--from", "999999"][..],
+        &["--to", "1"],
+        &["--from=-1ms", "--to", "9s"],
+    ] {
+        let (code, _, err) = decode(args);
+        assert_eq!(code, 0, "{args:?}: {err}");
     }
 }

@@ -6,7 +6,6 @@
 import { readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
 import type { TickwaveView } from "../src/elements/view.ts";
-import { parseChannels } from "../src/attributes.ts";
 
 interface Files {
   recording: string;
@@ -73,7 +72,8 @@ for (const row of rows) {
     test(`the markup for ${channels.join(", ")} of ${args.recording} opens there in a page`, async ({ page }) => {
       const asked = await pasted(page, markup, args);
       const view = page.locator("tickwave-view");
-      expect(parseChannels(await view.getAttribute("channels"))).toEqual(channels);
+      const named = (await view.getAttribute("channels"))!;
+      expect(named.startsWith("[") ? JSON.parse(named) : named.split(" ")).toEqual(channels);
       await view.getByRole("button", { name: "Open" }).click();
       await expect(view.locator("canvas").first()).toBeVisible();
       await expect.poll(() => view.evaluate((v) => (v as TickwaveView).window)).toEqual({ start, end });

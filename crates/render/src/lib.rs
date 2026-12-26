@@ -31,6 +31,7 @@ use escapement_tickwave_view::{
 
 mod analog;
 mod decoded;
+mod lengths;
 mod notes;
 mod overlaid;
 mod persist;
@@ -144,6 +145,7 @@ pub struct Ask {
     decoders: Option<Registry>,
     of: Option<notes::Of>,
     fold: Option<Persistence>,
+    lengths: Vec<usize>,
 }
 
 impl Ask {
@@ -164,6 +166,7 @@ impl Ask {
             decoders: None,
             of: None,
             fold: None,
+            lengths: vec![],
         }
     }
 
@@ -255,6 +258,13 @@ impl Ask {
         self
     }
 
+    /// The channels, of those shown, whose pulse lengths take a row under their own: digital ones.
+    #[must_use]
+    pub fn lengths(mut self, channels: Vec<usize>) -> Self {
+        self.lengths = channels;
+        self
+    }
+
     /// The annotation the figure is of, `id` from `start` to `end`, or a point: the notes drawn are
     /// its own and those of the annotations wholly inside it, in place of all a view would show.
     #[must_use]
@@ -270,12 +280,13 @@ fn place_in(ask: &Ask, c: usize) -> usize {
     ask.channels.iter().position(|&a| a == c).unwrap_or(0)
 }
 
-/// A row as the render lays it out: a channel's, over its whole range where it is analog, or an
-/// overlay's.
+/// A row as the render lays it out: a channel's, over its whole range where it is analog and with
+/// the lengths of its pulses under it where they were asked for, or an overlay's.
 enum Planned {
     Channel {
         channel: usize,
         range: Option<analog::Values>,
+        lengths: Option<lengths::Row>,
     },
     Overlay(Overlaid),
 }
@@ -289,6 +300,23 @@ impl Planned {
             Planned::Overlay(o) => o.traces.iter().filter_map(|t| name(t.channel)).collect(),
         }
     }
+
+    /// The room it keeps above it, and its height, in CSS px.
+    fn size(&self, infos: &[ChannelInfo]) -> (f64, f64) {
+        match self {
+            Planned::Channel { channel, .. } if is_analog(infos, *channel) => {
+                (analog::ABOVE, analog::ROW)
+            }
+            Planned::Channel { lengths, .. } => {
+                let under = lengths.as_ref().map_or(0.0, |_| lengths::ROW);
+                (0.0, plot::ROW + under)
+            }
+            Planned::Overlay(o) => {
+                let least = overlaid::least(o.traces.len(), o.shared);
+                (analog::ABOVE, analog::ROW.max(least))
+            }
+        }
+    }
 }
 
 /// An overlaid row: its label, whether its traces share a scale, and its traces in the overlay's
@@ -297,6 +325,66 @@ struct Overlaid {
     label: String,
     shared: bool,
     traces: Vec<Traced>,
+}
+
+impl Overlaid {
+    /// `overlay`'s row of the traces at `places`, over the values each channel `held`. Their colours go
+    /// on `colours`, in the order their paints name them.
+    fn of(
+        overlay: &Overlay,
+        places: &[usize],
+        infos: &[ChannelInfo],
+        held: impl Fn(usize) -> (f64, f64),
+        colours: &mut Vec<scene::OverlaidColour>,
+    ) -> Result<Self, Error> {
+        let shared = overlay.scale() == OverlayScale::Shared;
+        let channel = |p: usize| overlay.traces()[p].channel();
+        let fits: Vec<Option<ValueRange>> = (places.iter())
+            .map(|&p| {
+                let (lo, hi) = held(channel(p));
+                Some(ValueRange { lo, hi })
+            })
+            .collect();
+        let own: Vec<Option<f64>> = (places.iter())
+            .map(|&p| resolution(infos, channel(p)))
+            .collect();
+        let ranges = (overlay::wholes(overlay.scale(), &fits, &own).into_iter())
+            .map(|w| w.map(analog::Values::of));
+        let mut traces = Vec::with_capacity(places.len());
+        for (&p, range) in places.iter().zip(ranges) {
+            let t = &overlay.traces()[p];
+            let dash = overlay::dash(t.dash(), p, tokens::pattern);
+            colours.push(scene::OverlaidColour {
+                series: t.series().map(str::to_owned),
+                own: t.colour().cloned(),
+                place: p,
+            });
+            traces.push(Traced {
+                channel: t.channel(),
+                swatch: overlay::swatch_length(&dash, plot::LINE_WEIGHT, overlaid::KEY_SWATCH),
+                look: analog::Look {
+                    paint: Paint::Overlaid(colours.len() - 1),
+                    dash: match dash {
+                        Dash::Pattern(d) => Some(d),
+                        _ => None,
+                    },
+                },
+                range,
+            });
+        }
+        let label = match overlay.label() {
+            Some(l) => l.to_owned(),
+            None => (traces.iter())
+                .map(|t| info(infos, t.channel).map(|c| c.name.as_str()))
+                .collect::<Result<Vec<_>, _>>()?
+                .join(" / "),
+        };
+        Ok(Self {
+            label,
+            shared,
+            traces,
+        })
+    }
 }
 
 /// A trace of an overlaid row: its channel, look, swatch length in CSS px, and range.
@@ -406,6 +494,7 @@ fn plan(
     rec: &Recording,
     ask: &Ask,
     infos: &[ChannelInfo],
+    window: &Range<i64>,
     cancel: &AtomicBool,
 ) -> Result<(Vec<Planned>, Vec<scene::OverlaidColour>), Error> {
     // A sidecar that doesn't read overlays nothing, as it stores no view below.
@@ -452,7 +541,7 @@ fn plan(
     let mut colours = Vec::new();
     let mut planned = Vec::with_capacity(rows.len());
     for row in &rows {
-        let (overlay, places) = match row {
+        planned.push(match row {
             RowOf::Channel(c) => {
                 let range = (is_analog(infos, *c))
                     .then(|| {
@@ -460,58 +549,20 @@ fn plan(
                         analog::whole(lo, hi, resolution(infos, *c))
                     })
                     .flatten();
-                planned.push(Planned::Channel { channel: *c, range });
-                continue;
+                let lengths = (ask.lengths.contains(c))
+                    .then(|| lengths::Row::of(rec, *c, window, cancel))
+                    .transpose()?;
+                Planned::Channel {
+                    channel: *c,
+                    range,
+                    lengths,
+                }
             }
-            RowOf::Overlay { overlay, traces } => (&overlays[*overlay], traces),
-        };
-        let shared = overlay.scale() == OverlayScale::Shared;
-        let channel = |p: usize| overlay.traces()[p].channel();
-        let fits: Vec<Option<ValueRange>> = (places.iter())
-            .map(|&p| {
-                let (lo, hi) = held(channel(p));
-                Some(ValueRange { lo, hi })
-            })
-            .collect();
-        let own: Vec<Option<f64>> = (places.iter())
-            .map(|&p| resolution(infos, channel(p)))
-            .collect();
-        let ranges = (overlay::wholes(overlay.scale(), &fits, &own).into_iter())
-            .map(|w| w.map(analog::Values::of));
-        let mut traces = Vec::with_capacity(places.len());
-        for (&p, range) in places.iter().zip(ranges) {
-            let t = &overlay.traces()[p];
-            let dash = overlay::dash(t.dash(), p, tokens::pattern);
-            colours.push(scene::OverlaidColour {
-                series: t.series().map(str::to_owned),
-                own: t.colour().cloned(),
-                place: p,
-            });
-            traces.push(Traced {
-                channel: t.channel(),
-                swatch: overlay::swatch_length(&dash, plot::LINE_WEIGHT, overlaid::KEY_SWATCH),
-                look: analog::Look {
-                    paint: Paint::Overlaid(colours.len() - 1),
-                    dash: match dash {
-                        Dash::Pattern(d) => Some(d),
-                        _ => None,
-                    },
-                },
-                range,
-            });
-        }
-        let label = match overlay.label() {
-            Some(l) => l.to_owned(),
-            None => (traces.iter())
-                .map(|t| info(infos, t.channel).map(|c| c.name.as_str()))
-                .collect::<Result<Vec<_>, _>>()?
-                .join(" / "),
-        };
-        planned.push(Planned::Overlay(Overlaid {
-            label,
-            shared,
-            traces,
-        }));
+            RowOf::Overlay { overlay, traces } => {
+                let overlay = &overlays[*overlay];
+                Planned::Overlay(Overlaid::of(overlay, traces, infos, held, &mut colours)?)
+            }
+        });
     }
     Ok((planned, colours))
 }
@@ -529,11 +580,16 @@ fn gutter(
     let mut gutter: f64 = 0.0;
     for row in planned {
         let width = match row {
-            Planned::Channel { channel, range } => {
+            Planned::Channel {
+                channel,
+                range,
+                lengths,
+            } => {
                 let ch = info(infos, *channel)?;
                 let name = text.width(Face::Text500, plot::LABEL_PX as f32, &ch.name);
                 let marks = range.map_or(0.0, |r| marks_width(&r, &ch.unit));
-                f64::from(name).max(marks)
+                let lengths = lengths.as_ref().map_or(0.0, |row| row.gutter(text));
+                f64::from(name).max(marks).max(lengths)
             }
             Planned::Overlay(o) => {
                 let wholes: Vec<_> = o.traces.iter().map(|t| t.range).collect();
@@ -643,18 +699,23 @@ impl Rows<'_> {
     }
 
     /// Channel `c`'s row at `rect`, over `range` where it is analog: its name, then a lane, an
-    /// analog trace with its marks, or what a channel this version can't read says.
+    /// analog trace with its marks, or what a channel this version can't read says. The row of its
+    /// pulses' `lengths` is the lower part of a lane's.
     fn channel(
         &self,
         reader: &Reader,
         c: usize,
         range: Option<&analog::Values>,
-        rect: (f64, f64),
+        lengths: Option<&lengths::Row>,
+        mut rect: (f64, f64),
         items: &mut Vec<Item>,
     ) -> Result<(), Error> {
         let (text, v, s) = (self.text, self.v, self.s);
         let l = v.layout;
         let ch = info(self.infos, c)?;
+        if lengths.is_some() {
+            rect.1 = plot::ROW;
+        }
         plot::name(text, l, rect, &ch.name, s, items);
         match ch.kind {
             ChannelKind::Unavailable => plot::unavailable(text, l, rect.0, s, items),
@@ -674,6 +735,10 @@ impl Rows<'_> {
                 plot::lane(
                     v, rect.0, &cols, self.per, tb, &known, extent, &gaps, s, items,
                 );
+                if let Some(lengths) = lengths {
+                    let under = (rect.0 + plot::ROW, lengths::ROW);
+                    lengths.draw(reader.rec, text, v, under, &gaps, s, reader.cancel, items)?;
+                }
             }
             ChannelKind::Analog | ChannelKind::Derived { .. } => {
                 let Some(whole) = range else {
@@ -754,7 +819,7 @@ pub fn render_with(
     let window = ask.window.start..ask.window.end.max(ask.window.start + 1);
     let text = Text::default();
     let infos = rec.channels();
-    let (planned, colours) = plan(rec, ask, infos, cancel)?;
+    let (planned, colours) = plan(rec, ask, infos, &window, cancel)?;
     if let Some(d) = &mut decode {
         d.run(cancel)?;
     }
@@ -787,16 +852,7 @@ pub fn render_with(
     };
     let sizes: Vec<(f64, f64)> = (planned.iter().enumerate())
         .map(|(k, row)| {
-            let (above, height) = match row {
-                Planned::Channel { channel, .. } if is_analog(infos, *channel) => {
-                    (analog::ABOVE, analog::ROW)
-                }
-                Planned::Channel { .. } => (0.0, plot::ROW),
-                Planned::Overlay(o) => {
-                    let least = overlaid::least(o.traces.len(), o.shared);
-                    (analog::ABOVE, analog::ROW.max(least))
-                }
-            };
+            let (above, height) = row.size(infos);
             match k {
                 0 => (0.0, height),
                 _ => (above + lane_height(k), height),
@@ -833,8 +889,13 @@ pub fn render_with(
     for (row, &rect) in planned.iter().zip(&l.rows) {
         match row {
             Planned::Overlay(o) => rows.overlay(&reader, o, rect, &mut items)?,
-            Planned::Channel { channel, range } => {
-                rows.channel(&reader, *channel, range.as_ref(), rect, &mut items)?;
+            Planned::Channel {
+                channel,
+                range,
+                lengths,
+            } => {
+                let (range, lengths) = (range.as_ref(), lengths.as_ref());
+                rows.channel(&reader, *channel, range, lengths, rect, &mut items)?;
             }
         }
     }

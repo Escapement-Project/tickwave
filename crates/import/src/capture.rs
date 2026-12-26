@@ -12,6 +12,7 @@ use escapement_tickwave_format::model::{ChannelData, Recording};
 use crate::convert::{self, Converted, Progress, Settings, select};
 use crate::csv;
 use crate::input::{self, Input, Open, in_order, read_all};
+use crate::merge::Note;
 use crate::saleae::{self, SampleRate};
 use crate::sigrok::{self, Skipped};
 use crate::{vcd, zipped};
@@ -69,6 +70,8 @@ pub struct Described {
     pub channels: Vec<Offered>,
     /// The files and signals the reader left out, and why.
     pub skipped: Vec<Skipped>,
+    /// What else to say of every channel. `Capture::notes` gives what to say of some.
+    pub notes: Vec<Note>,
     /// A digital file records no sample rate, as a Saleae export's of version 0 don't: `convert`
     /// infers it from the edges where none is given.
     pub rate_missing: bool,
@@ -192,17 +195,21 @@ impl Capture {
                     }
                 }
                 channels.sort_by_cached_key(|c| natural(&c.name));
-                Described {
+                let mut described = Described {
                     channels,
                     skipped,
+                    notes: Vec::new(),
                     rate_missing,
-                }
+                };
+                described.notes = self.notes(&described, &[]);
+                described
             }
             Self::Sigrok { name, input } => {
                 let session = sigrok::Session::read(read_all(&**input), name)?;
                 Described {
                     channels: offered(&session.recording()),
                     skipped: session.skipped().to_vec(),
+                    notes: Vec::new(),
                     rate_missing: false,
                 }
             }
@@ -219,6 +226,7 @@ impl Capture {
                 Described {
                     channels,
                     skipped: dump.skipped().to_vec(),
+                    notes: Vec::new(),
                     rate_missing: false,
                 }
             }
@@ -227,10 +235,49 @@ impl Capture {
                 Described {
                     channels: sheet.channels().collect(),
                     skipped: sheet.skipped().to_vec(),
+                    notes: sheet.ended().map(ends_early).collect(),
                     rate_missing: false,
                 }
             }
         })
+    }
+
+    /// What a conversion of `channels` should say of them, or of every channel for none: that a
+    /// Saleae export's digital files start at different times, or that a CSV file's channel ends
+    /// before its table does. `described` is what `describe` gave.
+    pub fn notes(&self, described: &Described, channels: &[(String, String)]) -> Vec<Note> {
+        let taken =
+            |name: &str| channels.is_empty() || channels.iter().any(|(from, _)| from == name);
+        let Self::Saleae(files) = self else {
+            let of_taken = |note: &&Note| match note {
+                Note::EndsEarly { channel, .. } => taken(channel),
+                _ => true,
+            };
+            return described.notes.iter().filter(of_taken).cloned().collect();
+        };
+        let mut starts: Vec<(String, f64)> = (files.iter())
+            .filter_map(|(path, input)| {
+                let name = path.file_name()?.to_string_lossy().into_owned();
+                let stem = name.strip_suffix(".bin")?;
+                if !taken(stem) {
+                    return None;
+                }
+                let info = saleae::file_info(path.clone(), Arc::clone(input)).ok()?;
+                (!info.analog).then_some((name, info.begin))
+            })
+            .collect();
+        starts.sort_by_cached_key(|(name, _)| natural(name));
+        // Of several at one time, the first by name.
+        let first = starts.iter().min_by(|a, b| a.1.total_cmp(&b.1));
+        let later = starts.iter().rev().max_by(|a, b| a.1.total_cmp(&b.1));
+        match (first, later) {
+            (Some((first, from)), Some((later, to))) if to > from => vec![Note::StartsApart {
+                first: first.clone(),
+                later: later.clone(),
+                by: lasting(to - from),
+            }],
+            _ => Vec::new(),
+        }
     }
 
     /// Converts it into `out` as `tickwave convert` does, with the same defaults and checks, so
@@ -321,6 +368,28 @@ impl Capture {
             }),
         }
     }
+}
+
+/// The note for a channel of `csv::Sheet::ended`.
+fn ends_early((channel, at): (&str, f64)) -> Note {
+    Note::EndsEarly {
+        channel: channel.to_owned(),
+        at: lasting(at),
+    }
+}
+
+/// `seconds`, to a thousandth of the unit it reads best in.
+fn lasting(seconds: f64) -> String {
+    if seconds == 0.0 {
+        return "0 s".to_owned();
+    }
+    let (scale, unit) = match seconds {
+        s if s >= 1.0 => (1.0, "s"),
+        s if s >= 1e-3 => (1e3, "ms"),
+        s if s >= 1e-6 => (1e6, "µs"),
+        _ => (1e9, "ns"),
+    };
+    format!("{:.3} {unit}", seconds * scale)
 }
 
 fn offered(recording: &Recording) -> Vec<Offered> {

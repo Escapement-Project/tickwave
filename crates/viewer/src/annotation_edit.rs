@@ -1396,6 +1396,15 @@ impl Document {
             if let Output::Recording | Output::RecordingCopy = output {
                 hand = opens.kept_in(&hand, &header)?;
             }
+            // A program may have written to a file it includes since: that's no change to what the
+            // person wrote, which is checked with the includes as they are now.
+            let baseline = match home {
+                Home::File { placed: true } => Arc::new(Sidecar {
+                    hand: baseline.hand.clone(),
+                    ..Sidecar::including(baseline.path.clone(), hand.clone())
+                }),
+                _ => baseline,
+            };
             baseline.check_size(&hand)?;
             check(&hand, &baseline.included(), &header, false)?;
             match output {
@@ -1411,7 +1420,10 @@ impl Document {
                     // A sidecar of its own on disk is replaced; anything else is written new, with
                     // its includes, where it is to go, and over a file there once the reader says.
                     if home == (Home::File { placed: true }) {
-                        baseline.replace(&hand)?;
+                        baseline.replace(&hand, |new| {
+                            new.check_size(&hand)?;
+                            check(&hand, &new.included(), &header, false).map(drop)
+                        })?;
                     } else {
                         baseline.copy_to(&path, &hand, over)?;
                     }
@@ -3275,6 +3287,149 @@ end = 376700000
             "left as they were"
         );
         assert!(document.changed(), "still to save");
+    }
+
+    /// A program writes its own notes into a file the sidecar includes, and the first time a line that
+    /// includes it into the sidecar.
+    #[test]
+    fn a_save_and_a_programs_notes_are_both_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let capture = at("capture.tickwave");
+        let recorded = include_bytes!("../../../web/fixtures/identify-swd.tickwave");
+        fs::write(&capture, recorded).unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let id = viewer.recording(|r| r.content_id()).unwrap();
+        let head = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
+        let with = format!("{head}include = [\"capture.agent.jsonl\"]\n");
+        let agents = |notes: &[&str]| {
+            let head = format!(
+                "{{\"format\":\"tickwave-annotations/1\",\"source\":\"agent\",\"recording_id\":\"{id}\"}}\n"
+            );
+            let note = |id: &&str| format!("{{\"id\":\"{id}\",\"start\":377200000}}\n");
+            let text = head + &notes.iter().map(note).collect::<String>();
+            fs::write(at("capture.agent.jsonl"), &text).unwrap();
+            text
+        };
+        let hand = at("capture.annotations.toml");
+        let open = || {
+            let sidecar = Sidecar::load(hand.clone()).unwrap().0;
+            let (viewer, sidecar) = (Arc::clone(&viewer), Some(Arc::new(sidecar)));
+            Document::open(
+                capture.clone(),
+                viewer,
+                sidecar,
+                Vec::new(),
+                None,
+                placed(true),
+            )
+            .unwrap()
+        };
+        let insert = |document: &mut Document, fields: Fields| {
+            document.apply(&ctx, Op::Insert { index: 0, fields });
+            finish(document);
+        };
+        let mine = |id: &str| Fields {
+            id: Some(id.into()),
+            start: Some(Time::Ticks(377_100_000)),
+            ..Fields::default()
+        };
+
+        // The first of them changes the sidecar, and what it says to do then can be done.
+        fs::write(&hand, &head).unwrap();
+        let mut document = open();
+        insert(&mut document, mine("early"));
+        agents(&["one"]);
+        fs::write(&hand, &with).unwrap();
+        document.save(&ctx, None);
+        settle(&mut document);
+        let problem = document.problem.clone().unwrap_or_default();
+        assert!(
+            problem.contains("Save yours as a sidecar on its own"),
+            "{problem}"
+        );
+        assert_eq!(fs::read_to_string(&hand).unwrap(), with);
+        document.write(&ctx, at("mine.toml"), Output::SidecarCopy, false);
+        finish(&mut document);
+        assert!(
+            fs::read_to_string(at("mine.toml"))
+                .unwrap()
+                .contains("early")
+        );
+
+        // Those after it don't, wherever the notes are saved.
+        let mut document = open();
+        insert(&mut document, mine("late"));
+        let more = agents(&["one", "two"]);
+        document.write(&ctx, at("copy.toml"), Output::SidecarCopy, false);
+        finish(&mut document);
+        assert_eq!(document.problem, None);
+        document.save(&ctx, None);
+        assert!(
+            matches!(finish(&mut document), Some(Landed::Saved { .. })),
+            "{:?}",
+            document.problem
+        );
+        assert!(fs::read_to_string(&hand).unwrap().contains("late"));
+        assert_eq!(fs::read_to_string(at("capture.agent.jsonl")).unwrap(), more);
+
+        // What is saved checks with them as they are now.
+        let alias = Fields {
+            id: Some("it".into()),
+            target: Some("agent/two".into()),
+            ..Fields::default()
+        };
+        insert(&mut document, alias);
+        assert_eq!(document.problem, None);
+        let before = fs::read_to_string(&hand).unwrap();
+        agents(&["one"]);
+        document.save(&ctx, None);
+        settle(&mut document);
+        let problem = document.problem.clone().unwrap_or_default();
+        assert!(problem.contains("agent/two"), "{problem}");
+        assert_eq!(fs::read_to_string(&hand).unwrap(), before);
+    }
+
+    /// Notes kept in the recording would be hidden by a sidecar that a program has put beside it.
+    #[test]
+    fn notes_are_not_saved_in_a_recording_with_a_sidecar_beside_it_since() {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = dir.path().join("capture.tickwave");
+        let recorded = include_bytes!("../../../web/fixtures/identify-swd.tickwave");
+        fs::write(&capture, recorded).unwrap();
+        let ctx = egui::Context::default();
+        let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+        let mut document = Document::open(
+            capture.clone(),
+            viewer,
+            None,
+            Vec::new(),
+            None,
+            placed(true),
+        )
+        .unwrap();
+        let fields = Fields {
+            id: Some("mine".into()),
+            start: Some(Time::Ticks(377_100_000)),
+            ..Fields::default()
+        };
+        document.apply(&ctx, Op::Insert { index: 0, fields });
+        finish(&mut document);
+        fs::write(sidecar::beside(&capture), "theirs").unwrap();
+        document.save(&ctx, None);
+        settle(&mut document);
+        let problem = document.problem.clone().unwrap_or_default();
+        assert!(
+            problem.contains("a sidecar beside the recording"),
+            "{problem}"
+        );
+        assert_eq!(fs::read(&capture).unwrap(), recorded);
+        assert!(document.changed(), "still to save");
+        let copy = dir.path().join("copy.tickwave");
+        document.write(&ctx, copy, Output::RecordingCopy, false);
+        finish(&mut document);
+        assert_eq!(document.problem, None);
     }
 
     /// Discarding puts the baseline back in the document and in the viewer.

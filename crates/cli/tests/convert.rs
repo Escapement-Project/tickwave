@@ -282,3 +282,68 @@ fn a_capture_that_cant_be_read_is_named() {
     }
     assert!(!Path::new(&out).exists());
 }
+
+/// An export's files that start at different times are said to where a command converts them, and
+/// one of them alone isn't. The recording verifies against its export.
+#[test]
+fn files_that_start_apart_are_told_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.tickwave");
+    let out = out.to_str().unwrap();
+    let export = data("saleae/two-starts");
+    let export = export.to_str().unwrap();
+    let says = "Warning: the files start at different times: digital_4_0.bin 30.809 ms after \
+                digital_3_0.bin.";
+    let ports = ["--channel", "digital_3_0=A", "--channel", "digital_4_0=B"];
+    for (args, said) in [
+        (
+            [&["convert", "saleae", export, "-o", out], &ports[..]].concat(),
+            true,
+        ),
+        (vec!["verify", out, "--against", export], false),
+        (vec!["info", export], true),
+        (
+            [&["convert", "saleae", export, "-o", out], &ports[2..]].concat(),
+            false,
+        ),
+    ] {
+        let (ok, _, err) = tickwave(&args);
+        assert!(ok, "{args:?}: {err}");
+        assert_eq!(err.contains(says), said, "{args:?}: {err}");
+    }
+}
+
+/// A CSV file's channel that ends before the table does is told of once, where a command converts
+/// it, and one that has its changes alone isn't. The recording verifies against its table, and
+/// against another only where that one leaves every channel the same.
+#[test]
+fn a_csv_channel_that_ends_is_told_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let (table, out) = (path("t.csv"), path("out.tickwave"));
+    // A has its changes alone, and B ends at 2 ms.
+    let text = "Time [ms],A,B\n0,0,0\n1,,1\n2,1,0\n500,,\n1000,,\n";
+    fs::write(&table, text).unwrap();
+    let says = "Warning: channel B ends at 2.000 ms: nothing is known of it after that\n";
+    let convert = ["convert", "csv", &table, "-o", &out];
+    for (args, times) in [
+        (vec!["info", &table], 1),
+        ([&convert[..], &["--channel", "A=B"]].concat(), 0),
+        ([&convert[..], &["--channel", "B=EN"]].concat(), 1),
+        (convert.to_vec(), 1),
+        (vec!["verify", &out, "--against", &table], 0),
+    ] {
+        let (ok, _, err) = tickwave(&args);
+        assert!(ok, "{args:?}: {err}");
+        assert_eq!(err.matches(says).count(), times, "{args:?}: {err}");
+        assert_eq!(err.matches(" ends at ").count(), times, "{args:?}: {err}");
+    }
+    let other = path("other.csv");
+    for (last, same) in [("1000,1,", true), ("1000,0,", false), ("1000,,0", false)] {
+        fs::write(&other, text.replace("1000,,", last)).unwrap();
+        let (ok, _, err) = tickwave(&["verify", &out, "--against", &other]);
+        assert_eq!(ok, same, "{last}: {err}");
+        let differs = err.contains("does not match its source");
+        assert_eq!(differs, !same, "{last}: {err}");
+    }
+}

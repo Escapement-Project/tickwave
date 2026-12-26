@@ -108,7 +108,10 @@ fn recipe(view: &Arc<Recording>, registry: &Registry, given: &Given) -> Result<T
                 .collect();
             let edges = |c: &str| view.edge_total(view.channel(c)?);
             let (recipe, chose) =
-                given::recipe(registry, &digital, edges, given).map_err(Failed::Said)?;
+                given::recipe(registry, &digital, edges, given).map_err(|e| match e {
+                    given::Refused::NoChannel(why) => Failed::NotFound(why),
+                    given::Refused::Other(why) => Failed::Said(why),
+                })?;
             Ok(Told {
                 chose,
                 ..of(recipe)

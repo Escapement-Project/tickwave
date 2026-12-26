@@ -224,6 +224,26 @@ fn a_merge_lists_what_an_added_capture_left_out() {
     );
 }
 
+/// An added capture's notes are in the merge's list too, by the capture's name.
+#[test]
+fn a_merge_says_that_an_added_captures_files_start_apart() {
+    let ctx = desktop_context();
+    ctx.enable_accesskit();
+    let mut app = showing(&ctx, &crate::testing::fixture("middle-gap.tickwave"));
+    let export = data().join("saleae/two-starts");
+    let files = ["digital_3_0.bin", "digital_4_0.bin"].map(|f| export.join(f));
+    app.add(&ctx, files.to_vec(), None);
+    settled(&mut app, &ctx, "the merge");
+    assert_eq!(app.error, None);
+    let out = frame(&mut app, &ctx, vec![], false, None);
+    let nodes = crate::testing::nodes_of(&out);
+    out.drop_without_applying_deltas();
+    let said: Vec<&str> = nodes.iter().map(|n| n.value.as_str()).collect();
+    let says = "In capture, the files start at different times: digital_4_0.bin \
+                30.809 ms after digital_3_0.bin.";
+    assert!(said.iter().any(|s| s.starts_with(says)), "{said:?}");
+}
+
 /// The recording at `path`, one digital channel `length` ticks long at `rate` ticks a second.
 pub(super) fn ticking(path: &Path, rate: u64, length: i64) {
     let timebase = Ratio::integer(rate).unwrap();

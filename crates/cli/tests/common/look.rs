@@ -27,14 +27,21 @@ pub fn peak(args: &[&str]) -> i64 {
     peak_of("look", args)
 }
 
-/// The most memory that `command` with `args` has at once, in MiB.
+/// The most memory that `command` with `args` has at once, in MiB, past what the program has before it
+/// does anything: a build for tests is large, and grows with what it links.
 #[cfg(target_os = "linux")]
 pub fn peak_of(command: &str, args: &[&str]) -> i64 {
+    let all: Vec<&str> = [command].into_iter().chain(args.iter().copied()).collect();
+    resident(&all) - resident(&["--version"])
+}
+
+#[cfg(target_os = "linux")]
+fn resident(args: &[&str]) -> i64 {
     use std::os::unix::process::ExitStatusExt;
     use std::process::{Command, ExitStatus, Stdio};
 
     let mut tickwave = Command::new(env!("CARGO_BIN_EXE_tickwave"));
-    let tickwave = tickwave.arg(command).args(args).stdout(Stdio::null());
+    let tickwave = tickwave.args(args).stdout(Stdio::null());
     #[expect(clippy::zombie_processes, reason = "wait4 waits for it")]
     let child = tickwave.spawn().unwrap();
     // SAFETY: an rusage is numbers alone, which may all be zero.
@@ -48,12 +55,12 @@ pub fn peak_of(command: &str, args: &[&str]) -> i64 {
 
 /// Runs each command of an answer as it's written, in `dir`, and counts those that begin with each of
 /// `kinds`.
-pub fn run_commands(dir: &TempDir, text: &str, kinds: [&str; 3]) -> [usize; 3] {
+pub fn run_commands<const N: usize>(dir: &TempDir, text: &str, kinds: [&str; N]) -> [usize; N] {
     let bin = std::path::Path::new(env!("CARGO_BIN_EXE_tickwave"));
     let path = std::env::var("PATH").unwrap();
     let path = format!("{}:{path}", bin.parent().unwrap().display());
     let commands = text.lines().filter_map(|l| l.strip_prefix("    tickwave "));
-    let mut ran = [0; 3];
+    let mut ran = [0; N];
     for command in commands {
         let mut sh = std::process::Command::new("sh");
         sh.args(["-c", &format!("tickwave {command}")]);

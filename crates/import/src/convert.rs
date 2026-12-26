@@ -51,6 +51,19 @@ pub enum Error {
     Stopped,
 }
 
+impl Error {
+    /// Whether a channel that was asked for isn't in the source.
+    pub fn no_channel(&self) -> bool {
+        match self {
+            Self::NoChannel { .. }
+            | Self::UnitNoChannel(_)
+            | Self::Shape(shape::Error::NoChannel { .. }) => true,
+            Self::Derive(e) => e.no_channel,
+            _ => false,
+        }
+    }
+}
+
 /// What a conversion is asked for, beyond the source and its channels.
 #[derive(Clone, Debug)]
 pub struct Settings {

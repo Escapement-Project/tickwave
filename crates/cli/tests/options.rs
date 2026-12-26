@@ -99,3 +99,60 @@ fn block_kib_takes_up_to_2048() {
         }
     }
 }
+
+/// A channel that isn't there ends every command with 5, whichever option named it, and the message says
+/// which there are.
+#[test]
+fn a_channel_that_is_not_there_exits_with_5_in_every_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let (swd, energy) = (
+        "../../web/fixtures/identify-swd.tickwave",
+        "../../web/fixtures/energy.tickwave",
+    );
+    let (recipe, dump) = (file("r.toml"), file("a.vcd"));
+    let table = "[[decode]]\nid = \"u\"\ndecoder = \"uart\"\nversion = 1\n\
+                 inputs = { line = \"NOPE\" }\nsettings = { baud = 9600 }\n";
+    std::fs::write(&recipe, table).unwrap();
+    let text = "$timescale 1 ns $end\n$scope module t $end\n$var wire 1 a c $end\n\
+                $upscope $end\n$enddefinitions $end\n#0\n0a\n#10\n1a\n";
+    std::fs::write(&dump, text).unwrap();
+    let (out, svg, vcd) = (file("out.tickwave"), file("out.svg"), file("out.vcd"));
+    let convert = ["convert", "vcd", &*dump, "-o", &*out];
+    let merge = ["merge", swd, energy, "-o", &*out, "--align", "2=0"];
+    let anchored = ["merge", swd, energy, "-o", &*out];
+    let picture = ["render", swd, "-o", &*svg];
+    let cases: [(&[&str], &[&str]); 21] = [
+        (&["look", swd, "NOPE"], &[]),
+        (&["edges", swd, "NOPE"], &[]),
+        (&["measure", swd, "NOPE"], &[]),
+        (&["decode", swd], &["-d", "uart:line=NOPE"]),
+        (&["decode", swd], &["--recipe", &recipe]),
+        (&picture, &["--channel", "NOPE"]),
+        (&picture, &["--lengths", "NOPE"]),
+        (&picture, &["-d", "uart:line=NOPE"]),
+        (&["export", swd, "-o", &vcd], &["--channel", "NOPE"]),
+        (&convert, &["--channel", "NOPE=x"]),
+        (&convert, &["--unit", "NOPE=V"]),
+        (&convert, &["--offset", "NOPE=1ns"]),
+        (&convert, &["--keep", "NOPE=1ns..2ns"]),
+        (&convert, &["--sensor", "I=NOPE:1V=1A"]),
+        (&merge, &["--channel", "1:NOPE=x"]),
+        (&merge, &["--unit", "NOPE=V"]),
+        (&merge, &["--offset", "NOPE=1ns"]),
+        (&merge, &["--keep", "NOPE=1ns..2ns"]),
+        (&anchored, &["--anchor", "NOPE:rise"]),
+        (
+            &["annotations", "add", swd, "--at", "1", "--label", "x"],
+            &["--channel", "NOPE"],
+        ),
+        (&["edges", swd, "SWCLK"], &["--level-of", "NOPE"]),
+    ];
+    for (command, with) in cases {
+        let args: Vec<OsString> = command.iter().chain(with).map(Into::into).collect();
+        let (status, err) = tickwave(&args);
+        assert_eq!(status, 5, "{command:?} {with:?}: {err}");
+        assert!(err.contains("NOPE"), "{command:?} {with:?}: {err}");
+        assert!(!err.contains("exit status"), "{command:?} {with:?}: {err}");
+    }
+}

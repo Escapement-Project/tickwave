@@ -9,7 +9,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry, Stop};
 use escapement_tickwave_decode::{HostOptions, Item, Ref, Status, Tick, Value, citation};
 use escapement_tickwave_format::times::{Time, ticks};
-use escapement_tickwave_present::pass::{self, Asking, Closed, Faults, Left, Pass, Run};
+use escapement_tickwave_present::pass::{self, Asking, Closed, Faults, Left, Pass, Run, Wanted};
 use escapement_tickwave_view::readouts::format_count;
 use escapement_tickwave_view::{Cache, Recording};
 use serde::Serialize;
@@ -18,6 +18,8 @@ use tracing::{info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::input::Data;
+use crate::window::some_in;
+use crate::words::{complain, seconds_at, there_are};
 use crate::{DecodeArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
@@ -28,7 +30,8 @@ const STEPS_A_BAR: u64 = 4096;
 /// Which items to write out.
 #[derive(Clone, Debug, Default)]
 pub struct Asked {
-    /// Kinds, each `<kind>` of any analysis or `<analysis>/<kind>`; every kind where empty.
+    /// Kinds, each `<kind>` of any analysis, `<analysis>/<kind>`, `<analysis>/*` or `*`; every kind
+    /// where empty.
     pub kinds: Vec<String>,
     /// Items that meet [from, to), times on the recording's axis: whole ticks, or decimals with a
     /// unit.
@@ -181,7 +184,7 @@ fn say(faults: &Faults, path: &Path) -> Result<()> {
         warn!("{}: {doubt}", path.display());
     }
     for stop in &faults.stops {
-        eprintln!("{}: {stop}", path.display());
+        complain(format_args!("{}: {stop}", path.display()));
     }
     match faults.stops.len() {
         0 => Ok(()),
@@ -241,8 +244,16 @@ pub fn decode(
     {
         bail!("--from {f} is not before --to {t}, in ticks");
     }
-    let wanted = pass::wanted_kinds(registry, &recipe, &asked.kinds)
-        .map_err(|k| anyhow!("--kinds {k}: no analysis of the recipe has that kind"))?;
+    let option = match (from, to) {
+        (Some(_), Some(_)) => "--from and --to",
+        (None, _) => "--to",
+        _ => "--from",
+    };
+    let (span, length) = (from.unwrap_or(0)..to.unwrap_or(i64::MAX), rec.length());
+    some_in(option, span, length, || {
+        seconds_at(length, rec.timebase(), rec.sources())
+    })?;
+    let wanted = wanted(registry, &recipe, &asked.kinds)?;
     let recipe = pass::needed(&recipe, &wanted);
     let asking = Asking {
         from,
@@ -282,6 +293,52 @@ pub fn decode(
     }
     out.flush()?;
     say(&faults, path)
+}
+
+/// The kinds that `--kinds` names: `<analysis>/*` is every kind of one, and `*` what no `--kinds` is.
+fn wanted(registry: &Registry, recipe: &Recipe, kinds: &[String]) -> Result<Wanted> {
+    let mut there: Vec<String> = vec![];
+    for a in &recipe.analyses {
+        let schema = registry.find(&a.decoder, a.version);
+        let kinds = schema.iter().flat_map(|e| &e.definition().schema.kinds);
+        there.extend(kinds.map(|k| format!("{}/{}", a.id, k.name)));
+    }
+    let mut asked = vec![];
+    for kind in kinds.iter().filter(|k| *k != "*") {
+        let of = kind.strip_suffix('*').filter(|of| of.ends_with('/'));
+        let every = there
+            .iter()
+            .filter(|k| of.is_some_and(|of| k.starts_with(of)));
+        let before = asked.len();
+        asked.extend(every.cloned());
+        if asked.len() == before {
+            asked.push(kind.clone());
+        }
+    }
+    let wanted = pass::wanted_kinds(registry, recipe, &asked);
+    let mut wanted = wanted.map_err(|kind| no_kind(&kind, &there))?;
+    if kinds.iter().any(|k| k == "*") {
+        wanted = (recipe.analyses.iter())
+            .map(|a| (a.id.clone(), vec![]))
+            .collect();
+    }
+    Ok(wanted)
+}
+
+/// Why `kind` is refused, where the kinds are those of `there`.
+fn no_kind(kind: &str, there: &[String]) -> anyhow::Error {
+    // A name without its analysis is held against the kinds' own.
+    let alike = |of: &str| match (kind.contains('/'), of.split_once('/')) {
+        (false, Some((_, own))) => strsim::jaro_winkler(kind, own),
+        _ => strsim::jaro_winkler(kind, of),
+    };
+    let mut near: Vec<&str> = there.iter().map(String::as_str).collect();
+    near.sort_by(|a, b| alike(b).total_cmp(&alike(a)));
+    let near = there_are(&near);
+    anyhow!(
+        "--kinds {kind}: no analysis of the recipe has that kind. Those there are, the nearest \
+         first: {near}"
+    )
 }
 
 /// How many items of each kind asked for `runs` had, a line each.

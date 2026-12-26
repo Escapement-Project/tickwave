@@ -474,9 +474,47 @@ fn a_level_holds_at_empty_cells() {
         contents(&s),
         [
             digital("D", false, 6, &[2, 4], &[(0, 1, true)]),
-            digital("E", false, 8, &[7], &[]),
+            digital("E", false, 9, &[7], &[]),
         ]
     );
+    assert_eq!(s.ended().count(), 0);
+}
+
+/// What a column's empty cells say of its end. Each table's rows are a second apart, from -1 s, and
+/// its second column has every cell filled.
+#[test]
+fn a_level_holds_past_its_last_cell_only_in_a_column_of_changes() {
+    for (cells, end, ended) in [
+        ("0,1,0,1,0,1", 6, None),
+        // An empty cell between two filled.
+        ("0,,1,,,", 6, None),
+        ("0,1,,1,0,", 6, None),
+        // None between them, whatever comes before the first.
+        ("0,1,0,,,", 3, Some(2.0)),
+        ("1,,,,,", 1, Some(0.0)),
+        (",,0,1,,", 4, Some(3.0)),
+        (",,0,1,0,1", 6, None),
+        // An x is a filled cell, and its gap has no end.
+        ("0,x,0,,,", 3, Some(2.0)),
+        ("0,,x,0,,", 6, None),
+        ("0,,1,z,,", 3, None),
+        ("0,1,x,,,", 2, None),
+    ] {
+        let mut text = String::from("Time [s],D,E\n");
+        for (k, cell) in cells.split(',').enumerate() {
+            text += &format!("{},{cell},0\n", k as i64 - 1);
+        }
+        let s = sheet(&text);
+        let [Read::Digital(_, _, d, ..), Read::Digital(_, _, e, ..)] = contents(&s)[..] else {
+            panic!("{cells}: two digital channels")
+        };
+        assert_eq!((d, e), (end, 6), "{cells}");
+        let told: Vec<(&str, f64)> = s.ended().collect();
+        assert_eq!(told, Vec::from_iter(ended.map(|at| ("D", at))), "{cells}");
+    }
+    // The last row's time is the last cell's, so nothing comes after it.
+    let s = sheet("Time [s],D,E\n0,0,0\n1,1,1\n1,,0\n");
+    assert_eq!(s.ended().count(), 0);
 }
 
 /// verge's tables in the repository: the times in the second column, in `time_ns`, labels in

@@ -143,11 +143,13 @@ fn named(channels: Vec<(String, String)>) -> PyResult<Vec<(String, String)>> {
 }
 
 /// Converts the capture at `from` to a new recording at `to`: its `channels` alone, renamed, where
-/// there are any. Gives the header it wrote, and what of the capture is left out.
+/// there are any. Gives the header it wrote, and what of the capture is left out or needs saying.
+/// The files of `one_capture` start apart without a word.
 fn convert_to(
     from: &Path,
     to: &Path,
     channels: Option<Vec<(String, String)>>,
+    one_capture: bool,
 ) -> Result<(Header, Vec<String>), Failed> {
     let mut staged = Staged::creating(to).map_err(|e| Failed::File(to.to_owned(), e))?;
     let capture = capture(from)?;
@@ -169,7 +171,12 @@ fn convert_to(
     let placed = staged.place_if(|| look_now().map(|()| true));
     placed.map_err(|e| Failed::File(to.to_owned(), e))?;
     let skipped = described.skipped.iter().map(ToString::to_string);
-    Ok((done.header, skipped.collect()))
+    let notes = match one_capture {
+        true => Vec::new(),
+        false => capture.notes(&described, &channels),
+    };
+    let notes = notes.iter().map(ToString::to_string);
+    Ok((done.header, skipped.chain(notes).collect()))
 }
 
 /// Fails where [`convert`] would for a file at `path`, or for the names of `channels`: for a caller
@@ -185,8 +192,10 @@ pub fn ready(path: PathBuf, channels: Vec<(String, String)>) -> PyResult<()> {
 /// opens it: what `tickwave convert` takes. `channels` names those to convert, as
 /// `{"digital_0": "SWCLK"}`, and leaves the others out. Without it, each keeps its own name.
 ///
-/// What it can't read of the capture is left out, and a warning says which. A file already at
-/// `path` is a `FileExistsError`, and a conversion that fails or is stopped leaves nothing there.
+/// What it can't read of the capture is left out, and a warning says which. Another says so where
+/// an export's files start at different times, as files of two captures do, and one where a CSV
+/// file's channel ends before its table does. A file already at `path` is a `FileExistsError`, and a
+/// conversion that fails or is stopped leaves nothing there.
 #[pyfunction]
 #[pyo3(signature = (source, path, channels=None))]
 pub fn convert(
@@ -195,12 +204,36 @@ pub fn convert(
     path: PathBuf,
     channels: Option<&Bound<'_, PyMapping>>,
 ) -> PyResult<Recording> {
+    converted(py, source, path, channels, false)
+}
+
+/// [`convert`], for an export whose files the caller knows are of one capture: they may start at
+/// different times.
+#[pyfunction]
+pub fn convert_one_capture(
+    py: Python<'_>,
+    source: PathBuf,
+    path: PathBuf,
+    channels: &Bound<'_, PyMapping>,
+) -> PyResult<Recording> {
+    converted(py, source, path, Some(channels), true)
+}
+
+fn converted(
+    py: Python<'_>,
+    source: PathBuf,
+    path: PathBuf,
+    channels: Option<&Bound<'_, PyMapping>>,
+    one_capture: bool,
+) -> PyResult<Recording> {
     let channels = match channels {
         Some(channels) => Some(named(channels.items()?.extract()?)?),
         None => None,
     };
-    let (header, skipped) = released(py, Some(&source), || convert_to(&source, &path, channels))?;
-    for why in skipped {
+    let (header, said) = released(py, Some(&source), || {
+        convert_to(&source, &path, channels, one_capture)
+    })?;
+    for why in said {
         warn(py, &format!("{}: {why}", source.display()))?;
     }
     if header.sources.first().and_then(|s| s.rate) == Some(RateOrigin::Inferred) {

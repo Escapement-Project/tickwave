@@ -136,9 +136,10 @@ def test_what_isnt_there_is_named(caplog):
         rec.items("bite", recipe="uart:line=TX")
     with pytest.raises(tickwave.NotFound, match='no field "size"; uart/byte has .*"parity"'):
         rec.items("uart/byte", recipe="uart:line=TX")["size"]
+    with pytest.raises(tickwave.NotFound, match='no digital channel "SWO"'):
+        rec.items("uart/byte", recipe="uart:line=SWO")
     for recipe, why in [
         ("morse", 'no decoder "morse"'),
-        ("uart:line=SWO", "SWO"),
         ("uart:line=TX,speed=9600", "speed"),
         ([], "no kind"),
     ]:

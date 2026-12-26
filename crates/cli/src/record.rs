@@ -24,6 +24,7 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::Exit;
 use crate::sidecar::SidecarFiles;
+use crate::words::complain;
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
 const CACHE: usize = 64 << 20;
@@ -378,7 +379,7 @@ pub fn check(
         .bind(registry, &rec, &[], HostOptions::default())
         .with_context(|| format!("binding the [[decode]] tables over {}", path.display()))?;
     let stale = |why: String| -> Result<()> {
-        eprintln!("{}: {why}", path.display());
+        complain(format_args!("{}: {why}", path.display()));
         Err(Exit(STALE_EXIT).into())
     };
     let (bytes, opened) = match placed(&mut file, &footer)? {
@@ -387,7 +388,10 @@ pub fn check(
         Some(Ok((_, bytes, opened))) => (bytes, opened),
     };
     let broken = |why: String| -> Result<()> {
-        eprintln!("{}: its decode record is broken: {why}", path.display());
+        complain(format_args!(
+            "{}: its decode record is broken: {why}",
+            path.display()
+        ));
         Err(Exit(DIFFERS_EXIT).into())
     };
     let reading = Reading::new(opened, &bound.host, &recipe);
@@ -407,22 +411,22 @@ pub fn check(
         let written = pass(registry, path, &rec, &recipe, options);
         let stopped = written.as_ref().err().and_then(|e| e.downcast_ref());
         if let Some(record::WriteError::Stopped(stop)) = stopped {
-            eprintln!(
+            complain(format_args!(
                 "{}: its decode record is current, but decoding the recording again gives another \
                  result: {stop}",
                 path.display()
-            );
+            ));
             return Err(Exit(DIFFERS_EXIT).into());
         }
         let written = written?;
         let now = rec::result(payload(&written.record))?;
         let held = rec::result(payload(&bytes))?;
         if let Some(part) = differs(&held, &now) {
-            eprintln!(
+            complain(format_args!(
                 "{}: its decode record is current, but decoding the recording again gives another \
                  result: {part} differs",
                 path.display()
-            );
+            ));
             return Err(Exit(DIFFERS_EXIT).into());
         }
     }
@@ -653,7 +657,7 @@ inputs = { transfers = { analysis = "swd" } }
     fn a_record_goes_just_before_the_bundle_and_the_rest_of_the_file_stays_as_it_was() {
         let case = Case::new();
         let bundled = case.at("s.bundle.tickwave");
-        crate::bundle::bundle_file(&case.rec, &case.sidecar, &bundled).unwrap();
+        crate::bundle::bundle_file(&case.rec, &case.sidecar, &bundled, false).unwrap();
         let before = fs::read(&bundled).unwrap();
         let f0 = Footer::parse(&before, before.len() as u64).unwrap();
         let (bundle_at, bundle_len) = f0.bundle.unwrap();
@@ -793,7 +797,8 @@ inputs = { transfers = { analysis = "swd" } }
     fn a_bundle_made_during_a_decode_stays() {
         let case = Case::new();
         let (rec, sidecar) = (case.rec.clone(), case.sidecar.clone());
-        let registry = during(move || crate::bundle::bundle_file(&rec, &sidecar, &rec).unwrap());
+        let registry =
+            during(move || crate::bundle::bundle_file(&rec, &sidecar, &rec, false).unwrap());
         let tables = Tables::Sidecar(&case.sidecar);
         write(&registry, &case.rec, None, tables, options()).unwrap();
         opened(&case.rec);
@@ -831,7 +836,7 @@ inputs = { transfers = { analysis = "swd" } }
         write(&registry(), &case.rec, None, tables, options()).unwrap();
         let (place, _, _) = opened(&case.rec);
         let bundled = case.at("s.bundle.tickwave");
-        crate::bundle::bundle_file(&case.rec, &case.sidecar, &bundled).unwrap();
+        crate::bundle::bundle_file(&case.rec, &case.sidecar, &bundled, false).unwrap();
         let (decoded, copy) = (fs::read(&case.rec).unwrap(), fs::read(&bundled).unwrap());
         let at = place.offset as usize;
         assert_eq!(copy[..at], decoded[..at]);

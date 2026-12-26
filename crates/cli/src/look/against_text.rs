@@ -3,26 +3,23 @@
 use escapement_tickwave_format::model::Ratio;
 
 use super::against::{
-    Against, Axis, Compared, Earlier, Edges, Event, Held, Lengths, NotCompared, Pair, What,
+    Against, AnalogBurstsDiffer, Axis, BurstsDiffer, Compared, Earlier, Edges, Event, Held,
+    Lengths, NotCompared, Pair, What,
 };
-use super::answer::{Edge, Port, Span, Ticks, Unknown, factor};
-use super::text::{FEW, ROWS, Side, TICK, counts};
-use super::words::{Clock, Values, acts, all_of, count, figures, many, percent, shown};
-use crate::words::quoted;
+use super::answer::Unlike;
+use super::text::{FEW, ROWS, Side, TICK, counts, goes, left, names, on, protocols_but};
+use crate::question::{NAMED, Span, Ticks, Unknown, factor};
+use crate::words::{Values, all_of, count, figures, many, pastes, percent, quoted, shown};
 
 /// Writes `against` for a reader. `files` are the recordings as a command takes them.
 pub fn say(against: &Against, files: Pair<&str>, detail: bool) -> String {
     let of = Pair::new(&against.recording, &against.against);
-    let timebase = of.map(|r| {
-        let [num, den] = r.ticks_per_second;
-        Ratio::new(num, den).unwrap_or(Ratio::ONE)
-    });
-    let length = of.map(|r| r.length);
     let text = Text {
         against,
-        axis: Axis::new(timebase, length).lined_up(against.lined_up.as_ref()),
-        side: timebase.zip(length).map(|(timebase, length)| Side {
-            clock: Clock::new(timebase, length),
+        axis: Axis::new(of.map(|r| r.timebase()), of.map(|r| r.length))
+            .lined_up(against.lined_up.as_ref()),
+        side: of.map(|r| Side {
+            clock: r.clock(),
             detail,
         }),
         name: of.map(|r| shown(&r.name)),
@@ -47,22 +44,11 @@ struct Text<'a> {
 
 /// The first forty of `rows`, and how many more there are.
 fn cut(mut rows: Vec<Vec<String>>, what: &str) -> Vec<String> {
-    let left = rows.len().saturating_sub(ROWS);
+    let left = left(rows.len(), what);
     rows.truncate(ROWS);
     let mut rows = rows.concat();
-    if left > 0 {
-        rows.push(format!(
-            "and {} more {what}, which --json gives",
-            count(left as u64)
-        ));
-    }
+    rows.extend(left);
     rows
-}
-
-/// Names as a line lists them, eight at most.
-fn names(of: &[String]) -> String {
-    let shown: Vec<String> = of.iter().map(|n| shown(n)).collect();
-    all_of(&shown, 8)
 }
 
 impl Text<'_> {
@@ -87,7 +73,7 @@ impl Text<'_> {
                 "{}, ticks of {}, {}",
                 side.at(r.length),
                 side.clock.tick(),
-                r.content_id.as_deref().unwrap_or("not finished")
+                r.id()
             )
         });
         let mut lines = vec![
@@ -95,9 +81,9 @@ impl Text<'_> {
             format!("against {}: {}", self.name.against, line.against),
             format!(
                 "Both have {}.",
-                match a.channels.is_empty() {
+                match a.in_both.is_empty() {
                     true => "no channel of the same name".to_owned(),
-                    false => names(&a.channels),
+                    false => names(&a.in_both),
                 }
             ),
         ];
@@ -117,7 +103,7 @@ impl Text<'_> {
 
     fn lined_up(&self) -> Vec<String> {
         let a = self.against;
-        if a.channels.is_empty() {
+        if a.in_both.is_empty() {
             return Vec::new();
         }
         let of = a.compared.zip(self.side.as_ref());
@@ -175,7 +161,7 @@ impl Text<'_> {
 
     /// An edge as a clause: "VDD rises", "SCL first falls".
     fn event(&self, e: &Event) -> String {
-        let how = if e.rises { "rises" } else { "falls" };
+        let how = goes(e.rises);
         let channel = shown(&e.channel);
         match (e.edge, e.edges) {
             (
@@ -198,7 +184,7 @@ impl Text<'_> {
             return [title, cut(rows, "differences")].concat();
         }
         let ids = [&a.recording, &a.against].map(|r| r.content_id.as_ref());
-        let nothing = if a.channels.is_empty() {
+        let nothing = if a.in_both.is_empty() {
             "So nothing was compared."
         } else if ids[0].is_some() && ids[0] == ids[1] {
             "Nothing differs: both hold the same, by their content id."
@@ -209,27 +195,16 @@ impl Text<'_> {
     }
 
     fn difference(&self, c: &Compared) -> Vec<String> {
-        let mut lines = match &c.what {
-            What::Unlike { unlike } => {
-                let sides = self.side.as_ref().zip(self.name.as_ref());
-                let odd = unlike.as_ref().zip(sides).map(|(u, (side, name))| {
-                    let mut lines = side.odd(u.as_ref()?);
-                    lines[0] = format!("In {name} only, {}", lines[0]);
-                    Some(lines)
-                });
-                odd.recording.or(odd.against).unwrap_or_default()
-            }
-            what => vec![self.sentence(what)],
-        };
+        let mut lines = self.says(&c.what);
         for (k, line) in lines.iter_mut().enumerate() {
             *line = format!("{}{line}", if k == 0 { "  " } else { "    " });
         }
         lines
     }
 
-    /// What differs, in both. Something unlike the rest has lines of its own.
-    fn sentence(&self, what: &What) -> String {
-        match what {
+    /// What differs, in both: a line, or a few for something unlike the rest.
+    fn says(&self, what: &What) -> Vec<String> {
+        let line = match what {
             What::Interval {
                 from,
                 to,
@@ -265,7 +240,8 @@ impl Text<'_> {
                 let of = lasts_of(*of);
                 format!("{}: {of} {long}{}", shown(channel), self.longer(*lasts))
             }
-            What::Bursts { .. } | What::AnalogBursts { .. } => self.bursts(what),
+            What::Bursts(b) => self.bursts(b),
+            What::AnalogBursts(b) => self.analog_bursts(b),
             What::Level {
                 channel,
                 level,
@@ -283,7 +259,7 @@ impl Text<'_> {
                 "{}: comes after {} {}, {}",
                 shown(channel),
                 shown(leader),
-                if *rises { "rises" } else { "falls" },
+                goes(*rises),
                 self.each(&self.lag(*lag), ", ")
             ),
             What::PicksUp {
@@ -301,8 +277,19 @@ impl Text<'_> {
                     shown(leader)
                 )
             }
-            What::Unlike { .. } => String::new(),
-        }
+            What::Unlike { unlike } => return self.unlike(unlike),
+        };
+        vec![line]
+    }
+
+    fn unlike(&self, unlike: &Pair<Option<Unlike>>) -> Vec<String> {
+        let sides = self.side.as_ref().zip(self.name.as_ref());
+        let odd = unlike.as_ref().zip(sides).map(|(u, (side, name))| {
+            let mut lines = side.odd(u.as_ref()?);
+            lines[0] = format!("In {name} only, {}", lines[0]);
+            Some(lines)
+        });
+        odd.recording.or(odd.against).unwrap_or_default()
     }
 
     fn interval(
@@ -356,59 +343,40 @@ impl Text<'_> {
         }
     }
 
-    fn bursts(&self, what: &What) -> String {
-        let mut said = Vec::new();
-        let tell_count = |n: &Option<Pair<u64>>| {
-            let count = n.map(|n| n.map(|n| many(n, "burst")));
-            count.map(|n| self.each(&n, ", "))
-        };
-        let channel = match what {
-            What::Bursts {
-                channel,
-                count,
-                edges,
-                apart,
-                source_tick,
-            } => {
-                said.extend(tell_count(count));
-                said.extend(edges.map(|edges| {
-                    let of = edges.map(|n| format!("bursts of {}", many(n, "edge")));
-                    self.each(&of, ", ")
-                }));
-                said.extend(apart.map(|apart| {
-                    let of = apart.zip(self.side.as_ref().zip(*source_tick));
-                    let of = of.map(|([least, most], (side, step))| {
-                        format!("{} apart", side.clock.between(least.0, most.0, step))
-                    });
-                    self.each(&of, ", ")
-                }));
-                channel
-            }
-            What::AnalogBursts {
-                channel,
-                over,
-                count,
-                mean,
-                values,
-            } => {
-                if let Some(count) = count {
-                    let of = count.zip(over.zip(values.as_ref()));
-                    let of = of.map(|(n, (over, values))| match over {
-                        Some(over) => format!("{} over {}", many(n, "burst"), values.say(over)),
-                        None => "none that high".to_owned(),
-                    });
-                    said.push(self.each(&of, ", "));
-                }
-                said.extend(mean.map(|mean| {
-                    let of = mean.zip(values.as_ref());
-                    let of = of.map(|(mean, v)| v.say(mean));
-                    format!("a burst averages {}", self.each(&of, ", "))
-                }));
-                channel
-            }
-            _ => return String::new(),
-        };
-        format!("{}: {}", shown(channel), said.join("; "))
+    fn bursts(&self, b: &BurstsDiffer) -> String {
+        let count = b
+            .count
+            .map(|count| self.each(&count.map(|n| many(n, "burst")), ", "));
+        let edges = b.edges.map(|edges| {
+            let of = edges.map(|n| format!("bursts of {}", many(n, "edge")));
+            self.each(&of, ", ")
+        });
+        let apart = b.apart.map(|apart| {
+            let of = apart.zip(self.side.as_ref().zip(b.source_tick));
+            let of = of.map(|([least, most], (side, step))| {
+                format!("{} apart", side.clock.between(least.0, most.0, step))
+            });
+            self.each(&of, ", ")
+        });
+        let said: Vec<String> = [count, edges, apart].into_iter().flatten().collect();
+        format!("{}: {}", shown(&b.channel), said.join("; "))
+    }
+
+    fn analog_bursts(&self, b: &AnalogBurstsDiffer) -> String {
+        let count = b.count.map(|count| {
+            let of = count.zip(b.over.zip(b.values.as_ref()));
+            let of = of.map(|(n, (over, values))| match over {
+                Some(over) => format!("{} over {}", many(n, "burst"), values.say(over)),
+                None => "none that high".to_owned(),
+            });
+            self.each(&of, ", ")
+        });
+        let mean = b.mean.map(|mean| {
+            let of = mean.zip(b.values.as_ref()).map(|(mean, v)| v.say(mean));
+            format!("a burst averages {}", self.each(&of, ", "))
+        });
+        let said: Vec<String> = [count, mean].into_iter().flatten().collect();
+        format!("{}: {}", shown(&b.channel), said.join("; "))
     }
 
     /// What was measured and is the same or nearly so, on a line.
@@ -461,7 +429,7 @@ impl Text<'_> {
                 shown(channel),
                 and(self.lag(*lag)),
                 shown(leader),
-                if *rises { "rises" } else { "falls" }
+                goes(*rises)
             ),
             _ => String::new(),
         };
@@ -505,14 +473,13 @@ impl Text<'_> {
                     rows.push(self.not_recorded(channel, unknown));
                 }
                 NotCompared::OnlyProtocols { tried } => {
-                    let tried: Vec<String> = tried.iter().map(|t| t.to_uppercase()).collect();
-                    rows.push(format!("Protocols other than {}", all_of(&tried, 8)));
+                    rows.push(protocols_but(tried));
                 }
             }
         }
         let mut told = |of: &[String], what: &str| {
             if !of.is_empty() {
-                rows.insert(0, format!("{what}: {}", all_of(of, 8)));
+                rows.insert(0, format!("{what}: {}", all_of(of, NAMED)));
             }
         };
         told(&unread, "Worked out from others, or not readable");
@@ -547,8 +514,7 @@ impl Text<'_> {
     fn next(&self) -> Vec<String> {
         let mut lines = Vec::new();
         let files = [self.files.recording, self.files.against];
-        // A name that acts on a terminal has no place in a line to copy.
-        let pastes: Vec<&str> = files.into_iter().filter(|f| !f.chars().any(acts)).collect();
+        let pastes: Vec<&str> = files.into_iter().filter(|f| pastes(f)).collect();
         if pastes.is_empty() {
             return lines;
         }
@@ -589,24 +555,19 @@ impl Text<'_> {
 
 /// What a channel's edges are, or the level it's at where it has none.
 fn edges_of(e: &Edges, side: &Side, step: Ratio) -> String {
-    let at = |tick| side.clock.at(tick, step);
     let level = |high| if high { "high" } else { "low" };
     match (&e.first[..], e.starts) {
         ([], Some(high)) => format!("{} throughout", level(high)),
         ([], None) => "no edges".to_owned(),
         (first, starts) if first.len() as u64 == e.count && first.len() <= FEW => {
-            let one = |e: &Edge| {
-                format!(
-                    "{} at {}",
-                    if e.rises { "rises" } else { "falls" },
-                    at(e.at)
-                )
-            };
-            let edges: Vec<String> = first.iter().map(one).collect();
             let starts = starts.map_or(String::new(), |high| format!("starts {}, ", level(high)));
-            format!("{starts}{}", edges.join(", "))
+            starts + &side.edges(first, step)
         }
-        ([first, ..], _) => format!("{} from {}", many(e.count, "edge"), at(first.at)),
+        ([first, ..], _) => format!(
+            "{} from {}",
+            many(e.count, "edge"),
+            side.clock.at(first.at, step)
+        ),
     }
 }
 
@@ -632,18 +593,6 @@ fn lasts_of(of: Lengths) -> &'static str {
         Lengths::HighPulses => "high pulses of",
         Lengths::LowPulses => "low pulses of",
         Lengths::PulseUnit => "pulses of whole multiples of",
-    }
-}
-
-fn on(channels: &[Port]) -> String {
-    match channels {
-        [only] => shown(&only.channel),
-        channels => {
-            let on = channels
-                .iter()
-                .map(|p| format!("{} as {}", shown(&p.channel), p.port));
-            all_of(&on.collect::<Vec<_>>(), 4)
-        }
     }
 }
 

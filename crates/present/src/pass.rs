@@ -46,19 +46,20 @@ pub struct Run {
     channels: Vec<String>,
     settings: String,
     /// The kinds the analysis is run for: those with text where it has any, else all but its
-    /// summaries, which are all it's run for where it has no others. Whether any item of theirs came,
-    /// asked for or not.
+    /// summaries, which are all it's run for where it has no others.
     sought: Vec<bool>,
-    found: bool,
+    /// The items that came, asked for or not, by kind.
+    came: Vec<u64>,
 }
 
 impl Run {
     /// Whether `item` is one of those asked for, which it then counts.
     pub fn takes(&mut self, asking: &Asking<'_>, item: &Item) -> bool {
         let k = usize::from(item.id.kind.0);
-        let is = |kinds: &[bool]| kinds.get(k).copied().unwrap_or(false);
-        self.found |= is(&self.sought);
-        let takes = is(&self.written) && asking.meets(self, item);
+        if let Some(came) = self.came.get_mut(k) {
+            *came += 1;
+        }
+        let takes = self.written.get(k) == Some(&true) && asking.meets(self, item);
         if takes {
             self.counts[k] += 1;
         }
@@ -71,9 +72,15 @@ impl Run {
         self.written[k].then_some(self.counts[k])
     }
 
+    /// Whether any item came of the kinds it's run for.
+    fn found(&self) -> bool {
+        (self.sought.iter().zip(&self.came)).any(|(&sought, &came)| sought && came > 0)
+    }
+
     /// Whether it read addresses, and none of them was answered.
     fn unanswered(&self) -> bool {
-        (self.count("address")).is_some_and(|n| n > 0 && self.count("no-answer") == Some(n))
+        let came = |name| Some(self.came[usize::from(self.schema.kind_id(name)?.0)]);
+        came("address").is_some_and(|n| n > 0 && came("no-answer") == Some(n))
     }
 
     /// Why its channels or settings may be wrong: it found nothing it was run for where there are
@@ -85,8 +92,8 @@ impl Run {
             _ if !self.written.contains(&true) || self.channels.is_empty() || edges == 0 => {
                 return None;
             }
-            _ if !self.found && self.unanswered() => return None,
-            _ if !self.found => {
+            _ if !self.found() && self.unanswered() => return None,
+            _ if !self.found() => {
                 let s = if edges == 1 { "" } else { "s" };
                 let edges = format_count(edges as i64);
                 let on = self.channels.join(" and ");
@@ -330,7 +337,7 @@ pub fn bind(
             counts: vec![0; schema.kinds.len()],
             targets,
             sought,
-            found: false,
+            came: vec![0; schema.kinds.len()],
             channels: channels.collect(),
             settings: analysis.map_or(String::new(), |a| given::set(host.definition(b.id), a)),
             closed: closed.remove(&name).unwrap_or_default(),

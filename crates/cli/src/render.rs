@@ -24,7 +24,9 @@ use tracing::span::EnteredSpan;
 use tracing::{info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
+use crate::question::{digital, no_channel};
 use crate::sidecar::{self, Note, SidecarFiles};
+use crate::words::complain;
 use crate::{RenderArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
@@ -320,7 +322,7 @@ fn table_of(
     if let Err(problems) = sidecar::resolve_bundled(&footer.header, &files) {
         let own: Vec<&String> = problems.iter().filter(|p| p.contains(&named)).collect();
         for problem in &own {
-            eprintln!("{}: {problem}", name.display());
+            complain(format_args!("{}: {problem}", name.display()));
         }
         if !own.is_empty() {
             bail!("{}: [[persistence]] {id:?} is left out", name.display());
@@ -435,6 +437,33 @@ fn beside(path: &Path, sidecar: &Path, footer: &Footer) -> Option<SidecarFiles> 
         warn!("{}: {problem}", sidecar.display());
     }
     Some(files)
+}
+
+/// The channels to draw, in order, and those whose pulse lengths go under them. They're the channels
+/// asked for, else the stored view's, else every one, as an inset takes them: an annotation's channels
+/// aren't the view's.
+fn drawn(
+    path: &Path,
+    rec: &Recording,
+    asked: &RenderArgs,
+    stored: Option<Vec<String>>,
+) -> Result<(Vec<usize>, Vec<usize>)> {
+    let mut names = match (&asked.channels[..], stored) {
+        ([], None) => rec.channels().iter().map(|c| c.name.clone()).collect(),
+        ([], Some(shown)) => shown,
+        (asked, _) => asked.to_vec(),
+    };
+    for name in &asked.lengths {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    let named = |n: &String| (rec.channel(n)).ok_or_else(|| no_channel(path, rec, n, ""));
+    let channels = names.iter().map(named).collect::<Result<_>>()?;
+    let lengths = (asked.lengths.iter())
+        .map(|n| named(n).and_then(|c| digital(path, rec, c)))
+        .collect::<Result<_>>()?;
+    Ok((channels, lengths))
 }
 
 /// Runs `tickwave render`.
@@ -553,24 +582,9 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         }
         (Some(_), Some(_)) => bail!("give --window or --annotation, one of the two"),
     };
-    // The channels asked for, else the stored view's, else every one, as an inset takes them: an
-    // annotation's channels aren't the view's.
-    let names: Vec<String> = match (&asked.channels[..], stored.and_then(|v| v.channels)) {
-        ([], None) => rec.channels().iter().map(|c| c.name.clone()).collect(),
-        ([], Some(shown)) => shown,
-        (asked, _) => asked.to_vec(),
-    };
-    let channels = (names.iter())
-        .map(|n| {
-            rec.channel(n).with_context(|| {
-                let has: Vec<&str> = rec.channels().iter().map(|c| &*c.name).collect();
-                format!(
-                    "{}: no channel {n:?}; the recording has {has:?}",
-                    path.display()
-                )
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let (channels, lengths) = drawn(path, &rec, &asked, stored.and_then(|v| v.channels))?;
+    let name = |&c: &usize| rec.channels()[c].name.clone();
+    let names: Vec<String> = channels.iter().map(name).collect();
     // Ctrl-C ends the process, before anything is written: the image goes out whole once drawn.
     let cancel = AtomicBool::new(false);
     // One decode draws the tracks and finds the decoded item a window is asked over.
@@ -601,6 +615,7 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         .apply(Ask::new(window.clone(), channels))
         .background(asked.background.unwrap_or_default())
         .oversample(asked.oversample)
+        .lengths(lengths)
         .overlays(asked.no_overlays.then(Vec::new))
         .values(match asked.values {
             Values::Whole => escapement_tickwave_render::Values::Whole,
