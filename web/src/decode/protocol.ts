@@ -221,6 +221,14 @@ export type DecodeRequest =
    * and binds the analyses as the reader has them afresh over it: `Analyses`, or an error saying why
    * not, such as a name the recording hasn't, the decode left as it was. */
   | { id: number; op: "shape"; key: string; shape: Shape }
+  /** Loads the decoders of the WASM module `bytes`, each in place of one of its name from a module
+   * before, for every recording bound from then on, and for one bound already once it takes them:
+   * their names, or an error saying why it has none. */
+  | { id: number; op: "module"; bytes: Uint8Array }
+  /** Has the tables name the decoders loaded so far, and binds the analyses as the reader has them
+   * afresh where that changes what they bind, such as one left out for want of its decoder:
+   * `Analyses`. */
+  | { id: number; op: "takeDecoders"; key: string }
   /** The name the page shows each channel under, by its recorded name: `Analyses`, whose `add` starts
    * each port on the channel shown under its name. */
   | { id: number; op: "names"; key: string; names: Readonly<Record<string, string>> }

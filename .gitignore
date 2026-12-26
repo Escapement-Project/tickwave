@@ -5,6 +5,7 @@
 /web/fixtures-local/
 /crates/convert-wasm/pkg
 /crates/decode-wasm/pkg
+/crates/external/decoders/*/target
 /crates/python/python/tickwave/_tickwave.*
 /crates/python/LICENSE-*
 /crates/python/THIRD-PARTY-LICENSES.md

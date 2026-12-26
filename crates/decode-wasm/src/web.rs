@@ -6,6 +6,9 @@
 use crate::bytes::{Fetch, Held, KEEP_AT_LEAST, KEEP_AT_MOST};
 use crate::persist::Persist;
 use crate::session::{BindWith, Key, Session, Shaped, Window};
+use escapement_tickwave_decode::recipe::Registry;
+use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_external::put;
 use escapement_tickwave_present::decoding::SpanFor;
 use escapement_tickwave_view::Cache;
 use escapement_tickwave_view::format::annotations::Pending;
@@ -145,6 +148,34 @@ struct Waiting {
     alias: Pending,
 }
 
+/// The decoders that a session's tables may name: those built in, and those added.
+#[wasm_bindgen]
+pub struct Decoders {
+    registry: Registry,
+}
+
+#[wasm_bindgen]
+impl Decoders {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Decoders {
+        Decoders {
+            registry: registry(),
+        }
+    }
+
+    /// Adds the decoders of the WASM module that `bytes` hold, each in place of one of its name
+    /// from an earlier module, or none where it isn't a module that decoders come in. Their names,
+    /// as a JSON array.
+    pub fn load(&mut self, bytes: &[u8]) -> Result<String, JsError> {
+        let decoders = crate::external::load(bytes).map_err(err)?;
+        let names: Vec<_> = (decoders.iter())
+            .map(|e| e.definition().name.to_string())
+            .collect();
+        put(&mut self.registry, decoders);
+        Ok(serde_json::json!(names).to_string())
+    }
+}
+
 /// A recording's analyses bound in the worker (`Session`).
 #[wasm_bindgen]
 pub struct DecodeSession {
@@ -157,7 +188,8 @@ impl DecodeSession {
     /// decoded items and their places, over `file`: the record's density overviews as ladders
     /// where `ladders`, else their finest levels alone. `generators`, a JSON array, are the
     /// sidecar's generators' names, which an analysis a reader adds doesn't take. `shape` reads the
-    /// recording with channels moved and trimmed, as `setShape` takes it.
+    /// recording with channels moved and trimmed, as `setShape` takes it. The tables may name any
+    /// of `decoders`.
     pub fn bind(
         file: &DecodeFile,
         tables: &str,
@@ -165,6 +197,7 @@ impl DecodeSession {
         ladders: bool,
         generators: &str,
         shape: &str,
+        decoders: &Decoders,
     ) -> Result<DecodeSession, JsError> {
         let tables: Vec<escapement_tickwave_view::format::annotations::Analysis> =
             serde_json::from_str(tables).map_err(|e| err(format!("the tables: {e}")))?;
@@ -178,6 +211,7 @@ impl DecodeSession {
             ladders,
             generators,
             shape: read_shape(shape)?,
+            registry: decoders.registry.clone(),
             ..BindWith::default()
         };
         let s = Session::bind_with(Arc::clone(&file.held), &tables, aliases, with).map_err(err)?;
@@ -195,6 +229,13 @@ impl DecodeSession {
     #[wasm_bindgen(js_name = setShape)]
     pub fn set_shape(&mut self, shape: &str) -> Result<(), JsError> {
         self.s.set_shape(read_shape(shape)?).map_err(err)
+    }
+
+    /// Has the tables name any of `decoders`, in place of those they could
+    /// (`Session::set_registry`).
+    #[wasm_bindgen(js_name = setDecoders)]
+    pub fn set_decoders(&mut self, decoders: &Decoders) -> Result<(), JsError> {
+        self.s.set_registry(decoders.registry.clone()).map_err(err)
     }
 
     /// The name the page shows each channel under, a JSON object by recorded name

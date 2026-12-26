@@ -29,6 +29,12 @@ pub struct LineSet {
 }
 
 impl LineSet {
+    /// Its first line, how many it is and those given, as `new` takes them.
+    #[cfg(feature = "external")]
+    pub(crate) const fn parts(self) -> (u8, u8, Levels) {
+        (self.first, self.count, self.given)
+    }
+
     /// The `count` lines from `first` on, `given` those of them with a channel.
     pub(crate) const fn new(first: u8, count: u8, given: Levels) -> Self {
         let past = Levels::MAX.unbounded_shl(count as u32);

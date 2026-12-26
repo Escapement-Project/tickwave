@@ -210,6 +210,8 @@ export class Decoding {
   /** Each decoded track's controls over its name, by its analysis's id, and the top they're at. */
   readonly #trackNames = new Map<string, { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu; top: number }>();
   readonly #recordLine: HTMLElement;
+  /** Why each analysis left out of the decode was, as last said. */
+  #leftOut: readonly string[] = [];
   /** The shape the decode reads the recording with, as bound or last given, as JSON. */
   #shapeKey = "[]";
 
@@ -305,6 +307,7 @@ export class Decoding {
   /** Nothing decoded over `l`. */
   #clear(l: Loaded): void {
     this.#decode = null;
+    this.#sayLeftOut([]);
     this.#plot.decoded = NOTHING_DECODED;
     this.#trackIds = [];
     this.hover(null);
@@ -378,7 +381,7 @@ export class Decoding {
       plot.decodeHeld = false;
       this.#host.layout(true);
       if (bound) {
-        for (const why of bound.analyses.leftOut) this.#host.fail(new Error(why));
+        this.#sayLeftOut(bound.analyses.leftOut);
         this.aliased();
         this.#host.emit("tickwave-decode", this.decoders);
         void this.#applyRecipe();
@@ -391,6 +394,7 @@ export class Decoding {
 
   #decodersChanged(decode: ViewDecode, changed: boolean): void {
     const plot = this.#plot;
+    if (changed) this.#sayLeftOut(decode.analyses?.leftOut ?? []);
     // What was drawn before a change of the analyses stands for none of them now, and a track
     // being moved was placed among analyses that may be others now.
     plot.decoded = { ...plot.decoded, kept: decode.kept, paint: decode.paint, preview: null };
@@ -403,6 +407,15 @@ export class Decoding {
     this.#host.emit("tickwave-decode", this.decoders);
     this.#host.decodersChanged();
     for (const w of this.#watchers) w();
+  }
+
+  /** Says why each analysis was left out that wasn't before, and no more of each that no longer is:
+   * a module loaded can have the decoder one lacked. */
+  #sayLeftOut(now: readonly string[]): void {
+    const was = this.#leftOut;
+    this.#leftOut = now;
+    for (const why of was) if (!now.includes(why)) this.#host.recovered(why);
+    for (const why of now) if (!was.includes(why)) this.#host.fail(new Error(why));
   }
 
   /** The view's shape has settled (`ShapingHost.shapeSettled`): where it differs from the one the

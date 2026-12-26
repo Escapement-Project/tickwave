@@ -86,6 +86,29 @@ def test_a_logic_devices_configuration_takes_indexes_and_names(tmp_path):
     assert capture.asked[-1] == ["analog_1"]
 
 
+def test_each_port_of_an_mso_keeps_its_own_start(capture, tmp_path, recwarn):
+    """Their server starts a port's channels tens of milliseconds after another's, here between
+    SWDIO's first two edges and as far off the grid as its arithmetic puts it. The earlier port loses
+    nothing, and the later one is unknown until it starts."""
+    first = capture.holds["digital_3_1"].read_bytes()
+    later = 376_846_000
+    start = automation.start_of(first) + later * 1e-9 + 6e-13
+    capture.holds["digital_4_0"] = tmp_path / "digital_4_0.bin"
+    capture.holds["digital_4_0"].write_bytes(automation.starting(first, start))
+    channels = {
+        DigitalInstrumentChannel(3, 0): "SWO",
+        DigitalInstrumentChannel(2, 1): "SWDIO",
+    }
+    rec = tickwave.saleae.record(capture, channels, tmp_path / "a.tickwave")
+    swdio, swo = rec.edges("SWDIO"), rec.edges("SWO")
+    assert swdio.ticks[:2].tolist() == [376_845_415, 376_846_682]
+    assert swo.ticks.tolist() == swdio.ticks[1:].tolist()
+    assert swo.unknown[0].tolist() == [0, later]
+    assert not recwarn.list
+    names = {"digital_4_0": "SWO", "digital_3_1": "SWDIO"}
+    same_as_the_command(rec, capture.holds, names, tmp_path)
+
+
 def test_a_relative_path_is_this_programs(capture, tmp_path, monkeypatch):
     """The server's folder is another, so it's given a whole path."""
     monkeypatch.chdir(tmp_path)

@@ -1,5 +1,5 @@
 {
-  "about": "What each capture fixture offers to convert, as the Open page's list shows it: its channels by the source's names, each `[name, analog, count, unit]`, where count is the edges or samples the source states before it is read (null where it states none) and unit is the one the source gives (null for a digital channel); what the reader left out, each `[name, why]`; and whether a Saleae export's digital files record no sample rate, as version 0's don't. `source` is under testdata/. `v0` writes a version 0 copy of the export first, as Logic 8, Logic Pro 8 and Logic Pro 16 write them. `add` puts more files beside the export's, each a copy of one of its files or text. A Saleae export's files are named by their names alone, as the page names them.",
+  "about": "What each capture fixture offers to convert, as the Open page's list shows it: its channels by the source's names, each `[name, analog, count, unit]`, where count is the edges or samples the source states before it is read (null where it states none) and unit is the one the source gives (null for a digital channel); what the reader left out, each `[name, why]`; `notes`, what else there is to say of its files, none where a case has none; and whether a Saleae export's digital files record no sample rate, as version 0's don't. `source` is under testdata/. `v0` writes a version 0 copy of the export first, as Logic 8, Logic Pro 8 and Logic Pro 16 write them. `add` puts more files beside the export's, each a copy of one of its files or text. A Saleae export's files are named by their names alone, as the page names them.",
   "cases": [
     {
       "name": "identify-swd", "kind": "saleae", "source": "saleae/identify-swd",
@@ -26,6 +26,16 @@
         "rateMissing": true
       },
       "note": "The same channels and edges. A version 0 digital file records no rate, so the list asks for one."
+    },
+    {
+      "name": "two-starts", "kind": "saleae", "source": "saleae/two-starts",
+      "expect": {
+        "channels": [["digital_3_0", false, 5, null], ["digital_4_0", false, 3, null]],
+        "skipped": [],
+        "notes": ["the files start at different times: digital_4_0.bin 30.809 ms after digital_3_0.bin. A Logic MSO's two ports do that, but files of two captures don't belong in one folder"],
+        "rateMissing": false
+      },
+      "note": "Two ports of a Logic MSO, exported apart, each from its own start: 0.0777299180006 s less 0.046920758 s."
     },
     {
       "name": "session50-cut", "kind": "saleae", "source": "saleae/session50-cut",

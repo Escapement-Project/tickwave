@@ -188,6 +188,9 @@ To put another decoder on top of one that's there, do the same again. The list t
 that fit, such as "ADIv5 on SWD". If nothing shows, see [My decoder shows
 nothing](decoders.md#my-decoder-shows-nothing).
 
+If your bus isn't in the list, you can [load a decoder somebody else
+built](decoders.md#a-decoder-somebody-else-built).
+
 ### Reading the tracks
 
 Each decoder has a track under the channels. This is SWD's, on the same recording:

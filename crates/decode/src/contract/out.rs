@@ -75,8 +75,8 @@ pub(crate) struct SeqRec {
 /// A run of one of a batch's lists.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Range {
-    at: u32,
-    n: u32,
+    pub(super) at: u32,
+    pub(super) n: u32,
 }
 
 impl Range {
@@ -92,7 +92,7 @@ impl Range {
 
     /// Adds `x`, moving the range to the end of `all` first where something else follows it.
     #[inline]
-    fn push<T: Copy>(&mut self, all: &mut Vec<T>, x: T) {
+    pub(super) fn push<T: Copy>(&mut self, all: &mut Vec<T>, x: T) {
         let end = (self.at + self.n) as usize;
         if end != all.len() {
             let at = all.len();
@@ -135,13 +135,13 @@ pub struct Batch {
     pub(crate) seqs: Vec<SeqRec>,
     pub(crate) elements: Vec<Element>,
     pub(crate) links: Vec<(LinkId, Ref)>,
-    bytes: Vec<u8>,
+    pub(super) bytes: Vec<u8>,
     /// The records after which a call ends.
     pub(super) room: usize,
 }
 
 /// The most records one frame gives.
-const FRAME_GIVES: usize = 1 << 20;
+pub(super) const FRAME_GIVES: usize = 1 << 20;
 
 impl Default for Batch {
     fn default() -> Self {
@@ -177,7 +177,7 @@ impl Batch {
     }
 
     #[inline]
-    fn hold(&mut self, value: Val<'_>) -> Held {
+    pub(super) fn hold(&mut self, value: Val<'_>) -> Held {
         let at = self.bytes.len() as u32;
         match value {
             Val::Phase => Held::Phase,

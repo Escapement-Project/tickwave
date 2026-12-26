@@ -24,7 +24,7 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_present::decoding::settings::{self, Given, Typed, default_of, typed};
 use escapement_tickwave_present::decoding::{
-    Change, Running, held, not_bound, on_channels, preset_says,
+    Change, Running, held, not_bound, on_channels, preset_says, table_of,
 };
 
 use crate::decode::shown_as;
@@ -112,6 +112,14 @@ pub(crate) struct DialogState {
     /// What the list took, by its words, latest first: what it offers first while nothing is
     /// typed.
     recent: Vec<String>,
+    /// The host's word that it loads modules of decoders, which shows "Load a module…" in the list;
+    /// the reader's press of it, for the host to take; and what came of the module it loaded last,
+    /// while the list is open.
+    pub(crate) modules: bool,
+    pub(crate) module_asked: bool,
+    loaded: String,
+    /// The decoders of that module, by name, until the list leads with what they add.
+    led: Vec<String>,
     /// The host's menu, as it last drew: its pass, and what had the focus outside it as it opened.
     pub(crate) menu: Option<(u64, Option<Id>)>,
     /// A move or a removal from a track's name, made once the tracks have drawn.
@@ -128,6 +136,28 @@ impl DialogState {
         self.opener = opener;
         self.form = None;
         self.asked = None;
+        self.loaded.clear();
+        self.led.clear();
+    }
+
+    /// Says in the list what came of the module at `file`: the names of its decoders, which lead it
+    /// from then on, or why it gives none. Nothing where the list isn't open.
+    pub(crate) fn module_loaded(&mut self, file: &str, gave: Result<Vec<String>, String>) {
+        if !self.open || self.form.is_some() || self.asked.is_some() {
+            return;
+        }
+        match gave {
+            Ok(names) => {
+                let gave = match names.len() {
+                    0..=2 => names.join(" and "),
+                    n => format!("{n} decoders"),
+                };
+                self.loaded = format!("Loaded {gave} from {file}");
+                self.led = names;
+                self.opening = true;
+            }
+            Err(why) => self.loaded = format!("Couldn't load {file}: {why}"),
+        }
     }
 
     /// Opened on the form of the analysis `id` names; the focus goes back to `opener` as it
@@ -186,6 +216,8 @@ struct Form {
     saved: bool,
 }
 
+/// How many recent picks lead the list.
+const RECENT_AT_MOST: usize = 3;
 /// The dialog's widest, in points: on a narrower screen, its width less `GUTTER` either side. Its
 /// top at `TOP` of the screen's height down, `GUTTER` at least.
 const WIDTH: f32 = 480.0;
@@ -393,7 +425,8 @@ impl<'a> Dialog<'a> {
     }
 
     /// The list of what can be added, filtered as typed, the recent picks first; under it, the
-    /// citations of analyses the tables lack, which adding their decoder resolves; then Cancel.
+    /// citations of analyses the tables lack, which adding their decoder resolves; then the button
+    /// that loads a module, where the host does, Cancel, and what came of the module.
     /// Taking one shows its form, its ports on the channels a form starts them on. It makes no
     /// change, so it has no refusal to say.
     fn add_page(&mut self, ui: &mut Ui, stack: &Stack<'_>, id: Id, opening: &mut bool) -> Act {
@@ -407,20 +440,12 @@ impl<'a> Dialog<'a> {
                 |c| stack.running.edges_of(c),
             )
         };
-        let one = |d: &Definition, inputs: Vec<(String, Input)>| Planned {
-            id: d.name.to_string(),
-            decoder: d.name.to_string(),
-            version: d.version,
-            label: None,
-            inputs,
-            settings: vec![],
-        };
         let mut offers: Vec<Offer> = vec![];
         for entry in &registry.decoders {
             let d = entry.definition();
             if d.wire_input().is_some() {
                 let tables = started(&Recipe {
-                    analyses: vec![one(d, vec![])],
+                    analyses: vec![table_of(d, vec![])],
                 });
                 offers.push(Offer {
                     words: entry.label.clone(),
@@ -432,7 +457,7 @@ impl<'a> Dialog<'a> {
         for (k, e, port) in stack.running.fits(registry, stack.recipe) {
             let (a, entry) = (&stack.analyses[k], &registry.decoders[e]);
             let tables = Recipe {
-                analyses: vec![one(
+                analyses: vec![table_of(
                     entry.definition(),
                     vec![(port, Input::Analysis(a.id.to_owned()))],
                 )],
@@ -453,6 +478,24 @@ impl<'a> Dialog<'a> {
                     tables,
                 });
             }
+        }
+        // What a module just loaded adds leads the list.
+        let led = std::mem::take(&mut self.state.led);
+        if !led.is_empty() {
+            let adds = |o: &&Offer| o.tables.analyses.iter().any(|a| led.contains(&a.decoder));
+            let words: Vec<String> = (offers.iter().filter(adds))
+                .map(|o| o.words.clone())
+                .collect();
+            if words.is_empty() {
+                self.state.loaded += match led.len() {
+                    1 => ". It reads an analysis that isn't here.",
+                    _ => ". They read analyses that aren't here.",
+                };
+            }
+            let recent = &mut self.state.recent;
+            recent.retain(|w| !words.contains(w));
+            recent.splice(0..0, words);
+            recent.truncate(RECENT_AT_MOST);
         }
         let choices: Vec<Choice<'_>> = (offers.iter())
             .map(|o| Choice {
@@ -485,7 +528,7 @@ impl<'a> Dialog<'a> {
             let recent = &mut self.state.recent;
             recent.retain(|w| *w != o.words);
             recent.insert(0, o.words.clone());
-            recent.truncate(3);
+            recent.truncate(RECENT_AT_MOST);
             let values = self.values(&o.tables.analyses, stack, None);
             self.state.form = Some(Form {
                 edits: None,
@@ -512,8 +555,25 @@ impl<'a> Dialog<'a> {
                 if ui.button("Cancel").clicked() {
                     act = Act::Cancel;
                 }
+                if self.state.modules {
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        let mut load = ui.button("Load a module…");
+                        // It would lie over what came of the module, with the pointer still here.
+                        if self.state.loaded.is_empty() {
+                            load = load.on_hover_text(
+                                "A WASM module of decoders, for this window until it closes",
+                            );
+                        }
+                        self.state.module_asked |= load.clicked();
+                    });
+                }
             });
         });
+        // Last, so what it says moves nothing.
+        if !self.state.loaded.is_empty() {
+            let said = self.quiet(self.state.loaded.clone());
+            ui.add(egui::Label::new(said).wrap());
+        }
         act
     }
 

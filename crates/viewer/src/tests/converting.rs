@@ -785,8 +785,9 @@ fn a_stored_capture_converts_from_its_place_in_the_zip() {
 }
 
 /// Every capture testdata/import/described.json describes, dropped on the window, lists what
-/// import describes: a row a channel it offers, in its order, what it left out and why, in the
-/// page's words, and the sample rate's field only where the capture records no rate.
+/// import describes: a row a channel it offers, in its order, what it left out and why and what
+/// its notes say, in the page's words, and the sample rate's field only where the capture records
+/// no rate.
 #[test]
 fn every_capture_lists_what_import_describes() {
     let ctx = desktop_context();
@@ -838,18 +839,19 @@ fn every_capture_lists_what_import_describes() {
             .map(|c| c[0].as_str().unwrap())
             .collect();
         assert_eq!(rows, offered, "{name}: the rows");
-        let skipped: Vec<String> = (expect["skipped"].as_array().unwrap().iter())
-            .map(|s| format!("{}: {}", s[0].as_str().unwrap(), s[1].as_str().unwrap()))
+        let text = |v: &Value| v.as_str().unwrap().to_owned();
+        let skipped: Vec<(String, String)> = (expect["skipped"].as_array().unwrap().iter())
+            .map(|s| (text(&s[0]), text(&s[1])))
             .collect();
-        let left = nodes.iter().find(|(l, _)| l.starts_with("Left out: "));
-        match skipped.is_empty() {
-            true => assert!(left.is_none(), "{name}: {left:?}"),
-            false => assert_eq!(
-                left.map(|(l, _)| l.as_str()),
-                Some(format!("Left out: {}.", skipped.join("; ")).as_str()),
-                "{name}"
-            ),
-        }
+        let notes: Vec<String> =
+            (expect["notes"].as_array().into_iter().flatten().map(text)).collect();
+        let beside = (nodes.iter().map(|(l, _)| l.as_str()))
+            .find(|l| l.starts_with("Left out: ") || l.starts_with("The files start"));
+        assert_eq!(
+            beside.unwrap_or_default(),
+            crate::capture_words::beside_facts(&skipped, &notes),
+            "{name}"
+        );
         let rate = nodes.iter().any(|(l, _)| l == "Sample rate");
         assert_eq!(
             rate,

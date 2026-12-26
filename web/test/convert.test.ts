@@ -44,7 +44,7 @@ interface Source {
 }
 
 interface Described extends Source {
-  expect: { channels: [string, boolean, number | null, string | null][]; skipped: [string, string][]; rateMissing: boolean };
+  expect: { channels: [string, boolean, number | null, string | null][]; skipped: [string, string][]; notes?: string[]; rateMissing: boolean };
 }
 
 interface Converted extends Source {
@@ -166,9 +166,10 @@ for (const c of table<Described>("described.json")) {
     const offered = {
       channels: d.channels.map((ch) => [ch.name, ch.analog, ch.count, ch.unit]),
       skipped: d.skipped.map((s) => [s.name, s.reason]),
+      notes: d.notes,
       rateMissing: d.rateMissing,
     };
-    assert.deepEqual(offered, c.expect);
+    assert.deepEqual(offered, { notes: [], ...c.expect });
   });
 }
 

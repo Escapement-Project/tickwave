@@ -24,6 +24,9 @@ export interface DecodersHost {
   change(change: Change): Promise<void>;
   /** `choices` ranked against `typed`, as every filtered list ranks them. */
   rank(typed: string, choices: readonly string[]): Promise<Ranked>;
+  /** Loads the decoders of a WASM module for the page's recordings: their names, once this one's
+   * analyses have them, or a rejection with why it gives none. */
+  load(module: File): Promise<readonly string[]>;
   /** The name each channel shows under, by its recorded name, where the view's `names` gives one. */
   names(): ReadonlyMap<string, string>;
 }
@@ -69,6 +72,9 @@ export const DIALOG_CSS = `
 .decoder-dialog .none { padding: 3px 8px; color: var(--ink-2, GrayText); }
 /* One line whatever it says, so a refusal moves nothing. */
 .decoder-dialog .status { min-height: 18px; color: var(--ink-2, GrayText); overflow-wrap: anywhere; }
+.decoder-dialog .buttons .module { margin-right: auto; }
+.decoder-dialog .buttons + .status { min-height: 0; }
+.decoder-dialog .buttons + .status:not(:empty) { padding-top: 6px; }
 .decoder-dialog .buttons { display: flex; gap: 6px; justify-content: flex-end; padding-top: 6px; }
 `;
 
@@ -162,6 +168,9 @@ export class DecoderDialog {
   #adding = false;
   #form: Form | null = null;
   #typed = "";
+  /** What came of the module loaded last, while the list is open. */
+  #loaded = "";
+  readonly #modules: HTMLInputElement;
   #shown: readonly Shown[] = [];
   #lit = 0;
   #asked = 0;
@@ -190,6 +199,7 @@ export class DecoderDialog {
     this.el = el("dialog", "decoder-dialog");
     this.el.setAttribute("part", "decoder-dialog");
     this.#find = this.#findField();
+    this.#modules = this.#moduleField();
     this.#options = el("div", "options");
     this.#options.id = "decoder-dialog-options";
     this.#options.setAttribute("role", "listbox");
@@ -217,6 +227,7 @@ export class DecoderDialog {
     this.#adding = true;
     this.#form = null;
     this.#typed = "";
+    this.#loaded = "";
     this.#lit = 0;
     this.#refused = null;
     this.#refusedKey = null;
@@ -296,10 +307,10 @@ export class DecoderDialog {
     const focused = this.#focus ?? (active && this.el.contains(active) ? (active.dataset.key ?? null) : null);
     const caret = active instanceof HTMLInputElement && active.type === "text" ? ([active.selectionStart, active.selectionEnd] as const) : null;
     // Drawn from the same, it stays as it is: a control the pointer is pressing keeps its element.
-    const drawn = JSON.stringify([a, aliases?.lines ?? [], this.#form, this.#refused, this.#refusedKey, this.#adding, this.#shown.map((s) => [s.add.id, s.matched]), this.#lit, [...this.#host.names()]]);
+    const drawn = JSON.stringify([a, aliases?.lines ?? [], this.#form, this.#refused, this.#refusedKey, this.#adding, this.#shown.map((s) => [s.add.id, s.matched]), this.#lit, [...this.#host.names()], this.#loaded]);
     if (drawn === this.#drawn) return;
     // The add list as typed: its options drawn again, the field left as it is.
-    const page = JSON.stringify([a?.add, aliases?.lines ?? [], this.#adding, this.#form]);
+    const page = JSON.stringify([a?.add, aliases?.lines ?? [], this.#adding, this.#form, this.#loaded]);
     if (this.#adding && !this.#form && this.el.contains(this.#find) && page === this.#page) {
       this.#drawn = drawn;
       this.#fillOptions();
@@ -436,9 +447,49 @@ export class DecoderDialog {
     else field.removeAttribute("aria-activedescendant");
   }
 
-  /** The add page: a field that filters the list, the list, and Cancel. The citations of
-   * analyses the tables lack say where they stand here, where adding their decoder resolves them.
-   * It sends no change, so it has no refusal to say. */
+  /** What picks a WASM module, whose decoders then lead the list. It stays out of the dialog, which
+   * its `cancel` would close. */
+  #moduleField(): HTMLInputElement {
+    const field = el("input", null);
+    field.type = "file";
+    field.accept = ".wasm,application/wasm";
+    field.addEventListener("change", () => {
+      const file = field.files?.[0];
+      // The same file built again is a change too.
+      field.value = "";
+      if (file) void this.#load(file);
+    });
+    return field;
+  }
+
+  async #load(file: File): Promise<void> {
+    const says = (words: string) => {
+      if (!this.#adding) return false;
+      this.#loaded = words;
+      return true;
+    };
+    says(`Loading ${file.name}…`);
+    this.#render();
+    try {
+      const names = await this.#host.load(file);
+      if (!says(`Loaded ${names.length > 2 ? `${names.length} decoders` : names.join(" and ")} from ${file.name}`)) return;
+      // A decoder of another's items is offered on each analysis here that it reads.
+      const all = this.#addable(this.#host.decoding().analyses!);
+      const first = all.filter((x) => x.tables.some((t) => names.includes(t.decoder)));
+      if (first.length === 0) this.#loaded += names.length === 1 ? ". It reads an analysis that isn't here." : ". They read analyses that aren't here.";
+      recent.splice(0, recent.length, ...[...first.map((x) => x.id), ...recent.filter((id) => !first.some((x) => x.id === id))].slice(0, RECENT_AT_MOST));
+      this.#typed = "";
+      this.#focus = "find";
+      this.#filter(first[0]?.id);
+    } catch (e) {
+      if (says(`Couldn't load ${file.name}: ${e instanceof Error ? e.message : String(e)}`)) this.#render();
+    }
+  }
+
+  /** The add page: a field that filters the list, the list, the button that loads a module and
+   * Cancel, then what came of the one loaded. The citations of analyses the tables lack say where they stand
+   * here, where adding their decoder resolves them. It sends no change, so it has no refusal to
+   * say. */
   #addList(a: Analyses, aliases: Aliases | null): HTMLElement[] {
     if (this.#find.value !== this.#typed) this.#find.value = this.#typed;
     this.#fillOptions();
@@ -447,9 +498,15 @@ export class DecoderDialog {
     const ids = new Set(a.analyses.map((x) => x.id));
     const orphans = (aliases?.lines ?? []).filter(([c]) => !ids.has(citedId(c)));
     if (orphans.length > 0) out.push(...this.#cited(orphans));
+    // Last, so what it says moves nothing.
+    const status = el("div", "status", this.#loaded);
+    status.setAttribute("aria-live", "polite");
+    const module = button("Load a module…", "module", () => this.#modules.click());
+    module.className = "module";
+    module.title = "A WASM module of decoders, for this page until it closes";
     const buttons = el("div", "buttons");
-    buttons.append(button("Cancel", "cancel", () => this.close()));
-    out.push(buttons);
+    buttons.append(module, button("Cancel", "cancel", () => this.close()));
+    out.push(buttons, status);
     return out;
   }
 
