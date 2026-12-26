@@ -92,6 +92,9 @@ takes](viewer.md#opening-a-recording), and converts a capture first. A few thing
 
 - **What you opened last** is under Open recent, and in the window while nothing's open. It has the last
   ten. An address with a `?` in it isn't kept, because that part can hold a password.
+- **A recording you've had open before opens as you left it:** the stretch, the channels you hid or
+  moved, the cursors, and your decoders. For the way it was saved, choose As it was saved in the File
+  menu. Choose it again, and you have yours back.
 - **Notes beside a recording open with it.** You only choose `capture.tickwave`, and the app finds
   `capture.annotations.toml` next to it. That's its sidecar, a text file of notes and decoders. Open
   annotations… takes another one.
@@ -180,8 +183,12 @@ The channels in your file stay as they were captured. When the notes go into the
 the stretch you have on the screen, and the recording opens on that the next time. For the whole of
 it, press Home before you save.
 
-A decoder you add or change is saved with the notes. If you close the window or open something else
-before you've saved, the app asks. Discard changes… takes you back to the last save.
+If you close the window or open something else before you've saved, the app asks. Discard changes…
+takes you back to the last save.
+
+A decoder you add or change is saved with the notes. The app doesn't ask about that one, because the
+recording opens with it next time, on this computer. Anybody you send the file to only has it if you
+save.
 
 If another program changed the notes on your disk in the meantime, Save says they "changed on disk",
 and doesn't write over them. Save yours as a copy, as below, and open the file again.
@@ -251,7 +258,9 @@ an eye stays on the toolbar until you close the app.
 | macOS | `~/Library/Application Support/tickwave` | `~/Library/Caches/tickwave` |
 | Windows | `%APPDATA%\tickwave` | `%LOCALAPPDATA%\tickwave` |
 
-Your settings have the list of what you opened last. Clear the list, at its end, empties it.
+Your settings have the list of what you opened last, and how you left the last hundred recordings. Clear
+the list, at the end of Open recent, empties both. The second has no file names in it. The app knows a
+recording by what's in it, so a copy opens as you left the first one.
 
 The temporary files are a capture's recording until you save it, what the app unzipped, and a
 recording from a server that only sends it whole, which can be up to 1 GiB. They go when you open
