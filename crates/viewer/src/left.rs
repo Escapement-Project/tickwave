@@ -13,6 +13,8 @@ use escapement_tickwave_format::annotations::{Analysis, View};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::side::Tab;
+
 /// The recordings kept, the last opened first.
 const MOST: usize = 100;
 /// Seconds from one write to the next while a recording is open.
@@ -46,7 +48,10 @@ pub struct Left {
     /// The decoders, as their `[[decode]]` tables.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decoders: Option<Changed<Vec<Analysis>>>,
-    /// The panel of what they decode is shut.
+    /// The panel's tab, where another is open than it opens with by itself, and whether none is
+    /// where it opens with one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab: Option<Tab>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub panel_shut: bool,
 }
@@ -336,6 +341,7 @@ mod tests {
                 saved: vec![table("swd", 1.0 / 3.0)],
                 mine: vec![],
             }),
+            tab: Some(Tab::Measure),
             panel_shut: true,
         };
         assert_eq!(open(&path, "a"), None);

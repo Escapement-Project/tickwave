@@ -296,6 +296,7 @@ mod tests {
         assert_eq!(recent.places, ten);
         let on = crate::settings::Settings {
             keep_values_fitted: true,
+            ..Default::default()
         };
         desktop::keep(&file, &on).unwrap();
         assert_eq!(Recent::load(Some(file.clone())).places, ten);

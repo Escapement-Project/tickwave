@@ -1,41 +1,66 @@
-//! The toolbar: its row of controls, and the line at the row's end that says what is under way.
+//! The toolbar, the window's row of controls at its head; and the row at its foot: the cursors'
+//! times, what is under way, and Save.
 
 use std::sync::atomic::Ordering;
 
-use eframe::egui::{self, Context, Ui};
+use eframe::egui::{self, Align, Context, Layout, Rect, Response, Ui, UiBuilder, vec2};
+use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 
-use crate::capture::Capture;
+use crate::capture::{Capture, Stage};
+use crate::capture_list::{Pressed as OfCapture, Shaping};
+use crate::lines::text_width;
 use crate::menus::{NOTHING_OPEN, On, Pressed};
-use crate::row::{drags, line, rest_of_row};
+use crate::row::drags;
 use crate::source::filename;
 use crate::{App, STALL, keys, lines, look};
 
 pub(crate) const STILL_LOADING: &str = "Still loading after 5 s.";
 const REPAIR: &str = "Repair a copy…";
+const SHAPE_AGAIN: &str = "Shape again";
+
+/// The height of the row at the foot, and of the second one a narrow window has.
+const FOOT: f32 = 42.0;
+const SECOND: f32 = 36.0;
+/// The room at its sides, and between its groups.
+const SIDE: f32 = 12.0;
+const GAP: f32 = 16.0;
+/// The least that what is under way has on the row; without it, the row is two.
+const SAID: f32 = 140.0;
+/// The most Save's button takes: a longer name is cut.
+const SAVE: f32 = 240.0;
+
+/// What a button for what is under way does.
+#[derive(Clone, Copy)]
+enum Way {
+    StopRepair,
+    Repair,
+    /// Stop, or Cancel, an open.
+    Stop,
+}
+
+/// What stands in Save's place at the row's end.
+enum End<'a> {
+    /// Nothing to save now.
+    Nothing,
+    /// The notes, and why they can't be saved now, where they can't.
+    Notes(Option<&'static str>),
+    /// A converted capture, as the recording of this name.
+    Capture(&'a str),
+    Cancel(&'a str),
+}
 
 impl App {
-    /// The toolbar: the menus, the capture's controls, what is under way at input time `now`, and
-    /// Save while the notes have something to save. What was pressed, with what `pressed` has from
-    /// the keys.
-    pub(crate) fn toolbar(
-        &mut self,
-        ui: &mut Ui,
-        mut pressed: Pressed,
-        now: f64,
-        theme: usize,
-    ) -> Pressed {
-        let idle = self.busy().is_none();
-        let ctx = ui.ctx().clone();
-        let mut cut = false;
-        let bar = egui::Panel::top("capture controls")
-            .frame(
-                egui::Frame::new()
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(egui::Margin::symmetric(16, 8)),
-            )
+    /// The toolbar: the menus and the capture's controls. What was pressed, with what `pressed` has
+    /// from the keys.
+    pub(crate) fn toolbar(&mut self, ui: &mut Ui, mut pressed: Pressed, theme: usize) -> Pressed {
+        let frame = egui::Frame::new()
+            .fill(ui.visuals().panel_fill)
+            .inner_margin(egui::Margin::symmetric(12, 9));
+        egui::Panel::top("capture controls")
+            .frame(frame)
             .show(ui, |ui| {
-                self.asking.mark(ui, 16.0);
+                self.asking.mark(ui, 12.0);
                 ui.horizontal_wrapped(|ui| {
                     let (asked, busy, shown) = (self.asked(), self.busy(), self.shown());
                     let on = On {
@@ -49,81 +74,125 @@ impl App {
                     };
                     self.menus.show(ui, on, &mut pressed);
                     ui.separator();
-                    if let Some(capture) = &mut self.capture {
-                        capture.controls(ui, &self.palettes[theme]);
-                        let fitted = capture.fitted();
-                        if fitted != self.settings.keep_values_fitted {
-                            self.settings.keep_values_fitted = fitted;
-                            self.keep_settings();
-                        }
-                    } else {
-                        // As they stand with a recording open, so opening one moves none.
-                        let off = |ui: &mut Ui, button: egui::Button<'_>| {
-                            ui.add_enabled(false, button)
-                                .on_disabled_hover_text(NOTHING_OPEN);
-                        };
-                        off(ui, look::opens("Channels"));
-                        off(ui, look::opens("Decoders"));
-                        off(ui, egui::Button::new("Annotations"));
-                        off(ui, egui::Button::new("Edit"));
-                        drags(ui, Err(NOTHING_OPEN));
+                    let Some(capture) = &mut self.capture else {
+                        // As it stands with a recording open, so opening one doesn't move it.
+                        return drags(ui, Err(NOTHING_OPEN));
+                    };
+                    capture.controls(ui, &self.palettes[theme]);
+                    let fitted = capture.fitted();
+                    if fitted != self.settings.keep_values_fitted {
+                        self.settings.keep_values_fitted = fitted;
+                        self.keep_settings();
                     }
-                    let saves = self.capture.as_ref().filter(|c| c.notes_changed());
-                    let save = saves.map(|c| c.to_save().err().or(asked));
-                    pressed.save |= at_the_end(ui, save, |ui| {
-                        let said = self.toolbar_says(now);
-                        cut = matches!(&said, Some(Said::Problem(text)) if self.cuts(ui, text));
-                        if !cut {
-                            (pressed.repair, pressed.stop) = self.toolbar_buttons(ui, idle);
-                        }
-                        if let Some(said) = said {
-                            said.draw(ui);
-                        }
-                    });
                 });
             });
-        if cut && self.whole_problem(&ctx, bar.response.rect, idle, &mut pressed) {
-            self.error = None;
-        }
         pressed
     }
 
-    /// Whether the room left on the toolbar's row cuts `problem` short, or the button to its left.
-    fn cuts(&self, ui: &Ui, problem: &str) -> bool {
-        let font = egui::TextStyle::Body.resolve(ui.style());
-        let wide = |words: &str| {
-            let laid =
-                ui.painter()
-                    .layout_no_wrap(words.to_owned(), font.clone(), egui::Color32::BLACK);
-            laid.size().x
-        };
-        let room = &ui.spacing().button_padding.x;
-        let button = (self.repairable.as_ref()).map_or(0.0, |_| wide(REPAIR) + 2.0 * room);
-        self.error.is_some() && wide(problem) + button + 8.0 > ui.available_width()
+    /// How tall the row at the foot of `ui` is: two rows where the window is too narrow for the
+    /// times and the rest on one.
+    pub(crate) fn foot_height(&self, ui: &Ui) -> f32 {
+        let times = Capture::times_least(GAP) + buttons(ui, &["Clear", "Copy"]) + 2.0 * GAP;
+        let rest = SAID + GAP + self.end_width(ui) + 2.0 * SIDE;
+        match self.capture.is_some() && times + rest > ui.available_width() {
+            true => FOOT + SECOND,
+            false => FOOT,
+        }
     }
 
-    /// The problem the toolbar's row cuts short, whole, in a box under `bar` over what is there, so
-    /// nothing moves for it, with the row's buttons. Whether Dismiss was pressed.
-    fn whole_problem(
-        &self,
-        ctx: &Context,
-        bar: egui::Rect,
-        idle: bool,
+    /// The row at the foot, `at`: the cursors' times, over the graph that gave `plot`, with Clear
+    /// and Copy, what is under way at input time `now`, and at its end Save, whose place is kept
+    /// while there is nothing to save. What was pressed goes in `pressed`.
+    pub(crate) fn foot(
+        &mut self,
+        ui: &mut Ui,
+        palette: &Palette,
+        (at, plot): (Rect, Option<&Response>),
         pressed: &mut Pressed,
-    ) -> bool {
+        now: f64,
+    ) {
+        ui.painter().rect_filled(at, 0.0, ui.visuals().panel_fill);
+        let edge = ui.visuals().widgets.noninteractive.bg_stroke;
+        ui.painter().hline(at.x_range(), at.top() + 0.5, edge);
+        let inside = at.shrink2(vec2(SIDE, 0.0));
+        let two = at.height() > FOOT;
+        let mut row = inside.with_max_y(at.top() + FOOT);
+        let from_left = Layout::left_to_right(Align::Center);
+        let end = self.end_width(ui);
+        if let Some(capture) = &mut self.capture {
+            let marks = buttons(ui, &["Clear", "Copy"]);
+            let room = match two {
+                true => row.width(),
+                false => row.width() - marks - end - SAID - 3.0 * GAP,
+            };
+            let build = UiBuilder::new().id_salt("times").max_rect(row);
+            let took = ui.scope_builder(build.layout(from_left), |ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                capture.times(ui, palette, plot, room);
+                ui.min_rect().right()
+            });
+            let mut left = took.inner + GAP;
+            if two {
+                let top = row.bottom() - (FOOT - look::TALL) / 2.0;
+                row = inside.with_min_y(top).with_max_y(top + look::TALL);
+                left = row.left();
+            }
+            let marks = Rect::from_x_y_ranges(left..=left + marks, row.y_range());
+            let build = UiBuilder::new().id_salt("marks").max_rect(marks);
+            ui.scope_builder(build.layout(from_left), |ui| capture.clear_and_copy(ui));
+            row.min.x = marks.right() + GAP;
+        }
+        let said = self.foot_says(now);
+        let ways = self.ways();
+        let words: Vec<&str> = ways.iter().map(|(words, _)| *words).collect();
+        let took = match ways.is_empty() {
+            true => 0.0,
+            false => buttons(ui, &words) + 8.0,
+        };
+        let mut line = row;
+        line.max.x -= end + GAP;
+        let cut = matches!(&said, Some(Said::Problem(text))
+            if self.error.is_some() && said_width(ui, text) + took > line.width());
+        let ways_at = line.with_min_x(line.right() - took + 8.0);
+        if !cut {
+            line.max.x -= took;
+        }
+        if let Some(said) = said {
+            let build = UiBuilder::new().id_salt("under way").max_rect(line);
+            let from_right = Layout::right_to_left(Align::Center);
+            ui.scope_builder(build.layout(from_right), |ui| said.draw(ui));
+        }
+        if cut {
+            if self.whole_problem(ui.ctx(), at, pressed) {
+                self.error = None;
+            }
+        } else {
+            let build = UiBuilder::new().id_salt("ways").max_rect(ways_at);
+            let from_right = Layout::right_to_left(Align::Center);
+            ui.scope_builder(build.layout(from_right), |ui| self.press_ways(ui, pressed));
+        }
+        let at = row.with_min_x(row.right() - end);
+        let build = UiBuilder::new().id_salt("save").max_rect(at);
+        ui.scope_builder(build.layout(from_left), |ui| self.end(ui, pressed));
+    }
+
+    /// The problem the row at the foot, `foot`, cuts short, whole, in a box over what is above it,
+    /// so nothing moves for it, with the row's buttons. Whether Dismiss was pressed.
+    fn whole_problem(&self, ctx: &Context, foot: Rect, pressed: &mut Pressed) -> bool {
         let Some(problem) = &self.error else {
             return false;
         };
         let area = egui::Area::new(egui::Id::unique("the whole problem"))
             .order(egui::Order::Foreground)
-            .fixed_pos(bar.left_bottom() + egui::vec2(16.0, 4.0));
+            .pivot(egui::Align2::RIGHT_BOTTOM)
+            .fixed_pos(foot.right_top() - vec2(SIDE, 6.0));
         let shown = area.show(ctx, |ui| {
             let frame = egui::Frame::popup(ui.style()).inner_margin(10.0);
             let shown = frame.show(ui, |ui| {
-                ui.set_max_width(bar.width() - 60.0);
+                ui.set_max_width((foot.width() - 60.0).min(720.0));
                 ui.label(egui::RichText::new(problem).color(ui.visuals().error_fg_color));
                 let row = ui.horizontal(|ui| {
-                    (pressed.repair, pressed.stop) = self.toolbar_buttons(ui, idle);
+                    self.press_ways(ui, pressed);
                     ui.button("Dismiss").clicked()
                 });
                 row.inner
@@ -133,38 +202,126 @@ impl App {
         shown.inner
     }
 
-    /// The toolbar's buttons for what is under way, in one place on its row: Stop repair while a
-    /// copy is written, else Repair a copy… after an open finds a local file cut off; and Stop
-    /// while an address opens, Cancel while a capture converts. Whether Repair a copy… and Stop or
-    /// Cancel were pressed.
-    fn toolbar_buttons(&self, ui: &mut Ui, idle: bool) -> (bool, bool) {
-        let mut repair = false;
-        if let Some(repairing) = &self.repairing {
-            if ui.button("Stop repair").clicked() {
-                repairing.result.cancel();
-            }
-        } else if self.repairable.is_some() {
-            repair = ui
-                .add_enabled(idle, egui::Button::new(REPAIR))
-                .on_hover_text("Writes a repaired copy where you choose, then opens it")
-                .clicked();
+    /// The buttons for what is under way: Stop repair while a copy is written, else Repair a copy…
+    /// after an open finds a local file cut off; and Stop while an address opens, Cancel while a
+    /// capture converts.
+    fn ways(&self) -> Vec<(&'static str, Way)> {
+        if self.repairing.is_some() {
+            return vec![("Stop repair", Way::StopRepair)];
+        }
+        let mut ways = Vec::new();
+        if self.repairable.is_some() {
+            ways.push((REPAIR, Way::Repair));
         }
         let stops = (self.opening.as_ref()).filter(|o| o.address || o.converting.is_some());
-        let words = match stops {
-            Some(o) if o.converting.is_some() => "Cancel",
-            _ => "Stop",
-        };
-        let stop = self.repairing.is_none()
-            && self.unzipping.is_none()
-            && stops.is_some()
-            && ui.button(words).clicked();
-        (repair, stop)
+        if let Some(opening) = stops.filter(|_| self.unzipping.is_none()) {
+            let words = match opening.converting {
+                Some(_) => "Cancel",
+                None => "Stop",
+            };
+            ways.push((words, Way::Stop));
+        }
+        ways
     }
 
-    /// What the toolbar's line says at input time `now`, the first of: a repair's progress, an
+    fn press_ways(&self, ui: &mut Ui, pressed: &mut Pressed) {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let mut ways = self.ways();
+        if ui.layout().prefer_right_to_left() {
+            ways.reverse();
+        }
+        for (words, way) in ways {
+            let repairs = matches!(way, Way::Repair);
+            let on = !repairs || self.busy().is_none();
+            let mut button = ui.add_enabled(on, egui::Button::new(words));
+            if repairs {
+                button =
+                    button.on_hover_text("Writes a repaired copy where you choose, then opens it");
+            }
+            if !button.clicked() {
+                continue;
+            }
+            match (way, &self.repairing) {
+                (Way::StopRepair, Some(repairing)) => repairing.result.cancel(),
+                (Way::StopRepair, None) => {}
+                (Way::Repair, _) => pressed.repair = true,
+                (Way::Stop, _) => pressed.stop = true,
+            }
+        }
+    }
+
+    fn end_of(&self) -> End<'_> {
+        let Some(capture) = &self.capture else {
+            return End::Nothing;
+        };
+        match capture.stage.shaping() {
+            Some(shaping) if shaping.saving() => End::Cancel(&shaping.recording),
+            Some(shaping) => End::Capture(&shaping.recording),
+            None if capture.notes_changed() => End::Notes(capture.to_save().err().or(self.asked())),
+            None => End::Nothing,
+        }
+    }
+
+    /// Whether the recording shown is what Save wrote of a capture, which can be shaped again.
+    fn shapes_again(&self) -> bool {
+        (self.capture.as_ref()).is_some_and(|c| matches!(c.stage, Stage::Saved(_)))
+    }
+
+    /// The width of Save's place, whatever stands in it: for a converted capture as wide as Save
+    /// with its name; and of Shape again before it.
+    fn end_width(&self, ui: &Ui) -> f32 {
+        let place = match self.end_of() {
+            End::Capture(name) | End::Cancel(name) => {
+                let save = buttons(ui, &[&format!("Save {name}")]).min(SAVE);
+                save.max(buttons(ui, &["Cancel"]))
+            }
+            End::Notes(_) | End::Nothing => buttons(ui, &["Save"]),
+        };
+        match self.shapes_again() {
+            true => place + buttons(ui, &[SHAPE_AGAIN]) + 8.0,
+            false => place,
+        }
+    }
+
+    /// Shape again, where the recording can be, and what stands in Save's place.
+    fn end(&self, ui: &mut Ui, pressed: &mut Pressed) {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if self.shapes_again() && ui.button(SHAPE_AGAIN).clicked() {
+            pressed.capture = Some(OfCapture::ShapeAgain);
+        }
+        let size = vec2(ui.available_width(), look::TALL);
+        match self.end_of() {
+            End::Nothing => {}
+            End::Notes(off) => {
+                let save = ui.add_enabled(off.is_none(), look::prime("Save").min_size(size));
+                pressed.save |= save
+                    .on_hover_text(keys::SAVE.text(ui.ctx()))
+                    .on_disabled_hover_text(off.unwrap_or_default())
+                    .clicked();
+            }
+            End::Capture(name) => {
+                let words = format!("Save {name}");
+                let cut = buttons(ui, &[&words]) > SAVE;
+                let mut save = ui.add_sized(size, look::prime(&words).truncate());
+                if cut {
+                    save = save.on_hover_text(&words);
+                }
+                if save.clicked() {
+                    pressed.capture = Some(OfCapture::Save);
+                }
+            }
+            End::Cancel(_) => {
+                if ui.add_sized(size, egui::Button::new("Cancel")).clicked() {
+                    pressed.capture = Some(OfCapture::Cancel);
+                }
+            }
+        }
+    }
+
+    /// What the row at the foot says at input time `now`, the first of: a repair's progress, an
     /// unzip, an open (what has come of a file sent whole, or that it is still loading after
     /// `STALL`), a problem, the plot's data still loading, the capture's status.
-    pub(crate) fn toolbar_says(&self, now: f64) -> Option<Said> {
+    pub(crate) fn foot_says(&self, now: f64) -> Option<Said> {
         if let Some(repairing) = &self.repairing {
             let read = repairing.read.load(Ordering::Relaxed);
             let share = (read * 100).checked_div(repairing.size).unwrap_or(0);
@@ -199,50 +356,31 @@ impl App {
         if self.capture.as_ref().is_some_and(|c| c.stalled(now)) {
             return Some(Said::Live(STILL_LOADING.into()));
         }
+        let shaping = self.capture.as_ref().and_then(|c| c.stage.shaping());
+        if let Some(saves) = shaping.and_then(Shaping::saves) {
+            return Some(Said::Live(saves));
+        }
         (self.capture.as_ref())
             .and_then(Capture::status_line)
             .map(Said::Plain)
     }
 }
 
-/// `add` in the room left on the toolbar's row, before Save's place at its end, which is kept while
-/// there is no Save, so nothing moves as it comes. `save` is why it is off, where there is one.
-/// Whether it was pressed.
-pub(crate) fn at_the_end(
-    ui: &mut Ui,
-    save: Option<Option<&str>>,
-    add: impl FnOnce(&mut Ui),
-) -> bool {
-    // egui sets a button's words in Body.
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let words = ui
-        .painter()
-        .layout_no_wrap("Save".into(), font, egui::Color32::BLACK);
-    let button = words.size() + 2.0 * ui.spacing().button_padding;
-    let wide = button.x;
-    if ui.available_size_before_wrap().x < wide {
-        ui.end_row();
-    }
-    rest_of_row(ui, button.y, |ui| {
-        let whole = ui.available_rect_before_wrap();
-        let (mut rest, mut end) = (whole, whole);
-        end.min.x = whole.max.x - wide;
-        rest.max.x = (end.min.x - ui.spacing().item_spacing.x).max(whole.min.x);
-        let layout = egui::Layout::left_to_right(egui::Align::Center);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(rest).layout(layout), add);
-        let from_right = egui::Layout::right_to_left(egui::Align::Center);
-        let builder = egui::UiBuilder::new().max_rect(end).layout(from_right);
-        let Some(off) = save else { return false };
-        let key = keys::SAVE.text(ui.ctx());
-        let button = |ui: &mut Ui| ui.add_enabled(off.is_none(), egui::Button::new("Save"));
-        let save = ui.scope_builder(builder, button).inner;
-        save.on_hover_text(key)
-            .on_disabled_hover_text(off.unwrap_or_default())
-            .clicked()
-    })
+/// The width of buttons of the `words`, joined.
+fn buttons(ui: &Ui, words: &[&str]) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let padding = 2.0 * ui.spacing().button_padding.x;
+    (words.iter())
+        .map(|w| (text_width(ui, w, &font) + padding).ceil())
+        .sum()
 }
 
-/// What the toolbar's line says, and how.
+fn said_width(ui: &Ui, words: &str) -> f32 {
+    let font = escapement_tickwave_desktop::Role::Label.font();
+    text_width(ui, words, &font)
+}
+
+/// What the row at the foot says, and how.
 pub(crate) enum Said {
     Plain(String),
     /// Read out as it changes.
@@ -252,21 +390,19 @@ pub(crate) enum Said {
 }
 
 impl Said {
+    /// Cut to the room there is, the whole of it on hover.
     fn draw(self, ui: &mut Ui) {
-        match self {
-            Said::Plain(text) => {
-                line(ui, text);
-            }
-            Said::Live(text) => {
-                let said = line(ui, text);
-                lines::live(ui, said.id);
-            }
+        let (text, live) = match &self {
+            Said::Plain(text) => (look::quiet(ui, text), false),
+            Said::Live(text) => (look::quiet(ui, text), true),
             Said::Problem(text) => {
-                let colored = egui::RichText::new(&text).color(ui.visuals().error_fg_color);
-                let said = line(ui, colored);
-                lines::live(ui, said.id);
-                said.on_hover_text(text);
+                let color = ui.visuals().error_fg_color;
+                (look::quiet(ui, text).color(color), true)
             }
+        };
+        let said = ui.add(egui::Label::new(text).truncate());
+        if live {
+            lines::live(ui, said.id);
         }
     }
 }

@@ -136,12 +136,48 @@ pub fn button(
     name: &str,
     time: Option<&str>,
 ) -> egui::Response {
+    let (response, [left, right]) = slot(ui, palette, rect, (name, time), true);
+    let y = foot(ui, palette, rect);
+    let under = [pos2(left, y), pos2(right, y)];
+    let ink = Stroke::new(1.0, palette.ink);
+    let painter = ui.painter_at(rect);
+    match response.hovered() {
+        true => painter.extend([egui::Shape::line_segment(under, ink)]),
+        // egui rounds a dash of one point to nothing.
+        false => painter.extend(egui::Shape::dashed_line(&under, ink, 2.0, 2.0)),
+    }
+    response.on_hover_cursor(CursorIcon::Text)
+}
+
+/// The figure `time` of `name` in `rect`, or a dash, which is only read.
+pub fn still(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    rect: Rect,
+    name: &str,
+    time: Option<&str>,
+) -> egui::Response {
+    slot(ui, palette, rect, (name, time), false).0
+}
+
+/// `name` and its `time` in `rect`, a button where it is `pressed`, and from where to where the
+/// time is.
+fn slot(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    rect: Rect,
+    (name, time): (&str, Option<&str>),
+    pressed: bool,
+) -> (egui::Response, [f32; 2]) {
     let id = ui.make_persistent_id(("cursor time", name));
-    let response = ui.interact(rect, id, Sense::click());
+    let (sense, role) = match pressed {
+        true => (Sense::click(), Role::Button),
+        false => (Sense::hover(), Role::Label),
+    };
+    let response = ui.interact(rect, id, sense);
     let shown = time.unwrap_or(NONE);
-    response.widget_info(|| {
-        WidgetInfo::labeled(Role::Button, ui.is_enabled(), format!("{name}  {shown}"))
-    });
+    let words = format!("{name}  {shown}");
+    response.widget_info(|| WidgetInfo::labeled(role, ui.is_enabled(), &words));
     let left = named(ui, palette, rect, name);
     let galley = egui::WidgetText::from(egui::RichText::new(shown).color(palette.ink)).into_galley(
         ui,
@@ -150,17 +186,15 @@ pub fn button(
         palette.figures.clone(),
     );
     let right = left + galley.size().x;
-    let painter = ui.painter_at(rect);
-    let y = foot(ui, palette, rect);
-    painter.galley(pos2(left, y - galley.size().y), galley, palette.ink);
-    let under = [pos2(left, y), pos2(right, y)];
-    let ink = Stroke::new(1.0, palette.ink);
-    match response.hovered() {
-        true => painter.extend([egui::Shape::line_segment(under, ink)]),
-        // egui rounds a dash of one point to nothing.
-        false => painter.extend(egui::Shape::dashed_line(&under, ink, 2.0, 2.0)),
-    }
-    response.on_hover_cursor(CursorIcon::Text)
+    let cut = galley.elided;
+    let y = foot(ui, palette, rect) - galley.size().y;
+    ui.painter_at(rect)
+        .galley(pos2(left, y), galley, palette.ink);
+    let response = match cut {
+        true => response.on_hover_text(words),
+        false => response,
+    };
+    (response, [left, right])
 }
 
 fn text(ui: &egui::Ui, palette: &Palette, text: &str) -> std::sync::Arc<egui::Galley> {
@@ -172,11 +206,21 @@ fn foot(ui: &egui::Ui, palette: &Palette, rect: Rect) -> f32 {
     rect.center().y + text(ui, palette, NONE).size().y / 2.0
 }
 
-/// Writes `name` in `rect`, and gives where its time starts.
+/// Writes `name` in `rect`, a cursor's as the flag the plot has at its foot, and gives where its
+/// time starts.
 fn named(ui: &egui::Ui, palette: &Palette, rect: Rect, name: &str) -> f32 {
-    let galley = text(ui, palette, &format!("{name}  "));
-    let at = Align2::LEFT_CENTER.anchor_size(rect.left_center(), vec2(0.0, galley.size().y));
-    let right = rect.left() + galley.size().x;
-    ui.painter().galley(at.min, galley, palette.ink);
-    right
+    let flag = matches!(name, "A" | "B");
+    let (ink, inset) = match flag {
+        true => (ui.visuals().panel_fill, 6.0),
+        false => (palette.ink_2, 0.0),
+    };
+    let galley = (ui.painter()).layout_no_wrap(name.into(), palette.figures.clone(), ink);
+    let size = vec2(galley.size().x + 2.0 * inset, 18.0);
+    let at = Align2::LEFT_CENTER.anchor_size(rect.left_center(), size);
+    if flag {
+        ui.painter().rect_filled(at, 2.0, palette.ink);
+    }
+    let words = Align2::CENTER_CENTER.anchor_size(at.center(), galley.size());
+    ui.painter().galley(words.min, galley, ink);
+    at.right() + 9.0
 }

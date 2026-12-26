@@ -17,7 +17,7 @@ use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
 use super::*;
-use crate::keys::{ANNOTATIONS, ANYWHERE, APP, HELP, SEARCH, TIME};
+use crate::keys::{ANNOTATIONS, ANYWHERE, APP, HELP, SEARCH, SIDE, TAB, TIME};
 
 /// The app with one place's keys to try, the focus there.
 struct Scene {
@@ -137,6 +137,8 @@ impl Scene {
     /// `decoding` with the panel at `tab`.
     fn panel(tab: &'static str) -> Self {
         let mut scene = Self::decoding();
+        open_tab(&mut scene.app, Tab::Decoders);
+        scene.still();
         scene.click(Control(Some(Role::Tab), tab));
         scene
     }
@@ -306,7 +308,7 @@ fn scene(place: Place, press: Press) -> Scene {
                 scene.send(event(Press::Command(Key::Plus)));
             }
             match press {
-                Press::Key(Key::Enter | Key::Space) => scene.at(a(Role::Button, "Channels")),
+                Press::Key(Key::Enter | Key::Space) => scene.at(a(Role::Tab, "Channels")),
                 _ => scene,
             }
         }
@@ -372,7 +374,7 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.capture().set_window(all);
             scene.still();
             let mut scene = scene.at(any("Lines"));
-            scene.press_key(Key::PageDown);
+            scene.press_key(Key::ArrowDown);
             scene
         }
         places::FIND => Scene::panel("List").at(any("Find")),
@@ -385,6 +387,7 @@ fn scene(place: Place, press: Press) -> Scene {
         }
         places::CHOICES => {
             let mut scene = swd();
+            scene.click(a(Role::Tab, "Annotations"));
             scene.click(a(Role::Button, "Edit"));
             scene
                 .capture()
@@ -400,6 +403,18 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.send(event(crate::keys::ADDRESS));
             scene.send(Event::Text("nowhere".into()));
             scene
+        }
+        SIDE => {
+            let mut scene = swd().at(a(Role::Tab, "Channels"));
+            if press != Press::Key(Key::ArrowDown) {
+                scene.press_key(Key::ArrowDown);
+            }
+            scene
+        }
+        TAB => {
+            let mut scene = swd();
+            scene.click(a(Role::Tab, "Channels"));
+            scene.at(a(Role::CheckBox, "SWCLK"))
         }
         TIME => {
             let mut scene = swd().at(any("Plot."));
@@ -417,13 +432,13 @@ fn scene(place: Place, press: Press) -> Scene {
         }
         SEARCH => {
             let mut scene = swd();
-            scene.click(a(Role::Button, "Annotations"));
+            scene.click(a(Role::Tab, "Annotations"));
             scene.at(any("Search or enter an ID"))
         }
         ANNOTATIONS => {
             let sidecar = crate::testing::fixture("persistence.annotations.toml");
             let mut scene = Scene::recording("identify-swd.tickwave", Some(sidecar));
-            scene.click(a(Role::Button, "Annotations"));
+            scene.click(a(Role::Tab, "Annotations"));
             scene.at(a(Role::Button, "Hand-written"))
         }
         place => panic!("no scene for {place:?}: a key is given there, so it needs one"),
@@ -505,6 +520,7 @@ fn given(place: Place, key: Key, held: Modifiers) -> bool {
     let also: &[Place] = match place {
         places::TABS | places::LIST | places::TEXT | places::FIND => &[places::PANEL],
         places::PANEL => &[places::TABS],
+        SEARCH | ANNOTATIONS => &[TAB],
         places::DRAG => &[places::GRIP],
         _ => &[],
     };

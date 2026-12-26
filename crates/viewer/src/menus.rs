@@ -11,6 +11,7 @@ use escapement_tickwave_egui::panel::menu_item;
 
 use crate::annotation_edit::Elsewhere;
 use crate::capture::{Capture, MERGE_UNEDITED, VIEW};
+use crate::capture_list::Pressed as OfCapture;
 use crate::files::{CAPTURE_SIDECAR, Shown};
 use crate::help::{DOCUMENTATION, Page};
 use crate::keys::{self, APP};
@@ -18,6 +19,7 @@ use crate::look;
 use crate::picture::Picture;
 use crate::recent::{Chosen, Recent};
 use crate::row::group;
+use crate::side::Tab;
 
 /// Each menu, and the letter that opens it with Alt.
 const MENUS: [(&str, Key); 3] = [("File", Key::F), ("View", Key::V), ("Help", Key::H)];
@@ -34,7 +36,7 @@ const BACK: &str = "The stretch, the channels and the decoders. The notes stay";
 pub const NOTHING_OPEN: &str = "Open a capture or a recording first";
 const OPENING: &str = "Something is still opening";
 
-/// What the toolbar, or a key that does the same, was pressed for this frame.
+/// What the toolbar, the row at the foot, or a key that does the same, was pressed for this frame.
 #[derive(Default)]
 pub(crate) struct Pressed {
     pub(crate) pick: bool,
@@ -57,6 +59,8 @@ pub(crate) struct Pressed {
     pub(crate) repair: bool,
     /// Stop, while an address opens, or Cancel, while a capture converts.
     pub(crate) stop: bool,
+    /// Of a converted capture's, in the row at the foot.
+    pub(crate) capture: Option<OfCapture>,
 }
 
 /// What the menus act on, and why some of it can't be done now.
@@ -290,16 +294,6 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Pressed) -> Opti
     {
         capture.go_back(ui.ctx());
     }
-    // The next one stands in for its tick, and would read as a part of this one.
-    ui.separator();
-    let mut none = false;
-    let details = (on.capture.as_mut()).map_or(&mut none, |c| &mut c.details_open);
-    told(
-        ui,
-        Checkbox::new(details, "Recording details"),
-        None,
-        nothing,
-    );
     ui.separator();
     pressed.new_window |= entry(ui, "New window", Some(keys::NEW), None, None);
     pressed.close |= entry(ui, "Close the window", Some(keys::CLOSE), None, None);
@@ -350,6 +344,16 @@ fn view(ui: &mut Ui, on: &mut On<'_>) {
         && let Some(capture) = &mut on.capture
     {
         capture.keep_fitted(fitted);
+    }
+    ui.separator();
+    for tab in Tab::ALL {
+        let mut open = on.capture.as_ref().is_some_and(|c| c.tab() == Some(tab));
+        let item = Checkbox::new(&mut open, tab.words());
+        if told(ui, item, None, nothing)
+            && let Some(capture) = &mut on.capture
+        {
+            capture.press_tab(tab);
+        }
     }
     ui.separator();
     let worn = on.face.choice();

@@ -65,8 +65,8 @@ channels = ["DIO0", "I", "range"]
     .unwrap();
     let mut capture = Scene::open(recording, Some(sidecar), egui::vec2(1000.0, 700.0));
     assert_eq!(capture.annotation_failure(), None);
-    capture.drawn(vec![]);
-    let nodes = capture.drawn(vec![]);
+    capture.whole(vec![]);
+    let nodes = capture.whole(vec![]);
     let at = |label: &str| {
         (nodes.iter())
             .find(|(l, _)| l.starts_with(label))
@@ -103,12 +103,12 @@ fn unavailable_channels_are_lanes_the_channels_menu_lists() {
             .collect()
     };
     assert_eq!(names(&capture, &capture.lanes), ["V", "D", "E", "P", "Q"]);
-    let nodes = capture.drawn(vec![]);
+    let nodes = capture.whole(vec![]);
     let (_, menu) = (nodes.iter())
         .find(|(l, _)| l == "Channels")
         .expect("the Channels menu");
-    capture.click_drawn(menu.center());
-    let nodes = capture.drawn(vec![]);
+    capture.click(menu.center());
+    let nodes = capture.whole(vec![]);
     let top = |label: &str| {
         (nodes.iter())
             .find(|(l, _)| l == label)
@@ -162,10 +162,10 @@ channels = ["P", "DIO0", "I", "under_range"]
         names(&capture, capture.lanes.clone()),
         ["DIO0", "under_range"]
     );
-    let nodes = capture.drawn(vec![]);
+    let nodes = capture.whole(vec![]);
     at(&nodes, "2 channels hidden");
-    capture.click_drawn(at(&nodes, "Channels").center());
-    let nodes = capture.drawn(vec![]);
+    capture.click(at(&nodes, "Channels").center());
+    let nodes = capture.whole(vec![]);
     let from_top = [
         "Analog and derived traces",
         "P",
@@ -193,21 +193,21 @@ fn the_line_over_the_plot_counts_the_channels_hidden() {
         said.next().cloned()
     };
     let plot = |nodes: &[(String, egui::Rect)]| at(nodes, "Height of I").top();
-    let nodes = capture.drawn(vec![]);
+    let nodes = capture.whole(vec![]);
     assert_eq!(said(&nodes), None);
     let (traces, lanes) = (capture.traces.clone(), capture.lanes.clone());
     capture.lanes.remove(0);
-    let one = capture.drawn(vec![]);
+    let one = capture.whole(vec![]);
     assert_eq!(said(&one).as_deref(), Some("1 channel hidden"));
     let i = (capture.channels.iter())
         .position(|c| c.name == "I")
         .unwrap();
     capture.traces.retain(|t| t.channel == i);
-    let more = capture.drawn(vec![]);
+    let more = capture.whole(vec![]);
     let hidden = traces.len();
     assert_eq!(said(&more), Some(format!("{hidden} channels hidden")));
     (capture.traces, capture.lanes) = (traces, lanes);
-    let shown = capture.drawn(vec![]);
+    let shown = capture.whole(vec![]);
     assert_eq!(said(&shown), None);
     assert!(plot(&shown) > plot(&nodes), "the line keeps its row");
 }
@@ -240,7 +240,7 @@ fn home_fits_the_capture_unless_a_text_field_has_the_focus() {
             } else {
                 edit.surrender_focus();
             }
-            capture.show(ui, &palette);
+            capture.show(ui, &palette, None);
             capture.home(ui.ctx());
         })
         .drop_without_applying_deltas();
@@ -337,7 +337,7 @@ channels = ["I", "range", "under_range", "DIO0"]
         (fixture("energy.tickwave"), Some(verge), 4),
     ];
     for (recording, sidecar, handles) in opened {
-        let ctx = context(true);
+        let ctx = context();
         let palette = Palette::from(&escapement_tickwave_desktop::DAY);
         let size = egui::vec2(1440.0, 800.0);
         let mut capture = Capture::open(&ctx, recording.clone(), sidecar).unwrap();
@@ -351,7 +351,7 @@ channels = ["I", "range", "under_range", "DIO0"]
                 ui.horizontal_wrapped(|ui| {
                     capture.controls(ui, &palette);
                 });
-                capture.show(ui, &palette);
+                capture.show(ui, &palette, None);
                 capture.home(ui.ctx());
                 escapement_tickwave_desktop::focus_ring(ui.ctx());
             })
@@ -414,7 +414,7 @@ channels = ["I", "range", "under_range", "DIO0"]
 /// File → Recording details shows the Open page's rows for the recording under the plot
 /// (testdata/view/facts.json holds them to site/facts.ts), and pressed again, hides them.
 #[test]
-fn recording_details_shows_the_open_pages_rows_and_hides_them_again() {
+fn the_recording_tab_shows_the_open_pages_rows_and_hides_them_again() {
     let mut capture = Scene::open(
         fixture("identify-swd.tickwave"),
         None,
@@ -422,7 +422,7 @@ fn recording_details_shows_the_open_pages_rows_and_hides_them_again() {
     );
     let rows = |nodes: &[(String, egui::Rect)]| {
         [
-            "Recording details",
+            "identify-swd.tickwave",
             "Length",
             "523.583100\u{a0}ms",
             "Size",
@@ -433,16 +433,16 @@ fn recording_details_shows_the_open_pages_rows_and_hides_them_again() {
         .count()
     };
     assert_eq!(rows(&capture.whole(vec![])), 0, "closed at first");
-    capture.choose("File", "Recording details");
+    capture.choose("View", "Recording");
     let nodes = capture.whole(vec![]);
     assert_eq!(rows(&nodes), 5, "{nodes:?}");
-    // Below the plot, which keeps the rest of the window.
+    // Beside the plot, which keeps the rest of the window.
     let plot = (nodes.iter())
         .find(|(l, _)| l.starts_with("Plot."))
         .unwrap()
         .1;
-    assert!(at(&nodes, "Length").top() > plot.bottom(), "{nodes:?}");
-    capture.choose("File", "Recording details");
+    assert!(at(&nodes, "Length").left() > plot.right(), "{nodes:?}");
+    capture.choose("View", "Recording");
     assert_eq!(rows(&capture.whole(vec![])), 0, "closed again");
 }
 
@@ -451,17 +451,17 @@ fn recording_details_shows_the_open_pages_rows_and_hides_them_again() {
 fn the_details_figures_are_in_figures() {
     let ctx = egui::Context::default();
     let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
-    let figures =
-        |label| {
-            let mut font = None;
-            ctx.run_ui(egui::RawInput::default(), |ui| {
-                let job = egui::WidgetText::from(detail(label, "1\u{a0}ns", &palette))
+    let figures = |label| {
+        let mut font = None;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let job =
+                egui::WidgetText::from(super::super::panel::detail(label, "1\u{a0}ns", &palette))
                     .into_layout_job(ui.style(), egui::FontSelection::Default, egui::Align::LEFT);
-                font = Some(job.sections[0].format.font_id.clone());
-            })
-            .drop_without_applying_deltas();
-            font == Some(palette.figures.clone())
-        };
+            font = Some(job.sections[0].format.font_id.clone());
+        })
+        .drop_without_applying_deltas();
+        font == Some(palette.figures.clone())
+    };
     for label in ["Length", "One tick", "Size", "Content id"] {
         assert!(figures(label), "{label}");
     }
@@ -476,7 +476,7 @@ fn the_details_figures_are_in_figures() {
 /// until the reader moves it, and the wheel over a scale zooms its values again.
 #[test]
 fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
-    let mut capture = Scene::energy(egui::vec2(1000.0, 260.0));
+    let mut capture = Scene::energy(egui::vec2(1000.0, 440.0));
     // One trace, so the rows run past the window and the wheel has them to scroll.
     capture.traces.truncate(1);
     capture.traces[0].y = Y::Fixed {
@@ -491,8 +491,8 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
     assert_eq!(capture.state.window, ViewState::default().window);
     assert!(fitted(&capture), "Fit the whole capture");
     capture.state.window = Window::At(480000..1920000);
-    capture.drawn(vec![pressed(egui::Key::Home)]);
-    capture.drawn(vec![]);
+    capture.whole(vec![pressed(egui::Key::Home)]);
+    capture.whole(vec![]);
     assert_eq!(capture.state.window, ViewState::default().window);
     assert!(fitted(&capture), "Home");
     let settle = |capture: &mut Scene, events| scales(capture.eased(events))[0].1;
@@ -524,7 +524,7 @@ fn a_right_click_on_a_scale_fits_its_trace() {
     };
     capture.traces[0].y = range;
     let offered = |capture: &mut Scene| {
-        let scales = scales(capture.drawn(vec![]));
+        let scales = scales(capture.whole(vec![]));
         let (_, first) = (scales.iter())
             .min_by(|a, b| a.1.top().total_cmp(&b.1.top()))
             .expect("a scale's node");
@@ -532,10 +532,10 @@ fn a_right_click_on_a_scale_fits_its_trace() {
     };
     let (fit, off) = offered(&mut capture)["Fit its values"];
     assert!(!off);
-    capture.click_drawn(fit.center());
+    capture.click(fit.center());
     assert_eq!(capture.traces[0].y, Y::Fit);
     assert!(offered(&mut capture)["Fit its values"].1);
-    capture.drawn(vec![pressed(egui::Key::Escape)]);
+    capture.whole(vec![pressed(egui::Key::Escape)]);
     capture.traces[0].y = range;
     capture.fitted = true;
     assert!(offered(&mut capture)["Fit its values"].1);
@@ -551,7 +551,7 @@ fn an_overlaid_rows_menu_is_by_channel() {
         egui::vec2(1400.0, 900.0),
     );
     capture.settled();
-    let scales = scales(capture.drawn(vec![]));
+    let scales = scales(capture.whole(vec![]));
     let (_, rails) = (scales.iter())
         .find(|(l, _)| l.starts_with("Scale of Rails"))
         .expect("the rails' scale");
@@ -559,14 +559,14 @@ fn an_overlaid_rows_menu_is_by_channel() {
     let names = ["V5", "V3", "V1"].map(|n| menu.contains_key(n));
     assert_eq!((names, menu.contains_key("Hide")), ([true; 3], false));
     let menu = capture.open_item(menu["V3"].0.center());
-    capture.click_drawn(menu["Hide"].0.center());
+    capture.click(menu["Hide"].0.center());
     let shown = |capture: &Scene| -> Vec<String> {
         let name = |t: &TraceState| capture.channels[t.channel].name.clone();
         capture.traces.iter().map(name).collect()
     };
     assert_eq!(shown(&capture), ["V5", "V1", "I", "P"]);
-    capture.drawn(vec![]);
-    assert!(!capture.drawn(vec![]).iter().any(|(l, _)| l == "Hide"));
+    capture.whole(vec![]);
+    assert!(!capture.whole(vec![]).iter().any(|(l, _)| l == "Hide"));
 }
 
 /// A value scale the reader clicked has the focus, and Home shows its channel's whole range
@@ -575,12 +575,12 @@ fn an_overlaid_rows_menu_is_by_channel() {
 fn home_on_a_focused_value_scale_is_the_scales() {
     let mut capture = Scene::energy(egui::vec2(1000.0, 700.0));
     let shown = capture.state.window.clone();
-    let scales = scales(capture.drawn(vec![]));
+    let scales = scales(capture.whole(vec![]));
     let (_, first) = (scales.iter())
         .min_by(|a, b| a.1.top().total_cmp(&b.1.top()))
         .expect("a scale's node");
-    capture.click_drawn(first.center());
-    capture.drawn(vec![pressed(egui::Key::Home)]);
+    capture.click(first.center());
+    capture.whole(vec![pressed(egui::Key::Home)]);
     assert_eq!(capture.state.window, shown);
     assert!(
         matches!(capture.traces[0].y, Y::Fixed { .. }),
@@ -595,14 +595,14 @@ fn home_on_a_focused_value_scale_is_the_scales() {
 /// leaves; over the plot it zooms time and moves no row.
 #[test]
 fn the_wheel_over_a_lanes_name_scrolls_the_rows_and_over_a_scale_or_the_plot_zooms() {
-    let size = egui::vec2(1000.0, 372.0);
+    let size = egui::vec2(1000.0, 440.0);
     let mut capture = Scene::energy(size);
     // One trace, so the first lane's name is in sight under its scale, the rows still running
     // past the window.
     capture.traces.truncate(1);
     let shown = capture.state.window.clone();
-    capture.drawn(vec![]);
-    let scales = scales(capture.drawn(vec![]));
+    capture.whole(vec![]);
+    let scales = scales(capture.whole(vec![]));
     let [(label, scale)] = &scales[..] else {
         panic!("one scale: {scales:?}");
     };

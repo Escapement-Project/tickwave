@@ -334,7 +334,6 @@ enum List {
 
 #[derive(Default)]
 pub struct Navigation {
-    pub open: bool,
     list: List,
     /// An alias's change since the panel last filtered the list.
     unfiltered: bool,
@@ -508,16 +507,18 @@ impl Navigation {
         if left.is_empty() {
             return;
         }
-        ui.label(format!("{}:", left_out_words(left.len())));
-        egui::ScrollArea::vertical()
-            .id_salt("left out")
-            .max_height(LEFT_OUT_HEIGHT)
-            .min_scrolled_height(LEFT_OUT_HEIGHT)
-            .show(ui, |ui| {
-                for line in left {
-                    ui.label(line);
-                }
-            });
+        look::band(ui, |ui| {
+            ui.label(format!("{}:", left_out_words(left.len())));
+            egui::ScrollArea::vertical()
+                .id_salt("left out")
+                .max_height(LEFT_OUT_HEIGHT)
+                .min_scrolled_height(LEFT_OUT_HEIGHT)
+                .show(ui, |ui| {
+                    for line in left {
+                        ui.label(line);
+                    }
+                });
+        });
     }
 
     pub fn locate(&mut self, id: &str) -> Option<Result<Destination, String>> {
@@ -592,41 +593,48 @@ impl Navigation {
         let catalog = match &self.list {
             List::Ready(catalog) => catalog,
             List::Failed(why) => {
-                ui.colored_label(ui.visuals().error_fg_color, why);
+                let why = egui::RichText::new(why).color(ui.visuals().error_fg_color);
+                look::band(ui, |ui| ui.add(egui::Label::new(why).wrap()));
                 return None;
             }
             _ => {
-                ui.label("Reading annotations…");
+                look::band(ui, |ui| ui.label("Reading annotations…"));
                 return None;
             }
         };
         let mut go = false;
         let mut filter = false;
-        ui.horizontal(|ui| {
-            let search = ui.add(
-                egui::TextEdit::singleline(&mut self.text)
-                    .desired_width(200.0)
-                    .hint_text("Search or enter an ID"),
-            );
-            filter |= search.changed();
-            go = (search.lost_focus()
-                && keys::APP.pressed(ui.ctx(), keys::SEARCH, egui::Key::Enter))
-                || ui
-                    .add_enabled(!self.text.trim().is_empty(), egui::Button::new("Go"))
-                    .clicked();
-            egui::ComboBox::from_id_salt("annotation kind")
-                .width(100.0)
-                .selected_text(self.kind.as_deref().unwrap_or("All kinds"))
-                .show_ui(ui, |ui| {
-                    filter |= ui
-                        .selectable_value(&mut self.kind, None, "All kinds")
-                        .changed();
-                    for kind in &catalog.kinds {
+        let kind = self.kind.clone();
+        let kind = kind.as_deref().unwrap_or("All kinds");
+        look::band(ui, |ui| {
+            ui.horizontal(|ui| {
+                let gap = ui.spacing().item_spacing.x;
+                let go_wide = 40.0;
+                let search =
+                    egui::TextEdit::singleline(&mut self.text).hint_text("Search or enter an ID");
+                let room = ui.available_width() - go_wide - KINDS - 2.0 * gap;
+                let search = ui.add_sized([room, look::TALL], search);
+                filter |= search.changed();
+                let given = !self.text.trim().is_empty();
+                let button = egui::Button::new("Go").min_size([go_wide, look::TALL].into());
+                go = (search.lost_focus()
+                    && keys::APP.pressed(ui.ctx(), keys::SEARCH, egui::Key::Enter))
+                    || ui.add_enabled(given, button).clicked();
+                egui::ComboBox::from_id_salt("annotation kind")
+                    .width(KINDS)
+                    .truncate()
+                    .selected_text(kind)
+                    .show_ui(ui, |ui| {
                         filter |= ui
-                            .selectable_value(&mut self.kind, Some(kind.to_owned()), kind)
+                            .selectable_value(&mut self.kind, None, "All kinds")
                             .changed();
-                    }
-                });
+                        for kind in &catalog.kinds {
+                            filter |= ui
+                                .selectable_value(&mut self.kind, Some(kind.to_owned()), kind)
+                                .changed();
+                        }
+                    });
+            });
         });
         if go && !self.text.trim().is_empty() {
             return Some(DestinationRequest::Id(self.text.trim().to_owned()));
@@ -639,19 +647,18 @@ impl Navigation {
         };
         let (mut pick, mut menu) = (None, None);
         if self.matching.is_empty() {
-            ui.label("No matching annotations.");
+            look::band(ui, |ui| ui.label("No matching annotations."));
         }
-        let height = ui.spacing().interact_size.y;
+        let height = look::TALL;
         let mut scroll = egui::ScrollArea::vertical();
         if let Some(index) = self.scroll_to.take()
             && let Ok(row) = self
                 .matching
                 .binary_search_by_key(&catalog.key(index), |&i| catalog.key(i))
         {
-            scroll =
-                scroll.vertical_scroll_offset(row as f32 * (height + ui.spacing().item_spacing.y));
+            scroll = scroll.vertical_scroll_offset(row as f32 * height);
         }
-        let shown = look::list(ui, |ui| {
+        let shown = look::rows(ui, |ui| {
             scroll.show_rows(ui, height, self.matching.len(), |ui, rows| {
                 for row in rows.clone() {
                     let index = self.matching[row];
@@ -716,6 +723,8 @@ impl Navigation {
     }
 }
 
+/// The width of the dropdown of the kinds.
+const KINDS: f32 = 116.0;
 /// The most of the panel's height the left-out list takes; past it, it scrolls.
 const LEFT_OUT_HEIGHT: f32 = 64.0;
 

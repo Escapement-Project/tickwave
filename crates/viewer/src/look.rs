@@ -1,26 +1,41 @@
 //! The viewer's own look, over the one `escapement-tickwave-desktop` installs: its buttons stand up
-//! off their ground, what opens a list says so, and what the pointer drags shows its grip.
+//! off their ground, and the parts of a panel.
 
 use eframe::egui::{
-    self, Atom, Button, Color32, Context, CornerRadius, Margin, Painter, Rect, Shadow, Shape,
-    Stroke, StrokeKind, Theme, Ui, epaint::RectShape, layers::ShapeIdx, pos2, vec2,
+    self, Button, Color32, Context, CornerRadius, Margin, Rect, Shadow, Shape, Stroke, StrokeKind,
+    Theme, Ui, Vec2, epaint::RectShape, pos2, vec2,
 };
 use egui::class::{ClassName, HasClasses as _};
 use egui::theme::{DefaultStyle, StyleProvider};
 use egui::widget_style::{ButtonStyle, StyleArgs, WidgetState};
-use escapement_tickwave_desktop::{DAY, Face, NIGHT};
-use escapement_tickwave_egui::{Palette, grip};
+use escapement_tickwave_desktop::{self as desktop, DAY, Face, NIGHT};
+use escapement_tickwave_egui::Palette;
 
 /// A button that is its name alone until the pointer is on it or its menu is open: a menu's.
 const PLAIN: ClassName = ClassName::from_static("tickwave::plain");
+/// The window's one button filled with ink: Save.
+const PRIME: ClassName = ClassName::from_static("tickwave::prime");
+
+/// The room inside a button, which makes it `TALL`.
+const PADDING: Vec2 = vec2(11.0, 5.0);
+pub(crate) const TALL: f32 = 28.0;
+/// The least height of what takes the pointer.
+const TARGET: f32 = 24.0;
+/// The room at the sides of what a panel holds, and over and under a band of it.
+pub(crate) const SIDES: i8 = 12;
+const BAND: i8 = 10;
+pub(crate) const BAND_ROOM: Margin = Margin::symmetric(SIDES, BAND);
+/// The width of the button of a row's menu.
+pub(crate) const MORE: f32 = 34.0;
 
 /// Sets the viewer's buttons over the look `ctx` has, `escapement-tickwave-desktop`'s: filled with
-/// `raised`, a `hair` edge round them and `rule` along the foot, with less room at their sides. It
-/// asks nothing of the window, so any that wears that look can take this.
+/// `raised`, a `hair` edge round them and `rule` along the foot, with less room in them. It asks
+/// nothing of the window, so any that wears that look can take this.
 pub(crate) fn install(ctx: &Context) {
     for (theme, face) in [(Theme::Light, &DAY), (Theme::Dark, &NIGHT)] {
         ctx.style_mut_of(theme, |style| {
-            style.spacing.button_padding.x = 11.0;
+            style.spacing.button_padding = PADDING;
+            style.spacing.interact_size.y = TARGET;
             let widgets = &mut style.visuals.widgets;
             widgets.inactive.weak_bg_fill = face.raised;
             for on in [&mut widgets.hovered, &mut widgets.active, &mut widgets.open] {
@@ -47,6 +62,11 @@ impl StyleProvider<ButtonStyle> for Raised {
         let plain = [PLAIN, Button::CLASS_HIDE_FRAME_WHEN_INACTIVE];
         if args.classes.has_class(&Button::CLASS_SELECTED) {
             frame.stroke.color = face.ink;
+        } else if args.classes.has_class(&PRIME) {
+            let on = args.state == WidgetState::Inactive;
+            frame.fill = if on { face.ink } else { face.ink_2 };
+            frame.stroke.color = frame.fill;
+            button.atom_layout.text_style.color = face.page;
         } else if plain.iter().any(|class| args.classes.has_class(class)) {
             frame.stroke.color = Color32::TRANSPARENT;
         } else {
@@ -107,17 +127,11 @@ pub(crate) fn menu<'a>(ui: &Ui, name: &'a str, open: bool) -> Button<'a> {
     }
 }
 
-/// The button `words` that opens a list, which the ▾ after them says. Its name is `words` alone.
-pub(crate) fn opens(words: &str) -> Button<'_> {
-    // As large as a dropdown's own.
-    let sign = Atom::paint(vec2(9.8, 6.3), |ui, args| {
-        let ink = ui.visuals().widgets.inactive.fg_stroke.color;
-        let r = args.rect;
-        let down = vec![r.left_top(), r.right_top(), r.center_bottom()];
-        ui.painter()
-            .add(Shape::convex_polygon(down, ink, Stroke::NONE));
-    });
-    Button::new((words, sign)).gap(9.0)
+/// Save's button, or what stands in its place, of the `words`.
+pub(crate) fn prime(words: &str) -> Button<'_> {
+    let mut button = Button::new(words);
+    button.add_class(PRIME);
+    button
 }
 
 /// Lays out what `add` does as controls joined at their edges, on one row.
@@ -166,89 +180,148 @@ pub(crate) fn sheet(palette: &Palette, at: Rect) -> Shape {
     Shape::Vec(vec![ground, top, foot, left, right])
 }
 
-/// The room inside a panel's edges, its top's enough for `panel_grip`.
-fn room() -> Margin {
-    Margin {
-        left: 10,
-        right: 10,
-        top: 8,
-        bottom: 4,
-    }
+/// A part of a panel from side to side of it, on `raised` as its ground is, with room round what
+/// `add` lays out.
+pub(crate) fn band<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    part(ui, egui::Frame::new().inner_margin(BAND_ROOM), add)
 }
 
-/// The frame of a panel beside or under the capture: on `raised`, as its head and its foot are, its
-/// lists on the page (`list`).
-pub(crate) fn panel(ui: &Ui) -> egui::Frame {
-    paged(ui).fill(face(ui.style()).raised)
+/// Rows from side to side of a panel, on the page, with an edge over and under them.
+pub(crate) fn rows<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let page = ui.visuals().panel_fill;
+    part(ui, egui::Frame::new().fill(page), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        rule(ui);
+        let shown = add(ui);
+        rule(ui);
+        shown
+    })
 }
 
-/// The frame of a panel on the page, its rows, with its head and its foot raised by `Bands`.
-pub(crate) fn paged(ui: &Ui) -> egui::Frame {
-    egui::Frame::new()
-        .inner_margin(room())
-        .fill(ui.visuals().panel_fill)
+/// Puts what is left of a panel on the page.
+pub(crate) fn page(ui: &Ui) {
+    let under = ui.available_rect_before_wrap();
+    (ui.painter()).rect_filled(under, 0.0, ui.visuals().panel_fill);
 }
 
-/// Lays out what `add` does as a list in a panel, on the page, with an edge round it.
-pub(crate) fn list<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+/// One of `rows`: what `add` lays out, with a rule under it.
+pub(crate) fn entry<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let frame = egui::Frame::new().inner_margin(Margin::symmetric(SIDES, 5));
+    let shown = part(ui, frame, add);
+    let at = ui.cursor().top() - 0.5;
     let edge = ui.visuals().widgets.noninteractive.bg_stroke;
+    let faint = Stroke::new(edge.width, edge.color.gamma_multiply(0.6));
+    ui.painter().hline(ui.max_rect().x_range(), at, faint);
+    shown
+}
+
+/// The button of `name`'s menu, and where the menu goes once it is pressed: the same one a right
+/// click on `name` opens.
+pub(crate) fn more(ui: &mut Ui, name: &str) -> Option<egui::Pos2> {
+    let button = ui.scope(|ui| {
+        ui.spacing_mut().button_padding.x = 0.0;
+        ui.add(Button::new("⋯").min_size(vec2(MORE, TALL)))
+    });
+    let button = button.inner;
+    crate::lines::named(ui, &button, &format!("More for {name}"));
+    button.clicked().then(|| button.rect.left_bottom())
+}
+
+/// A box on the page in a panel, for what is of one thing.
+pub(crate) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let frame = egui::Frame::new()
         .fill(ui.visuals().panel_fill)
-        .stroke(edge);
-    frame.show(ui, add).inner
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(4)
+        .inner_margin(Margin::symmetric(11, 9))
+        .outer_margin(Margin {
+            left: SIDES,
+            right: SIDES,
+            top: BAND,
+            bottom: 0,
+        });
+    part(ui, frame, add)
 }
 
-/// The head and the foot of a panel whose rows are among other things, on `raised` over the page:
-/// from side to side of the panel, and scrolling with what is on them. Made before anything is
-/// drawn in the panel, in its own Ui, whose frame is `paged`.
-pub(crate) struct Bands {
-    under: Painter,
-    head: ShapeIdx,
-    foot: ShapeIdx,
+/// A card's first row: its `name`, what it `says` after that in the quieter ink, and what `add`
+/// lays out from its right end. The words are cut to what that leaves.
+pub(crate) fn titled(
+    ui: &mut Ui,
+    palette: &Palette,
+    name: &str,
+    says: &str,
+    add: impl FnOnce(&mut Ui),
+) {
+    let name = egui::RichText::new(name).font(palette.labels.clone());
+    ends(ui, name.strong(), Some(says), add);
 }
 
-impl Bands {
-    pub(crate) fn new(ui: &Ui) -> Self {
-        let panel = ui.max_rect() + room();
-        let under = ui.painter().clone().with_clip_rect(panel);
-        Bands {
-            head: under.add(Shape::Noop),
-            foot: under.add(Shape::Noop),
-            under,
-        }
-    }
-
-    /// The head ends here, `ui`'s cursor, and the rows start.
-    pub(crate) fn head_ends(&self, ui: &Ui) {
-        self.band(ui, self.head, |panel, y| panel.with_max_y(y));
-    }
-
-    /// The rows end here, `ui`'s cursor, and the foot starts.
-    pub(crate) fn foot_starts(&self, ui: &Ui) {
-        self.band(ui, self.foot, |panel, y| panel.with_min_y(y));
-    }
-
-    fn band(&self, ui: &Ui, shape: ShapeIdx, of: impl FnOnce(Rect, f32) -> Rect) {
-        let panel = self.under.clip_rect();
-        let y = ui.cursor().top() - ui.spacing().item_spacing.y / 2.0;
-        // Scrolled out of the panel, a band has no height left.
-        let at = of(panel, y.clamp(panel.top() - 1.0, panel.bottom() + 1.0));
-        let edge = ui.visuals().widgets.noninteractive.bg_stroke;
-        let ground = Shape::rect_filled(at, 0.0, face(ui.style()).raised);
-        let shapes = vec![ground, Shape::hline(at.x_range(), y, edge)];
-        self.under.set(shape, Shape::Vec(shapes));
-    }
+/// A row as tall as a button: `title` and what is `said` after it, cut to the room `add` leaves,
+/// which lays out from the right end.
+fn ends(ui: &mut Ui, title: egui::RichText, says: Option<&str>, add: impl FnOnce(&mut Ui)) {
+    let size = vec2(ui.available_width(), TALL);
+    let from_right = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, from_right, |ui| {
+        add(ui);
+        let from_left = egui::Layout::left_to_right(egui::Align::Center);
+        ui.with_layout(from_left, |ui| {
+            ui.add(egui::Label::new(title).truncate());
+            if let Some(says) = says {
+                ui.add(egui::Label::new(quiet(ui, says)).truncate());
+            }
+        });
+    });
 }
 
-/// Draws the grip on the top edge of the panel under the capture named `name`, which `ui` showed at
-/// `rect`: where the pointer resizes it, in the panel, as what is over it is drawn after it.
-pub(crate) fn panel_grip(ui: &Ui, palette: &Palette, name: &str, rect: Rect) {
-    let panel = ui.scope_id().with_salt(egui::IdSalt::new(name));
-    let edge = ui.ctx().read_response(panel.with("__resize"));
-    let lit = edge.is_some_and(|edge| edge.hovered() || edge.dragged());
-    let at = pos2(rect.center().x, rect.top() + 1.0 + grip::THICK / 2.0);
-    let room = rect.width();
-    grip::bar(palette, ui.painter(), grip::EDGE, at, false, room, lit);
+/// What `add` lays out from the left end of a row, in `width` of it and as tall as a button: what
+/// follows it in the row stands in the same place whatever it holds.
+pub(crate) fn cell<R>(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let (_, at) = ui.allocate_space(vec2(width, TALL));
+    let from_left = egui::Layout::left_to_right(egui::Align::Center);
+    add(&mut ui.new_child(egui::UiBuilder::new().max_rect(at).layout(from_left)))
+}
+
+/// `add` in `frame`, across `ui`, whose own spacing is none between a panel's parts.
+fn part<R>(ui: &mut Ui, frame: egui::Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let spacing = ui.ctx().global_style().spacing.item_spacing;
+    let laid = frame.show(ui, |ui| {
+        ui.spacing_mut().item_spacing = spacing;
+        ui.set_width(ui.available_width());
+        add(ui)
+    });
+    laid.inner
+}
+
+/// A rule from side to side of `ui`, a point high.
+pub(crate) fn rule(ui: &mut Ui) {
+    let edge = ui.visuals().widgets.noninteractive.bg_stroke;
+    let (_, at) = ui.allocate_space(vec2(ui.available_width(), 1.0));
+    ui.painter().hline(at.x_range(), at.center().y, edge);
+}
+
+/// A panel's head: its `title`, what it `says` after that in the quieter ink, and what `add` lays
+/// out from its right end, over a rule. The title is cut to what they leave.
+pub(crate) fn head(ui: &mut Ui, title: &str, says: Option<&str>, add: impl FnOnce(&mut Ui)) {
+    band(ui, |ui| {
+        ends(ui, desktop::text(desktop::Role::Action, title), says, add);
+    });
+    rule(ui);
+}
+
+/// `text` as a label beside a value, or what is said of a name: smaller, in the quieter ink.
+pub(crate) fn quiet(ui: &Ui, text: impl Into<String>) -> egui::RichText {
+    desktop::text(desktop::Role::Label, text).color(ui.visuals().weak_text_color())
+}
+
+/// The heading of some of a panel's rows.
+pub(crate) fn heading(ui: &mut Ui, words: &str) {
+    let frame = egui::Frame::new().inner_margin(Margin {
+        left: SIDES,
+        right: SIDES,
+        top: 12,
+        bottom: 5,
+    });
+    part(ui, frame, |ui| ui.label(quiet(ui, words)));
 }
 
 #[cfg(test)]

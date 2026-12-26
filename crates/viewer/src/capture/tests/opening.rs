@@ -43,7 +43,7 @@ kind = "mark"
     )
     .unwrap();
     // The desktop face, whose Close is taller than the lead: the box cut its list off in it.
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     assert_eq!(capture.failure(), None, "no toolbar notice");
     let shown = capture.viewer.recording(|r| {
         r.load_markers().unwrap();
@@ -121,7 +121,7 @@ fn an_include_that_doesnt_read_is_listed_with_why() {
         ),
     )
     .unwrap();
-    let mut capture = Scene::new(&context(true), recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::new(&context(), recording, None, egui::vec2(1600.0, 900.0));
     let shown = capture.viewer.recording(|r| {
         r.load_markers().unwrap();
         r.marker_count()
@@ -177,7 +177,7 @@ start = 999999999999
         ),
     )
     .unwrap();
-    let ctx = context(true);
+    let ctx = context();
     let recording = fixture("identify-swd.tickwave");
     let own = sidecar::beside(&recording);
     let mut shown = Scene::new(&ctx, recording.clone(), None, egui::vec2(1600.0, 900.0));
@@ -249,6 +249,7 @@ fn a_zipped_recording_decodes_and_edits_through_its_bytes() {
     let mut scene = Scene {
         capture,
         menus: Menus::default(),
+        panel: Size::default(),
         ctx: ctx.clone(),
         size: egui::vec2(1000.0, 600.0),
     };
@@ -267,7 +268,7 @@ fn a_zipped_recording_decodes_and_edits_through_its_bytes() {
     let t = Instant::now();
     while opened_with(&path).is_empty() {
         assert!(t.elapsed() < Duration::from_secs(20), "the decode's open");
-        scene.drawn(vec![]);
+        scene.whole(vec![]);
         std::thread::sleep(Duration::from_millis(2));
     }
     let hand = opened_with(&path).remove(0).unwrap_or_default();
@@ -299,13 +300,14 @@ fn by_address(
     let server = serve(move |asked| ranged(&served, asked, "\"v1\""));
     let spools = std::env::temp_dir();
     let http = open(&server.url("/r.tickwave"), options(&spools)).unwrap();
-    let ctx = context(false);
+    let ctx = context();
     let source = crate::source::Source::Url(Arc::new(http));
     let capture = Capture::open_source(&ctx, source, None).map_err(|f| f.words())?;
     let menus = Menus::default();
     let scene = Scene {
         capture,
         menus,
+        panel: Size::default(),
         ctx,
         size,
     };
@@ -318,7 +320,7 @@ fn settled(scene: &mut Scene, server: &crate::http::tests::Server) -> (usize, u6
     let t = Instant::now();
     let mut last = (server.counts(), Instant::now());
     loop {
-        scene.drawn(vec![]);
+        scene.whole(vec![]);
         let now = server.counts();
         if now != last.0 {
             last = (now, Instant::now());

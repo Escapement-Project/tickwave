@@ -72,6 +72,7 @@ const BUTTON: &str = "Every pair like this";
 /// The capture with `a` and `b` placed, `size` points.
 fn placed(dir: &tempfile::TempDir, [a, b]: [i64; 2], size: egui::Vec2) -> Scene {
     let mut scene = Scene::open(requests(dir, 40), None, size);
+    scene.tabs.show(Tab::Measure);
     scene.cursors.place_at(a);
     scene.cursors.place_at(b);
     scene.settled();
@@ -108,11 +109,10 @@ fn press_figure(scene: &mut Scene, text: &str) {
 }
 
 #[test]
-fn the_button_finds_every_pair_like_the_cursors_and_closes_what_it_opened() {
+fn the_button_finds_every_pair_like_the_cursors() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = placed(&dir, [1000, 1010], SIZE);
     let button = *at(&scene.whole(vec![]), BUTTON);
-    assert!(!scene.measurements.open);
     scene.press(BUTTON);
     assert_eq!(
         answer(&mut scene),
@@ -126,13 +126,12 @@ fn the_button_finds_every_pair_like_the_cursors_and_closes_what_it_opened() {
             "With each edge of REQ: count 39, min 3 µs",
         ]
     );
-    assert!(scene.measurements.open, "the answer opens the panel");
     assert_eq!(
         *at(&scene.whole(vec![]), BUTTON),
         button,
         "the button stays"
     );
-    // Copy takes the answer with the panel's lines.
+    // Copy takes the answer with the tab's lines.
     assert!(
         copied(&scene)[1].starts_with("From each rise of REQ"),
         "{:?}",
@@ -140,13 +139,7 @@ fn the_button_finds_every_pair_like_the_cursors_and_closes_what_it_opened() {
     );
     scene.press(BUTTON);
     assert!(!scene.measurements.pairs.open());
-    assert!(!scene.measurements.open, "it closes the panel it opened");
-    // A panel the reader opened stays.
-    scene.press("Measurements");
-    scene.press(BUTTON);
-    answer(&mut scene);
-    scene.press(BUTTON);
-    assert!(scene.measurements.open && !scene.measurements.pairs.open());
+    assert_eq!(scene.tabs.open, Some(Tab::Measure), "the tab stays");
 }
 
 /// The first edge is the earlier cursor's, on the channel it was put on where both have one there.
@@ -197,6 +190,7 @@ fn a_cursors_own_channel_is_the_one_paired() {
     let path = recording(&dir, vec![1000, 1100, 1150, 1250], vec![1100, 1150], 2000);
     let mut scene = Scene::open(path, None, SIZE);
     scene.state.window = Window::At(800..1300);
+    scene.tabs.show(Tab::Measure);
     scene.settled();
     // ACK is the lowest row: a click over its foot, before its rise, has the keys go along it.
     let nodes = scene.whole(vec![]);
@@ -228,17 +222,19 @@ fn a_cursor_on_no_edge_is_named_and_nothing_opens() {
         assert!(Instant::now() < deadline, "no refusal");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(!scene.measurements.pairs.open() && !scene.measurements.open);
+    assert!(!scene.measurements.pairs.open());
 }
 
-/// With one cursor placed there is no pair to look for: the button stands, and does nothing.
+/// With one cursor placed there is no pair to look for: the button stands where it will be with
+/// both, and does nothing.
 #[test]
 fn the_button_waits_for_both_cursors() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = Scene::open(requests(&dir, 40), None, SIZE);
-    let before = *at(&scene.whole(vec![]), BUTTON);
+    scene.tabs.show(Tab::Measure);
     scene.cursors.place_at(1000);
     scene.settled();
+    let before = *at(&scene.whole(vec![]), BUTTON);
     let enabled = |scene: &mut Scene| {
         let nodes = scene.seen().0;
         !nodes.iter().find(|n| n.label == BUTTON).unwrap().off
@@ -295,6 +291,7 @@ fn a_long_lists_count_keeps_the_toolbar_in_place() {
     let mut scene = Scene::open(requests(&dir, 1500), None, SIZE);
     scene.cursors.place_at(1000);
     scene.cursors.place_at(1010);
+    scene.tabs.show(Tab::Measure);
     scene.settled();
     scene.press(BUTTON);
     answer(&mut scene);
@@ -424,22 +421,15 @@ fn a_moved_channel_has_its_pairs_moved() {
     assert_eq!(lines[1], "count 38 min 8 µs median 15 µs max 305 µs");
 }
 
-/// In the least window the footer takes a second line, and every button is inside it.
+/// The button is inside the panel, beside the plot or under it.
 #[test]
-fn the_buttons_fit_a_narrow_window() {
+fn the_button_fits_a_narrow_window() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = placed(&dir, [1000, 1010], egui::vec2(480.0, 600.0));
-    // Past the width at which the two lines become one, whichever that is in this face.
     for width in (480..1200).step_by(7).map(|w| w as f32) {
         scene.size = egui::vec2(width, 600.0);
         let nodes = scene.whole(vec![]);
-        for label in ["Clear", "Copy", "Measurements", BUTTON] {
-            let rect = at(&nodes, label);
-            assert!(
-                rect.right() <= width && rect.bottom() <= 600.0,
-                "{label} {rect:?} in {width}"
-            );
-            assert_eq!(rect.top(), at(&nodes, BUTTON).top(), "{label} in {width}");
-        }
+        let (button, strip) = (at(&nodes, BUTTON), at(&nodes, "Measure"));
+        assert!(button.right() < strip.left(), "{button:?} in {width}");
     }
 }

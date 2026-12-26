@@ -4,11 +4,10 @@ use escapement_tickwave_desktop::DAY;
 
 use super::*;
 
-/// What a frame drew by day: its filled boxes, last on top, its text, and what a reader hears.
+/// What a frame drew by day: its filled boxes, last on top, and its text.
 struct Day {
     boxes: Vec<(egui::Color32, egui::Rect)>,
     texts: Vec<(String, egui::Rect)>,
-    nodes: Vec<Node>,
 }
 
 fn day(scene: &mut Scene, events: Vec<egui::Event>) -> Day {
@@ -24,7 +23,6 @@ fn day(scene: &mut Scene, events: Vec<egui::Event>) -> Day {
     let mut drawn = Day {
         boxes: vec![],
         texts: vec![],
-        nodes: nodes_of(&out),
     };
     for clipped in &out.shapes {
         let from = drawn.boxes.len();
@@ -59,10 +57,10 @@ impl Day {
         at.left_center() - egui::vec2(3.0, 0.0)
     }
 
-    /// The bars drawn in `colour`, a grip's thickness high.
+    /// The bars drawn in `colour`, a grip's thickness high or wide.
     fn bars(&self, colour: egui::Color32) -> Vec<egui::Rect> {
         let bar = |(fill, at): &&(egui::Color32, egui::Rect)| {
-            *fill == colour && at.height() == escapement_tickwave_egui::grip::THICK
+            *fill == colour && at.size().min_elem() == escapement_tickwave_egui::grip::THICK
         };
         self.boxes.iter().filter(bar).map(|b| b.1).collect()
     }
@@ -73,7 +71,7 @@ impl Day {
 #[test]
 fn the_capture_alone_is_on_the_sheet() {
     let size = egui::vec2(1440.0, 900.0);
-    let mut scene = Scene::desktop(fixture("energy.tickwave"), None, size);
+    let mut scene = Scene::open(fixture("energy.tickwave"), None, size);
     for tick in [960_000, 1_440_000] {
         scene.cursors.place_at(tick);
     }
@@ -89,15 +87,15 @@ fn the_capture_alone_is_on_the_sheet() {
     assert_eq!(day.under(flag), DAY.page, "beside A's flag");
 }
 
-/// Beside the decoder panel the sheet ends at the panel's edge, and goes down to the readout; the
-/// panel's head is raised, and what is under it on the page.
+/// The panel is raised, and the strip and the row at the foot are on the page with what is round
+/// the sheet, which stands off all three as far.
 #[test]
-fn the_sheet_ends_at_the_decoder_panel() {
+fn the_sheet_stands_off_the_panel_and_the_foot() {
     if !generated("decoding.bundle.tickwave") {
         return;
     }
     let size = egui::vec2(1600.0, 900.0);
-    let mut scene = Scene::desktop(fixture("decoding.bundle.tickwave"), None, size);
+    let mut scene = Scene::open(fixture("decoding.bundle.tickwave"), None, size);
     scene.until("the decode", |s| {
         s.decoding
             .decode
@@ -105,54 +103,62 @@ fn the_sheet_ends_at_the_decoder_panel() {
             .is_some_and(|(d, _)| d.tracks_height() > 0.0)
     });
     let day = day(&mut scene, vec![]);
-    let head = day.beside("Selected");
-    assert_eq!(day.under(head), DAY.raised, "its head");
-    let says = day.beside("Select an item on a track to see it here.");
-    assert_eq!(day.under(says), DAY.page, "what is under it");
+    for (on, ground) in [
+        ("Add decoder…", DAY.raised),
+        ("Selected", DAY.raised),
+        ("SWD", DAY.page),
+        ("Recording", DAY.page),
+        ("Clear", DAY.page),
+    ] {
+        assert_eq!(day.under(day.beside(on)), ground, "{on}");
+    }
     let sheet = (day.boxes.iter())
         .filter(|(fill, _)| *fill == DAY.surface)
         .max_by(|a, b| a.1.area().total_cmp(&b.1.area()))
         .expect("the sheet")
         .1;
+    let head = day.beside("Selected");
     let raised = (day.boxes.iter())
         .find(|(fill, at)| *fill == DAY.raised && at.contains(head))
-        .expect("the head")
+        .expect("the panel")
         .1;
-    assert_eq!(sheet.right(), raised.left(), "where they meet");
-    let clear = (day.nodes.iter()).find(|n| n.label == "Clear");
-    let clear = clear.expect("the readout's Clear").rect;
-    let gap = clear.top() - sheet.bottom();
-    assert!((0.0..=16.0).contains(&gap), "{sheet} above {clear}");
+    let edge = raised.left() - crate::side::EDGE;
+    assert_eq!(edge - sheet.right(), MARGIN, "beside");
+    let gap = raised.bottom() - sheet.bottom();
+    assert!((MARGIN..MARGIN + 2.0).contains(&gap), "under: {gap}");
 }
 
-/// Each panel under the capture shows a grip on its top edge, which stands out, longer, while the
-/// pointer is on that edge.
+/// The panel shows a grip in the middle of its edge, beside the plot and under it, which stands
+/// out, longer, while the pointer is on that edge.
 #[test]
-fn a_panels_edge_shows_its_grip() {
-    type Open = fn(&mut Scene);
-    let panels: [(&str, Open); 2] = [
-        ("Annotations", |s| s.navigating.navigation.open = true),
-        ("Recording details", |s| s.details_open = true),
-    ];
-    for (panel, open) in panels {
-        let size = egui::vec2(1440.0, 900.0);
-        let mut scene = Scene::desktop(fixture("energy.tickwave"), None, size);
-        open(&mut scene);
+fn the_panels_edge_shows_its_grip() {
+    for (panel, size) in [
+        ("beside", egui::vec2(1440.0, 900.0)),
+        ("under", egui::vec2(640.0, 900.0)),
+    ] {
+        let mut scene = Scene::open(fixture("energy.tickwave"), None, size);
+        scene.tabs.show(Tab::Recording);
         scene.settled();
-        // Its height is a point off until it has been drawn a few times.
-        for _ in 0..4 {
-            scene.whole_output(vec![]).drop_without_applying_deltas();
-        }
-        // The rows' and the overview's are others: a panel's is in the window's middle.
+        let beside = panel == "beside";
+        // The rows' and the overview's are others, at the names and at the overview's ends.
         let middle = |bars: Vec<egui::Rect>| -> Vec<egui::Rect> {
-            let mid = |b: &egui::Rect| (b.center().x - size.x / 2.0).abs() < 8.0;
+            let mid = |b: &egui::Rect| match beside {
+                true => b.center().x > size.x / 2.0 && b.height() > b.width() && b.height() > 30.0,
+                false => b.width() > 30.0 && b.center().x > size.x / 3.0,
+            };
             bars.into_iter().filter(mid).collect()
         };
+        let long = |at: egui::Rect| at.size().max_elem();
         let rest = middle(day(&mut scene, vec![]).bars(DAY.rule));
         let [at] = rest[..] else {
             panic!("{panel}: {rest:?}");
         };
-        let edge = egui::pos2(at.left() - 100.0, at.top() - 1.0);
+        let along = if beside {
+            egui::vec2(1.0, 100.0)
+        } else {
+            egui::vec2(100.0, 1.0)
+        };
+        let edge = at.center() + along;
         for _ in 0..2 {
             let on = vec![egui::Event::PointerMoved(edge)];
             scene.whole_output(on).drop_without_applying_deltas();
@@ -164,7 +170,7 @@ fn a_panels_edge_shows_its_grip() {
             panic!("{panel}: lit {lit:?}");
         };
         assert_eq!(lit.center(), at.center(), "{panel}: it stays where it is");
-        assert!(lit.width() > at.width(), "{panel}: longer");
+        assert!(long(lit) > long(at), "{panel}: longer");
     }
 }
 
@@ -173,7 +179,7 @@ fn a_panels_edge_shows_its_grip() {
 #[test]
 fn a_drag_moves_or_selects() {
     let size = egui::vec2(1440.0, 900.0);
-    let mut scene = Scene::desktop(fixture("energy.tickwave"), None, size);
+    let mut scene = Scene::open(fixture("energy.tickwave"), None, size);
     scene.settled();
     assert!(!scene.state.select_mode);
     for (press, selects) in [

@@ -1,7 +1,7 @@
-//! Every pair of edges like the one the cursors are on, in the Measurements panel, in the web view's
-//! words (web/src/elements/pair-readout.ts): the rule they were found by, how many, the shortest, the
-//! median and the longest, how many a typed limit parts, and the edges in no pair. A figure takes the
-//! cursors to its pair, and the toolbar's stepper walks the rest.
+//! Every pair of edges like the one the cursors are on, in the Measure tab, in the web view's words
+//! (web/src/elements/pair-readout.ts): the rule they were found by, how many, the shortest, the
+//! median and the longest, how many a typed limit parts, and the edges in no pair. A figure takes
+//! the cursors to its pair, and the toolbar's stepper walks the rest.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -23,12 +23,17 @@ use escapement_tickwave_egui::{Palette, Step, Viewer};
 
 use crate::keys;
 use crate::lines::{NONE, WAITING, live};
-use crate::measurements::Read;
+use crate::look;
+use crate::measurements::{NAME, Read};
 
 /// About how many edges are read between two looks at how far the reading is.
 const STRETCH: u64 = 1 << 20;
 /// The room `Cell::Gap` adds, and a menu's width, which holds its widest word.
 const GAP: f32 = 10.0;
+/// The width of the limit's box.
+const LIMIT: f32 = 84.0;
+/// The line of the answer that gives its figures.
+const FOUND: usize = 1;
 const MENU: f32 = 68.0;
 /// How often figures still being read are shown.
 const EVERY: Duration = Duration::from_millis(80);
@@ -118,8 +123,6 @@ pub struct EveryPair {
     /// The list walked, and the pair the cursors were taken to.
     walk: Option<(Walk, Went)>,
     widths: HashMap<Place, usize>,
-    /// The height it has taken in the panel since it opened.
-    pub room: f32,
 }
 
 /// What the answer reads of the capture as a frame draws it.
@@ -133,6 +136,11 @@ pub struct Reads<'a> {
 impl EveryPair {
     pub fn open(&self) -> bool {
         self.ends.is_some()
+    }
+
+    /// Neither open nor asked for, with nothing still to be let go of.
+    pub fn at_rest(&self) -> bool {
+        self.wanted.is_none() && self.ends.is_none() && self.asked.is_none()
     }
 
     /// Finds which edges `cursors` are on, `digital` the digital channels in the order drawn, and
@@ -150,7 +158,6 @@ impl EveryPair {
         (self.wanted, self.ends, self.asked) = (None, None, None);
         (self.shown, self.walk) = (None, None);
         self.widths.clear();
-        self.room = 0.0;
     }
 
     /// Reads what this frame asks, off it. What the plot says where the cursors aren't both on an
@@ -376,9 +383,12 @@ impl EveryPair {
                 None => format!("{WAITING} {side}"),
             };
             let under = side(known.map(|k| k.under), "under");
-            found.extend([Cell::Gap, Cell::Figure(Place::Go(Walk::Under), under)]);
             let over = side(known.map(|k| k.over), "over");
-            found.extend([Cell::Gap, Cell::Figure(Place::Go(Walk::Over), over)]);
+            found.extend([
+                Cell::Gap,
+                Cell::Figure(Place::Go(Walk::Under), under),
+                Cell::Figure(Place::Go(Walk::Over), over),
+            ]);
         }
         out.push(found);
         // On one channel no edge is left out: each is followed by one of the other kind.
@@ -447,34 +457,65 @@ impl EveryPair {
         }
     }
 
-    /// Draws the answer, a rule under it. Where a figure pressed takes the cursors.
+    /// Draws the answer. Where a figure pressed takes the cursors.
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, reads: &Reads) -> Option<Went> {
-        let top = ui.cursor().top();
         let mut went = None;
-        let height = control_height(ui);
-        for line in self.lines(reads) {
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), height),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    for cell in line {
-                        went = self.cell(ui, palette, reads, cell).or(went);
-                    }
-                },
-            );
+        for (k, line) in self.lines(reads).into_iter().enumerate() {
+            if k == FOUND {
+                went = self.columns(ui, palette, reads, line).or(went);
+                continue;
+            }
+            ui.horizontal_wrapped(|ui| {
+                for cell in line {
+                    went = self.cell(ui, palette, reads, cell).or(went);
+                }
+            });
         }
         if let Some(problem) = self.problem() {
             let id = ui.label(problem).id;
             live(ui, id);
         }
-        // As tall as it has been since it opened: a line that goes leaves its room.
-        let taken = ui.cursor().top() - top;
-        if taken < self.room {
-            ui.add_space(self.room - taken);
-        } else {
-            self.room = taken;
+        went
+    }
+
+    /// `found`'s figures two to a row, as a card's are, each after its name.
+    fn columns(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        reads: &Reads,
+        found: Vec<Cell>,
+    ) -> Option<Went> {
+        let mut went = None;
+        let mut runs = vec![vec![]];
+        for cell in found {
+            match cell {
+                Cell::Gap => runs.push(vec![]),
+                cell => runs.last_mut().unwrap().push(cell),
+            }
         }
-        ui.separator();
+        let half = (ui.available_width() / 2.0).floor();
+        let mut runs = runs.into_iter();
+        while let Some(first) = runs.next() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for run in [Some(first), runs.next()].into_iter().flatten() {
+                    look::cell(ui, half, |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        for cell in run {
+                            went = match cell {
+                                Cell::Words(name) => {
+                                    look::cell(ui, NAME, |ui| ui.label(look::quiet(ui, name)));
+                                    None
+                                }
+                                cell => self.cell(ui, palette, reads, cell),
+                            }
+                            .or(went);
+                        }
+                    });
+                }
+            });
+        }
         went
     }
 
@@ -487,7 +528,7 @@ impl EveryPair {
     ) -> Option<Went> {
         match cell {
             Cell::Words(text) => {
-                ui.add(egui::Label::new(text).extend());
+                ui.add(egui::Label::new(text).wrap());
             }
             Cell::Name(text) => {
                 let name = RichText::new(text).font(palette.labels.clone());
@@ -496,9 +537,7 @@ impl EveryPair {
             Cell::Within(text) => {
                 ui.add(egui::Label::new(RichText::new(text).color(palette.ink_2)).extend());
             }
-            Cell::Gap => {
-                ui.add_space(GAP);
-            }
+            Cell::Gap => ui.add_space(GAP),
             Cell::Kind(end) => self.kind(ui, reads, end),
             Cell::Limit => self.limit(ui, palette, reads),
             Cell::Figure(place, text) => {
@@ -590,13 +629,13 @@ impl EveryPair {
 
     /// The limit's box: a number alone is in the unit the shortest pair is shown in.
     fn limit(&mut self, ui: &mut egui::Ui, palette: &Palette, reads: &Reads) {
-        let label = ui.label("Limit");
+        let label = look::cell(ui, NAME, |ui| ui.label(look::quiet(ui, "Limit")));
         let field = egui::TextEdit::singleline(&mut self.typed)
             .id_salt("limit of the pairs")
             .hint_text("none")
             .font(palette.figures.clone())
             .text_color_opt(self.wrong.then(|| ui.visuals().error_fg_color))
-            .desired_width(84.0);
+            .desired_width(LIMIT);
         let field = ui.add(field).labelled_by(label.id);
         if self.wrong {
             field.clone().on_hover_text(HOW);
@@ -651,12 +690,6 @@ impl EveryPair {
 
 /// What the limit's box says of text that isn't a time.
 const HOW: &str = "Write a time as \"10 us\"";
-
-/// A line's height: a menu's, the tallest of what one holds.
-fn control_height(ui: &egui::Ui) -> f32 {
-    let button = ui.text_style_height(&egui::TextStyle::Button);
-    (button + 2.0 * ui.spacing().button_padding.y).max(ui.spacing().interact_size.y)
-}
 
 /// The edge each cursor is on, the earlier cursor's first: of the channel it was put on, or else of
 /// the first drawn that has one there.

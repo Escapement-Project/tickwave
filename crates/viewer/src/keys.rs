@@ -13,6 +13,10 @@ pub const HELP: Place = Place("The Keys and About windows");
 /// Where an annotation is looked for, or its ID given.
 pub const SEARCH: Place = Place("The annotations' search box");
 pub const ANNOTATIONS: Place = Place("The annotations' list");
+/// The strip that opens the panel.
+pub const SIDE: Place = Place("The tabs at the right");
+/// The panel they open.
+pub const TAB: Place = Place("A tab's panel");
 
 pub const OPEN: Press = Press::Command(Key::O);
 /// The desktop's open-location key.
@@ -128,5 +132,20 @@ pub static APP: Table = Table(&[
         place: ANNOTATIONS,
         presses: ITS_MENU,
         does: "open the annotation's menu",
+    },
+    Keys {
+        place: SIDE,
+        presses: &[Press::Key(Key::ArrowUp), Press::Key(Key::ArrowDown)],
+        does: "go to the tab above, below",
+    },
+    Keys {
+        place: SIDE,
+        presses: &[Press::Key(Key::Home), Press::Key(Key::End)],
+        does: "go to the first tab, the last",
+    },
+    Keys {
+        place: TAB,
+        presses: &[Press::Key(Key::Escape)],
+        does: "go back to the plot",
     },
 ]);

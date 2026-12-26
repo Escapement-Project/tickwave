@@ -1,12 +1,10 @@
-//! A capture's decode: the decoders bound to it, what their opener reads, the Decoders menu and the
-//! record line.
+//! A capture's decode: the decoders bound to it, what their opener reads and the record line.
 
 use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Analysis;
 use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::view::{Cache, Recording};
@@ -70,16 +68,6 @@ impl Decoding {
     /// The sidecar's, none where they can't be read.
     pub(super) fn saved_recipe(&self) -> Recipe {
         Recipe::from_tables(&self.saved).unwrap_or_default()
-    }
-
-    pub(super) fn panel_shut(&self) -> bool {
-        (self.decode.as_ref()).is_some_and(|(_, state)| state.panel.collapsed)
-    }
-
-    pub(super) fn shut_panel(&mut self, shut: bool) {
-        if let Some((_, state)) = &mut self.decode {
-            state.panel.collapsed = shut;
-        }
     }
 
     /// The decoders the recording's tables may name are `registry`'s.
@@ -208,33 +196,6 @@ impl Decoding {
         }
     }
 
-    /// The Decoders menu.
-    pub(super) fn menu(&mut self, ui: &mut egui::Ui, source: &Source, viewed: &Viewed) {
-        let start = match &mut self.decode {
-            Some((decode, _)) if decode.failure().is_some() => {
-                menu_item(ui, true, egui::Button::new("Start with no decoders"))
-            }
-            Some((decode, state)) => {
-                decode.menu(ui, state);
-                false
-            }
-            // A decode of none, its dialog open on what can be added once it binds.
-            None if menu_item(ui, true, egui::Button::new("Add decoder…")) => {
-                self.problem = None;
-                self.start(ui.ctx(), source, viewed, Recipe::default());
-                if let Some((_, state)) = &mut self.decode {
-                    state.add_decoder(ui);
-                }
-                false
-            }
-            None => false,
-        };
-        if start {
-            self.problem = None;
-            self.start(ui.ctx(), source, viewed, Recipe::default());
-        }
-    }
-
     /// The item selected, as the stepper reads it.
     pub(super) fn selected(&self) -> stepper::Decoded {
         match &self.decode {
@@ -270,7 +231,7 @@ impl Decoding {
                     if hidden == 1 { "" } else { "s" }
                 );
                 ui.weak(said)
-                    .on_hover_text("Channels, in the toolbar, shows them");
+                    .on_hover_text("Channels, at the right, shows them");
             }
             let layout = egui::Layout::left_to_right(egui::Align::Center);
             ui.with_layout(layout, |ui| {

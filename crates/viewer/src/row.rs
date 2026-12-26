@@ -1,23 +1,8 @@
-//! How the toolbar's wrapping row lays out: its groups, what a drag does, and the line at its end.
+//! How the toolbar's wrapping row lays out: its groups, and what a drag does.
 
 use eframe::egui::{self, Ui};
 
 use crate::look;
-
-/// What `add` lays out, in the room left on the toolbar's row, left to right: a line and what
-/// comes and goes with it never start a row of their own, so the toolbar keeps its height. A line
-/// in it is cut to what is left (`line`). A row that holds nothing else is `least` tall.
-pub(crate) fn rest_of_row<R>(ui: &mut Ui, least: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    // As tall as the row's controls so far, so what comes in it lines up with them: the row the
-    // cursor is on, not every row the toolbar has wrapped to, which the toolbar would grow by.
-    let row = Some(ui.cursor().height()).filter(|h| h.is_finite());
-    let room = egui::vec2(
-        ui.available_size_before_wrap().x.max(0.0),
-        row.unwrap_or(0.0).max(least),
-    );
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    ui.allocate_ui_with_layout(room, layout, add).inner
-}
 
 /// What `add` lays out, as one group of a wrapping row: its controls stay on one row, lined up
 /// with the row's controls so far. Where the room left on the row is less than the group took as
@@ -33,7 +18,8 @@ pub(crate) fn group<R>(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> R) 
     if wrapped {
         ui.end_row();
     }
-    // As tall as the row so far, as `rest_of_row` is; a row it starts takes its height from it.
+    // As tall as the row so far, so its controls line up with those; a row it starts takes its
+    // height from it.
     let row = Some(ui.cursor().height()).filter(|h| h.is_finite() && *h > 0.0);
     let height = row.unwrap_or(ui.spacing().interact_size.y);
     let size = egui::vec2(ui.available_size_before_wrap().x, height);
@@ -71,9 +57,4 @@ pub(crate) fn drags(ui: &mut Ui, select: Result<&mut bool, &str>) {
     if let Ok(select) = select {
         *select = !pressed[0] && (*select ^ pressed[1]);
     }
-}
-
-/// `text` cut to the room left, the whole of it on hover.
-pub(crate) fn line(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
-    ui.add(egui::Label::new(text).truncate())
 }

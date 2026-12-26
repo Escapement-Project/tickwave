@@ -92,6 +92,7 @@ fn a_recording_added_merges_with_the_one_shown() {
     let bundled = (capture.viewer()).recording(|r| r.bundled_sidecar(1 << 20).unwrap());
     assert!(bundled.is_none(), "the preview carries no annotations");
 
+    open_tab(&mut app, Tab::Annotations);
     let out = frame(&mut app, &ctx, vec![], false, None);
     let nodes = crate::testing::nodes_of(&out);
     out.drop_without_applying_deltas();
