@@ -244,6 +244,10 @@ The native viewer opens a recording as you left it: the stretch, the channels, t
 decoders you added, saved or not. As it was saved, in the File menu, goes back to how its author left
 it. It no longer asks about a decoder when you close the window, only about notes.
 
+Open a recording from your file manager or a terminal, and the native viewer's window that has it open
+comes to the front, or an empty window takes it, where each used to get a window of its own. With
+`--new-window`, it still does, and `tickwave open --native` takes that option too.
+
 Both viewers save a picture of the plot as it stands, cursors and selection included, as a PNG:
 "Save a picture" in the page's ⋯ menu, and in the native viewer's File menu.
 

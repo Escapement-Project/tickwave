@@ -9,11 +9,15 @@
 //!
 //! The question and the answer are a line of JSON each. Asking only reads: no question changes a
 //! viewer or writes a file.
+//!
+//! A program that would have a viewer open something says so in [`open`], at another socket: none of
+//! it can be asked for here.
 
 mod answer;
 mod ask;
 mod decoders;
 mod listen;
+pub mod open;
 mod places;
 mod wire;
 
