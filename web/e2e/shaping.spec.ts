@@ -221,6 +221,37 @@ test("the first and last pixels of a row's data are the plot's: a click there pl
   expect((await shape(view)).SWCLK.keep).toBeNull();
 });
 
+test("under a finger, the bar at the plot's right end stays on the page, its line on the data's end, and trims", async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  const view = await ready(page);
+  await page.addStyleTag({ content: "body { margin: 0; }" });
+  await settled(view);
+  test.skip(!(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)), "a browser that tells no finger");
+  const end = view.locator(".trim.end").first();
+  const at = () =>
+    end.evaluate((e) => {
+      const b = e.getBoundingClientRect();
+      return { left: b.left, right: b.right, line: b.left + parseFloat(getComputedStyle(e, "::after").left) };
+    });
+  const bar = await at();
+  expect(bar.right - bar.left).toBe(24);
+  expect(bar.right).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+  const length = 523_583_100;
+  expect(Math.abs(bar.line - (await xOf(view, length)))).toBeLessThan(1);
+  const box = (await end.boundingBox())!;
+  await page.mouse.move(box.x + 12, box.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 60, box.y + 10, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => Object.values(await shape(view))[0]?.keep?.to ?? length).toBeLessThan(length);
+  // Away from the plot's end it lies outside what its channel keeps, as it does under a mouse.
+  const inside = await at();
+  expect(inside.line).toBe(inside.left);
+  await context.close();
+});
+
 test("Escape or Clear takes back the trim just made, by a drag let go of or still held or a run of keys, and a trim before it stays; once a cursor is placed they clear the marks instead", async ({ page }) => {
   const view = await ready(page);
   await show(view, 376_715_000, 376_725_000);

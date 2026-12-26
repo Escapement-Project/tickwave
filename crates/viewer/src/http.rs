@@ -994,6 +994,7 @@ pub(crate) mod tests {
     use escapement_tickwave_egui::view::{Answer, Cache, Query, Recording};
 
     use super::*;
+    use crate::testing::NOBODY;
 
     /// A request the test server took.
     #[derive(Clone, Debug, Default)]
@@ -2365,15 +2366,7 @@ pub(crate) mod tests {
     #[test]
     fn no_answer_and_another_status_are_their_cases() {
         let spools = tempfile::tempdir().unwrap();
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let closed = open(
-            &format!("http://127.0.0.1:{port}/f.tickwave"),
-            options(spools.path()),
-        );
+        let closed = open(&format!("{NOBODY}/f.tickwave"), options(spools.path()));
         assert!(
             matches!(&closed, Err(HttpError::Network { host, .. }) if host == "127.0.0.1"),
             "{:?}",

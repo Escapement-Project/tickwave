@@ -4,11 +4,13 @@
 
 use std::io::Read;
 
-use crate::decode::{BlockChannel, DecodeError, Footer, HOLD, MAX_DECODED, inflate_limited};
+use crate::decode::{BlockChannel, Footer};
+use crate::error::DecodeError;
 use crate::hash::{self, ChannelHasher};
 use crate::header::{
     AnalogCoding, ChannelKind, Declaration, DeclaredKind, Derived, Header, Shaping,
 };
+use crate::inflate::{HOLD, MAX_DECODED, inflate_limited};
 use crate::model::{
     Break, ChannelData, Edges, Gap, Grid, Ratio, Recording, Sample, Samples, Source,
 };

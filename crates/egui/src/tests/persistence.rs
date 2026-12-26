@@ -53,7 +53,7 @@ pub fn tabled_with(size: egui::Vec2, ppp: f32, more: &str) -> Harness<'static, H
     let v = Viewer::open_bytes(&h.ctx, open, options, Some((&sidecar, &[]))).unwrap();
     let host = h.state_mut();
     host.viewer = Some(v);
-    (host.trace, host.flag, host.include_zero) = (None, None, false);
+    (host.trace, host.flags, host.include_zero) = (None, vec![], false);
     (host.lanes, host.traces) = (vec![EN], vec![TraceState::new(1)]);
     super::wait(&mut h);
     h
@@ -640,7 +640,7 @@ fn a_trace_this_version_cant_read_takes_no_row() {
     let v = Viewer::open_bytes(&h.ctx, open, options, Some((&sidecar, &[]))).unwrap();
     let host = h.state_mut();
     host.viewer = Some(v);
-    (host.trace, host.flag, host.include_zero) = (None, None, false);
+    (host.trace, host.flags, host.include_zero) = (None, vec![], false);
     host.persistence = Some("d");
     folded(&mut h);
     let texts: Vec<String> = (h.output().shapes.iter())

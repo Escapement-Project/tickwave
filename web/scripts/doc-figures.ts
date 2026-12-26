@@ -28,6 +28,8 @@ const check = process.argv.includes("--check");
 const IDENTIFY_SWD_ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 /** And of the decoders' UART lines, testdata/decoders/uart.tickwave. */
 const UART_LINES_ID = "blake3:489cbd8318126d5ddd84b07b238e00850ad88899ff18fb5f0b9dd188968dc5d9";
+const JTAG_DAP_ID = "blake3:d04329d8f8ebdc8db1b57c72402dfa4c91596c612c0ab2269b09b309fd9605b4";
+const CAN_ID = "blake3:a59270d9e5ff16e409a22fa28828fee705935c511b4c920e8dc71a98ae92aa17";
 
 /** The viewport every figure is taken in, and its pixel ratio: a figure shows at the size it was
  * taken at, the docs' column width (720 px) at most, so a 900 px page keeps the UI's text close to
@@ -253,8 +255,8 @@ async function decoded(view: Locator): Promise<void> {
   await view.page().waitForTimeout(500);
 }
 
-/** Getting started (site/docs/getting-started.md): the SWD example opened on the Open page,
- * decoded with the SWD stack, a transfer selected and cited. */
+/** Getting started (site/docs/getting-started.md): the SWD example on the Open page decoded with the
+ * SWD stack, a transfer selected and cited. */
 async function gettingStarted(page: Page, face: Face): Promise<void> {
   const dir = join(imgRoot, "getting-started");
   mkdirSync(dir, { recursive: true });
@@ -267,7 +269,6 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
   await unfocus(page);
   await page.mouse.move(5, 5);
   const viewer = page.locator("#view");
-  await still(page, viewer, f("open"));
 
   // Add decoder…, "swd" typed: SWD, and the stack.
   await view.locator('[part~="toolbar-menu-button"]').click();
@@ -325,13 +326,10 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
 
   // Edit annotations: the sidecar the Open page wrote, with the decoders added.
   await page.getByRole("button", { name: "Edit annotations" }).click();
-  const editor = page.locator("#editor");
   const download = page.locator("#sidecar-save");
   await download.waitFor();
   if ((await download.textContent()) !== "Download the sidecar") fail(`the editor's save reads "${await download.textContent()}"`);
   if ((await page.getByRole("button", { name: "Stop editing", exact: true }).count()) !== 1) fail("Edit annotations doesn't turn into Stop editing");
-  // The editor's head: its title, the sidecar's save and its name, and New annotation.
-  await still(page, [editor.locator("#editor-title"), editor.locator(".editor-save"), editor.locator("#note-new")], f("sidecar"), 12);
   const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
   if (file.suggestedFilename() !== "identify-swd.annotations.toml") fail(`the sidecar downloads as ${file.suggestedFilename()}`);
   const saved = join(scratch, "identify-swd.annotations.toml");
@@ -558,16 +556,79 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await page.waitForTimeout(500);
   await still(page, view.locator('[part~="panel"]'), f("list"));
 
-  await uart(page, f);
-  await i2c(page, f);
-  await spi(page, f);
   await persistenceViews(page, f);
 }
 
-/** Stops unless a quote in the viewer's doc begins with `words`. */
+/** The decoders (site/docs/decoders.md): a UART, an I2C bus and an SPI flash, decoded. */
+async function decoders(page: Page, face: Face): Promise<void> {
+  const dir = join(imgRoot, "decoders");
+  mkdirSync(dir, { recursive: true });
+  const f = (name: string) => join(dir, `${name}-${face}.webp`);
+  await jtag(page, f);
+  await uart(page, f);
+  await i2c(page, f);
+  await spi(page, f);
+  await can(page, f);
+}
+
+/** The decoders' own recording `name`, of content id `id`, opened with `tables` as its decoders. */
+async function ownRecording(page: Page, name: string, id: string, tables: string): Promise<Locator> {
+  writeFileSync(join(scratch, `${name}.tickwave`), readFileSync(join(web, "..", "testdata", "decoders", `${name}.tickwave`)));
+  writeFileSync(join(scratch, `${name}.annotations.toml`), `format = "tickwave-annotations/1.1"\nrecording = "${name}.tickwave"\nrecording_id = "${id}"\n\n${tables}`);
+  const view = await openPage(page, `src=scratch/${name}.tickwave&annotations=scratch/${name}.annotations.toml`);
+  await decoded(view);
+  return view;
+}
+
+/** The view's window alone, with nothing selected and the panel away. */
+async function windowOnly(page: Page, view: Locator, start: number, end: number, file: string): Promise<void> {
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
+  if (await view.locator('[part~="panel"]').isVisible()) await view.locator(".panel-open").click();
+  await setWindow(view, start, end);
+  await settled(view);
+  await still(page, page.locator("#view"), file);
+}
+
+/** JTAG (site/docs/decoders.md, "JTAG"): two TAPs, and an access through the one nearest TDO. */
+async function jtag(page: Page, f: (name: string) => string): Promise<void> {
+  const view = await ownRecording(page, "jtag-dap", JTAG_DAP_ID, `[[decode]]
+id = "jtag"
+decoder = "jtag"
+version = 1
+label = "JTAG"
+inputs = { TCK = "TCK", TMS = "TMS", TDI = "TDI", TDO = "TDO" }
+settings = { chain = [4, 6] }
+
+[[decode]]
+id = "jtag-dp"
+decoder = "jtag-dp"
+version = 1
+label = "JTAG-DP"
+inputs = { scans = { analysis = "jtag" } }
+`);
+  const read = await selected(view, "jtag-dp/transfer/186000");
+  if (!read.includes("Read AP 0x0C: OK, 0x24770011")) fail(`the DP's read says "${read}"`);
+  await windowOnly(page, view, 166_000, 283_000, f("jtag"));
+}
+
+/** CAN (site/docs/decoders.md, "CAN"): a frame an error flag ends, and the same frame sent again. */
+async function can(page: Page, f: (name: string) => string): Promise<void> {
+  const view = await ownRecording(page, "can", CAN_ID, `[[decode]]
+id = "can"
+decoder = "can"
+version = 1
+label = "CAN"
+inputs = { RX = "CAN" }
+`);
+  await says(view, "can/fault/1078000", "stuff error");
+  await says(view, "can/frame/1118000", "0x123 [5] 68 65 6C 6C 6F");
+  await windowOnly(page, view, 1_050_000, 1_170_000, f("can"));
+}
+
+/** Stops unless a quote in the decoders' doc begins with `words`. */
 function quoted(words: string): void {
-  const doc = readFileSync(join(web, "..", "site", "docs", "viewer.md"), "utf8").replace(/\s+/g, " ");
-  if (!doc.includes(`"${words}`)) fail(`the viewer's doc doesn't quote "${words}"`);
+  const doc = readFileSync(join(web, "..", "site", "docs", "decoders.md"), "utf8").replace(/\s+/g, " ");
+  if (!doc.includes(`"${words}`)) fail(`the decoders' doc doesn't quote "${words}"`);
 }
 
 /** Selects the item `citation` names, and gives the panel's Selected tab as it reads it. */
@@ -589,7 +650,7 @@ async function says(view: Locator, citation: string, ...words: string[]): Promis
   }
 }
 
-/** A UART in the viewer (site/docs/viewer.md, "Reading a UART"): both directions from their preset,
+/** A UART (site/docs/decoders.md, "UART"): both directions from their preset,
  * the messages the doc quotes, and the start of a capture that begins inside a byte. */
 async function uart(page: Page, f: (name: string) => string): Promise<void> {
   writeFileSync(join(scratch, "uart.tickwave"), readFileSync(join(web, "fixtures", "uart.tickwave")));
@@ -668,7 +729,7 @@ inputs = { line = "TX" }
   await still(page, page.locator("#view"), f("uart-marked"));
 }
 
-/** An I2C bus in the viewer (site/docs/viewer.md, "Reading an I2C bus"): a register's read as its two
+/** An I2C bus (site/docs/decoders.md, "I2C"): a register's read as its two
  * transfers, the clock held in the second, then the notes on an address and on a byte. */
 async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   writeFileSync(join(scratch, "i2c.tickwave"), readFileSync(join(web, "fixtures", "i2c.tickwave")));
@@ -720,7 +781,7 @@ async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   }
 }
 
-/** An SPI flash in the viewer (site/docs/viewer.md, "Reading an SPI bus"): the form on its four data
+/** An SPI flash (site/docs/decoders.md, "SPI"): the form on its four data
  * lines, its ID read, and a read on all four. */
 async function spi(page: Page, f: (name: string) => string): Promise<void> {
   writeFileSync(join(scratch, "spi.tickwave"), readFileSync(join(web, "fixtures", "spi.tickwave")));
@@ -1359,10 +1420,10 @@ async function howItWorks(page: Page, face: Face): Promise<void> {
 
 /** Each page's figures, by its name under site/docs/img. Name pages after the script's arguments to
  * take only theirs. */
-const PAGES: Record<string, (page: Page, face: Face) => Promise<void>> = { "getting-started": gettingStarted, viewer, converter, "worked-example": workedExample, render: renderFigures, elements, charts, readme, "how-it-works": howItWorks };
+const PAGES: Record<string, (page: Page, face: Face) => Promise<void>> = { "getting-started": gettingStarted, viewer, decoders, converter, "worked-example": workedExample, render: renderFigures, elements, charts, readme, "how-it-works": howItWorks };
 /** Pages whose figures are all stills, which the clips' pass skips: its recorder holds the window
  * at VIEWPORT, so a page laid out for a taller one opens its popovers elsewhere. */
-const STILLS_ONLY = new Set(["render", "elements", "charts", "readme", "how-it-works"]);
+const STILLS_ONLY = new Set(["decoders", "render", "elements", "charts", "readme", "how-it-works"]);
 const only = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 for (const name of only) if (!(name in PAGES)) fail(`no page ${name}: the pages are ${Object.keys(PAGES).join(", ")}`);
 

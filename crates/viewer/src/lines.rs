@@ -94,6 +94,19 @@ impl Line {
     }
 }
 
+/// `response`'s widget named `label` for a screen reader: the words of the label beside it, or
+/// over its column.
+pub fn named(ui: &egui::Ui, response: &egui::Response, label: &str) {
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_label(label));
+}
+
+/// `text`'s width in `font`.
+pub fn text_width(ui: &egui::Ui, text: &str, font: &egui::FontId) -> f32 {
+    let color = ui.visuals().text_color();
+    ui.fonts_mut(|f| f.layout_no_wrap(text.into(), font.clone(), color).size().x)
+}
+
 /// A screen reader reads `id`'s widget out as it changes.
 pub fn live(ui: &egui::Ui, id: egui::Id) {
     ui.ctx().accesskit_node_builder(id, |node| {

@@ -1,0 +1,27 @@
+drawn.vcd: 142.894399 ms, 3 channels, ticks of 1 ns, blake3:dede2c0e0549cb6d4b27f445eef12c6d4a8861bcb21431d3905d2ce32601c952
+Times are from the capture's start.
+
+top.LOG: starts high, 6,576 edges from 1 ms to 141.894399 ms, high 64.6 % of the time
+  pulses, nearly all multiples of 8.681 us: 8.681 us × 3,888, 17.36 us × 1,696, 26.04 us × 608, 34.72 us × 156 and 6 other lengths
+  16 bursts 3.106 ms apart, all alike: 410 edges in 5.894 ms, the first from 1 ms
+top.K1: starts low, rises at 10.714461 ms, falls at 28.714461 ms, rises at 46.714461 ms, falls at 64.714461 ms, rises at 83.05302 ms, falls at 101.05302 ms, rises at 119.05302 ms, falls at 137.05302 ms
+top.PWM: starts low, 3,458 edges from 0.003 ms to 141.867909 ms, high 49.7 % of the time
+  pulses: 41.04 us × 3,457
+
+Unlike the rest
+  top.LOG: 24 pulses that last no whole number of 8.681 us, in 8 places: 10.715161 ms, 28.715161 ms, 46.715161 ms, 64.715161 ms, 83.05372 ms, 101.05372 ms, 119.05372 ms, 137.05372 ms
+    All 8 lie within 700 ns of an edge of top.K1, 700 ns after it at the median. top.K1 has 8 edges
+    The edges of top.PWM come no nearer than chance would have them
+
+Reads as
+  UART, top.LOG, without a decoding error from 0 ms to 80 ms: 612 bytes, at 115,200 baud by its pulses
+    tickwave decode DIR/drawn.vcd -d uart:line=top.LOG,baud=115200 --list
+
+What wasn't looked at
+  Protocols other than UART, SWD, I2C and CAN weren't tried. `tickwave decoders` lists what there is
+
+Next
+  every burst and length of one channel:
+    tickwave look DIR/drawn.vcd top.LOG
+  a picture of the first odd place:
+    tickwave render DIR/drawn.vcd --window 10.6ms..10.81ms -o look-1.png

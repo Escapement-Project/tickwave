@@ -246,7 +246,7 @@ const SETTLE_STEP: usize = 16;
 pub const OVERVIEW_BLOCK_LEVEL: i32 = 3;
 
 /// The most a writer's block size target can be: half the most a block holds, so a block can
-/// take the items that come before it can close (FORMAT.md, "tickwave's writer").
+/// take the items that come before it can close (WRITER.md).
 pub const MAX_TARGET: usize = MAX_BLOCK / 2;
 
 pub use crate::record::MAX_WAITING_GAPS;
@@ -897,8 +897,8 @@ impl Bundling {
             Some(Bundle::Files(mut files)) => {
                 for (name, text) in &files {
                     let first = text.lines().next().unwrap_or_default();
-                    if crate::parts::head_source(text).is_some()
-                        && let Ok(Some(key)) = crate::parts::line_object(first)
+                    if crate::json::head_source(text).is_some()
+                        && let Ok(Some(key)) = crate::json::line_object(first)
                     {
                         return Err(WriteError::Bundle(format!(
                             "{name:?}: its first line names key {key:?} twice"
@@ -1121,8 +1121,8 @@ pub(crate) fn bundle_payload(
     files: &BTreeMap<String, String>,
     level: i32,
 ) -> Result<Vec<u8>, WriteError> {
-    crate::bundle::bundle_payload(files, level).map_err(|e| match e {
-        crate::decode::DecodeError::Corrupt(why) => WriteError::Bundle(why),
+    crate::compress::bundle_payload(files, level).map_err(|e| match e {
+        crate::error::DecodeError::Corrupt(why) => WriteError::Bundle(why),
         e => WriteError::Zstd(std::io::Error::other(e.to_string())),
     })
 }
@@ -1698,7 +1698,7 @@ impl Writer {
     }
 
     /// The gaps digital channel `c` has taken that end before axis tick `p` and wait for their
-    /// block, at 17 bytes each: they count toward the target (FORMAT.md, "tickwave's writer").
+    /// block, at 17 bytes each: they count toward the target (WRITER.md).
     fn waiting_bytes(&self, c: usize, p: i64) -> usize {
         match &self.chans[c].data {
             // In order of their ends, as they come.

@@ -1,9 +1,10 @@
 //! `tickwave decode --list`: a line for each item, or for each line of an analysis's text, in the
-//! order they start in.
+//! order they start in, those that repeat written once.
 
 use escapement_tickwave_decode::recipe::Binding;
 use escapement_tickwave_present::{Labels, Line as TextLine, Row};
 
+use super::fold::{Folded, Line};
 use super::*;
 
 /// The most lines held back for one that starts before them and hasn't ended. Past it they are
@@ -41,7 +42,19 @@ pub(super) fn write(
     closed: &Closed,
     out: &mut dyn Write,
 ) -> Result<(Vec<Run>, Faults)> {
-    write_holding(HELD_AT_MOST, registry, rec, recipe, asking, closed, out)
+    let mut out = Folded::new(out);
+    let wrote = write_holding(
+        HELD_AT_MOST,
+        registry,
+        rec,
+        recipe,
+        asking,
+        closed,
+        &mut out,
+    );
+    // What came before a failure too.
+    out.finish()?;
+    wrote
 }
 
 fn write_holding(
@@ -51,7 +64,7 @@ fn write_holding(
     recipe: &Recipe,
     asking: &Asking<'_>,
     closed: &Closed,
-    out: &mut dyn Write,
+    out: &mut Folded<'_>,
 ) -> Result<(Vec<Run>, Faults)> {
     let place = |id: &str| recipe.analyses.iter().position(|a| a.id == id);
     let schemas: BTreeMap<&str, &Schema> = (recipe.analyses.iter())
@@ -87,7 +100,7 @@ fn write_holding(
         });
     }
     let several = asking.wanted.len() > 1;
-    let row = |run: &Run, item: &Item| {
+    let row = |run: &Run, item: &Item, wire: bool| {
         let timebase = rec.timebase();
         let mut row = Row::of(
             &run.schema,
@@ -101,7 +114,7 @@ fn write_holding(
         if several {
             row.kind = row.kind.map(|k| format!("{}/{k}", run.name));
         }
-        shown(&row)
+        shown(row, wire && item.parent.is_none())
     };
     // `kind` where the analysis has more than one kind of text.
     let text_row = |run: &Run, kind: Option<&str>, line: TextLine| {
@@ -111,17 +124,18 @@ fn write_holding(
             (true, None) => Some(run.name.clone()),
             (false, kind) => kind.map(str::to_owned),
         };
-        shown(&Row {
+        let row = Row {
             time,
             ms: String::new(),
             kind,
             label: line.text,
             marked: false,
-        })
+        };
+        shown(row, true)
     };
     let bar = super::bar("decode", rec);
     let entered = bar.enter();
-    let mut held: BTreeMap<Place, String> = BTreeMap::new();
+    let mut held: BTreeMap<Place, Line> = BTreeMap::new();
     let mut steps = 0u64;
     // The chain furthest behind reads on.
     while let Some(c) = (chains.iter_mut().filter(|c| !c.over)).min_by_key(|c| c.reached()) {
@@ -134,13 +148,14 @@ fn write_holding(
         } = &mut *c;
         for (run, texts) in runs.iter_mut().zip(texts.iter_mut()) {
             let at = place(&run.name).unwrap_or(0);
+            let wire = bound.host.bound(run.id).is_none();
             for item in bound.host.handed(run.id) {
                 if !run.takes(asking, &item) {
                     continue;
                 }
                 if texts.is_empty() {
                     let start = run.map.axis_saturating(item.start);
-                    held.insert((start, at, item.id, 0), row(run, &item));
+                    held.insert((start, at, item.id, 0), row(run, &item, wire));
                 } else if let Some(t) = texts.iter_mut().find(|t| t.lines.kind() == item.id.kind) {
                     t.waiting.insert(item.id, item);
                 }
@@ -183,7 +198,7 @@ fn write_holding(
             && (first.key().0 < next || held.len() > held_at_most)
         {
             let (_, line) = held.pop_first().context("the line just found")?;
-            out.write_all(line.as_bytes())?;
+            out.push(line)?;
         }
         steps += 1;
         if steps.is_multiple_of(STEPS_A_BAR) {
@@ -191,8 +206,8 @@ fn write_holding(
             bar.pb_set_position(reached.clamp(0, rec.length().max(1)) as u64);
         }
     }
-    for line in held.values() {
-        out.write_all(line.as_bytes())?;
+    for line in held.into_values() {
+        out.push(line)?;
     }
     drop(entered);
     let mut faults = Faults::default();
@@ -209,8 +224,16 @@ fn write_holding(
 }
 
 /// `row` as a line of a terminal, whose words part at spaces that break.
-fn shown(row: &Row) -> String {
-    row.line().replace('\u{a0}', " ") + "\n"
+fn shown(row: Row, starts: bool) -> Line {
+    let plain = |text: String| text.replace('\u{a0}', " ");
+    Line {
+        time: plain(row.time),
+        says: plain(match row.kind {
+            Some(kind) => format!("{kind}  {}", row.label),
+            None => row.label,
+        }),
+        starts,
+    }
 }
 
 /// The tick no item that `run`'s analysis has still to close starts before.
@@ -281,8 +304,18 @@ mod tests {
         let lines = |held: usize| {
             let mut out = vec![];
             let closed = Closed::new();
-            let (runs, _) =
-                write_holding(held, &registry, &rec, &recipe, &asking, &closed, &mut out).unwrap();
+            let mut folded = Folded::new(&mut out);
+            let (runs, _) = write_holding(
+                held,
+                &registry,
+                &rec,
+                &recipe,
+                &asking,
+                &closed,
+                &mut folded,
+            )
+            .unwrap();
+            folded.finish().unwrap();
             assert_eq!(runs[0].counts, [1, 2]);
             let out = String::from_utf8(out).unwrap();
             let kind = |l: &str| l.split("  ").nth(1).unwrap().to_owned();

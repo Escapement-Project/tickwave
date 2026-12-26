@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::lines::WAITING;
-use crate::testing::{self, Node, click, fixture, generated, labelled, nodes_of};
+use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};
 
 const CONTENT: &str = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 
@@ -247,7 +247,7 @@ impl Scene {
     fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
         let t = Instant::now();
         while !done(self) {
-            assert!(t.elapsed() < Duration::from_secs(20), "{what}");
+            assert!(t.elapsed() < HANGS, "{what}");
             self.whole(vec![]);
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -257,7 +257,7 @@ impl Scene {
     fn heard_until(&mut self, what: &str, done: impl Fn(&[String]) -> bool) {
         let t = Instant::now();
         while !done(&heard(&self.whole(vec![]))) {
-            assert!(t.elapsed() < Duration::from_secs(20), "{what}");
+            assert!(t.elapsed() < HANGS, "{what}");
             std::thread::sleep(Duration::from_millis(2));
         }
     }
@@ -270,10 +270,7 @@ impl Scene {
             if labels.iter().any(|l| l == reading) {
                 return labels;
             }
-            assert!(
-                t.elapsed() < Duration::from_secs(20),
-                "{reading} in {labels:?}"
-            );
+            assert!(t.elapsed() < HANGS, "{reading} in {labels:?}");
             std::thread::sleep(Duration::from_millis(2));
         }
     }
@@ -282,7 +279,7 @@ impl Scene {
     fn catalogued(&mut self) -> Vec<(String, egui::Rect)> {
         let t = Instant::now();
         while !self.navigating.stepper.ready(&self.navigating.navigation) {
-            assert!(t.elapsed() < Duration::from_secs(20), "the catalog read");
+            assert!(t.elapsed() < HANGS, "the catalog read");
             self.drawn(vec![]);
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -294,7 +291,7 @@ impl Scene {
     fn ringed_catalogued(&mut self) {
         let t = Instant::now();
         while !self.navigating.stepper.ready(&self.navigating.navigation) {
-            assert!(t.elapsed() < Duration::from_secs(20), "the catalog read");
+            assert!(t.elapsed() < HANGS, "the catalog read");
             self.ringed(vec![]);
             std::thread::sleep(Duration::from_millis(2));
         }

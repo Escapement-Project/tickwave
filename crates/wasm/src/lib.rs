@@ -16,7 +16,9 @@ use escapement_tickwave_format::annotations::{
     self, Analysis, Annotation, Included, Overlay, Pending, Persistence, Role, View,
 };
 use escapement_tickwave_format::decode::{self, DecodeError, Footer};
-use escapement_tickwave_format::header::{MAGIC, MAJOR, PREAMBLE_LEN, TRAILER_LEN, Trailer};
+use escapement_tickwave_format::header::{
+    ChannelKind, MAGIC, MAJOR, PREAMBLE_LEN, TRAILER_LEN, Trailer,
+};
 use escapement_tickwave_view as view;
 #[cfg(feature = "annotations")]
 use serde::Serialize;
@@ -144,6 +146,19 @@ impl Recording {
         product.step_size()
     }
 
+    /// The most significant figures a reading of derived channel `d` takes (`Product::figures`);
+    /// undefined where nothing bounds them.
+    #[wasm_bindgen(js_name = derivedFigures)]
+    pub fn derived_figures(&self, d: usize) -> Option<u8> {
+        let (a, b, product) = self.footer.products.get(d).copied().flatten()?;
+        let header = &self.footer.header;
+        let of = |c: usize| match header.channels[c].data {
+            ChannelKind::Analog { significant, .. } => significant,
+            _ => None,
+        };
+        product.figures(header.derived[d].significant, of(a), of(b))
+    }
+
     /// Resolves and checks a sidecar: the hand-written TOML file parsed and written out as JSON,
     /// and the generator files it includes, by name and text. Returns JSON: its `annotations`, its
     /// aliases of decoded items, which wait for a decode, as `pending`, each with the `place` in
@@ -240,7 +255,7 @@ impl Recording {
         Ok(Some(json.expect("annotations serialise")))
     }
 
-    /// Whether the file holds a decode record (FORMAT.md, "Decode record"): written from its
+    /// Whether the file holds a decode record (DECODE-RECORD.md): written from its
     /// sidecar's `[[decode]]` tables.
     #[wasm_bindgen(js_name = decodeRecorded)]
     pub fn decode_recorded(&self) -> bool {
