@@ -10,11 +10,10 @@ use egui::theme::{DefaultStyle, StyleProvider};
 use egui::widget_style::{ButtonStyle, StyleArgs, WidgetState};
 use escapement_tickwave_desktop::{self as desktop, DAY, Face, NIGHT};
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_egui::modal::PRIMARY;
 
 /// A button that is its name alone until the pointer is on it or its menu is open: a menu's.
 const PLAIN: ClassName = ClassName::from_static("tickwave::plain");
-/// The window's one button filled with ink: Save.
-const PRIME: ClassName = ClassName::from_static("tickwave::prime");
 
 /// The room inside a button, which makes it `TALL`.
 const PADDING: Vec2 = vec2(11.0, 5.0);
@@ -62,7 +61,7 @@ impl StyleProvider<ButtonStyle> for Raised {
         let plain = [PLAIN, Button::CLASS_HIDE_FRAME_WHEN_INACTIVE];
         if args.classes.has_class(&Button::CLASS_SELECTED) {
             frame.stroke.color = face.ink;
-        } else if args.classes.has_class(&PRIME) {
+        } else if args.classes.has_class(&PRIMARY) {
             let on = args.state == WidgetState::Inactive;
             frame.fill = if on { face.ink } else { face.ink_2 };
             frame.stroke.color = frame.fill;
@@ -127,10 +126,11 @@ pub(crate) fn menu<'a>(ui: &Ui, name: &'a str, open: bool) -> Button<'a> {
     }
 }
 
-/// Save's button, or what stands in its place, of the `words`.
+/// The button of the `words` that does what it stands among is for, filled with ink: Save, or what
+/// stands in its place, and a note's Add or Apply.
 pub(crate) fn prime(words: &str) -> Button<'_> {
     let mut button = Button::new(words);
-    button.add_class(PRIME);
+    button.add_class(PRIMARY);
     button
 }
 

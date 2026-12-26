@@ -31,6 +31,7 @@ mod merge_settings;
 mod navigation;
 mod pairs;
 mod picture;
+mod question;
 mod recent;
 mod row;
 mod save;
@@ -64,9 +65,9 @@ use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_decode::recipe::{Entry, Registry};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_desktop::{self as desktop, KeptFace, Pending, Role, Stopped};
-use escapement_tickwave_egui::Palette;
+use escapement_tickwave_desktop::{self as desktop, KeptFace, Pending, Stopped};
 use escapement_tickwave_egui::view::time::TimeSpec;
+use escapement_tickwave_egui::{Palette, modal};
 use escapement_tickwave_import::repair;
 use escapement_tickwave_viewing::Places;
 use explain::Failure;
@@ -91,6 +92,8 @@ const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
 /// The most the empty window's words and errors take across.
 const EMPTY_WIDTH: f32 = 560.0;
+/// How wide the form for an address is, which has room beside its names for a long one.
+const ADDRESS_WIDTH: f32 = 640.0;
 /// What the empty window says opens: the Open page's words.
 const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
                     .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
@@ -1393,7 +1396,7 @@ impl App {
     /// Asks before what loses the annotations' unsaved changes: the window's close, cancelled
     /// meanwhile, or another capture. Close without saving or Open without saving goes on;
     /// Keep editing, Escape or a click off the ask stays.
-    fn ask_to_leave(&mut self, ctx: &Context, frame: &eframe::Frame) {
+    fn ask_to_leave(&mut self, ctx: &Context, frame: &eframe::Frame, theme: usize) {
         let Some(leave) = &self.leaving else {
             return;
         };
@@ -1415,24 +1418,10 @@ impl App {
             }
             (Leave::Open(_) | Leave::Place { .. }, false) => (LOSE_ON_OPEN, "Open without saving"),
         };
-        let mut answer = None;
-        let modal =
-            egui::Modal::new(egui::Id::unique("lose unsaved annotations")).show(ctx, |ui| {
-                ui.set_max_width(420.0);
-                ui.label(words);
-                ui.horizontal(|ui| {
-                    if ui.button(go).clicked() {
-                        answer = Some(true);
-                    }
-                    if ui.button("Keep editing").clicked() {
-                        answer = Some(false);
-                    }
-                });
-            });
-        if modal.should_close() && answer.is_none() {
-            answer = Some(false);
-        }
-        let Some(go) = answer else { return };
+        let answer = question::ask(ctx, &self.palettes[theme], words, &[go, "Keep editing"], 1);
+        let Some(go) = answer.map(|answer| answer == 0) else {
+            return;
+        };
         let Some(leave) = self.leaving.take() else {
             return;
         };
@@ -1546,35 +1535,42 @@ impl App {
     /// Open an address…'s form while it shows: the recording's address and, optionally, its
     /// sidecar's, as the Open page's form takes them. Open, or Enter in a field, hands them on
     /// where each is an address; Cancel, Escape or a click off it puts it away.
-    fn address_form(&mut self, ctx: &Context) -> Option<Next> {
+    fn address_form(&mut self, ctx: &Context, theme: usize) -> Option<Next> {
+        let palette = &self.palettes[theme];
         let form = self.address.as_mut()?;
         let mut open = false;
         let mut cancel = false;
-        let modal = egui::Modal::new(egui::Id::unique("open an address")).show(ctx, |ui| {
-            ui.set_width(EMPTY_WIDTH);
-            ui.label(desktop::text(Role::Title, "Open an address"));
+        let id = egui::Id::unique("open an address");
+        let modal = modal::show(ctx, palette, id, ADDRESS_WIDTH, |ui| {
+            modal::title(ui, palette, "Open an address");
             ui.add_space(8.0);
-            let field = |ui: &mut Ui, label: &str, text: &mut String, hint: &str| {
-                let said = ui.label(label);
-                let edit = ui.add(
-                    egui::TextEdit::singleline(text)
-                        .hint_text(hint)
-                        .desired_width(f32::INFINITY),
-                );
-                let edit = edit.labelled_by(said.id);
-                let entered =
-                    edit.lost_focus() && VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
-                (edit, entered)
+            let names = [
+                "The recording's address",
+                "Its sidecar's address, if it has one",
+            ];
+            let rows = modal::Rows::new(ui, names);
+            let field = |ui: &mut Ui, name: &str, text: &mut String, hint: &str| {
+                rows.row(ui, name, |ui, said| {
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(text)
+                            .hint_text(hint)
+                            .desired_width(f32::INFINITY),
+                    );
+                    let edit = edit.labelled_by(said.id);
+                    let entered =
+                        edit.lost_focus() && VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
+                    (edit, entered)
+                })
             };
             let (first_field, first) = field(
                 ui,
-                "The recording's address",
+                names[0],
                 &mut form.recording,
                 "https://example.org/capture.tickwave",
             );
             let (_, second) = field(
                 ui,
-                "Its sidecar's address, if it has one",
+                names[1],
                 &mut form.sidecar,
                 "https://example.org/capture.annotations.toml",
             );
@@ -1588,11 +1584,11 @@ impl App {
                 let said = ui.label(text);
                 lines::live(ui, said.id);
             }
-            ui.horizontal(|ui| {
-                open |= ui
-                    .add_enabled(!form.recording.trim().is_empty(), egui::Button::new("Open"))
-                    .clicked();
+            ui.add_space(8.0);
+            modal::buttons(ui, &["Cancel", "Open"], |ui| {
                 cancel = ui.button("Cancel").clicked();
+                let given = !form.recording.trim().is_empty();
+                open |= modal::primary(ui, palette, given, "Open").clicked();
             });
         });
         if cancel || (modal.should_close() && !open) {
@@ -2062,7 +2058,7 @@ impl eframe::App for App {
             }
             _ => {}
         }
-        let addressed = self.address_form(&ctx);
+        let addressed = self.address_form(&ctx, theme);
         let next = self.next(dropped, member, &pressed, addressed);
         let addressing = matches!(next, Some(Next::Address { .. }));
         if (idle || addressing)
@@ -2085,7 +2081,7 @@ impl eframe::App for App {
                 (None, false) => self.go(&ctx, frame, next),
             }
         }
-        self.ask_to_leave(&ctx, frame);
+        self.ask_to_leave(&ctx, frame, theme);
         self.export_form(&ctx, frame, theme);
         if let Some(k) = listed.removed {
             self.remove(&ctx, k);
