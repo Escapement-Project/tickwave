@@ -19,7 +19,7 @@ mod stretches;
 mod swings;
 mod unit;
 
-pub use beside::{Beside, beside};
+pub use beside::{Beside, Place, beside};
 pub use edges::{Edges, Unseen};
 pub use extra::ExtraEdge;
 pub use follows::{After, Follows};

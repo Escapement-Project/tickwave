@@ -3,6 +3,9 @@
 //! before its end, re-cut one into full-size blocks, run protocol decoders over one, open one in a
 //! viewer, and say what the viewers open show.
 
+// They panic where nobody reads what they write.
+#![warn(clippy::print_stderr, clippy::print_stdout)]
+
 mod annotations;
 mod bundle;
 mod chart;
@@ -41,13 +44,16 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
+use escapement_tickwave_decode::recipe::RecipeError;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
+use escapement_tickwave_import as import;
 use escapement_tickwave_import::convert::{Keep, KeepAll};
 use escapement_tickwave_import::derive::{Derive, Rule};
 use escapement_tickwave_import::merge::{Anchor, check_mark, parse_stretch};
 use escapement_tickwave_import::saleae::SampleRate;
 use escapement_tickwave_import::shape::{bare_ticks, check_time};
+use escapement_tickwave_present::decoding::given::Refused;
 use tracing_indicatif::IndicatifLayer;
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::{LevelFilter, Targets};
@@ -142,8 +148,9 @@ enum Command {
     /// Every time it prints can be given to --window as it stands. What it can't tell, it leaves
     /// out: a recording in which nothing stands out can have a fault still.
     ///
-    /// Exits with status 5 where a CHANNEL isn't there, saying which there are. Any other problem
-    /// exits with status 1.
+    /// Exits with status 5 where a CHANNEL or a note isn't there, saying what is, and with status 6
+    /// where @ID is a decoded item's. Any other problem exits with status 1, or 2 where it's in the
+    /// arguments.
     Look(LookArgs),
     /// List the edges of digital channels, in the order they come.
     ///
@@ -161,8 +168,7 @@ enum Command {
     ///
     /// CHANNEL alone is timed from each rise to the next, as a clock's periods are, and CHANNEL:fall
     /// from fall to fall. With --after, each of the channel's edges is timed from the other channel's
-    /// edge before it, by the rule of a viewer's "Edge to edge": the two are a pair where no other edge
-    /// of either kind lies between them. With --between, an analog channel is timed from its last sample
+    /// edge before it: the two are a pair where no other edge of either kind lies between them. With --between, an analog channel is timed from its last sample
     /// at one value to its first at the other. One that turns back on the way is counted apart, with how
     /// far it got.
     ///
@@ -1300,10 +1306,26 @@ fn main() -> std::process::ExitCode {
             std::process::ExitCode::from(status)
         }
         Err(e) => {
-            eprintln!("Error: {}", with_causes(&e));
-            std::process::ExitCode::FAILURE
+            words::complain(format_args!("Error: {}", with_causes(&e)));
+            std::process::ExitCode::from(if no_channel(&e) { NOT_THERE } else { FAILED })
         }
     }
+}
+
+/// Whether `e` is for a channel that isn't there.
+fn no_channel(e: &anyhow::Error) -> bool {
+    e.chain().any(|e| {
+        e.downcast_ref()
+            .is_some_and(import::convert::Error::no_channel)
+            || e.downcast_ref()
+                .is_some_and(import::merge::Error::no_channel)
+            || matches!(
+                e.downcast_ref(),
+                Some(import::export_vcd::Error::NoChannel { .. })
+            )
+            || matches!(e.downcast_ref(), Some(RecipeError::NoChannel { .. }))
+            || matches!(e.downcast_ref(), Some(Refused::NoChannel(_)))
+    })
 }
 
 /// `e` and its causes, but for a cause the message before it ends with.
@@ -1320,6 +1342,7 @@ fn with_causes(e: &anyhow::Error) -> String {
     }
 }
 
+const FAILED: u8 = 1;
 /// The exit status of an argument that can't be taken, as clap has it.
 const REFUSED: u8 = 2;
 /// The exit status where something asked for isn't in the recording.
@@ -1334,7 +1357,7 @@ pub struct Exit(pub u8);
 impl Exit {
     /// Says `why`, for the command to end with `status`.
     pub fn saying(status: u8, why: impl std::fmt::Display) -> anyhow::Error {
-        eprintln!("Error: {why}");
+        words::complain(format_args!("Error: {why}"));
         Self(status).into()
     }
 }

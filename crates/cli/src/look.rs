@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail};
 use tracing::info_span;
 
 use crate::LookArgs;
-use crate::question::{self, FORMAT, Opened, Question, Recorded, VERSION};
+use crate::question::{self, FORMAT, Opened, Question, Recorded, VERSION, past};
 use crate::window::within;
 use crate::words::{as_argument, json};
 use against::{Against, Axis, NotCompared, Pair};
@@ -43,8 +43,10 @@ pub fn run(asked: &LookArgs) -> Result<()> {
                 None => return Err(one.no_channel(name, &meant_as_against(name))),
             }
         }
-        let span = within(window, one.rec.length());
-        look(&one, &channels, &span)?
+        let span = within(window.clone(), one.rec.length());
+        let mut answer = look(&one, &channels, &span)?;
+        answer.question.asked.window = past(window, &span);
+        answer
     };
     let detail = !asked.channels.is_empty();
     print(&match asked.json {
@@ -119,8 +121,9 @@ fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<A
         asked: Asked {
             channels: asked.channels.clone(),
             span: question::span(&asked_for),
+            window: past(window.clone(), &asked_for),
         },
-        channels,
+        in_both: channels,
         lined_up: None,
         compared: length.map(|length| [0, length]),
         differ: Vec::new(),
@@ -130,7 +133,7 @@ fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<A
     if !only.as_ref().all(Vec::is_empty) {
         (answer.not_compared).push(NotCompared::OnlyInOne { channels: only });
     }
-    if answer.channels.is_empty() {
+    if answer.in_both.is_empty() {
         return Ok(answer);
     }
     let whole = Pair::new(by_itself(of.recording)?, by_itself(of.against)?);
@@ -145,7 +148,7 @@ fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<A
     };
     answer.compared = stretch;
     let looked = of.zip(stretch).map(|(o, [from, to])| {
-        let channels = answer.channels.iter().filter_map(|n| o.rec.channel(n));
+        let channels = answer.in_both.iter().filter_map(|n| o.rec.channel(n));
         look(o, &channels.collect::<Vec<_>>(), &(from..to))
     });
     let looked = Pair::new(looked.recording?, looked.against?);
@@ -246,6 +249,7 @@ fn answer(of: &Opened, channels: &[usize], span: &Range<i64>) -> Result<Answer> 
     let asked = Asked {
         channels: channels.iter().map(|&c| teller.name(c)).collect(),
         span: question::span(span),
+        window: None,
     };
     Ok(Answer {
         question: Question::new(of, "look", asked),

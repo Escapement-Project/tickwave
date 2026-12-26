@@ -14,7 +14,7 @@ use tracing::info;
 
 use crate::recording::read_footer;
 use crate::sidecar::{SidecarFiles, included, load_sidecar};
-use crate::words::annotations;
+use crate::words::{annotations, complain};
 use crate::{Exit, TARGET, check, persistence};
 
 /// The JSON `annotations check --json` prints: the annotations alone, or with `--cite` or
@@ -139,7 +139,7 @@ pub fn check_annotations(
         }
     }
     for problem in &problems {
-        eprintln!("{}: {problem}", sidecar.display());
+        complain(format_args!("{}: {problem}", sidecar.display()));
     }
     match problems.len() {
         0 => Ok(()),
@@ -314,7 +314,7 @@ pub fn check_decoded(
         }
     }
     for problem in &d.problems {
-        eprintln!("{}: {problem}", sidecar.display());
+        complain(format_args!("{}: {problem}", sidecar.display()));
     }
     match &d.problems[..] {
         [] => Ok(()),

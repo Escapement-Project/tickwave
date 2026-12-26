@@ -37,7 +37,7 @@ pub fn run(from: Source) -> Result<()> {
             check(&output, files.iter().map(|(path, _)| path.as_path()))?;
             let capture = Capture::Saleae(files);
             convert(&capture, &channels, rate, &output, &common)?;
-            report_notes(&capture.notes(&channels));
+            report_notes(&capture.notes(&capture.describe()?, &channels));
             and_open.serve(viewer, &output)
         }
         Source::Sigrok {
@@ -81,8 +81,10 @@ pub fn run(from: Source) -> Result<()> {
             check(&output, [file.as_path()])?;
             let (name, input) = capture_file(&file)?;
             let capture = Capture::Csv { name, input };
-            report_skipped(&capture.describe().map_err(about(&file))?.skipped);
+            let described = capture.describe().map_err(about(&file))?;
+            report_skipped(&described.skipped);
             convert(&capture, &channels, None, &output, &common)?;
+            report_notes(&capture.notes(&described, &channels));
             and_open.serve(viewer, &output)
         }
     }

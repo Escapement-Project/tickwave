@@ -140,6 +140,39 @@ fn choose(channels: &[String]) -> String {
     }
 }
 
+/// Why a `-d` can't be taken.
+#[derive(Debug)]
+pub enum Refused {
+    /// It names a channel that isn't there.
+    NoChannel(String),
+    Other(String),
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::NoChannel(why) | Self::Other(why)) = self;
+        f.write_str(why)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+impl Refused {
+    /// What it says, after `place`, which it is about.
+    fn at(self, place: &str) -> Self {
+        match self {
+            Self::NoChannel(why) => Self::NoChannel(format!("{place}: {why}")),
+            Self::Other(why) => Self::Other(format!("{place}: {why}")),
+        }
+    }
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Self::Other(why)
+    }
+}
+
 /// The recipe the `-d`s `given` make over a recording whose digital channels are `channels`, `edges`
 /// how many each has, as a file with those tables would. A port left out takes the channel the
 /// viewers' forms start it on, and a line of the second list says which.
@@ -148,11 +181,11 @@ pub fn recipe(
     channels: &[String],
     edges: impl Fn(&str) -> Option<u64>,
     given: &[String],
-) -> Result<(Recipe, Vec<String>), String> {
+) -> Result<(Recipe, Vec<String>), Refused> {
     let mut recipe = Recipe::default();
     for text in given {
         let a =
-            analysis(registry, channels, &recipe, text).map_err(|e| format!("-d {text}: {e}"))?;
+            analysis(registry, channels, &recipe, text).map_err(|e| e.at(&format!("-d {text}")))?;
         recipe.analyses.push(a);
     }
     let mut chose = vec![];
@@ -164,18 +197,18 @@ pub fn recipe(
         let open: Vec<&str> = ports.map(|p| p.name.as_ref()).filter(open).collect();
         if !open.is_empty() {
             let keys: Vec<String> = open.iter().map(|p| format!("{p}=CHANNEL")).collect();
-            return Err(format!(
+            return Err(Refused::from(format!(
                 "-d {text}: {} needs a channel for {}: add {}. {}",
                 a.decoder,
                 open.join(" and "),
                 keys.join(","),
                 choose(channels)
-            ));
+            )));
         }
         if a.upstream().is_none()
             && let Some(wrong) = def.wrong_lines(|p| a.channel(&p.name).is_some())
         {
-            return Err(format!("-d {text}: {wrong}. {}", choose(channels)));
+            return Err(format!("-d {text}: {wrong}. {}", choose(channels)).into());
         }
         let took: Vec<String> = (a.inputs.iter())
             .filter(|(p, _)| was.inputs.iter().all(|(q, _)| q != p))
@@ -206,7 +239,7 @@ fn analysis(
     channels: &[String],
     before: &Recipe,
     text: &str,
-) -> Result<Analysis, String> {
+) -> Result<Analysis, Refused> {
     let (head, rest) = match text.split_once(':') {
         Some((head, rest)) => (head, Some(rest)),
         None => (text, None),
@@ -219,9 +252,9 @@ fn analysis(
     let taken = |id: &str| before.analyses.iter().any(|a| a.id == id);
     let id = match id {
         Some(id) if taken(id) => {
-            return Err(format!(
+            return Err(Refused::from(format!(
                 "another -d is named {id}: give this one a name of its own"
-            ));
+            )));
         }
         Some(id) => id.to_owned(),
         None => (1..)
@@ -230,7 +263,7 @@ fn analysis(
                 n => format!("{}-{n}", own_name(def)),
             })
             .find(|id| !taken(id))
-            .ok_or("a free name")?,
+            .ok_or_else(|| "a free name".to_owned())?,
     };
     let known = keys(def);
     let words: Vec<&str> = known.iter().map(|(k, _)| *k).collect();
@@ -243,7 +276,7 @@ fn analysis(
                 let on = exact.or_else(|| called(channels, &|c| c, value.trim()));
                 let on = on.ok_or_else(|| {
                     let why = format!("no digital channel {value:?}. {}", choose(channels));
-                    no_value(&value, &words, why)
+                    Refused::NoChannel(no_value(&value, &words, why))
                 })?;
                 inputs.push((port.to_string(), Input::Channel(on.clone())));
             }
@@ -258,7 +291,7 @@ fn analysis(
                             ids.join(", ")
                         ),
                     };
-                    return Err(no_value(value, &words, why));
+                    return Err(no_value(value, &words, why).into());
                 }
                 inputs.push((port.to_string(), Input::Analysis(value.to_owned())));
             }
@@ -281,12 +314,12 @@ fn analysis(
             None if def.wire_input().is_some() => {}
             None => {
                 let from = givers(registry, def);
-                return Err(format!(
+                return Err(Refused::from(format!(
                     "{} reads what {} decodes: give that first, as in `-d {} -d {text}`",
                     def.name,
                     from.join(" or "),
                     from.first().unwrap_or(&"")
-                ));
+                )));
             }
         }
     }

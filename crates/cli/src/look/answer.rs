@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::model::Ratio;
-use escapement_tickwave_look::{self as rules, Beside};
+use escapement_tickwave_look::{self as rules, Beside, Place};
 use escapement_tickwave_view::{ChannelKind, Error, Recording};
 use serde::Serialize;
 
@@ -36,6 +36,9 @@ pub struct Asked {
     /// Empty for every channel.
     pub channels: Vec<String>,
     pub span: Span,
+    /// The window that was given, where it goes past the recording: `span` is what that has of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<Span>,
 }
 
 #[derive(Debug, Serialize)]
@@ -222,7 +225,7 @@ pub enum Odd {
         pulse_unit: Ticks,
         pulses: u64,
         places: u64,
-        /// The first 1,024 places.
+        /// Where what doesn't belong begins, in the first 1,024 places.
         at: Vec<i64>,
     },
     /// An edge that was probably not on the wire, by a guess.
@@ -472,7 +475,7 @@ impl<'a> Teller<'a> {
 
     /// Everything unlike the rest, with whose edges it lies beside.
     pub fn unlike(&self, span: &Range<i64>, cancel: &AtomicBool) -> Result<Vec<Unlike>, Error> {
-        let mut found: Vec<(usize, Odd, Vec<i64>)> = Vec::new();
+        let mut found: Vec<(usize, Odd, Vec<Place>)> = Vec::new();
         for (c, told) in self.told.channels.iter().enumerate() {
             let odd = match told {
                 rules::Channel::Digital(d) => self.odd_of(c, d),
@@ -484,7 +487,7 @@ impl<'a> Teller<'a> {
         if found.is_empty() {
             return Ok(Vec::new());
         }
-        let sets: Vec<Vec<i64>> = found.iter().map(|f| f.2.clone()).collect();
+        let sets: Vec<Vec<Place>> = found.iter().map(|f| f.2.clone()).collect();
         let beside = rules::beside(self.rec, &sets, span, cancel)?;
         let unlike = found.into_iter().zip(beside).map(|((c, what, _), beside)| {
             let (mut near, mut no_nearer) = (Vec::new(), Vec::new());
@@ -519,7 +522,7 @@ impl<'a> Teller<'a> {
         Ok(unlike.collect())
     }
 
-    fn odd_of(&self, c: usize, d: &rules::Digital) -> Vec<(Odd, Vec<i64>)> {
+    fn odd_of(&self, c: usize, d: &rules::Digital) -> Vec<(Odd, Vec<Place>)> {
         let m = factor(self.step(c));
         let mut odd = Vec::new();
         // A follower's edges come when its leader's do, whatever unit they seem to have.
@@ -529,7 +532,7 @@ impl<'a> Teller<'a> {
                 pulse_unit: Ticks(unit.ticks * m),
                 pulses: unit.odd,
                 places: unit.places,
-                at: unit.at.clone(),
+                at: unit.at.iter().map(|p| p.at).collect(),
             };
             odd.push((what, unit.at.clone()));
         }
@@ -543,7 +546,11 @@ impl<'a> Teller<'a> {
                 count: d.extra_edges.len() as u64,
                 first: d.extra_edges.iter().map(extra).collect(),
             };
-            odd.push((what, d.extra_edges.iter().map(|e| e.at).collect()));
+            let place = |e: &rules::ExtraEdge| Place {
+                at: e.at,
+                sure: true,
+            };
+            odd.push((what, d.extra_edges.iter().map(place).collect()));
         }
         if let Some(b) = &d.stretches {
             let kinds = b.kinds.iter().map(|k| (k.count, k.whole, &k.first));
@@ -693,11 +700,12 @@ fn analog(a: &rules::Analog, values: Values) -> Analog {
 }
 
 /// The bursts unlike the rest, where nine in ten of ten or more are of one kind. Each kind is its count,
-/// whether each was seen whole, and its first; `others` are of none.
+/// whether each was seen whole, and its first; `others` are of none. What makes one unlike the rest may be
+/// anywhere in it.
 fn odd_bursts<'a>(
     others: u64,
     kinds: impl Iterator<Item = (u64, bool, &'a Range<i64>)>,
-) -> Option<(Odd, Vec<i64>)> {
+) -> Option<(Odd, Vec<Place>)> {
     let whole: Vec<_> = kinds.filter(|k| k.1).collect();
     let of: u64 = whole.iter().map(|k| k.0).sum();
     let alike = whole.iter().map(|k| k.0).max()?;
@@ -706,12 +714,16 @@ fn odd_bursts<'a>(
         let at: Vec<Span> = (whole.iter().filter(|k| k.0 < alike))
             .map(|k| span(k.2))
             .collect();
-        let places = at.iter().map(|s| s[0]).collect();
+        let starts = at.iter().map(|s| Place {
+            at: s[0],
+            sure: false,
+        });
+        let places = starts.collect();
         (Odd::Bursts { of, alike, at }, places)
     })
 }
 
-fn odd_analog_bursts(a: &rules::Analog) -> Option<(Odd, Vec<i64>)> {
+fn odd_analog_bursts(a: &rules::Analog) -> Option<(Odd, Vec<Place>)> {
     let b = a.bursts.as_ref()?;
     let kinds = b.kinds.iter().map(|k| (k.count, k.whole, &k.first));
     odd_bursts(b.others, kinds)

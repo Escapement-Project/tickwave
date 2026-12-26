@@ -178,7 +178,9 @@ Time [s],CH1 [V],EN
   header, as in `Time [s]`, `Time (ms)` or `time_ns`. `Time` alone is in seconds. A date or a time
   of day won't do.
 - **A column of 0s and 1s** is a digital channel. It can have a row for each sample, or only for
-  each change. An `X` is unknown, and an empty cell keeps the level from before.
+  each change. An `X` is unknown, and an empty cell keeps the level from before. After a column's
+  last filled cell, that's only so if it has empty cells between the filled ones too. Otherwise the
+  channel ends there, and nothing is known after it.
 - **A column of other numbers** is an analog channel. It needs a row for every sample, evenly spaced
   in time. Two columns can have different rates, with empty cells where one has no sample. If a
   header gives a unit, as in `EN [V]`, its column is analog even if it only has 0s and 1s.
@@ -186,6 +188,16 @@ Time [s],CH1 [V],EN
 
 Commas, semicolons or tabs can go between the cells, and with the last two a decimal comma is fine.
 It doesn't matter if there are other lines above the header, or a line of units under it.
+
+If a digital channel ends before the table does, a line says so:
+
+```text
+Warning: channel EN ends at 2.000 ms: nothing is known of it after that
+```
+
+The time counts from the table's first row, as it does in the recording. The line is right if the
+instrument stopped recording the channel there. If its level held, write that level in the last row
+too.
 
 The recording tells time as finely as the file does. In the example the times have three decimals,
 so that's 1 ms. So export them with as many decimals as you're offered. And if tickwave reads your
@@ -1132,9 +1144,9 @@ few commands have more:
 | 3 | `bundle --check` | the recording has another sidecar in it. Bundle it again |
 | 3 | `chart --check` | a [chart's file](../../CHARTS.md#charts-from-recordings) is out of date or missing. Run `tickwave chart` again |
 | 4 | the same commands as in the first row, and `chart` | the decode record is damaged or wrong. That's a fault in tickwave, so please [report it](https://github.com/Escapement-Project/tickwave/issues) with the recording |
-| 5 | [`look`](#looking-at-a-capture-you-dont-know), [`edges`](#listing-edges) and [`measure`](#measuring-times) | the recording has no channel by a name you gave. The message lists the ones it has |
-| 5 | a command given `@ID` | no note has that id. The message lists those that come closest |
-| 6 | `edges` and `measure` | a channel you named has no edges, as an analog one, or no values for `--between` |
+| 5 | any command that takes a channel's name | the recording has no channel by a name you gave. The message lists the ones it has |
+| 5 | a command given a note's id | no note has that id. The message lists those that come closest |
+| 6 | [`edges`](#listing-edges), [`measure`](#measuring-times) and `render --lengths` | a channel you named has no edges, as an analog one, or no values for `--between`. One whose level never changes is no problem: the answer is empty, and the status is 0 |
 | 6 | a command given `@ID` | the id is a decoded item's, and it takes a decode to find where that is. Give its times instead |
 
 If only the decode record is out of date, the page still works, and its readers wait while it

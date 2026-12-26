@@ -18,7 +18,8 @@ use tracing::{info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::input::Data;
-use crate::words::there_are;
+use crate::window::some_in;
+use crate::words::{complain, seconds_at, there_are};
 use crate::{DecodeArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
@@ -183,7 +184,7 @@ fn say(faults: &Faults, path: &Path) -> Result<()> {
         warn!("{}: {doubt}", path.display());
     }
     for stop in &faults.stops {
-        eprintln!("{}: {stop}", path.display());
+        complain(format_args!("{}: {stop}", path.display()));
     }
     match faults.stops.len() {
         0 => Ok(()),
@@ -243,6 +244,15 @@ pub fn decode(
     {
         bail!("--from {f} is not before --to {t}, in ticks");
     }
+    let option = match (from, to) {
+        (Some(_), Some(_)) => "--from and --to",
+        (None, _) => "--to",
+        _ => "--from",
+    };
+    let (span, length) = (from.unwrap_or(0)..to.unwrap_or(i64::MAX), rec.length());
+    some_in(option, span, length, || {
+        seconds_at(length, rec.timebase(), rec.sources())
+    })?;
     let wanted = wanted(registry, &recipe, &asked.kinds)?;
     let recipe = pass::needed(&recipe, &wanted);
     let asking = Asking {

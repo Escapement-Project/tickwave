@@ -14,6 +14,8 @@ use tracing::{info, info_span};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::convert::report_skipped;
+use crate::question::{ALL_IT_HAS, past};
+use crate::window::within;
 use crate::words::{seconds, size};
 use crate::{ExportArgs, TARGET};
 
@@ -60,6 +62,15 @@ pub fn run(mut asked: ExportArgs) -> Result<()> {
     let h = &footer.header;
     let window = asked.window.of(path, &file, &footer)?;
     let input = (file.input(path)).with_context(|| format!("reading {}", path.display()))?;
+    let has = within(window.clone(), h.length);
+    if past(window.clone(), &has).is_some() {
+        info!(
+            target: TARGET,
+            "from {} to {}, {ALL_IT_HAS}",
+            seconds(has.start, h),
+            seconds(has.end, h)
+        );
+    }
     let write = |out: &mut dyn Write| export(&asked, format, &*input, window.clone(), out);
     let wrote = match &asked.output {
         Some(o) => crate::output::write_atomically(o, |f| write(f))?,

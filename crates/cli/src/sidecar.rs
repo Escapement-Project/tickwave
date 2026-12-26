@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
-use escapement_tickwave_format::annotations;
+use escapement_tickwave_format::annotations::{self, Citation};
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::Capture;
@@ -17,7 +17,7 @@ pub use escapement_tickwave_import::sidecar::{
 use tracing::warn;
 
 use crate::input::{Data, needs_recording};
-use crate::words::there_are;
+use crate::words::{complain, there_are};
 use crate::{Exit, NOT_THERE, NOT_TOLD, TARGET, record};
 
 /// What an agent's notes go by as a generator's, alone or with a name after a dash.
@@ -118,6 +118,9 @@ pub fn note(
     if let Some((sidecar, notes)) = notes_of(path, file, footer, given)? {
         return note_in(&sidecar, &notes, id);
     }
+    if Citation::parse(id).is_ok() {
+        return Err(only_a_decode(path, id));
+    }
     let why = format!(
         "{}: no note {id:?}; the recording bundles no sidecar and has none beside it. Name one with \
          --sidecar <FILE>",
@@ -126,13 +129,23 @@ pub fn note(
     Err(Exit::saying(NOT_THERE, why))
 }
 
+/// Says that `id`, which `of` has no note by, is a decoded item's.
+fn only_a_decode(of: &Path, id: &str) -> anyhow::Error {
+    let why = format!(
+        "{}: no note {id:?}. It reads as a decoded item's id, and only a decode finds where that is. \
+         Give its times instead",
+        of.display()
+    );
+    Exit::saying(NOT_TOLD, why)
+}
+
 /// The note `id` of `notes`, the sidecar `sidecar` resolved.
 pub fn note_in(sidecar: &Path, notes: &annotations::Checked, id: &str) -> Result<Note> {
     if let Some(note) = Note::of(notes, id) {
         return Ok(note);
     }
-    let sidecar = sidecar.display();
     if let Some((_, item)) = notes.pending.iter().find(|(_, p)| p.id == id) {
+        let sidecar = sidecar.display();
         let why = format!(
             "{sidecar}: {id:?} names a decoded item, {}, and only a decode finds where that is. Give \
              its times instead",
@@ -140,6 +153,19 @@ pub fn note_in(sidecar: &Path, notes: &annotations::Checked, id: &str) -> Result
         );
         return Err(Exit::saying(NOT_TOLD, why));
     }
+    // Notes that a program made of a decode have ids of the same shape.
+    let has_others = |analysis: &str| {
+        let mut ids = notes.annotations.iter().map(|a| &a.id);
+        ids.any(|id| id.split('/').next() == Some(analysis))
+    };
+    match Citation::parse(id) {
+        Ok(item) if !has_others(item.analysis) => Err(only_a_decode(sidecar, id)),
+        _ => Err(no_note(sidecar, notes, id)),
+    }
+}
+
+/// Says that `notes`, the sidecar `sidecar` resolved, has no note `id`, and which it has.
+pub fn no_note(sidecar: &Path, notes: &annotations::Checked, id: &str) -> anyhow::Error {
     let ids: Vec<&str> = notes.annotations.iter().map(|a| &*a.id).collect();
     let mut near: Vec<(f64, &str)> = (ids.iter())
         .map(|has| (strsim::jaro_winkler(id, has), *has))
@@ -152,8 +178,8 @@ pub fn note_in(sidecar: &Path, notes: &annotations::Checked, id: &str) -> Result
         (_, []) => format!("it has {}", there_are(&ids)),
         (_, near) => format!("the nearest are {near:?}"),
     };
-    let why = format!("{sidecar}: no note {id:?}; {has}");
-    Err(Exit::saying(NOT_THERE, why))
+    let why = format!("{}: no note {id:?}; {has}", sidecar.display());
+    Exit::saying(NOT_THERE, why)
 }
 
 /// How alike two ids are, from 0 to 1, for one to be offered for the other.
@@ -181,7 +207,10 @@ pub fn read_sidecar(sidecar: &Path) -> Result<SidecarFiles> {
 /// The files `read` of the sidecar at `sidecar`, each include that wasn't read said.
 pub fn say_unread(sidecar: &Path, read: sidecar::Read) -> SidecarFiles {
     for (name, e) in &read.unread {
-        eprintln!("{}: reading the included {name}: {e}", sidecar.display());
+        complain(format_args!(
+            "{}: reading the included {name}: {e}",
+            sidecar.display()
+        ));
     }
     read.files
 }
@@ -223,7 +252,7 @@ pub fn reported(
         Ok(resolved) => Ok(resolved),
         Err(problems) => {
             for problem in &problems {
-                eprintln!("{}: {problem}", sidecar.display());
+                complain(format_args!("{}: {problem}", sidecar.display()));
             }
             match problems.len() {
                 1 => bail!("1 problem"),

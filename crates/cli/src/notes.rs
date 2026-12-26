@@ -22,8 +22,8 @@ use serde_json::{Map, Value};
 use crate::input::needs_recording;
 use crate::recording::read_footer;
 use crate::sidecar::{
-    AGENT, Note, SidecarFiles, is_agents, note_in, read_sidecar, reported, resolve_bundled,
-    resolve_files, sidecar_beside,
+    AGENT, Note, SidecarFiles, is_agents, no_note, note_in, read_sidecar, reported,
+    resolve_bundled, resolve_files, sidecar_beside,
 };
 use crate::window::Place;
 use crate::words::{annotations, as_argument, json, quoted, shown, there_are};
@@ -228,9 +228,9 @@ impl<'a> Sidecar<'a> {
             };
         }
         let (checked, _) = self.check()?;
-        Err(match note_in(&self.path, &checked, id) {
-            Ok(_) => anyhow!("{path}: {id:?} is on no line of its own"),
-            Err(why) => why,
+        Err(match checked.annotations.iter().any(|a| a.id == id) {
+            true => anyhow!("{path}: {id:?} is on no line of its own"),
+            false => no_note(&self.path, &checked, id),
         })
     }
 
@@ -331,6 +331,12 @@ fn update(
 ) -> Result<()> {
     needs_recording(recording, "a sidecar goes with a recording")?;
     let path = given.map_or_else(|| sidecar_beside(recording), Path::to_owned);
+    if let Some(file) = [recording, &path].iter().find(|p| p.to_str().is_none()) {
+        bail!(
+            "{}: its name isn't UTF-8, as the files a sidecar names have to be. Rename it first",
+            said(file)
+        );
+    }
     // What a try that was overtaken wrote before it was.
     let mut wrote = Vec::new();
     let until = Instant::now() + WITHIN;
@@ -491,6 +497,19 @@ fn channels(named: &[String], h: &Header) -> Result<Option<Vec<String>>> {
     Ok(Some(has.into_iter().filter(of).map(Into::into).collect()))
 }
 
+/// Refuses two figures by one name: only one can be kept.
+fn once(values: &[(String, String)]) -> Result<()> {
+    let twice =
+        |(k, (name, _)): &(usize, &(String, String))| values[..*k].iter().any(|v| v.0 == *name);
+    match values.iter().enumerate().find(twice) {
+        Some((_, (name, _))) => {
+            let why = format!("--value {} is given twice", shown(name));
+            Err(Exit::saying(REFUSED, why))
+        }
+        None => Ok(()),
+    }
+}
+
 /// Puts `edits` and `values` in `note`. A figure given as "" goes.
 fn put(note: &mut Map<String, Value>, edits: Edits, values: &[(String, String)]) {
     for (key, value) in edits {
@@ -522,6 +541,7 @@ pub fn add(asked: &AddArgs) -> Result<()> {
             "a note says where: give --window START..END, or --at TIME for one place",
         ));
     }
+    once(&asked.note.value)?;
     update(&asked.recording, asked.sidecar.as_deref(), |sidecar| {
         let at = sidecar.place(&asked.place)?;
         let start = at.map_or(0, |at| at.start);
@@ -584,6 +604,7 @@ pub fn change(asked: &ChangeArgs) -> Result<()> {
             "nothing to change: give what's to be different, such as --label",
         ));
     }
+    once(value)?;
     update(&asked.recording, asked.sidecar.as_deref(), |sidecar| {
         let at = sidecar.place(&asked.place)?;
         let edits = edits(at, asked.label.as_deref(), &asked.note, sidecar.header)?;

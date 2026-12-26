@@ -194,14 +194,14 @@
       "name": "marker.csv, every channel under its own name", "kind": "csv", "source": "import/marker.csv",
       "settings": {},
       "args": [],
-      "expect": {"contentId": "blake3:01d30aaedb733147c304acb21574b5d15ffd1299964493f2a8f55efa05df3b20", "files": ["marker.csv"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["sequence", 16], ["millivolts", 2], ["nanoamps", 25], ["marker_number", 5]]},
+      "expect": {"contentId": "blake3:01bc81a15152dcc8ad41281a8a99853c224d370813fb2d1da6685afefccd3579", "files": ["marker.csv"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["sequence", 16], ["millivolts", 2], ["nanoamps", 25], ["marker_number", 5]]},
       "note": "Every column the reader takes, each value a whole number of its column's largest step."
     },
     {
       "name": "markers-1000.csv, every channel under its own name", "kind": "csv", "source": "import/markers-1000.csv",
       "settings": {},
       "args": [],
-      "expect": {"contentId": "blake3:2bdd5ca3b3847b53f210a89cd7cbce97c83c57b8cc944ad0660f50944372f2ea", "files": ["markers-1000.csv"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["sequence", 13], ["millivolts", 13], ["nanoamps", 24]]},
+      "expect": {"contentId": "blake3:c077529e3199bf9778e8a008f4df36bb8ab9b5ff8696d39434a349f993e5b7ee", "files": ["markers-1000.csv"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["sequence", 13], ["millivolts", 13], ["nanoamps", 24]]},
       "note": "The columns the reader takes, without the markers' numbers, whose times are uneven."
     }
   ]

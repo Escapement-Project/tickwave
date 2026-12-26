@@ -173,7 +173,7 @@ fn convert_to(
     let skipped = described.skipped.iter().map(ToString::to_string);
     let notes = match one_capture {
         true => Vec::new(),
-        false => capture.notes(&channels),
+        false => capture.notes(&described, &channels),
     };
     let notes = notes.iter().map(ToString::to_string);
     Ok((done.header, skipped.chain(notes).collect()))
@@ -193,8 +193,9 @@ pub fn ready(path: PathBuf, channels: Vec<(String, String)>) -> PyResult<()> {
 /// `{"digital_0": "SWCLK"}`, and leaves the others out. Without it, each keeps its own name.
 ///
 /// What it can't read of the capture is left out, and a warning says which. Another says so where
-/// an export's files start at different times, as files of two captures do. A file already at
-/// `path` is a `FileExistsError`, and a conversion that fails or is stopped leaves nothing there.
+/// an export's files start at different times, as files of two captures do, and one where a CSV
+/// file's channel ends before its table does. A file already at `path` is a `FileExistsError`, and a
+/// conversion that fails or is stopped leaves nothing there.
 #[pyfunction]
 #[pyo3(signature = (source, path, channels=None))]
 pub fn convert(

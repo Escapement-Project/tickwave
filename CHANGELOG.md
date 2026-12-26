@@ -9,13 +9,19 @@ opened with.
 and many other tools export. A column of 0s, 1s and Xs is a digital channel, and one of other
 numbers at even times an analog channel, with its values as they're written. A table that can't be
 read is refused with the row and column that stopped it, and a column that can't be a channel, such
-as one with uneven times, is left out by its name. `tickwave verify --against` checks a recording
+as one with uneven times, is left out by its name. A column that leaves a cell empty where its level
+didn't change holds its last one to the end of the table. One that has every cell up to some row and
+none after it ends there, and a warning says when. `tickwave verify --against` checks a recording
 against the table. For Rust hosts, `import::csv` reads one, and `capture::Capture` has a variant for
 it.
 
 Both viewers open CSV files. Choose or drop one, and it converts first, as a VCD file does. A table
 that can't be read says which row and column stopped it, and the list of channels names each column
 left out, with why.
+
+Every command exits with status 5 if the recording has no channel by a name you gave, so a script can
+tell a wrong name from a broken file. `render`, `decode`, `convert` and `merge` exited with 1. For
+Rust hosts, `no_channel` on the errors of `import::convert` and `import::merge` says the same.
 
 `tickwave export` writes a recording as a VCD, for a simulator or another tool that reads one. Wires
 are `x` and reals `nan` where samples were lost. `--channel` and `--window` pick a part, which keeps

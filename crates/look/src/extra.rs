@@ -32,6 +32,9 @@ struct Turned {
     level: bool,
     /// How long low and high last now: as long as high and low did.
     halves: [i64; 2],
+    /// The part after the edge, and how far the two parts together are from a half-period.
+    rest: i64,
+    off: u64,
     kept: u32,
 }
 
@@ -60,7 +63,15 @@ impl Extra {
             return;
         }
         if let Some(turned) = &mut self.turned {
-            if keeps(length, turned.halves[usize::from(p.level)]) {
+            let half = turned.halves[usize::from(p.level)];
+            if keeps(length, half) {
+                // Either edge of a short part may be the one too many: it's the one whose two parts come
+                // nearer to a half-period.
+                if turned.kept == 0
+                    && turned.rest.saturating_add(length).abs_diff(half) < turned.off
+                {
+                    turned.edge.at = p.from.axis;
+                }
                 turned.kept += 1;
             } else {
                 self.turn_back(p, lengths);
@@ -93,6 +104,8 @@ impl Extra {
                 },
                 level: p.level == (rest < begin),
                 halves,
+                rest,
+                off: begin.saturating_add(rest).abs_diff(split_again),
                 kept: 0,
             });
         }

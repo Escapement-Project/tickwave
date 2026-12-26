@@ -211,11 +211,7 @@ impl Window {
             start < end,
             "{option} {start}..{end}: it ends before it starts, in ticks"
         );
-        ensure!(
-            end > 0 && start < h.length.max(1),
-            "{option}: none of the recording is in it. It runs from 0 to {}",
-            seconds(h.length, h)
-        );
+        some_in(option, start..end, h.length, || seconds(h.length, h))?;
         Ok(Some(from.unwrap_or(0)..to.unwrap_or(h.length)))
     }
 
@@ -273,6 +269,21 @@ impl NotedWindow {
             sidecar::note(path, &mut file.try_clone()?, footer, given, id)
         })
     }
+}
+
+/// Refuses a `span` that has none of a recording `length` ticks long, which `is` says as a time.
+pub fn some_in(
+    option: &str,
+    span: Range<i64>,
+    length: i64,
+    is: impl FnOnce() -> String,
+) -> Result<()> {
+    ensure!(
+        span.end > 0 && span.start < length.max(1),
+        "{option}: none of the recording is in it. It runs from 0 to {}",
+        is()
+    );
+    Ok(())
 }
 
 /// `window`, or all there is, cut to a recording `length` ticks long.

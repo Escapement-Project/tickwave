@@ -257,6 +257,7 @@ fn a_persons_note_takes_hand_written_and_another_generators_is_never_changed() {
         let (status, why) = refused(dir, &args("di"));
         assert_eq!(status, 5, "{why}");
         assert!(why.contains("the nearest are [\"dip\""), "{why}");
+        assert_eq!(refused(dir, &args("i2c/transfer/78750")).0, 5);
     }
     let hand = |args: &[&str]| done(dir, &[args, &["--hand-written"]].concat());
     hand(&[
@@ -296,6 +297,18 @@ fn a_note_that_does_not_check_is_not_written() {
     let (status, why) = add(&["--label", "x", "--window", "8us..9s"]);
     assert_eq!(status, 1);
     assert!(why.contains("fall outside the capture"), "{why}");
+    let (status, why) = add(&[
+        "--label", "x", "--at", "1", "--value", "a=1", "--value", "a=2",
+    ]);
+    assert_eq!(status, 2);
+    assert!(why.contains("--value a is given twice"), "{why}");
+    let twice = ["--value", "a=1", "--value", "a="];
+    let change = [
+        &["annotations", "change", "rec.tickwave", "dip"][..],
+        &twice,
+    ]
+    .concat();
+    assert_eq!(refused(dir, &change).0, 2);
     let (status, why) = add(&["--label", "x", "--at", "1", "--channel", "CTS"]);
     assert_eq!(status, 5);
     assert!(
@@ -555,4 +568,30 @@ fn a_bundle_leaves_an_agents_notes_out_unless_asked() {
     fs::write(dir.join("rec.annotations.toml"), hand).unwrap();
     let (_, why) = refused(dir, &["bundle", "rec.tickwave", "-o", "rec.tickwave"]);
     assert!(why.contains("--agent-notes takes them in"), "{why}");
+}
+
+/// A sidecar names files in UTF-8, so notes of one that has another name would go elsewhere.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_name_is_not_utf_8_takes_no_notes() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let (dir, _) = recording();
+    let name = |ends: &str| OsString::from_vec([b"c\xe9", ends.as_bytes()].concat());
+    let (rec, sidecar) = (name(".tickwave"), name(".toml"));
+    fs::copy(dir.path().join("rec.tickwave"), dir.path().join(&rec)).unwrap();
+    let before = fs::read_dir(dir.path()).unwrap().count();
+    let plain = OsString::from("rec.tickwave");
+    for args in [&[&rec][..], &[&plain, &"--sidecar".into(), &sidecar]] {
+        let run = Command::new(env!("CARGO_BIN_EXE_tickwave"))
+            .current_dir(dir.path())
+            .args(["annotations", "add", "--at", "5", "--label", "x"])
+            .args(args)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(1), "{args:?}: {err}");
+        assert!(err.contains("isn't UTF-8"), "{args:?}: {err}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), before);
+    }
 }
