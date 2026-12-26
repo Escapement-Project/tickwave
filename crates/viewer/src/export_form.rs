@@ -17,8 +17,7 @@ use escapement_tickwave_import::export_vcd::{self, Error, Wrote};
 use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::{export_sr, saleae::SampleRate};
 
-use crate::capture_list::{STOP_WAIT, named, text_width};
-use crate::lines;
+use crate::lines::{live, named, text_width};
 use crate::source::{Source, filename};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -337,7 +336,7 @@ impl Form {
         }
         for said in &self.said {
             let said = ui.add(egui::Label::new(said).wrap());
-            lines::live(ui, said.id);
+            live(ui, said.id);
         }
     }
 
@@ -421,13 +420,8 @@ impl Form {
     /// Stops an export under way and waits, a few seconds at most, for its worker, so its partial
     /// file goes before the process does.
     pub fn stop(&mut self) {
-        let Some(writing) = self.writing.take() else {
-            return;
-        };
-        writing.result.cancel();
-        let waited = std::time::Instant::now();
-        while writing.result.poll().is_none() && waited.elapsed() < STOP_WAIT {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        if let Some(writing) = self.writing.take() {
+            writing.result.stop();
         }
     }
 }
