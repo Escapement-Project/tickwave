@@ -21,7 +21,8 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::look::answer::{Span, Ticks, Unknown, known};
 use crate::look::{Opened, json};
-use crate::question::{Last, WRITING, Which, bytes, digital, past, picked};
+use crate::question::{Last, WRITING, bytes, digital, past, picked};
+use crate::which::Which;
 use crate::window::within;
 use crate::{EdgesArgs, TARGET};
 

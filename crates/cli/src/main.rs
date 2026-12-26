@@ -32,6 +32,7 @@ mod repair;
 mod sidecar;
 mod verify;
 mod viewing;
+mod which;
 mod window;
 mod words;
 

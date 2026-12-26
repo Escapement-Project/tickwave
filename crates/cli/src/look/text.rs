@@ -2,9 +2,11 @@
 
 use super::answer::{
     Analog, AnalogBurst, Answer, Burst, Bursts, Channel, Class, Counts, Digital, Does, Follows,
-    Near, NotLooked, Odd, Reading, Span, Unknown, Unlike,
+    Near, NotLooked, Odd, Reading, Span, Stretch, Unknown, Unlike,
 };
+use super::timed;
 use super::words::{Clock, all_of, count, many, percent, roundest, shown};
+use crate::which::{Which, as_picked};
 use crate::words::quoted;
 use escapement_tickwave_format::model::Ratio;
 
@@ -591,20 +593,31 @@ impl Text<'_> {
         let rate = r.measured_rate.map_or(String::new(), |rate| {
             format!(", at {} baud by its pulses", count(rate.round() as u64))
         });
-        for (k, read) in r.read.iter().enumerate() {
-            let over = match read.span == self.answer.asked.span {
-                true => "throughout".to_owned(),
-                false => format!("from {}", self.start_to_end(read.span)),
-            };
-            let counts = counts(&read.counts);
+        // A few thousand edges are tried, so the stretch isn't where the protocol ends.
+        let tried = match r.read.len() + r.not_so.len() {
+            1 => "the stretch that was tried",
+            _ => "one of the stretches that were tried",
+        };
+        for (k, Stretch { span, counts }) in r.read.iter().enumerate() {
+            let (read, answers) = (how_many(counts), answers(counts));
+            let whole = *span == self.answer.asked.span;
+            let over = self.start_to_end(*span);
             self.line(&match k {
-                0 => format!("  {name}, {on}, without a decoding error {over}: {counts}{rate}"),
-                _ => format!("    and {over}: {counts}"),
+                0 => {
+                    let over = match whole {
+                        true => " throughout".to_owned(),
+                        false => format!(" from {over}, {tried}"),
+                    };
+                    format!(
+                        "  {name}, {on}: {read}{over}{answers}, none with a decoding error{rate}"
+                    )
+                }
+                _ => format!("    and {read} from {over}{answers}"),
             });
         }
         if !r.not_so.is_empty() {
             let spans: Vec<String> = r.not_so.iter().map(|&s| self.start_to_end(s)).collect();
-            self.line(&format!("    but not from {}", all_of(&spans, 4)));
+            self.line(&format!("    but not as {name} from {}", all_of(&spans, 4)));
         }
         for (k, spec) in std::iter::once(&r.recipe).chain(&r.or_recipes).enumerate() {
             if self.pastes && !spec.chars().any(super::words::acts) {
@@ -769,6 +782,41 @@ impl Text<'_> {
             self.line(&format!("  a picture of {what}:"));
             self.render(see, &[], None);
         }
+        if let Some([channel, other]) = timed::after(answer) {
+            let what = format!("how long after an edge of {other} the next of {channel} comes");
+            self.measure(&what, channel, Some(other));
+        }
+        if let Some(clock) = timed::clock(answer) {
+            let what = format!("the periods of {clock}, each length with where it first comes");
+            self.measure(&what, clock, None);
+        }
+    }
+
+    /// `what`, and the command that measures it: the periods of `channel`, or how long after `other`'s
+    /// edges its own come.
+    fn measure(&mut self, what: &str, channel: &str, other: Option<&str>) {
+        let acts = |name: &str| name.chars().any(super::words::acts);
+        if acts(channel) || other.is_some_and(acts) {
+            return;
+        }
+        let which = match other {
+            None => Which::Rise,
+            Some(_) => Which::Edge,
+        };
+        let mut options = String::new();
+        let [from, to] = self.answer.asked.span;
+        if [from, to] != [0, self.answer.recording.length] {
+            options += &format!(" --window {}", self.side.clock.window(from, to));
+        }
+        if let Some(other) = other {
+            options += &format!(" --after={}", quoted(&format!("{other}:edge")));
+        }
+        let names = format!("{} {}", self.file, quoted(&as_picked(channel, which)));
+        self.line(&format!("  {what}:"));
+        self.line(&match channel.starts_with('-') {
+            true => format!("    tickwave measure{options} -- {names}"),
+            false => format!("    tickwave measure {names}{options}"),
+        });
     }
 
     /// A window around the first odd place, or else the first burst or edge there is.
@@ -839,8 +887,12 @@ fn odd_lengths(answer: &Answer) -> Option<&str> {
     (names && matches!(first.what, Odd::Pulses { .. })).then_some(&*first.channel)
 }
 
-/// What a decoder read, as a sentence has it.
+/// What a decoder read, and who answered, as a sentence has it.
 pub fn counts(c: &Counts) -> String {
+    how_many(c) + &answers(c)
+}
+
+fn how_many(c: &Counts) -> String {
     let some = |n: Option<u64>, what: &str| n.filter(|&n| n > 0).map(|n| many(n, what));
     let read = [
         some(c.frames, "frame"),
@@ -848,7 +900,12 @@ pub fn counts(c: &Counts) -> String {
         some(c.bytes, "byte"),
     ];
     let read: Vec<String> = read.into_iter().flatten().collect();
-    let mut line = all_of(&read, 3);
+    all_of(&read, 3)
+}
+
+/// How many weren't answered as they should be, after a comma each.
+fn answers(c: &Counts) -> String {
+    let mut line = String::new();
     let answers = [
         (c.unanswered, "none", "not answered"),
         (c.waits, "all", "answered WAIT"),

@@ -6,13 +6,13 @@ use std::path::Path;
 
 use anyhow::Result;
 use escapement_tickwave_format::model::Ratio;
-use escapement_tickwave_view::pairs::EdgeKind;
 use escapement_tickwave_view::{ChannelKind, Error, Recording};
 use serde::Serialize;
 
 use crate::look::answer::{Recorded, Span, Unknown};
 use crate::look::words::{Clock, acts, all_of, count, shown};
 use crate::look::{FORMAT, Opened, VERSION, as_argument};
+use crate::which::Which;
 use crate::words::quoted;
 use crate::{Exit, NOT_TOLD};
 
@@ -76,45 +76,6 @@ pub fn from_to(clock: &Clock, [from, to]: Span) -> String {
     format!("{} to {}", at(from), at(to))
 }
 
-/// Which of a channel's edges.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Which {
-    Rise,
-    Fall,
-    Edge,
-}
-
-impl Which {
-    /// What `text` picks with a colon before it.
-    fn named(text: &str) -> Option<Self> {
-        let all = [Self::Rise, Self::Fall, Self::Edge];
-        all.into_iter().find(|w| w.word() == text)
-    }
-
-    pub fn word(self) -> &'static str {
-        EdgeKind::from(self).word()
-    }
-
-    pub fn has(self, rises: bool) -> bool {
-        match self {
-            Self::Rise => rises,
-            Self::Fall => !rises,
-            Self::Edge => true,
-        }
-    }
-}
-
-impl From<Which> for EdgeKind {
-    fn from(which: Which) -> Self {
-        match which {
-            Which::Rise => Self::Rise,
-            Which::Fall => Self::Fall,
-            Which::Edge => Self::Edge,
-        }
-    }
-}
-
 /// The digital channel that `text` names, and which of its edges, or None where it doesn't say. `usual`
 /// is what a name alone stands for.
 pub fn picked(of: &Opened, text: &str, usual: Which) -> Result<(usize, Option<Which>)> {
@@ -135,15 +96,6 @@ pub fn picked(of: &Opened, text: &str, usual: Which) -> Result<(usize, Option<Wh
         ));
     }
     Ok((digital(of.path, &of.rec, of.channel(name)?)?, Some(which)))
-}
-
-/// `name` as a command takes it for the channel of that name, whose `which` edges are the usual ones: a
-/// name that reads as some edges of another is followed by which.
-pub fn as_picked(name: &str, which: Which) -> String {
-    match name.rsplit_once(':').and_then(|(_, w)| Which::named(w)) {
-        Some(_) => format!("{name}:{}", which.word()),
-        None => name.into(),
-    }
 }
 
 /// Says why an argument can't be taken.

@@ -7,6 +7,7 @@ pub mod answer;
 mod differ;
 mod reads;
 mod text;
+mod timed;
 pub mod words;
 
 use std::io::{self, Write};

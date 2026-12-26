@@ -48,12 +48,12 @@ pub fn peak_of(command: &str, args: &[&str]) -> i64 {
 
 /// Runs each command of an answer as it's written, in `dir`, and counts those that begin with each of
 /// `kinds`.
-pub fn run_commands(dir: &TempDir, text: &str, kinds: [&str; 3]) -> [usize; 3] {
+pub fn run_commands<const N: usize>(dir: &TempDir, text: &str, kinds: [&str; N]) -> [usize; N] {
     let bin = std::path::Path::new(env!("CARGO_BIN_EXE_tickwave"));
     let path = std::env::var("PATH").unwrap();
     let path = format!("{}:{path}", bin.parent().unwrap().display());
     let commands = text.lines().filter_map(|l| l.strip_prefix("    tickwave "));
-    let mut ran = [0; 3];
+    let mut ran = [0; N];
     for command in commands {
         let mut sh = std::process::Command::new("sh");
         sh.args(["-c", &format!("tickwave {command}")]);

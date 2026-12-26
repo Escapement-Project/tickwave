@@ -22,7 +22,8 @@ use crate::MeasureArgs;
 use crate::look::answer::{Class, Span, Ticks, Unknown, class, factor, known};
 use crate::look::words::{Values, shown};
 use crate::look::{Opened, json};
-use crate::question::{Last, WRITING, Which, bytes, not_told, past, picked, refused, without};
+use crate::question::{Last, WRITING, bytes, not_told, past, picked, refused, without};
+use crate::which::Which;
 use crate::window::within;
 
 pub use between::{Between, parse as parse_between};

@@ -14,7 +14,7 @@ Unlike the rest
     The edges of top.PWM come no nearer than chance would have them
 
 Reads as
-  UART, top.LOG, without a decoding error from 0 ms to 80 ms: 612 bytes, at 115,200 baud by its pulses
+  UART, top.LOG: 612 bytes from 0 ms to 80 ms, the stretch that was tried, none with a decoding error, at 115,200 baud by its pulses
     tickwave decode DIR/drawn.vcd -d uart:line=top.LOG,baud=115200 --list
 
 What wasn't looked at
@@ -25,3 +25,5 @@ Next
     tickwave look DIR/drawn.vcd top.LOG
   a picture of how long the pulses of top.LOG last:
     tickwave render DIR/drawn.vcd --window 0ms..142.894399ms --lengths=top.LOG -o look-1.png
+  how long after an edge of top.K1 the next of top.LOG comes:
+    tickwave measure DIR/drawn.vcd top.LOG --after=top.K1:edge

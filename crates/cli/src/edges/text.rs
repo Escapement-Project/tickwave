@@ -7,7 +7,8 @@ use escapement_tickwave_format::model::Ratio;
 
 use super::{Asked, Closing, Form, Question, Row};
 use crate::look::words::{Clock, all_of, count, many, shown};
-use crate::question::{NAMED, WRITING, Which, from_to, unrecorded};
+use crate::question::{NAMED, WRITING, from_to, unrecorded};
+use crate::which::Which;
 
 /// Room for a length of time: four figures, a point, and a unit.
 const LONG: usize = 8;

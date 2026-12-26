@@ -97,6 +97,11 @@ fn even(byte: u8, bits: u8) -> Vec<bool> {
     frame
 }
 
+/// Bursts of a clock whose pulses last `half`, as a drawn capture has them.
+fn clocked(half: u64) -> Value {
+    json!([20, [20, half, half], half, {"any": [3000, 9000]}])
+}
+
 /// The times of a channel's edges.
 fn times(file: &str, channel: &str) -> Vec<u64> {
     let (_, dump, _) = tickwave(&["export", file, "--channel", channel]);
@@ -244,7 +249,28 @@ fn swd_tells_who_answers_and_when() {
     assert_eq!((answered(0), answered(1)), (10, 0), "{read}");
     assert!(read[1]["transfers"].as_u64().unwrap() >= 10, "{read}");
     let text = said(&[&file]);
-    assert!(line(&text, "none answered").is_some(), "{text}");
+    let read = "  SWD, top.CLK as swclk and top.DIO as swdio: 38 transfers from 80.07 ms to 109 ms, one \
+                of the stretches that were tried, 28 not answered, none with a decoding error\n    \
+                and 38 transfers from 0 ms to 37 ms, none answered\n";
+    assert!(text.contains(read), "{text}");
+}
+
+/// A line that isn't a UART's until its second burst.
+#[test]
+fn a_stretch_that_reads_as_nothing_was_tried_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut line: Vec<u64> = (0..6000u64)
+        .map(|k| 1_000_000 + 8681 * (6 * (k / 2) + 5 * (k % 2)))
+        .collect();
+    for k in 0..4 {
+        line.extend(uart(TEXT, 700_000_000 + 60_000_000 * k, 8681));
+    }
+    let file = dump(&dir, &[("L", true, line)]);
+    let text = said(&[&file]);
+    let read = "  UART, top.L: 272 bytes from 680 ms to 886.894399 ms, one of the stretches that were \
+                tried, none with a decoding error, at 115,200 baud by its pulses\n    \
+                but not as UART from 0 ms to 107.64 ms\n";
+    assert!(text.contains(read), "{text}");
 }
 
 #[test]
@@ -694,6 +720,19 @@ fn a_name_does_nothing_to_a_terminal() {
     let text = said(&[&draw(&dir, clocks)]);
     assert!(line(&text, "can't be told").is_some(), "{text}");
     assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
+    // No command names it.
+    let clocks = json!({
+        name: {"from": 1000, "wave": [clocked(250), clocked(83)]},
+        "E": {"after": name, "edges": "falls", "by": [4, 8], "one_in": 3}
+    });
+    let [log, k1] = ["top.LOG", "top.K1"].map(|c| times(&relay(&dir), c));
+    let beside = json!({"LOG": drawing("high", &log), name: drawing("low", &k1)});
+    for (channels, says) in [(clocks, "Which follows which"), (beside, "Unlike the rest")] {
+        let text = said(&[&draw(&dir, channels)]);
+        assert!(line(&text, says).is_some(), "{text}");
+        assert!(line(&text, "tickwave measure").is_none(), "{text}");
+        assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
+    }
     // Its odd pulses are shown without naming it.
     let odd = json!({name: drawing("high", &times(&relay(&dir), "top.LOG"))});
     let text = said(&[&draw(&dir, odd)]);
@@ -733,10 +772,22 @@ fn every_command_it_gives_runs() {
             "c 2": {"from": 1100, "wave": [[900, 261, 261]]}
         }),
     );
-    let runs: [Vec<String>; 10] = [
+    // Two speeds, and names that read as options and as some edges of others.
+    let apart = tempfile::tempdir().unwrap();
+    let clocks = draw(
+        &apart,
+        json!({
+            "-c k:rise": {"from": 1000, "wave": [clocked(250), clocked(83)]},
+            "data": {"after": "-c k:rise", "edges": "falls", "by": [4, 8], "one_in": 3}
+        }),
+    );
+    let runs: [Vec<String>; 13] = [
         vec![names],
+        vec![clocks.clone()],
+        vec![clocks, "--window=10us..190us".into()],
         vec![relay.clone()],
-        vec![relay, "top.LOG".into()],
+        vec![relay.clone(), "top.LOG".into()],
+        vec![relay, "--window=5ms..140ms".into()],
         vec![odd],
         vec!["./-named.tickwave".into()],
         vec![fixture("web/fixtures/energy.tickwave")],
@@ -748,7 +799,7 @@ fn every_command_it_gives_runs() {
         vec![fixture("testdata/decoders/jtag-dap.tickwave")],
         vec![fixture("testdata/import/demo-mixed.sr")],
     ];
-    let mut kinds = [0; 3];
+    let mut kinds = [0; 4];
     for args in runs {
         let run = Command::new(env!("CARGO_BIN_EXE_tickwave"))
             .arg("look")
@@ -756,12 +807,130 @@ fn every_command_it_gives_runs() {
             .current_dir(&dir)
             .output();
         let text = String::from_utf8(run.unwrap().stdout).unwrap();
-        let ran = shared::run_commands(&dir, &text, ["look ", "decode ", "render "]);
+        let ran = shared::run_commands(&dir, &text, ["look ", "decode ", "render ", "measure "]);
         for (all, n) in kinds.iter_mut().zip(ran) {
             *all += n;
         }
     }
     assert!(kinds.iter().all(|&n| n >= 5), "{kinds:?}");
+}
+
+/// The command the answer to `file` gives after a line that has `what`, and what it writes.
+fn next(dir: &TempDir, file: &str, what: &str) -> Option<(String, String)> {
+    let text = said(&[file]);
+    let mut lines = text.lines().skip_while(|l| !l.contains(what)).skip(1);
+    let command = lines.next()?.strip_prefix("    tickwave ")?;
+    let (ok, out, err) = tickwave(&command.split(' ').collect::<Vec<_>>());
+    assert!(ok, "{command}: {err}");
+    Some((command.replace(dir.path().to_str().unwrap(), "DIR"), out))
+}
+
+/// Where odd pulses come just after another channel's edges, the answer leads to how long after. Not
+/// where that would time other edges than theirs, or none.
+#[test]
+fn odd_pulses_after_an_edge_lead_to_how_long_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = relay(&dir);
+    let [log, relay] = ["top.LOG", "top.K1"].map(|c| times(&file, c));
+    let after = |relay: Vec<u64>| {
+        let file = dump(&dir, &[("LOG", true, log.clone()), ("K1", false, relay)]);
+        let text = said(&[&file]);
+        assert!(line(&text, " of an edge of top.K1, ").is_some(), "{text}");
+        next(
+            &dir,
+            &file,
+            "how long after an edge of top.K1 the next of top.LOG comes:",
+        )
+    };
+    let moved = |by: i64| {
+        relay
+            .iter()
+            .map(|t| t.wrapping_add_signed(by))
+            .collect::<Vec<_>>()
+    };
+    let (command, says) = after(moved(0)).unwrap();
+    assert_eq!(command, "measure DIR/drawn.vcd top.LOG --after=top.K1:edge");
+    assert!(
+        line(&says, "      8  700 ns  700 ns       700 ns").is_some(),
+        "{says}"
+    );
+    let text = said(&[&file, "--window=5ms..140ms"]);
+    let command = " top.LOG --window 5ms..140ms --after=top.K1:edge";
+    assert!(line(&text, command).is_some(), "{text}");
+    assert_eq!(after(moved(700)), None, "at the edges");
+    assert_eq!(after(moved(1400)), None, "before them");
+    assert_eq!(after(moved(-9000)), None, "more than a bit after them");
+    let more = (0..9).map(|k| 145_000_000 + 10_000 * k);
+    let more: Vec<u64> = relay.iter().copied().chain(more).collect();
+    assert_eq!(after(more), None, "beside the fewer of them");
+}
+
+/// Where a clock runs at two speeds, the answer leads to its periods. Not where it pauses, nor for a
+/// line that has several lengths and is no clock.
+#[test]
+fn a_clock_of_two_speeds_leads_to_its_periods() {
+    let dir = tempfile::tempdir().unwrap();
+    let what = "the periods of CLK, each length with where it first comes:";
+    let clock = |wave: Value| {
+        let data = json!({"after": "CLK", "edges": "falls", "by": [4, 8], "one_in": 3});
+        let file = draw(
+            &dir,
+            json!({"CLK": {"from": 1000, "wave": wave}, "DATA": data}),
+        );
+        let text = said(&[&file]);
+        assert!(line(&text, " after CLK falls").is_some(), "{text}");
+        next(&dir, &file, what)
+    };
+    let (command, says) = clock(json!([clocked(250), clocked(83)])).unwrap();
+    assert_eq!(command, "measure DIR/drawn.tickwave CLK");
+    for length in ["  166 ns  ", "  500 ns  "] {
+        assert!(line(&says, length).is_some(), "{says}");
+    }
+    assert_eq!(
+        clock(json!([clocked(250), clocked(250)])),
+        None,
+        "one speed"
+    );
+    let words = json!([[90, [8, 250, 250], 250, {"any": [1500, 1700]}]]);
+    assert_eq!(clock(words), None, "a pause after each word");
+    // A loose lead picks up any line that's busy, so what it follows needn't be a clock.
+    let loose =
+        json!({"after": "BUSY", "edges": "rises", "by": [2, 8], "one_in": 3, "lasts": [6, 18]});
+    let busy = json!({"from": 1000, "wave": [clocked(250), clocked(83)]});
+    let text = said(&[&draw(&dir, json!({"BUSY": busy, "NC": loose}))]);
+    assert!(
+        line(&text, " BUSY rises").is_some() && line(&text, "tickwave measure").is_none(),
+        "{text}"
+    );
+    // The first two have lines of many lengths, the last a few stretched bits.
+    for other in [
+        "import/demo-logic.vcd",
+        "import/demo-mixed.sr",
+        "decoders/i2c.tickwave",
+    ] {
+        let text = said(&[&format!("../../testdata/{other}")]);
+        assert!(line(&text, "Which follows which").is_some(), "{text}");
+        assert!(line(&text, "tickwave measure").is_none(), "{text}");
+    }
+}
+
+/// A clock that SWD was read by, three times as fast from its fourth poll on.
+#[test]
+fn a_clock_read_at_two_speeds_leads_to_its_periods() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lines = [Wire::new(false), Wire::new(true)];
+    for k in 0..12 {
+        poll(&mut lines, 100_000 + 2_000_000 * k, &READS, false);
+    }
+    let from = 6_000_000;
+    for line in &mut lines {
+        let later = line.edges.iter_mut().filter(|t| **t > from);
+        later.for_each(|t| *t = from + (*t - from) / 3);
+    }
+    let file = pair(&dir, ["CLK", "DIO"], lines, [false, true]);
+    let what = "the periods of top.CLK, each length with where it first comes:";
+    let (command, _) = next(&dir, &file, what).unwrap();
+    assert_eq!(command, "measure DIR/drawn.vcd top.CLK");
 }
 
 /// Nothing but the answer is written, and it says which version wrote it.
