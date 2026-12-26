@@ -10,6 +10,7 @@ mod carry;
 mod convert;
 mod derive_form;
 mod explain;
+mod export_form;
 mod facts;
 #[cfg(feature = "figures")]
 mod figures;
@@ -237,6 +238,8 @@ enum Dialog {
         from: PathBuf,
         picked: Pending<Option<PathBuf>>,
     },
+    /// Where Export…'s form writes.
+    ExportAs(Pending<Option<PathBuf>>),
     /// Where Save writes the shaped capture.
     Save(Pending<Option<PathBuf>>),
     /// A recording whose setup the capture shaped takes.
@@ -323,6 +326,7 @@ impl Dialog {
             | Dialog::Export { picked, .. }
             | Dialog::Repair { picked, .. }
             | Dialog::Setup(picked)
+            | Dialog::ExportAs(picked)
             | Dialog::Save(picked) => one(picked),
         }
     }
@@ -1075,6 +1079,11 @@ impl App {
             }
             Dialog::Export { contents, .. } => self.export(ctx, path, contents),
             Dialog::Repair { from, .. } => self.repair(ctx, from, path),
+            Dialog::ExportAs(_) => {
+                if let Some(form) = self.capture.as_mut().and_then(|c| c.exporting.as_mut()) {
+                    form.start(ctx, path);
+                }
+            }
             Dialog::Save(_) => self.start_save(ctx, path),
             Dialog::Setup(_) => {
                 if let Some(capture) = &mut self.capture {
@@ -1082,6 +1091,43 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Export…'s form, while it is open: Export asks where, and then writes.
+    fn export_form(&mut self, ctx: &Context, frame: &eframe::Frame, theme: usize) {
+        let idle = self.dialog.is_none();
+        let Some(capture) = &mut self.capture else {
+            return;
+        };
+        let Some(form) = &mut capture.exporting else {
+            return;
+        };
+        let export = form.show(ctx, &self.palettes[theme], idle);
+        if form.gone(ctx) {
+            capture.exporting = None;
+            // A file named in a dialog still open is not the next form's.
+            self.dialog.take_if(|d| matches!(d, Dialog::ExportAs(_)));
+            return;
+        }
+        if !export {
+            return;
+        }
+        let (name, format) = form.offers();
+        #[cfg(test)]
+        if let Some(to) = testing::save_to(ctx) {
+            return form.start(ctx, to.with_file_name(name));
+        }
+        let (title, kind) = match format {
+            export_form::Format::Vcd => ("Export a VCD", "VCD"),
+            export_form::Format::Sr => ("Export a sigrok session file", "sigrok session"),
+        };
+        let dialog = AsyncFileDialog::new()
+            .set_parent(frame)
+            .set_title(title)
+            .set_file_name(name)
+            .add_filter(kind, &[format.extension()]);
+        let picked = picker::save_file(ctx, self.folder(dialog));
+        self.ask(picked.map(Dialog::ExportAs));
     }
 
     /// Save on the capture bar: where the list can be saved, asks where, offering where the last
@@ -1160,6 +1206,11 @@ impl App {
             again.carry_view(shown);
         }
         self.capture = Some(again);
+    }
+
+    /// Export…'s form is open.
+    fn exporting(&self) -> bool {
+        (self.capture.as_ref()).is_some_and(|c| c.exporting.is_some())
     }
 
     fn export(&mut self, ctx: &Context, path: PathBuf, contents: Contents) {
@@ -1918,11 +1969,14 @@ fn settings_problem(what: &str, path: &Path, error: &io::Error) -> String {
 }
 
 impl Drop for App {
-    /// A Save under way when the window closes is cancelled, and its partial file goes before
-    /// the process does, as the capture's spool file does.
+    /// A Save or an export under way when the window closes is cancelled, and its partial file goes
+    /// before the process does, as the capture's spool file does.
     fn drop(&mut self) {
         if let Some(capture) = &mut self.capture {
             capture.stop_save();
+            if let Some(form) = &mut capture.exporting {
+                form.stop();
+            }
             capture.remove_spools();
         }
     }
@@ -1959,11 +2013,11 @@ impl eframe::App for App {
         if let Some(capture) = &mut self.capture {
             capture.poll_setup(ctx);
         }
-        // One that opens while an ask waits keeps until it is answered: the ask is about the
-        // capture shown.
-        let landed = match self.leaving {
-            None => landed(&mut self.opening, |o| &o.result),
-            Some(_) => None,
+        // One that opens while an ask waits keeps until it is answered, and while the export form is
+        // open until it closes: they are about the capture shown.
+        let landed = match self.leaving.is_none() && !self.exporting() {
+            true => landed(&mut self.opening, |o| &o.result),
+            false => None,
         };
         let Some((opening, done)) = landed else {
             // The frame that says it is still loading.
@@ -2019,6 +2073,7 @@ impl eframe::App for App {
         });
         // No other file can open while a dialog is open or an ask waits; one opening is replaced.
         let idle = self.dialog.is_none()
+            && !self.exporting()
             && self.address.is_none()
             && self.leaving.is_none()
             && self.repairing.is_none()
@@ -2085,6 +2140,7 @@ impl eframe::App for App {
             }
         }
         self.ask_to_leave(&ctx, frame);
+        self.export_form(&ctx, frame, theme);
         let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
 
         let converting = self.opening.as_ref().is_some_and(|o| o.again.is_some());
@@ -4184,6 +4240,7 @@ mod tests {
     mod carrying;
     mod converting;
     mod deriving;
+    mod exporting;
     mod merging;
     mod saving;
     mod setup;

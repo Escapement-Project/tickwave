@@ -322,7 +322,7 @@ enum Line<'a> {
 }
 
 /// How long the window's close waits for a cancelled Save's worker to stop.
-const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+pub(crate) const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A recording Save wrote from a capture or a merge, while what it came from waits to be shaped
 /// again, and what its conversion or merge found.
