@@ -9,9 +9,11 @@ empty list.
 | --- | --- | --- |
 | `edges.json` | the edges by themselves, and where a channel wasn't seen | `starts`, `count`, the `first` twelve as `[tick, whether it rises]` and the `last`, the time `low` and `high`; or the `samples` and the `range`, `[least, most, mean]`; and `unseen`: how often, for how many `ticks`, how many `samples` the capture says were lost, and the `first` twelve |
 | `lengths.json` | pulse lengths by class, low, high and together | `[count, least, most, median, total, first]` for each class |
+| `mixed.json` | whether one figure stands for a set of lengths, `mixed`, and what they come to | `mixed`, and `figures` as `[count, least, p5, median, p95, most, mean]` |
 | `stretches.json` | bursts, the pauses between them, and which are alike | `count`, the shortest and the longest of the `pauses`, `kinds` and `others`; a kind's `classes` are `[count, median]` |
 | `unit.json` | the unit a line's lengths are whole multiples of | `ticks`, `pulses`, `odd`, `places` and `at` |
 | `extra.json` | an edge that was probably not on the wire | `[at, short, until]` for each |
+| `swings.json` | an analog channel's rises and falls between two values | `[count, least, most, first]`, or for those that turned back `[count, least, most, farthest, where]`, and how many are `open` or go `across` lost samples |
 | `levels.json` | the levels an analog channel keeps, and its bursts | `samples`, `kept` and `bursts`, whose `between` are `[count, level, from]` |
 | `follows.json` | which channel follows which | for the whole recording, a list of `channel`, `leader`, `after` and `picks_up` |
 | `beside.json` | whose edges the row's `places` lie beside | `near`, `of`, `within` and `median`, or `"chance"` |
@@ -34,6 +36,9 @@ order of their names, so a channel's name has to sort after its leader's. A chan
 - `ticks`, optionally: how many ticks of its own source there are to one of the recording's.
 - `ends`, optionally: the tick of its source that its level is known to. With no `samples` and 0 here, it's
   a line that is never known.
+
+`mixed.json` has lengths in place of channels, and says how at its top. In `swings.json` a row also gives the
+two values, `between`.
 
 `expect` names only what it checks. A number matches to a millionth, or `by` so much of `near` in
 `{"near": n, "by": m}`. Expected values are worked out from the wave.

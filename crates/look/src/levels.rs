@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_view::cursor::{AnalogCursor, Seen};
 use escapement_tickwave_view::format::model::{Exact, Sample};
+use escapement_tickwave_view::spans::Tick;
 use escapement_tickwave_view::{Error, Recording, Resolution};
 
 use crate::edges::Unseen;
@@ -179,10 +180,10 @@ pub fn analog(
         .zip(told.mean())
         .map(|((least, most), mean)| (least, most, mean));
     let scale = range.and_then(|(least, most, _)| Scale::new(least, most, told.samples));
-    let mut values = Lengths::default();
+    let mut values = Lengths::rough();
     let unseen = samples(rec, channel, span, cancel, |at, value| {
         if let (Some(v), Some(scale)) = (value, &scale) {
-            values.add(scale.whole(v), at);
+            values.add(scale.whole(v), at.axis);
         }
     })?;
     let (kept, bursts) = match (scale, range) {
@@ -321,14 +322,14 @@ impl Missing {
     }
 }
 
-/// Each sample's axis tick and value, and None where samples are missing before the next, in order.
-/// Gives where they are missing.
-fn samples(
+/// Each sample's tick and value, and None where samples are missing before the next, in order. Gives
+/// where they are missing.
+pub(crate) fn samples(
     rec: &Recording,
     channel: usize,
     span: &Range<i64>,
     cancel: &AtomicBool,
-    mut each: impl FnMut(i64, Option<f64>),
+    mut each: impl FnMut(Tick, Option<f64>),
 ) -> Result<Unseen, Error> {
     let f = |e: Exact| e.num() as f64 / e.den() as f64;
     let (scale, offset) = match rec.channels()[channel].resolution {
@@ -358,7 +359,11 @@ fn samples(
                 }
                 _ => f64::NAN,
             };
-            each(seen.axis(), value.is_finite().then_some(value));
+            let at = Tick {
+                axis: seen.axis(),
+                source: seen.source_tick(),
+            };
+            each(at, value.is_finite().then_some(value));
         }
         if read.taken == 0 || read.reached >= span.end {
             return Ok(missing.finish(span.end));
@@ -396,7 +401,7 @@ fn bursts(
     let mut cutter = Cutter {
         scale,
         run: None,
-        values: Lengths::default(),
+        values: Lengths::rough(),
         found: Bursts {
             over,
             count: 0,
@@ -408,8 +413,8 @@ fn bursts(
     };
     let mut last = span.start;
     samples(rec, channel, span, cancel, |at, value| {
-        cutter.add(at, value);
-        last = at;
+        cutter.add(at.axis, value);
+        last = at.axis;
     })?;
     cutter.close(last, false);
     let mut found = cutter.found;
