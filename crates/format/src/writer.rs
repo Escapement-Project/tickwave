@@ -897,8 +897,8 @@ impl Bundling {
             Some(Bundle::Files(mut files)) => {
                 for (name, text) in &files {
                     let first = text.lines().next().unwrap_or_default();
-                    if crate::parts::head_source(text).is_some()
-                        && let Ok(Some(key)) = crate::parts::line_object(first)
+                    if crate::json::head_source(text).is_some()
+                        && let Ok(Some(key)) = crate::json::line_object(first)
                     {
                         return Err(WriteError::Bundle(format!(
                             "{name:?}: its first line names key {key:?} twice"
@@ -1121,8 +1121,8 @@ pub(crate) fn bundle_payload(
     files: &BTreeMap<String, String>,
     level: i32,
 ) -> Result<Vec<u8>, WriteError> {
-    crate::bundle::bundle_payload(files, level).map_err(|e| match e {
-        crate::decode::DecodeError::Corrupt(why) => WriteError::Bundle(why),
+    crate::compress::bundle_payload(files, level).map_err(|e| match e {
+        crate::error::DecodeError::Corrupt(why) => WriteError::Bundle(why),
         e => WriteError::Zstd(std::io::Error::other(e.to_string())),
     })
 }
