@@ -292,6 +292,13 @@ pub fn annotations(n: u64) -> String {
     }
 }
 
+/// Writes a line to standard error, or nothing where nobody reads it any more: `eprintln!` panics then,
+/// and the exit status would no longer say how it went.
+pub fn complain(line: impl std::fmt::Display) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
 /// A tick as seconds, to the decimal place of one tick of the finest source and no further. Ticks
 /// where the arithmetic would pass u128.
 pub fn seconds(ticks: i64, header: &Header) -> String {

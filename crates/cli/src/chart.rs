@@ -20,6 +20,7 @@ use percent_encoding::utf8_percent_encode;
 use serde::{Deserialize, Serialize};
 use tracing::info;
 
+use crate::words::complain;
 use crate::{Exit, check, record};
 
 mod refused;
@@ -210,11 +211,11 @@ pub fn run(registry: &Registry, recipe: &Path, check: bool) -> Result<()> {
         match fs::read(path) {
             Ok(bytes) if bytes == text.as_bytes() => {}
             Ok(_) => {
-                eprintln!("{}: stale", path.display());
+                complain(format_args!("{}: stale", path.display()));
                 stale += 1;
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                eprintln!("{}: missing", path.display());
+                complain(format_args!("{}: missing", path.display()));
                 stale += 1;
             }
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
@@ -224,11 +225,11 @@ pub fn run(registry: &Registry, recipe: &Path, check: bool) -> Result<()> {
         info!("{}: every chart file is current", recipe.display());
         return Ok(());
     }
-    eprintln!(
+    complain(format_args!(
         "{stale} of {} chart files stale or missing: `tickwave chart {}` writes them",
         charts.len(),
         recipe.display()
-    );
+    ));
     Err(Exit(record::STALE_EXIT).into())
 }
 
@@ -500,7 +501,7 @@ fn point(
 /// they're the only problems.
 fn reported(recipe: &Path, problems: Vec<String>, broken: usize) -> Result<()> {
     for problem in &problems {
-        eprintln!("{}: {problem}", recipe.display());
+        complain(format_args!("{}: {problem}", recipe.display()));
     }
     match (problems.len(), broken) {
         (0, 0) => Ok(()),

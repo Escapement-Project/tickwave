@@ -24,7 +24,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -711,7 +711,8 @@ pub fn serve(site: Box<dyn Site>, files: Files, at: &At, port: u16, browser: boo
     let launch = format!("/{}", random()?);
     let mut served = Served::new(site, &random()?, launch.clone(), files, bound.port())?;
     served.open_at(at);
-    println!("{origin}{}", served.page);
+    // The browser has it all the same where nobody reads it here.
+    let _ = writeln!(io::stdout(), "{origin}{}", served.page);
     info!("serving the viewer until Ctrl-C");
     // Until this process ends.
     let pages = Arc::clone(&served.pages);

@@ -28,6 +28,8 @@ use serde::Serialize;
 use tracing::{info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
+use crate::words::complain;
+
 /// What the decoded blocks may hold, in bytes, as a view's cache.
 const CACHE: usize = 64 << 20;
 /// Host steps between moves of the progress bar.
@@ -1254,7 +1256,7 @@ pub fn resolved(
             if costs_only(problem) {
                 warn!("{}: {problem}", sidecar.display());
             } else {
-                eprintln!("{}: {problem}", sidecar.display());
+                complain(format_args!("{}: {problem}", sidecar.display()));
                 broken += 1;
             }
         }

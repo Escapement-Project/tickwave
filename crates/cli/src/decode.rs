@@ -19,7 +19,7 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::input::Data;
 use crate::window::some_in;
-use crate::words::{seconds_at, there_are};
+use crate::words::{complain, seconds_at, there_are};
 use crate::{DecodeArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
@@ -184,7 +184,7 @@ fn say(faults: &Faults, path: &Path) -> Result<()> {
         warn!("{}: {doubt}", path.display());
     }
     for stop in &faults.stops {
-        eprintln!("{}: {stop}", path.display());
+        complain(format_args!("{}: {stop}", path.display()));
     }
     match faults.stops.len() {
         0 => Ok(()),

@@ -26,6 +26,7 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::question::{digital, no_channel};
 use crate::sidecar::{self, Note, SidecarFiles};
+use crate::words::complain;
 use crate::{RenderArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
@@ -321,7 +322,7 @@ fn table_of(
     if let Err(problems) = sidecar::resolve_bundled(&footer.header, &files) {
         let own: Vec<&String> = problems.iter().filter(|p| p.contains(&named)).collect();
         for problem in &own {
-            eprintln!("{}: {problem}", name.display());
+            complain(format_args!("{}: {problem}", name.display()));
         }
         if !own.is_empty() {
             bail!("{}: [[persistence]] {id:?} is left out", name.display());

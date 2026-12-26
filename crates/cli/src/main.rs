@@ -3,6 +3,9 @@
 //! before its end, re-cut one into full-size blocks, run protocol decoders over one, open one in a
 //! viewer, and say what the viewers open show.
 
+// They panic where nobody reads what they write.
+#![warn(clippy::print_stderr, clippy::print_stdout)]
+
 mod annotations;
 mod bundle;
 mod chart;
@@ -1303,7 +1306,7 @@ fn main() -> std::process::ExitCode {
             std::process::ExitCode::from(status)
         }
         Err(e) => {
-            eprintln!("Error: {}", with_causes(&e));
+            words::complain(format_args!("Error: {}", with_causes(&e)));
             std::process::ExitCode::from(if no_channel(&e) { NOT_THERE } else { FAILED })
         }
     }
@@ -1354,7 +1357,7 @@ pub struct Exit(pub u8);
 impl Exit {
     /// Says `why`, for the command to end with `status`.
     pub fn saying(status: u8, why: impl std::fmt::Display) -> anyhow::Error {
-        eprintln!("Error: {why}");
+        words::complain(format_args!("Error: {why}"));
         Self(status).into()
     }
 }

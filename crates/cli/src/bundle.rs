@@ -25,7 +25,7 @@ use crate::sidecar::{
     SidecarFiles, included, is_agents, load_sidecar, read_sidecar, reported, resolve_bundled,
     say_later,
 };
-use crate::words::{annotations, listed};
+use crate::words::{annotations, complain, listed};
 use crate::{Exit, TARGET, record};
 
 /// Bundles `sidecar` into `recording` at `output`, or, for `--check`, compares `recording` with the
@@ -354,11 +354,11 @@ fn bundle_check(recording: &Path, sidecar: &Path, agents: bool) -> Result<()> {
     )?;
     let theirs = auxiliary_free(&copy_record, &copy_head, copy.fetch(&mut copy_file))?;
     let differ = |why: String| -> Result<()> {
-        eprintln!(
+        complain(format_args!(
             "{}: differs from the copy bundling {} would write: {why}",
             recording.display(),
             sidecar.display()
-        );
+        ));
         Err(Exit(record::STALE_EXIT).into())
     };
     let (ours, theirs) = match (ours, theirs) {

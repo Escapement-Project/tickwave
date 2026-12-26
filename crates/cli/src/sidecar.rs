@@ -17,7 +17,7 @@ pub use escapement_tickwave_import::sidecar::{
 use tracing::warn;
 
 use crate::input::{Data, needs_recording};
-use crate::words::there_are;
+use crate::words::{complain, there_are};
 use crate::{Exit, NOT_THERE, NOT_TOLD, TARGET, record};
 
 /// What an agent's notes go by as a generator's, alone or with a name after a dash.
@@ -207,7 +207,10 @@ pub fn read_sidecar(sidecar: &Path) -> Result<SidecarFiles> {
 /// The files `read` of the sidecar at `sidecar`, each include that wasn't read said.
 pub fn say_unread(sidecar: &Path, read: sidecar::Read) -> SidecarFiles {
     for (name, e) in &read.unread {
-        eprintln!("{}: reading the included {name}: {e}", sidecar.display());
+        complain(format_args!(
+            "{}: reading the included {name}: {e}",
+            sidecar.display()
+        ));
     }
     read.files
 }
@@ -249,7 +252,7 @@ pub fn reported(
         Ok(resolved) => Ok(resolved),
         Err(problems) => {
             for problem in &problems {
-                eprintln!("{}: {problem}", sidecar.display());
+                complain(format_args!("{}: {problem}", sidecar.display()));
             }
             match problems.len() {
                 1 => bail!("1 problem"),

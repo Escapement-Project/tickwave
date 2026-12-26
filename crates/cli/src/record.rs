@@ -24,6 +24,7 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::Exit;
 use crate::sidecar::SidecarFiles;
+use crate::words::complain;
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
 const CACHE: usize = 64 << 20;
@@ -378,7 +379,7 @@ pub fn check(
         .bind(registry, &rec, &[], HostOptions::default())
         .with_context(|| format!("binding the [[decode]] tables over {}", path.display()))?;
     let stale = |why: String| -> Result<()> {
-        eprintln!("{}: {why}", path.display());
+        complain(format_args!("{}: {why}", path.display()));
         Err(Exit(STALE_EXIT).into())
     };
     let (bytes, opened) = match placed(&mut file, &footer)? {
@@ -387,7 +388,10 @@ pub fn check(
         Some(Ok((_, bytes, opened))) => (bytes, opened),
     };
     let broken = |why: String| -> Result<()> {
-        eprintln!("{}: its decode record is broken: {why}", path.display());
+        complain(format_args!(
+            "{}: its decode record is broken: {why}",
+            path.display()
+        ));
         Err(Exit(DIFFERS_EXIT).into())
     };
     let reading = Reading::new(opened, &bound.host, &recipe);
@@ -407,22 +411,22 @@ pub fn check(
         let written = pass(registry, path, &rec, &recipe, options);
         let stopped = written.as_ref().err().and_then(|e| e.downcast_ref());
         if let Some(record::WriteError::Stopped(stop)) = stopped {
-            eprintln!(
+            complain(format_args!(
                 "{}: its decode record is current, but decoding the recording again gives another \
                  result: {stop}",
                 path.display()
-            );
+            ));
             return Err(Exit(DIFFERS_EXIT).into());
         }
         let written = written?;
         let now = rec::result(payload(&written.record))?;
         let held = rec::result(payload(&bytes))?;
         if let Some(part) = differs(&held, &now) {
-            eprintln!(
+            complain(format_args!(
                 "{}: its decode record is current, but decoding the recording again gives another \
                  result: {part} differs",
                 path.display()
-            );
+            ));
             return Err(Exit(DIFFERS_EXIT).into());
         }
     }
