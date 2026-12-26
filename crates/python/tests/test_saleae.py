@@ -32,14 +32,14 @@ def capture():
     return automation.Capture(holds | {"digital_0": holds["digital_4_0"]})
 
 
-def same_as_the_command(rec, source, names, tmp_path):
+def same_as_the_command(rec, source, names, tmp_path, *flags):
     """The file is what `tickwave convert saleae` makes of the export's `names`."""
     folder = tmp_path / "export"
     folder.mkdir()
     for stem, file in source.items():
         shutil.copy(file, folder / f"{stem}.bin")
     named = [f"--channel={stem}={name}" for stem, name in names.items()]
-    made.tickwave("convert", "saleae", folder, "-o", tmp_path / "theirs.tickwave", *named)
+    made.tickwave("convert", "saleae", folder, "-o", tmp_path / "theirs.tickwave", *named, *flags)
     assert rec.path.read_bytes() == (tmp_path / "theirs.tickwave").read_bytes()
     assert [c.name for c in rec.channels] == list(names.values())
 
@@ -84,6 +84,55 @@ def test_a_logic_devices_configuration_takes_indexes_and_names(tmp_path):
     with pytest.raises(tickwave.NotFound, match="refused to export analog channel 1"):
         tickwave.saleae.record(capture, device, tmp_path / "b.tickwave")
     assert capture.asked[-1] == ["analog_1"]
+
+
+@pytest.fixture
+def old(tmp_path):
+    """A Logic Pro's capture, whose export records no digital rate: a line that rises once, one that
+    never moves, and an analog one at 12.5 MS/s."""
+    (tmp_path / "old").mkdir()
+    holds = {stem: tmp_path / f"old/{stem}.bin" for stem in ["digital_0", "digital_1", "analog_2"]}
+    made.write_saleae(holds["digital_0"], [31_493_918 / 500e6], end=0.1)
+    made.write_saleae(holds["digital_1"], [], end=0.1)
+    made.write_saleae_analog(holds["analog_2"], [0.0, 3.3, 3.3], 12_500_000)
+    return automation.Capture(holds)
+
+
+@pytest.mark.parametrize(
+    "analog, digital",
+    [([], [(0, "PG")]), ([], [(1, "RUN")]), ([(2, "VDD")], [(0, "PG"), (1, "RUN")])],
+)
+def test_a_rate_the_export_doesnt_record_is_the_configurations(old, tmp_path, analog, digital):
+    """Even where no edge says anything of it."""
+    device = LogicDeviceConfiguration(analog, digital, digital_sample_rate=500_000_000)
+    rec = tickwave.saleae.record(old, device, tmp_path / "a.tickwave")
+    names = {f"analog_{k}": name for k, name in analog}
+    names |= {f"digital_{k}": name for k, name in digital}
+    if "PG" in names.values():
+        assert rec.edges("PG").rises.tolist() == [31_493_918]
+    assert rec.ticks_per_second == 500_000_000
+    assert made.info(rec.path)["header"]["sources"][0]["rate"] == "given"
+    same_as_the_command(rec, old.holds, names, tmp_path, "--rate=500M")
+
+
+@pytest.mark.parametrize("rate", [None, 0, 5e8, 80_000_000, 12_500_000])
+def test_a_rate_that_isnt_the_captures_is_inferred(old, tmp_path, rate):
+    """The capture may not be saved, so it converts all the same. 80 MHz is no multiple of the
+    analog rate, and the edge is on no tick of 12.5."""
+    device = LogicDeviceConfiguration([(2, "VDD")], [(0, "PG")], digital_sample_rate=rate)
+    rec = tickwave.saleae.record(old, device, tmp_path / "a.tickwave")
+    assert rec.seconds(rec.edges("PG").rises) == [31_493_918 / 500e6]
+    assert made.info(rec.path)["header"]["sources"][0]["rate"] == "inferred"
+    names = {"analog_2": "VDD", "digital_0": "PG"}
+    same_as_the_command(rec, old.holds, names, tmp_path)
+
+
+def test_a_rate_the_export_records_stays_the_exports(tmp_path):
+    holds = {"digital_0": PORT / "digital_3_1.bin"}
+    device = LogicDeviceConfiguration([], [(0, "SWDIO")], digital_sample_rate=2_000_000_000)
+    rec = tickwave.saleae.record(automation.Capture(holds), device, tmp_path / "a.tickwave")
+    assert rec.ticks_per_second == 1_000_000_000
+    same_as_the_command(rec, holds, {"digital_0": "SWDIO"}, tmp_path)
 
 
 def test_each_port_of_an_mso_keeps_its_own_start(capture, tmp_path, recwarn):

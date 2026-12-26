@@ -54,6 +54,9 @@ def record(
     channels, whose names they keep. A channel without a name takes its export file's. For a Logic
     MSO it can also name the channels to take, as `{DigitalInstrumentChannel(2, 0): "SWCLK"}`.
 
+    A Logic 8's or a Logic Pro's export doesn't record its digital sample rate, so the recording
+    takes the configuration's. Where the edges don't fit that one, it's inferred from them.
+
     The export goes to a folder beside `path` for the time it takes, so the disk needs room for the
     raw samples too. A file already at `path` is a `FileExistsError`. Save the capture first: what
     fails here ends the `with` that holds it."""
@@ -71,7 +74,8 @@ def record(
         for by, channel, name, what in wanted:
             stem = _export(capture, folder, by, channel, what)
             names[stem] = stem if name is None else name
-        return _convert_one_capture(folder, path, names)
+        rate = getattr(channels, "digital_sample_rate", None)
+        return _convert_one_capture(folder, path, names, rate)
 
 
 def _wanted(channels: Any) -> Iterator[tuple[str, Any, str | None]]:

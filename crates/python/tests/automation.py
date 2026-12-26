@@ -39,6 +39,7 @@ class LogicChannel(NamedTuple):
 class LogicDeviceConfiguration:
     enabled_analog_channels: list[int | LogicChannel] = field(default_factory=list)
     enabled_digital_channels: list[int | LogicChannel] = field(default_factory=list)
+    digital_sample_rate: int | None = None
 
 
 @dataclass
@@ -63,13 +64,15 @@ class MsoDeviceConfiguration:
 
 
 def start_of(file: bytes) -> float:
-    """When a version 1 export file starts: a digital one, or an analog one."""
-    start: float = struct.unpack_from("<d", file, 24 if file[12] else 36)[0]
+    """When an export file starts, by its version and whether it's an analog one."""
+    at = {(0, 0): 20, (0, 1): 16, (1, 0): 36, (1, 1): 24}[file[8], file[12]]
+    start: float = struct.unpack_from("<d", file, at)[0]
     return start
 
 
 def starting(file: bytes, start: float) -> bytes:
-    """A version 1 export file of one chunk, without what it holds before `start`."""
+    """An export file without what it holds before `start`. One that starts earlier is of version 1,
+    in one chunk."""
     if start == start_of(file):
         return file
     if file[12]:
