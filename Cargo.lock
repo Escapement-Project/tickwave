@@ -1588,6 +1588,7 @@ dependencies = [
  "escapement-tickwave-egui",
  "escapement-tickwave-format",
  "escapement-tickwave-import",
+ "escapement-tickwave-look",
  "escapement-tickwave-present",
  "escapement-tickwave-render",
  "escapement-tickwave-view",
