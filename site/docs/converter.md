@@ -530,11 +530,12 @@ What wasn't looked at
 Next
   every burst and length of one channel:
     tickwave look bench.vcd LOG
-  a picture of the first odd place:
-    tickwave render bench.vcd --window 10.6ms..10.81ms -o look-1.png
+  a picture of how long the pulses of LOG last:
+    tickwave render bench.vcd --window 0ms..142.894399ms --lengths=LOG -o look-1.png
 ```
 
-This capture was made for the example. A relay's edges put short spikes on a serial line.
+This capture was made for the example. A relay's edges put short spikes on a serial line. If you'd like
+to try the commands on it, it's `testdata/look/relay.tickwave` in tickwave's repository.
 
 - **Each channel** comes first. `8.681 us × 3,888` is 3,888 pulses of that length. An analog channel
   has the levels it keeps to and its bursts.
@@ -547,6 +548,8 @@ This capture was made for the example. A relay's edges put short spikes on a ser
 - **What wasn't looked at** has what it left out, such as the times for which nothing was recorded.
 
 What it can't tell, it leaves out. If nothing stands out, there can still be a fault.
+
+[The picture it suggests](render.md#how-long-the-pulses-last) shows those eight places at a glance.
 
 Name channels after the file to see only those, with every length and burst. `--window 8ms..27ms`
 looks at a part. The times it prints go into `--window` as they are, for `look` and for `render`.
