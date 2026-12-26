@@ -316,8 +316,13 @@ struct LookArgs {
     /// their pulses in place of the first few.
     #[arg(value_name = "CHANNEL")]
     channels: Vec<String>,
+    /// Say what differs between this recording and another, such as that of a board that works. They're
+    /// lined up by an edge that both have, and their channels go by name.
+    #[arg(long, value_name = "OTHER")]
+    against: Option<PathBuf>,
     /// The window to look at, as START..END: both ends whole numbers of the recording's ticks or both
-    /// decimals with a unit, such as 8ms..27ms. Without it, the whole recording.
+    /// decimals with a unit, such as 8ms..27ms. Without it, the whole recording. With --against, the
+    /// same stretch of the other once they're lined up.
     #[arg(long, value_name = "START..END", value_parser = parse_window)]
     window: Option<(String, String)>,
     /// Print it as one JSON object, its times in the recording's ticks.

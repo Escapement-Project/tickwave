@@ -9,9 +9,9 @@ use crate::words::quoted;
 use escapement_tickwave_format::model::Ratio;
 
 /// The most rows of a list.
-const ROWS: usize = 40;
+pub const ROWS: usize = 40;
 /// How many lengths of a channel, and places of one thing, a line gives.
-const FEW: usize = 4;
+pub const FEW: usize = 4;
 const PLACES: usize = 12;
 
 /// Writes `answer` for a reader. `file` is the recording as a command takes it, and `detail` has every
@@ -22,12 +22,14 @@ pub fn say(answer: &Answer, file: &str, detail: bool) -> String {
         answer.recording.ticks_per_second[1],
     );
     let mut text = Text {
-        clock: Clock::new(timebase.unwrap_or(Ratio::ONE), answer.recording.length),
+        side: Side {
+            clock: Clock::new(timebase.unwrap_or(Ratio::ONE), answer.recording.length),
+            detail,
+        },
         answer,
         file: quoted(file),
         // A name that acts on a terminal has no place in a line to copy.
         pastes: file.chars().all(|c| !super::words::acts(c)),
-        detail,
         pictures: 0,
         out: String::new(),
     };
@@ -43,10 +45,9 @@ pub fn say(answer: &Answer, file: &str, detail: bool) -> String {
 
 struct Text<'a> {
     answer: &'a Answer,
-    clock: Clock,
+    side: Side,
     file: String,
     pastes: bool,
-    detail: bool,
     /// How many of the commands so far draw one, each to a file of its own.
     pictures: u32,
     out: String,
@@ -67,7 +68,117 @@ fn from(count: u64, whole: bool, at: &str) -> String {
 }
 
 /// One of the recording's ticks, as `step`s go.
-const TICK: Ratio = Ratio::ONE;
+pub const TICK: Ratio = Ratio::ONE;
+
+/// Writes the places and the lengths of one recording.
+pub struct Side {
+    pub clock: Clock,
+    /// Whether every place is given, or the first few.
+    pub detail: bool,
+}
+
+impl Side {
+    pub fn at(&self, tick: i64) -> String {
+        self.clock.at(tick, TICK)
+    }
+
+    pub fn start_to_end(&self, [from, to]: Span) -> String {
+        format!("{} to {}", self.at(from), self.at(to))
+    }
+
+    /// The first few places, and how many more there are.
+    pub fn places(&self, at: impl Iterator<Item = String>, all: u64) -> String {
+        let most = if self.detail { ROWS } else { PLACES };
+        let said: Vec<String> = at.take(most).collect();
+        match all.saturating_sub(said.len() as u64) {
+            0 => said.join(", "),
+            more => format!("{} and {} more", said.join(", "), count(more)),
+        }
+    }
+
+    /// Something unlike the rest, and whose edges it lies beside, a line each.
+    pub fn odd(&self, u: &Unlike) -> Vec<String> {
+        let line = match &u.what {
+            Odd::Pulses {
+                pulse_unit: unit,
+                pulses,
+                places,
+                at,
+            } => {
+                let last = if *pulses == 1 { "lasts" } else { "last" };
+                let places_are = match pulses == places {
+                    true => String::new(),
+                    false => format!(", in {}", many(*places, "place")),
+                };
+                format!(
+                    "{} that {last} no whole number of {}{places_are}: {}",
+                    many(*pulses, "pulse"),
+                    self.clock.long(unit.0, TICK),
+                    self.places(at.iter().map(|&t| self.at(t)), *places)
+                )
+            }
+            Odd::ExtraEdge { count, first } => {
+                let one = |e: &super::answer::Extra| {
+                    format!("{} (upside down to {})", self.at(e.at), self.at(e.until))
+                };
+                format!(
+                    "by a guess, {} not on the wire, each with the clock upside down from there: {}",
+                    many(*count, "edge"),
+                    self.places(first.iter().map(one), *count)
+                )
+            }
+            Odd::Bursts { of, alike, at } => {
+                let others = match of - alike {
+                    1 => "The other".to_owned(),
+                    n => format!("The other {}", count(n)),
+                };
+                let at_each = at.iter().map(|&s| self.start_to_end(s));
+                format!(
+                    "{} of {} bursts are alike. {others}: {}",
+                    count(*alike),
+                    count(*of),
+                    self.places(at_each, at.len() as u64)
+                )
+            }
+        };
+        let mut lines = vec![format!("{}: {line}", shown(&u.channel))];
+        lines.extend(u.beside.iter().map(|n| self.near(n)));
+        if !u.no_nearer.is_empty() {
+            let names: Vec<String> = u.no_nearer.iter().map(|n| shown(n)).collect();
+            lines.push(format!(
+                "The edges of {} come no nearer than chance would have them",
+                all_of(&names, 8)
+            ));
+        }
+        lines
+    }
+
+    fn near(&self, n: &Near) -> String {
+        let channel = shown(&n.channel);
+        let how_many = match n.near == n.of {
+            true if n.of == 1 => "It lies".to_owned(),
+            true => format!("All {} lie", count(n.of)),
+            false => format!("{} of the {} lie", count(n.near), count(n.of)),
+        };
+        let within = self.clock.long(n.within as f64, TICK);
+        let median = self.clock.long(n.median.unsigned_abs() as f64, TICK);
+        let side = match n.median {
+            0 => "at it",
+            m if m > 0 => "after it",
+            _ => "before it",
+        };
+        let median = if n.median == 0 {
+            String::new()
+        } else {
+            format!("{median} ")
+        };
+        format!(
+            "{how_many} within {within} of an edge of {channel}, {median}{side} at the median. {channel} \
+             has {}",
+            many(n.edges, "edge")
+        )
+    }
+}
 
 impl Text<'_> {
     fn line(&mut self, line: &str) {
@@ -92,16 +203,16 @@ impl Text<'_> {
     }
 
     fn at(&self, tick: i64) -> String {
-        self.clock.at(tick, TICK)
+        self.side.at(tick)
     }
 
-    fn start_to_end(&self, [from, to]: Span) -> String {
-        format!("{} to {}", self.at(from), self.at(to))
+    fn start_to_end(&self, span: Span) -> String {
+        self.side.start_to_end(span)
     }
 
     fn recording(&mut self) {
         let r = &self.answer.recording;
-        let tick = self.clock.tick();
+        let tick = self.side.clock.tick();
         let id = r.content_id.as_deref().unwrap_or("not finished");
         let length = self.at(r.length);
         let channels = many(self.answer.channels.len() as u64, "channel");
@@ -136,7 +247,7 @@ impl Text<'_> {
     }
 
     fn digital(&mut self, name: &str, d: &Digital) {
-        let at = |tick| self.clock.at(tick, d.source_tick);
+        let at = |tick| self.side.clock.at(tick, d.source_tick);
         let high = percent(d.high_share.unwrap_or(0.0));
         let starts = match d.starts {
             Some(true) => "starts high",
@@ -170,7 +281,7 @@ impl Text<'_> {
             ),
         };
         self.line(&format!("{name}: {line}"));
-        if !few || self.detail {
+        if !few || self.side.detail {
             self.lengths(d);
         }
         if let Some(b) = &d.bursts {
@@ -187,7 +298,7 @@ impl Text<'_> {
                 let nearly = if u.odd > 0 { "nearly all " } else { "" };
                 format!(
                     ", {nearly}multiples of {}",
-                    self.clock.long(u.ticks.0, d.source_tick)
+                    self.side.clock.long(u.ticks.0, d.source_tick)
                 )
             }
         };
@@ -195,7 +306,7 @@ impl Text<'_> {
             (Some(high), Some(low)) => {
                 let (a, b) = (high.median.0, low.median.0);
                 let alike = (a - b).abs() <= (0.05 * a.max(b)).max(1.5 * d.step.0);
-                match alike && !self.detail {
+                match alike && !self.side.detail {
                     true => vec![format!("  pulses{unit}: {}", of(&d.lengths.all))],
                     false => vec![
                         format!("  high pulses{unit}: {}", of(&d.lengths.high)),
@@ -217,9 +328,9 @@ impl Text<'_> {
         let pause = d.bursts.as_ref().map_or(f64::INFINITY, |b| b.pauses[0].0);
         let mut classes: Vec<&Class> = classes.iter().filter(|c| c.least.0 < pause).collect();
         classes.sort_by_key(|c| std::cmp::Reverse(c.count));
-        let most = if self.detail { ROWS } else { FEW };
+        let most = if self.side.detail { ROWS } else { FEW };
         let one = |c: &&Class| {
-            let long = self.clock.long(c.median.0, d.source_tick);
+            let long = self.side.clock.long(c.median.0, d.source_tick);
             format!("{long} × {}", count(c.count))
         };
         let mut line = classes
@@ -243,8 +354,8 @@ impl Text<'_> {
         {
             line += &format!(
                 ". Those of {} take the most time, {} together",
-                self.clock.long(longest.median.0, d.source_tick),
-                self.clock.long(longest.total.0, d.source_tick)
+                self.side.clock.long(longest.median.0, d.source_tick),
+                self.side.clock.long(longest.total.0, d.source_tick)
             );
         }
         match classes.is_empty() {
@@ -254,7 +365,7 @@ impl Text<'_> {
     }
 
     fn bursts(&mut self, d: &Digital, b: &Bursts) {
-        let long = |c: &Class| self.clock.long(c.median.0, d.source_tick);
+        let long = |c: &Class| self.side.clock.long(c.median.0, d.source_tick);
         let commonest = |k: &Burst| {
             let most = k.lengths.iter().max_by_key(|c| c.count)?;
             let all: u64 = k.lengths.iter().map(|c| c.count).sum();
@@ -264,7 +375,7 @@ impl Text<'_> {
         let first = b.kinds.first().and_then(commonest);
         let differ = b.kinds.iter().any(|k| commonest(k) != first);
         let one = |k: &Burst| {
-            let mostly = commonest(k).filter(|_| differ && !self.detail);
+            let mostly = commonest(k).filter(|_| differ && !self.side.detail);
             Kind {
                 count: k.count,
                 like: format!(
@@ -272,10 +383,14 @@ impl Text<'_> {
                     many(k.edges, "edge"),
                     match k.edges {
                         1 => String::new(),
-                        _ => format!(" in {}", self.clock.long(k.length.0, d.source_tick)),
+                        _ => format!(" in {}", self.side.clock.long(k.length.0, d.source_tick)),
                     },
                     mostly.map_or(String::new(), |m| format!(", mostly {m} apart")),
-                    from(k.count, k.whole, &self.clock.at(k.first[0], d.source_tick)),
+                    from(
+                        k.count,
+                        k.whole,
+                        &self.side.clock.at(k.first[0], d.source_tick)
+                    ),
                 ),
                 lengths: (k.lengths.iter())
                     .map(|c| format!("{} × {}", long(c), count(c.count)))
@@ -284,6 +399,7 @@ impl Text<'_> {
         };
         let kinds: Vec<Kind> = b.kinds.iter().map(one).collect();
         let apart = self
+            .side
             .clock
             .between(b.pauses[0].0, b.pauses[1].0, d.source_tick);
         let head = format!("{} {apart} apart", many(b.count, "burst"));
@@ -298,7 +414,7 @@ impl Text<'_> {
         };
         let line = match kinds {
             [one] if one.count == all => format!("{head}, all alike: {}", one.like),
-            _ if self.detail => {
+            _ if self.side.detail => {
                 self.line(&format!("  {head}:"));
                 for k in kinds {
                     self.line(&format!("    {}", says(k)));
@@ -355,7 +471,7 @@ impl Text<'_> {
                     percent(l.share)
                 )
             };
-            let most = if self.detail { ROWS } else { FEW };
+            let most = if self.side.detail { ROWS } else { FEW };
             let mut levels: Vec<String> = a.levels.iter().take(most).map(level).collect();
             if a.levels.len() > most {
                 levels.push(format!("{} more", a.levels.len() - most));
@@ -367,7 +483,7 @@ impl Text<'_> {
         };
         let one = |k: &AnalogBurst| {
             let [start, end] = k.first;
-            let long = self.clock.long((end - start) as f64, TICK);
+            let long = self.side.clock.long((end - start) as f64, TICK);
             let from = from(k.count, k.whole, &self.at(start));
             Kind {
                 count: k.count,
@@ -379,7 +495,7 @@ impl Text<'_> {
         let head = format!("{} over {}", many(b.count, "burst"), say(b.over));
         self.kinds(&head, &kinds, b.count, b.others);
         if let [first, rest @ ..] = &b.between[..] {
-            let most = if self.detail { ROWS } else { FEW };
+            let most = if self.side.detail { ROWS } else { FEW };
             let mut line = format!("  {} between them", say(first.level));
             for x in rest.iter().take(most) {
                 line += &format!(", {} from {}", say(x.level), self.at(x.from));
@@ -416,7 +532,7 @@ impl Text<'_> {
                 match a.lag {
                     [0, 0] => format!("{how_many}{of} come as {leader} {rises}"),
                     [least, most] => {
-                        let lag = self.clock.between(least as f64, most as f64, TICK);
+                        let lag = self.side.clock.between(least as f64, most as f64, TICK);
                         format!("{how_many}{of} come {lag} after {leader} {rises}")
                     }
                 }
@@ -428,7 +544,7 @@ impl Text<'_> {
             Some(p) => {
                 let level = if p.rests { "high" } else { "low" };
                 let [least, most] = p.pulses.map(|t| t.0);
-                let long = self.clock.between(least, most, TICK);
+                let long = self.side.clock.between(least, most, TICK);
                 format!(
                     "rests {level} but for pulses of {long}, and {}. Nothing drives it, by the look of \
                      it: it picks up {leader}",
@@ -446,100 +562,11 @@ impl Text<'_> {
             return;
         }
         self.title("Unlike the rest");
-        self.list(&answer.unlike, "things", |t, u| t.odd(u));
-    }
-
-    /// The first few places, and how many more there are.
-    fn places(&self, at: impl Iterator<Item = String>, all: u64) -> String {
-        let most = if self.detail { ROWS } else { PLACES };
-        let said: Vec<String> = at.take(most).collect();
-        match all.saturating_sub(said.len() as u64) {
-            0 => said.join(", "),
-            more => format!("{} and {} more", said.join(", "), count(more)),
-        }
-    }
-
-    fn odd(&mut self, u: &Unlike) {
-        let line = match &u.what {
-            Odd::Pulses {
-                pulse_unit: unit,
-                pulses,
-                places,
-                at,
-            } => {
-                let last = if *pulses == 1 { "lasts" } else { "last" };
-                let places_are = match pulses == places {
-                    true => String::new(),
-                    false => format!(", in {}", many(*places, "place")),
-                };
-                format!(
-                    "{} that {last} no whole number of {}{places_are}: {}",
-                    many(*pulses, "pulse"),
-                    self.clock.long(unit.0, TICK),
-                    self.places(at.iter().map(|&t| self.at(t)), *places)
-                )
+        self.list(&answer.unlike, "things", |t, u| {
+            for (k, line) in t.side.odd(u).iter().enumerate() {
+                t.line(&format!("{}{line}", if k == 0 { "  " } else { "    " }));
             }
-            Odd::ExtraEdge { count, first } => {
-                let one = |e: &super::answer::Extra| {
-                    format!("{} (upside down to {})", self.at(e.at), self.at(e.until))
-                };
-                format!(
-                    "by a guess, {} not on the wire, each with the clock upside down from there: {}",
-                    many(*count, "edge"),
-                    self.places(first.iter().map(one), *count)
-                )
-            }
-            Odd::Bursts { of, alike, at } => {
-                let others = match of - alike {
-                    1 => "The other".to_owned(),
-                    n => format!("The other {}", count(n)),
-                };
-                let at_each = at.iter().map(|&s| self.start_to_end(s));
-                format!(
-                    "{} of {} bursts are alike. {others}: {}",
-                    count(*alike),
-                    count(*of),
-                    self.places(at_each, at.len() as u64)
-                )
-            }
-        };
-        self.line(&format!("  {}: {line}", shown(&u.channel)));
-        for near in &u.beside {
-            self.near(near);
-        }
-        if !u.no_nearer.is_empty() {
-            let names: Vec<String> = u.no_nearer.iter().map(|n| shown(n)).collect();
-            self.line(&format!(
-                "    The edges of {} come no nearer than chance would have them",
-                all_of(&names, 8)
-            ));
-        }
-    }
-
-    fn near(&mut self, n: &Near) {
-        let channel = shown(&n.channel);
-        let how_many = match n.near == n.of {
-            true if n.of == 1 => "It lies".to_owned(),
-            true => format!("All {} lie", count(n.of)),
-            false => format!("{} of the {} lie", count(n.near), count(n.of)),
-        };
-        let within = self.clock.long(n.within as f64, TICK);
-        let median = self.clock.long(n.median.unsigned_abs() as f64, TICK);
-        let side = match n.median {
-            0 => "at it",
-            m if m > 0 => "after it",
-            _ => "before it",
-        };
-        let median = if n.median == 0 {
-            String::new()
-        } else {
-            format!("{median} ")
-        };
-        self.line(&format!(
-            "    {how_many} within {within} of an edge of {channel}, {median}{side} at the median. {channel} \
-             has {}",
-            many(n.edges, "edge")
-        ));
+        });
     }
 
     fn reads_as(&mut self) {
@@ -630,12 +657,12 @@ impl Text<'_> {
             0 => String::new(),
             n => format!(", {} lost", many(n, "sample")),
         };
-        let long = self.clock.long(u.ticks as f64, TICK);
+        let long = self.side.clock.long(u.ticks as f64, TICK);
         let first = u.first.iter().map(|&s| self.start_to_end(s));
         self.line(&format!(
             "  {}: not recorded for {long}{lost}: {}",
             shown(channel),
-            self.places(first, u.count)
+            self.side.places(first, u.count)
         ));
     }
 
@@ -695,7 +722,7 @@ impl Text<'_> {
         let only: String = (channels.iter())
             .map(|c| format!(" --channel={}", quoted(c)))
             .collect();
-        let window = self.clock.window(see[0], see[1]);
+        let window = self.side.clock.window(see[0], see[1]);
         self.pictures += 1;
         self.line(&format!(
             "    tickwave render {} --window {window}{only} -o look-{}.png",
@@ -800,7 +827,7 @@ impl Text<'_> {
 }
 
 /// What a decoder read, as a sentence has it.
-fn counts(c: &Counts) -> String {
+pub fn counts(c: &Counts) -> String {
     let some = |n: Option<u64>, what: &str| n.filter(|&n| n > 0).map(|n| many(n, what));
     let read = [
         some(c.frames, "frame"),
