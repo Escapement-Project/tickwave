@@ -12,6 +12,16 @@
       "expect": {"CLK": [[4380, 20, 16400]]}
     },
     {
+      "name": "the short part comes first and is less than an eighth of a half-period: it's the edge that ends it",
+      "channels": {"CLK": {"from": 0, "wave": [[10, 250, 250], 20, 230, [30, 240, 250], 500, [10, 250, 250]]}},
+      "expect": {"CLK": [[5020, 20, 19950]]}
+    },
+    {
+      "name": "and where it comes last, it's the edge that begins it",
+      "channels": {"CLK": {"from": 0, "wave": [[10, 250, 250], 230, 20, [30, 250, 250], 500, [10, 250, 250]]}},
+      "expect": {"CLK": [[5230, 20, 20250]]}
+    },
+    {
       "name": "the long half-period never comes: the clock may simply be so",
       "channels": {"CLK": {"from": 0, "wave": [[10, 250, 250], 39, 211, [30, 250, 250]]}},
       "expect": {"CLK": []}
