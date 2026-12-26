@@ -1091,7 +1091,7 @@ fn the_content_id_takes_each_list_as_a_digest_and_each_derived_channel_after_the
     assert_eq!(plain, id_with(&|_| {}));
 }
 
-/// FORMAT.md, "tickwave's writer": a gap is hashed once the block holding its end closes, and
+/// WRITER.md: a gap is hashed once the block holding its end closes, and
 /// an end that would leave out a hashed gap is refused; one whose end the overview has taken is
 /// refused too. A gap whose end lies before where the channel is settled is refused as it comes.
 #[test]
@@ -1288,7 +1288,7 @@ fn a_list_page_comes_after_the_block_that_holds_its_last_entry() {
     assert_eq!(fixed.header.content_id, footer.header.content_id);
 }
 
-/// FORMAT.md, "tickwave's writer": at most 4 MiB of gaps wait, 17 bytes each, for the blocks
+/// WRITER.md: at most 4 MiB of gaps wait, 17 bytes each, for the blocks
 /// that hold their ends.
 #[test]
 fn gaps_waiting_past_4_mib_are_refused() {
@@ -1331,7 +1331,7 @@ fn gaps_waiting_past_4_mib_are_refused() {
     .unwrap();
 }
 
-/// FORMAT.md, "tickwave's writer": the gaps a block has taken that end before a promise count
+/// WRITER.md: the gaps a block has taken that end before a promise count
 /// toward its target at 17 bytes each, so a producer that promises never meets the waiting-gap
 /// limit; and a flush closes a block that holds a gap's end before its tick. The gaps count only
 /// toward the target: an encoder's promise with every item cuts no block a gap.

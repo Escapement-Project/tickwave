@@ -1,19 +1,20 @@
 // The browser's converter, run in Node through the same WASM module and requests: for every case in
 // testdata/import/converted.json it must write the CLI's bytes exactly, with the same settings, and
 // the facts the case pins; for every capture fixture in described.json it must offer the channels
-// the case lists. Its merge is held to merged.json the same way. The CLI runs through cargo
+// the case lists. Its merge is held to merged.json the same way, and its export to what the CLI
+// writes and says of the same recording. The CLI runs through cargo
 // (crates/convert-wasm/build.sh builds the module first). import's tests read the tables too.
 
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { failed } from "../../site/capture.ts";
-import { convertFiles, describeFiles, mergeFiles } from "../scripts/node-convert.ts";
+import { convertFiles, describeFiles, exportFile, mergeFiles } from "../scripts/node-convert.ts";
 import { openTickwave } from "../scripts/node-wasm.ts";
-import { DEFAULTS, type MergeSettings, type Settings, type SourceKind } from "../src/convert/protocol.ts";
+import { DEFAULTS, type ExportAsk, type MergeSettings, type Settings, type SourceKind } from "../src/convert/protocol.ts";
 import { tickwaveCommand } from "./cli.ts";
 import { v0Copy } from "./saleae-v0.ts";
 
@@ -170,6 +171,37 @@ for (const c of table<Described>("described.json")) {
     assert.deepEqual(offered, c.expect);
   });
 }
+
+for (const [name, ask] of Object.entries<ExportAsk>({
+  "a VCD": { format: "vcd", channels: ["DIO0", "V", "P", "range"], window: null, rate: null },
+  "a window as a VCD": { format: "vcd", channels: ["I", "DIO0"], window: [100_001, 200_002], rate: null },
+  "a session file": { format: "sr", channels: ["I", "P", "DIO0", "V"], window: null, rate: null },
+  "a window as a session file at a rate": { format: "sr", channels: ["DIO0", "I"], window: [100_001, 200_002], rate: "12.5k" },
+})) {
+  test(`the browser's export writes the CLI's bytes and says what they lack in its words: ${name}`, () => {
+    const from = join(REPO, "web/fixtures/energy.tickwave");
+    const to = join(OUT, `${name}.${ask.format}`);
+    const { channels, window, rate } = ask;
+    const args = [...channels.flatMap((c) => ["--channel", c]), ...(window ? ["--window", window.join("..")] : []), ...(rate === null ? [] : ["--rate", rate])];
+    const [program, given] = tickwaveCommand("export", from, "-o", to, ...args);
+    const { status, stderr } = spawnSync(program, given, { cwd: REPO, encoding: "utf8" });
+    assert.equal(status, 0, stderr);
+    const { file, answer } = exportFile(from, ask);
+    assert.ok(Buffer.from(file).equals(readFileSync(to)), "the bytes differ");
+    // After them, the command says what it wrote.
+    const said = stderr.trimEnd().split("\n").slice(0, -1);
+    assert.deepEqual(answer, { missing: said.map((line) => line.replace(/^Warning: /, "").replace(/^[a-z]/, (c) => c.toUpperCase())) });
+  });
+}
+
+test("a session file too large at the exact rate names one that would do, and writes nothing", () => {
+  const burst = join(REPO, "web/fixtures/burst.tickwave");
+  const ask: ExportAsk = { format: "sr", channels: ["D", "Q"], window: null, rate: null };
+  const { file, answer } = exportFile(burst, ask);
+  const why = "it takes 1 GHz to have a sample at every edge, and that is 3600.0 GB of samples. Give a lower sample rate, such as 1M";
+  assert.deepEqual([file.length, answer], [0, { why, rate: "1M" }]);
+  assert.throws(() => exportFile(burst, { ...ask, rate: "50x" }), /^Error: expected a rate in hertz, such as 50000000, 50M or 12\.5M; got "50x"$/);
+});
 
 test("a Saleae export's passes: its edges checked once, then codes and encoding, and nothing checks what it wrote", () => {
   const dir = join(DATA, "saleae/swd50-cut");

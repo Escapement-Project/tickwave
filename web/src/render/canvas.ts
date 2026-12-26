@@ -1,6 +1,8 @@
 // How large a canvas a browser draws. Past it, Chromium draws nothing and says nothing, and Firefox
 // throws. These are Chromium's limits: Firefox takes as long a side and twice the area.
 
+import { onPaper } from "../face.ts";
+
 /** The longest side of a canvas, in its own pixels. */
 export const LONGEST_SIDE = 65_535;
 
@@ -38,4 +40,20 @@ export function onColours(canvas: HTMLCanvasElement, colours: readonly string[],
   }
   ctx.drawImage(canvas, -left, -top);
   return copy;
+}
+
+/** Clears a canvas to draw it again. For paper it takes the background behind it, because Chromium
+ * prints one drawn for the paper with white where it was cleared. */
+export function clear(ctx: CanvasRenderingContext2D): void {
+  const { width, height } = ctx.canvas;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  if (!onPaper()) return;
+  for (let e: Element | null = ctx.canvas; e; e = e.parentElement ?? (e.getRootNode() as Partial<ShadowRoot>).host ?? null) {
+    const behind = getComputedStyle(e).backgroundColor;
+    if (behind === "rgba(0, 0, 0, 0)") continue;
+    ctx.fillStyle = behind;
+    ctx.fillRect(0, 0, width, height);
+    return;
+  }
 }

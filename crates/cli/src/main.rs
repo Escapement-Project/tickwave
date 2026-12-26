@@ -1,6 +1,7 @@
-//! `tickwave`: convert captures into tickwave's recording format, describe a recording, check one
-//! against its source, repair one cut off before its end, re-cut one into full-size blocks, run
-//! protocol decoders over one, open one in a viewer, and say what the viewers open show.
+//! `tickwave`: convert captures into tickwave's recording format and recordings into other tools',
+//! describe a recording, say what its channels do, check one against its source, repair one cut off
+//! before its end, re-cut one into full-size blocks, run protocol decoders over one, open one in a
+//! viewer, and say what the viewers open show.
 
 mod annotations;
 mod bundle;
@@ -9,9 +10,11 @@ mod check;
 mod convert;
 mod decode;
 mod decoders;
+mod export;
 mod info;
 mod input;
 mod interrupt;
+mod look;
 mod merge;
 mod open;
 mod output;
@@ -59,9 +62,9 @@ const TARGET: &str = "tickwave";
 const EXAMPLES: &str = "\
 Examples:
   tickwave convert sigrok capture.sr -o capture.tickwave
-  tickwave convert vcd dump.vcd -o dump.tickwave
   tickwave convert saleae export --channel digital_0=CLK -o export.tickwave
   tickwave info capture.sr
+  tickwave look capture.sr
   tickwave verify capture.tickwave --against capture.sr
   tickwave merge capture.tickwave dump.tickwave -o both.tickwave
   tickwave bundle capture.tickwave --sidecar notes.toml -o shared.tickwave
@@ -69,6 +72,7 @@ Examples:
   tickwave decode capture.sr -d uart:line=TX --list
   tickwave decoders uart
   tickwave render capture.tickwave --window 1ms..2ms -o capture.svg
+  tickwave export capture.tickwave -o capture.vcd
   tickwave chart clock.chart.toml
   tickwave repair cut.tickwave -o whole.tickwave
   tickwave recut live.tickwave -o compact.tickwave
@@ -87,8 +91,7 @@ Examples:
 struct Cli {
     #[command(subcommand)]
     command: Command,
-    /// The most to decode from one block, overview block or strip, in MiB. A recording that needs
-    /// more is refused.
+    /// The most to decode from a block of any kind, in MiB. One that needs more is refused.
     #[arg(long, global = true, default_value_t = 64, value_name = "MIB")]
     max_decoded_mib: u16,
     /// Say more on standard error: the time and level of each line, and of a recording made, its
@@ -119,6 +122,19 @@ enum Command {
         #[arg(long)]
         drift: bool,
     },
+    /// Say what each channel of a recording does, and what stands out.
+    ///
+    /// For a first look at a recording nothing is known of: each channel's edges, how long its
+    /// pulses last and its bursts, or an analog one's levels; which channel follows which; what is
+    /// unlike the rest, and whose edges it lies beside; the protocols the lines carry, each with the
+    /// command that decodes it; and what it didn't look at.
+    ///
+    /// Every time it prints can be given to --window as it stands. What it can't tell, it leaves
+    /// out: a recording in which nothing stands out can have a fault still.
+    ///
+    /// Exits with status 5 where a CHANNEL isn't there, saying which there are. Any other problem
+    /// exits with status 1.
+    Look(LookArgs),
     /// Check a recording against its source, or on its own.
     ///
     /// It compares the recording with the source it was converted from, edge by edge and sample by
@@ -201,6 +217,21 @@ enum Command {
     /// recording's end first, from its decode record where that is current. An SVG follows its
     /// reader's day or night, and keeps its text as text.
     Render(RenderArgs),
+    /// Write a recording as a VCD, or as a sigrok session file.
+    ///
+    /// In a VCD, digital channels are wires and analog ones reals. Where a channel wasn't recorded
+    /// or lost samples, a wire is `x` and a real is `nan`. Times are the recording's own, on the
+    /// coarsest timescale that counts every tick exactly. Where there is none, they're rounded, and
+    /// a line says by how much. The dots in a name are scopes. Any other character that a VCD's
+    /// names can't hold is replaced, and a line gives the channel's new name.
+    ///
+    /// A session file (.sr), for PulseView or sigrok-cli, is samples at one rate, and starts at 0.
+    /// The rate is the lowest that has a sample at every edge and every analog sample, or --rate.
+    /// Where a channel wasn't recorded or lost samples, a digital one keeps the level before, and
+    /// an analog one is NaN. A line says what else the file couldn't hold.
+    ///
+    /// A derived channel is left out.
+    Export(ExportArgs),
     /// Write the chart files a chart recipe describes.
     ///
     /// They are `tickwave-chart/1` files, written beside the recipe. Each point is a sidecar
@@ -274,6 +305,29 @@ enum Command {
     /// recording open in it; and 4 that this program may not look, as in a sandbox, which doesn't
     /// say that none is open. Any other problem exits with status 1.
     Viewing(ViewingArgs),
+}
+
+#[derive(Args)]
+struct LookArgs {
+    /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
+    /// Saleae export. A capture is converted in memory, and nothing is written.
+    recording: PathBuf,
+    /// Only these channels, each by its whole name, with all their bursts and all the lengths of
+    /// their pulses in place of the first few.
+    #[arg(value_name = "CHANNEL")]
+    channels: Vec<String>,
+    /// Say what differs between this recording and another, such as that of a board that works. They're
+    /// lined up by an edge that both have, and their channels go by name.
+    #[arg(long, value_name = "OTHER")]
+    against: Option<PathBuf>,
+    /// The window to look at, as START..END: both ends whole numbers of the recording's ticks or both
+    /// decimals with a unit, such as 8ms..27ms. Without it, the whole recording. With --against, the
+    /// same stretch of the other once they're lined up.
+    #[arg(long, value_name = "START..END", value_parser = parse_window)]
+    window: Option<(String, String)>,
+    /// Print it as one JSON object, its times in the recording's ticks.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -415,7 +469,9 @@ struct DecodeArgs {
     json: bool,
     /// Write a line for each item, in the order they start in: its start, its kind and its label.
     /// A decoder of text, such as UART, gives the lines of its text instead, unless --kinds asks
-    /// for its items. Where several decoders run, each line names its own. The counts go to stderr
+    /// for its items. Where several decoders run, each line names its own. Lines that come three
+    /// times or more in a row, one or several together, are written once, with how often they came
+    /// and when the last began: --json writes each. The counts go to stderr
     #[arg(long, conflicts_with_all = ["json", "record", "check"])]
     list: bool,
     /// Decode the whole recording and write its decode record into it, in place: its
@@ -470,7 +526,8 @@ struct RenderArgs {
     /// A sidecar's hand-written TOML file to draw the recording with, in place of the one it
     /// bundles, as a viewer takes one: its annotations, roles, overlays, decoders and stored
     /// view apply, and --annotation looks in it. Its includes are read from beside it. It is
-    /// checked against the recording first, and a problem stops the render.
+    /// checked against the recording first, and a problem stops the render. Defaults to
+    /// `<name>.annotations.toml` beside a recording if it exists.
     #[arg(long)]
     sidecar: Option<PathBuf>,
     /// A channel to draw, by name. Give it once for each, in the order they draw. Without it,
@@ -542,6 +599,31 @@ struct RenderArgs {
         ]
     )]
     persistence: Option<String>,
+}
+
+#[derive(Args)]
+struct ExportArgs {
+    /// The recording, or a capture to convert first.
+    recording: PathBuf,
+    /// A channel to write, by name. Give it once for each, in the order they are written. Without
+    /// it, every channel.
+    #[arg(long = "channel", value_name = "NAME")]
+    channels: Vec<String>,
+    /// The window to write, as START..END: both ends whole numbers of the recording's ticks or both
+    /// decimals with a unit, such as 8ms..27ms. Without it, the whole recording.
+    #[arg(long, value_name = "START..END", value_parser = parse_window)]
+    window: Option<(String, String)>,
+    /// What to write. Where it isn't given, -o's extension says which, and without either it's a
+    /// VCD.
+    #[arg(long, value_enum)]
+    format: Option<export::Format>,
+    /// The sample rate of a session file, in hertz, with an optional k, M or G, such as 50M. An
+    /// edge between two samples is then at the later one, and a pulse between two is left out.
+    #[arg(long, value_name = "HZ")]
+    rate: Option<SampleRate>,
+    /// The file to write, whole once the export is done; standard output without it, or with `-`.
+    #[arg(short, long)]
+    output: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -1111,6 +1193,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
     match command {
         Command::Convert { from } => convert::run(from),
         Command::Info { file, json, drift } => info::run(&file, json, drift),
+        Command::Look(args) => look::run(&args),
         Command::Verify { file, against } => verify::verify_file(&file, &against, max),
         Command::Merge(args) => merge::run(args),
         Command::Bundle {
@@ -1157,6 +1240,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
         Command::Render(args) => {
             render::run(&escapement_tickwave_decoders::recipe::registry(), args)
         }
+        Command::Export(args) => export::run(args),
         Command::Chart { recipe, check } => chart::run(
             &escapement_tickwave_decoders::recipe::registry(),
             &recipe,
@@ -1213,7 +1297,7 @@ mod tests {
             .to_string();
         let long: Vec<&str> = page.lines().filter(|l| l.chars().count() > 80).collect();
         assert!(long.is_empty(), "{long:#?}");
-        assert!(page.lines().count() <= 50, "{page}");
+        assert!(page.lines().count() <= 52, "{page}");
         let mut shown: Vec<String> = Vec::new();
         for line in page.lines().filter_map(|l| l.strip_prefix("  tickwave ")) {
             let args = std::iter::once("tickwave").chain(line.split_whitespace());

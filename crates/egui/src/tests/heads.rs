@@ -28,7 +28,7 @@ fn grouped() -> (Harness<'static, Host>, Arc<Gate>) {
     cap.under = |i| (500..520).contains(&(i % 1000));
     let (mut h, gate) = shaped(cap.write(), true);
     let host = h.state_mut();
-    (host.flag, host.lanes) = (None, vec![UNDER, DIO0, DIO1, DIO2, DIO3]);
+    (host.flags, host.lanes) = (vec![], vec![UNDER, DIO0, DIO1, DIO2, DIO3]);
     host.shape.as_mut().unwrap().set_groups(vec![
         ("first".into(), vec![UNDER, DIO0]),
         ("second".into(), vec![DIO1, DIO2, DIO3]),

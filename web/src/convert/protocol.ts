@@ -104,6 +104,24 @@ export interface Described {
 
 export type Pass = "check" | "codes" | "encode";
 
+/** What `tickwave export` writes a recording as: a VCD or a sigrok session file. */
+export type ExportFormat = "vcd" | "sr";
+
+/** What to export of a recording. */
+export interface ExportAsk {
+  format: ExportFormat;
+  /** By the recording's names, in the order to write them; none takes every one. */
+  channels: string[];
+  /** In ticks; null for the whole recording. */
+  window: [number, number] | null;
+  /** A session file's sample rate as typed, such as 50M; null for the lowest that keeps every edge. */
+  rate: string | null;
+}
+
+/** `missing`: what isn't in the file, a line each. Where a session file at the exact rate is too
+ * large, nothing is written: `why`, and a `rate` that would do. */
+export type Exported = { file: Blob; missing: string[] } | { why: string; rate: string };
+
 /** An annotation's fields in the hand-written file, as the editor writes them (ANNOTATIONS.md). A
  * time is text, such as "317.85882 ms", or ticks. */
 export interface Fields {
@@ -148,6 +166,8 @@ export type ToWorker =
   | { op: "unzip"; file: File; ends: string[] }
   /** `file` with `files`, its sidecar's by name, bundled in it, as `tickwave bundle` writes it. */
   | { op: "bundle"; file: File; files: Record<string, string> }
+  /** `file` written in another tool's format, as `tickwave export` does. */
+  | { op: "export"; file: File; ask: ExportAsk }
   /** Whether `derived` can be worked out over `channels`, each its name and unit, null where it's
    * digital. */
   | { op: "derive"; channels: [string, string | null][]; derived: Derive[] }
@@ -162,6 +182,9 @@ export type FromWorker =
   | { op: "unzipped"; files: File[] }
   /** The bundled recording: `file`'s first `keep` bytes, then `tail`. */
   | { op: "bundled"; keep: number; tail: ArrayBuffer }
+  /** How much of an export is done, in percent. */
+  | { op: "exporting"; percent: number }
+  | { op: "exported"; exported: Exported }
   /** The places of the choices that match, best first, and of each one's characters that matched. */
   | { op: "ranked"; order: number[]; matched: number[][] }
   | { op: "start"; pass: Pass; channel: string; total: number }

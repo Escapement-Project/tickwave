@@ -18,14 +18,16 @@ use std::time::Duration;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use escapement_tickwave_desktop::{DAY, NIGHT};
-use escapement_tickwave_egui::{Graph, Palette, ShapeState, Strip, ViewState, Viewer, Window};
+use escapement_tickwave_egui::{
+    Flag, Graph, Palette, ShapeState, Strip, ViewState, Viewer, Window,
+};
 
 struct Host {
     viewer: Option<Viewer>,
     state: ViewState,
     face: Face,
     trace: usize,
-    flag: Option<usize>,
+    flags: Vec<Flag<'static>>,
     lanes: Vec<usize>,
     /// The rows' moves and kept spans, where the graph shapes them, and the names shown.
     shape: Option<ShapeState>,
@@ -35,6 +37,16 @@ struct Host {
 const SIZE: egui::Vec2 = egui::vec2(1280.0, 720.0);
 const STRIP: f32 = 64.0;
 const SPACE: f32 = 8.0;
+
+/// `flag` marking the samples of `trace`.
+fn flags_of(trace: usize, flag: Option<usize>) -> Vec<Flag<'static>> {
+    let marks = |channel| Flag {
+        trace,
+        channel,
+        word: None,
+    };
+    flag.map(marks).into_iter().collect()
+}
 
 /// A face's page, and the palette drawn on it.
 struct Face {
@@ -73,7 +85,7 @@ fn harness(path: &Path, window: Window) -> Harness<'static, Host> {
         },
         face,
         trace: 0,
-        flag: None,
+        flags: Vec::new(),
         lanes: Vec::new(),
         shape: None,
         names: Vec::new(),
@@ -90,7 +102,7 @@ fn harness(path: &Path, window: Window) -> Harness<'static, Host> {
                     .rect_filled(ui.ctx().content_rect(), 0.0, host.face.page);
                 let graph = Graph::new(viewer, &mut host.state, &host.face.palette, host.trace)
                     .motion(false)
-                    .flag(host.flag)
+                    .flags(&host.flags)
                     .lanes(&host.lanes)
                     .include_zero(true)
                     .names(&host.names)
@@ -117,7 +129,7 @@ fn harness(path: &Path, window: Window) -> Harness<'static, Host> {
         (r.channel("I").unwrap(), r.channel("under_range"), lanes)
     });
     let host = h.state_mut();
-    (host.trace, host.flag, host.lanes) = (trace, flag, lanes);
+    (host.trace, host.flags, host.lanes) = (trace, flags_of(trace, flag), lanes);
     host.viewer = Some(viewer);
     h
 }
@@ -280,7 +292,7 @@ fn views() {
             },
             face,
             trace: 0,
-            flag: None,
+            flags: Vec::new(),
             lanes: Vec::new(),
             shape: None,
             names: Vec::new(),
@@ -298,7 +310,7 @@ fn views() {
                         .rect_filled(ui.ctx().content_rect(), 0.0, host.face.page);
                     let graph = Graph::new(viewer, &mut host.state, &host.face.palette, host.trace)
                         .motion(false)
-                        .flag(host.flag)
+                        .flags(&host.flags)
                         .lanes(&host.lanes)
                         .include_zero(true)
                         .height(ui.available_height());
@@ -317,7 +329,7 @@ fn views() {
             (trace, r.channel("under_range"), lanes)
         });
         let host = h.state_mut();
-        (host.trace, host.flag, host.lanes) = (trace, flag, lanes);
+        (host.trace, host.flags, host.lanes) = (trace, flags_of(trace, flag), lanes);
         host.viewer = Some(viewer);
         settle(&mut h);
         let answer = h.state().viewer.as_ref().unwrap().answer().unwrap();
@@ -387,7 +399,7 @@ fn decoded() {
             },
             face: series_face(false),
             trace: 0,
-            flag: None,
+            flags: Vec::new(),
             lanes: Vec::new(),
             shape: None,
             names: Vec::new(),

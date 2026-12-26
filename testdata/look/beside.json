@@ -1,0 +1,53 @@
+{
+  "about": "Whose edges a set of places lies beside. Expected: each channel's answer: near, of, within and median, or \"chance\" for no nearer than chance would put them; null where it can't be told.",
+  "tests": [
+    {
+      "name": "just after a relay's switches, and no nearer to a PWM's edges than chance",
+      "channels": {
+        "K1": {"from": 100000, "wave": [90000, 130000, 70000, 110000, 95000, 100000]},
+        "PWM": {"from": 0, "wave": [[1000, 347, 353]]}
+      },
+      "places": [100040, 190015, 320060, 390030, 500020, 595050, 695010],
+      "expect": {"K1": {"near": 7, "of": 7, "within": 60, "median": 30}, "PWM": "chance"}
+    },
+    {
+      "name": "just before its edges",
+      "channels": {"A": {"from": 100000, "wave": [90000, 130000, 70000, 110000]}},
+      "places": [99990, 189993, 319988, 389991, 499990],
+      "expect": {"A": {"near": 5, "of": 5, "within": 12, "median": -10}}
+    },
+    {
+      "name": "four places far from any edge: too few to say they are nowhere near",
+      "channels": {"A": {"from": 100000, "wave": [90000, 130000, 70000, 110000]}},
+      "places": [140000, 250000, 350000, 440000],
+      "expect": {"A": null}
+    },
+    {
+      "name": "two of seven places lie beside an edge: neither nearly all, nor none",
+      "channels": {"A": {"from": 100000, "wave": [90000, 130000, 70000, 110000, 95000, 100000]}},
+      "places": [100002, 190003, 260000, 350000, 440000, 545000, 650000],
+      "expect": {"A": null}
+    },
+    {
+      "name": "a channel without an edge, and places where samples were lost",
+      "channels": {
+        "OFF": {"from": 900000, "wave": []},
+        "A": {"from": 100000, "wave": [90000, {"lost": [1000, 500000, 1000], "then": "low"}, 10000]}
+      },
+      "places": [200000, 300000, 400000, 500000, 600000],
+      "expect": {"OFF": "chance", "A": null}
+    },
+    {
+      "name": "five places within a tenth of a level's length of an edge: chance does as well now and then",
+      "channels": {"A": {"from": 10000, "wave": [[20, 1000]]}},
+      "places": [12080, 14060, 17100, 21040, 25090],
+      "expect": {"A": null}
+    },
+    {
+      "name": "40 places just after a clock's edges, where chance would put 16 as near: surely no chance, and no news",
+      "channels": {"CLK": {"from": 1000, "wave": [[400, 100, 100]]}},
+      "places": [1604, 3018, 4402, 5808, 7203, 8615, 10014, 11415, 12820, 14212, 15606, 17003, 18415, 19800, 21212, 22613, 24019, 25400, 26814, 28208, 29607, 31018, 32403, 33810, 35200, 36600, 38000, 39420, 40817, 42200, 43612, 45006, 46413, 47800, 49216, 50607, 52014, 53415, 54817, 56207],
+      "expect": {"CLK": null}
+    }
+  ]
+}

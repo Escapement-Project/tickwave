@@ -24,6 +24,7 @@ flowchart BT
     present["present<br/>what is said of decoded items"] --> decode
     desktop["desktop<br/>the project's look for its apps"] --> files
     viewing["viewing<br/>what an open viewer shows"] --> view
+    look["look<br/>what a recording holds"] --> view
     egui["egui<br/>native renderer"] --> present
     egui --> desktop
     render["render<br/>SVG and PNG"] --> present
@@ -35,6 +36,7 @@ flowchart BT
     cli --> render
     cli --> decoders
     cli --> viewing
+    cli --> look
     wasm["wasm"] --> view
     convertwasm["convert-wasm"] --> import
     convertwasm --> present
@@ -48,9 +50,13 @@ flowchart BT
   reads and writes.
 - **`files`** puts a file in place whole, over the one there or as a new one. Everything the CLI
   and the native viewer write for the user goes through it.
-- **`import`** turns other tools' captures into recordings, and merges, moves and trims channels.
+- **`import`** turns other tools' captures into recordings, and merges, moves and trims channels. It
+  writes a recording as a VCD too.
 - **`view`** answers what a window of a recording shows: columns, samples, statistics, markers,
   readouts, the time axis, and persistence views. It draws nothing.
+- **`look`** tells what a whole recording holds in a few statements, for a reader who hasn't seen it:
+  what each channel does, which follows which, and what is unlike the rest. A rule that can't tell
+  says nothing.
 - **`decode`** is the contract a protocol decoder keeps, and the host that runs decoders. `decoders`
   has the reference ones. [`DECODING.md`](DECODING.md) explains both.
 - **`present`** decides what a view says of decoded items: labels, the side panel's rows and text,
@@ -128,6 +134,7 @@ In the native viewer:
 | the file format | `FORMAT.md`, then `crates/format/src/writer.rs`, `reader.rs` and `decode.rs` |
 | the sidecar | `ANNOTATIONS.md`, then `crates/format/src/annotations.rs` |
 | a capture format tickwave reads | `crates/import/src/capture.rs` |
+| a format tickwave exports to | `crates/import/src/export_vcd.rs` or `export_sr.rs`, and `crates/cli/src/export.rs` |
 | a protocol decoder | `DECODING.md`, "Writing a decoder", then `crates/decoders` |
 | what a readout says | `testdata/view/readouts.json`, then `web/src/readouts.ts` and `crates/view/src/readouts.rs` |
 | how a row draws | `web/src/render/plot.ts`, `crates/egui/src/draw.rs` and `crates/render/src/plot.rs` |

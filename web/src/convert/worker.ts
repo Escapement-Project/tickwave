@@ -1,12 +1,12 @@
 // The converter's worker: the WASM converter, reading the files the page posts a slice at a time.
-// It does one job, describing, converting, bundling or unzipping, and the page then ends it: a read
+// It does one job, describing, converting, exporting, bundling or unzipping, and the page then ends it: a read
 // that fails throws through the module, which is not fit to run again after that. A worker the
 // page keeps for editing a sidecar's hand-written file takes only edits and rankings, which read
 // no files.
 
-import init, { bundle, convert, derive, describe, editAnnotations, merge, rank, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, rank, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { handJson } from "../wasm/hand.ts";
-import { request, type FromWorker, type HandAnnotation, type Pass, type ToWorker } from "./protocol.ts";
+import { request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker } from "./protocol.ts";
 
 // A worker's own globals, which the page's DOM types leave out.
 declare const FileReaderSync: { new (): { readAsArrayBuffer(blob: Blob): ArrayBuffer; readAsText(blob: Blob): string } };
@@ -21,6 +21,10 @@ let files: File[] = [];
 let panic: string | null = null;
 /** The bytes of the zip's deflated files as they unzip, one file after another. */
 let chunks: Uint8Array<ArrayBuffer>[] = [];
+/** The file an export has written so far: in blobs, which the browser can hold on disk. */
+let written: Blob[] = [];
+/** How much of an export is done, as the page was last told. */
+let percent = -1;
 const reader = new FileReaderSync();
 
 (globalThis as Record<string, unknown>).tickwaveConvert = {
@@ -47,6 +51,13 @@ const reader = new FileReaderSync();
   unzipped(chunk: Uint8Array): void {
     chunks.push(chunk.slice());
   },
+  exported(chunk: Uint8Array<ArrayBuffer>): void {
+    written.push(new Blob([chunk]));
+  },
+  exporting(done: number, total: number): void {
+    const now = Math.floor((100 * done) / Math.max(1, total));
+    if (now !== percent) post({ op: "exporting", percent: (percent = now) });
+  },
 };
 
 scope.onmessage = (e) => void answer(e.data);
@@ -62,6 +73,14 @@ async function answer(m: ToWorker): Promise<void> {
     }
     if (m.op === "unzip") {
       post({ op: "unzipped", files: unzipped(m.file, m.ends) });
+      return;
+    }
+    if (m.op === "export") {
+      files = [m.file];
+      const file = { id: 0, name: m.file.name, size: m.file.size };
+      const answer = JSON.parse(exportAs(JSON.stringify({ file, ...m.ask }))) as { missing: string[] } | { why: string; rate: string };
+      const exported: Exported = "missing" in answer ? { file: new Blob(written), missing: answer.missing } : answer;
+      post({ op: "exported", exported });
       return;
     }
     if (m.op === "derive") {

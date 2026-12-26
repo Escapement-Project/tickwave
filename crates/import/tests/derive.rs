@@ -179,6 +179,14 @@ fn what_cant_be_worked_out_is_refused_in_words() {
             "Q: P is worked out too, and only power takes such a channel, one that is a sensor's",
         ),
         (
+            vec![
+                i(),
+                sensor("U", "VDD", "1V", "2V", None),
+                power("P", "U", "I"),
+            ],
+            "P: U and I are both worked out, and power takes one such channel",
+        ),
+        (
             vec![sensor("VDD", "VSENSE", "1V", "1A", None)],
             "VDD: there are two channels by this name",
         ),

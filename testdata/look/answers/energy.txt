@@ -1,0 +1,25 @@
+energy.tickwave: 30 ms, 6 channels, ticks of 10.42 ns, blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326
+Times are from the capture's start.
+
+V: 2,600 samples, 3.285 V to 3.302 V, 3.293 V on average
+  keeps to 3.294 V throughout
+I: 2,600 samples, 1 mA to 1.751 mA, 1.375 mA on average
+  keeps to 1 mA for 25 % of the time and 18.2 % of its sum, 1.25 mA for 25 % of the time and 22.7 % of its sum, 1.501 mA for 25 % of the time and 27.3 % of its sum, 1.75 mA for 25 % of the time and 31.8 % of its sum
+range: starts low, rises at 5 ms, falls at 14.58333 ms, rises at 21.875 ms
+under_range: starts low, rises at 3.125 ms, falls at 3.135 ms, rises at 17.71 ms, falls at 17.73 ms
+DIO0: starts low, rises at 0 ms, falls at 0 ms, rises at 1.04167 ms, falls at 2.08333 ms, rises at 5.20833 ms, falls at 9.375 ms, falls at 15.625 ms, rises at 26.04167 ms
+P: worked out from I and V
+
+Nothing here stands out from the rest. Something may still be wrong.
+
+What wasn't looked at
+  V: not recorded for 4.03 ms, 50 samples lost: 9.99 ms to 10.5 ms, 18.49 ms to 20.83333 ms, 28.82333 ms to 30 ms
+  I: not recorded for 4.03 ms, 50 samples lost: 9.99 ms to 10.5 ms, 18.49 ms to 20.83333 ms, 28.82333 ms to 30 ms
+  DIO0: not recorded for 500 us: 10 ms to 10.5 ms
+  P: worked out from others, and its own values weren't looked at
+
+Next
+  every burst and length of one channel:
+    tickwave look ../../web/fixtures/energy.tickwave I
+  a picture of the first edges:
+    tickwave render ../../web/fixtures/energy.tickwave --window 0ms..30ms -o look-1.png

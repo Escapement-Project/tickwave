@@ -499,7 +499,7 @@ export class Opened implements Tenant {
         unit: dc.unit ?? "",
         derived: { op: dc.op, operands: [...dc.operands] },
         resolution: rec.derivedStep(d) ?? null,
-        ...(dc.significant !== undefined ? { significant: dc.significant } : { significant: undefined }),
+        significant: rec.derivedFigures(d),
         statistics: rec.statisticsNames(o),
       });
     }
@@ -640,6 +640,11 @@ export class Opened implements Tenant {
     const { end, versions } = this.#bytes;
     // What it holds of the end runs to the file's last byte.
     return end && { from: end.from, bytes: end.bytes.slice(), size: end.from + end.bytes.length, versions: versions.known };
+  }
+
+  /** A copy of the file's bytes [from, to). */
+  async read(from: number, to: number, signal?: AbortSignal): Promise<Uint8Array> {
+    return (await this.#bytes.read(from, to, signal)).slice();
   }
 
   /** What `ask` gives of the recording once the bytes it needs are here: undefined says it lacks

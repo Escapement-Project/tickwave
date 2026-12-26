@@ -191,19 +191,32 @@ impl Run {
         self.written[k].then_some(self.counts[k])
     }
 
-    /// Why its channels or settings may be wrong: it found nothing where there are edges, or many
-    /// of the bytes it counted have framing errors.
+    /// Whether it read addresses, and none of them was answered.
+    fn unanswered(&self) -> bool {
+        (self.count("address")).is_some_and(|n| n > 0 && self.count("no-answer") == Some(n))
+    }
+
+    /// Why its channels or settings may be wrong: it found nothing it was run for where there are
+    /// edges, or many of the bytes it counted have framing errors. An I2C bus on which nobody answers
+    /// was read as it should be.
     fn doubt(&self, host: &Host) -> Option<String> {
         let edges = host.edges_taken(self.id);
         let found = match (self.count("byte"), self.count("framing")) {
             _ if !self.written.contains(&true) || self.channels.is_empty() || edges == 0 => {
                 return None;
             }
+            _ if !self.found && self.unanswered() => return None,
             _ if !self.found => {
                 let s = if edges == 1 { "" } else { "s" };
                 let edges = format_count(edges as i64);
                 let on = self.channels.join(" and ");
-                format!("found nothing in the {edges} edge{s} it read of {on}")
+                let text = Lines::of(&self.schema);
+                let text = text.iter().filter_map(|l| self.schema.kind(l.kind()));
+                let what = match &text.map(|k| k.name.as_ref()).collect::<Vec<&str>>()[..] {
+                    [] => "nothing".into(),
+                    kinds => format!("no {}", kinds.join(" or ")),
+                };
+                format!("found {what} in the {edges} edge{s} it read of {on}")
             }
             (Some(bytes), Some(wrong)) if wrong > 0 && wrong >= bytes.div_ceil(MISFRAMED) => {
                 let [bytes, wrong] = [bytes, wrong].map(|n| format_count(n as i64));
@@ -911,6 +924,7 @@ fn line<'a>(run: &'a Run, rec: &Recording, item: &Item, cancel: &AtomicBool) -> 
     })
 }
 
+mod fold;
 mod list;
 #[cfg(test)]
 mod stops;

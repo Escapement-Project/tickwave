@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod saleae_v0;
+pub mod whole;
 
 use std::path::PathBuf;
 

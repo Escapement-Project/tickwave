@@ -377,6 +377,8 @@ function openPage(): void {
     if (persistence) view.setAttribute("persistence", persistence);
     view.setAttribute("open", "");
     view.setAttribute("wheel", "zoom");
+    // For Export… in its ⋯ menu: the page shows no summary, so no link.
+    view.setAttribute("download", "");
     const sidecar: string[] = [];
     let saying = false;
     view.addEventListener("tickwave-error", (e) => {

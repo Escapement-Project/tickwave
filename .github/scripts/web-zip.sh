@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Makes tickwave-web-v<version>.zip in <to>: the files a page needs to show recordings, for somebody
 # who serves them from a site of their own. In it is one folder, with web/page-files.md as its README,
-# tickwave's licences and the notices of what the files are built from. The converter's files and the
-# source maps stay out, as no element loads them. Fails where a script names a file it leaves out.
+# tickwave's licences and the notices of what the files are built from. The source maps stay out. Fails
+# where a script names a file it leaves out.
 #
 # usage: web-zip.sh <version> <dist> <to>
 #   <version>  X.Y.Z, without the v
@@ -23,7 +23,7 @@ mkdir -p "$3"
 to=$(cd "$3" && pwd)
 cd "$(dirname "$0")/../.."
 
-files=(tickwave.js tickwave.css tickwave-load.js tickwave-chart.js tickwave-worker.js tickwave.wasm tickwave-decode-worker.js tickwave-decode.wasm)
+files=(tickwave.js tickwave.css tickwave-load.js tickwave-chart.js tickwave-worker.js tickwave.wasm tickwave-decode-worker.js tickwave-decode.wasm tickwave-convert-worker.js tickwave-convert.wasm)
 name=tickwave-web-v$version
 scratch=$(mktemp -d)
 trap 'rm -r "$scratch"' EXIT
@@ -48,7 +48,7 @@ notices=$dir/THIRD-PARTY-LICENSES.md
   echo "The files beside this one are built from the crates and the packages below, each under the"
   echo "licence it names. tickwave's own licences are in LICENSE-MIT and LICENSE-APACHE."
 } > "$notices"
-for module in wasm:tickwave.wasm decode-wasm:tickwave-decode.wasm; do
+for module in wasm:tickwave.wasm decode-wasm:tickwave-decode.wasm convert-wasm:tickwave-convert.wasm; do
   printf '\n## The crates in `%s`\n\n' "${module#*:}" >> "$notices"
   cargo about generate -m "crates/${module%%:*}/Cargo.toml" -c web/about.toml web/about.hbs >> "$notices"
 done

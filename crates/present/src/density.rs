@@ -859,8 +859,8 @@ impl Density {
         d
     }
 
-    /// The ladder of a decode record's density overview of an analysis of `schema` (FORMAT.md,
-    /// "Density overview"), with `summaries`, the analysis's summary items, which the overview
+    /// The ladder of a decode record's density overview of an analysis of `schema`
+    /// (DECODE-RECORD.md, "Density overview"), with `summaries`, the analysis's summary items, which the overview
     /// leaves out, counted as `of` counts items, placed on the axis by `map`. Its finest level is
     /// at the coarsest of the record's rows' shifts, or coarser where that would hold more than
     /// `FINEST` buckets, and so is each row's.

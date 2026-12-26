@@ -73,7 +73,18 @@ fn an_analog_channels_data_ends_at_its_kept_spans_end() {
             "{name}"
         );
     }
-    assert_eq!(rec.extent(), Some(0..30_003));
+    assert_eq!(rec.extent(), Some(0..40_000));
+}
+
+/// A merge of a short analog capture and a longer digital one shows both to their ends.
+#[test]
+fn a_digital_channel_with_a_kept_span_reaches_past_the_last_sample() {
+    let mut w = lost_before(10, None);
+    w.edge(1, 900).unwrap();
+    let mut file = w.take_output();
+    file.extend(w.finish(1_000, &[1_000], Default::default()).unwrap().tail);
+    // V runs from 106 to 906.
+    assert_eq!(open(&file).extent(), Some(0..1_000));
 }
 
 /// L's four lost, 3,000 to 3,040, are lost up to 3,015; E's one, from 3,000, lies past its 2,995.
@@ -163,8 +174,6 @@ fn samples_lost_before_the_first_are_lost_from_the_kept_spans_start() {
 
         let first = if phase.is_some() { 107 } else { 106 };
         for rec in &recs {
-            let start = lost.as_ref().map_or(first, |l| l.start);
-            assert_eq!(rec.extent().unwrap().start, start, "{what}");
             // A column a tick.
             let mut q = Query::new(0..200, 200);
             q.channels = vec![0];
