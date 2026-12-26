@@ -65,6 +65,7 @@ pub fn labelled(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
 }
 
 /// A node's role, words, what is said of it, whether it is off or has the focus, and where.
+#[derive(Debug)]
 pub struct Node {
     pub role: accesskit::Role,
     pub label: String,

@@ -12,9 +12,9 @@ use super::saving::saved;
 use super::*;
 use crate::testing::{Node, WINDOWS, nodes_of};
 
-const WIDE: egui::Vec2 = egui::vec2(1280.0, 800.0);
+pub(super) const WIDE: egui::Vec2 = egui::vec2(1280.0, 800.0);
 /// The least the window can be.
-const LEAST: egui::Vec2 = egui::vec2(480.0, 320.0);
+pub(super) const LEAST: egui::Vec2 = egui::vec2(480.0, 320.0);
 
 /// What a frame of `events` shows in a window `size` points, the app's logic run first.
 fn sent(app: &mut App, ctx: &Context, size: egui::Vec2, events: Vec<Event>) -> Vec<Node> {
@@ -36,7 +36,12 @@ fn sent(app: &mut App, ctx: &Context, size: egui::Vec2, events: Vec<Event>) -> V
 }
 
 /// What shows once `events` have been taken in, a frame each: a menu is measured before it shows.
-fn after(app: &mut App, ctx: &Context, size: egui::Vec2, events: Vec<Vec<Event>>) -> Vec<Node> {
+pub(super) fn after(
+    app: &mut App,
+    ctx: &Context,
+    size: egui::Vec2,
+    events: Vec<Vec<Event>>,
+) -> Vec<Node> {
     for events in events {
         sent(app, ctx, size, events);
     }
@@ -63,7 +68,7 @@ const CTRL: Modifiers = Modifiers {
 };
 
 /// A letter with Alt pressed and let go, as winit gives it, the character with it.
-fn alt(letter: Key) -> Vec<Event> {
+pub(super) fn alt(letter: Key) -> Vec<Event> {
     let text = Event::Text(letter.name().to_lowercase());
     let mut events = tapped(letter, Modifiers::ALT);
     events.insert(1, text);
@@ -71,7 +76,7 @@ fn alt(letter: Key) -> Vec<Event> {
 }
 
 /// A key pressed and let go: pressed again without that, egui calls it held.
-fn tapped(letter: Key, modifiers: Modifiers) -> Vec<Event> {
+pub(super) fn tapped(letter: Key, modifiers: Modifiers) -> Vec<Event> {
     let mut up = key(letter, modifiers);
     if let Event::Key { pressed, .. } = &mut up {
         *pressed = false;
@@ -80,16 +85,16 @@ fn tapped(letter: Key, modifiers: Modifiers) -> Vec<Event> {
 }
 
 /// The entry, or the control, whose words start so.
-fn find<'a>(nodes: &'a [Node], words: &str) -> &'a Node {
+pub(super) fn find<'a>(nodes: &'a [Node], words: &str) -> &'a Node {
     (nodes.iter().find(|n| n.label.starts_with(words)))
         .unwrap_or_else(|| panic!("{words} in {:?}", labels(nodes)))
 }
 
-fn labels(nodes: &[Node]) -> Vec<&str> {
+pub(super) fn labels(nodes: &[Node]) -> Vec<&str> {
     nodes.iter().map(|n| &*n.label).collect()
 }
 
-fn focused(nodes: &[Node]) -> &str {
+pub(super) fn focused(nodes: &[Node]) -> &str {
     nodes.iter().find(|n| n.focused).map_or("", |n| &n.label)
 }
 
@@ -119,6 +124,7 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
     let recording = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
     let file = [
         "Open… Ctrl+O",
+        "Open recent",
         "Open a folder…",
         "Open an address… Ctrl+L",
         "Open annotations…",
@@ -144,12 +150,12 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Night",
     ];
     let help = ["Keys F1", "The documentation", "About tickwave"];
-    // How many of File's and of View's are off.
+    // How many of File's and of View's are off. Open recent is, but for the capture, which was dropped.
     let of = [
-        (app(None), [10, 4], "nothing"),
-        (recording, [4, 0], "a recording"),
+        (app(None), [11, 4], "nothing"),
+        (recording, [5, 0], "a recording"),
         (shaped, [4, 0], "a capture"),
-        (merge, [5, 0], "a merge"),
+        (merge, [6, 0], "a merge"),
     ];
     for (mut app, off, what) in of {
         let menus = [

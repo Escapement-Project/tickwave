@@ -42,6 +42,7 @@ impl App {
                         capture: self.capture.as_mut(),
                         shown,
                         face: &mut self.face,
+                        recent: &mut self.recent,
                         asked,
                         busy,
                         opening: self.opening.is_some(),

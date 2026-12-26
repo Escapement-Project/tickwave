@@ -80,6 +80,7 @@ fn row(menus: &mut Menus, capture: &mut Capture, ui: &mut egui::Ui, palette: &Pa
             capture: Some(&mut *capture),
             shown: Shown::Recording,
             face: &mut KeptFace::load(None),
+            recent: &mut crate::recent::Recent::default(),
             asked: None,
             busy: None,
             opening: false,

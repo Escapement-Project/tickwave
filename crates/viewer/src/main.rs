@@ -27,6 +27,7 @@ mod merge_settings;
 mod navigation;
 mod pairs;
 mod picture;
+mod recent;
 mod row;
 mod save;
 mod settings;
@@ -69,6 +70,7 @@ use http::Http;
 use keys::VIEWS;
 use menus::{Menus, Pressed};
 use navigation::{OpenAt, parse_window};
+use recent::{Chosen, Recent};
 use settings::Settings;
 use source::{At, Hand, Item, Source, filename};
 use std::ops::Range;
@@ -152,6 +154,8 @@ struct Opening {
     /// The shown capture converted again to add a channel, with the notes and decoders on it as
     /// that began.
     again: Option<Option<String>>,
+    /// What the list of recent ones has it by, where it has it.
+    place: Option<String>,
     result: Pending<Result<Capture, Failure>>,
 }
 
@@ -278,6 +282,8 @@ enum Next {
     Dropped(Vec<PathBuf>, Option<String>),
     /// The pick list's recording at this place.
     Member(usize),
+    /// One of the recent ones.
+    Recent(String),
     /// The capture the recording shown was saved from, back in its place (Shape again).
     ShapeAgain,
     /// Repair a copy… of the file the last open found cut off, which then opens.
@@ -366,6 +372,7 @@ struct App {
     closing: bool,
     menus: Menus,
     help: Help,
+    recent: Recent,
     /// What a program asking what the viewer shows is told, and the reader of it.
     asking: Asking,
     #[cfg(feature = "figures")]
@@ -391,6 +398,7 @@ impl App {
             ),
             None => (Settings::default(), None),
         };
+        let recent = Recent::load(path.clone());
         let mut app = Self {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
             face: KeptFace::load(path),
@@ -412,6 +420,7 @@ impl App {
             closing: false,
             menus: Menus::default(),
             help: Help::default(),
+            recent,
             asking: Asking::default(),
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
@@ -479,10 +488,12 @@ impl App {
                 let source = Source::File(capture);
                 let name = source.name();
                 let file = source.file().map(Path::to_path_buf);
+                let place = file.as_deref().and_then(recent::file);
                 self.begin(ctx, name, file, false, true, move |ctx, _, _| {
                     let hand = sidecar_at(&sidecar, &options);
                     open_at(ctx, source, Some(hand), target)
                 });
+                self.opens(place);
             }
             (false, _) => self.open(ctx, capture, annotations, target),
         }
@@ -506,9 +517,11 @@ impl App {
         let replace = self.capture.is_some() && hand.is_some();
         let name = source.name();
         let file = source.file().map(Path::to_path_buf);
+        let place = source.read_from().and_then(recent::file);
         self.begin(ctx, name, file, replace, false, move |ctx, _, _| {
             open_at(ctx, source, hand, target)
         });
+        self.opens(place);
     }
 
     /// Opens the recording at the address `url` on a worker, with the sidecar `sidecar` gives,
@@ -523,6 +536,7 @@ impl App {
         let replace = self.capture.is_some() && sidecar.is_some();
         let options = self.reading();
         let name = http::name_of_address(&url);
+        let place = recent::address(&url);
         self.begin(
             ctx,
             name,
@@ -541,6 +555,40 @@ impl App {
                 open_at(ctx, Source::Url(Arc::new(http)), hand, target)
             },
         );
+        self.opens(place);
+    }
+
+    /// The open under way is of what the list of recent ones has by `place`, once it is shown.
+    fn opens(&mut self, place: Option<String>) {
+        if let Some(opening) = &mut self.opening {
+            opening.place = place;
+        }
+    }
+
+    /// Opens one of the recent ones again.
+    fn open_recent(&mut self, ctx: &Context, place: String) {
+        if !is_address(&place) && matches!(Path::new(&place).try_exists(), Ok(false)) {
+            return self.gone(&place, format!("There's nothing at {place} any more."));
+        }
+        self.set = None;
+        self.open_given(ctx, place.into(), None, OpenAt::default());
+    }
+
+    /// Says `why` nothing is at `place`, which leaves the list where it was on it.
+    fn gone(&mut self, place: &str, why: String) {
+        let off = match self.recent.has(place) {
+            true => " It's off the list now.",
+            false => "",
+        };
+        self.kept(|recent| recent.remove(place));
+        self.error = Some(why + off);
+    }
+
+    /// Changes the list of recent ones, and says where it can't be kept.
+    fn kept(&mut self, change: impl FnOnce(&mut Recent) -> Option<String>) {
+        if let Some(problem) = change(&mut self.recent) {
+            self.error = Some(problem);
+        }
     }
 
     /// Runs `job` on a worker as the open under way, in place of any other: the one it replaces
@@ -577,6 +625,7 @@ impl App {
                     received,
                     converting: None,
                     again: None,
+                    place: None,
                     result,
                 });
             }
@@ -758,11 +807,13 @@ impl App {
     fn convert(&mut self, ctx: &Context, chosen: files::CaptureFiles, items: Vec<Item>) {
         let first = chosen.files.first().map_or("", |&i| items[i].name.as_str());
         let name = capture_words::capture_name(chosen.kind, &chosen.stem, first);
+        let place = recent::capture(&chosen, &items);
         let progress = convert::Progress::new(ctx);
         let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
         self.begin(ctx, name, None, false, false, move |ctx, cancelled, _| {
             convert::open(ctx, &chosen, &items, &spools, &worker, cancelled)
         });
+        self.opens(place);
         if let Some(opening) = &mut self.opening {
             opening.converting = Some(convert::Converting(progress));
         }
@@ -1249,6 +1300,9 @@ impl App {
             stored: written.stored,
             carried: written.carried,
         });
+        if let Some(place) = saved.source.file().and_then(recent::file) {
+            self.kept(|recent| recent.add(&place));
+        }
         self.capture = Some(saved);
     }
 
@@ -1388,6 +1442,7 @@ impl App {
         match next {
             Next::Dropped(paths, folder) => self.take(ctx, paths, folder),
             Next::Member(place) => self.open_member(ctx, place),
+            Next::Recent(place) => self.open_recent(ctx, place),
             Next::Pick => self.pick(ctx, frame),
             Next::Folder => self.pick_folder(ctx, frame),
             Next::Annotations => self.pick_annotations(ctx, frame),
@@ -1561,6 +1616,9 @@ impl App {
         }
         if let Some(place) = member {
             return Some(Next::Member(place));
+        }
+        if let Some(Chosen::Place(place)) = &pressed.recent {
+            return Some(Next::Recent(place.clone()));
         }
         if pressed.pick {
             return Some(Next::Pick);
@@ -1803,6 +1861,9 @@ impl eframe::App for App {
                 if !takes_place(self.capture.as_mut(), &mut opened, over) {
                     return;
                 }
+                if let Some(place) = &opening.place {
+                    self.kept(|recent| recent.add(place));
+                }
                 match Unsaved::of(self.capture.as_ref()).more_than(opening.unsaved) {
                     true => {
                         let opened = Box::new(opened);
@@ -1815,7 +1876,10 @@ impl eframe::App for App {
                 if matches!(failure, Failure::Unfinished { .. }) {
                     self.repairable = opening.file;
                 }
-                self.error = Some(failure.words());
+                match &opening.place {
+                    Some(place) if failure.gone() => self.gone(place, failure.words()),
+                    _ => self.error = Some(failure.words()),
+                }
             }
         }
     }
@@ -1922,6 +1986,7 @@ impl eframe::App for App {
         if let Some(adding) = listed.add {
             self.add_channel(&ctx, adding);
         }
+        let mut chosen = None;
         let palette = &self.palettes[theme];
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(palette.surface).inner_margin(16))
@@ -1932,31 +1997,17 @@ impl eframe::App for App {
                     capture.show(ui, palette);
                     capture.home(&ctx);
                 } else {
-                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                        ui.add_space((ui.available_height() - 50.0).max(0.0) / 2.0);
-                        if self.opening.is_none() {
-                            ui.label(desktop::text(Role::Title, "Open a capture"));
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(EMPTY_WIDTH, 0.0),
-                                egui::Layout::top_down(egui::Align::Center),
-                                |ui| ui.add(egui::Label::new(HINT).wrap()),
-                            );
-                            // In full, under what the window says, which keeps its place; the
-                            // toolbar's line is the one read out.
-                            if let Some(error) = &self.error {
-                                ui.add_space(12.0);
-                                let text =
-                                    egui::RichText::new(error).color(ui.visuals().error_fg_color);
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(EMPTY_WIDTH, 0.0),
-                                    egui::Layout::top_down(egui::Align::Center),
-                                    |ui| ui.add(egui::Label::new(text).wrap()),
-                                );
-                            }
-                        }
-                    });
+                    if self.opening.is_none() {
+                        chosen = self.recent.empty(ui, self.error.as_deref(), idle);
+                    }
                 }
             });
+        if [&chosen, &pressed.recent].contains(&&Some(Chosen::Clear)) {
+            self.kept(Recent::clear);
+        }
+        if let Some(Chosen::Place(place)) = chosen {
+            self.open_recent(&ctx, place);
+        }
         self.help.show(&ctx);
         desktop::focus_ring(&ctx);
         if self.saving.is_none()
@@ -2098,6 +2149,7 @@ mod tests {
             closing: false,
             menus: Menus::default(),
             help: Help::default(),
+            recent: Recent::default(),
             asking: Asking::default(),
             #[cfg(feature = "figures")]
             figures: None,
@@ -4017,6 +4069,7 @@ mod tests {
     mod keys;
     mod menus;
     mod merging;
+    mod recent;
     mod saving;
     mod setup;
     mod shaping;

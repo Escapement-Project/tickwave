@@ -1,5 +1,6 @@
 //! File, View and Help, at the start of the toolbar's row.
 
+use eframe::egui::containers::menu::{SubMenu, SubMenuButton};
 use eframe::egui::{
     self, Button, Checkbox, Context, Frame, Id, Key, OpenUrl, Popup, RadioButton, Response, Ui,
     Widget,
@@ -14,6 +15,7 @@ use crate::files::{CAPTURE_SIDECAR, Shown};
 use crate::help::{DOCUMENTATION, Page};
 use crate::keys::{self, APP};
 use crate::picture::Picture;
+use crate::recent::{Chosen, Recent};
 use crate::row::group;
 
 /// Each menu, and the letter that opens it with Alt.
@@ -34,6 +36,8 @@ const OPENING: &str = "Something is still opening";
 pub(crate) struct Pressed {
     pub(crate) pick: bool,
     pub(crate) folder: bool,
+    /// Of Open recent.
+    pub(crate) recent: Option<Chosen>,
     pub(crate) address: bool,
     pub(crate) annotations: bool,
     /// Use the setup of a recording….
@@ -57,6 +61,7 @@ pub struct On<'a> {
     pub capture: Option<&'a mut Capture>,
     pub shown: Shown,
     pub face: &'a mut KeptFace,
+    pub recent: &'a mut Recent,
     /// Why nothing can be asked now, where a dialog waits for its answer.
     pub asked: Option<&'static str>,
     /// Why nothing can be opened now, where nothing can.
@@ -73,6 +78,8 @@ pub struct Menus {
     /// last while one was open.
     back: Option<Id>,
     at: Option<Id>,
+    /// Open recent, in the File menu, which is beside a menu of its own.
+    recent: Option<Id>,
 }
 
 impl Menus {
@@ -98,7 +105,7 @@ impl Menus {
                 button
             })
         });
-        if let Some(k) = asked_for(&ctx, was, &buttons) {
+        if let Some(k) = asked_for(&ctx, was, &buttons, self.recent) {
             let popup = Popup::default_response_id(&buttons[k]);
             match was == Some(k) {
                 true => Popup::close_id(&ctx, popup),
@@ -106,6 +113,7 @@ impl Menus {
             }
         }
         self.open = None;
+        self.recent = None;
         let around = Frame::menu(ui.style()).total_margin().sum().y;
         for (k, button) in buttons.iter().enumerate() {
             // What there is under the button, which it scrolls in where that is short.
@@ -115,7 +123,12 @@ impl Menus {
                     .max_height(most)
                     .min_scrolled_height(most)
                     .show(ui, |ui| match k {
-                        0 => file(ui, &mut on, button.id, pressed),
+                        0 => {
+                            if was != Some(0) {
+                                on.recent.read();
+                            }
+                            self.recent = file(ui, &mut on, button.id, pressed);
+                        }
                         1 => view(ui, &mut on),
                         _ => help(ui, pressed),
                     });
@@ -155,7 +168,12 @@ impl Menus {
 
 /// The menu asked for this frame, by its letter, or with `open` open, by ← → or the pointer moving
 /// onto its button. The open one asked for again is to shut.
-fn asked_for(ctx: &Context, open: Option<usize>, buttons: &[Response]) -> Option<usize> {
+fn asked_for(
+    ctx: &Context,
+    open: Option<usize>,
+    buttons: &[Response],
+    recent: Option<Id>,
+) -> Option<usize> {
     // On a Mac, Option and a letter type a character.
     let types = ctx.os().is_mac() && ctx.text_edit_focused();
     if !types && ctx.memory(|m| m.top_modal_layer().is_none()) {
@@ -166,10 +184,16 @@ fn asked_for(ctx: &Context, open: Option<usize>, buttons: &[Response]) -> Option
     }
     let open = open?;
     let n = MENUS.len();
-    if APP.take(ctx, keys::MENU, Key::ArrowLeft) {
+    // Open recent's own: → goes into its menu, and ← comes out.
+    let at = ctx.memory(egui::Memory::focused);
+    let entering = at.is_some() && at == recent;
+    let within = recent
+        .zip(at.and_then(|at| ctx.read_response(at)))
+        .is_some_and(|(recent, at)| at.layer_id.id == SubMenu::id_from_widget_id(recent));
+    if !within && APP.take(ctx, keys::MENU, Key::ArrowLeft) {
         return Some((open + n - 1) % n);
     }
-    if APP.take(ctx, keys::MENU, Key::ArrowRight) {
+    if !entering && APP.take(ctx, keys::MENU, Key::ArrowRight) {
         return Some((open + 1) % n);
     }
     // One that holds still over a button takes nothing from the keys.
@@ -208,11 +232,12 @@ fn told(ui: &mut Ui, item: impl Widget, says: Option<&str>, off: Option<&str>) -
     })
 }
 
-/// `button` is what opens the menu.
-fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Pressed) {
+/// `button` is what opens the menu. Open recent's id, where it can be opened.
+fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Pressed) -> Option<Id> {
     let nothing = on.capture.is_none().then_some(NOTHING_OPEN);
     let busy = on.busy;
     pressed.pick |= entry(ui, "Open…", Some(keys::OPEN), None, busy);
+    let recent = recent(ui, on.recent, busy, pressed);
     pressed.folder = entry(ui, "Open a folder…", None, None, busy);
     pressed.address |= entry(ui, "Open an address…", Some(keys::ADDRESS), None, busy);
     let annotations = match on.shown {
@@ -271,6 +296,32 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Pressed) {
     ui.separator();
     pressed.new_window |= entry(ui, "New window", Some(keys::NEW), None, None);
     pressed.close |= entry(ui, "Close the window", Some(keys::CLOSE), None, None);
+    recent
+}
+
+/// Open recent, and the list beside it.
+fn recent(ui: &mut Ui, list: &Recent, busy: Option<&str>, pressed: &mut Pressed) -> Option<Id> {
+    let button = Button::new("Open recent").right_text(SubMenuButton::arrow_atom(None));
+    let none = list.is_empty().then_some("Nothing has been opened yet");
+    if let Some(off) = busy.or(none) {
+        told(ui, button, None, Some(off));
+        return None;
+    }
+    let (button, _) = SubMenuButton::from_button(button).ui(ui, |ui| {
+        let around = Frame::menu(ui.style()).total_margin().sum().y;
+        let most = ui.ctx().content_rect().height() - around;
+        egui::ScrollArea::vertical()
+            .max_height(most)
+            .min_scrolled_height(most)
+            .show(ui, |ui| {
+                pressed.recent =
+                    list.entries(ui, |ui, words, place| entry(ui, words, None, place, None));
+            });
+    });
+    if button.gained_focus() {
+        button.scroll_to_me(None);
+    }
+    Some(button.id)
 }
 
 fn view(ui: &mut Ui, on: &mut On<'_>) {

@@ -89,7 +89,7 @@ pub static APP: Table = Table(&[
     Keys {
         place: MENU,
         presses: &[Press::Key(Key::ArrowLeft), Press::Key(Key::ArrowRight)],
-        does: "from File, View or Help, go to the menu beside it",
+        does: "from File, View or Help, go to the menu beside it; into and out of Open recent",
     },
     Keys {
         place: TIME,
