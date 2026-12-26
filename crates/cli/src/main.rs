@@ -550,8 +550,9 @@ struct DecodeArgs {
     /// read from beside it, and it is checked against the recording first.
     #[arg(long)]
     sidecar: Option<PathBuf>,
-    /// Only these kinds of item, separated by commas, each `<kind>` of any analysis or
-    /// `<analysis>/<kind>`. Analyses that none of them needs are not run.
+    /// Only these kinds of item, separated by commas, each `<kind>` of any analysis,
+    /// `<analysis>/<kind>`, or `<analysis>/*` for every kind of one. Analyses that none of them
+    /// needs are not run.
     #[arg(long, value_delimiter = ',', value_name = "KINDS")]
     kinds: Vec<String>,
     /// Only items that end after this time on the recording's axis: a whole number of its
