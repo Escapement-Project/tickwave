@@ -95,6 +95,7 @@ def test_what_fails_is_named_and_leaves_nothing(tmp_path):
         (recording, None, ValueError, "a recording already"),
         (logic, {"D9": "CS"}, tickwave.NotFound, 'no channel "D9"; the source has .*"D7"'),
         (logic, {"D1": "CS", "D2": "CS"}, ValueError, 'D1 and D2 would both be named "CS"'),
+        (logic, {"D1": ""}, ValueError, "D1's name is empty"),
         (logic, {}, ValueError, "channels names none"),
     ]:
         with pytest.raises(error, match=why):

@@ -76,8 +76,10 @@ with manager.start_capture(device_id=mso, device_configuration=device,
     rec = tickwave.saleae.record(capture, device, "boot.tickwave")
 ```
 
-The channels keep the names your configuration gives them. Save the `.sal` first, as above: if anything
-fails inside the `with`, the capture is gone once it ends.
+The channels keep the names your configuration gives them. One that you record as analog and digital has
+a single name there, so its digital half gets `_digital` after it: `VDD` and `VDD_digital`.
+
+Save the `.sal` first, as above: if anything fails inside the `with`, the capture is gone once it ends.
 
 A `.sal` you load later doesn't say which channels it has, so name the ones you want:
 
@@ -91,6 +93,10 @@ channels = {
 with manager.load_capture("/home/you/boot.sal") as capture:
     rec = tickwave.saleae.record(capture, channels, "boot.tickwave")
 ```
+
+For a `.sal` from a Logic 8 or a Logic Pro, give a `LogicDeviceConfiguration` with those channels
+instead, and with the `digital_sample_rate` it was captured at. Their export doesn't say that rate, and
+without it the converter [works it out from the edges](converter.md#the-sample-rate).
 
 An MSO's two digital ports start a little apart. Each channel has all that its port recorded, and
 [`unknown`](#where-nothing-was-recorded) covers the time before the later one began.
@@ -167,11 +173,43 @@ waits = transfers["ack"] == "WAIT"
 print(waits.sum(), "transfers were told to wait")
 ```
 
-Some items lack a field, as a transfer that got no answer lacks its data. The column is then a masked
-array, and numpy leaves those out.
+Some items lack a field, as a transfer that was told to wait has no data and no parity. The column is
+then a masked array, and numpy leaves those items out of whatever you do with it. In a condition on two
+columns that drops an item the other one is true of, so fill the column first:
+
+```python
+import numpy as np
+
+bad_parity = np.ma.filled(transfers["parity"], "") == "bad"
+failed = (transfers["ack"] != "OK") | bad_parity
+```
+
+An item can start before its first edge. An SWD transfer starts half a clock before the first rise of
+its clock, so that the whole bit is in it. To time something from that rise, look it up:
+
+```python
+rises = rec.edges("SWCLK").rises
+first = rises[np.searchsorted(rises, transfers.start)]
+```
 
 If the recording already says how it's decoded, leave `recipe` out. It can also be the path of a file of
 `[[decode]]` tables, as the viewers write them.
+
+## Leaving a note
+
+The package only reads notes. To mark what a script found, have it run [`tickwave annotations
+add`](converter.md#letting-an-agent-write-notes), from the [command line tool](converter.md#getting-it).
+The note then shows in the viewer:
+
+```python
+import subprocess
+
+for start in transfers.start[waits]:
+    subprocess.run(["tickwave", "annotations", "add", "identify-swd.tickwave",
+                    "--at", str(start), "--kind", "wait", "--label", "Told to wait"], check=True)
+```
+
+`rec` keeps the notes that were there when you opened it. Open the recording again to read the new ones.
 
 ## When something's wrong
 
