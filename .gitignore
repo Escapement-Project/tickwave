@@ -5,3 +5,5 @@
 /web/fixtures-local/
 /crates/convert-wasm/pkg
 /crates/decode-wasm/pkg
+/crates/python/python/tickwave/_tickwave.*
+__pycache__/
