@@ -14,12 +14,12 @@ use escapement_tickwave_format::header::{AnalogCoding, ChannelKind};
 use escapement_tickwave_format::model::{Ratio, Sample};
 use zip::write::{SimpleFileOptions, StreamWriter, ZipWriter};
 
-use crate::export::{Asked, Blocks, Changes, LISTED, Value};
+use crate::export::{Asked, Blocks, Changes, LISTED, Value, scaled, thousandths};
 use crate::input::Input;
 use crate::merge::gcd;
 use crate::saleae::SampleRate;
 
-pub use crate::export::Error;
+pub use crate::export::{Error, Wrote};
 pub use crate::sigrok::Skipped;
 
 /// The bytes of samples in a member of the zip, at the most, as `sigrok-cli` splits them.
@@ -54,6 +54,65 @@ pub struct Written {
     pub rounded: u64,
     /// Times a channel's level isn't known, for samples lost or not recorded.
     pub unknown: u64,
+}
+
+impl From<Written> for Wrote {
+    fn from(written: Written) -> Self {
+        let mut lost = Vec::new();
+        if written.unknown > 0 {
+            lost.push(format!(
+                "samples were lost or not recorded in {}: a digital channel holds the level \
+                 before, or else the one after, and an analog one is NaN",
+                counted(written.unknown, "place")
+            ));
+        }
+        if written.late {
+            lost.push(format!(
+                "a change between two samples shows at the later one, up to {} late",
+                period(written.rate)
+            ));
+        }
+        for (n, what) in [(written.pulses, "pulse"), (written.values, "analog value")] {
+            if n > 0 {
+                let n = counted(n, what);
+                lost.push(format!("between two samples, and so left out: {n}"));
+            }
+        }
+        if written.rounded > 0 {
+            let n = counted(written.rounded, "analog value");
+            lost.push(format!("rounded to a session file's 32-bit floats: {n}"));
+        }
+        let (n, prefix) = scaled(written.rate);
+        Self {
+            left_out: written.left_out,
+            lost,
+            channels: written.channels,
+            window: written.window,
+            times: format!("{} at {n} {prefix}Hz", counted(written.samples, "sample")),
+        }
+    }
+}
+
+fn counted(n: u64, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// The time between two samples, to a thousandth of its unit and no less than it is.
+fn period(rate: SampleRate) -> String {
+    let units = [
+        ("s", 1),
+        ("ms", 1_000),
+        ("us", 1_000_000),
+        ("ns", 1_000_000_000),
+    ];
+    let ps = ("ps", 1_000_000_000_000);
+    let (unit, a_second) = (units.into_iter())
+        .find(|(_, n)| *n >= rate.hz())
+        .unwrap_or(ps);
+    format!(
+        "{} {unit}",
+        thousandths((a_second * 1000).div_ceil(rate.hz()))
+    )
 }
 
 /// Writes `channels` of the recording `input` holds, in that order, or every one where there are
@@ -517,4 +576,27 @@ fn held(name: &str) -> String {
     }
     held.push_str(&"\\s".repeat(name.len() - blanks - inner.len()));
     held
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rate_and_its_period_are_said_in_their_own_units() {
+        for (hz, rate, unit, every) in [
+            (1, "1", "", "1 s"),
+            (999, "999", "", "1.002 ms"),
+            (31_500, "31.5", "k", "31.747 us"),
+            (50_000_000, "50", "M", "20 ns"),
+            (96_000_000, "96", "M", "10.417 ns"),
+            (1_000_000_007, "1.000000007", "G", "1000 ps"),
+            (2_000_000_000, "2", "G", "500 ps"),
+        ] {
+            let of = SampleRate::new(hz).unwrap();
+            assert_eq!(scaled(of), (rate.to_owned(), unit));
+            assert_eq!(format!("{rate}{unit}").parse(), Ok(of));
+            assert_eq!(period(of), every);
+        }
+    }
 }

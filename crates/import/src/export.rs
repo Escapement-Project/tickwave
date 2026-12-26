@@ -50,10 +50,76 @@ pub enum Error {
     Stopped,
 }
 
+impl Error {
+    /// Of `TooLarge` for a session file without a rate asked for: that, naming as `field` what
+    /// takes a lower one, and a rate that would do as it is typed there.
+    pub fn too_large(&self, field: &str) -> Option<(String, String)> {
+        let &Self::TooLarge { rate, bytes, fits } = self else {
+            return None;
+        };
+        let ((n, prefix), (fits, k)) = (scaled(rate), scaled(fits));
+        let gigabytes = u64::try_from(bytes).unwrap_or(u64::MAX) as f64 / 1e9;
+        let why = format!(
+            "it takes {n} {prefix}Hz to have a sample at every edge, and that is {gigabytes:.1} GB \
+             of samples. Give a lower {field}, such as {fits}{k}"
+        );
+        Some((why, format!("{fits}{k}")))
+    }
+}
+
 fn reasons(left_out: &[Skipped]) -> String {
     (left_out.iter())
         .map(|s| format!("; {}: {}", s.name, s.reason))
         .collect()
+}
+
+/// What was written, in a format's own words.
+pub struct Wrote {
+    pub left_out: Vec<Skipped>,
+    /// What the format couldn't hold, a line each.
+    pub lost: Vec<String>,
+    pub channels: usize,
+    pub window: Range<i64>,
+    /// How it counts time.
+    pub times: String,
+}
+
+impl Wrote {
+    /// What isn't in the file, a sentence each, as a form says it: the channels left out, then
+    /// `lost`.
+    pub fn missing(self) -> Vec<String> {
+        let left_out = self.left_out.iter().map(Skipped::to_string);
+        (left_out.chain(self.lost))
+            .map(|mut line| {
+                // One that starts with a name has it in quotes, and keeps it as it is.
+                if let Some(first) = line.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                line
+            })
+            .collect()
+    }
+}
+
+/// `n` thousandths as a decimal.
+pub fn thousandths(n: u64) -> String {
+    let decimal = format!("{}.{:03}", n / 1000, n % 1000);
+    decimal.trim_end_matches('0').trim_end_matches('.').into()
+}
+
+/// A rate as `SampleRate` parses it, in two parts: `12.5` and `M`.
+pub fn scaled(rate: SampleRate) -> (String, &'static str) {
+    let hz = rate.hz();
+    let (places, prefix) = match hz {
+        1_000_000_000.. => (9, "G"),
+        1_000_000.. => (6, "M"),
+        1_000.. => (3, "k"),
+        _ => return (hz.to_string(), ""),
+    };
+    let unit = 10u64.pow(places as u32);
+    let decimal = format!("{}.{:0places$}", hz / unit, hz % unit);
+    let decimal = decimal.trim_end_matches('0').trim_end_matches('.');
+    (decimal.into(), prefix)
 }
 
 /// What an export is asked for, as the recording has it.

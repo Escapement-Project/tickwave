@@ -642,6 +642,11 @@ export class Opened implements Tenant {
     return end && { from: end.from, bytes: end.bytes.slice(), size: end.from + end.bytes.length, versions: versions.known };
   }
 
+  /** A copy of the file's bytes [from, to). */
+  async read(from: number, to: number, signal?: AbortSignal): Promise<Uint8Array> {
+    return (await this.#bytes.read(from, to, signal)).slice();
+  }
+
   /** What `ask` gives of the recording once the bytes it needs are here: undefined says it lacks
    * some, which `missing` names, and it is asked again once they are read. The request holds on to
    * all it read until then, and hands in what the module let go of meanwhile. */

@@ -213,6 +213,11 @@ View → Save a picture… writes the plot as a PNG, with its decoded tracks, yo
 selection. It holds the rows the window shows, so make the window taller first if you want more of
 them. The panel beside the tracks and what the pointer adds are left out.
 
+### Taking it into another program
+
+View → Export… writes the recording as a VCD file or a sigrok session, as [in the
+browser](viewer.md#taking-it-into-another-program).
+
 ### Day and night
 
 The window wears day or night as the desktop is set, or as you choose in the toolbar's Desktop menu,
