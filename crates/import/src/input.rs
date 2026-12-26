@@ -26,6 +26,9 @@ impl<T: AsRef<[u8]> + Send + Sync> Input for T {
     }
 }
 
+/// How a reader of files on disk opens each.
+pub type Open = dyn Fn(&Path) -> io::Result<Arc<dyn Input>>;
+
 /// Maps a file.
 pub fn map(path: &Path) -> io::Result<Arc<dyn Input>> {
     let file = std::fs::File::open(path)?;

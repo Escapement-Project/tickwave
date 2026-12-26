@@ -278,7 +278,7 @@ fn a_change_to_one_field_leaves_every_other_as_the_file_has_it() {
     let dir = tempfile::tempdir().unwrap();
     let recording = dir.path().join("every.tickwave");
     fs::copy(fixture("unavailable.tickwave"), &recording).unwrap();
-    fs::write(Sidecar::adjacent(&recording), file("hand")).unwrap();
+    fs::write(sidecar::beside(&recording), file("hand")).unwrap();
     fs::write(dir.path().join("every.gen.jsonl"), file("generated")).unwrap();
     let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
@@ -381,7 +381,7 @@ fn events_copy() -> (tempfile::TempDir, PathBuf) {
          {{\"id\":\"ready\",\"start\":377100000,\"end\":377120000,\"label\":\"Target ready\",\
          \"kind\":\"event\",\"text\":\"The target answers.\"}}\n"
     );
-    fs::write(Sidecar::adjacent(&recording), hand).unwrap();
+    fs::write(sidecar::beside(&recording), hand).unwrap();
     fs::write(dir.path().join("identify-swd.events.jsonl"), generated).unwrap();
     (dir, recording)
 }
@@ -445,7 +445,7 @@ fn name_it_opens_an_alias_with_the_generated_ones_words_as_hints() {
 #[test]
 fn an_aliass_empty_fields_show_no_hints_and_are_no_changes() {
     let (_dir, recording) = events_copy();
-    let path = Sidecar::adjacent(&recording);
+    let path = sidecar::beside(&recording);
     let hand = (fs::read_to_string(&path).unwrap()).replace("annotations/1\"", "annotations/1.4\"")
         + "\n[[annotation]]\nid = \"quiet\"\nref = \"events/ready\"\nlabel = \"\"\nkind = \"\"\n\
            text = \"\"\nmeasure = { what = \"ripple\", of = \"SWCLK\" }\n";
@@ -989,7 +989,7 @@ fn the_toolbar_says_the_state_only_while_unsaved() {
         .recording(|r| r.content_id())
         .unwrap();
     fs::write(
-        Sidecar::adjacent(&recording),
+        sidecar::beside(&recording),
         format!(
             "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n\
              [[annotation]]\nid = \"on-v\"\nstart = 1000\nchannels = [\"V\"]\n"

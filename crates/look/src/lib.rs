@@ -144,10 +144,9 @@ fn first(
     let m = rec.mapping(channel)?.m();
     let scale = m.num() as f64 / m.den() as f64;
     *traits = gather.finish([&low, &high], scale, picked);
-    let (edges, unseen) = tally.finish(span.end);
     let lengths = Digital {
-        edges,
-        unseen,
+        edges: tally.finish(),
+        unseen: Unseen::of(&rec.known(channel)?, span),
         low: low.classes(),
         high: high.classes(),
         ..Digital::default()

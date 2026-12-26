@@ -10,6 +10,7 @@ use std::sync::Arc;
 use escapement_tickwave_egui::view::Bytes;
 use escapement_tickwave_format::record::MAX_BUNDLE;
 use escapement_tickwave_import::input::{self, Input};
+use escapement_tickwave_import::sidecar;
 use escapement_tickwave_import::zipped::{Data, Limits, Zipped as ZipFile};
 use tempfile::NamedTempFile;
 
@@ -91,7 +92,7 @@ impl Source {
     pub fn beside(&self) -> Option<PathBuf> {
         match self {
             Source::Url(_) | Source::Converted(_) => None,
-            _ => Some(Sidecar::adjacent(&self.path())),
+            _ => Some(sidecar::beside(&self.path())),
         }
     }
 
@@ -205,6 +206,8 @@ pub struct Loaded {
     /// Where the sidecar's problems are said to be.
     pub path: PathBuf,
     pub sidecar: Result<Option<Sidecar>, String>,
+    /// A line for each of its includes that's there and doesn't read, which it's without.
+    pub unread: Vec<String>,
     /// Save writes the sidecar where it stands: one read from disk, or none read beside a local
     /// recording. Otherwise, as for one read from a zip or by an address, the first Save asks
     /// where.
@@ -216,15 +219,24 @@ impl Hand {
     /// `source` stands, where it stands anywhere.
     pub fn load(hand: Option<Hand>, source: &Source) -> Loaded {
         let read = matches!(hand, Some(Hand::Read(_) | Hand::Unread { .. }));
+        let mut unread = Vec::new();
+        let mut load = |path: PathBuf| {
+            let loaded = Sidecar::load(path.clone()).map(|(sidecar, lines)| {
+                unread = lines;
+                Some(sidecar)
+            });
+            (path, loaded)
+        };
         let (path, sidecar) = match hand {
             Some(Hand::Read(sidecar)) => (
                 sidecar.path.clone(),
                 Ok(Some(Arc::unwrap_or_clone(sidecar))),
             ),
-            Some(Hand::Path(hand)) => (hand.clone(), Sidecar::load(hand, true)),
+            Some(Hand::Path(hand)) => load(hand),
             Some(Hand::Unread { path, why }) => (path, Err(why)),
             None => match source.beside() {
-                Some(beside) => (beside.clone(), Sidecar::load(beside, false)),
+                Some(beside) if beside.is_file() => load(beside),
+                Some(beside) => (beside, Ok(None)),
                 None => (source.path(), Ok(None)),
             },
         };
@@ -232,6 +244,7 @@ impl Hand {
         Loaded {
             path,
             sidecar,
+            unread,
             placed,
         }
     }

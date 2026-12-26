@@ -24,13 +24,19 @@ pub fn answer(args: &[&str]) -> Value {
 /// The most memory that `look` with `args` has at once, in MiB.
 #[cfg(target_os = "linux")]
 pub fn peak(args: &[&str]) -> i64 {
+    peak_of("look", args)
+}
+
+/// The most memory that `command` with `args` has at once, in MiB.
+#[cfg(target_os = "linux")]
+pub fn peak_of(command: &str, args: &[&str]) -> i64 {
     use std::os::unix::process::ExitStatusExt;
     use std::process::{Command, ExitStatus, Stdio};
 
-    let mut command = Command::new(env!("CARGO_BIN_EXE_tickwave"));
-    let command = command.arg("look").args(args).stdout(Stdio::null());
+    let mut tickwave = Command::new(env!("CARGO_BIN_EXE_tickwave"));
+    let tickwave = tickwave.arg(command).args(args).stdout(Stdio::null());
     #[expect(clippy::zombie_processes, reason = "wait4 waits for it")]
-    let child = command.spawn().unwrap();
+    let child = tickwave.spawn().unwrap();
     // SAFETY: an rusage is numbers alone, which may all be zero.
     let (mut status, mut usage) = (0, unsafe { std::mem::zeroed::<libc::rusage>() });
     // SAFETY: both pointers are to live values of the types wait4 writes.

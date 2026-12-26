@@ -1,5 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -9,6 +8,7 @@ use escapement_tickwave_egui::view::format::{
     record::MAX_BUNDLE,
 };
 use escapement_tickwave_files::Staged;
+use escapement_tickwave_import::sidecar;
 
 use crate::source::filename;
 
@@ -26,7 +26,11 @@ impl Sidecar {
             .to_owned();
         let hand = files.remove(&name).unwrap();
         for name in files.keys() {
-            check_name(name)?;
+            if !sidecar::is_beside(name) {
+                return Err(format!(
+                    "include {name:?} must name a file beside the sidecar"
+                ));
+            }
         }
         Ok(Self {
             path,
@@ -42,44 +46,27 @@ impl Sidecar {
             .collect()
     }
 
-    pub fn adjacent(capture: &Path) -> PathBuf {
-        let mut name = capture.file_stem().unwrap_or_default().to_owned();
-        name.push(".annotations.toml");
-        capture.with_file_name(name)
+    /// The sidecar at `path`, and a line for each of its includes that's there and doesn't read.
+    /// One that isn't there is the check's to name.
+    pub fn load(path: PathBuf) -> Result<(Self, Vec<String>), String> {
+        let read = sidecar::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let unread = (read.unread.iter())
+            .filter(|(_, e)| e.kind() != io::ErrorKind::NotFound)
+            .map(|(name, e)| format!("Could not read the included {name}: {e}"))
+            .collect();
+        Ok((Self::of(path, read), unread))
     }
 
-    pub fn load(path: PathBuf, required: bool) -> Result<Option<Self>, String> {
-        let result = read(&path, MAX_BUNDLE);
-        let hand = match result {
-            Ok(hand) => hand,
-            Err(error) if !required && error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(format!("{}: {error}", path.display())),
-        };
-        Self::including(path, hand).map(Some)
+    /// The sidecar at `path` with `hand` as its hand-written file, and the includes beside it.
+    pub fn including(path: PathBuf, hand: String) -> Self {
+        let read = sidecar::with_includes(&path, hand);
+        Self::of(path, read)
     }
 
-    /// The sidecar at `path` whose hand-written file is `hand`, with the files that includes, read
-    /// from beside it. One that isn't there, or isn't named on its own, is left out, for the check
-    /// to name.
-    pub fn including(path: PathBuf, hand: String) -> Result<Self, String> {
-        let mut remaining = MAX_BUNDLE.saturating_sub(hand.len());
-        let mut files = Vec::new();
-        let mut seen = BTreeSet::new();
-        for name in annotations::include_order(&hand).unwrap_or_default() {
-            if check_name(&name).is_err() || !seen.insert(name.clone()) {
-                continue;
-            }
-            let file = path.with_file_name(&name);
-            let text = match read(&file, remaining) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                read => read.map_err(|error| {
-                    format!("{}: reading {}: {error}", path.display(), file.display())
-                })?,
-            };
-            remaining -= text.len();
-            files.push((name, text));
-        }
-        Ok(Self { path, hand, files })
+    fn of(path: PathBuf, read: sidecar::Read) -> Self {
+        let mut files = read.files;
+        let (_, hand) = files.remove(0);
+        Self { path, hand, files }
     }
 
     pub fn check_size(&self, hand: &str) -> Result<(), String> {
@@ -104,8 +91,8 @@ impl Sidecar {
             let mut out = Staged::replacing(&self.path)?;
             out.write_all(hand.as_bytes())?;
             let placed = out.place_if(|| {
-                let current = Self::load(self.path.clone(), true).map_err(io::Error::other)?;
-                Ok(current.is_some_and(|c| c.hand == self.hand && c.files == self.files))
+                let (current, _) = Self::load(self.path.clone()).map_err(io::Error::other)?;
+                Ok(current.hand == self.hand && current.files == self.files)
             })?;
             match placed {
                 true => Ok(()),
@@ -166,18 +153,21 @@ impl Sidecar {
     }
 }
 
-pub fn check_name(name: &str) -> Result<(), String> {
-    if name.contains(['/', '\\']) || Path::new(name).file_name() != Some(OsStr::new(name)) {
-        return Err(format!(
-            "include {name:?} must name a file beside the sidecar"
-        ));
-    }
-    Ok(())
-}
-
+/// Whether the file at `path` holds `text`, or false where there's none. Anything else there is an
+/// error.
 fn same_or_missing(path: &Path, text: &str) -> io::Result<bool> {
-    match read(path, text.len()) {
-        Ok(current) if current == text => Ok(true),
+    let same = || -> io::Result<bool> {
+        if !fs::metadata(path)?.is_file() {
+            return Ok(false);
+        }
+        let mut bytes = Vec::new();
+        File::open(path)?
+            .take(text.len() as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        Ok(bytes == text.as_bytes())
+    };
+    match same() {
+        Ok(true) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         _ => Err(io::Error::other(format!(
             "{} already exists with different contents",
@@ -186,44 +176,9 @@ fn same_or_missing(path: &Path, text: &str) -> io::Result<bool> {
     }
 }
 
-fn read(path: &Path, remaining: usize) -> io::Result<String> {
-    if !fs::metadata(path)?.is_file() {
-        return Err(io::Error::other("expected a regular file"));
-    }
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(remaining as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > remaining {
-        return Err(io::Error::other(format!(
-            "sidecar and includes exceed {} MiB",
-            MAX_BUNDLE >> 20
-        )));
-    }
-    String::from_utf8(bytes).map_err(|_| io::Error::other("expected UTF-8 text"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// An include that isn't there, or names another folder, is left out, for the check to name;
-    /// one that is there and doesn't read is an error.
-    #[test]
-    fn an_include_that_isnt_there_costs_its_own_lines_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notes.toml");
-        fs::write(dir.path().join("here.jsonl"), "{}\n").unwrap();
-        fs::write(dir.path().join("odd.jsonl"), [0xff, 0xfe]).unwrap();
-        let load = |include: &str| {
-            fs::write(&path, format!("include = [{include}]\n")).unwrap();
-            Sidecar::load(path.clone(), true)
-        };
-        let some = load("\"gone.jsonl\", \"../here.jsonl\", \"here.jsonl\"").unwrap();
-        let read: Vec<String> = some.unwrap().files.into_iter().map(|(n, _)| n).collect();
-        assert_eq!(read, ["here.jsonl"]);
-        assert!(load("\"odd.jsonl\"").unwrap_err().contains("UTF-8"));
-    }
 
     #[test]
     fn sidecar_save_and_copy_guard_the_toml_and_includes() {
@@ -233,7 +188,7 @@ mod tests {
         let text = "include = [\"events.jsonl\"]\n";
         fs::write(&path, text).unwrap();
         fs::write(&include, "original\n").unwrap();
-        let baseline = Sidecar::load(path.clone(), true).unwrap().unwrap();
+        let baseline = Sidecar::load(path.clone()).unwrap().0;
         let updated = format!("{text}# Edited\n");
 
         fs::write(&include, "changed\n").unwrap();
@@ -259,7 +214,7 @@ mod tests {
 
         fs::write(&included_copy, "original\n").unwrap();
         baseline.copy_to(&destination, &updated, false).unwrap();
-        let loaded = Sidecar::load(destination.clone(), true).unwrap().unwrap();
+        let loaded = Sidecar::load(destination.clone()).unwrap().0;
         assert_eq!(loaded.hand, updated);
         assert_eq!(loaded.files, baseline.files);
 
@@ -302,7 +257,7 @@ mod tests {
         fs::write(&real, "# Old\n").unwrap();
         fs::set_permissions(&real, fs::Permissions::from_mode(0o640)).unwrap();
         std::os::unix::fs::symlink("real.toml", &link).unwrap();
-        let sidecar = Sidecar::load(link.clone(), true).unwrap().unwrap();
+        let sidecar = Sidecar::load(link.clone()).unwrap().0;
         sidecar.replace("# New\n").unwrap();
         assert!(link.is_symlink());
         assert_eq!(fs::read_to_string(&real).unwrap(), "# New\n");

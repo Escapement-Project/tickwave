@@ -14,6 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use escapement_tickwave_egui::view::Bytes;
+use escapement_tickwave_import::sidecar::is_beside;
 use escapement_tickwave_import::zipped::Limits;
 use tempfile::NamedTempFile;
 use ureq::http::{Response, Uri, header};
@@ -22,7 +23,7 @@ use ureq::{Body, ResponseExt};
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::record::MAX_BUNDLE;
 
-use crate::sidecar::{Sidecar, check_name};
+use crate::sidecar::Sidecar;
 use crate::spool;
 
 /// What a `Content-Range` header says: the bytes a 206 answer holds, or a 416's size.
@@ -878,7 +879,7 @@ pub fn sidecar(url: &str, options: &Options) -> Result<Sidecar, HttpError> {
     let hand = whole(url, &name)?;
     let mut files: Vec<(String, String)> = Vec::new();
     for include in annotations::include_order(&hand).unwrap_or_default() {
-        if check_name(&include).is_err() || files.iter().any(|(n, _)| *n == include) {
+        if !is_beside(&include) || files.iter().any(|(n, _)| *n == include) {
             continue;
         }
         match whole(&beside(&uri, &include), &include) {

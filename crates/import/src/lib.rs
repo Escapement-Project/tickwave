@@ -14,6 +14,7 @@ pub mod recording;
 pub mod repair;
 pub mod saleae;
 pub mod shape;
+pub mod sidecar;
 pub mod sigrok;
 mod text;
 pub mod vcd;
