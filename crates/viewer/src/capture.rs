@@ -921,7 +921,7 @@ impl Capture {
         // timeline's window.
         let shown = self.folding.persistence.is_none();
         let pairs = self.readout(None).steps(&self.measurements);
-        let go = crate::group(ui, "stepper", |ui| {
+        let go = crate::row::group(ui, "stepper", |ui| {
             let builder = match shown {
                 true => egui::UiBuilder::new(),
                 false => egui::UiBuilder::new().invisible(),

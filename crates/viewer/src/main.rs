@@ -24,6 +24,7 @@ mod merge_settings;
 mod navigation;
 mod pairs;
 mod picture;
+mod row;
 mod save;
 mod settings;
 mod setup;
@@ -34,6 +35,7 @@ mod stepper;
 mod steps;
 #[cfg(test)]
 mod testing;
+mod toolbar;
 
 use std::borrow::Cow;
 use std::io;
@@ -44,38 +46,31 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use asked::Asking;
-use capture::{Capture, MERGE_UNEDITED, Stage};
+use capture::{Capture, Stage};
 use capture_list::Pressed as BarPressed;
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_decode::recipe::{Entry, Registry};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_desktop::{
-    self as desktop, FaceChoice, KeptFace, Pending, Role, Stopped, picker,
-};
+use escapement_tickwave_desktop::{self as desktop, KeptFace, Pending, Role, Stopped, picker};
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_egui::panel::menu_item;
-use escapement_tickwave_egui::view::readouts::format_bytes;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
 use escapement_tickwave_viewing::Places;
 use explain::Failure;
-use files::{Added, CAPTURE_SIDECAR, Set, Shown, Taken};
+use files::{Added, Set, Shown, Taken};
 use http::Http;
 use navigation::{OpenAt, parse_window};
 use settings::Settings;
 use source::{At, Hand, Item, Source, filename};
 use std::ops::Range;
+use toolbar::Pressed;
 
 const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
 /// The most the empty window's words and errors take across.
 const EMPTY_WIDTH: f32 = 560.0;
-/// What Use the setup of a recording… does, and when it does nothing.
-const SETUP: &str =
-    "Take the channels' names and order, and the decoders, of a recording you saved";
-const NO_SETUP: &str = "A capture you've just opened takes one, before you save it";
 /// What the empty window says opens: the Open page's words.
 const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
                     .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
@@ -88,9 +83,6 @@ const PICK_HEIGHT: f32 = 160.0;
 const PICKED: [&str; 10] = [
     "tickwave", "toml", "jsonl", "zip", "sr", "vcd", "csv", "bin", "sal", "dsl",
 ];
-/// What Add… does, on hover and for a screen reader: the page's words for its control.
-const ADD: &str = "Add a capture or recording to merge with this one";
-const MORE_TO_ADD: &str = "More ways to add";
 const OPEN: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
 /// Open an address…: the desktop's open-location key.
@@ -99,7 +91,6 @@ const ADDRESS: egui::KeyboardShortcut =
 /// Seconds of input time an open, or the plot's data, may take before the toolbar says it is
 /// still loading: the web's `STALL_MS`.
 const STALL: f64 = 5.0;
-const STILL_LOADING: &str = "Still loading after 5 s.";
 
 #[derive(Parser)]
 #[command(
@@ -295,8 +286,6 @@ enum Next {
         sidecar: Option<String>,
     },
 }
-
-const REPAIR: &str = "Repair a copy…";
 
 /// The asks' words: the web's before another recording opens (site/site.ts `leaveEdits`), and the
 /// same for the window's close.
@@ -582,29 +571,6 @@ impl App {
                 });
             }
             Err(error) => self.error = Some(format!("Could not open {name}: {error}")),
-        }
-    }
-
-    /// Day, night, or the desktop's: one dropdown, kept across launches.
-    fn face_choice(&mut self, ui: &mut Ui) {
-        let mut chosen = self.face.choice();
-        let words = |choice| {
-            FaceChoice::ALL
-                .iter()
-                .find(|(c, _)| *c == choice)
-                .map_or("", |(_, words)| *words)
-        };
-        egui::ComboBox::from_id_salt("face")
-            .selected_text(words(chosen))
-            .show_ui(ui, |ui| {
-                for (choice, words) in FaceChoice::ALL {
-                    ui.selectable_value(&mut chosen, choice, words);
-                }
-            })
-            .response
-            .on_hover_text("Day or night: as the desktop is set, or always one of them");
-        if chosen != self.face.choice() {
-            self.face.choose(chosen);
         }
     }
 
@@ -1524,126 +1490,6 @@ impl App {
         }
     }
 
-    /// The toolbar: the ways to open, the capture's controls, the face, and what is under way at
-    /// input time `now`. What was pressed.
-    fn toolbar(&mut self, ui: &mut Ui, idle: bool, now: f64, theme: usize) -> Pressed {
-        let mut pressed = Pressed::default();
-        let ctx = ui.ctx().clone();
-        let mut cut = false;
-        let bar = egui::Panel::top("capture controls")
-            .frame(
-                egui::Frame::new()
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(egui::Margin::symmetric(16, 8)),
-            )
-            .show(ui, |ui| {
-                self.asking.mark(ui, 16.0);
-                ui.horizontal_wrapped(|ui| {
-                    group(ui, "open", |ui| {
-                        pressed.pick = ui
-                            .add_enabled(idle, egui::Button::new("Open…"))
-                            .on_hover_text(ctx.format_shortcut(&OPEN))
-                            .clicked();
-                        // The web's split control, "Choose files ▾": the other ways to open.
-                        ui.add_enabled_ui(idle, |ui| {
-                            ui.menu_button("▾", |ui| {
-                                pressed.folder =
-                                    menu_item(ui, true, egui::Button::new("Open a folder…"));
-                                let key = ctx.format_shortcut(&ADDRESS);
-                                let address =
-                                    egui::Button::new("Open an address…").shortcut_text(key);
-                                pressed.address = menu_item(ui, true, address);
-                                ui.separator();
-                                let shaped = matches!(self.shown(), Shown::Capture);
-                                let setup = |ui: &mut egui::Ui| {
-                                    ui.button("Use the setup of a recording…")
-                                        .on_hover_text(SETUP)
-                                        .on_disabled_hover_text(NO_SETUP)
-                                };
-                                pressed.setup = menu_item(ui, shaped, setup);
-                            })
-                            .response
-                            .on_hover_text("More ways to open");
-                        });
-                    });
-                    let shown = self.shown();
-                    let annotations = ui.add_enabled(
-                        matches!(shown, Shown::Recording) && idle,
-                        egui::Button::new("Open annotations…"),
-                    );
-                    pressed.annotations = match shown {
-                        Shown::Capture => annotations.on_disabled_hover_text(CAPTURE_SIDECAR),
-                        Shown::Merge => annotations.on_disabled_hover_text(MERGE_UNEDITED),
-                        _ => annotations,
-                    }
-                    .clicked();
-                    (pressed.add, pressed.add_folder) = self.add_buttons(ui, idle);
-                    ui.separator();
-                    if let Some(capture) = &mut self.capture {
-                        capture.controls(ui, &self.palettes[theme]);
-                        if capture.fitted() != self.settings.keep_values_fitted {
-                            self.settings.keep_values_fitted = capture.fitted();
-                            self.keep_settings();
-                        }
-                    } else {
-                        ui.add_enabled_ui(false, |ui| {
-                            let _ = ui.button("Channels");
-                            let _ = ui.button("Decoders");
-                            let _ = ui.button("Annotations");
-                            let _ = ui.button("Select");
-                            let _ = ui.button("View");
-                        });
-                    }
-                    ui.separator();
-                    self.face_choice(ui);
-                    // Last, after the face chooser: as it comes and goes with the sidecar's
-                    // tables, no control moves.
-                    if let Some(capture) = &mut self.capture {
-                        capture.picker(ui);
-                    }
-                    rest_of_row(ui, |ui| {
-                        let said = self.toolbar_says(now);
-                        cut = matches!(&said, Some(Said::Problem(text)) if self.cuts(ui, text));
-                        if !cut {
-                            (pressed.repair, pressed.stop) = self.toolbar_buttons(ui, idle);
-                        }
-                        if let Some(said) = said {
-                            said.draw(ui);
-                        }
-                    });
-                });
-            });
-        if cut && self.whole_problem(&ctx, bar.response.rect, idle, &mut pressed) {
-            self.error = None;
-        }
-        pressed
-    }
-
-    /// Add…, the page's "Add a capture or recording", and its ▾, which holds Add an export's
-    /// folder…: on while what is shown can take another to merge with and nothing is opening,
-    /// and off, in its place, otherwise. Whether each was pressed.
-    fn add_buttons(&self, ui: &mut Ui, idle: bool) -> (bool, bool) {
-        let takes = (self.capture.as_ref()).is_some_and(Capture::takes_another);
-        let on = idle && takes && self.opening.is_none();
-        let mut pressed = (false, false);
-        group(ui, "add", |ui| {
-            ui.add_enabled_ui(on, |ui| {
-                let add = ui.button("Add…");
-                ui.ctx()
-                    .accesskit_node_builder(add.id, |node| node.set_label(ADD));
-                pressed.0 = add.on_hover_text(ADD).clicked();
-                let more = ui.menu_button("▾", |ui| {
-                    pressed.1 = menu_item(ui, true, egui::Button::new("Add an export's folder…"));
-                });
-                // Its own name, where Open's ▾ is ▾ alone.
-                ui.ctx()
-                    .accesskit_node_builder(more.response.id, |node| node.set_label(MORE_TO_ADD));
-                more.response.on_hover_text(MORE_TO_ADD);
-            });
-        });
-        pressed
-    }
-
     /// What the reader asked to open this frame, the first of: the files `dropped`, the pick
     /// list's `member`, then what was `pressed`: Open… or its key, ▾'s folder, Open
     /// annotations…, Add… or its ▾'s folder, Repair a copy…; else the address form's
@@ -1689,122 +1535,6 @@ impl App {
         addressed
     }
 
-    /// Whether the room left on the toolbar's row cuts `problem` short, or the button to its left.
-    fn cuts(&self, ui: &Ui, problem: &str) -> bool {
-        let font = egui::TextStyle::Body.resolve(ui.style());
-        let wide = |words: &str| {
-            let laid =
-                ui.painter()
-                    .layout_no_wrap(words.to_owned(), font.clone(), egui::Color32::BLACK);
-            laid.size().x
-        };
-        let room = &ui.spacing().button_padding.x;
-        let button = (self.repairable.as_ref()).map_or(0.0, |_| wide(REPAIR) + 2.0 * room);
-        self.error.is_some() && wide(problem) + button + 8.0 > ui.available_width()
-    }
-
-    /// The problem the toolbar's row cuts short, whole, in a box under `bar` over what is there, so
-    /// nothing moves for it, with the row's buttons. Whether Dismiss was pressed.
-    fn whole_problem(
-        &self,
-        ctx: &Context,
-        bar: egui::Rect,
-        idle: bool,
-        pressed: &mut Pressed,
-    ) -> bool {
-        let Some(problem) = &self.error else {
-            return false;
-        };
-        let area = egui::Area::new(egui::Id::unique("the whole problem"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(bar.left_bottom() + egui::vec2(16.0, 4.0));
-        let shown = area.show(ctx, |ui| {
-            let frame = egui::Frame::popup(ui.style()).inner_margin(10.0);
-            let shown = frame.show(ui, |ui| {
-                ui.set_max_width(bar.width() - 60.0);
-                ui.label(egui::RichText::new(problem).color(ui.visuals().error_fg_color));
-                let row = ui.horizontal(|ui| {
-                    (pressed.repair, pressed.stop) = self.toolbar_buttons(ui, idle);
-                    ui.button("Dismiss").clicked()
-                });
-                row.inner
-            });
-            shown.inner
-        });
-        shown.inner
-    }
-
-    /// The toolbar's buttons for what is under way, in one place on its row: Stop repair while a
-    /// copy is written, else Repair a copy… after an open finds a local file cut off; and Stop
-    /// while an address opens, Cancel while a capture converts. Whether Repair a copy… and Stop or
-    /// Cancel were pressed.
-    fn toolbar_buttons(&self, ui: &mut Ui, idle: bool) -> (bool, bool) {
-        let mut repair = false;
-        if let Some(repairing) = &self.repairing {
-            if ui.button("Stop repair").clicked() {
-                repairing.result.cancel();
-            }
-        } else if self.repairable.is_some() {
-            repair = ui
-                .add_enabled(idle, egui::Button::new(REPAIR))
-                .on_hover_text("Writes a repaired copy where you choose, then opens it")
-                .clicked();
-        }
-        let stops = (self.opening.as_ref()).filter(|o| o.address || o.converting.is_some());
-        let words = match stops {
-            Some(o) if o.converting.is_some() => "Cancel",
-            _ => "Stop",
-        };
-        let stop = self.repairing.is_none()
-            && self.unzipping.is_none()
-            && stops.is_some()
-            && ui.button(words).clicked();
-        (repair, stop)
-    }
-
-    /// What the toolbar's line says at input time `now`, the first of: a repair's progress, an
-    /// unzip, an open (what has come of a file sent whole, or that it is still loading after
-    /// `STALL`), a problem, the plot's data still loading, the capture's status.
-    fn toolbar_says(&self, now: f64) -> Option<Said> {
-        if let Some(repairing) = &self.repairing {
-            let read = repairing.read.load(Ordering::Relaxed);
-            let share = (read * 100).checked_div(repairing.size).unwrap_or(0);
-            let name = filename(&repairing.from);
-            return Some(Said::Plain(format!("Repairing {name}: {share} %")));
-        }
-        if let Some(unzipping) = &self.unzipping {
-            return Some(Said::Plain(format!("Unzipping {}…", unzipping.names)));
-        }
-        if let Some(converting) = self.opening.as_ref().and_then(|o| o.converting.as_ref()) {
-            return Some(Said::Live(converting.0.line()));
-        }
-        if let Some(opening) = &self.opening {
-            let got = opening.received.got.load(Ordering::Relaxed);
-            let of = opening.received.of.load(Ordering::Relaxed);
-            let name = &opening.name;
-            return Some(Said::Live(match (got, of) {
-                (0, _) if now - opening.began >= STALL => STILL_LOADING.into(),
-                (0, _) => format!("Opening {name}"),
-                (got, u64::MAX) => format!("Opening {name}: {}", format_bytes(got)),
-                (got, of) => format!(
-                    "Opening {name}: {} of {}",
-                    format_bytes(got),
-                    format_bytes(of)
-                ),
-            }));
-        }
-        let failure = || self.capture.as_ref().and_then(Capture::failure);
-        if let Some(problem) = self.error.clone().or_else(failure) {
-            return Some(Said::Problem(problem));
-        }
-        if self.capture.as_ref().is_some_and(|c| c.stalled(now)) {
-            return Some(Said::Live(STILL_LOADING.into()));
-        }
-        (self.capture.as_ref())
-            .and_then(Capture::status_line)
-            .map(Said::Plain)
-    }
-
     /// Opens the repaired copy once it is written; where the repair failed, says why.
     fn poll_repair(&mut self, ctx: &Context) {
         let Some((repairing, done)) = landed(&mut self.repairing, |r| &r.result) else {
@@ -1831,54 +1561,6 @@ impl App {
             Ok(Ok(())) => {}
             Ok(Err(problem)) => self.error = Some(problem),
             Err(Stopped) => self.error = Some("The export writer stopped.".into()),
-        }
-    }
-}
-
-/// What the toolbar was pressed for this frame.
-#[derive(Default)]
-struct Pressed {
-    /// Open…, or its key.
-    pick: bool,
-    folder: bool,
-    /// Open an address…, or its key.
-    address: bool,
-    annotations: bool,
-    /// Use the setup of a recording….
-    setup: bool,
-    /// Add…, and its ▾'s Add an export's folder….
-    add: bool,
-    add_folder: bool,
-    repair: bool,
-    /// Stop, while an address opens, or Cancel, while a capture converts.
-    stop: bool,
-}
-
-/// What the toolbar's line says, and how.
-enum Said {
-    Plain(String),
-    /// Read out as it changes.
-    Live(String),
-    /// A problem: in the error's colour, read out, and in full on hover.
-    Problem(String),
-}
-
-impl Said {
-    fn draw(self, ui: &mut Ui) {
-        match self {
-            Said::Plain(text) => {
-                line(ui, text);
-            }
-            Said::Live(text) => {
-                let said = line(ui, text);
-                lines::live(ui, said.id);
-            }
-            Said::Problem(text) => {
-                let colored = egui::RichText::new(&text).color(ui.visuals().error_fg_color);
-                let said = line(ui, colored);
-                lines::live(ui, said.id);
-                said.on_hover_text(text);
-            }
         }
     }
 }
@@ -1964,56 +1646,6 @@ fn dropped_set(dropped: Vec<PathBuf>) -> io::Result<(Vec<PathBuf>, Option<String
 /// the shown capture keeps its annotations and lists them (`Capture::refuse_sidecar`).
 fn takes_place(shown: Option<&mut Capture>, opened: &mut Capture, over: bool) -> bool {
     !(over && shown.is_some_and(|shown| shown.refuse_sidecar(opened)))
-}
-
-/// What `add` lays out, in the room left on the toolbar's row, left to right: a line and what
-/// comes and goes with it never start a row of their own, so the toolbar keeps its height. A line
-/// in it is cut to what is left (`line`).
-fn rest_of_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    // As tall as the row's controls so far, so what comes in it lines up with them: the row the
-    // cursor is on, not every row the toolbar has wrapped to, which the toolbar would grow by.
-    let row = Some(ui.cursor().height()).filter(|h| h.is_finite());
-    let room = egui::vec2(
-        ui.available_size_before_wrap().x.max(0.0),
-        row.unwrap_or(0.0).max(ui.spacing().interact_size.y),
-    );
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    ui.allocate_ui_with_layout(room, layout, add).inner
-}
-
-/// What `add` lays out, as one group of a wrapping row: its controls stay on one row, lined up
-/// with the row's controls so far. Where the room left on the row is less than the group took as
-/// last laid out, the group starts the next row; where that changes how it lies, the frame is laid
-/// out again before it shows.
-fn group<R>(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let id = ui.make_persistent_id(("toolbar group", name));
-    let last = ui.ctx().data(|d| d.get_temp::<f32>(id));
-    let first = ui.cursor().min.x <= ui.max_rect().min.x;
-    let room = ui.available_size_before_wrap().x;
-    let wraps = |width: f32| !first && width > room;
-    let wrapped = last.is_some_and(wraps);
-    if wrapped {
-        ui.end_row();
-    }
-    // As tall as the row so far, as `rest_of_row` is; a row it starts takes its height from it.
-    let row = Some(ui.cursor().height()).filter(|h| h.is_finite() && *h > 0.0);
-    let height = row.unwrap_or(ui.spacing().interact_size.y);
-    let size = egui::vec2(ui.available_size_before_wrap().x, height);
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    let laid = ui.allocate_ui_with_layout(size, layout, add);
-    let took = laid.response.rect.width();
-    if last != Some(took) {
-        ui.ctx().data_mut(|d| d.insert_temp(id, took));
-        if wraps(took) != wrapped {
-            ui.ctx().request_discard("a toolbar group's place changed");
-        }
-    }
-    laid.inner
-}
-
-/// `text` cut to the room left, the whole of it on hover.
-fn line(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
-    ui.add(egui::Label::new(text).truncate())
 }
 
 /// The viewer's settings, in the user's config directory: `~/.config/tickwave` on Linux.
@@ -2310,6 +1942,7 @@ fn main() -> eframe::Result {
 mod tests {
     use super::*;
     use crate::testing::{NOBODY, generated, labelled};
+    use crate::toolbar::{ADD, MORE_TO_ADD, STILL_LOADING, Said};
 
     /// A capture read with a sidecar Open annotations chose over the shown one takes its place
     /// where the sidecar opened, and not where none of it is the recording's; a capture opened
