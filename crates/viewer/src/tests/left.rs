@@ -332,6 +332,50 @@ fn a_decoder_added_is_kept_without_asking() {
     assert!(!capture(&mut app).editing_changed());
 }
 
+/// A decoder the reader changed, kept without a Save: the recording opens with it, its form shows the
+/// recording's own setting beside it, and the Decoders menu puts the recording's back.
+#[test]
+fn a_decoder_kept_is_marked_against_the_recordings() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let table = |settings: &str| {
+        format!(
+            r#"{{"id": "swd", "decoder": "swd", "version": 1, "label": null,
+                "inputs": {{"SWCLK": "SWCLK", "SWDIO": "SWDIO"}}, "settings": {{{settings}}}}}"#
+        )
+    };
+    let hand = format!(
+        "format = \"tickwave-annotations/1.1\"\nrecording_id = \"{SWD}\"\n\n[[decode]]\nid = \"swd\"\n\
+         decoder = \"swd\"\nversion = 1\ninputs = {{ SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }}\n"
+    );
+    std::fs::write(dir.path().join("swd.annotations.toml"), hand).unwrap();
+    let left = format!(
+        r#"{{"version": 1, "recordings": [{{"id": "{SWD}", "cursors": [null, null],
+            "decoders": {{"saved": [{}], "mine": [{}]}}}}]}}"#,
+        table(""),
+        table(r#""turnaround": 2"#)
+    );
+    std::fs::write(dir.path().join(LEFT_OFF), left).unwrap();
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    unsaved(&mut app, &ctx);
+    let shows = |app: &mut App, words: &str| {
+        let started = std::time::Instant::now();
+        while !quiet(app, &ctx).iter().any(|(l, _)| l == words) {
+            assert!(started.elapsed() < crate::testing::HANGS, "no {words}");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    shows(&mut app, "SWD");
+    press(&mut app, &ctx, "SWD");
+    shows(&mut app, "recording's: 1");
+    press(&mut app, &ctx, "Cancel");
+    from_menu(&mut app, &ctx, "Decoders", "Use the recording's settings");
+    until(&mut app, &ctx, "the recording's", |app| {
+        !app.capture.as_ref().unwrap().editing_changed()
+    });
+}
+
 /// A note is asked about as ever, with a decoder added beside it, and the decoder is kept whatever
 /// the answer.
 #[test]

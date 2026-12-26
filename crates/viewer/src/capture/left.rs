@@ -292,11 +292,14 @@ impl Capture {
             carry::decoders(&tables, |channel| Some(channel.to_owned()))
         });
         let recipe = left.and_then(|tables| Recipe::from_tables(&tables).ok());
-        let recipe = recipe.unwrap_or(saved);
+        let recipe = recipe.unwrap_or_else(|| saved.clone());
         if recipe != self.decoding.running() {
             let written = self.decoding.recipe.clone();
             let shut = self.decoding.panel_shut();
             (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
+            if let Some((decode, _)) = &self.decoding.decode {
+                decode.set_recorded(saved);
+            }
             self.decoding.recipe = written;
             self.decoding.shut_panel(shut);
         }

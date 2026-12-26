@@ -147,9 +147,9 @@ pub(crate) struct Inner {
     shown: Option<Asked>,
     /// The analyses as the reader has them, which a reopen binds.
     recipe: Recipe,
-    /// The analyses as the decode was started with them, the recording's tables: what the decoder
-    /// dialog marks a setting against, and what "Use the recording's settings" takes.
-    started: Recipe,
+    /// The recording's tables, as the decode was started with them or `set_recorded` gave them: what
+    /// the decoder dialog marks a setting against, and what "Use the recording's settings" takes.
+    recorded: Recipe,
     /// The reader's analyses, kept while "Use the recording's settings" has the recording's in
     /// their place, for "Use my settings" to put back. Any other change lets them go.
     mine: Option<Recipe>,
@@ -186,7 +186,7 @@ impl Decode {
                     phase: Phase::Binding,
                     unread: None,
                     shown: None,
-                    started: recipe.clone(),
+                    recorded: recipe.clone(),
                     recipe,
                     mine: None,
                     refused: None,
@@ -333,6 +333,12 @@ impl Decode {
     /// The recipe as the reader has it: the one started with, as the reader changed it.
     pub fn recipe(&self) -> Recipe {
         self.lock().recipe.clone()
+    }
+
+    /// Takes `recorded` as the recording's tables, where the decode was started with the reader's
+    /// analyses in their place, kept from another time.
+    pub fn set_recorded(&self, recorded: Recipe) {
+        self.lock().recorded = recorded;
     }
 
     /// Binds `recipe` in place of the one bound, on the worker, from the beginning.
@@ -2407,7 +2413,7 @@ fn dialog(
     let Inner {
         phase,
         recipe,
-        started,
+        recorded,
         mine,
         refused,
         ..
@@ -2440,7 +2446,7 @@ fn dialog(
                     record: r.recorded(k),
                     record_said: r.recorded_plainly(k),
                     why_none: why_none_shown(inputs, &r.channels, &shown, |c| r.edges_of(c)),
-                    recorded: r.settings_in_bound(k, started).unwrap_or_default(),
+                    recorded: r.settings_in_bound(k, recorded).unwrap_or_default(),
                 }
             })
             .collect();
@@ -2460,7 +2466,7 @@ fn dialog(
     // The recording's tables in place of the reader's analyses, or the reader's back.
     if let Some(on) = state.dialog.switch.take() {
         let to = match on {
-            true => Some(started.clone()),
+            true => Some(recorded.clone()),
             false => mine.clone(),
         };
         if let Some(to) = to {
@@ -2551,7 +2557,7 @@ impl Decode {
         };
         let mine = g.mine.is_some();
         let can =
-            mine || (!g.started.analyses.is_empty() && r.recipe_differs(&g.started, &g.recipe));
+            mine || (!g.recorded.analyses.is_empty() && r.recipe_differs(&g.recorded, &g.recipe));
         drop(g);
         // What had the focus outside the menu as it opened: kept while the menu shows.
         let opener = state.opener(ui);

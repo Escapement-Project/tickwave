@@ -4149,6 +4149,37 @@ fn a_restart_binds_again_and_keeps_what_the_decode_started_with() {
     stepped(&mut h, "mine again", |d| d.recipe() == mine);
 }
 
+/// A decode started with the reader's analyses, kept from another time, and given the recording's:
+/// a setting that differs shows the recording's beside it, and its tables can be put back.
+#[test]
+fn a_decode_started_with_the_readers_analyses_goes_back_to_the_recordings() {
+    let mine = SWD.replacen(
+        "version = 1\n",
+        "version = 1\nsettings = { turnaround = 2 }\n",
+        1,
+    );
+    let (mine, recording) = [&mine, SWD].map(|t| Recipe::parse(t).unwrap()).into();
+    let mut h = configuring(SWD, 0..1_000_000);
+    h.state_mut().decode = Arc::new(Decode::start(
+        &h.ctx.clone(),
+        DecodeOptions::default(),
+        registry(),
+        mine,
+        opening(fixture()),
+    ));
+    h.state().decode.set_recorded(recording.clone());
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    super::open_form(&mut h, "SWD");
+    h.get_by_label("recording's: 1");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    super::from_host(&mut h, "Use the recording's settings");
+    stepped(&mut h, "the recording's", |d| d.recipe() == recording);
+}
+
 /// The host's menu: "Use the recording's settings" puts the recording's tables back in place
 /// of the reader's analyses, a setting changed and a decoder added; it reads "Use my settings"
 /// until taken again, which puts the reader's back. It is disabled where the reader's analyses
