@@ -46,7 +46,7 @@ fn a_run_says_what_it_made_and_with_v_the_rest() {
         for said in [
             " WARN tickwave: left out t.r: ".to_owned(),
             format!(" INFO tickwave: {out}1 channel, "),
-            format!("DEBUG tickwave: {out}1 blocks, blake3:"),
+            format!("DEBUG tickwave: {out}1 block, blake3:"),
         ] {
             assert!(err.contains(&said), "{said}: {err}");
         }

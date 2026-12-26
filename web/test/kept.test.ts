@@ -1,7 +1,8 @@
 // A view's decode asking for its windows and keeping the answers it drew for other windows under
 // the last one, against a stand-in decode worker the test answers by hand: a newer window asked at
 // once, which it keeps, when it lets them go, and that none decoded before a change of the
-// analyses is kept, whatever order the answers come in.
+// analyses is kept, whatever order the answers come in. An answer nothing takes any more still
+// counts for the items of the next.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -24,6 +25,7 @@ class StandIn {
 // A page of the module's own origin, so the worker starts from its own URL.
 (globalThis as { location?: unknown }).location = { origin: new URL(import.meta.url).origin };
 const { ViewDecode, KEPT_AT_MOST } = await import("../src/decode/tracks.ts");
+const { Posted } = await import("../src/decode/posted.ts");
 type Decode = InstanceType<typeof ViewDecode>;
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -77,6 +79,13 @@ function ask(d: Decode, w: { start: number; end: number }): Message {
 async function answerTo(m: Message, w: { start: number; end: number }): Promise<void> {
   posted.splice(posted.indexOf(m), 1);
   worker!.onmessage!({ data: { id: m.id, ok: true, value: lanes(w) } });
+  await settle();
+}
+
+/** Answers request `m` as the worker posts a window's answer. */
+async function answers(m: Message, lanes: unknown): Promise<void> {
+  posted.splice(posted.indexOf(m), 1);
+  worker!.onmessage!({ data: { id: m.id, ok: true, key: m.key, lanes } });
   await settle();
 }
 
@@ -248,5 +257,21 @@ test("decodedAt waits for the analysis's pass to settle past the tick, as an ana
   void d.decodedAt(0, 50).then(() => (decoded = true));
   await settledTo(null);
   assert.equal(decoded, true, "finished");
+  d.close();
+});
+
+test("an answer posted for a window left behind, which nothing takes, still gives the next one its items", async () => {
+  const { d, key } = await bound();
+  const packer = new Posted();
+  /** The answers for windows `at(i)`, an item every 10 ticks, as the worker posts them. */
+  const packed = (i: number) => structuredClone(packer.pack(key, [{ ...lanes(at(i))[0], items: Array.from({ length: 10 }, (_, k) => lanes(at(i + k))[0].items![0]) }]));
+  const first = ask(d, at(0));
+  await answers(first, packed(0));
+  const second = ask(d, at(1));
+  // Pushed for the first window as the second was asked for.
+  await push({ push: "window", key, gen: first.gen, lanes: packed(5) });
+  assert.equal(d.answers[0]!.lane.items![0].start, at(0).start, "not taken");
+  await answers(second, packed(6));
+  assert.deepEqual(d.answers[0]!.lane.items!.map((i) => i?.start), Array.from({ length: 10 }, (_, k) => at(6 + k).start));
   d.close();
 });

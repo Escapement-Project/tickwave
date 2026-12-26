@@ -141,7 +141,7 @@ impl Side {
     pub fn odd(&self, u: &Unlike) -> Vec<String> {
         let line = match &u.what {
             Odd::Pulses {
-                pulse_unit: unit,
+                pulse_unit_ticks: unit,
                 pulses,
                 places,
                 at,
@@ -158,14 +158,14 @@ impl Side {
                     self.places(at.iter().map(|&t| self.at(t)), *places)
                 )
             }
-            Odd::ExtraEdge { count, first } => {
+            Odd::ExtraEdge { count, edges } => {
                 let one = |e: &super::answer::Extra| {
                     format!("{} (upside down to {})", self.at(e.at), self.at(e.until))
                 };
                 format!(
                     "by a guess, {} not on the wire, each with the clock upside down from there: {}",
                     many(*count, "edge"),
-                    self.places(first.iter().map(one), *count)
+                    self.places(edges.iter().map(one), *count)
                 )
             }
             Odd::Bursts { of, alike, at } => {

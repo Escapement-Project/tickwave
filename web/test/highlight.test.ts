@@ -54,6 +54,7 @@ test("every code block in the docs keeps its text exactly", () => {
     "../site/docs/python.md",
     "../site/docs/worked-example.md",
     "../ANNOTATIONS.md",
+    "../ANSWERS.md",
     "../CHARTS.md",
     "../README.md",
     "../web/README.md",

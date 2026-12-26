@@ -378,7 +378,8 @@ struct LookArgs {
     against: Option<PathBuf>,
     #[command(flatten)]
     window: NotedWindow,
-    /// Print it as one JSON object, its times in the recording's ticks.
+    /// Print it as one JSON object, its times in the recording's ticks. Its keys:
+    /// <https://escapement-project.github.io/tickwave/docs/answers.html>
     #[arg(long)]
     json: bool,
 }
@@ -403,7 +404,8 @@ struct EdgesArgs {
     #[arg(long, value_name = "N|all", value_parser = edges::parse_limit)]
     limit: Option<edges::Limit>,
     /// Print it as JSON, an object a line: the question, each row, and last the `closing`, which only
-    /// a whole answer has. Its times are in the recording's ticks.
+    /// a whole answer has. Its times are in the recording's ticks. Its keys:
+    /// <https://escapement-project.github.io/tickwave/docs/answers.html>
     #[arg(long)]
     json: bool,
 }
@@ -437,7 +439,8 @@ struct MeasureArgs {
     )]
     between: Option<measure::Between>,
     /// Print it as JSON, an object a line: the question, each row, and last the `closing`, which only
-    /// a whole answer has. Its times are in the recording's ticks.
+    /// a whole answer has. Its times are in the recording's ticks. Its keys:
+    /// <https://escapement-project.github.io/tickwave/docs/answers.html>
     #[arg(long)]
     json: bool,
 }

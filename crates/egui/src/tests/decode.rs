@@ -3043,6 +3043,8 @@ struct Configuring {
     names: Vec<(usize, &'static str)>,
     /// How wide the panel is, beside the plot.
     beside: f32,
+    /// Where a menu lies over the graph.
+    covered: Option<egui::Rect>,
 }
 
 fn configuring(recipe: &str, window: Range<i64>) -> Harness<'static, Configuring> {
@@ -3106,6 +3108,11 @@ fn configured_on(
                     let id = ui.make_persistent_id("test host's own add");
                     egui::Area::new(id).show(ui.ctx(), |ui| v.decoded.add_decoder(ui));
                 }
+                if let Some(over) = v.covered {
+                    egui::Area::new(egui::Id::unique("over the tracks"))
+                        .fixed_pos(over.min)
+                        .show(ui.ctx(), |ui| ui.allocate_space(over.size()));
+                }
             },
             Configuring {
                 viewer: Viewer::open(&ctx, &path).unwrap(),
@@ -3127,6 +3134,7 @@ fn configured_on(
                 add: false,
                 names: vec![],
                 beside: 480.0,
+                covered: None,
             },
         )
 }
@@ -4599,6 +4607,38 @@ fn a_tracks_grip_comes_before_its_name_and_its_more_after() {
             "{label}: a row name covered with its controls hidden"
         );
     }
+}
+
+/// An item under the pointer is washed, and not where a menu lies between them.
+#[test]
+fn an_item_under_a_menu_is_not_lit() {
+    let mut h = configuring(SESSIONS, 377_090_000..377_150_000);
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(2);
+    let p = super::palette();
+    // The last frame's boxes of items, by their outlines, and those washed.
+    let boxes = |h: &Harness<'_, Configuring>, washed: bool| -> Vec<egui::Rect> {
+        (h.output().shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if washed && r.fill == p.wash => Some(r.rect),
+                egui::Shape::Rect(r) if !washed && r.stroke.color == p.ink_2 => Some(r.rect),
+                _ => None,
+            })
+            .collect()
+    };
+    let item = (boxes(&h, false).into_iter())
+        .find(|r| r.width() > 40.0)
+        .expect("an item's box");
+    h.hover_at(item.center());
+    h.run_steps(2);
+    let lit = |h: &Harness<'_, Configuring>| boxes(h, true).contains(&item);
+    assert!(lit(&h), "{item:?} in {:?}", boxes(&h, true));
+    h.state_mut().covered = Some(egui::Rect::from_center_size(
+        item.center(),
+        egui::vec2(60.0, 60.0),
+    ));
+    h.run_steps(4);
+    assert!(!lit(&h), "lit through the menu");
 }
 
 /// The texts the last frame drew on the line of the name at `name` and right of it, each with

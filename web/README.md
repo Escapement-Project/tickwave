@@ -73,8 +73,8 @@ marked. The site's pages:
 - `docs/converter.html`, rendered from `site/docs/converter.md`
 - `docs/worked-example.html`, rendered from `site/docs/worked-example.md`: a measurement from a
   published recording, put in a page's text and checked
-- `docs/decoding.html` and `docs/egui.html`, rendered from `DECODING.md` and
-  `crates/egui/README.md`, for program and decoder authors
+- `docs/decoding.html`, `docs/answers.html` and `docs/egui.html`, rendered from `DECODING.md`,
+  `ANSWERS.md` and `crates/egui/README.md`, for program and decoder authors
 - `docs/architecture.html`, rendered from `ARCHITECTURE.md`: the crates, and how a recording
   reaches the screen
 - `docs/building.html`, rendered from the repository's README, its "Building and testing" section

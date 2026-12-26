@@ -780,10 +780,10 @@ async function citeFirst(page: Page, citation: string, strip: boolean): Promise<
         const msg = m as { op?: string; id?: number; window?: { width: number } };
         const send = (x: unknown) => (post as (...a: unknown[]) => void).call(this, x, ...rest);
         if (msg?.op === "window") {
-          const record = (e: MessageEvent<{ id: number; value: LaneAnswer[] }>) => {
+          const record = (e: MessageEvent<{ id: number; lanes?: LaneAnswer[] }>) => {
             if (e.data?.id !== msg.id) return;
             this.removeEventListener("message", record);
-            w.lane = e.data.value[0];
+            if (e.data.lanes) w.lane = e.data.lanes[0];
           };
           this.addEventListener("message", record);
           if (!answered) {

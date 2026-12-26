@@ -19,7 +19,7 @@ use crate::TARGET;
 use crate::convert::{about, capture_file};
 use crate::progress::Bars;
 use crate::recording::{is_recording, read_footer};
-use crate::words::{Origin, describe_drift, origins};
+use crate::words::{Origin, describe_drift, number_of, origins};
 
 /// The capture at `against` imported as the source `source` of the recording `h` says it was: its
 /// channels of that source by their source names, under the recording's names and units, and the
@@ -109,9 +109,9 @@ pub fn verify_file(file: &Path, against: &[PathBuf], max: usize) -> Result<()> {
             } else {
                 if at >= h.sources.len() {
                     bail!(
-                        "{}: the recording has {} sources, and the recordings before cover them",
+                        "{}: the recording has {}, and the recordings before cover them",
                         path.display(),
-                        h.sources.len()
+                        number_of(h.sources.len() as u64, "source", "sources")
                     );
                 }
                 capture(h, at, path)?

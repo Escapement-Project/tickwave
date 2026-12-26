@@ -67,7 +67,8 @@ program has asked, an eye on the viewer's toolbar says so.
 `tickwave look` says what each channel of a capture does and what stands out, for a first look at one
 you don't know: its edges, the lengths of its pulses, its bursts or levels, which channel follows
 which, and what's unlike the rest, with the channels whose edges are beside it. Where a line reads as
-UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the same to a script.
+UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the same to a script, and
+ANSWERS.md says what each key is, for `edges` and `measure` too.
 
 `tickwave look works.vcd --against fails.vcd` says what differs between two captures, such as those
 of a board that works and one that doesn't: how long one edge comes after another, what a bus
@@ -186,6 +187,9 @@ A note's text shows to whoever opens the recording. In both viewers it's there w
 note, and on a page a click also opens the panel on it. New annotation covers the span between
 cursors A and B where nothing is selected, and in the native viewer it writes times, not ticks. A
 page that shows notes itself can cancel `tickwave-annotation`, and the panel stays closed.
+
+The web viewer keeps up with your hand as you pan over decoded tracks, or over an analog trace with many
+samples to a pixel. On a slow computer it could be a second behind.
 
 The Open page asks before you leave a capture whose names, moves or other settings aren't saved. It
 used to ask only about notes.

@@ -1,7 +1,8 @@
 // A zoomed-out track's band: each column where items start is filled at the opacity its rate of
 // starts gives on the channels' scale, the same at every count of columns. A track's names in a
 // names column narrower than they are: neither runs into the other. And a track laid out from one
-// window, as an inset lays out its track: only the rows that window holds.
+// window, as an inset lays out its track: only the rows that window holds. And a view moved on from
+// the windows answered: it draws what a fresh one would.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -541,4 +542,64 @@ test("a tip says why past where a decoder stopped, and nowhere else", () => {
   assert.deepEqual([29, 30, 45].map((x) => at(lane, x)), [null, lane.stopped.said, lane.stopped.said]);
   assert.equal(at({}, 45), null);
   assert.equal(stoppedAt(null, 45, (t) => t), null);
+});
+
+/** Items of 8 ticks, one every 10, each with a part, that meet `[start, end)`, as the decode answers
+ * a window. */
+const meeting = (start: number, end: number): ItemAnswer[] =>
+  Array.from({ length: 40 }, (_, i) => i * 10)
+    .filter((at) => at < Math.ceil(end) && at + 8 >= Math.floor(start))
+    .map((at) => ({
+      cut: null, key: { anchor: at, kind: 0, disc: 0 }, start: at, end: at + 8, open: false, lane: at % 70 === 0 ? null : 0, row: 0, condition: false,
+      labels: [`Read ${at}`], hover: "", parts: [{ start: at, end: at + 6, role: null, texts: [`${at}`, "", ""], elements: null }],
+    }));
+
+type Window = { start: number; end: number };
+
+/** What a track draws over `view` from the answers for `windows`, the last first: its items' boxes,
+ * and everything it fills and writes, in no order. Those of `crowded` count their items instead. */
+function pictured(view: Window, windows: Window[], crowded: Window[] = []): { boxes: string[]; shapes: string[] } {
+  const { ctx, fills, texts } = recorder();
+  const count = 100;
+  const answered = windows.map((window) => {
+    const lane: LaneAnswer = { analysis: 0, settled: null, lost: [], stopped: null, provisional: false, deriving: false, skipped: false, waits: null };
+    return { window, answers: [{ lane: crowded.includes(window) ? { ...lane, density: { rows: [] } } : { ...lane, items: meeting(window.start, window.end) }, columns: { x0: window.start, per: (window.end - window.start) / count, count } }] };
+  });
+  const [last, ...layers] = answered;
+  const spec: TrackSpec = { id: "swd", label: "", lanes: 1, bits: [["bits", [0]]], rows: [], spans: [], roles: [] };
+  const boxes = drawTracks({
+    ctx, palette, rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX, alpha: 1 }],
+    answers: last.answers, kept: layers.length > 0 ? { layers, under: last.window } : null,
+    plotLeft: 0, plotRight: (view.end - view.start) * 4, view, timebase: { num: 1_000_000_000, den: 1 },
+    xAt: (t) => (t - view.start) * 4, measure: () => 1, font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
+  });
+  return {
+    boxes: boxes.map((b) => `${b.key.anchor}: ${b.x0} to ${b.x1}`).sort(),
+    shapes: [...fills.map((f) => JSON.stringify(f)), ...texts.map((t) => JSON.stringify(t))].sort(),
+  };
+}
+
+test("a view between the windows answered draws what a fresh view of its own window does, each item once, and nothing of those off it", () => {
+  const windows = [150, 130, 115, 100].map((start) => ({ start, end: start + 100 }));
+  // Back over the windows a pan passed, a whole tick and a part of one at a time.
+  for (const start of [150, 149.5, 141, 125.25, 112, 105, 100]) {
+    const view = { start, end: start + 100 };
+    assert.deepEqual(pictured(view, windows), pictured(view, [view]), `from ${start}`);
+  }
+  // Zoomed in between them.
+  assert.deepEqual(pictured({ start: 120, end: 160 }, windows), pictured({ start: 120, end: 160 }, [{ start: 120, end: 160 }]));
+});
+
+test("a view ahead of the last window answered draws that one's items where they are, and none it has left", () => {
+  const windows = [150, 143, 136].map((start) => ({ start, end: start + 100 }));
+  const view = { start: 171, end: 271 };
+  const fresh = pictured(view, [view]);
+  const ahead = pictured(view, windows);
+  assert.deepEqual(ahead.boxes, fresh.boxes.filter((b) => Number(b.split(":")[0]) < 250));
+});
+
+test("beside a window that crowds, an older answer draws the items it has there and no others", () => {
+  const [last, older] = [{ start: 150, end: 250 }, { start: 100, end: 200 }];
+  const { boxes } = pictured({ start: 120, end: 220 }, [last, older], [last]);
+  assert.deepEqual(boxes, pictured({ start: 120, end: 150 }, [{ start: 120, end: 150 }]).boxes);
 });

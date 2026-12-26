@@ -24,7 +24,7 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::Exit;
 use crate::sidecar::SidecarFiles;
-use crate::words::complain;
+use crate::words::{complain, number_of};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
 const CACHE: usize = 64 << 20;
@@ -181,14 +181,6 @@ pub fn placed(file: &mut fs::File, footer: &Footer) -> Result<Option<Opened>> {
     })))
 }
 
-/// `n` of what `one` names, `many` past one: "1 analysis", "2 analyses".
-fn counted(n: usize, one: &str, many: &str) -> String {
-    match n {
-        1 => format!("1 {one}"),
-        n => format!("{n} {many}"),
-    }
-}
-
 /// Writes the decode record of the recipe `tables` gives over the recording at `path`, through
 /// `registry`'s decoders, into the file or into a copy at `output`: in place of its own, just
 /// before its annotation bundle or its footer, every byte before it kept. A file whose record
@@ -288,8 +280,8 @@ pub fn write(
     info!(
         "{}: decode record of {}, {}, {} bytes, in {:.1} s",
         dest.display(),
-        counted(written.head.analyses.len(), "analysis", "analyses"),
-        counted(checkpoints, "checkpoint", "checkpoints"),
+        number_of(written.head.analyses.len() as u64, "analysis", "analyses"),
+        number_of(checkpoints as u64, "checkpoint", "checkpoints"),
         written.record.len(),
         started.elapsed().as_secs_f64()
     );
@@ -433,7 +425,7 @@ pub fn check(
     info!(
         "{}: its decode record is current for {}{}",
         path.display(),
-        counted(recipe.analyses.len(), "analysis", "analyses"),
+        number_of(recipe.analyses.len() as u64, "analysis", "analyses"),
         if full {
             ", and decoding the recording again gives its result"
         } else {

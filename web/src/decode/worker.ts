@@ -11,6 +11,7 @@
 import init, { DecodeFile, Decoders, DecodeSession, PersistSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { aborted, named, RETRY_MS } from "../source.ts";
 import "./external.ts";
+import { Posted } from "./posted.ts";
 import { FileBytes, followed, HttpBytes, openFresh, pastEnd, type Bytes, type Fetch } from "../wasm/bytes.ts";
 import type { FileTail } from "../wasm/client.ts";
 import { FIRST_READ } from "../wasm/protocol.ts";
@@ -22,12 +23,12 @@ import {
   type Analyses,
   type Bound,
   type Cited,
-  type DecodePush,
   type DecodeReply,
   type DecodeRequest,
   type Fetched,
   type Finding,
   type FoundPage,
+  type FromDecodeWorker,
   type LaneAnswer,
   type PersistState,
   type ListPage,
@@ -43,7 +44,7 @@ import {
 // A worker's own global, which the page's DOM types leave out.
 declare const FileReaderSync: { new (): { readAsArrayBuffer(blob: Blob): ArrayBuffer } };
 const scope = self as unknown as {
-  postMessage(m: DecodeReply | DecodePush, transfer?: Transferable[]): void;
+  postMessage(m: FromDecodeWorker, transfer?: Transferable[]): void;
   onmessage: ((e: MessageEvent<ToDecodeWorker>) => void) | null;
 };
 
@@ -340,7 +341,8 @@ interface Folding extends Reader {
 const folds = new Map<string, Folding>();
 const running = new Map<number, AbortController>();
 
-const post = (m: DecodeReply | DecodePush) => scope.postMessage(m);
+const post = (m: FromDecodeWorker) => scope.postMessage(m);
+const posted = new Posted();
 
 /** A task's turn for the worker's messages. */
 const turn = () =>
@@ -721,7 +723,7 @@ function push(o: Open, changed: boolean, now: boolean): void {
   }
   if ((changed || moved || o.refresh) && o.answered === o.gen && !o.session.deriving()) {
     o.refresh = false;
-    post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answer()) as LaneAnswer[] });
+    post({ push: "window", key: o.key, gen: o.gen, lanes: posted.pack(o.key, JSON.parse(o.session.answer()) as LaneAnswer[]) });
   } else if (changed) pushTaken(o);
 }
 
@@ -732,7 +734,7 @@ function pushTaken(o: Open): void {
   const taken = (JSON.parse(o.session.taken()) as number[]).filter((k) => !o.sent.has(k));
   if (taken.length === 0) return;
   for (const k of taken) o.sent.add(k);
-  post({ push: "window", key: o.key, gen: o.gen, lanes: JSON.parse(o.session.answerOf(JSON.stringify(taken))) as LaneAnswer[] });
+  post({ push: "window", key: o.key, gen: o.gen, lanes: posted.pack(o.key, JSON.parse(o.session.answerOf(JSON.stringify(taken))) as LaneAnswer[]) });
 }
 
 /** Pushes the aliases that changed since the bind's answer or the last push, where any did. */
@@ -1093,6 +1095,9 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const [requests, bytes] = [o.store.counts.ahead.requests, o.store.counts.ahead.bytes];
       let t1 = t0;
       try {
+        // The windows asked while the last was answered come first, and the newest stops the rest.
+        await turn();
+        both.throwIfAborted();
         await forRecipe(o, both, async (wanted) => {
           for (let round = 0; round < ROUNDS; round++) {
             const plan = JSON.parse(o.session.plan(window)) as { ready: boolean; ranges: [number, number][] };
@@ -1281,6 +1286,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const o = sessions.get(m.key);
       sessions.delete(m.key);
       if (o) close(await o);
+      posted.forget(m.key);
       return null;
     }
     case "persist":
@@ -1320,7 +1326,8 @@ async function run(m: DecodeRequest): Promise<void> {
   let reply: DecodeReply;
   try {
     if (panic) throw failure(null);
-    reply = { id: m.id, ok: true, value: await handle(m, controller.signal) };
+    const value = await handle(m, controller.signal);
+    reply = m.op === "window" ? { id: m.id, ok: true, key: m.key, lanes: posted.pack(m.key, value as LaneAnswer[]) } : { id: m.id, ok: true, value };
   } catch (err) {
     const e = controller.signal.aborted && !(err instanceof DOMException) ? aborted() : failure(err);
     reply = { id: m.id, ok: false, name: e.name, message: e.message };
