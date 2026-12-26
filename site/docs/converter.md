@@ -573,6 +573,20 @@ What you get depends on what you ask for:
 | `--kinds dp-read,dp-write` | only those kinds, by the names the counts have |
 | `--from 377ms --to 378ms` | only what's in that stretch |
 
+`--list` writes what repeats once. Here a probe asks a chip that doesn't answer, a thousand times:
+
+```text
+1.030000 ms  transfer  Read DP 0x00: no response
+1.030250 ms  request  Request
+1.030250 ms  no-ack  No acknowledge to a read DP 0x00
+1.034250 ms  ack  Turnaround and acknowledge: no response
+# the 4 lines above come 993 times more, the last from 475.153910 ms
+475.632722 ms  transfer  Read DP 0x00: OK, 0x0BC11477
+```
+
+It does so where the same lines, up to 64 of them, come three times or more in a row and only their
+times differ. `--json` writes each one.
+
 In the JSON, `start` and `end` are in ticks, the recording's own unit of time. `tickwave info` says
 how many there are in a second.
 

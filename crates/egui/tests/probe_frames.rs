@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{Pos2, RawInput, Rect, vec2};
-use escapement_tickwave_egui::{Graph, Palette, ViewState, Viewer, Window};
+use escapement_tickwave_egui::{Flag, Graph, Palette, ViewState, Viewer, Window};
 use tracing::span::{Attributes, Id};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
@@ -102,7 +102,7 @@ struct Host {
     state: ViewState,
     palette: Palette,
     trace: usize,
-    flag: Option<usize>,
+    flags: Vec<Flag<'static>>,
     lanes: Vec<usize>,
     probe: bool,
     now: Option<i64>,
@@ -131,7 +131,13 @@ impl Host {
             state,
             palette: Palette::from_visuals(&egui::Visuals::default()),
             trace: by("I").unwrap(),
-            flag: by("under_range"),
+            flags: (by("under_range").into_iter())
+                .map(|channel| Flag {
+                    trace: by("I").unwrap(),
+                    channel,
+                    word: Some("under range"),
+                })
+                .collect(),
             lanes: ["DIO0", "DIO1", "DIO2", "DIO3"]
                 .map(|n| by(n).unwrap())
                 .into(),
@@ -157,8 +163,7 @@ impl Host {
         let out = self.ctx.run_ui(input, |ui| {
             let response = ui.add(
                 Graph::new(&self.viewer, &mut self.state, &self.palette, self.trace)
-                    .flag(self.flag)
-                    .flag_word("under range")
+                    .flags(&self.flags)
                     .lanes(&self.lanes)
                     .include_zero(true)
                     .now(self.now)
