@@ -2,11 +2,11 @@
 
 use super::answer::{
     Analog, AnalogBurst, Answer, Burst, Bursts, Channel, Counts, Digital, Does, Follows, Near,
-    NotLooked, Odd, Reading, Stretch, Unlike,
+    NotLooked, Odd, Reading, Stretch, Unlike, around,
 };
 use super::timed;
 use crate::question::{Class, Span, Unknown, Which, as_picked};
-use crate::words::{Clock, acts, all_of, count, many, percent, quoted, roundest, shown};
+use crate::words::{Clock, acts, all_of, count, many, percent, quoted, shown};
 use escapement_tickwave_format::model::Ratio;
 
 /// The most rows of a list.
@@ -820,60 +820,27 @@ impl Text<'_> {
 
     /// A window around the first odd place, or else the first burst or edge there is.
     fn place(&self) -> Option<(Span, &'static str)> {
-        let odd = self.answer.unlike.first().and_then(|u| {
-            Some(match &u.what {
-                Odd::Pulses {
-                    pulse_unit: unit,
-                    at,
-                    ..
-                } => {
-                    let at = *at.first()?;
-                    self.around([at, at], 20.0 * unit.0)
-                }
-                Odd::ExtraEdge { first, .. } => {
-                    let first = first.first()?;
-                    self.around([first.at, first.at], 20.0 * first.short.0)
-                }
-                Odd::Bursts { at, .. } => self.beside(*at.first()?),
-            })
-        });
-        if let Some(see) = odd {
-            return Some((see, "the first odd place"));
+        let within @ [start, end] = self.answer.asked.span;
+        let see = |(span, by), what| Some((around(span, by, within), what));
+        if let Some(odd) = self.answer.unlike.first().and_then(|u| u.what.place()) {
+            return see(odd, "the first odd place");
         }
         self.answer.channels.iter().find_map(|c| match &c.does {
             Does::Digital(d) => match &d.bursts {
-                Some(b) => Some((self.beside(b.kinds.first()?.first), "the first burst")),
+                Some(b) => see((b.kinds.first()?.first, 0.0), "the first burst"),
                 None => {
                     let at = d.first_edges.first()?.at;
                     let commonest = d.lengths.all.iter().max_by_key(|c| c.count);
-                    let [start, end] = self.answer.asked.span;
                     let by = commonest.map_or((end - start) as f64 / 20.0, |c| 20.0 * c.median.0);
-                    Some((self.around([at, at], by), "the first edges"))
+                    see(([at, at], by), "the first edges")
                 }
             },
             Does::Analog(a) => {
                 let first = a.bursts.as_ref()?.kinds.first()?.first;
-                Some((self.beside(first), "the first burst"))
+                see((first, 0.0), "the first burst")
             }
             _ => None,
         })
-    }
-
-    /// `span` with an eighth of it on each side.
-    fn beside(&self, span: Span) -> Span {
-        self.around(span, span[1].saturating_sub(span[0]) as f64 / 8.0)
-    }
-
-    /// `span` with about `by` on each side, to round times.
-    fn around(&self, [from, to]: Span, by: f64) -> Span {
-        let [start, end] = self.answer.asked.span;
-        let by = (by as i64).max(2);
-        let least = from.saturating_sub(by).max(start);
-        let most = to.saturating_add(by).min(end);
-        [
-            roundest(least, from.saturating_sub(by / 2).max(least)),
-            roundest(to.saturating_add(by / 2).min(most), most),
-        ]
     }
 }
 

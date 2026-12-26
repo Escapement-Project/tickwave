@@ -10,10 +10,9 @@ use super::against::{
 };
 use super::answer::{
     Analog, AnalogBursts, Answer, Asked, BUSY, Channel, Counts, Digital, Does, Follows, Level,
-    NotLooked, Odd, Reading, Unlike,
+    NotLooked, Odd, Reading, Unlike, around,
 };
 use crate::question::{Class, Span, Ticks, factor};
-use crate::words::roundest;
 
 /// By how much something seen `OFTEN` times in both has to change, of the larger.
 const DRIFT: f64 = 0.005;
@@ -124,17 +123,9 @@ impl Sides<'_> {
             .all(|a| a.channels.iter().any(|c| c.name == name))
     }
 
-    /// A stretch of both around `span` of the one asked about, with an eighth of that on each side, or
-    /// `by` ticks.
-    fn see(&self, [from, to]: Span, by: f64) -> Option<Pair<Span>> {
-        let [start, end] = self.stretch.recording;
-        let by = ((to.saturating_sub(from) as f64 / 8.0).max(by) as i64).max(2);
-        let inside = |t: i64| t.clamp(start, end);
-        let [least, most] = [from.saturating_sub(by), to.saturating_add(by)].map(inside);
-        let here = [
-            roundest(least, inside(from.saturating_sub(by / 2)).max(least)),
-            roundest(inside(to.saturating_add(by / 2)).min(most), most),
-        ];
+    /// A stretch of both `around` a span of the one asked about.
+    fn see(&self, span: Span, by: f64) -> Option<Pair<Span>> {
+        let here = around(span, by, self.stretch.recording);
         let [start, end] = self.stretch.against;
         let there = [self.axis.there(here[0])?, self.axis.there(here[1])?];
         let there = there.map(|t| t.clamp(start, end));
@@ -649,24 +640,16 @@ impl Sides<'_> {
             let kind = |u: &Unlike| std::mem::discriminant(&u.what);
             a.channel == b.channel && kind(a) == kind(b)
         };
-        let place = |u: &Unlike| match &u.what {
-            Odd::Pulses { pulse_unit, at, .. } => Some(([*at.first()?; 2], 20.0 * pulse_unit.0)),
-            Odd::ExtraEdge { first, .. } => {
-                let first = first.first()?;
-                Some(([first.at; 2], 20.0 * first.short.0))
-            }
-            Odd::Bursts { at, .. } => Some((*at.first()?, 0.0)),
-        };
         let Pair { recording, against } = self.answer.map(|a| &a.unlike);
         let alone = |u: &&Unlike, other: &[Unlike]| tells(u) && !other.iter().any(|o| same(u, o));
         for u in recording.iter().filter(|u| alone(u, against)) {
             let unlike = Pair::new(Some(u.clone()), None);
-            let see = place(u).and_then(|(span, by)| self.see(span, by));
+            let see = u.what.place().and_then(|(span, by)| self.see(span, by));
             found.differs(What::Unlike { unlike }, see);
         }
         for u in against.iter().filter(|u| alone(u, recording)) {
             let unlike = Pair::new(None, Some(u.clone()));
-            let see = place(u).and_then(|(span, by)| self.see_there(span, by));
+            let see = (u.what.place()).and_then(|(span, by)| self.see_there(span, by));
             found.differs(What::Unlike { unlike }, see);
         }
     }

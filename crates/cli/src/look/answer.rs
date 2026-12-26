@@ -340,6 +340,31 @@ pub enum NotLooked {
     OnlyProtocols { tried: Vec<&'static str> },
 }
 
+impl Odd {
+    /// The first place it's at, and how many ticks around that show it.
+    pub fn place(&self) -> Option<(Span, f64)> {
+        Some(match self {
+            Self::Pulses { pulse_unit, at, .. } => ([*at.first()?; 2], 20.0 * pulse_unit.0),
+            Self::ExtraEdge { first, .. } => {
+                let first = first.first()?;
+                ([first.at; 2], 20.0 * first.short.0)
+            }
+            Self::Bursts { at, .. } => (*at.first()?, 0.0),
+        })
+    }
+}
+
+/// `span` with an eighth of it on each side, or about `by` ticks, to round times that lie in `within`.
+pub fn around([from, to]: Span, by: f64, [start, end]: Span) -> Span {
+    let by = ((to.saturating_sub(from) as f64 / 8.0).max(by) as i64).max(2);
+    let inside = |t: i64| t.clamp(start, end);
+    let [least, most] = [from.saturating_sub(by), to.saturating_add(by)].map(inside);
+    [
+        roundest(least, inside(from.saturating_sub(by / 2)).max(least)),
+        roundest(inside(to.saturating_add(by / 2)).min(most), most),
+    ]
+}
+
 /// Turns what the rules say of a recording into the answer's words, channel by channel.
 pub struct Teller<'a> {
     pub rec: &'a Recording,
@@ -554,16 +579,10 @@ impl<'a> Teller<'a> {
                 let at = self.digital(*others.first()?)?.edges.first.first()?.0;
                 let d = self.digital(c)?;
                 let half = d.all.iter().max_by_key(|l| l.count)?.median * factor(self.step(c));
-                let by = (half * 20.0).max(2.0) as i64;
-                let least = at.saturating_sub(by).max(within.start);
-                let most = at.saturating_add(by).min(within.end);
                 Some(NotLooked::ClockNeverPauses {
                     clock: self.name(c),
                     channels: self.names(others),
-                    see: [
-                        roundest(least, at.saturating_sub(by / 2).max(least)),
-                        roundest(at.saturating_add(by / 2).min(most), most),
-                    ],
+                    see: around([at, at], 20.0 * half, span(within)),
                 })
             })
             .collect()
