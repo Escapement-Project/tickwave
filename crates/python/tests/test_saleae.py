@@ -86,6 +86,26 @@ def test_a_logic_devices_configuration_takes_indexes_and_names(tmp_path):
     assert capture.asked[-1] == ["analog_1"]
 
 
+def test_a_channel_recorded_as_analog_and_digital_keeps_its_one_name(capture, tmp_path):
+    """Their package refuses a second name for it, on every device. One name of two channels that
+    aren't one stays an error, and so does one that's taken: below."""
+    scope = MsoDeviceConfiguration(
+        analog_channels=[ChannelConfiguration(1, "VBUS"), ChannelConfiguration(0, "VDD")],
+        derived_digital_channels=[ChannelConfiguration(0, "VDD")],
+    )
+    rec = tickwave.saleae.record(capture, scope, tmp_path / "a.tickwave")
+    names = {"analog_1": "VBUS", "analog_0": "VDD", "digital_0": "VDD_digital"}
+    same_as_the_command(rec, capture.holds, names, tmp_path)
+
+    logic = LogicDeviceConfiguration([LogicChannel(0, "VDD"), 1], [LogicChannel(0, "VDD")])
+    rec = tickwave.saleae.record(capture, logic, tmp_path / "b.tickwave")
+    assert [(c.name, c.kind) for c in rec.channels] == [
+        ("VDD", "analog"),
+        ("analog_1", "analog"),
+        ("VDD_digital", "digital"),
+    ]
+
+
 @pytest.fixture
 def old(tmp_path):
     """A Logic Pro's capture, whose export records no digital rate: a line that rises once, one that
@@ -192,10 +212,17 @@ VBUS = {ScopeChannel(0, kind): "VBUS" for kind in ScopeChannelType}
             'type=<ScopeChannelType.DIGITAL: 2>) would both be named "VBUS"',
         ),
         (
-            LogicDeviceConfiguration([(3, "SDA")], [(3, "SDA")]),
+            LogicDeviceConfiguration([(3, "SDA")], [(4, "SDA")]),
             ValueError,
-            'analog channel 3 and digital channel 3 would both be named "SDA"',
+            'analog channel 3 and digital channel 4 would both be named "SDA"',
         ),
+        (
+            LogicDeviceConfiguration([(3, "SDA")], [(3, "SDA"), (4, "SDA_digital")]),
+            ValueError,
+            'digital channel 3 and digital channel 4 would both be named "SDA_digital"',
+        ),
+        (LogicDeviceConfiguration([], [(0, "")]), ValueError, "digital channel 0's name is empty"),
+        (LogicDeviceConfiguration([(0, "")], [(0, "")]), ValueError, "analog channel 0's name is"),
         ({}, ValueError, "names none"),
         (MsoDeviceConfiguration(), ValueError, "names none"),
         ({0: "SCL"}, TypeError, "0 is no DigitalInstrumentChannel or ScopeChannel"),

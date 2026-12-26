@@ -126,13 +126,18 @@ fn refused(e: Error, from: &Path, to: &Path) -> Failed {
     }
 }
 
-/// The channels to convert, each with the name it gets. The converter's own refusal of two under one
-/// name can't say which two they were.
+/// The channels to convert, each with the name it gets: one, as the command line wants it. The
+/// converter's own refusal of two under one name can't say which two they were.
 fn named(channels: Vec<(String, String)>) -> PyResult<Vec<(String, String)>> {
     if channels.is_empty() {
         return Err(PyValueError::new_err("channels names none to convert"));
     }
     for (k, (from, name)) in channels.iter().enumerate() {
+        if name.is_empty() {
+            return Err(PyValueError::new_err(format!(
+                "{from}'s name is empty: give it one"
+            )));
+        }
         if let Some((other, _)) = channels[..k].iter().find(|(_, n)| n == name) {
             return Err(PyValueError::new_err(format!(
                 "{other} and {from} would both be named {name:?}: name each its own way"
